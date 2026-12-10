@@ -93,10 +93,10 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    once per tick (`watch._paths`), so a stale answer read by both in one tick is never taken for
    GitHub's second report; and a base tip whose row is told already, or that the watch wrote a row for, costs no merge
    (review 1 of c92f3ca0). A confirmed conflict gets the row `conflict` for the base tip with its files and the notice
-   (`FORKED`), which names the way the rules allow: the pull request moved into the repository with a new branch
-   name, then a signed merge commit - never a rebase or a forced push. Once the task moved it so (`moved`: a branch
-   of the task in the repository at the head commit), the old pull request's conflict is told no more, by the keeper or
-   the watch. The keeper's own round tells it once per base tip, again
+   (`FORKED`), which names the way the rules allow: a signed merge commit on the fork's branch (`github.merge_base`
+   merges into the task's own fork branch) - never a rebase or a forced push. A pull request a task moved into the
+   repository before that (`moved`: a branch of the task in the repository at the head commit) is told no more, by the
+   keeper or the watch. The keeper's own round tells it once per base tip, again
    for a new tip that conflicts again, and retries in the next round while it could not be handed over; a suspended
    session is resumed for it, and a session a credit or model pause holds is told in the first round after the pause.
    Since ADR-608 the central watch (`github.watch`) also tells a fork's conflict to a session in a turn and for a
@@ -277,19 +277,11 @@ TEXTS = {
     ),
     FORKED: (
         "Pull request #{number} ({repo}) from the fork {fork} no longer merges into the current head of {base} without"
-        " conflicts. Conflicting files ({count}): {paths}. If this task moved it into {repo} already, nothing is to do"
-        " for #{number}. If this task still works on the pull request, fix it now, as"
-        " part of your work, with a signed merge commit of {base} into the branch, never with a rebase or a forced"
-        " push. The platform writes no merge commit into a fork, so first move the pull request into {repo}:"
-        " github.create_branch in {repo} with a new branch name (not {branch}, which the fork's pull request holds)"
-        " from the head commit of pull request #{number} (github.get_pull_request names it),"
-        " github.create_pull_request from that new branch as a draft whose text names #{number}, and a github.comment"
-        " on #{number} that it moved (a person closes it). If the result of github.create_branch names a fork, the"
-        " GitHub account of this task may not write to {repo}: ask the person with human.question to give it write"
-        " access, then create the branch again with another new name. Then"
-        " github.merge_base on the new pull request, resolve, github.commit with merge: true, github.push. Then run the"
-        " checks your repository's rules require for the new head, and go on with your work; never wait for {base} to"
-        " stop moving."
+        " conflicts. Conflicting files ({count}): {paths}. If this task still works on the pull request, fix them now,"
+        " as part of your work, with a signed merge commit of {base} into its branch {branch} in the fork, never with a"
+        " rebase or a forced push: github.merge_base, resolve, github.commit with merge: true, github.push. Then run"
+        " the checks your repository's rules require for the new head, and go on with your work; never wait for {base}"
+        " to stop moving."
     ),
     BEHIND: (
         "The migrations of the branch {branch} of pull request #{number} ({repo}) have to be renamed against {base}"
@@ -1268,7 +1260,8 @@ MOVED = (
 
 
 async def moved(env: SessionEnv, item: Candidate, head_sha: str) -> bool:
-    """Whether the session's task moved the pull request from a fork into the repository as `FORKED` says: a succeeded
+    """Whether the session's task moved the pull request from a fork into the repository, as `FORKED` said before the
+    fork's own branch took the merge commit: a succeeded
     `github.create_branch` of the task on this device in the repository itself (its result names no fork) at the pull
     request's head commit. The old pull request stays open until a person closes it; its conflict is the new pull
     request's then and is never told for it again, which would ask for the move once more on every new base tip

@@ -283,6 +283,12 @@
       "params": "ops/cloudflare.pages_rollback.params.json",
       "result": "ops/cloudflare.pages_rollback.result.json",
       "dedupe": false
+    },
+    {
+      "type": "loki.query",
+      "params": "ops/loki.query.params.json",
+      "result": "ops/loki.query.result.json",
+      "dedupe": false
     }
   ]
 }

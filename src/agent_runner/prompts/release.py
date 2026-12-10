@@ -127,6 +127,7 @@ READ_TYPES = frozenset(
         "github.list_repositories",
         "github.list_reviews",
         "github.request_connection",
+        "loki.query",
         "mail.find",
     }
 )

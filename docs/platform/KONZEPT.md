@@ -27,7 +27,7 @@ Punkt), `#e-01` (Regel E-01), `#a-1` (Auslegung A1). Anker werden nie umbenannt 
 |---|---|
 | [A – Das Konzept](#teil-a--das-konzept) | Vollständige Konzeptfassung mit 47 Ideen, im Wortlaut |
 | [B – Regeln und Entscheide](#teil-b--regeln-und-entscheide-des-auftraggebers) | Regeln E-01 … mit Datum, Wortlaut, Bezug und Umsetzung |
-| [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A23 |
+| [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A24 |
 | [D – Pflege](#teil-d--pflege) | Wie eine neue Vorgabe eingetragen wird; offene Abweichungen |
 
 ## Teil A – Das Konzept
@@ -2236,6 +2236,14 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   die bestehenden DFX-Seiten verweisen. Der Inhalt handelt von agent.dfx.swiss, in Deutsch und Englisch, mit nur wahren
   Aussagen über Vorhandenes. Ist der Browser angemeldet, führt der Button statt zum Login in die App; bestehende Wege
   wie Einladungen und Links in eine Organization bleiben.
+<a id="a-24"></a>
+- **A24 – Produktionslogs über den Hub:** Ausnahme zu [§5 Punkt 2](#k-5-b2) und [§5 Punkt 4](#k-5-b4), nicht
+  Wortlaut des Auftraggebers: Entscheid des CEO vom 2026-12-07, dass Sessions der Plattform die Produktionslogs lesen
+  dürfen ([ADR-775](adr/775-production-logs-through-the-hub.md)). Der Hub hält dafür den einzigen Lese-Login am
+  Log-Speicher, führt jede Abfrage selbst aus und reicht das Ergebnis nur im Speicher an die Session weiter; er sieht
+  es also im Klartext, legt aber keine Logzeile ab. Im Klartext behält er nur den Abfragetext (LogQL) und die
+  Metadaten jeder Abfrage. Gilt nur für Workgroups, die ein Admin der Organization freigegeben hat, und nur für
+  Sessions auf einem Anthropic-Zugang ([E-31](#e-31), [E-62](#e-62)).
 
 ## Teil D – Pflege
 
