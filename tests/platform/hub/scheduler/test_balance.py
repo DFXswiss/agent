@@ -1,23 +1,27 @@
-"""U-HUB-scheduler (balance, ADR-626): a simulation of the three platform devices of 2026-12-04 through the real
-`choose`, without an operator closing VMs.
+"""U-HUB-scheduler (balance, ADR-819): the three platform devices of 2026-12-04 through the real `choose`, placed by
+their stored load score alone. It is the successor of the simulation of ADR-626 and runs the same world.
 
-The case: device A (36 cores, CPU bound 94 %) runs 47 sessions at 97 %, device B (36 cores) 35 sessions at 72 %,
-device C (12 cores, bound 92 %, 32 GiB: three session VMs of 8 GiB) none. Every session costs 0.74 cores once it works
-(A's figure: 47 sessions and their work VMs at 0.97 x 36 cores) and works two ticks after its placement; until then
-it is a start in flight (`Candidate.starting`) and the reported load does not hold it. Each tick one new session of the
-next of 14 workgroups arrives and the oldest session ends (the churn of the afternoon: A lost about 34 sessions in
-13 minutes while B gained about 33). A runner places a session on a VM of its workgroup with room (at most 9 sessions
-per VM: 4 vCPUs at 85 %, 05-runner.md section 3.3.2) or starts a VM in a free slot, else it refuses the session; the
-hub then counts that device refused for the workgroup until its next heartbeat (KOR-14) and places the attempt again.
-A runner over its CPU bound reports no free slot (`vm.capacity.compute`). VMs without sessions stop (idle stop).
+The case: device A (36 cores) runs 47 sessions at 97 % CPU, device B (36 cores) 35 sessions at 72 %, device C
+(12 cores, 32 GiB: three session VMs of 8 GiB) none. Every session costs 0.74 cores once it works (A's figure: 47
+sessions and their work VMs at 0.97 x 36 cores) and works two ticks after its placement. A tick is one heartbeat
+interval of 15 seconds: at its start every device measures its CPU use and RAM use and the hub stores the score, the
+larger of the two (`score`); every session placed within the tick sees these stored scores. Each tick one new session
+of the next of 14 workgroups arrives and the oldest session ends. A runner places a session on a VM of its workgroup
+with room (at most 9 sessions per VM) or starts a VM in a free slot, else it refuses the session - the room is
+physically not there; the hub then counts that device refused for the workgroup and without a free slot until its next
+heartbeat (ADR-819 section 5 point 7) and places the attempt again.
+
+The simulation asserts the rule as it is (ADR-819 sections 4 and 7): at every placement the eligible device with the
+lowest stored score takes the session, the smallest device ID among equal scores, and a burst within one interval
+lands on one device because nothing corrects the stored score between two measurements.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
-from agent_hub.scheduler.core import Candidate, Capacity, NoPlacement, Placement, Vm, choose
+from agent_hub.scheduler.core import Candidate, Capacity, Load, NoPlacement, Placement, Vm, choose, score
 
 A, B, C = (f"01900000-0000-7000-8000-00000000000{name}" for name in "abc")
 LOAD_PER_SESSION = 74
@@ -28,17 +32,18 @@ VM_MIB = 8192 + 208
 VM_BASE_MIB = 512
 SESSION_MIB = 640
 WORKGROUPS = [f"wg-{n:02d}" for n in range(14)]
+NOW = datetime(2026, 12, 4, 15, 39, 0, tzinfo=UTC)
+"""The hub's clock of every decision: each tick's scores are measured at it, so they are fresh."""
 
 
 @dataclass(frozen=True)
 class Host:
     device_id: str
     cpus: int
-    bound: int
     slots: int
 
 
-HOSTS = (Host(A, 36, 94, 59), Host(B, 36, 94, 59), Host(C, 12, 92, 3))
+HOSTS = (Host(A, 36, 59), Host(B, 36, 59), Host(C, 12, 3))
 
 
 @dataclass
@@ -48,11 +53,23 @@ class Session:
     placed: int
 
 
+@dataclass(frozen=True)
+class Step:
+    """One decision: the stored scores it saw, the devices that were eligible and the device it chose."""
+
+    scores: dict[str, int]
+    eligible: tuple[str, ...]
+    chosen: str | None
+
+
 @dataclass
 class World:
     sessions: list[Session] = field(default_factory=list)
+    stored: dict[str, int] = field(default_factory=dict)
+    """The stored score of every device: its measurement at the start of the tick."""
     refused: set[tuple[str, str]] = field(default_factory=set)
     """(device, workgroup) refused since the device's last heartbeat."""
+    steps: list[Step] = field(default_factory=list)
     vm_starts: int = 0
     refusals: int = 0
     waiting: int = 0
@@ -66,34 +83,32 @@ class World:
     def slots_used(self, device_id: str) -> int:
         return sum(self.vms(device_id, wg) for wg in WORKGROUPS)
 
-    def memory_free_mib(self, host: Host) -> int:
-        """The host RAM above the reserve really free: each VM uses its guest base and its sessions (about 11 GB on
-        the host for a VM of about 17 sessions, 2026-12-04), not the 8 GiB it was given."""
+    def cpu_use_pct(self, host: Host, tick: int) -> int:
+        """The busy share of all cores: the sessions that work (not the ones still starting), at most 100."""
+        working = sum(1 for s in self.on(host.device_id) if tick - s.placed >= START_TICKS)
+        return min(-(-working * LOAD_PER_SESSION // host.cpus), 100)
+
+    def memory_use_pct(self, host: Host) -> int:
+        """The RAM in use: each VM uses its guest base and its sessions (about 11 GB on the host for a VM of about
+        17 sessions, 2026-12-04), not the 8 GiB it was given."""
         used = sum(
             self.vms(host.device_id, wg) * VM_BASE_MIB + len(self.on(host.device_id, wg)) * SESSION_MIB
             for wg in WORKGROUPS
         )
-        return max(host.slots * VM_MIB - used, 0)
+        return min(used * 100 // (host.slots * VM_MIB), 100)
 
-    def load_pct(self, host: Host, tick: int) -> int:
-        """The reported 1-minute load per core: the sessions that work (not the starts in flight)."""
-        working = sum(1 for s in self.on(host.device_id) if tick - s.placed >= START_TICKS)
-        return -(-working * LOAD_PER_SESSION // host.cpus)
+    def measure(self, tick: int) -> None:
+        """Every device reports (heartbeat): the hub stores its score, and a refusal no longer holds."""
+        self.refused.clear()
+        self.stored = {host.device_id: score(self.cpu_use_pct(host, tick), self.memory_use_pct(host)) for host in HOSTS}
 
-    def candidate(self, host: Host, wg: str, tick: int) -> Candidate:
-        load = self.load_pct(host, tick)
+    def candidate(self, host: Host, wg: str) -> Candidate:
         stale = any(device == host.device_id for device, _wg in self.refused)
-        free = 0 if load > host.bound or stale else host.slots - self.slots_used(host.device_id)
         capacity = Capacity(
             vm_memory_budget_mib=host.slots * VM_MIB,
             vm_slots_total=host.slots,
-            vm_slots_free=free,
-            optional={
-                "cpus": host.cpus,
-                "cpu_load_pct": load,
-                "cpu_load_max_pct": host.bound,
-                "memory_free_mib": self.memory_free_mib(host),
-            },
+            vm_slots_free=0 if stale else host.slots - self.slots_used(host.device_id),
+            sessions_per_vm=VM_SESSIONS,
         )
         own = self.on(host.device_id, wg)
         vms = tuple(
@@ -106,25 +121,27 @@ class World:
             capacity=capacity,
             vms=vms,
             refused=(host.device_id, wg) in self.refused,
-            starting=sum(1 for s in self.on(host.device_id) if tick - s.placed < START_TICKS),
+            load=Load(score=self.stored[host.device_id], measured_at=NOW),
         )
 
-    def accepts(self, host: Host, wg: str, tick: int) -> bool:
-        """The runner's own check: a VM of the workgroup with room, else a new VM in a free slot while the CPU is
-        within its bound (the device admission)."""
+    def accepts(self, host: Host, wg: str) -> bool:
+        """The runner's own check, physical room only: a VM of the workgroup with room, else a free slot for a new
+        one. It compares nothing with a bound of its own (ADR-819 section 8)."""
         own = len(self.on(host.device_id, wg))
-        if self.vms(host.device_id, wg) * VM_SESSIONS > own:
-            return True
-        return self.slots_used(host.device_id) < host.slots and self.load_pct(host, tick) <= host.bound
+        return self.vms(host.device_id, wg) * VM_SESSIONS > own or self.slots_used(host.device_id) < host.slots
 
-    def place(self, wg: str, tick: int, decide: Callable[[list[Candidate]], object]) -> str | None:
+    def place(self, wg: str, tick: int) -> str | None:
         for _attempt in range(len(HOSTS) + 1):
-            decision = decide([self.candidate(host, wg, tick) for host in HOSTS])
+            candidates = [self.candidate(host, wg) for host in HOSTS]
+            decision = choose(candidates, now=NOW)
+            eligible = tuple(item.device_id for item in candidates if item.fit().level > 0 and not item.refused)
             if not isinstance(decision, Placement):
                 assert isinstance(decision, NoPlacement)
+                self.steps.append(Step(dict(self.stored), eligible, None))
                 break
+            self.steps.append(Step(dict(self.stored), eligible, decision.device_id))
             host = next(item for item in HOSTS if item.device_id == decision.device_id)
-            if self.accepts(host, wg, tick):
+            if self.accepts(host, wg):
                 if len(self.on(host.device_id, wg)) % VM_SESSIONS == 0:
                     self.vm_starts += 1
                 self.sessions.append(Session(host.device_id, wg, tick))
@@ -135,48 +152,45 @@ class World:
         return None
 
 
-@dataclass(frozen=True)
-class Result:
-    trace: tuple[str | None, ...]
-    loads: dict[str, list[int]]
-    sessions: dict[str, int]
-    vm_starts: int
-    refusals: int
-    waiting: int
-
-    def worst_overshoot(self, since: int) -> int:
-        """The largest load over its bound of any device from tick `since` on (negative: always under)."""
-        return max(load - host.bound for host in HOSTS for load in self.loads[host.device_id][since:])
-
-    def imbalanced_ticks(self, since: int) -> int:
-        """Ticks from `since` on in which a device ran over its bound while another had 20 points of headroom."""
-        count = 0
-        for tick in range(since, len(self.loads[A])):
-            over = [self.loads[h.device_id][tick] - h.bound for h in HOSTS]
-            if max(over) > 0 and min(over) <= -20:
-                count += 1
-        return count
-
-
-def simulate(decide: Callable[[list[Candidate]], object] = choose, ticks: int = 120) -> Result:
+def start() -> World:
+    """The state of 15:39: A 47 sessions, B 35, C none, spread over the workgroups, all working."""
     world = World()
-    # the state of 15:39: A 47 sessions, B 35, C none, spread over the workgroups, all working
     for n in range(47):
         world.sessions.append(Session(A, WORKGROUPS[n % 14], -START_TICKS - 100 + n))
     for n in range(35):
         world.sessions.append(Session(B, WORKGROUPS[n % 10], -START_TICKS - 100 + n))
     world.sessions.sort(key=lambda s: s.placed)
+    return world
+
+
+@dataclass(frozen=True)
+class Result:
+    trace: tuple[str | None, ...]
+    steps: tuple[Step, ...]
+    scores: tuple[dict[str, int], ...]
+    """The stored scores of every tick."""
+    sessions: dict[str, int]
+    vm_starts: int
+    refusals: int
+    waiting: int
+
+
+def simulate(ticks: int = 120, per_tick: int = 1) -> Result:
+    world = start()
     trace: list[str | None] = []
-    loads: dict[str, list[int]] = {host.device_id: [] for host in HOSTS}
+    scores: list[dict[str, int]] = []
+    arrived = 0
     for tick in range(ticks):
-        world.refused.clear()  # every device reports again each tick (heartbeat)
-        world.sessions.pop(0)  # the oldest session ends
-        trace.append(world.place(WORKGROUPS[tick % len(WORKGROUPS)], tick, decide))
-        for host in HOSTS:
-            loads[host.device_id].append(world.load_pct(host, tick + START_TICKS))
+        world.measure(tick)
+        scores.append(dict(world.stored))
+        for _ in range(per_tick):
+            world.sessions.pop(0)  # the oldest session ends
+            trace.append(world.place(WORKGROUPS[arrived % len(WORKGROUPS)], tick))
+            arrived += 1
     return Result(
         tuple(trace),
-        loads,
+        tuple(world.steps),
+        tuple(scores),
         {host.device_id: len(world.on(host.device_id)) for host in HOSTS},
         world.vm_starts,
         world.refusals,
@@ -184,46 +198,87 @@ def simulate(decide: Callable[[list[Candidate]], object] = choose, ticks: int = 
     )
 
 
-def test_the_three_devices_balance_without_an_operator() -> None:
+def lowest(step: Step) -> str:
+    """The rule, written out a second time: the eligible device with the lowest stored score, then the smallest ID."""
+    return min(step.eligible, key=lambda device_id: (step.scores[device_id], device_id))
+
+
+def test_the_case_starts_with_the_scores_of_adr_626() -> None:
+    """A 97 %, B 72 %, C 12 % in ADR-626's table; here C is still empty: 97, 72 and 0."""
+    world = start()
+    world.measure(0)
+    assert world.stored == {A: 97, B: 72, C: 0}
+    assert world.place(WORKGROUPS[0], 0) == C
+
+
+def test_the_lowest_stored_score_wins_at_every_tick() -> None:
     result = simulate()
-    # A starts over its bound: the first new sessions go to the idle small device, then to B, none to A
-    assert result.trace[:3] == (C, C, C)
-    assert A not in result.trace[:5]
-    # after the first 30 ticks no device runs over its bound while another has 20 points of headroom
-    assert result.imbalanced_ticks(30) == 0
-    # and none runs far over its bound (the old order let one device reach 140 %)
-    assert result.worst_overshoot(30) <= 2
-    # the small device takes work up to its three VMs, and nothing waits
-    assert result.sessions[C] > 0
-    assert result.waiting == 0
+    assert len(result.steps) >= 120
+    for step in result.steps:
+        assert step.chosen is not None
+        assert step.chosen == lowest(step)
+    # every device was the least loaded one at some tick, and took sessions then
+    assert set(result.trace) == {A, B, C}
+    # nothing waits, and the runner refused nothing the hub could have known: the room was reported
+    assert (result.waiting, result.refusals) == (0, 0)
+
+
+def test_the_most_loaded_device_takes_nothing_while_another_is_lower() -> None:
+    result = simulate()
+    for step in result.steps:
+        highest = max(step.scores[device_id] for device_id in step.eligible)
+        if len({step.scores[device_id] for device_id in step.eligible}) > 1:
+            assert step.chosen is not None
+            assert step.scores[step.chosen] < highest
+    # A at 97 % gets no session until its score is the lowest
+    first_on_a = result.trace.index(A)
+    assert all(step.scores[A] > step.scores[step.chosen or A] for step in result.steps[:first_on_a])
 
 
 def test_the_simulation_is_deterministic() -> None:
     assert simulate() == simulate()
 
 
-def test_the_simulation_without_cpu_in_the_order_overloads_one_device() -> None:
-    """The same world, placed by an order without any CPU input (free RAM, then the level; the CPU only through the
-    runner's free slots, which it reports as 0 over its bound). It stands in for the order before ADR-626; the ADR's
-    "Order before" column was measured with the `core.py` of develop at the base of the change."""
+def test_a_burst_within_one_interval_lands_on_one_device() -> None:
+    """ADR-819 section 7, as it is: the stored scores do not move between two measurements and the hub adds nothing
+    for the sessions it just placed, so every session of the interval goes to the device with the lowest score - here
+    17 sessions of one workgroup on the device of 12 cores, which is then at 100 %."""
+    world = start()
+    world.measure(0)
+    wg = WORKGROUPS[0]
+    placed = [world.place(wg, 0) for _ in range(17)]
+    assert placed == [C] * 17
+    assert {step.scores[C] for step in world.steps} == {0}  # the same stored score for every one of them
+    assert world.vm_starts == 2  # nine sessions per VM: two of the three slots
+    # the next measurement does not show them: a session adds CPU only once it works
+    world.measure(1)
+    assert world.stored[C] < 72
+    assert world.place(wg, 1) == C
+    # once they work the device of 12 cores is full; the score cannot exceed 100
+    world.measure(START_TICKS)
+    assert world.cpu_use_pct(HOSTS[2], START_TICKS) == 100
+    assert world.stored == {A: 97, B: 72, C: 100}
+    assert world.place(wg, START_TICKS) == B
 
-    def ram_then_level(found: list[Candidate]) -> object:
-        blind = [
-            Candidate(
-                device_id=item.device_id,
-                online=item.online,
-                capacity=Capacity(
-                    vm_memory_budget_mib=item.capacity.vm_memory_budget_mib,
-                    vm_slots_total=item.capacity.vm_slots_total,
-                    vm_slots_free=item.capacity.vm_slots_free,
-                    optional={"memory_free_mib": item.capacity.host_free_mib},
-                ),
-                vms=item.vms,
-                refused=item.refused,
-            )
-            for item in found
-        ]
-        return choose(blind)
 
-    blind = simulate(ram_then_level)
-    assert blind.imbalanced_ticks(30) > simulate().imbalanced_ticks(30)
+def test_a_device_without_room_is_no_candidate_and_the_burst_goes_on_elsewhere() -> None:
+    """What bounds a burst is the room: the small device has three slots, so the sessions of a fourth workgroup go to
+    the next lowest score - the hub knows the slots from the report and nothing is refused."""
+    world = start()
+    world.measure(0)
+    placed = [world.place(wg, 0) for wg in WORKGROUPS[:5]]
+    assert placed == [C, C, C, B, B]
+    assert (world.refusals, world.waiting) == (0, 0)
+    assert [step.eligible for step in world.steps] == [(A, B, C)] * 3 + [(A, B)] * 2
+
+
+def test_a_refusal_holds_until_the_next_report() -> None:
+    """A device that refuses a session for lack of room is no candidate for that workgroup, and has no free slot for
+    any workgroup, until its next heartbeat; then it is judged from its report like every other device."""
+    world = start()
+    world.measure(0)
+    world.refused.add((C, WORKGROUPS[0]))
+    assert world.place(WORKGROUPS[0], 0) == B  # the refused workgroup: C is no candidate
+    assert world.place(WORKGROUPS[1], 0) == B  # another workgroup: C has no free slot and no VM of it
+    world.measure(1)
+    assert world.place(WORKGROUPS[0], 1) == C

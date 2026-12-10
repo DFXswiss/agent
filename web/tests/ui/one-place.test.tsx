@@ -63,6 +63,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   DeviceList: 'src/ui/screens/devices/DevicesScreen.tsx',
   DeviceCard: 'src/ui/screens/devices/DevicesScreen.tsx',
   TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
+  GithubRelease: 'src/ui/settings/sections/github/index.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -115,11 +116,16 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   Chart: {
     modules: [
       'src/ui/screens/monitoring/EntityCharts.tsx',
+      'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
     ],
     reason: 'the chart building block (it shows the series it is given)',
   },
+  // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
+  Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
+  OverviewList: { modules: [], reason: 'the at most ten rows of a list on a landing page (ADR-796)' },
+  ActionGroup: { modules: [], reason: 'the actions of a row, the destructive ones apart (ADR-796)' },
   ToggleGroup: { modules: [], reason: 'the switch building block between the views of a page (it shows no data)' },
   WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
 };
@@ -132,6 +138,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       "the select of the organization's models (ADR-641 section 7): choosing the model of a new task, and the " +
       "owner's change of it on the tab Details - the same field of one value",
+  },
+  // the load score of a device (ADR-819 section 10, E-71): one figure, one component
+  LoadFigure: {
+    modules: ['src/ui/screens/devices/Capacity.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
+    reason:
+      'the load score of a device: on its device card (its one place, with the CPU and the RAM use as its two ' +
+      "bars), and named on the device page of the platform operator's fleet beside the capacity warning, read from " +
+      'the same field `load` through this one component - no further card, list or page shows the score',
   },
   // the usage strip (`usage-strip.tsx`), mounted through its slot
   UsageSlot: {
@@ -189,6 +203,13 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       "an operation as an event of the conversation at its time, and in the task's register of operations with its " +
       'pages ("Load more") and its detail drawer',
   },
+  // the memory and CPU timeline of one ended job (JOB-TIMELINE, `screens/monitoring/JobMemory.tsx`)
+  OpenJobMemory: {
+    modules: ['src/ui/chat-items/test.run.tsx', 'src/ui/chat-items/workvm.run.tsx', 'src/ui/task-tabs/ci/CiTab.tsx'],
+    reason:
+      'the timeline of a different job, each at the place of that job: an ended test run and an ended command of ' +
+      'workvm_exec on their cards of the conversation, an ended CI check on its row in the tab "CI" (ADR-691)',
+  },
   // a row of "The organization's subscriptions" in "Model access and quotas"
   Subscription: {
     modules: ['src/ui/settings/sections/model-quotas/index.tsx'],
@@ -215,11 +236,15 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    // the way back of its sub-pages while the subscriptions are read
+    'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
   ],
   '/subscriptions/manage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the way back of its full list
+    'src/ui/subscriptions/SubscriptionManager.tsx',
   ],
   '/subscriptions/access': [
     'src/ui/screens/home/Actions.tsx',
@@ -246,6 +271,40 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
+};
+
+/** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
+ *  is a route below its landing page, rendered by one module – with the shared sub-page shell (`FullListPage`) unless
+ *  `own` names why the page keeps a presentation of its own. */
+const SUB_PAGES: Readonly<
+  Record<string, { readonly landing: string; readonly module: string; readonly own?: string }>
+> = {
+  '/subscriptions/all': {
+    landing: '/subscriptions',
+    // the shared shell around a body of its own: the three levels of `SectionList` (ADR-091 section 3)
+    module: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  },
+  '/subscriptions/usage/all': {
+    landing: '/subscriptions/usage',
+    module: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
+  },
+  '/subscriptions/usage/:subscription': {
+    landing: '/subscriptions/usage',
+    module: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
+  },
+  '/subscriptions/manage/all': {
+    landing: '/subscriptions/manage',
+    module: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  },
+  '/platform/fleet/all': {
+    landing: '/platform/fleet',
+    module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  },
+  '/platform/fleet/:device': {
+    landing: '/platform/fleet',
+    module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+    own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
+  },
 };
 
 function sources(dir: string): string[] {
@@ -343,6 +402,27 @@ describe('the navigation tree', () => {
     expect(wrong).toEqual([]);
     // every page outside the main navigation is a route
     expect(Object.keys(OUTSIDE).filter((path) => !places.some((place) => place.path === path))).toEqual([]);
+  });
+
+  it('gives every full list its sub-page below its landing page, in the shared shell (ADR-796)', () => {
+    const routes = screenRoutes().map((route) => route.path);
+    const shell = /<FullListPage[\s/<>]/;
+    for (const [path, page] of Object.entries(SUB_PAGES)) {
+      expect(routes, path).toContain(path);
+      expect(routes, path).toContain(page.landing);
+      expect(path.startsWith(`${page.landing}/`), path).toBe(true);
+      const module = FILES.find((file) => file.path === page.module);
+      expect(module, page.module).toBeDefined();
+      if (page.own === undefined) expect(shell.test(module!.text), page.module).toBe(true);
+    }
+    // the shell is rendered by the modules of sub-pages only: a full list never stands on a landing page
+    const shells = FILES.filter((file) => shell.test(file.text) && !file.path.startsWith('src/ui/calm/')).map(
+      (file) => file.path,
+    );
+    const modules = Object.values(SUB_PAGES)
+      .filter((page) => page.own === undefined)
+      .map((page) => page.module);
+    expect(shells.sort()).toEqual([...new Set(modules)].sort());
   });
 
   it('names known categories only, and every category of the menu has pages', () => {

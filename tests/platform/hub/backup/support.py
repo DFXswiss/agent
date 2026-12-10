@@ -18,7 +18,7 @@ import secrets
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -32,7 +32,9 @@ from agent_hub.backup.export import line, signed_text, write_export
 from agent_hub.crypto import aead
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_encode, body_json, format_time
+from agent_hub.http.nonces import insert_nonce
 from agent_hub.storage import terminal
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.billing.support import PRICES
 from tests.platform.hub.conftest import (
     MIN_SERVER_VERSION,
@@ -126,6 +128,7 @@ class Estate:
         estate = cls(hub, scene, board, platform, enrolled.device_id, task, session)
         estate._events()
         estate._rows()
+        estate._kept()
         with hub.pool.connection() as connection:
             summarise(connection, hub.clock())  # the audit job's summary of the session's events (ADR-063)
         assert terminal.prune_all(hub.pool, hub.clock()).events == 2
@@ -423,6 +426,16 @@ class Estate:
                 "INSERT INTO hub.device_response (request_id, seq, envelope, created_at) VALUES (%s, 1, 'reply', %s)",
                 (request, now),
             ),
+            # one load measurement of the device (ADR-819 section 3: the append-only history behind its score)
+            (
+                "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score)"
+                " VALUES (%s, %s, 63, 47, 63)",
+                (device.id, now),
+            ),
+            (
+                "UPDATE hub.device SET load_score = 63, load_measured_at = %s WHERE id = %s",
+                (now, device.id),
+            ),
             (
                 "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes,"
                 " reachable, state, received_at) VALUES ('device', %s, %s, %s, 0.30000001192092896, 1024, true,"
@@ -512,6 +525,13 @@ class Estate:
                 "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis,"
                 " updated_at) VALUES (%s, 2, 100, 5000, 'provider', %s)",
                 (self.session, now),
+            ),
+            # the memory timeline of a job of the org's session (JOB-TIMELINE)
+            (
+                "INSERT INTO hub.job_memory (device_id, job_id, run_id, workvm_id, session_id, started_at, ended_at,"
+                " interval_ms, step_ms, peak_bytes, oom_kills, samples, received_at) VALUES (%s, 'j-0a1b2c3d4e5f',"
+                " 'tr-0a1b2c3d4e5f', 'wvm-0a1b2c3d', %s, %s, %s, 5000, 5000, 4096, 0, %s, %s)",
+                (device.id, self.session, now, now, Jsonb([[0, 1024, 8192, 0, 0, 0]]), now),
             ),
             (
                 "INSERT INTO hub.usage_model_counter (session_id, model_id, requests, input_tokens, cost_micro_usd)"
@@ -797,6 +817,174 @@ class Estate:
         with self.hub.pool.connection() as connection, connection.transaction():
             for statement, params in statements:
                 connection.execute(statement, params)
+
+    def _kept(self) -> None:
+        """Rule E-66: rows the hub removed or replaced (its archives and its row history), the last contact of the
+        devices, the VM start queue of a device the org owns and the UI counters."""
+        scene, now = self.scene, self.hub.clock()
+        device, org, wg = scene.device, scene.org, scene.wg
+        removed_object, removed_attachment = new_id(), new_id()
+        other_task = new_id()
+        queue = [
+            {"kind": "work", "task_id": self.task, "memory_mib": 2048, "cpus": 2, "since": format_time(now)},
+            {"kind": "work", "task_id": other_task, "memory_mib": 2048, "cpus": 2, "since": format_time(now)},
+            {"kind": "work", "task_id": None, "memory_mib": 2048, "cpus": None, "since": format_time(now)},
+        ]
+        statements: list[tuple[str, tuple[object, ...]]] = [
+            ("UPDATE hub.device SET owner_org = %s WHERE id = %s", (org, device.id)),
+            (
+                "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s, %s)",
+                (device.id, now, Jsonb({"work": 3}), Jsonb(queue)),
+            ),
+            # the next sample replaces the queue: the old one is kept in row_history
+            (
+                "UPDATE hub.device_vm_queue SET counts = %s, entries = %s, ts = ts + interval '1 s'",
+                (Jsonb({"work": 2}), Jsonb(queue[:2])),
+            ),
+            (
+                "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+                " VALUES (%s, 'hub-a', %s, %s) ON CONFLICT (device_id) DO NOTHING",
+                (device.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.ui_health_daily (day, version, view, reports, blocks, blocked_ms, max_bucket)"
+                " VALUES (%s, '0.1.0', 'home', 1, 1, 300, 1)",
+                (date(2026, 11, 21),),
+            ),
+            # a checkpoint, an attachment, a receipt and the monitoring rows the retention took (moved to archives)
+            (
+                "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, chunks,"
+                " size, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, 'uploading', 1, 40, %s, %s)",
+                (removed_object, org, wg, self.task, self.session, device.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.context_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, 0, %s, %s)",
+                (removed_object, bytes(40), hashlib.sha256(bytes(40)).digest()),
+            ),
+            ("DELETE FROM hub.context_object WHERE id = %s", (removed_object,)),
+            (
+                "INSERT INTO hub.attachment_object (id, org_id, wg_id, author_id, state, chunks, size, created_at,"
+                " updated_at) VALUES (%s, %s, %s, %s, 'uploading', 1, 40, %s, %s)",
+                (removed_attachment, org, wg, scene.writer.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.attachment_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, 0, %s, %s)",
+                (removed_attachment, bytes(40), hashlib.sha256(bytes(40)).digest()),
+            ),
+            ("DELETE FROM hub.attachment_object WHERE id = %s", (removed_attachment,)),
+            (
+                "INSERT INTO hub.outbox_receipt (device_id, origin_seq, item_kind, item_sha256, status, received_at)"
+                " VALUES (%s, 2, 'event', %s, 'ok', %s)",
+                (device.id, hashlib.sha256(b"old").digest(), now),
+            ),
+            ("DELETE FROM hub.outbox_receipt WHERE origin_seq = 2", ()),
+            (
+                "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, reachable, state, received_at)"
+                " VALUES ('device', %s, %s, %s, true, 'active', %s)",
+                (device.id, now - timedelta(days=1), device.id, now),
+            ),
+            ("DELETE FROM hub.metric_sample WHERE ts < %s", (now - timedelta(hours=7),)),
+            (
+                "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, reachable, state)"
+                " VALUES ('device', %s, %s, %s, 1, true, 'active')",
+                (device.id, datetime(2026, 8, 13, 12, 0, tzinfo=UTC), device.id),  # a bucket start 100 days back
+            ),
+            ("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - timedelta(days=90),)),
+            # a nonce that left the replay window (moved to its archive)
+            (
+                "INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'old-nonce', %s)",
+                (now - timedelta(hours=1),),
+            ),
+            ("DELETE FROM hub.request_nonce WHERE nonce = 'old-nonce'", ()),
+            # a ceremony of a user of the org with its secrets (exported without them)
+            (
+                "INSERT INTO hub.ceremony (id, kind, challenge, user_id, hub_value, created_at, expires_at)"
+                " VALUES (%s, 'add_passkey', %s, %s, %s, %s, %s)",
+                (new_id(), bytes([7] * 32), scene.writer.id, bytes([9] * 32), now, now + timedelta(seconds=300)),
+            ),
+            # a notification of the other org for a user of this one, removed: its history belongs to the other org
+            (
+                "INSERT INTO hub.notification (id, recipient_id, kind, org_id, created_at)"
+                " VALUES (%s, %s, 'task.idle', (SELECT id FROM hub.org WHERE id <> %s LIMIT 1), %s)",
+                (OTHER_NOTIFICATION, scene.writer.id, org, now),
+            ),
+            ("DELETE FROM hub.notification WHERE id = %s", (OTHER_NOTIFICATION,)),
+            # ceremonies before their user: of an invitation of the org, and a login (no org: the whole hub)
+            (
+                "INSERT INTO hub.invite (id, scope, kind, org_id, created_at, expires_at)"
+                " VALUES ('estate-invite', 'org', 'user', %s, %s, %s)",
+                (org, now, now + timedelta(days=1)),
+            ),
+            (
+                "INSERT INTO hub.ceremony (id, kind, challenge, invite_id, created_at, expires_at)"
+                " VALUES (%s, 'register', %s, 'estate-invite', %s, %s)",
+                (INVITE_CEREMONY, bytes([5] * 32), now, now + timedelta(seconds=300)),
+            ),
+            (
+                "INSERT INTO hub.ceremony (id, kind, challenge, hub_value, created_at, expires_at)"
+                " VALUES (%s, 'login', %s, %s, %s, %s)",
+                (LOGIN_CEREMONY, bytes([6] * 32), bytes([8] * 32), now, now + timedelta(seconds=300)),
+            ),
+        ]
+        with self.hub.pool.connection() as connection, connection.transaction():
+            for statement, params in statements:
+                connection.execute(statement, params)
+        self._nonces()
+
+    def _nonces(self) -> None:
+        """Request nonces of the org's device, user and agent and of the other org's (rule E-66: each goes to its
+        owner's export; the nonces of the platform root to every export)."""
+        scene, now = self.scene, self.hub.clock()
+        other = self.other_org
+        foreign_device = new_id()
+        own_agent = stored_agent(self.hub, UUID(scene.writer.id))
+        foreign_agent = stored_agent(self.hub, UUID(scene.stranger.id))
+        with self.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s)", (foreign_device, now)
+            )
+            connection.execute(
+                "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
+                " arch, capacity, updated_at, features) SELECT %s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'macos',"
+                " 'arm64', '{}', %s, ARRAY[]::text[]",
+                (foreign_device, secrets.token_bytes(32), secrets.token_bytes(32), other, now, now),
+            )
+            sessions = dict(
+                connection.execute(
+                    "SELECT user_id::text, min(key_id) FROM hub.browser_session WHERE user_id = ANY(%s::uuid[])"
+                    " GROUP BY user_id",
+                    ([scene.writer.id, scene.stranger.id],),
+                ).fetchall()
+            )
+        keys = {
+            "own": [
+                sessions[scene.writer.id],
+                own_agent.key_id,
+                "device." + UUID(scene.device.id).hex,
+                "platform-root",
+            ],
+            "foreign": [
+                sessions[scene.stranger.id],
+                foreign_agent.key_id,
+                "device." + UUID(foreign_device).hex,
+            ],
+        }
+        for key in [*keys["own"], *keys["foreign"]]:
+            assert insert_nonce(self.hub.pool, key, f"estate-{len(key)}-{key[-6:]}", now - timedelta(seconds=1))
+        # the other org's session nonce left the window: it is in the archive, still the other org's
+        with self.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("DELETE FROM hub.request_nonce WHERE key_id = %s", (keys["foreign"][0],))
+        NONCE_KEYS.update(keys)
+
+
+OTHER_NOTIFICATION = "01930028-0000-7000-8000-0000000000c5"
+"""A removed notification of the other org for the writer (rule E-66: its history is the other org's)."""
+INVITE_CEREMONY = "01930028-0000-7000-8000-0000000000c6"
+"""A ceremony of an invitation of the estate's org, before its user (exported to that org)."""
+LOGIN_CEREMONY = "01930028-0000-7000-8000-0000000000c7"
+"""A login ceremony (no user, pairing or invitation: it belongs to no org and goes into no export)."""
+NONCE_KEYS: dict[str, list[str]] = {}
+"""The key IDs of the estate's nonces: `own` (the org's and the hub's) and `foreign` (the other org's)."""
 
 
 # --- files -----------------------------------------------------------------------------------------------------------

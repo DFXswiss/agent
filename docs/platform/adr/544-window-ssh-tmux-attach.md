@@ -1,6 +1,7 @@
 # ADR-544: The window of a cloud task is a real tmux attach over OpenSSH to the session's pane, relayed through the hub
 
-Status: Accepted (2026-12-03); stacked on the E-52 change of ADR-484 (pull request #505)
+Status: Accepted (2026-12-03); stacked on the E-52 change of ADR-484 (pull request #505); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
+(2026-12-05): a typed turn acts as the agent of its task, its writer is named in the audit.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): "Files into the window" - with P7 the files are fetched, opened and sealed to the session's guest like the attachments of a prompt, and the runner device carries ciphertext (§4a). The SSH stream of the window stays end to end between the person and the VM. Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [E-56](../KONZEPT.md#e-56), [E-51](../KONZEPT.md#e-51), [E-52](../KONZEPT.md#e-52), [E-46](../KONZEPT.md#e-46), [E-49](../KONZEPT.md#e-49), [E-50](../KONZEPT.md#e-50), [§10](../KONZEPT.md#k-10)
@@ -139,8 +140,8 @@ said "ja". Now:
   task. The device trusts the hub's access decision as it trusts its queue of prompts: the hub is the authority on
   rights (03-api.md section 3); a hub that lied could only grant what a prompt of that person could do as well.
 - **What a connection can do:** type into one pane of Claude Code, which runs inside the session's sandbox under the
-  platform harness and hooks ([§10](../KONZEPT.md#k-10) unchanged); a typed turn acts for nobody (E-52: no personal
-  credential). It gets no shell in the VM, no port or agent forwarding and no other session: `ForceCommand` and the key
+  platform harness and hooks ([§10](../KONZEPT.md#k-10) unchanged); a typed turn acts as the agent of its task like
+  every turn and names the attached writer in the audit (changed 2026-12-05 by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md), [E-72](../KONZEPT.md#e-72)). It gets no shell in the VM, no port or agent forwarding and no other session: `ForceCommand` and the key
   option `command=` fix the program, `restrict` removes every forwarding, the reduced key tables remove tmux's command
   prompt, menus and windows. A reader's client is read-only in tmux itself.
 - **What the platform sees:** the hub and the runner pass on SSH's ciphertext inside the tunnel's AES-GCM records
@@ -257,9 +258,11 @@ warum? Ein Unteragent wird ja auch ganz normal als Claude Code gestartet." Pull 
    (`sessions/consume.py`, HOT-40). A person who types at once after the end
    does not hold back the parent's `subagent.finished` either: the end of a `working` child's newest instruction that
    was not handled yet is handled at once (`Turns.ended_unhandled`). Which operations
-   the agent may use in it follows the same rule as a typed turn in the main session: the rule of task 01a24211
-   (pull request #636, "the agent acts as the agent of its task"); until that is merged, a typed turn of a subagent has
-   no acting person, like one of the main session ([E-52](../KONZEPT.md#e-52)). Nothing here depends on the depth.
+   the agent may use in it follows the same rule as a typed turn in the main session: the agent acts as the agent of
+   its task ([E-72](../KONZEPT.md#e-72), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)), so the access
+   does not depend on the depth. Only the audit differs: a typed turn of a subagent names no person (a child's
+   accepted prompt that is no instruction of its parent has no acting user, `credentials.acting.instruction_accepted`),
+   while one of the main session names the one writer attached to its pane (ADR-636 point 5).
 4. **`window open TASK --session SESSION`** (`agent_platform.window`): the window of that session of the task. It
    connects again after a break like the task's window, and closes once that session ended instead of waiting for the
    task's next main session. A session that is not the task's is refused (`session_not_in_task`).

@@ -29,10 +29,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/CategoryNav.tsx': { count: 1, reason: 'the pages of one category of the navigation (a handful)' },
   'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
-  'src/ui/subscriptions/SubscriptionManager.tsx': {
-    count: 1,
-    reason: 'subscriptions of the user (at most 200, ADR-090)',
-  },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
@@ -135,10 +131,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'workgroups of one release (at most 50, ADR-099 section 3)',
   },
-  'src/ui/settings/sections/mailboxes/Release.tsx': {
-    count: 1,
-    reason: "workgroups of the user's organizations with explicit access and the released ones (at most 50)",
-  },
   'src/ui/settings/sections/credentials/DevicePicker.tsx': {
     count: 1,
     reason: 'native <option>s of the devices of the account (one element each, no layout per row)',
@@ -147,9 +139,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the devices of the account (one element each, no layout per row)',
   },
-  'src/ui/settings/sections/github/Accounts.tsx': {
+  'src/ui/settings/ReleaseChoice.tsx': {
     count: 1,
-    reason: 'GitHub accounts of one account, each connected by an explicit sign-in at GitHub (administrative set)',
+    reason:
+      "workgroups of the user's organizations with explicit access and the released ones (at most 50; mailbox and GitHub release, ADR-099, ADR-636)",
+  },
+  'src/ui/settings/sections/github/Accounts.tsx': {
+    count: 2,
+    reason:
+      'GitHub accounts of one account, each connected by an explicit sign-in at GitHub (administrative set), and the' +
+      ' workgroups of a release that could not follow the primary mark (at most 50, `MAX_GITHUB_WGS`, ADR-636)',
   },
   'src/ui/composer/IdentityChoice.tsx': {
     count: 1,
@@ -318,11 +317,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'real table (header cells, rows, cells)',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 4,
+    count: 3,
     reason:
       "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the six fixed VM " +
-      "groups of one device, the VMs of one group (bounded by the device's VM limit) and the orgs one platform " +
-      'device serves (administrative assignments); the devices themselves are a WindowedList',
+      'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
+      'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
   'src/ui/screens/monitoring/EntityCharts.tsx': {
     count: 1,
@@ -503,10 +502,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'of the page (DFX Workspace, View only), and the counted windows of one subscription (5 hours and week, or the ' +
       'week of Fable: at most 3)',
   },
-  'src/ui/screens/subscriptions/SubscriptionsScreen.tsx': {
-    count: 1,
-    reason: 'the three orders of "Sorted by" (alphabetical, least free, usable again: a closed set)',
-  },
   'src/ui/subscriptions/Why.tsx': {
     count: 3,
     reason:
@@ -524,12 +519,40 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the milestones of the preview (ADR-091 section 3d): one table per line of the chart – the two categories by ' +
       'provider (a closed set) – with its three marks (50, 75 and 100 % free)',
   },
-  'src/ui/subscriptions/UsageOverview.tsx': {
-    count: 5,
+  'src/ui/subscriptions/UsageParts.tsx': {
+    count: 1,
     reason:
-      'the three periods and the fixed columns, the subscriptions of one answer (the own ones, at most 200, and those ' +
-      'of others the user used), the people who used one subscription in the span (ADR-103) and the latest sessions ' +
-      'of one person (at most SESSIONS_SHOWN = 10, ADR-103 section 5; the agent tool lists every one)',
+      'the three periods of "Who used how much" (a closed set); its subscriptions are an OverviewList (at most 10) ' +
+      'and a WindowedList on their sub-page',
+  },
+  'src/ui/subscriptions/UsagePeople.tsx': {
+    count: 1,
+    reason:
+      'the five kinds of a token count (input, output, cache read, cache write, total: a closed set, ADR-103); the ' +
+      'people of a subscription and the sessions of a person are WindowedLists',
+  },
+  // the shared building blocks of calm pages (ADR-796)
+  'src/ui/calm/Overview.tsx': {
+    count: 2,
+    reason:
+      'the summary figures of an overview (at most OVERVIEW_FIGURES = 6) and the first rows of a list on a landing ' +
+      'page (at most OVERVIEW_LIMIT = 10; the whole list is a WindowedList on its sub-page, FullListPage)',
+  },
+  'src/ui/calm/ResponsiveTable.tsx': {
+    count: 3,
+    reason:
+      'a real table of the first rows of a list on a landing page (at most OVERVIEW_LIMIT = 10): the header cells ' +
+      'and the cells of its columns (a closed list of its caller) and the rows',
+  },
+  'src/ui/calm/FilterBar.tsx': {
+    count: 3,
+    reason:
+      'the filters of one sub-page (a closed list of its caller): the visible selects (at most three) and those of ' +
+      'the sheet "More filters", the chips of the active ones, and the native <option>s of one filter',
+  },
+  'src/ui/calm/FullListPage.tsx': {
+    count: 1,
+    reason: 'native <option>s of the orders of one sub-page (a closed list of its caller); the rows are a WindowedList',
   },
 };
 

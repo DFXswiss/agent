@@ -12,7 +12,7 @@ import pytest
 
 from agent_guest import contract_version
 from agent_runner.contexts import store, vm_retire
-from agent_runner.contexts.checkpoint import MAX_ATTEMPTS, Checkpointer, current_key, retry_delay
+from agent_runner.contexts.checkpoint import MAX_ATTEMPTS, Checkpointer, current_key, declares_size, retry_delay
 from agent_runner.contexts.session_state import OBSERVERS
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode
@@ -103,6 +103,27 @@ def test_an_idle_main_session_is_checkpointed_uploaded_and_committed(rig: Rig) -
         assert await Checkpointer(ck.contexts).take(again) == "identical"
         assert len(await objects(ck)) == 1
         assert any("checkpoint_identical" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_the_export_names_the_session_folder_s_key_to_a_guest_that_encrypts_it(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-776 section 4: an ended session's folder is locked after a restart of its VM; the export brings the key."""
+
+    async def fscrypt_guest(_db: Any, _vm_id: Any, feature: Any) -> bool:
+        return bool(feature == guest_features.FSCRYPT)
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "taken"
+        assert ck.guest.export_keys[sid] is None  # a guest of an older golden: no key
+        monkeypatch.setattr(guest_features, "current_guest", fscrypt_guest)
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"
+        key = ck.guest.export_keys[sid]
+        assert key is not None
+        assert len(key) == 86
 
     run(rig, body)
 
@@ -363,6 +384,49 @@ def test_upload_failures_are_retried_or_refused_and_a_missing_commit_is_resumed(
         assert (await objects(ck))[0].state == "committed"
 
     run(rig, body)
+
+
+def test_the_object_size_goes_only_to_a_hub_that_takes_it(rig: Rig) -> None:
+    """ADR-111 addendum "a refused checkpoint stores nothing": with the section `contexts` in the desired state every
+    chunk names the object's sealed size, so the hub refuses an object above its limit before it stores a chunk; an
+    older hub (no section) gets no `size`, which it would refuse."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        senv = ck.pk.kit.session_env
+        senv.desired = {**(senv.desired or {})}
+        senv.desired.pop("contexts", None)
+        assert await taken(ck, sid) == "taken"
+        assert ck.store.put_bodies
+        assert all("size" not in item for item in ck.store.put_bodies)
+        ck.store.put_bodies.clear()
+        senv.desired = {**senv.desired, "contexts": {"api": 1, "max_object_bytes": 1, "log_max_object_bytes": 1}}
+        ck.guest.archives[sid] = archive(work={"notes.txt": b"another turn"})
+        assert await taken(ck, sid) == "taken"
+        newest = (await objects(ck))[0]
+        assert ck.store.put_bodies
+        assert {item["size"] for item in ck.store.put_bodies} == {int(newest.manifest["size"])}
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("desired", "expected"),
+    [
+        (None, False),
+        ({}, False),
+        ({"contexts": None}, False),
+        ({"contexts": []}, False),
+        ({"contexts": {}}, False),
+        ({"contexts": {"api": 0}}, False),
+        ({"contexts": {"api": True}}, False),
+        ({"contexts": {"api": "1"}}, False),
+        ({"contexts": {"api": 1}}, True),
+        ({"contexts": {"api": 2, "max_object_bytes": 5}}, True),
+    ],
+)
+def test_declares_size(desired: Any, expected: bool) -> None:
+    assert declares_size(desired) is expected
 
 
 def test_upload_refusals_and_transport_errors(rig: Rig) -> None:

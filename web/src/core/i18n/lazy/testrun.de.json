@@ -29,5 +29,15 @@
   "summary.skipped": "{count} übersprungen",
   "tail": "Letzte Ausgabe",
   "tail.empty": "Keine Ausgabe.",
-  "log": "Log öffnen"
+  "log": "Log öffnen",
+  "memory.open": "Speicherverlauf",
+  "memory.title": "Speicher des Laufs",
+  "memory.none": "Für diesen Lauf gibt es (noch) keinen Speicherverlauf: er kommt einige Sekunden nach dem Ende.",
+  "memory.job": "Lauf",
+  "pressure.peak": "Höchster Druck {value}",
+  "pressure.title": "Speicherdruck in der VM",
+  "pressure.some": "Teilweise blockiert",
+  "pressure.full": "Voll blockiert",
+  "cpu.title": "CPU des Laufs",
+  "cpu.job": "Genutzte Kerne"
 }

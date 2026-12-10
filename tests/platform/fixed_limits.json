@@ -362,7 +362,8 @@
   },
   "src/agent_hub/contexts/routes.py": {
    "LIST_MAX": "page",
-   "MAX_EPOCH": "integer"
+   "MAX_EPOCH": "integer",
+   "MAX_SAFE": "integer"
   },
   "src/agent_hub/contexts/start_failures.py": {
    "FAILURES_MAX": "retry"
@@ -943,6 +944,9 @@
    "MAX_FILE": "size",
    "MAX_TOTAL": "answer"
   },
+  "src/agent_runner/github/connect_store.py": {
+   "MAX_RELEASE": "answer"
+  },
   "src/agent_runner/github/device_flow.py": {
    "MAX_EXPIRES": "integer",
    "MAX_INTERVAL": "time",
@@ -1165,6 +1169,12 @@
    "MAX_TEXT": "size",
    "MAX_TO": "size",
    "limit": "page"
+  },
+  "src/agent_runner/metrics/cpu.py": {
+   "MAX_COUNT": "integer",
+   "MAX_LOAD": "integer",
+   "MAX_VCPUS": "integer",
+   "PROBE_LIMIT": "size"
   },
   "src/agent_runner/metrics/memory.py": {
    "MAX_COUNT": "integer"
@@ -1572,6 +1582,14 @@
    "_MAX_PORT": "integer",
    "_MAX_UID": "integer"
   },
+  "src/agent_runner/workvm/jobmemory.py": {
+   "FETCH_LIMIT": "size",
+   "MAX_COUNT": "integer",
+   "MAX_INTERVAL_MS": "time",
+   "MAX_POINTS": "answer",
+   "MAX_STEP_MS": "integer",
+   "MAX_TIME_MS": "time"
+  },
   "src/agent_runner/workvm/jobs.py": {
    "HEADER_LIMIT": "page",
    "LIST_LIMIT": "page",
@@ -1875,6 +1893,9 @@
   "contracts/api/device-ci-handovers-room.request.json": {
    "/properties/memory_mib/maximum": "integer"
   },
+  "contracts/api/device-context-chunk-put.request.json": {
+   "/properties/size/maximum": "integer"
+  },
   "contracts/api/device-github-identities-list.response.json": {
    "/properties/identities/maxItems": "open"
   },
@@ -2073,6 +2094,19 @@
    "/properties/passkeys/maxItems": "answer",
    "/properties/platform_roles/maxItems": "answer"
   },
+  "contracts/api/monitoring-job.response.json": {
+   "/properties/cores/items/anyOf/0/maximum": "integer",
+   "/properties/cores/maxItems": "answer",
+   "/properties/interval_ms/maximum": "time",
+   "/properties/samples/items/items/anyOf/0/maximum": "integer",
+   "/properties/samples/items/maxItems": "answer",
+   "/properties/samples/maxItems": "answer",
+   "/properties/step_ms/maximum": "time",
+   "/properties/summary/properties/max_job_cores/anyOf/0/maximum": "integer",
+   "/properties/summary/properties/max_psi_some_avg10/anyOf/0/maximum": "integer",
+   "/properties/summary/properties/missing/maximum": "answer",
+   "/properties/summary/properties/points/maximum": "answer"
+  },
   "contracts/api/monitoring-overview.response.json": {
    "/properties/devices/maxItems": "answer",
    "/properties/sessions/maxItems": "answer",
@@ -2096,7 +2130,10 @@
    "/$defs/github_choice/properties/usable/maxItems": "answer",
    "/$defs/github_choice/properties/usable_others/maxItems": "answer",
    "/$defs/memory_use/properties/share/maximum": "integer",
-   "/$defs/cpu_use/anyOf/0/properties/share/maximum": "integer",
+   "/$defs/metric_sample/properties/cpu_busy_ratio/anyOf/0/maximum": "integer",
+   "/$defs/metric_sample/properties/cpu_job_busy_ratio/anyOf/0/maximum": "integer",
+   "/$defs/metric_sample/properties/cpu_psi_some_avg10/anyOf/0/maximum": "integer",
+   "/$defs/metric_sample/properties/load1/anyOf/0/maximum": "integer",
    "/$defs/metric_sample/properties/cpus/maximum": "integer",
    "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
    "/$defs/psi_percent/anyOf/0/maximum": "integer",
@@ -2453,6 +2490,7 @@
    "/properties/attempts/maximum": "integer"
   },
   "contracts/audit/session.context_refused.json": {
+   "/properties/declared/maximum": "integer",
    "/properties/limit/maximum": "integer",
    "/properties/requested/maximum": "integer",
    "/properties/used/maximum": "integer"
@@ -2472,6 +2510,7 @@
    "/$defs/capacity_reasons/maxItems": "answer",
    "/$defs/device_task_mode/properties/version/maximum": "integer",
    "/$defs/error/properties/detail/properties/modes/maxItems": "answer",
+   "/$defs/load_pct/maximum": "integer",
    "/$defs/mode_driver_state/properties/counters/additionalProperties/maximum": "integer",
    "/$defs/mode_driver_state/properties/counters/maxProperties": "answer",
    "/$defs/task_mode/properties/version/maximum": "integer",
@@ -2511,7 +2550,8 @@
   "contracts/credentials/github.json": {
    "/$defs/app_form/properties/app/properties/installations/maxItems": "answer",
    "/$defs/app_form/properties/scopes/maxItems": "answer",
-   "/$defs/token_form/properties/scopes/maxItems": "answer"
+   "/$defs/token_form/properties/scopes/maxItems": "answer",
+   "/$defs/token_form/properties/use/properties/wgs/maxItems": "answer"
   },
   "contracts/credentials/mailbox.json": {
    "/properties/imap_port/maximum": "integer",
@@ -2576,6 +2616,7 @@
    "/$defs/body_usage/properties/status/maximum": "integer"
   },
   "contracts/guest/objects.json": {
+   "/$defs/vm_metrics/properties/cpu_psi_some_avg10/maximum": "integer",
    "/$defs/psi_percent/maximum": "integer"
   },
   "contracts/guest/orchestrator-export.response.json": {
@@ -2808,6 +2849,9 @@
    "/$defs/body_audit/oneOf/29/properties/detail/properties/rows/maximum": "page",
    "/$defs/body_audit/oneOf/31/properties/detail/properties/duration_ms/anyOf/0/maximum": "integer",
    "/$defs/body_audit/oneOf/33/properties/detail/properties/attempts/maximum": "integer",
+   "/$defs/body_job_memory/properties/interval_ms/maximum": "time",
+   "/$defs/body_job_memory/properties/samples/maxItems": "answer",
+   "/$defs/body_job_memory/properties/step_ms/maximum": "time",
    "/$defs/body_metrics/properties/samples/maxItems": "answer",
    "/$defs/body_operator_quota/properties/subscriptions/maxItems": "answer",
    "/$defs/body_quota/anyOf/0/properties/windows/maxItems": "answer",
@@ -2816,7 +2860,13 @@
    "/$defs/body_runtime/properties/memory_mib/maximum": "integer",
    "/$defs/body_runtime/properties/runtime_ms/maximum": "time",
    "/$defs/body_vm_state/properties/cpus/maximum": "integer",
+   "/$defs/job_memory_point/items/anyOf/0/maximum": "integer",
+   "/$defs/job_memory_point/maxItems": "answer",
+   "/$defs/metric_sample/properties/cpu_busy_ratio/anyOf/0/maximum": "integer",
+   "/$defs/metric_sample/properties/cpu_job_busy_ratio/anyOf/0/maximum": "integer",
+   "/$defs/metric_sample/properties/cpu_psi_some_avg10/anyOf/0/maximum": "integer",
    "/$defs/metric_sample/properties/cpus/maximum": "integer",
+   "/$defs/metric_sample/properties/load1/anyOf/0/maximum": "integer",
    "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
    "/$defs/operator_subscription/properties/windows/maxItems": "answer",
    "/$defs/psi_percent/anyOf/0/maximum": "integer",

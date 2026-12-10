@@ -5,9 +5,11 @@ section 3), `metric_rollup` one row per entity and 5-minute bucket for 90 days.
 A bucket starts at a multiple of 300 s since the epoch and holds the samples with `bucket <= ts < bucket + 300 s`.
 Per bucket the rollup keeps
 
-- gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`): the average and the maximum of the non-null
-  values (null when the bucket has none);
-- counters (`net_rx_bytes`, `net_tx_bytes`) and `uptime_seconds`: the value of the newest sample that has one;
+- gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`; the CPU health of CPU-HEALTH:
+  `cpu_busy_ratio`, `cpu_job_busy_ratio`, `cpu_psi_some_avg10`, `load1`; the memory inside a VM, `MEMORY_GAUGES`):
+  the average and the maximum of the non-null values (null when the bucket has none);
+- counters (`net_rx_bytes`, `net_tx_bytes`, `cpu_psi_some_total_usec`, `oom_kills` of the memory inside a VM) and
+  `uptime_seconds`: the value of the newest sample that has one;
 - `reachable`, `state` and `device_id`: the newest sample's value; `samples`: the number of samples.
 
 The samples of a work VM that did not run (`RAN`) are left out: a bucket with only such samples has no rollup.
@@ -16,10 +18,13 @@ The samples of a work VM that did not run (`RAN`) are left out: a bucket with on
 at a time across hub processes), recomputes from the raw rows every bucket touched by a sample received since the
 cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
 the start of its transaction and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
-short steps) and rollups older than 90 days. Recomputing is
-idempotent; after an outage the pass catches up with everything received meanwhile. A bucket that already has a rollup
-is only replaced while all its raw samples are still kept (bucket start within the raw retention): a late sample of an
-older bucket would otherwise replace the complete rollup by one built from that sample alone.
+short steps) and rollups older than 90 days. A pruned row moves to `hub.metric_sample_removed` or
+`hub.metric_rollup_removed` (rule E-66, migration `20261210092541_removed_archives`): the retention bounds what the
+readers of the live tables load, nothing is lost. The timelines of jobs (`hub.job_memory`, JOB-TIMELINE) are kept as
+they are: no job prunes them (E-66). Recomputing is idempotent; after an outage the pass catches up with everything
+received meanwhile. A bucket that already has a rollup is only replaced while all its raw samples are still kept
+(bucket start within the raw retention): a late sample of an older bucket would otherwise replace the complete rollup
+by one built from that sample alone.
 
 The totals of a task (ADR-477 section 2): in the same transaction the pass folds the rollups of sessions and work VMs
 that became final - buckets that start before the start of the bucket at the raw retention's edge - into
@@ -44,10 +49,21 @@ RAW_RETENTION = timedelta(hours=7)
 """An hour above the longest raw range of the web (6 h, step 60): its window ends up to a step after the browser's
 clock, and the request reaches the hub later - the start must stay within the raw retention by the hub's clock."""
 PRUNE_BATCH = 50_000
-"""Raw rows removed per pass at most (the job runs every 5 minutes; `storage-cleanup` removes a backlog in steps)."""
+"""Raw rows moved to the archive per pass at most (the job runs every 5 minutes, so a backlog goes in steps)."""
 ROLLUP_RETENTION = timedelta(days=90)
 LATE_COMMIT_SECONDS = 300
 
+MEMORY_GAUGES = (
+    "guest_mem_total_bytes",
+    "guest_mem_available_bytes",
+    "swap_total_bytes",
+    "mem_psi_some_avg10",
+    "mem_psi_full_avg10",
+    "mem_psi_some_avg60",
+    "mem_psi_full_avg60",
+)
+"""The memory inside a VM or work VM kept as series (08-monitoring.md section 1.1, migration
+`20261210090918_cpu_health`); its counter `oom_kills` is one of `LAST_VALUES`."""
 GAUGES = (
     "cpu_ratio",
     "mem_used_bytes",
@@ -56,10 +72,38 @@ GAUGES = (
     "disk_limit_bytes",
     "free_vm_slots",
     "free_mem_bytes",
+    "cpu_busy_ratio",
+    "cpu_job_busy_ratio",
+    "cpu_psi_some_avg10",
+    "load1",
+    *MEMORY_GAUGES,
 )
-LAST_VALUES = ("net_rx_bytes", "net_tx_bytes", "uptime_seconds")
-# Integer gauges are stored rounded; the averages of `cpu_ratio` and `free_vm_slots` are `real` columns.
-_REAL_AVERAGES = frozenset({"cpu_ratio", "free_vm_slots"})
+LAST_VALUES = ("net_rx_bytes", "net_tx_bytes", "uptime_seconds", "cpu_psi_some_total_usec", "oom_kills")
+# Integer gauges are stored rounded; the averages of `cpu_ratio`, `free_vm_slots`, the CPU health (CPU-HEALTH: busy
+# shares, CPU pressure, load) and the memory pressure inside a VM are `real` columns.
+_REAL_AVERAGES = frozenset(
+    {
+        "cpu_ratio",
+        "free_vm_slots",
+        "cpu_busy_ratio",
+        "cpu_job_busy_ratio",
+        "cpu_psi_some_avg10",
+        "load1",
+        *(name for name in MEMORY_GAUGES if name.startswith("mem_psi_")),
+    }
+)
+_ROUNDED_AVERAGES = _REAL_AVERAGES - {"cpu_ratio", "free_vm_slots"}
+"""The `real` averages of CPU-HEALTH and of the memory inside a VM, computed in `numeric` and rounded to 6 decimals:
+the `float8` average of subnormal `real` samples (a forged tiny value) cannot be cast back to `real` and would abort
+every rollup pass. `cpu_ratio` and `free_vm_slots` keep their plain `avg`."""
+
+
+def _average(name: str) -> str:
+    if name in _ROUNDED_AVERAGES:
+        return f"round(avg(s.{name})::numeric, 6)::real"
+    if name in _REAL_AVERAGES:
+        return f"avg(s.{name})"
+    return f"round(avg(s.{name}))::bigint"
 
 
 def bucket_start(moment: datetime) -> datetime:
@@ -72,9 +116,8 @@ def _aggregates() -> tuple[list[str], list[str]]:
     columns: list[str] = []
     values: list[str] = []
     for name in GAUGES:
-        average = f"avg(s.{name})" if name in _REAL_AVERAGES else f"round(avg(s.{name}))::bigint"
         columns += [f"{name}_avg", f"{name}_max"]
-        values += [average, f"max(s.{name})"]
+        values += [_average(name), f"max(s.{name})"]
     for name in LAST_VALUES:
         columns.append(name)
         values.append(f"(array_agg(s.{name} ORDER BY s.ts DESC) FILTER (WHERE s.{name} IS NOT NULL))[1]")

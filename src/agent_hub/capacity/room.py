@@ -1,15 +1,17 @@
-"""Short and room (ADR-631 section 1) in the terms of ADR-626, from the current inputs of the hub only: every hub
-process judges alike.
+"""Short and room (ADR-631 section 1) in the terms ADR-819 gave them, from the current inputs of the hub only: every
+hub process judges alike.
 
-- A device is **short** (`is_short`) while it is over its bound (`over_bound`) and its VM start queue (VM-QUEUE,
-  `hub.device_vm_queue`, `agent_hub.monitoring.vm_queue`, not stale) holds a work start (kind `work`) that had waited
-  longer than the scheduler's `WORK_WAIT_SECONDS` (`agent_hub.scheduler.core`, the runner's alarm bound) when the
-  device sampled it, judged per entry as the scheduler does (`agent_hub.scheduler.load.waited_long`).
-- A device **has room for a task** (`has_room`) when it is one of the scheduler's candidates for the task without the
+- A device is **short** (`is_short`) while its capacity warning is on (`Capacity.low`) and its VM start queue
+  (VM-QUEUE, `hub.device_vm_queue`; fresh: sampled within the monitoring's stale bound of the hub's clock, behind or
+  ahead, judged by the database, `fresh_queues`) holds a work start (kind `work`) that
+  had waited longer than `SLOW_QUEUE_SECONDS` (the runner's alarm bound) when the device sampled it, judged per entry
+  (`waited_long`). "Short" is ADR-631's term for moving what a task already has; it is no key of the placement, which
+  orders the devices by their load score alone (ADR-819).
+- A device **has room for a task** when it is one of the scheduler's candidates for the task without the
   task's device (`agent_hub.scheduler.load.elsewhere`, the candidates `failover.sweep.target` judges; each one is
-  tested, in scheduler order), it is at least one headroom step (`CPU_STEP_PCT`) below its CPU bound with its starts
-  in flight (`Candidate.cpu_headroom_pct`), it is not short of memory (`Capacity.memory_short`), and its free RAM
-  covers the task's work VMs at their sizes
+  tested, in scheduler order: the lowest load score first), it is eligible for the task as the scheduler judges it
+  (`eligible`, `agent_hub.scheduler.core.judge`: a fresh load score among the points), its capacity warning is off,
+  and its free RAM (`has_room`) covers the task's work VMs at their sizes
   (`need_mib`: the newest `mem_limit_bytes` sample of each live work VM of the task that its session's own device took
   within `FRESH_SAMPLE`, plus the task's starts waiting in a fresh VM start queue - or, while a move books it, at
   least the need stored at the release request, `release_need_mib`) plus everything already **booked** on it
@@ -19,13 +21,9 @@ process judges alike.
   (`agent_hub.operations.placement.room`) and the handover (`agent_hub.handover.target.pick`) read the same
   `booked_mib`, so a move, a child and a handed run never count the same room twice.
 
-"Over its bound" is ADR-626's pair of keys the scheduler orders by (`agent_hub.scheduler.core`): the CPU load with the
-starts in flight over the admission's bound (`Candidate.cpu_over`: the device's sessions that do not work yet,
-`agent_hub.scheduler.load.starting`, each `SESSION_LOAD_PCT` of one core) or the memory half of the capacity warning
-(`Capacity.memory_short`). "Free RAM" is `Capacity.host_free_mib` (`memory_free_mib` less the work VMs waiting in the
-device's queue). A runner that reports no CPU load counts as on its bound (headroom 0, ADR-626), so it is never over it
-and never has room. A device is judged as the scheduler's `Candidate`: a candidate of `load.elsewhere` as it is, the
-task's own device with its starts in flight (`Device.candidate`).
+"Free RAM" is `Capacity.host_free_mib` (`memory_free_mib` less the work VMs waiting in the device's queue). A device
+without a fresh load score is not eligible and so never has room, whatever its RAM (ADR-819 section 6); the terms of
+the former order of the devices (the CPU over its bound with the starts in flight, the headroom step) are gone.
 
 Both writers of a mark compute the candidates and their room first (`plan`, no lock), and only then, under the global
 audit lock, re-read the bookings and take the first candidate that still has room (`pick`): no round and no hub
@@ -34,87 +32,119 @@ process counts the same room twice.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.crypto.encoding import parse_time
-from agent_hub.monitoring.read import SESSION_GRACE
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS
 from agent_hub.monitoring.vm_queue import queues
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import CPU_STEP_PCT, Candidate, Capacity, Placement, ranked
+from agent_hub.scheduler.core import Candidate, Capacity, Fit, Placement, judge
 
 Connection = psycopg.Connection[Any]
 MIB = 1024 * 1024
+SLOW_QUEUE_SECONDS = 60
+"""A start that had waited longer than this in a device's VM start queue is slow: the bound of the runner's own alarm
+(`agent_runner.workvm.manager.SLOW_QUEUE_SECONDS`, owner 2026-12-03: an overload is a bug)."""
+WORK = "work"
+"""The VM-QUEUE kind of a work VM start."""
+WORK_KINDS = frozenset({WORK})
+"""The starts that make a device short for a task or a test run: work starts only (a CI check also waits behind CI
+starts, `agent_hub.handover.target.CI_KINDS`)."""
+Queue = tuple[datetime, object]
+"""The sample time and the entries of a device's fresh VM start queue, as stored (`fresh_queues`)."""
 
 
 @dataclass(frozen=True)
 class Device:
-    """What the hub knows of a device for short and room: its kind, owning org, capacity, VM start queue and starts in
-    flight."""
+    """What the hub knows of a device for short: its kind, owning org, capacity and VM start queue."""
 
     device_id: str
     kind: str
     owner_org: str | None
     capacity: Capacity
-    queue: Mapping[str, Any] | None
-    """The newest queue the device reported (`agent_hub.monitoring.vm_queue.queues`), None without one."""
-    starting: int = 0
-    """Its starts in flight (`agent_hub.scheduler.load.starting`, ADR-626)."""
+    queue: Queue | None
+    """Its fresh VM start queue (`fresh_queues`); None without one, also for a sample whose time is out of range."""
 
     def source(self) -> load.Source:
         return load.Source(self.device_id, self.kind, self.owner_org)
 
-    def candidate(self) -> Candidate:
-        """The device as the scheduler judges its load (`Candidate.cpu_over`): its capacity and starts in flight."""
-        return Candidate(self.device_id, True, self.capacity, starting=self.starting)
+
+def _readable_time(text: object) -> datetime | None:
+    """A stored contract time, or None when it cannot be read (an impossible date, another type)."""
+    try:
+        return parse_time(text)
+    except CryptoError:
+        return None
 
 
-def over_bound(item: Candidate) -> bool:
-    """The device is over its bound (ADR-626, module docstring): `Candidate.cpu_over` or `Capacity.memory_short`."""
-    return item.cpu_over or item.capacity.memory_short
+def waited_long(sampled: datetime, entry: object, kinds: frozenset[str] = WORK_KINDS) -> bool:
+    """Whether one entry of a queue is a start of one of `kinds` (default a work start, `WORK_KINDS`) that had waited
+    longer than `SLOW_QUEUE_SECONDS` at `sampled`; an entry of another kind, of an unexpected shape or with an
+    unreadable `since` proves no wait. Never raises."""
+    if not isinstance(entry, Mapping) or entry.get("kind") not in kinds:
+        return False
+    since = _readable_time(entry.get("since"))
+    return since is not None and (sampled - since).total_seconds() > SLOW_QUEUE_SECONDS
 
 
-def slow_work(queue: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
-    """The work starts of a fresh queue that had waited longer than `WORK_WAIT_SECONDS` when the device sampled it,
-    each judged as the scheduler judges it (`agent_hub.scheduler.load.waited_long`: aged at the sample's `ts`, an
-    entry of another shape or with an unreadable `since` proves no wait); a stale or missing queue, or entries that
-    are no list: none. Never raises."""
-    if queue is None or queue["stale"] or not isinstance(queue["entries"], list):
+def fresh_queues(connection: Connection, device_ids: list[Any], now: datetime) -> dict[Any, tuple[datetime, object]]:
+    """The sample time and the entries of the newest VM start queue of each of `device_ids` whose `ts` lies within the
+    monitoring's stale bound of the hub's clock, behind or ahead (module docstring). The database judges the stored
+    `ts`, so no device-supplied time is formatted, parsed or shifted here: a row out of range is simply not returned
+    and never affects the row of another device."""
+    bound = timedelta(seconds=STALE_SECONDS)
+    rows = connection.execute(
+        "SELECT device_id, ts, entries FROM hub.device_vm_queue WHERE device_id = ANY(%s) AND ts BETWEEN %s AND %s",
+        (device_ids, now - bound, now + bound),
+    ).fetchall()
+    return {row[0]: (row[1], row[2]) for row in rows}
+
+
+def slow_work(queue: Queue | None, kinds: frozenset[str] = WORK_KINDS) -> list[Mapping[str, Any]]:
+    """The starts of `kinds` (default the work starts) of a fresh queue (`fresh_queues`) that had waited longer than
+    `SLOW_QUEUE_SECONDS` when the device sampled it, each judged by `waited_long` (aged at the sample's `ts`, an
+    entry of another shape or with an unreadable `since` proves no wait); no fresh queue, or entries that are no
+    list: none. Never raises."""
+    if queue is None:
         return []
-    sampled = parse_time(queue["ts"])
-    return [entry for entry in queue["entries"] if load.waited_long(sampled, entry)]
+    sampled, entries = queue
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if waited_long(sampled, entry, kinds)]
 
 
-def waiting_work(queue: Mapping[str, Any] | None) -> set[str]:
-    """The tasks with a work start that had waited longer than `WORK_WAIT_SECONDS` (`slow_work`)."""
+def waiting_work(queue: Queue | None) -> set[str]:
+    """The tasks with a work start that had waited longer than `SLOW_QUEUE_SECONDS` (`slow_work`)."""
     return {str(entry["task_id"]) for entry in slow_work(queue) if entry.get("task_id") is not None}
 
 
-def is_short(device: Device) -> bool:
-    """The device is short (module docstring)."""
-    return over_bound(device.candidate()) and bool(slow_work(device.queue))
+def is_short(device: Device, kinds: frozenset[str] = WORK_KINDS) -> bool:
+    """The device is short (module docstring): its capacity warning is on and a start of `kinds` waits long."""
+    return device.capacity.low and bool(slow_work(device.queue, kinds))
+
+
+def eligible(candidates: Iterable[Candidate], now: datetime) -> list[tuple[Candidate, Fit]]:
+    """The candidates that are eligible at `now` as the scheduler judges them, in its order (the lowest stored load
+    score, then the device ID; `agent_hub.scheduler.core.judge`), each with its fit."""
+    return [(item, fit) for _score, item, fit in judge(candidates, now).eligible]
 
 
 def has_room(item: Candidate, need_mib: int, booked: int) -> bool:
-    """A candidate has room for a task that needs `need_mib` while `booked` MiB are booked on it (module docstring): at
-    least one headroom step below its CPU bound with its starts in flight, not short of memory, and free RAM for the
-    need and the bookings."""
+    """An eligible candidate (`eligible`) has room for a task that needs `need_mib` while `booked` MiB are booked on
+    it (module docstring): its capacity warning is off and its free RAM covers the need and the bookings."""
     capacity = item.capacity
-    return (
-        item.cpu_headroom_pct() >= CPU_STEP_PCT
-        and not capacity.memory_short
-        and capacity.host_free_mib >= need_mib + booked
-    )
+    return not capacity.low and capacity.host_free_mib >= need_mib + booked
 
 
 def _devices(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -> dict[str, Device]:
-    found = queues(connection, (UUID(str(row[0])) for row in rows), now)
-    starts = load.starting(connection, [str(row[0]) for row in rows])
+    found = fresh_queues(connection, [UUID(str(row[0])) for row in rows], now)
     return {
         str(row[0]): Device(
             str(row[0]),
@@ -122,7 +152,6 @@ def _devices(connection: Connection, rows: list[tuple[Any, ...]], now: datetime)
             None if row[2] is None else str(row[2]),
             Capacity.of(row[3]),
             found.get(UUID(str(row[0]))),
-            starts.get(str(row[0]), 0),
         )
         for row in rows
     }
@@ -140,12 +169,17 @@ def devices(connection: Connection, now: datetime, online_seconds: int) -> dict[
     return _devices(connection, rows, now)
 
 
-def device(connection: Connection, device_id: UUID | str, now: datetime) -> Device:
-    """One device as the hub knows it, online or not (a device a session ran on exists)."""
+def find(connection: Connection, device_id: UUID | str, now: datetime) -> Device | None:
+    """One device as the hub knows it, online or not; None for an unknown one."""
     rows = connection.execute(
         "SELECT id, kind, owner_org, capacity FROM hub.device WHERE id = %s", (device_id,)
     ).fetchall()
-    return _devices(connection, rows, now)[str(device_id)]
+    return _devices(connection, rows, now).get(str(device_id))
+
+
+def device(connection: Connection, device_id: UUID | str, now: datetime) -> Device:
+    """One device as the hub knows it, online or not (a device a session ran on exists)."""
+    return cast(Device, find(connection, device_id, now))
 
 
 LIVE_VM = ("starting", "running")
@@ -239,8 +273,7 @@ def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
 @dataclass(frozen=True)
 class Plan:
     """The candidates of a task that may leave `source`, in scheduler order with the scheduler's `Candidate` of each
-    (capacity and starts in flight), and the task's need; computed without a lock (`plan`), taken under the audit lock
-    (`pick`)."""
+    (its capacity), and the task's need; computed without a lock (`plan`), taken under the audit lock (`pick`)."""
 
     task_id: str
     source: str
@@ -262,7 +295,7 @@ def plan(connection: Connection, task: Any, source: Device, now: datetime, onlin
         online_seconds=online_seconds,
     )
     need = need_mib(connection, task.id, now)
-    ordered = [(item, fit) for item, fit in ranked(found.candidates) if has_room(item, need, 0)]
+    ordered = [(item, fit) for item, fit in eligible(found.candidates, now) if has_room(item, need, 0)]
     return Plan(
         str(task.id),
         source.device_id,

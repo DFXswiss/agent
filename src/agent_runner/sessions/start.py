@@ -448,7 +448,7 @@ class Starter:
                 desired.wg_id,
                 session_id=desired.session_id,
                 prefer=prefer,
-                bond=Bond(desired.session_id, desired.task_id, desired.depth, resume_from=desired.resume_from),
+                bond=Bond(desired.session_id, desired.task_id, desired.depth),
                 task_id=desired.task_id,
                 **vm_choice(desired),
             )

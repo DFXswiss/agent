@@ -30,6 +30,9 @@ describe('chunk groups', () => {
     expect(screens.test(`${web}/src/ui/charts/UPlotChart.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/browser/StateCard.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/browser/BrowserTab.tsx`)).toBe(false);
+    // the memory and CPU timeline of a job is loaded lazily from its button, which stays a screen part (JOB-TIMELINE)
+    expect(screens.test(`${web}/src/ui/screens/monitoring/JobMemoryPanel.tsx`)).toBe(false);
+    expect(screens.test(`${web}/src/ui/screens/monitoring/JobMemory.tsx`)).toBe(true);
     // the view of the settings section "Mailboxes" (KOR-74) is loaded lazily from its entry, which stays a screen part
     expect(screens.test(`${web}/src/ui/settings/sections/mailboxes/MailboxesView.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/settings/sections/mailboxes/index.tsx`)).toBe(true);

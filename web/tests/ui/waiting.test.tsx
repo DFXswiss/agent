@@ -119,6 +119,7 @@ const connected = (t: TaskWorld, createdAt: string) =>
       createdAt,
       version: 1,
       revocable: false,
+      wgs: [],
     }),
   );
 
@@ -144,6 +145,10 @@ describe('waiting card', () => {
     );
     expect(within(card).getByTestId('github.connect')).toHaveTextContent('Connect GitHub');
     expect(within(card).getByTestId('github.token')).toHaveTextContent('Use an existing token');
+    // a connect here is released to the task's workgroup (ADR-636): the card says so before anything is connected
+    expect(within(card).getByTestId('github.release-note')).toHaveTextContent(
+      "releases your own GitHub accounts to this task's workgroup",
+    );
     // the state was unknown: loaded once, nothing stored → no "connect again"
     await waitFor(() => expect(t.store.getState().github.status).toBe('disconnected'));
     expect(within(card).queryByTestId('waiting.reconnect')).toBeNull();
@@ -197,7 +202,7 @@ describe('waiting card', () => {
     expect(screen.getByTestId('waiting.other')).toHaveTextContent('Waiting for Ada to connect GitHub.');
   });
 
-  it('asks only the addressee the runner named (for_user), never another reader of the task', async () => {
+  it('asks only its addressee, the task owner since ADR-636; others see whom it waits for', async () => {
     const t = await page({ member: true, owner: 'me' });
     // a card addressed to Ada (an older runner's addressee; ADR-628 runners always name the task owner): only Ada is
     // asked, I only see whom it waits for, and an addressee whose name is unknown and who is not the task owner (I
@@ -207,7 +212,7 @@ describe('waiting card', () => {
     expect(card).toHaveAttribute('data-owner', 'false');
     expect(within(card).queryByTestId('github.ways')).toBeNull();
     expect(within(card).getByTestId('waiting.other')).toHaveTextContent(
-      'Waiting for another person to connect GitHub.',
+      'Waiting for the task owner to connect GitHub.',
     );
     // my own connection does not end it: the card is not addressed to me
     connected(t, ago(0));

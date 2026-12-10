@@ -4,7 +4,10 @@ Status: Accepted (2026-12-09, corrected by the owner the same day); amends
 [ADR-854](854-only-lean-checks-run-automatically.md),
 [ADR-823](823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md),
 [ADR-817](817-ci-never-queues-for-hours.md) and
-[ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md)
+[ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md); amended by [ADR-889](889-one-ci-start-rule.md)
+(2026-12-10): the label is `ci`, the light checks (`platform-static`, `platform-pr-check`) run on a pull request only
+while it is not a draft or carries it, leaving draft starts nothing; the label `ci` starts them, `platform-web` is heavy and runs only by hand, and
+the platform CI controller follows the same rule
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

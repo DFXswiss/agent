@@ -13,6 +13,7 @@ import { useI18n } from '../../i18n';
 import { NoName } from '../../names/names';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { EntityCharts } from './EntityCharts';
+import { CpuStateBadge, CpuValues } from './cpu';
 import { MemoryBadge, MemoryInside } from './memory';
 import { Age, Metric, orNone, Toggle } from './parts';
 import {
@@ -202,9 +203,11 @@ function WorkvmView({ row }: { readonly row: WorkvmRow }) {
           {item.state}
         </span>
         <MemoryBadge sample={item.latest} prefix="monitoring.workvm" />
+        <CpuStateBadge state={row.stale ? null : item.cpu_state} prefix="monitoring.workvm" />
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={item} prefix="monitoring.workvm" />
+        <CpuValues item={item} prefix="monitoring.workvm" busy />
         <Metric label={t('monitoring.uptime')} testId="monitoring.workvm.uptime">
           {orNone(item.latest?.uptime_seconds ?? null, units.duration)}
         </Metric>
@@ -238,9 +241,11 @@ function VmView({ row }: { readonly row: VmRow }) {
         </span>
         <Reachable sample={vm} prefix="monitoring.vm" />
         <MemoryBadge sample={vm.latest} prefix="monitoring.vm" />
+        <CpuStateBadge state={row.stale ? null : vm.cpu_state} prefix="monitoring.vm" />
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={vm} prefix="monitoring.vm" />
+        <CpuValues item={vm} prefix="monitoring.vm" busy={false} />
         <Metric label={t('monitoring.uptime')} testId="monitoring.vm.uptime">
           {orNone(vm.latest?.uptime_seconds ?? null, units.duration)}
         </Metric>

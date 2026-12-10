@@ -1,0 +1,28 @@
+{
+  "ceiling": 10,
+  "names": {
+    "agent_runner.github.app": {
+      "INSTALLATION_TTL_S": "GA-05",
+      "TOKEN_MARGIN_S": "GA-05"
+    },
+    "agent_runner.github.device_flow": {
+      "DEFAULT_INTERVAL": "GA-27",
+      "DEVICE_CODE_DELAYS": "GA-27",
+      "MAX_INTERVAL": "GA-27"
+    },
+    "agent_runner.github.identity": {
+      "_preferred": "GA-32"
+    },
+    "agent_runner.github.ops": {
+      "quota_owner": "GB-14"
+    },
+    "agent_runner.github.reconcile": {
+      "selection_step": "GB-35"
+    },
+    "agent_runner.github.selection": {
+      "_child_choice": "GB-35",
+      "_task_choice": "GB-35"
+    }
+  },
+  "settings": {}
+}

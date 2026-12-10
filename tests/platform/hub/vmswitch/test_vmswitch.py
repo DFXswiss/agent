@@ -13,6 +13,7 @@ from agent_hub.outbox.bodies import VmStateBody
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.vmswitch.service import shown as shown_status
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox, new_vm
 
@@ -186,6 +187,15 @@ def test_a_switched_vm_hands_the_members_choice_to_its_successor(outbox: Outbox,
     outbox.ok(outbox.vm(2, new, state="running"), outbox.vm(3, old, state="deleted", replaced_by=new))
     assert stored(outbox, old) == (None, new, None, None)
     assert desk.rows("SELECT vm_id FROM hub.wg_placement WHERE wg_id = %s", desk.wg) == [(new,)]
+    # rule E-66: the completed switch (the VM report, handlers_vm, and vmswitch.apply_report) is kept in row_history:
+    # the old VM's state, its upgrade and the member's request, and the placement that named it
+    changes = [row[2] for row in history(desk.hub.pool, "vm") if row[1] == {"id": old}]
+    assert any(change.get("state") == "stopped" for change in changes)
+    cleared = [change for change in changes if "switch_requested_by" in change]
+    # the request (before: none) and its clearing at the completion (before: the member's request)
+    assert [c["switch_requested_by"] for c in cleared] == [None, scene.admin.id]
+    assert any(change.get("upgrade") is not None for change in changes)
+    assert [row[2] for row in history(desk.hub.pool, "wg_placement")] == [{"vm_id": old}]
     assert desk.rows("SELECT placement_vm_id FROM hub.task WHERE id = %s", task) == [(new,)]
     assert desired(fleet, scene.device)["vm_switch"] == []
 

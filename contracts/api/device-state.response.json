@@ -1044,6 +1044,29 @@
           "minItems": 1,
           "maxItems": 50
         },
+        "contexts": {
+          "type": "object",
+          "description": "ADR-111 addendum \"a refused checkpoint stores nothing\": the hub's limits of one checkpoint and of one log (AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES, AGENT_HUB_LOG_MAX_OBJECT_BYTES). A hub that sends it accepts size in PUT /v1/device/contexts/{object}/chunks/{index} and refuses an object declared above its limit at its first chunk; the runner sends size only to such a hub. Absent from older hubs",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "contexts interface version"
+            },
+            "max_object_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "log_max_object_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "api",
+            "max_object_bytes",
+            "log_max_object_bytes"
+          ],
+          "additionalProperties": false
+        },
         "outside_claims": {
           "type": "object",
           "description": "ADR-775 section 3 (LOKI-02): sent while the hub may place sessions of one task on several devices (AGENT_HUB_CAPACITY_MOVE) and holds a login at the log store; the device then claims every start or resume of a session on a model access outside the permitted one at POST /v1/device/loki/claim before it makes it. Absent otherwise and from older hubs: the device claims nothing",

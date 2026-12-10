@@ -4,12 +4,17 @@ The owner's rule of 1 December: the hub keeps its real content - what cannot be 
 copy, derivable or only passing through. `BOUNDS` names for every table of the schema `hub` what keeps it small, as one
 of four kinds:
 
-- `retention`: a job or rule removes its old rows (the rule is named);
-- `latest`: one row per key, replaced by the newest (a cursor, a reading, a setting);
+- `retention`: a job or rule takes its old rows out of the live table (the rule is named), so its readers stay bounded;
+- `latest`: one row per key, replaced by the newest (a cursor, a reading, a setting); the live table holds only the
+  newest, what a replacement overwrites is kept in `row_history` unless the table is exempt;
 - `entity`: one row per thing a person or device created and that exists until it is removed (users, orgs, tasks,
   devices, ...) - it grows with the use, not with time;
-- `record`: an append-only record that is kept by decision (the audit chain, the logs, the transitions, the money);
-  it grows with the actions, never with copies.
+- `record`: an append-only record that is kept by decision (the audit chain, the logs, the transitions, the money,
+  the keep tables); it grows with the actions, never with copies.
+
+Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
+the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
+that are never deleted and that no reader loads, so the bounds above are bounds on what the readers load.
 
 `tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an entry (a new table
 needs its rule before it is merged) and for a large table whose kind is not `retention`.
@@ -19,6 +24,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from types import MappingProxyType
+
+from agent_hub.storage.history import ARCHIVED
 
 KINDS = ("retention", "latest", "entity", "record")
 
@@ -51,12 +58,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
             " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h"
             " (contexts.expire); workspace copies of handed runs and checks (ADR-631 section 8) are never removed"
-            " (KONZEPT E-66), only marked released_at once no open run or check uses them (handover.expire)",
+            " (KONZEPT E-66), only marked released_at once no open run or check uses them (handover.expire);"
+            " live rows move to context_object_removed",
         ),
         "context_chunk": (
             "retention",
             "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
-            " (0107_context_chunk_autovacuum)",
+            " (0107_context_chunk_autovacuum); live rows move to context_chunk_removed",
         ),
         "context_start_failure": (
             "entity",
@@ -72,25 +80,56 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per run of jobs in the work VMs of a child on another device, kept with its end (E-66), at most one"
             " open per child; grows with the runs, goes with its session (operations.remote, ADR-631)",
         ),
-        "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
-        "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
-        "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
+        "outbox_receipt": (
+            "retention",
+            "1 h below the device's position (outbox.prune_receipts); live rows move to outbox_receipt_removed",
+        ),
+        "metric_sample": (
+            "retention",
+            "raw samples 7 h (monitoring rollup pass); live rows move to metric_sample_removed",
+        ),
+        "metric_rollup": (
+            "retention",
+            "5-minute rollups 90 days (monitoring rollup pass); live rows move to metric_rollup_removed",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
-            " (subscriptions.prune_history)",
+            " (subscriptions.prune_history); pruned and replaced readings are kept in row_history",
         ),
         "operator_sample": (
             "retention",
             "one reading per token file and 5-minute bucket, 90 days, the newest of each file a device lists whatever"
-            " its age (subscriptions.prune_history)",
+            " its age (subscriptions.prune_history); pruned and replaced readings are kept in row_history",
         ),
-        "ceremony": ("retention", "passkey ceremonies live 300 s, purged after a day"),
-        "request_nonce": ("retention", "request nonces expire with their time window"),
+        "ceremony": (
+            "retention",
+            "passkey ceremonies live 300 s, purged after a day; kept in row_history without challenge and hub value",
+        ),
+        "request_nonce": (
+            "retention",
+            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); live rows move"
+            " to request_nonce_removed",
+        ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "browser_watch": ("retention", "watch leases end within 30 s"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),
-        "ui_health_daily": ("retention", "anonymous daily counters of the web clients, removed after their window"),
+        "ui_health_daily": (
+            "record",
+            "anonymous daily counters of the web clients per version and view, never deleted (E-66)",
+        ),
+        # --- rule E-66: what the hub deletes or overwrites (agent_hub.storage.history) ---
+        "row_history": (
+            "record",
+            "E-66: every deleted or overwritten row of a kept table, never deleted; no reader loads it",
+        ),
+        **{
+            f"{table}_removed": (
+                "record",
+                f"E-66: the rows the retention of {table} removed, never deleted; no reader loads them",
+            )
+            for table in ARCHIVED
+        },
         # --- one row per key, replaced ---
         "schema_version": ("latest", "one row per applied migration"),
         "metric_rollup_cursor": ("latest", "one row: how far the rollup looked"),
@@ -136,15 +175,24 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "push_subscription": (
             "latest",
             "one row per browser with push notifications, at most 20 per user; removed when its push service no longer"
-            " knows it (ADR-456)",
+            " knows it (ADR-456), kept in row_history without its keys",
         ),
         "platform_policy": ("latest", "one row per switch of the platform log"),
         "credit_account": ("latest", "one row per org: its balance"),
-        "charge_pending": ("latest", "charges waiting for their booking, removed when booked"),
-        "dfx_key_cost": ("latest", "cost waiting for a key's booking, removed when booked"),
+        "charge_pending": (
+            "latest",
+            "charges waiting for their booking, taken from the live table when booked (kept in row_history)",
+        ),
+        "dfx_key_cost": (
+            "latest",
+            "cost waiting for a key's booking, taken from the live table when booked (kept in row_history)",
+        ),
         "identity_bundle": ("latest", "one sealed bundle per user and slot"),
-        "credential_notice": ("latest", "one notice per owner and credential, removed when read"),
-        "session_ping": ("latest", "undelivered pings, removed when delivered"),
+        "credential_notice": (
+            "latest",
+            "one notice per owner and credential, taken from the live table when read (kept in row_history)",
+        ),
+        "session_ping": ("record", "one per ping of a session, kept with delivered_at once delivered"),
         "notification": ("entity", "one per notification of a person, removed with its subject"),
         # --- entities: grow with use ---
         "principal": ("entity", "one per user or device"),
@@ -195,8 +243,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per succeeded operation that touched a pull request, or per request of a person",
         ),
-        "attachment_object": ("entity", "one per attachment of a prompt, within AGENT_HUB_ATTACHMENT_ORG_BYTES"),
-        "attachment_chunk": ("entity", "the chunks of attachment_object (cascade)"),
+        "attachment_object": (
+            "entity",
+            "one per attachment of a prompt, within AGENT_HUB_ATTACHMENT_ORG_BYTES; uploads without a chunk for 6 h"
+            " (attachments.expire): live rows move to attachment_object_removed",
+        ),
+        "attachment_chunk": (
+            "entity",
+            "the chunks of attachment_object (cascade); live rows move to attachment_chunk_removed",
+        ),
         "prompt_withdrawal": ("entity", "one per withdrawn prompt"),
         "community_epoch": ("entity", "one per community key epoch"),
         "community_wrap": ("entity", "one per wrapped community key"),
@@ -234,7 +289,18 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
+        "job_memory": (
+            "record",
+            "the memory and CPU timeline of one ended job of a work VM, one row per job, kept (E-66, JOB-TIMELINE)",
+        ),
         "session_transition": ("record", "the state changes of a session"),
+        "device_load": (
+            "record",
+            "the load measurements of the devices, kept without a bound by decision (ADR-819 section 3, E-66): one row"
+            " per device and regular heartbeat, every 15 s (an early heartbeat and the later frames of a split one"
+            " carry no measurement) - 5 760 rows per device and day, about 2.1"
+            " million per device and year, on the order of 150 MB per device and year with its index",
+        ),
         "session_release": ("record", "every release request of a main session and its answer (ADR-631)"),
         "operation_transition": ("record", "the state changes of an operation"),
         "log_query": ("record", "one per attempt of a log query the hub ran for a session (ADR-775), never deleted"),

@@ -7,7 +7,9 @@ and its stale-run cancel are gone; amended by
 [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): a release pull request is still never delegated but
 runs its suites on GitHub only with the label `CI` (section 2, point 4), and `platform-web` is a
 light check without a gate like `platform-static`, so it is not delegated and its job `web` always runs its steps
-(point 4)
+(point 4); amended by [ADR-889](889-one-ci-start-rule.md) (2026-12-10): the checks of `.agent/ci.json` name their
+kind, the controller starts only light ones by itself (`static`; `platform`, `legacy` and `web` are heavy and start on
+a person's command `/agent-ci run <head sha>`), and within a rank the head accepted first takes the room first
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-35](../KONZEPT.md#e-35), [E-36](../KONZEPT.md#e-36), [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

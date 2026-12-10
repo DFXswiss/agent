@@ -123,7 +123,8 @@ apt-get install -y -q --no-install-recommends \
   docker.io docker-compose-v2 docker-buildx \
   sqlite3 ripgrep fd-find tmux htop procps iproute2 iputils-ping dnsutils netcat-openbsd rsync openssh-client \
   pkg-config libssl-dev \
-  xvfb x11vnc
+  xvfb x11vnc \
+  cryptsetup-bin
 systemctl enable docker.service containerd.service
 
 log "Node"

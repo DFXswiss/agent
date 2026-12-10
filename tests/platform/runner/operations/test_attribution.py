@@ -37,7 +37,7 @@ def test_registrations_carry_the_stamped_actor_and_the_github_identity(rig: Rig)
             executors={"github.comment": ok, "task.set_title": ok},
             prechecks={"github.comment": resolved, "task.set_title": resolved},
         )
-        await kit_.connect(OWNER)  # ADR-628: the task owner's connection is the one a GitHub step may use
+        await kit_.connect()  # the task owner's connection acts (ADR-636), bob's is never asked for
         sid = await kit_.session(actor=BOB)  # bob instructed the turn in alice's task
         op = await kit_.run(sid, "github.comment", COMMENT)
         assert op.state == "succeeded", op.answer
@@ -98,7 +98,7 @@ def test_a_subagent_may_only_get_an_identity_the_acting_human_may_use(rig: Rig) 
 
 
 def test_a_subagent_gets_no_company_identity_in_a_private_organization(rig: Rig) -> None:
-    """ADR-113 section 1: a private organization acts with the person's own account only."""
+    """ADR-113 section 1, ADR-636: a private organization acts with the task owner's own account only."""
 
     async def body(env: Any) -> None:
         hub = IdentityHub(env.hub).install()

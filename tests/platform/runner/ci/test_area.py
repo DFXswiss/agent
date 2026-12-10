@@ -26,7 +26,7 @@ from agent_runner.ci.build import IMAGE_PATH
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.controller import target_of
 from agent_runner.ci.link import LinkRefused
-from agent_runner.crypto.encoding import b64u_encode, body_json
+from agent_runner.crypto.encoding import b64u_encode, body_json, format_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations import settings as workgroup_settings
@@ -326,6 +326,9 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     assert answer["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
     assert answer["log"] == {"log_ref": "lg-1", "bytes": len(TAIL)}
     assert answer["reason"] is None
+    # JOB-TIMELINE: the answer names the check's job, whose timeline the controller's audit row carries on
+    assert answer["job_id"] == logs[0][1]
+    assert answer["job_id"].startswith("j-")
     assert world.browser.uploads == [
         ("/workspace", {"example-repo-aaaaaaa/README.md": b"hello", "example-repo-aaaaaaa/app.py": b"x = 1\n"})
     ]
@@ -337,6 +340,106 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     assert logs[0][3].startswith("j-")
     assert any(line.startswith("runner.ci check_ended") and "state=passed" in line for line in world.logs)
     assert not any(PASSING in line or REPO in line for line in world.logs)
+
+
+def test_a_slow_log_capture_does_not_shift_the_check_s_timeline(world: World, spool: Path) -> None:
+    """JOB-TIMELINE: the timeline's window is the job's own start and end on the runner's clock, never moved by a log
+    capture that took minutes (the VM's own times then lie outside the window's slack and would be dropped)."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    world.reported = []
+    world.timelines["*"] = {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 1,  # a VM clock far off: the runner's window counts
+        "ended_at": 2,
+        "peak_bytes": 4096,
+        "oom_kills": 0,
+        "samples": [[0, 1024, 8192, 0, 0, 0]],
+    }
+    world.now = START
+
+    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
+        world.now = START + timedelta(minutes=5)  # the capture of a large log
+        return {"log_ref": "lg-1", "bytes": total}
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        check_id = (await area.handle("check", request()))["check_id"]
+        return await _ended(area, check_id)
+
+    answer = _run(world, body, spool=spool, capture=capture)
+    [item] = world.reported
+    assert item["job_id"] == answer["job_id"]
+    assert (item["started_at"], item["ended_at"]) == (format_time(START), format_time(START))
+
+
+def test_a_check_whose_vm_raised_its_alarm_is_not_asked_for_the_timeline(world: World, spool: Path) -> None:
+    """HOT-45 at the teardown of a CI VM: a VM whose unresponsive alarm is raised is not asked (the call would only
+    delay its own teardown); the check has no timeline and the log line says why."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    world.reported = []
+    world.timelines["*"] = {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 1,
+        "ended_at": 2,
+        "peak_bytes": 4096,
+        "oom_kills": 0,
+        "samples": [[0, 1024, 8192, 0, 0, 0]],
+    }
+    areas: list[Area] = []
+
+    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
+        areas[0].workvms.alerted.add(vm.id)  # the alarm rose while the check ran
+        return {"log_ref": "lg-1", "bytes": total}
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        areas.append(area)
+        check_id = (await area.handle("check", request()))["check_id"]
+        return await _ended(area, check_id)
+
+    answer = _run(world, body, spool=spool, capture=capture)
+    assert answer["state"] == "passed"
+    assert world.reported == []
+    assert f"runner.workvm job_memory_missing job_id={answer['job_id']} reason=unresponsive" in world.logs
+    assert "memory" not in {command for _vm, command in world.shell_calls}
+
+
+def test_a_check_whose_vm_stopped_answering_is_not_asked_for_the_timeline(world: World, spool: Path) -> None:
+    """HOT-45 at the teardown of a CI VM: a VM that did not answer for the job (the check ends `vm_lost`, and the
+    summary's call fails too) is not asked for the timeline again, even without its alarm; the log line says why."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    world.reported = []
+    world.timelines["*"] = {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 1,
+        "ended_at": 2,
+        "peak_bytes": 4096,
+        "oom_kills": 0,
+        "samples": [[0, 1024, 8192, 0, 0, 0]],
+    }
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        original = area.workvms.deps.shell_for
+
+        def silent(vm: Any) -> Any:
+            shell = original(vm)
+
+            async def call(argv: Any, **kwargs: Any) -> ShellResult:
+                if len(argv) > 3 and argv[3] == "wait":  # the VM stops answering once the job runs
+                    raise WorkVmError("workvm_timeout")
+                return await shell(argv, **kwargs)
+
+            return call
+
+        area.workvms.deps.shell_for = silent
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    answer = _run(world, body, spool=spool, lost_s=0.0)  # the first silence loses the check (`lost_s`, HOT-45)
+    assert (answer["state"], answer["reason"]) == ("error", "vm_lost")
+    assert world.reported == []
+    assert f"runner.workvm job_memory_missing job_id={answer['job_id']} reason=unresponsive" in world.logs
+    assert "memory" not in {command for _vm, command in world.shell_calls}
 
 
 HEAD = {"repo": REPO, "number": 7, "sha": SHA, "base_ref": "develop"}
@@ -1035,7 +1138,13 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
                 "detail": detail,
             }
         ]
+        # JOB-TIMELINE: an ended check names its job; a controller before it sends no `job_id` (taken as it is above)
+        ended = {**detail, "stage": "ended", "reason": None, "result": "passed", "job_id": "j-0123456789ab"}
+        await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": ended})
+        assert audits[-1]["detail"] == ended
         for bad in (
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": "tr-0123456789ab"}},
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": 5}},
             {"task_id": "x", "target_id": target, "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": "bad target", "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": f"pull:7:{SHA[:12]}", "result": "ok", "detail": detail},

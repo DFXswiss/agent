@@ -19,9 +19,11 @@ platform devices accept the settings; an org device refuses to start with `confi
 **Exactly one user: the operator.** A personal connection is never shared (ADR-070). `OPERATOR_GITHUB_USERS` names
 one user; with more the runner does not start and `agent-runner doctor` reports
 `config_invalid name=OPERATOR_GITHUB_USERS:one_user_only`. The connection is stored like every GitHub connection,
-sealed for the user, and operations use it only for that user's own instructions: whoever writes in the operator's
-tasks works with their own GitHub connection. Revoking the token at GitHub is the only way to take back a token that
-was stored for someone else before.
+sealed for the user, and operations use it only in that user's own tasks, whoever writes in them; it needs no
+release, because it is the operator's account and no personal connection of the user (ADR-053, ADR-636). A task of
+another owner never acts with it, and a writer's own connection never acts in the operator's tasks: a task acts with
+its owner's records (KONZEPT E-72). Revoking the token at GitHub is the only way to take back a token that was stored
+for someone else before.
 
 The token reaches as far as the account. Use a dedicated account for AI work with access to the needed repositories
 only, and a token with the rights the operations need (classic token: scope `repo`; fine-grained token: contents,

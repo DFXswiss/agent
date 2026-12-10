@@ -15,8 +15,9 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from agent_hub.storage.history import ARCHIVED, HISTORY
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.test_schema import APPEND_ONLY
+from tests.platform.hub.test_schema import APPEND_ONLY, KEEP_TABLES
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 HASH = "a" * 64
@@ -157,12 +158,35 @@ def _row(table: str) -> dict[str, Any]:
             "price_version": 1,
             "quantity": "{}",
         },
+        # the load measurements of the devices (ADR-819 section 3, migration 20261210092700_device_load); `device_id`
+        # refers to a device row, which `_insert` creates first
+        "device_load": {
+            "device_id": new(),
+            "measured_at": NOW,
+            "cpu_use_pct": 63,
+            "memory_use_pct": 41,
+            "score": 63,
+        },
     }
     return rows[table]
 
 
+def _device(connection: psycopg.Connection[Any]) -> uuid.UUID:
+    """A device row: what a load measurement refers to (the one [AO] table with a foreign key)."""
+    device = uuid.uuid4()
+    connection.execute("INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s)", (device, NOW))
+    connection.execute(
+        "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os, arch,"
+        " updated_at) VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s)",
+        (device, bytes(32), device.bytes * 2, uuid.uuid4(), NOW, NOW),
+    )
+    return device
+
+
 def _insert(connection: psycopg.Connection[Any], table: str) -> None:
     row = _row(table)
+    if table == "device_load":
+        row["device_id"] = _device(connection)
     connection.execute(
         sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
             sql.Identifier("hub", table),
@@ -204,6 +228,24 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("task", "task_number", "O", 1 | 2 | 4, "task_number"))
     # and closed ⇔ completed of the ticket status before every insert and update (KOR-77, migration 0044)
     expected.append(("task", "task_status", "O", 1 | 2 | 4 | 16, "task_status"))
+    # rule E-66: the keep tables are append-only as well (migrations 20261210092540_row_history,
+    # 20261210092541_removed_archives); the history of a deleted or overwritten row after the change
+    # (`agent_hub.storage.history`, 0 = after) ...
+    for table in KEEP_TABLES:
+        expected.append((table, f"{table}_no_change", "A", 1 | 2 | 8 | 16, "refuse_change"))
+        expected.append((table, f"{table}_no_truncate", "A", 2 | 32, "refuse_change"))
+    for table, triggers in HISTORY.items():
+        for kept in triggers:
+            before = 2 if kept.timing == "BEFORE" else 0
+            kind = 1 | before | (8 if kept.covers_delete() else 0) | (16 if kept.covers_update() else 0)
+            expected.append((table, f"{table}_{kept.suffix}", "O", kind, "keep_row"))
+    # ... the move of a deleted row of a bulk table into its archive ...
+    for table in ARCHIVED:
+        expected.append((table, f"{table}_removed", "O", 1 | 8, f"{table}_removed"))
+    # ... and the anonymous UI counters, never deleted, also by the previous hub code
+    expected.append(("ui_health_daily", "ui_health_daily_kept", "O", 1 | 2 | 8, "keep_in_place"))
+    # the owner of a request nonce's key before its insert, for the export (migration 20261210092541_removed_archives)
+    expected.append(("request_nonce", "request_nonce_owner", "O", 1 | 2 | 4, "request_nonce_owner"))
     # and the model binding of a session that never changes, before an update of its columns (ADR-791, migration
     # 0101_session_model_binding; 16 = update)
     expected.append(("session", "session_binding_fixed", "O", 1 | 2 | 16, "session_binding_fixed"))

@@ -10,7 +10,8 @@
   at most 92 days long (checked here before anything is sealed); that it ends at most one minute after now is the
   hub's rule against its own clock (`400 request_invalid`), not checked against this computer's clock.
   The answer is the one of `task create` plus `analysis`, and for scope `org` a `notice`: the report is visible to
-  every member of the task's workgroup and may hold totals of every workgroup the user can read (section 7).
+  every member of the task's workgroup (section 7). The session reads only the task's workgroup and the organization
+  level (ADR-636, KONZEPT E-72 point 2C).
 - `optimize adopt --task T [--level workgroup|org] [--notify]` writes the newest output of an analysis task (a task
   row with `analysis`; any other task is refused with `not_analysis`) as a whiteboard entry of the task's workgroup
   (default) or of the organization, sealed and signed as the user on the existing whiteboard path
@@ -54,13 +55,8 @@ SCOPES = {
 DAYS_DEFAULT = 7
 DAYS_MAX = 92
 LEVELS = ("workgroup", "org")
-NOTICE_WG = (
-    "The report is visible to all members of the workgroup {name} and may contain totals of all workgroups you can "
-    "read."
-)
-NOTICE_ORG = (
-    "The report is visible to all members of the organization and may contain totals of all workgroups you can read."
-)
+NOTICE_WG = "The report is visible to all members of the workgroup {name}."
+NOTICE_ORG = "The report is visible to all members of the organization."
 
 
 def now() -> datetime:

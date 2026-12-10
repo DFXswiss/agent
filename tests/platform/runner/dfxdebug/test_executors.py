@@ -23,6 +23,7 @@ from typing import Any, cast
 import httpx
 import pytest
 
+from agent_runner.credentials import acting
 from agent_runner.dfxdebug import access, client, executors
 from agent_runner.dfxdebug.executors import debug
 from agent_runner.dfxdebug.op_prechecks import PRECHECKS
@@ -163,9 +164,13 @@ def test_a_task_without_a_release_is_refused(store_dsn: str, monkeypatch: pytest
         assert (nowhere.code, nowhere.message) == ("rights_denied", access.NOT_RELEASED)
         store(env, sign_in_body(wgs=[WG]), version=3)
         await forget(env)
-        for actor, owner in ((BOB, ALICE), (None, ALICE), (ALICE, None)):  # someone else's instruction, no person
-            other = await _refused(env, actor=actor, owner=owner)
-            assert (other.code, other.message) == ("rights_denied", access.NOT_OWNER)
+        # KONZEPT E-72 point 3A: the release suffices, whoever started the turn; only an unknown owner is refused
+        for actor in (BOB, None):
+            await PRECHECKS["dfx.debug"](
+                PrecheckRequest(env.context, operation(actor, WG), session(WG, ALICE), DEFAULTS, QUERY)
+            )
+        unknown = await _refused(env, actor=ALICE, owner=None)
+        assert (unknown.code, unknown.message) == ("rights_denied", acting.OWNER_UNKNOWN)
         # released to a workgroup where the owner has no explicit access (the release ends with the access)
         elsewhere = pid("a/wg/left")
         store(env, sign_in_body(wgs=[WG, elsewhere]), version=4)
@@ -177,8 +182,8 @@ def test_a_task_without_a_release_is_refused(store_dsn: str, monkeypatch: pytest
             await PRECHECKS["dfx.debug"](PrecheckRequest(env.context, operation(), unknown, DEFAULTS, QUERY))
         assert foreign.value.code == "rights_denied"
         # the executor checks again
-        failed = await _fails(env, op_env, actor=BOB)
-        assert (failed.code, failed.message, failed.retryable) == ("rights_denied", access.NOT_OWNER, False)
+        failed = await _fails(env, op_env, actor=BOB, owner=None)
+        assert (failed.code, failed.message, failed.retryable) == ("rights_denied", acting.OWNER_UNKNOWN, False)
         assert api.requests == []  # nothing reached the DFX API
         assert op_env.audits() == []
 

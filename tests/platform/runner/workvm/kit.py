@@ -187,6 +187,14 @@ class Job:
     exit_code: int | None = None
 
 
+PROC_TEXT = (
+    b"==> /proc/stat <==\ncpu  300 0 100 1500 100 0 0 0 0 0\ncpu0 150 0 50 750 50 0 0 0 0 0\n"
+    b"cpu1 150 0 50 750 50 0 0 0 0 0\n\n"
+    b"==> /proc/pressure/cpu <==\nsome avg10=6.00 avg60=1.00 avg300=0.10 total=99\n\n"
+    b"==> /proc/loadavg <==\n1.75 1.00 0.50 2/100 42\n"
+)
+"""A work VM's `/proc` files of the CPU probe of the monitoring (`cpu.WORKVM_ARGV`, trimmed), as one `tail -n +1`
+prints them."""
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg"
 PAGE_URL = "https://example.test/"
 
@@ -279,6 +287,8 @@ class FakeHelper:
             return await self._copy(vm, argv, limit, out)
         if list(argv[:3]) in (["sudo", "-n", browser_helper.HELPER], ["sudo", "-n", "/bin/sh"]):
             return await self.world.browser(vm, argv, stdin=stdin)
+        if argv[0] == "tail":  # the CPU probe of the monitoring (CPU-HEALTH)
+            return self.world.proc_answer
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -325,10 +335,18 @@ class FakeHelper:
                 "duration_ms": 7,
             }
             return ShellResult(0, json.dumps(header).encode() + b"\n" + body, False)
+        if command == "crypt":  # the task volume (ADR-776 section 4): idempotent in the VM
+            assert isinstance(stdin, bytes)
+            assert len(stdin) == 64
+            self.world.volumes.append((vm.id, int(args[0]), stdin))
+            return ShellResult(0, b'{"state": "open"}\n', False)
         if command == "kill":
             job = self.jobs[args[0]]
             job.state, job.exit_code = "killed", 143
             return ShellResult(0, b"{}", False)
+        if command == "memory":
+            answer = self.world.timelines.get(args[0], self.world.timelines.get("*", {"error": "not_found"}))
+            return ShellResult(0, json.dumps(answer).encode() + b"\n", False)
         if command == "apply":
             assert isinstance(stdin, Path)
             self.applied.append((args[0], sealfile.read_bytes(stdin)))
@@ -490,6 +508,8 @@ class World:
     """Lima's stderr tail of a failing operation (`LimaError.detail`)."""
     shell_calls: list[tuple[str, str]] = field(default_factory=list)
     helper_fail: dict[str, ShellResult] = field(default_factory=dict)
+    volumes: list[tuple[str, int, bytes]] = field(default_factory=list)
+    """The openings of each VM's task volume: VM, size and key (`workvm-job crypt`)."""
     started: list[dict[str, Any]] = field(default_factory=list)
     scripts: dict[str, tuple[bytes, str, int | None]] = field(default_factory=dict)
     workspace: dict[str, bytes] = field(default_factory=dict)
@@ -567,6 +587,12 @@ class World:
     """Work VMs that answer no shell call (a killed VM)."""
     packed: list[str] = field(default_factory=list)
     """VM paths `workvm-job packfile` brought out of a VM."""
+    timelines: dict[str, Any] = field(default_factory=dict)
+    """`workvm-job memory ID` answers per job, `*` for every job (JOB-TIMELINE); else `not_found`."""
+    proc_answer: ShellResult = field(default_factory=lambda: ShellResult(0, PROC_TEXT, False))
+    """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
+    reported: list[dict[str, Any]] | None = None
+    """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
     packfile: bytes | None = None
     """The pack `workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
     built: bytes | ShellResult | None = None
@@ -576,6 +602,18 @@ class World:
     on_copy: Callable[[], Awaitable[None]] | None = None
     """Awaited before that copy answers (a copy that is still running)."""
     helper: FakeHelper = field(init=False)
+
+    @property
+    def report_memory(self) -> Any:
+        reported = self.reported
+        if reported is None:
+            return None
+
+        async def report(body: dict[str, Any]) -> None:
+            reported.append(body)
+
+        return report
+
     browser: FakeBrowser = field(init=False)
 
     def __post_init__(self) -> None:
@@ -727,5 +765,6 @@ class World:
             scratch=self.tmp,
             exhausted=lambda org_id: org_id in world.exhausted,
             capture=world.capture,
+            report_memory=world.report_memory,
             image_tag=world.image_tag,
         )

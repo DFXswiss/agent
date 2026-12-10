@@ -113,6 +113,7 @@ from agent_runner.sessions.desired import FAMILIES
 from agent_runner.sessions.failover import Failover, failover_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.taskwipe import folders
 from agent_runner.vm import records as vm_records
 
 FETCH_BACKOFF_S = 1.0
@@ -687,9 +688,10 @@ class Restorer:
         if vm is None:
             raise RestoreFailed("restore_failed")
         size = await bulkio.run(sealfile.plain_size, tar)
+        key = await folders.folder_key(env.db, session)  # the staging encrypted as the session's folder (ADR-776 4)
         try:
             async with await env.sessions.client(vm) as guest:
-                await guest.stage_context(session.id, bulkio.read_chunks(tar, READ_BYTES), size)
+                await guest.stage_context(session.id, bulkio.read_chunks(tar, READ_BYTES), size, folder_key=key)
         except GuestError as refused:
             env.line(f"stage_refused session_id={session.id} error={refused.code}")
             raise RestoreFailed("restore_failed") from None

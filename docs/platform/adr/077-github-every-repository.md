@@ -1,7 +1,8 @@
 # ADR-077: GitHub reaches every repository of the account, and a repository it does not reach ends with one next step
 
-Status: Accepted (2026-11-24); amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the step
-of a refused access goes to the task owner, whose GitHub identity the task acts with.
+Status: Accepted (2026-11-24); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
+[E-72](../KONZEPT.md#e-72)): the card of a held access refusal asks the task owner, whose connection the task uses.
+Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): the step of a refused access goes to the task owner, whose GitHub identity the task acts with.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `github.connect` and its device flow run in the central executor for sessions on platform devices, never on a runner device of the platform (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [§9](../KONZEPT.md#k-9), [E-05](../KONZEPT.md#e-05), [E-27](../KONZEPT.md#e-27), [E-29](../KONZEPT.md#e-29)
@@ -42,8 +43,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
    and the OAuth App is set up), `install_app` (`<web>/apps/<slug>/installations/new`), `approve_app`
    (`<web>/settings/connections/applications/<client id>`), `authorize_sso` (the checked URL of `X-GitHub-SSO`),
    `new_token` (a pre-filled fine-grained token for the owner, or a classic token with `repo,workflow`),
-   `check_access` (the account itself has no access: the repository's page). The task owner (ADR-628; until then the
-   person who gave the instruction, HOT-14) sees it as a card with one button or link (one card per owner of the step); types that write to the
+   `check_access` (the account itself has no access: the repository's page). The task owner (`for_user`; before
+   ADR-636 the person who gave the instruction, HOT-14) sees it as a card with one button or link (one card per owner of the step); types that write to the
    repository itself (`create_branch`, `commit`, `push`) write through the identity's fork when it may only read the
    repository (HOT-33: never held, `repo_read_only` at once when no fork can be used), and a `403` access refusal
    that only the execution meets ends

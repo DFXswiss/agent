@@ -157,7 +157,24 @@ def test_without_criteria_github_decides(store_dsn: str, start_github: Any, tmp_
     run10(store_dsn, github, tmp_path, body)
 
 
-BASE_CHECKS = json.dumps({"checks": [{"name": "unit", "command": "pytest"}, {"name": "lint", "command": "ruff"}]})
+BASE_CHECKS = json.dumps(
+    {
+        "checks": [
+            {"name": "unit", "kind": "light", "command": "pytest"},
+            {"name": "lint", "kind": "light", "command": "ruff"},
+        ]
+    }
+)
+"""Two light checks: the gate requires both on every head (ADR-889)."""
+MIXED_CHECKS = json.dumps(
+    {
+        "checks": [
+            {"name": "lint", "kind": "light", "command": "ruff"},
+            {"name": "suite", "kind": "heavy", "command": "pytest"},
+        ]
+    }
+)
+"""A light and a heavy check: the gate requires the heavy one only when it ran for the head (ADR-889)."""
 
 
 def with_base_checks(definition: str | None) -> dict[str, Any]:
@@ -378,6 +395,136 @@ def test_the_merge_gate_refuses_while_the_controller_named_no_app(
         stopped = await r.run(sid, "github.merge", merge(head), key="stopped")
         assert "has not named the app" in message(stopped)
         assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ((), True, ""),  # the heavy suite did not run: no missing check
+        ((("failure", BOT),), False, "they are failure"),  # it ran and failed: it counts
+        ((("pending", BOT),), False, "they are pending"),  # it runs: wait for it
+        ((("success", BOT),), True, ""),
+        # it ran and failed; a newer success of another account does not make it green
+        ((("failure", BOT), ("success", "octo-user")), False, "they are missing agent/suite"),
+    ],
+    ids=["not-run", "failed", "running", "passed", "foreign-success"],
+)
+def test_the_merge_gate_requires_a_heavy_check_only_when_it_ran(
+    store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[tuple[tuple[str, str], ...], bool, str]
+) -> None:
+    """ADR-889: the gate requires every light check of the base's definition; a heavy check that did not run for the
+    head (no status of the app under the base's digest) is no missing check, one that ran counts - also when it
+    failed."""
+    heavy, merged, said = case
+    github = start_github(world=with_base_checks(MIXED_CHECKS))
+    head = feature(github)
+    version = version_of(MIXED_CHECKS.encode())
+    statuses = repo(github).statuses
+    statuses.append(CommitStatus(900, head, "agent/lint", "success", BOT, stamped(version, "x")))
+    for number, (state, creator) in enumerate(heavy):
+        statuses.append(CommitStatus(901 + number, head, "agent/suite", state, creator, stamped(version, "x")))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        op = await r.run(sid, "github.merge", merge(head))
+        if merged:
+            assert op.state == "succeeded", op.answer
+        else:
+            assert refused(op) == "rights_denied"
+            assert said in message(op)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_green_aggregate_does_not_hide_a_failed_heavy_check(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-889: a restarted CI controller that lost the manual command posts `agent/ci` `success` for the light checks
+    alone under the same digest; the heavy check's own red `agent/suite` from before the restart still blocks."""
+    github = start_github(world=with_base_checks(MIXED_CHECKS))
+    head = feature(github)
+    version = version_of(MIXED_CHECKS.encode())
+    statuses = repo(github).statuses
+    statuses.append(CommitStatus(900, head, "agent/suite", "failure", BOT, stamped(version, "failed")))
+    statuses.append(CommitStatus(901, head, "agent/lint", "success", BOT, stamped(version, "passed")))
+    statuses.append(CommitStatus(902, head, "agent/ci", "success", BOT, stamped(version, "1 of 1 passed")))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        op = await r.run(sid, "github.merge", merge(head))
+        assert refused(op) == "rights_denied"
+        assert "they are failure" in message(op)
+        assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_changed_definition_does_not_hide_a_failed_heavy_check(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review 2 of #889, finding 2.1: a heavy check that failed on the head keeps blocking after the base changed its
+    `.agent/ci.json` - the red status of the earlier digest counts until the check passes under the current one; a
+    cancel of the earlier definition (`error`) does not block, and a success of the earlier digest is no green."""
+    github = start_github(world=with_base_checks(MIXED_CHECKS))
+    head = feature(github)
+    version = version_of(MIXED_CHECKS.encode())
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    statuses = repo(github).statuses
+
+    def post(context: str, state: str, digest: str) -> None:
+        statuses.append(CommitStatus(900 + len(statuses), head, context, state, BOT, stamped(digest, "x")))
+
+    post("agent/suite", "failure", before)
+    post("agent/lint", "success", version)
+    post("agent/ci", "success", version)
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        red = await r.run(sid, "github.merge", merge(head))
+        assert refused(red) == "rights_denied"
+        assert "they are failure" in message(red)
+        post("agent/suite", "error", before)  # the earlier definition's run was cancelled: no result
+        cancelled = await r.run(sid, "github.merge", merge(head), key="cancelled")
+        assert cancelled.state == "succeeded", cancelled.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_failed_heavy_check_of_an_earlier_definition_passes_once_it_runs_again(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=with_base_checks(MIXED_CHECKS))
+    head = feature(github)
+    version = version_of(MIXED_CHECKS.encode())
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    statuses = repo(github).statuses
+    for state, digest in (("failure", before), ("success", version)):
+        statuses.append(CommitStatus(900 + len(statuses), head, "agent/suite", state, BOT, stamped(digest, "x")))
+    statuses.append(CommitStatus(990, head, "agent/lint", "success", BOT, stamped(version, "x")))
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        op = await r.run(sid, "github.merge", merge(head))
+        assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_merge_gate_without_a_light_check_and_without_a_run_merges(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-889: a base whose checks are all heavy (a definition without `kind`) requires nothing while none ran - the
+    head carries no check at all; one that ran is required."""
+    definition = json.dumps({"checks": [{"name": "suite", "command": "pytest"}]})
+    github = start_github(world=with_base_checks(definition))
+    head = feature(github)
+
+    async def body(r: R10) -> None:
+        sid = await gated_on(r, tmp_path)
+        op = await r.run(sid, "github.merge", merge(head))
+        assert op.state == "succeeded", op.answer
 
     run10(store_dsn, github, tmp_path, body)
 

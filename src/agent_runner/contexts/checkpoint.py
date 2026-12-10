@@ -70,7 +70,10 @@ the hub expired the interrupted upload (6 h): the object is `refused` (the local
 checkpoint becomes due again, so a new object with a new ID is uploaded (review no. 7). Any other refusal
 (`quota_exceeded`, `size_exceeded`, `forbidden`, ...) ends the object `refused` and keeps the local copy (log line
 `upload_refused`; a restore on this device still uses it, review no. 6). A missing commit never makes a checkpoint
-visible: the hub lists only committed objects.
+visible: the hub lists only committed objects. Every chunk names the object's sealed `size` when the last desired
+state carries the section `contexts` (`declares_size`): such a hub refuses an object above its limit at the first
+chunk sent, before it stores anything of it (ADR-111, addendum "a refused checkpoint stores nothing"). An older hub
+gets no `size` (it would refuse the unknown field) and refuses only the chunk that crosses its limit, as before.
 A `quota_exceeded` of scope `object` names the hub's limit of one checkpoint (`detail.quota.limit`, 32 MiB by default,
 ADR-111 addendum 2026-12-08); the runner keeps it for that session (`ContextEnv.object_limits`), and a later
 checkpoint of the session whose sealed size is above it is not sent at all: it ends `refused` the same way, with the
@@ -88,6 +91,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -109,6 +113,7 @@ from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sessions import records
 from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.taskwipe import folders
 from agent_runner.vm import records as vm_records
 
 MAX_ATTEMPTS = 8
@@ -123,6 +128,15 @@ RETRY_CODES = frozenset({"not_found", "unavailable", "rate_limited"})
 UPLOAD_RETRY_CODES = frozenset({"unavailable", "rate_limited"})
 EXPIRED_POINTERS = frozenset({"/manifest/chunks", "/manifest/size", "/manifest/digest"})
 """Commit refusals (`request_invalid` at these pointers) that mean the hub no longer holds every chunk."""
+SIZE_SECTION = "contexts"
+"""The section of `GET /v1/device/state` by which a hub says it takes the object's `size` with a chunk."""
+
+
+def declares_size(desired: Mapping[str, Any] | None) -> bool:
+    """Whether the desired state names the section `contexts` with an `api` of 1 or more (module docstring)."""
+    found = None if desired is None else desired.get(SIZE_SECTION)
+    api = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(api, int) and not isinstance(api, bool) and api >= 1
 
 
 def retry_delay(attempts: int) -> float:
@@ -251,7 +265,8 @@ class Checkpointer:
         scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"
-            await self._export(due, vm, tar)
+            # the session folder's key: an ended session's folder is locked after a restart of its VM (ADR-776 4)
+            await self._export(due, vm, tar, await folders.folder_key(env.db, session))
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
                 found = await offload.inspect(tar, limits, seal=sealfile.seal_for(tar))
@@ -350,8 +365,9 @@ class Checkpointer:
             return
         env.line(f"turn_end_missed session_id={sid}")
 
-    async def _export(self, due: DueSession, vm: Any, tar: Path) -> None:
-        """Stream the guest's archive of the session into `tar`; `_Stop` when the guest refuses or fails."""
+    async def _export(self, due: DueSession, vm: Any, tar: Path, folder_key: str | None = None) -> None:
+        """Stream the guest's archive of the session into `tar` (with the session folder's key, `folder_key`);
+        `_Stop` when the guest refuses or fails."""
         env = self.env
         try:
             async with bulkio.FileSink(tar) as out, await env.sessions.client(vm) as guest:
@@ -360,6 +376,7 @@ class Checkpointer:
                     out.write,
                     workspace_max_bytes=env.workspace_bytes,
                     transcript_max_bytes=env.transcript_bytes,
+                    folder_key=folder_key,
                 )
         except GuestRefused as refused:
             why = f"export_refused error={refused.error} cause={refused.cause or 'unknown'}"
@@ -503,15 +520,18 @@ class Checkpointer:
         env = self.env
         oid = obj.object_id
         chunks = int(obj.manifest["chunks"])
+        declared = declares_size(env.sessions.desired)
         commit = False
         try:
             for index in range(obj.uploaded, chunks):
                 data = await bulkio.run(env.cache.read_chunk, obj.task_id, oid, index)
                 if data is None:
                     return await self._finish(obj, "refused", "upload_refused code=chunk_missing")
-                body: dict[str, str] = {"session_id": obj.session_id, "ct": b64u_encode(data)}
+                body: dict[str, object] = {"session_id": obj.session_id, "ct": b64u_encode(data)}
                 if obj.kind == "log":
                     body["kind"] = "log"
+                if declared:
+                    body["size"] = int(obj.manifest["size"])
                 await env.hub.request("PUT", f"/v1/device/contexts/{oid}/chunks/{index}", body)
                 async with env.sessions.transaction() as conn:
                     await store.uploaded(conn, oid, index + 1)

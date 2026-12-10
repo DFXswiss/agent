@@ -33,8 +33,9 @@ DENIED = frozenset({"not_found", "forbidden"})
 
 @dataclass(frozen=True)
 class QueryCall:
-    """A read of `session` (the session of the bearer token) with the tool's checked `arguments` and the instructing
-    human of the read's turn, captured when the read arrived (`actor_id`, ADR-089 section 1; None: unknown)."""
+    """A read of `session` (the session of the bearer token) with the tool's checked `arguments` and the person of the
+    read's turn, captured when the read arrived for the audit (`actor_id`, ADR-089 section 1, ADR-636; None:
+    unknown)."""
 
     context: Any
     session: LocalSession
@@ -43,9 +44,6 @@ class QueryCall:
     actor_id: str | None = None
     reach: str = "all"
     """The reach of the session's reads by its rights profile (`all`, `workgroup`, `task`; ADR-094 section 3)."""
-    profile: str | None = None
-    """The name of the session's effective rights profile (None without one); `analysis` reads other workgroups only
-    as figures (ADR-097 section 7, `queries.rights.FiguresOnly`)."""
 
 
 @dataclass(frozen=True)
@@ -83,12 +81,14 @@ def failure(error: str, message: str, *, target_id: str | None = None, read_wg_i
 
 @dataclass(frozen=True)
 class FinishedPing:
-    """The content-free `subagent.finished` ping for the parent session: kind, IDs, a stable ping ID."""
+    """The content-free `subagent.finished` ping for the parent session: kind, IDs, a stable ping ID; `wake` false for
+    a ping that must not wake an idle parent (the end of a child whose VM moved, `Turns.release`)."""
 
     parent_session_id: str
     child_session_id: str
     ping_id: str
     kind: str = "subagent.finished"
+    wake: bool = True
 
 
 QueryTool = Callable[[QueryCall], Awaitable[QueryOutcome]]

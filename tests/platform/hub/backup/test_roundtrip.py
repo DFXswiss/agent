@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -68,9 +69,44 @@ def test_restore_of_every_org_reproduces_every_table(
     files = [estate.export(), estate.export(estate.other_org)]
     count = restored(target, files)
     assert count == len({(item["table"], str(item["row"])) for data in files for item in lines(data)[1:-1]})
+    changed_on_export = {"agent", "ceremony", "device_presence", "device_vm_queue", "row_history"}
     for rule in RULES:
-        if rule.table != "agent":
+        if rule.table not in changed_on_export:
             assert table_rows(target, rule.table) == table_rows(migrated_db, rule.table), rule.table
+    # rule E-66: the kept rows come back, the archives with their order of removal ...
+    assert table_rows(target, "context_object_removed") != []
+    # (a row of no org, `sel_kind` `none`, stays in the hub database only: KONZEPT part D, E-66 (f))
+    plain = "SELECT id, table_name, op, row_key, sel_kind, sel_id, changed_at, xact FROM hub.row_history ORDER BY id"
+    with target.admin() as connection:
+        restored_history = connection.execute(plain).fetchall()
+        restored_queue = connection.execute("SELECT entries, counts FROM hub.device_vm_queue").fetchall()
+        presence = connection.execute(
+            "SELECT device_id, last_heartbeat_at, disconnected_at FROM hub.device_presence ORDER BY 1"
+        ).fetchall()
+    with migrated_db.admin() as connection:
+        source_history = connection.execute(plain.replace("ORDER", "WHERE sel_kind <> 'none' ORDER")).fetchall()
+        source_queue = connection.execute("SELECT entries, counts FROM hub.device_vm_queue").fetchall()
+        source_presence = connection.execute(
+            "SELECT device_id, last_heartbeat_at FROM hub.device_presence ORDER BY 1"
+        ).fetchall()
+    assert restored_history == source_history != []
+    # ... a VM start queue only with the entries of the org's own tasks (the old queue in the history alike) ...
+    [(entries, counts)] = restored_queue
+    assert [entry["task_id"] for entry in entries] == [estate.task]
+    assert counts == source_queue[0][1]
+    kept_queue = "SELECT old_values -> 'entries' FROM hub.row_history WHERE table_name = 'device_vm_queue'"
+    with target.admin() as connection:
+        assert [[e["task_id"] for e in row[0]] for row in connection.execute(kept_queue)] == [[estate.task]]
+    with migrated_db.admin() as connection:
+        assert [len(row[0]) for row in connection.execute(kept_queue)] == [3]
+    # ... and every device's last contact, ended at the export at the latest
+    assert [row[:2] for row in presence] == source_presence
+    assert all(row[2] is not None for row in presence)
+    # the restore added no history of its own and the archives number on after the restored rows
+    with target.connect(target.writer_role, autocommit=True) as connection:
+        connection.execute("DELETE FROM hub.outbox_receipt")
+        numbers = connection.execute("SELECT removed_seq FROM hub.outbox_receipt_removed ORDER BY 1").fetchall()
+    assert len(numbers) == len({number for (number,) in numbers}) >= 2
     # agents are restored revoked and without their sealed identity (decisions KOR-24 item 16)
     agents = "SELECT id, user_id, state, bundle_ct, revoked_at FROM hub.agent ORDER BY id"
     with target.admin() as connection:
@@ -79,7 +115,23 @@ def test_restore_of_every_org_reproduces_every_table(
         source_agents = connection.execute(agents).fetchall()
     assert [row[:2] for row in restored_agents] == [row[:2] for row in source_agents]
     assert {row[2:] for row in restored_agents} == {("revoked", None, estate.hub.clock())}
-    assert table_rows(migrated_db, "ceremony") != []  # excluded tables are not restored
+    # every ceremony of an owner comes back (rule E-66: by its user, its pairing's user or its invitation; one with
+    # none of them in no export) without its secrets: zeros, a hub value only where one was set (so the recovery
+    # readers classify it as before), `used_at` as it was, and expired
+    ceremonies = (
+        "SELECT id, user_id, invite_id, hub_value IS NULL, used_at, challenge, hub_value, expires_at <= %s"
+        " FROM hub.ceremony WHERE num_nonnulls(user_id, pairing_id, invite_id) > 0 ORDER BY id"
+    )
+    after = estate.hub.clock() + timedelta(microseconds=1)
+    with target.admin() as connection:
+        restored_ceremonies = connection.execute(ceremonies, (after,)).fetchall()
+    with migrated_db.admin() as connection:
+        source_ceremonies = connection.execute(ceremonies, (after,)).fetchall()
+    assert [row[:5] for row in restored_ceremonies] == [row[:5] for row in source_ceremonies] != []
+    assert {bytes(row[5]) for row in restored_ceremonies} == {bytes(32)}
+    assert {bytes(row[6]) for row in restored_ceremonies if row[6] is not None} == {bytes(32)}
+    assert {row[7] for row in restored_ceremonies} == {True}
+    assert table_rows(target, "request_nonce_removed") == table_rows(migrated_db, "request_nonce_removed") != []
     for table in sorted(set(EXCLUDED) - {"schema_version"}):
         assert table_rows(target, table) == [], table
 

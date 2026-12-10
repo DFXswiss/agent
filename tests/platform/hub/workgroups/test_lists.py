@@ -11,14 +11,32 @@ from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.events.paging import encode_cursor
+from agent_hub.scheduler.core import LOAD_KEYS as MEASUREMENT_KEYS
 from agent_hub.workgroups import read
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
-from tests.platform.hub.tasks.support import CAPACITY, Desk
+from tests.platform.hub.tasks.support import CAPACITY, LOAD, Desk
 
 FIGURES = Path(__file__).parents[4] / "contracts/fixtures/api/org-devices.response/valid/capacity-figures.json"
-FIGURE_KEYS = ("capacity_low", "capacity_reasons", "memory_use", "cpu_use", "session_limit")
+FIGURE_KEYS = ("capacity_low", "capacity_reasons", "memory_use", "session_limit")
+LOAD_KEYS = ("score_pct", "cpu_pct", "memory_pct", "fresh")
+
+
+def load_of(desk: Desk, device: Any, cpu: int = LOAD[0], memory: int = LOAD[1]) -> dict[str, Any]:
+    """`load` of a device row for the device's newest measurement (ADR-819 section 9), fresh at the hub's clock."""
+    found = desk.load(device)
+    assert found is not None
+    score, measured_at = found
+    assert score == max(cpu, memory)
+    return {
+        "score_pct": score,
+        "cpu_pct": cpu,
+        "memory_pct": memory,
+        "measured_at": format_time(measured_at),
+        "fresh": True,
+    }
 
 
 def capacity(free: int, total: int = 8, used: int = 0, pool: int = 0) -> dict[str, int]:
@@ -45,7 +63,8 @@ def test_workgroup_lists_devices_and_members(desk: Desk) -> None:
         "capacity_low": False,
         "capacity_reasons": [],
         "memory_use": {"used_mib": 8192, "budget_mib": 65536, "share": 0.125, "short": False, "low_below_mib": 6553.6},
-        "cpu_use": None,
+        # the device's load score with its two figures (ADR-819); the row has no `cpu_use` any more
+        "load": load_of(desk, desk.scene.device),
         "session_limit": None,
         "assigned_via": "workgroup",
         "vms": [],
@@ -60,23 +79,24 @@ def test_workgroup_lists_devices_and_members(desk: Desk) -> None:
     assert (default["is_default"], default["devices"]) == (True, [])
 
 
-def test_device_lists_carry_the_cpu_load_and_warn_by_the_runners_rule(desk: Desk) -> None:
-    """DEVICE-CPU (finding of 2026-12-02): a runner reports its free memory, its CPU load and the admission's bound; the
-    lists carry them and `capacity_low` follows them - the CPU over its bound warns although much memory is free."""
-    busy = {
+def test_device_lists_carry_the_load_and_the_warning_names_no_cpu(desk: Desk) -> None:
+    """ADR-819 sections 3 and 9 (the finding of 2026-12-02 was a load average of 167 % on 36 cores): every device list
+    carries the device's load - the score with the CPU and RAM use it was computed from - and the capacity warning
+    follows the room alone. A stored capacity that still holds `cpu_load_pct` and `cpu_load_max_pct` of a heartbeat
+    before the change gives no figure and no reason `cpu`, and the lists do not serve the two counters."""
+    room = {
         "vm_memory_budget_mib": 499712,
         "vm_memory_used_mib": 234496,
         "vm_slots_total": 59,
-        "vm_slots_free": 0,
+        "vm_slots_free": 31,
         "pool_ready": 0,
         "cpus": 36,
         "memory_free_mib": 265216,
-        "cpu_load_pct": 167,
-        "cpu_load_max_pct": 94,
     }
-    calm = {**busy, "vm_slots_free": 31, "cpu_load_pct": 50}
-    desk.set_capacity(desk.scene.device, busy)
-    desk.set_capacity(desk.scene.other_device, calm)
+    desk.set_capacity(desk.scene.device, {**room, "cpu_load_pct": 167, "cpu_load_max_pct": 94})
+    desk.set_capacity(desk.scene.other_device, room)
+    desk.measure(desk.scene.device, 100, 47)
+    desk.measure(desk.scene.other_device, 50, 13)
     reader = desk.scene.reader.browser
     for listed in (
         reader.get(f"/v1/workgroups/{desk.wg}").json()["devices"],
@@ -85,20 +105,32 @@ def test_device_lists_carry_the_cpu_load_and_warn_by_the_runners_rule(desk: Desk
     ):
         found = {item["device_id"]: item for item in listed}
         mine = found[desk.scene.device.id]
-        assert (mine["capacity"], mine["capacity_low"], mine["capacity_reasons"]) == (busy, True, ["cpu"])
+        assert (mine["capacity"], mine["capacity_low"], mine["capacity_reasons"]) == (room, False, [])
+        assert mine["load"] == load_of(desk, desk.scene.device, 100, 47)
         other = found[desk.scene.other_device.id]
-        assert (other["capacity"], other["capacity_low"], other["capacity_reasons"]) == (calm, False, [])
+        assert (other["capacity"], other["capacity_low"], other["capacity_reasons"]) == (room, False, [])
+        assert other["load"] == load_of(desk, desk.scene.other_device, 50, 13)
+        assert "cpu_use" not in mine
+        assert "cpu_use" not in other
 
 
 def test_every_device_list_serves_the_figures_of_the_shared_fixture(desk: Desk) -> None:
     """M6 (`contracts/fixtures/api/org-devices.response/valid/capacity-figures.json`, which the web client renders and
-    the agent tool prints as well): for the capacity a device reports, every device list serves exactly the fixture's
-    reasons, memory and CPU use and session limit - the scheduler's own rule (`Capacity.fields`)."""
+    the agent tool prints as well): for the capacity and the load measurement a device reports, every device list
+    serves exactly the fixture's reasons, memory use, load and session limit - the scheduler's own rule
+    (`Capacity.fields`, `agent_hub.scheduler.load.load_json`)."""
     figures = json.loads(FIGURES.read_text())["devices"]
     reader = desk.scene.reader.browser
     keys = ("capacity", *FIGURE_KEYS)
+    assert [row["load"] is None for row in figures].count(True) == 1  # one device that never reported a measurement
     for row in figures:
         desk.set_capacity(desk.scene.device, row["capacity"])
+        if row["load"] is None:
+            desk.execute(
+                "UPDATE hub.device SET load_score = NULL, load_measured_at = NULL WHERE id = %s", desk.scene.device.id
+            )
+        else:
+            desk.measure(desk.scene.device, row["load"]["cpu_pct"], row["load"]["memory_pct"])
         for name, listed in (
             ("workgroup", reader.get(f"/v1/workgroups/{desk.wg}").json()["devices"]),
             ("org", reader.get(f"/v1/orgs/{desk.org}/devices").json()["devices"]),
@@ -106,6 +138,11 @@ def test_every_device_list_serves_the_figures_of_the_shared_fixture(desk: Desk) 
         ):
             served = {item["device_id"]: item for item in listed}[desk.scene.device.id]
             assert {key: served[key] for key in keys} == {key: row[key] for key in keys}, (name, row["device_id"])
+            if row["load"] is None:
+                assert served["load"] is None, (name, row["device_id"])
+            else:
+                expected = {key: row["load"][key] for key in LOAD_KEYS}
+                assert {key: served["load"][key] for key in LOAD_KEYS} == expected, (name, row["device_id"])
 
 
 def test_device_lists_carry_the_proposed_hardware_name(desk: Desk) -> None:
@@ -188,10 +225,12 @@ def test_a_candidate_whose_connection_ended_is_offline(world: World, fleet: Flee
     ].index(ended[0].id)
 
 
-M6 = json.loads(
+REPORTED = json.loads(
     (Path(__file__).resolve().parents[4] / "contracts/fixtures/ws/device/heartbeat/valid/memory-queue.json").read_text()
 )["capacity"]
-"""The M6's capacity as its runner reports it (CAPACITY-STATE): RAM really free, two VMs waiting in its queue."""
+M6 = {key: value for key, value in REPORTED.items() if key not in MEASUREMENT_KEYS}
+"""The M6's capacity as its runner reports it (CAPACITY-STATE) and the hub stores it: RAM really free, two VMs waiting
+in its queue. The load measurement of that heartbeat is no part of the stored capacity (ADR-819 section 3)."""
 
 
 def test_candidates_name_what_is_short(world: World, fleet: Fleet) -> None:
@@ -227,7 +266,7 @@ def test_org_devices(world: World, fleet: Fleet) -> None:
     draft.add("device_assign", draft.founder, device=device.id, wg=draft.default_wg, platform_seq=seq)
     assert draft.post(draft.founder, draft.wraps(draft.founder, "wg", draft.default_wg, 1, [device])).status_code == 200
     seen = desk.hub.clock() - timedelta(seconds=40)
-    desk.online(device, capacity(0), seen=seen)
+    desk.online(device, capacity(0), seen=seen, load=None)  # that last heartbeat carried no load measurement
     body = draft.founder.browser.get(f"/v1/orgs/{draft.id}/devices").json()
     assert body == {
         "devices": [
@@ -243,7 +282,8 @@ def test_org_devices(world: World, fleet: Fleet) -> None:
                 # an older runner without free memory and load: judged by its VM slots
                 "capacity_reasons": ["slots"],
                 "memory_use": {"used_mib": 0, "budget_mib": 65536, "share": 0, "short": True, "low_below_mib": 6553.6},
-                "cpu_use": None,
+                # the newest measurement the hub stored, of an earlier heartbeat (ADR-819 section 3)
+                "load": load_of(desk, device),
                 "session_limit": None,
                 "assigned_wgs": [draft.default_wg],
                 "assigned_org": False,

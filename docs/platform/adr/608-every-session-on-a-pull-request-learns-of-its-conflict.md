@@ -5,7 +5,12 @@ each link, addendum KOR-48), [ADR-084](084-fix-conflicts-by-merge-commit.md) (th
 is kept at the hub, "no ... state"), [ADR-352](352-base-into-task-branches-in-seconds.md) (section 3: the pull requests the keeper looks at, and one notice per conflict state instead of per base tip) and
 [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (the keeper's notices), and in their texts on what
 `pr show` reads [ADR-107](107-captured-tasks.md) (point 9) and [ADR-386](386-migration-numbers-of-parallel-pull-requests.md)
-(the migration finding). The watch on the
+(the migration finding). Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) ([KONZEPT
+E-72](../KONZEPT.md#e-72)): the read of section 2 acts for the task owner while the owner still writes in the
+workgroup (`acting.writing_owner`, as the keeper's round), whoever started the last turn (`owner_gone`/`no_owner`
+otherwise); the keeper therefore skips no session for lacking a person of its last turn, and the watch tells an idle
+or suspended session itself only for a pull request the task only continues or a protected head branch; the person
+of the last turn, or the one sealed into a relayed notice, is the attribution of a notice in the audit only. The watch on the
 runner device, which reads pull requests with a person's identity and derives two keys from the workgroup key
 (04-crypto.md section 4.11b), moves to the central executor of [ADR-538](538-a-runner-is-only-hardware.md) in
 task `01a2518c-af98-7b51-808d-c693b4c428b2` (ticket number 823, "ADR-538 P4: move the runner-device

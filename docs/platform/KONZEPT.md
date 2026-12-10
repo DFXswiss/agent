@@ -1185,6 +1185,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   gespeichert wird, ist erlaubt. Auf die Erklärung, dass tmux den Bildschirm als Text überträgt und nie speichert,
   sagte der Auftraggeber: „ja mach, pr ohne review“. REVIEW.md („Text only (E-46)“) hatte die Regel auf
   „records, transmits or stores“ ausgeweitet und folgt wieder diesem Wortlaut.
+- **Verhältnis zu [E-66](#e-66) (2026-12-08):** Das Löschen gespeicherter Aufzeichnungen durch den Hub
+  (`session.terminal`, vorbereitet `browser.action`, `agent-hub storage-cleanup --phase terminal` und `browser`) und das
+  Verwerfen von Live-Bildern und abgewiesenen Terminal-Ereignissen ist unter E-66 eine erfasste Ausnahme, bis der
+  Auftraggeber zwischen E-46 und E-66 entscheidet ([Offene Abweichungen](#d-offen)); bis dahin gilt E-46 hier
+  unverändert, und es bleibt kein ungeklärter Widerspruch.
 
 <a id="e-47"></a>
 
@@ -1285,7 +1290,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   mussten von Hand von Gerät zu Gerät kopiert werden, und ein Wechsel des Haupt-Agenten machte die GitHub-Konten der
   Organisation für alle Aufgaben unbrauchbar.
 - **Umsetzung:** teils – ein zertifiziertes Plattform-Gerät tritt jeder Organisation mit Plattformzugang von selbst
-  bei, bekommt deren Schlüssel über den bestehenden Abgleich und nimmt Sitzungen nach freiem Platz auf, ohne
+  bei, bekommt deren Schlüssel über den bestehenden Abgleich und nimmt Sitzungen nach seiner Auslastung auf
+  ([E-71](#e-71): das am wenigsten ausgelastete Gerät zuerst; zuvor nach freiem Platz), ohne
   Zuweisung durch einen Admin ([ADR-471](adr/471-platform-devices-serve-every-organization.md)); der
   Plattform-Schlüssel ([ADR-470](adr/470-platform-key.md)) gibt jedem Plattform-Gerät die Zugangsdaten jeder Person
   ohne Handgriff; jede Stelle, die heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
@@ -1366,7 +1372,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ein tippbares Terminal im Browser, Tasten wie Esc, Umschalt+Tab oder Pfeiltasten und Slash-Befehle sind jetzt
   erlaubt, entstehen aber erst, wenn der Auftraggeber sie beauftragt. Unberührt bleiben, weil sie eigene Regeln sind:
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
-  (Prompts bleiben signierte Ereignisse, ein getippter Turn handelt für niemanden: keine persönlichen Zugangsdaten),
+  (Prompts bleiben signierte Ereignisse; geändert durch [E-72](#e-72): ein getippter Turn handelt wie jeder Turn als
+  Agent des Tasks, die tippende Person wird nur im Audit genannt),
   die Verschlüsselung gegenüber dem Hub und [E-46](#e-46) (nur Text: nichts von Bildschirm, Terminal oder Video wird
   aufgezeichnet oder gespeichert; die Live-Übertragung des Fensters von [E-56](#e-56) ist nach der Klarstellung vom
   2026-12-04 erlaubt).
@@ -1651,13 +1658,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Klarstellung zu [E-46](#e-46) vom 2026-12-04** (verboten sind nur Aufzeichnen und Speichern): Die Bytes des Terminals gehen live und Ende-zu-Ende verschlüsselt zwischen
   dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
   nichts (kein `pipe-pane`, kein Abgreifen der Verbindung durch die Plattform, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web; zum Fenster auf dem Rechner der Person siehe den Nachtrag vom 2026-12-04), die
-  Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; ein getippter
-  Turn handelt für niemanden) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
+  Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; der getippte
+  Turn handelt seit [E-72](#e-72) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
   darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf
   einem Gerät) und [§10](#k-10) (die Person bekommt keine Shell in der VM, nur die Pane von Claude Code).
 - **Umsetzung:** gebaut – [ADR-544](adr/544-window-ssh-tmux-attach.md): Gerätanfrage `terminal.attach`, der Tunnel
   des Hubs (das Relais der VNC-Tunnel von [ADR-106](adr/106-vnc-when-a-human-is-needed.md)), je Verbindung ein
   `sshd -i` in der VM mit erzwungenem `tmux attach`, `window new` mit einer Hauptsession ohne ersten Prompt.
+  **Geändert durch [E-72](#e-72):** ein getippter Turn handelt nicht mehr für niemanden, sondern wie jeder Turn als
+  Agent des Tasks.
 - **Änderung 2026-12-04 (jede Session, Button „tmux starten“):** Jede Session eines Tasks lässt sich anhängen, die
   eines Unteragenten genauso wie die Hauptsession; die Rechte sind die des Tasks (wer schreiben darf, hängt schreibend
   an, wer nur lesen darf, liest mit). Auf der Seite eines Tasks hat jede laufende Session einen Button „tmux
@@ -1799,7 +1808,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Review-1-Kommentar startet sie oder auch nur einen Gate-Job von ihnen, und nichts wird mehr angehalten. Das Label `CI`
   startet nur die schnellen Prüfungen (`platform-static`, `platform-web`) des aktuellen Heads neu. Ein Pull Request
   wird allein mit den schnellen Prüfungen bereit; Pflicht ist dafür nur noch die kleine Prüfung `platform-pr-check`. Der
-  Guard startet nur noch auf das Pull-Request-Ereignis, nicht auf jeden fertigen CI-Lauf.
+  Guard startet nur noch auf das Pull-Request-Ereignis, nicht auf jeden fertigen CI-Lauf. Seit 2026-12-10
+  [ADR-889](adr/889-one-ci-start-rule.md) (Anordnung des Owners, verbindlich, ersetzt ADR-823): eine CI-Startregel für
+  GitHub Actions und die Plattform-Prüfungen auf agent.dfx.swiss - ein Entwurf ohne das Label `ci` startet keinen
+  CI-Job; das Label `ci` oder ein Pull Request, der kein Entwurf ist, startet nur die leichten Prüfungen
+  (`platform-static`, `platform-pr-check`; auf der Plattform `static`); aufwendige Prüfungen (auch `platform-web` und
+  die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
+  der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
+  sofort ab. Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen. Das
+  Verlassen des Entwurfs („Ready for review“) startet auf GitHub nichts (gemeinsame CI-Startregel): die leichten
+  Prüfungen eines Entwurfs startet das Label `ci`. Wo ein Guard Ready mit dem Token einer GitHub-App setzt, schickte ein
+  davon gestarteter Lauf Pull Requests von Triage- und Fork-Autoren ohne Ende zurück in den Entwurf; der Guard dieses
+  Repositories nutzt `GITHUB_TOKEN`, dessen Ereignisse keinen Lauf starten.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
@@ -1992,11 +2012,29 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zeigte „Noch nie gesehen“ für ein laufendes Gerät). Bestehende Regeln und Dokumente, die das Löschen erhaltener
   Daten vorsehen (etwa die Regel vom 1. Dezember in [ADR-111](adr/111-bounded-hub-storage.md) und
   `src/agent_hub/storage/bounds.py`, [E-46](#e-46) zu gespeicherten Terminal-Aufzeichnungen, die Aufbewahrungsfristen
-  und Aufräumjobs), sind mit dieser Regel nicht abgeglichen: das entscheidet der Auftraggeber
-  ([Offene Abweichungen](#d-offen)).
-- **Umsetzung:** teils – die letzte Kontaktzeit eines Geräts bleibt erhalten (`device_presence.disconnected_at`,
-  Migration `0095_device_presence_kept`); die übrigen Stellen, an denen der Hub löscht, stehen unter
-  [Offene Abweichungen](#d-offen).
+  und Aufräumjobs), sind mit dieser Regel abgeglichen (2026-12-08, Umsetzung); die Stellen, die bewusst nicht
+  geändert sind, stehen mit Grund unter [Offene Abweichungen](#d-offen).
+- **Entscheid zur Liste (2026-12-08):** Auf die Liste der Stellen, an denen der Hub löscht (Teil D): „bitte auch
+  direkt umsetzen“.
+- **Umsetzung:** gebaut bis auf die unter [Offene Abweichungen](#d-offen) genannten Stellen. Die letzte Kontaktzeit
+  eines Geräts bleibt erhalten (`device_presence.disconnected_at`, Migration `0095_device_presence_kept`). Die
+  Tabellen des Hubs behalten ihre Zeilen, Spalten, Indizes und Leser; was der Hub löscht oder überschreibt, kopiert
+  ein Datenbank-Trigger vor dem Verlust in eine Tabelle, die nur wächst – auch für den Code der Vorversion während
+  eines Rollouts und für Kaskaden über `ON DELETE CASCADE`: `hub.row_history` (Trigger `hub.keep_row()`, Migration
+  `20261210092540_row_history`) für Lesungen, Warteschlangen, Verbindungen, Zugangsdaten, Agenten, Links, Einstellungen,
+  Geräte, VMs und die übrigen Zeilen, die eine Person oder ein Gerät entfernt oder ersetzt; die Archive
+  `hub.<tabelle>_removed` (Migration `20261210092541_removed_archives`) für Kontext-Checkpoints, Anhänge, Outbox-Quittungen,
+  Rohmesswerte und Rollups, deren Fristjobs die Zeilen jetzt verschieben statt löschen: die Grenzen von
+  [ADR-111](adr/111-bounded-hub-storage.md) begrenzen, was Leser laden, nicht was gespeichert ist (ADR-111 §7). Keine
+  Schnittstelle liest diese Tabellen: ein entfernter Passkey, Zugang, Agent oder Link bleibt unbrauchbar, nur seine
+  Daten bleiben. Geheime Spalten werden nie kopiert. Die anonymen UI-Zähler (`ui_health_daily`) löscht kein Job mehr, und der Trigger `ui_health_daily_kept` macht ein Löschen der Vorversion wirkungslos; der Export
+  nimmt jetzt auch `device_presence` (wiederhergestellte Geräte gelten als offline, ihr letzter Kontakt bleibt),
+  `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (auch `request_nonce_removed`: die Anfrage-Nonces
+  werden nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
+  `src/agent_hub/storage/history.py` nennt
+  jede Tabelle des Hubs als erhalten oder ausgenommen mit Grund; ein Test erzwingt das. Speicher: ohne Löschen wächst
+  die Datenbank, am stärksten mit den Kontext-Archiven (Zahlen und Quellen in ADR-111 §7 und unter
+  [Offene Abweichungen](#d-offen)).
 
 <a id="e-67"></a>
 
@@ -2122,6 +2160,168 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   teils – Sprachnachrichten gebaut ([ADR-835](adr/835-telegram-voice-messages-and-files.md)), Dateien offen bis zum
   Entscheid D-835-2 ([Offene Abweichungen](#d-offen)).
 
+<a id="e-70"></a>
+
+### E-70 – Ruhige Seiten: jede Seite öffnet mit einer kompakten Übersicht, die ganze Liste nur auf Wunsch auf einer Unterseite
+
+- **Datum:** 2026-12-08
+- **Regel:** Jede Seite der Web-App zeigt beim Aufruf nur, was leicht verständlich, übersichtlich und professionell
+  dargestellt ist: eine kompakte Übersicht, die die Hauptfrage der Seite beantwortet. Was dem nicht entspricht, ist
+  ein Fehler – allen voran eine lange Liste, in der man auf der aufgerufenen Seite scrollen muss. Die ganze Liste gibt
+  es nur auf ausdrücklichen Wunsch, auf einer eigenen Unterseite mit eigener Adresse. Nichts fällt weg: Jede
+  Information und jede Funktion bleibt erreichbar. Filter sind dezent: wenige sichtbar, der Rest hinter einem ruhigen
+  Bedienelement, die aktiven sichtbar. Geändert wird nur die Darstellung, nie die Funktion und nie der Inhalt. Was
+  „kompakt“ heisst, ist messbar festgelegt (Kriterien C1–C14 in [ADR-796](adr/796-calm-pages.md) und
+  [spec/06-web.md §12.3c](spec/06-web.md#123c-calm-pages): Höhe der aufgerufenen Seite, höchstens zehn Einträge je
+  Liste, Unterseite mit Suche und Sortierung, Filter, zugeklappte Einzelheiten, Zeit ohne Millisekunden, Zustände in
+  Worten, Namen statt IDs, eine Sprache, Befehle nie als einziger Weg, kein seitliches Scrollen, gefährliche Aktionen
+  abgesetzt, Zusammenfassung zuerst). Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md`
+  machen ihren Bruch zum Review-Befund.
+- **Wortlaut:** „Jede Seite soll grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich,
+  übersichtlich, professionell dargestellt sind. Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange
+  Listen, in denen man scrollen muss, sind als Bug zu bewerten. Wenn der Kunde spezifisch eine lange Liste anfordert,
+  dann ist das etwas anderes, dann kann man die ganze Liste zeigen. […] wenn ich jetzt zum Beispiel auf Task gehe […]
+  dann will ich eine kompakte, grobe Übersicht über die Tasks haben. Und wenn es dann irgendwo einen Button gibt, der
+  besagt, alle laden oder so, dann muss das eine Subpage sein […] Alle Informationen sollen enthalten bleiben. Es geht
+  hier nicht darum, Dinge wegzulassen. […] die Filter, die man setzen kann, dass die dezent sind, dass die schön sind.
+  Aktuell wird man auch bei der Filterauswahl […] komplett erschlagen von Möglichkeiten. […] Nicht die Funktion
+  ändern, nicht den Inhalt ändern, aber die Art, wie es dargestellt wird, das muss ganz anders sein. Das muss richtig
+  professionell sein, so dass man gerne auf der Plattform ist.“
+- **Bezug:** ergänzt [E-61](#e-61): E-61 legt fest, wo eine Ansicht steht (genau einmal, an einem Ort), E-70, wie viel
+  davon eine Seite beim Aufruf zeigt. Die Unterseite ist der eine Ort der ganzen Liste; die aufgerufene Seite zeigt die
+  Übersichtsebene derselben Darstellung (Summe und erste Einträge), was
+  [spec/06-web.md §12.3b](spec/06-web.md#123b-one-presentation-per-piece-of-information) als Ebene einer Darstellung
+  schon erlaubt – keine zweite Darstellung. E-61 verbot seiner Aufräumarbeit, das Design zu ändern; E-70 ist jünger und
+  verlangt eine andere Darstellung. Farben, Schriften und Bausteine des Designs „DFX Work“
+  ([spec/06-web.md §12.3a](spec/06-web.md#123a-visual-design-dfx-work)) und der Navigationsbaum aus E-61 bleiben.
+  **Ändert** die Zeitangabe in [spec/06-web.md §12.4](spec/06-web.md#124-lists-and-time): Ereigniszeiten stehen ohne
+  Millisekunden, Listen zeigen die relative Zeit mit der genauen Zeit auf Wunsch. Lässt [E-43](#e-43) (ein Task sieht
+  aus wie Claude Code) und [E-21](#e-21) (Aufgabenübersicht als Menüpunkt) unverändert.
+- **Umsetzung:** teils – [ADR-796](adr/796-calm-pages.md): die Kriterien C1–C14 mit ihrer Begründung, die gemeinsamen
+  Bausteine in `web/src/ui/calm/`, die Prüfung im Volumentest an beiden Bildschirmgrössen mit der Ausnahmeliste
+  `web/e2e/volume/calm-allow.ts`, die nur kürzer wird, und vier umgebaute Seiten (`/subscriptions`,
+  `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`). Alle übrigen Routen stehen mit ihren Mängeln,
+  ihrem Zielbild und ihrem Arbeitspaket (WP-1 … WP-8) in
+  [calm-pages-work-packages.md](calm-pages-work-packages.md) und unter [Offene Abweichungen](#d-offen); die offenen
+  Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
+
+<a id="e-71"></a>
+
+### E-71 – Eine Auslastung je Gerät, alle 15 Sekunden gemessen; das am wenigsten ausgelastete Gerät bekommt die Session
+
+- **Datum:** 2026-12-08
+- **Regel:** Jedes Gerät bekommt alle 15 Sekunden eine einzige Bewertung seiner Auslastung in Prozent. In sie gehen
+  die CPU-Auslastung und die RAM-Auslastung des ganzen Geräts ein. Jede Messung wird gespeichert. Eine neue Session
+  bekommt immer das Gerät, das prozentual am wenigsten ausgelastet ist. Nichts anderes bestimmt die Reihenfolge der
+  Geräte: keine Stufen, keine Schwellen, keine Schritte, kein Zuschlag, keine weitere Berechnung. Ob ein Gerät die
+  Session überhaupt aufnehmen kann (verbunden, zugewiesen, Schlüssel vorhanden, Platz für die VM, bezahlt), ist eine
+  Ja-Nein-Frage vor der Reihenfolge und nie Teil von ihr. Die Entscheidung trifft allein der Hub; das Gerät misst und
+  meldet.
+- **Wortlaut:** „Jeder Server muss im 15-Sekunden-Takt […] eine Bewertung bekommen, wie fest er ausgelastet ist. Da
+  fließt halt CPU und RAM beides hinein. Also wenn CPU 100% ausgelastet ist, dann ist die Auslastung für den Server
+  selbstverständlich auch 100%. Aber wenn beides vielleicht 50% ist, dann ist […] der Wert für die vollständige
+  Serverauslastung […] die 50%. […] alle 15 Sekunden wird das gemessen und gespeichert und dann wird immer der Server
+  genommen, der einfach prozentual am wenigsten gesamt ausgelastet ist. Punkt. Und nicht irgendwas Komisches oder weiß
+  Gott was, Berechnung […]. Es ist ganz simpel, es ist ganz einfach.“ – zur bisherigen Reihenfolge: „das ist komplett
+  falsch, das muss richtig gemacht werden“
+- **Bezug:** Anlass war die Reihenfolge der Geräte nach [ADR-626](adr/626-placement-follows-cpu-load.md)
+  (`agent_hub.scheduler.core.ranked`: letzter Ausweg, wartende Arbeits-VMs, Aufholen des Postfachs, CPU über der
+  Grenze, Speicher knapp, CPU in Schritten von 20 Punkten, RAM in Schritten von 8 GiB, Stufe, freie Plätze,
+  VM-Speicher), die der Auftraggeber als falsch beurteilt hat. **Ersetzt** diese Reihenfolge samt ihren Vorläufern
+  in [ADR-471](adr/471-platform-devices-serve-every-organization.md) §4 und
+  [ADR-075](adr/075-resource-choice.md) §3 und den Satz „nimmt Sitzungen nach freiem Platz auf“ der Umsetzung von
+  [E-50](#e-50): massgebend ist die Auslastung in Prozent, nicht der freie Platz in GiB. Folgt [E-58](#e-58)
+  (Berechnungen gehören in den Hub) und [E-62](#e-62) (ein Runner ist nur Hardware: er misst und meldet, er
+  entscheidet nicht); die Messungen fallen unter [E-66](#e-66) (der Hub löscht sie nicht). Wie aus den beiden
+  Beispielen des Wortlauts eine Zahl wird – der grössere der beiden Werte –, ist eine Auslegung der Umsetzung und
+  steht mit den übrigen offenen Punkten in
+  [ADR-819](adr/819-one-load-score-per-device.md), Abschnitt „Open decisions for the owner“.
+- **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md). Der Runner misst bei jedem
+  regulären Heartbeat (alle 15 Sekunden; ein vorgezogener Heartbeat trägt keine Messung) die echte CPU-Auslastung und die RAM-Auslastung des ganzen Geräts
+  (`agent_runner/vm/hostload.py`) und meldet beide; der Hub berechnet daraus eine Auslastung je Gerät, den
+  grösseren der beiden Werte (`agent_hub.scheduler.core.score`), speichert jede Messung unveränderlich
+  (`hub.device_load`, Migration `20261210092700_device_load`) und gibt eine neue Session dem aufnahmefähigen Gerät mit der
+  niedrigsten gespeicherten Auslastung, bei Gleichstand dem mit der kleinsten Geräte-ID (`core.choose`). Ein Gerät
+  ohne Messung der letzten 30 Sekunden bekommt keine neue Session. Die Reihenfolge von ADR-626 und die eigene
+  Ablehnung des Runners nach CPU- und Speichergrenzen sind entfernt. Offen bleibt der zweite Schritt der Umstellung
+  ([Offene Abweichungen](#d-offen)).
+
+### E-71 – Ein Gerät entscheidet nichts: es tut nur, was der Hub vorgibt
+
+- **Datum:** 2026-12-08
+- **Regel:** Ein Gerät der Plattform – der Runner auf seinem Rechner und der Gast-Agent in jeder seiner VMs – enthält
+  keine Logik ausser der Ausführung dessen, was der Hub ihm vorgibt. Jede Wahl (VM, Abo, Modell, Konto, Gerät, Golden,
+  Grösse), jede Rangfolge, Schätzung, Ausweichregel, Wiederholungsregel, Zulassung oder Ablehnung nach eigener Regel,
+  Zeitplanung, Wahl eines Geräts für eine gemeinsame Arbeit und jede Frist oder Schwelle, die eine Vorgabe und keine
+  Physik ist, trifft die Plattform zentral und schickt dem Gerät das Ergebnis; das Gerät misst und meldet, führt aus und
+  meldet zurück. Auf dem Gerät bleibt nur, was physisch nur das Gerät kann: sein Hypervisor, seine Hardware, seine
+  Prozesse, die Mechanik der Verbindung zum Hub, die Prüfung, die das Gerät vor einem unehrlichen Hub schützt (Zero
+  Trust), und eine letzte Sperre, die eine physisch unmögliche Ausführung laut ablehnt und meldet. Kann das Gerät eine
+  Vorgabe nicht ausführen, scheitert es sichtbar; es weicht nie still auf eine eigene Regel aus. „Zentral“ heisst der
+  Hub; wo die Entscheidung Inhalte braucht, die der Hub nicht lesen darf, der zentrale Ausführungsdienst von
+  [E-62](#e-62). Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum
+  Review-Befund, und `tests/platform/test_runner_decisions.py` schlägt bei jedem neuen Namen auf dem Gerät an, der
+  die Form einer Entscheidung hat (ein Netz, kein Beweis: den Rest findet der Review).
+- **Wortlaut:** „Stell bitte auch sicher, dass nicht andere Logik-Sachen, die ganz klar zum Hub gehören, auf dem lokalen
+  Gerät sind. Bitte alles gründlich prüfen und sicherstellen, dass alles, was grundsätzlich zentral gehört, auch zentral
+  abläuft. Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu
+  tun, was der Hub ihnen vorgibt.“
+- **Bezug:** erweitert [E-62](#e-62) (ein Runner ist nur Hardware: dort Zugangsdaten und Inhalte) um jede Entscheidung;
+  steht für die Geräte, was [E-58](#e-58) für die Clients ist (fachliche Berechnungen gehören in den Hub). Ergänzt
+  [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 (Rolle des Runner-Geräts) durch
+  [ADR-820](adr/820-a-device-decides-nothing.md).
+- **Umsetzung:** offen – [ADR-820](adr/820-a-device-decides-nothing.md); Bestandsaufnahme und Arbeitspakete in
+  [runner-logic-inventory.md](runner-logic-inventory.md); die Prüfung `tests/platform/test_runner_decisions.py` hält
+  den Stand fest. Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+
+<a id="e-72"></a>
+
+### E-72 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
+
+- **Datum:** 2026-12-04 (Entscheid der drei Freigabe-Fragen am 2026-12-05)
+- **Regel:** Der Agent einer Session handelt als Agent seines Tasks. Welche Plattformoperationen er nutzen darf
+  (GitHub, Postfächer, Testläufe und jede andere Operation) und mit welchen Verbindungen und Identitäten, folgt aus dem
+  Task, seiner Workgroup und seiner Organisation – nie aus der Person, deren Prompt oder getippter Text den Turn
+  angestossen hat, und nie „für niemanden“. Ein im Fenster getippter Turn, ein Prompt irgendeiner Person mit
+  Schreibrecht auf den Task und eine Fortsetzung, die die Plattform selbst startet, haben denselben Zugang. Die
+  anstossende Person wird nur noch im Audit genannt (bei einem getippten Turn die schreibend angehängte Person, deren
+  verifizierte SSH-Verbindung die Tasten trug). Tippen darf weiter nur, wer in den Task schreiben darf. Wo eine Regel
+  ohne Person das private Geheimnis einer Person anderen geben würde, gilt (Entscheid 2026-12-05):
+  1. **(1B) Persönliche GitHub-Verbindung:** Der Task handelt mit dem eigenen GitHub-Konto seines Besitzers nur, wenn
+     der Besitzer es für die Workgroup freigegeben hat (wie ein Postfach); ohne Freigabe handeln nur Firmenkonten der
+     Organisation bzw. das Betreiberkonto. Das persönliche Konto einer anderen Person nutzt ein Task nie.
+  2. **(2C) Lesen anderer Workgroups:** Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
+     Das gilt auch für die Prozessanalyse ([ADR-097](adr/097-process-analysis.md)): sie liest keine Kennzahlen
+     anderer Workgroups mehr; der Umfang „Organisation“ analysiert die Ebene der Organisation aus der Workgroup des
+     Tasks.
+  3. **(3A) DFX-Debug-Anmeldung:** Jeder Turn eines Tasks des Besitzers der Anmeldung darf sie nutzen; die Freigabe an
+     die Workgroup genügt.
+- **Wortlaut:** Im Fenster ([E-56](#e-56)) tippte der Auftraggeber Aufträge; Claude Code antwortete, die Plattform
+  lehne `github.checkout` und andere Operationen ab, weil „Deine Nachricht hat keinen bestätigten Absender“. Auf die
+  Frage, ob Getipptes als Text der angehängten Person zählen soll:
+  > ich verstehe nicht warum das nicht funktioniert, ein agent braucht doch zugriff auf diese dinge, das soll nicht auf mich begrenzt sein
+
+  Auf den Vorschlag, den getippten Turn der angehängten Person zuzurechnen:
+  > Nee, das verstehe ich immer noch nicht. Also wenn ich einen Agent habe, dann agiert er ja autonom. Der prüft irgendwelche Sachen, recherchiert, baut Commits, der baut das ja von sich aus. Da muss ich nichts prompten oder so.
+
+  > Ja, das ist komplett falsch. Also der Agent arbeitet als Agent und die Person, die die Session angestossen hat, ist egal. Das hast du falsch gebaut so.
+
+  Auf die Frage nach den drei Stellen, an denen ohne Person der Zugang einer Person an andere ginge (persönliche
+  GitHub-Verbindung, Lesen anderer Workgroups, DFX-Debug-Anmeldung), mit den Optionen und der Empfehlung „1B 2C 3A“:
+  > 1B 2C 3A. Bitte so umsetzen und den PR #636 fertigstellen.
+- **Bezug:** **ändert [E-64](#e-64)** (ein Turn ohne bekannten Anweisenden handelt nicht mehr „mit keiner Identität“,
+  und das eigene Konto des Besitzers handelt nur mit Freigabe an die Workgroup, Punkt 1B; Zähler und Alarm für die
+  Wahl eines fremden Kontos bleiben), **ändert [E-52](#e-52)** („ein getippter Turn handelt für niemanden: keine
+  persönlichen Zugangsdaten“) und den gleichen Satz in [E-56](#e-56); **entscheidet [A11](#a-11)** (Lesen über
+  Workgroups: Besitzer **und** anweisende Person – jetzt nur die eigene Workgroup) und gilt für den GitHub-Satz von
+  [A15](#a-15), den schon E-64 ersetzt hat; die Folgen einer Anweisung gehören dem Menschen nur noch im Audit
+  („ausgelöst durch“). Ändert die darauf beruhenden Teile von ADR-070 (persönliche Verbindung des Anweisenden),
+  ADR-078 Abschnitt 2, ADR-083, ADR-089, ADR-097 Abschnitt 7, ADR-110 Abschnitt 3, ADR-113 Abschnitte 1 und 3,
+  ADR-484, ADR-544, ADR-628 Punkte 1 und 2 und ADR-681 Abschnitte 3 und 4.
+  Unverändert: wer in einen Task schreiben darf, der signierte Nachweis der Prompts über die Plattform,
+  [E-46](#e-46) (nichts vom Terminal wird gespeichert).
+- **Umsetzung:** gebaut – [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -2177,7 +2377,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 <a id="a-11"></a>
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
-  Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“).
+  Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“). Entschieden durch
+  [E-72](#e-72) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
 <a id="a-12"></a>
 - **A12 – Support:** „DFX-Support“ ([Idee 29](#k-idee-29)) sind Menschen mit einer Plattformrolle – ein eigener
   Prinzipal, der eine Workgroup nur nach deren Freigabe liest oder schreibt. Das Ausführungsgerät ist Technik, kein
@@ -2193,7 +2394,9 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
   Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). Mit welcher GitHub-Identität ein Schritt
-  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)).
+  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-72](#e-72): der Agent
+  handelt als Agent seines Tasks; GitHub-Aktionen laufen mit den Identitäten des Tasks und mit dem freigegebenen
+  eigenen Konto seines Besitzers, der anweisende Mensch wird nur im Audit genannt.
 <a id="a-16"></a>
 - **A16 – Mittelbare Ausführung:** Workflow-Dateien im Ziel-Repository werden nicht gesperrt; ein Workflow läuft mit
   den Rechten, die der verbundene GitHub-Account dort hat ([E-08](#e-08), [E-11](#e-11), [§9 Punkt 5](#k-9-b5)).
@@ -2281,12 +2484,15 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   device“ und „runner device“).
 - In Teil B sind interne Namen in den Zitaten von [E-06](#e-06), [E-10](#e-10) und [E-14](#e-14) gekürzt; im Zitat
   der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
+- Das Zitat von [E-70](#e-70) ist ein Auszug aus einer längeren gesprochenen Anweisung; jede Auslassung ist mit „[…]“
+  gekennzeichnet.
 
 <a id="d-offen"></a>
 
 ### Offene Abweichungen
 
-Stand 2026-12-09. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
+Stand 2026-12-09. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen, oder
+ist eine erfasste Ausnahme mit ihrem Grund.
 
 | Regel / Stelle | Gebauter Stand heute | Schließt |
 |---|---|---|
@@ -2309,6 +2515,11 @@ Stand 2026-12-09. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben, gelten bis zu ihrem Umzug (die Zahlen der Seite „Abos“ sind umgezogen: der Hub berechnet sie, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3e) | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll; auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`, dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a) |
 | [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
-
-| [E-66](#e-66) Der Hub löscht nicht | Der Hub löscht an diesen Stellen Daten, die er bekommen hat, oder ersetzt sie durch neuere (Stand 2026-12-07): Fristen und Aufräumjobs – Kontext-Checkpoints und Protokollobjekte (`storage.context_retention`, `contexts/store.py`, `agent-hub storage-cleanup`), abgebrochene Uploads (`contexts.expire`, `attachments/store.py`), Outbox-Quittungen (`outbox.prune_receipts`), Rohmesswerte und Rollups (`monitoring/rollup.py`), Abo- und Token-Verläufe (`subscriptions.prune_history`), Zeremonien (`auth.ceremony_purge`), Anfrage-Nonces (`http/nonces.py`), Browser-Beobachtung und Live-Bild (`stream/browser.py`), UI-Zähler (`telemetry/store.py`), offene Kopplungen von Agenten (`agents/store.py`), nicht abgeschlossene Registrierungen mit allem Gespeicherten (`auth.orphan_registrations`), gelesene Zugangsdaten-Hinweise (`credentials.prune_notices`); das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse ([ADR-111](adr/111-bounded-hub-storage.md), [E-46](#e-46)); Tabellen der Art `latest` in `src/agent_hub/storage/bounds.py`, deren Zeile die neuere ersetzt (Quota- und Abo-Lesungen, VM-Startwarteschlange, `device.capacity`, `device.features`, `device_presence`: ein Verbinden ersetzt `hub_instance`, `connected_at` und `inbox_drained` der vorigen Verbindung) oder die beim Zustellen, Buchen oder Lesen gehen (`session_ping`, `charge_pending`, `dfx_key_cost`, `quota_snapshot`, `quota_unreadable`, `subscription_need`); Zeilen, die eine Person oder ein Gerät entfernt (Passkeys, Bundles, Agenten, Zugangsdaten und ihre Nutzung, GitHub-Vorgaben, Profile, Push-Abos, Aufgaben-Links, Pull-Request-Links, Support-Freigaben, Moderatoren, Beitrittsanfragen, DFX-Aussteller, Platzierung, Duplikat-Slots); Projektionen, die aus den signierten Logs neu aufgebaut werden (`orgs/projection.py`, `platform/projections.py`, `whiteboards/projection.py`); der Restore, der Zeilen durch die exportierten ersetzt (`backup/restore.py`); und der Export, der die Tabellen von `EXCLUDED` in `backup/tables.py` nicht mitnimmt (darunter `device_presence` mit der letzten Kontaktzeit, so dass ein Restore sie verliert); dazu (zweite Durchsicht, Stand 2026-12-08): Überschreiben ohne Verlauf – mehrere Lesungen im selben 5-Minuten-Fenster (`subscriptions/history.py`), `device.name_hint`, die VM-Zeile (`outbox/handlers_vm.py`), die Platzierung einer Session (`sessions/lifecycle.py`), Einstellungen und Definitionen per `ON CONFLICT … DO UPDATE`; Zurücksetzen auf NULL – `device.offline_since`, Herkunft einer Kopplung (`agent.source`, `source_net`), Inhalt gelöschter Community-Nachrichten und Stummschaltungen (`community/store.py`), voriger Besitzer eines Pull-Request-Links und sein Hinweisstand (`contexts/store.py`, `contexts/watch.py`), Grund und Treiberzustand eines Arbeitsmodus (`modes/store.py`), ein erledigter VM-Wechselwunsch (`vmswitch/service.py`), versiegeltes Schlüsselmaterial (Einladungspakete, DFX-Schlüssel, Agenten-Bundles, Schlüssel-Wraps, Identitäts-Bundles); Kaskaden über `ON DELETE CASCADE` (das Löschen eines Zugangs nimmt auch `subscription_usage` und den Abo-Verlauf mit; Kaskaden von `pr_link`, `principal`, `device` und `task`); einmalige Datenänderungen in Migrationen (0022, 0054, 0065, 0076, 0089, 0092, 0102_github_delivery_sealed); eingehende Daten, die der Hub gar nicht speichert (abgewiesene `session.terminal`-Ereignisse, Zwischenbilder des Live-Browsers im Speicher) | Entscheid des Auftraggebers je Stelle, dann Paket |
+| [E-62](#e-62) Registry-Token des CI-Controllers | Ausnahme auf Auftrag des Task-Owners (2026-12-09): Der CI-Controller `agent-ci` auf einem Pool-Gerät hält je Registry ein Token, das an der Registry auf die Image-Repositories seiner Build-Regeln beschränkt ist (nur Lesen und Schreiben), in einer Datei seines eigenen Kontos (0600), und veröffentlicht damit die Images der Köpfe konfigurierter Zweige (`develop`, `staging`, nie Produktion), die seine CI-VMs bauen. Das Token gelangt in keine VM, das Konto des Runners kann es nicht lesen, und keine Pull-Request-Prüfung bekommt es ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6, „Registry token of the CI controller“) | Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) (der zentrale Ausführungsdienst hält das Token und schiebt die Images), Neuausstellung mit P6 |
+| [E-62](#e-62) Telegram-Brücke des gehosteten Orchestrators | Der Runner des Geräts, auf dem die neueste Haupt-Session des gehosteten Orchestrators einer Person läuft, öffnet ihren Datensatz `telegram_bot` mit ihrem `CK`, hält das Bot-Token im Klartext im Speicher, ruft Telegram damit auf (`getMe`, `getUpdates`, `sendMessage` und `deleteWebhook`, Letzteres nur, um einen anderswo gesetzten Webhook zu entfernen; seit [ADR-835](adr/835-telegram-voice-messages-and-files.md) auch `getFile` und den Download einer Sprachnachricht), liest die Texte der verknüpften Chats im Klartext, lädt deren Sprachnachrichten herunter und trägt den Ton (im Speicher, nur für die Übergabe) zum Gast der VM des Orchestrators, der ihn transkribiert, und spiegelt die Antworten des Orchestrators im Klartext dorthin; er beantwortet auch die Geräteanfrage `telegram.link` und schreibt dabei neue Versionen des Datensatzes. Benannt in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „Deviation from E-62 / ADR-538 (open owner decision)“. Bis zum Entscheid des Auftraggebers ist das eine offene Abweichung, keine erteilte Ausnahme. Varianten: (A) eine benannte, offene Abweichung für die Telegram-Brücke, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6 von ADR-538, und ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) in ADR-538; (B) Abfragen, Senden und Verknüpfen zurückhalten, bis der zentrale Ausführungsdienst besteht, und nur die Teile ohne Token ausliefern | Entscheid des Auftraggebers offen (A oder B). [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); es fehlt nur ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4), den der Entscheid des Auftraggebers ergänzt. P0 gilt auch („nothing new is moved onto a runner device“), und die Abweichung endet spätestens mit P6: der Strip entfernt den Credential-Cache, über den die Brücke den Datensatz liest, und die Scope-Schlüssel `cred` und `platform` von den Runner-Geräten. Die Texte der Session, die der Runner dabei liest, deckt ADR-538 §4a mit P7 schon ab: nach P7 liest oder versiegelt der Runner keinen Session-Inhalt mehr, und die Liste in §4a ist eine Bestandsaufnahme, keine Definition (wer sie dann versiegelt, ist D-538-3); dafür braucht es keine Ergänzung |
+| [E-69](#e-69) Schritt 2: Dateien über Telegram | Sprachnachrichten verknüpfter Konten werden offline in der VM des Orchestrators transkribiert und kommen als Prompt an ([ADR-835](adr/835-telegram-voice-messages-and-files.md); Entscheide D-835-1 T1 und D-835-3 des Koordinators vom 2026-12-09: 20 MB je Datei (Telegrams Download-Grenze, als 20 MiB genommen), die bestehende Prompt-Grenze für das Transkript, neu 10 Minuten je Sprachnachricht). Dokumente, Bilder und Audiodateien bekommen die feste Antwort, dass Dateien noch nicht angenommen werden, und der Ton einer Sprachnachricht wird nicht angehängt: der Agent des gehosteten Orchestrators darf keine Anhänge hochladen (die beiden Anhang-Schreibrouten fehlen in `ORCHESTRATION_WRITES`, [ADR-320](adr/320-hosted-orchestrator.md) §3). ADR-835 §2 schlägt F1 vor: die beiden Schreibrouten nur in der Arbeitsgruppe der eigenen Aufgabe, `--file` im Session-Modus gesperrt | Entscheid D-835-2 (Anhang-Schreibrecht) des Auftraggebers, dann Paket |
+| [E-66](#e-66) Der Hub löscht nicht – bewusst nicht geänderte Stellen (Stand 2026-12-08; alle übrigen Stellen der Liste vom 2026-12-07 sind umgesetzt, [ADR-111](adr/111-bounded-hub-storage.md) §7) | **(a) Geheimes Material:** Challenge und `hub_value` einer Zeremonie (die Zeremonie-Zeile bleibt ohne sie; der Export nimmt die Zeremonien der Benutzer der Organisation mit 32 Null-Bytes als Challenge, einem Null-Platzhalter statt eines gesetzten `hub_value` und `expires_at` höchstens zur Exportzeit mit, so dass eine wiederhergestellte Zeremonie nie abschliesst; Zeremonien ohne Benutzer gehen mit dem Benutzer oder der Session ihres Pairings oder mit der Organisation ihrer Einladung, die einer Plattform-Einladung in jeden Export, alle übrigen in keinen, siehe (f)); privater Schlüssel von `push_key`; versiegeltes Schlüsselmaterial in erhaltenen Zeilen (Identitäts-Bundles, Agenten-Bundles, Schlüssel-Wraps, Einladungspakete, DFX-Schlüsselumschläge, Wraps von Community-Beitrittsanfragen, Plattform-Wraps von `CK`, Inhalte von Zugangsdaten ausser persönlichen Regeln, Push-Schlüssel; der Push-Endpunkt bleibt nur als `endpoint_sha256`) und das Zurücksetzen abgelaufener Agenten-Übergaben – die Metadaten bleiben, das Geheimnis nicht. **(b) Datenschutzversprechen:** Inhalt gelöschter Community-Nachrichten – [ADR-069](adr/069-community-chat.md) verspricht, dass eine Löschung ihn tilgt; Metadaten bleiben, Inhalt nicht. **(c) Widerspruch zu [E-46](#e-46) und REVIEW.md „Text only“:** Live-Bilder des Browsers (`browser_live`) und Zwischenbilder im Speicher, abgewiesene `session.terminal`-Ereignisse, das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse (`hub.prune_terminal`, `hub.prune_browser`, `agent-hub storage-cleanup --phase terminal` und `browser`). **(d) Zur Laufzeit abgeleitet, Information anderswo gespeichert:** die Projektionen (`orgs/projection.py` mit `org.platform_access_grant`, `platform/projections.py`, `whiteboards/projection.py`, Support-Freigaben und `support_person`; neu aufgebaut aus den Logs `membership_entry`, `platform_entry`, `event` und `audit`, die nur wachsen), ebenso Schlüssel, Zustand und `certified_seq` eines Plattform-Geräts (das Plattform-Log hält sie; die übrigen Spalten des Geräts sind erhalten); von Migrationen vorbelegte Zeilen (`metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`); der Restore (schreibt nur in eine leere Datenbank; sein einziges `DELETE` entfernt vorbelegte Zeilen; aus mehreren Exportdateien übernimmt er je Zeile nur die neueste Fassung, die älteren Fassungen kommen im Export als `row_history` mit); Leases der Browser-Beobachtung (Audit `read.stream.browser`); `schema_version` (Kopf des Exports); Cursor (`metric_rollup_cursor`, `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `prompt_steps_by_time`); additive Zähler (`usage_model_counter`, `usage_daily`, `reservation_counter`, `charge_daily`, `charge_person_daily`, `metric_total`; die Buchungen stehen in `charge` und `credit_entry`); `credit_account`; `platform_policy`; `dedupe_slot` (die Operation behält `dedupe_epoch`/`dedupe_tag` und `operation_transition`); `task_attention`. **(e) Frühere Migrationen:** die einmaligen Datenänderungen von 0022, 0054, 0065, 0076, 0089, 0092 und `0102_github_delivery_sealed` (entfernt Klartextspalten, die 04-crypto.md §7 dem Hub nicht erlaubt) bleiben, wie sie sind; künftige Migrationen folgen E-66. **(f) Exportausnahme:** Zeilen ohne jeden Bezug zu einem Eigentümer in Tabellen mit Personendaten oder Daten anderer Organisationen – offene Agenten-Pairings ohne Benutzer und Session, Zeremonien ohne Benutzer, Pairing und Einladung, ihre Zeilen in `row_history` (`sel_kind` `none`) und die Anfrage-Nonces eines solchen Schlüssels (`owner_kind` `none`) – bleiben erhalten, gehen aber in keinen Export: sie gehören zu keiner Organisation, tragen eine Netzadresse oder IDs einer anderen Organisation und bleiben nur in der Datenbank des Hubs; ebenso geht `device_presence.inbox_drained` in keinen Export (live als NULL, in den Zeilen von `row_history` ohne den Schlüssel): die Spalte nennt Arbeitsgruppen anderer Organisationen, die ein Plattform-Gerät bedient, wird nur gelesen, solange das Gerät verbunden ist, und jedes Verbinden setzt sie zurück (reine Laufzeitbuchhaltung, im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien). **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember; mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht), die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller, sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte | (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout |
+| [E-70](#e-70) Ruhige Seiten | Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut. Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen. Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Task-Tabelle 7, Start 5,8, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); die Task-Tabelle beginnt unter 16 Zählern und 11 Auswahlfeldern; Zeiten stehen mit Millisekunden; Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln. Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer. Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen | Arbeitspakete WP-1 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md) (WP-1 nach dem Umbau der Task-Übersicht im Design „DFX Work“); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md)) |
+| [E-71](#e-71) Eine Auslastung je Gerät | Die Regel ist umgesetzt. Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session. Die Auslegungen der Umsetzung (unter anderem: der grössere der beiden Werte als Auslastung) stehen als offene Entscheidungen des Auftraggebers in [ADR-819](adr/819-one-load-score-per-device.md) | Folgeschritt, sobald jedes Gerät eine Auslastung meldet: die beiden Zähler entfallen aus Vertrag und Hub ([ADR-819](adr/819-one-load-score-per-device.md), Abschnitt 9, Schritt 2) |
+| [E-71](#e-71) Ein Gerät entscheidet nichts | Runner und Gast-Agent entscheiden heute noch an vielen Stellen selbst: Wahl und Rangfolge (VM, Abo, Modell, Konto, Golden, Grösse), Zulassung nach eigener Regel, Ausweich- und Wiederholungsregeln, Zeitpläne, die Wahl des messenden Geräts und Fristen und Schwellen aus Konstanten und Einstellungen des Geräts (Liste mit Stelle, Urteil und Risiko in [runner-logic-inventory.md](runner-logic-inventory.md)) | Die Arbeitspakete in runner-logic-inventory.md ([ADR-820](adr/820-a-device-decides-nothing.md)); zwei laufen als eigene Aufgaben (das Abo wählt der Hub; ein Lastwert je Gerät) |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

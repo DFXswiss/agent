@@ -64,6 +64,14 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         "--property=PrivateNetwork=yes",
         "--property=RestrictAddressFamilies=",  # over the bus: the empty allow list, no socket family at all
         "--property=PrivateTmp=yes",
+        # the private `/tmp` and `/var/tmp` of `DynamicUser` lie on the guest's disk with no total size: inaccessible
+        "--property=InaccessiblePaths=/tmp /var/tmp",
+        # an empty root: of the guest's files only the system's programs and libraries, the script, the engine and the
+        # Ogg reader, read-only - no `/etc`, `/opt/agent-guest`, `/var` or `/home`
+        "--property=RootDirectory=/run/agent-transcribe/root",
+        "--property=MountAPIVFS=yes",
+        "--property=BindReadOnlyPaths=/usr/bin /usr/lib -/usr/lib64 /bin /lib -/lib64"
+        f" {transcribe.SCRIPT} -{transcribe.ENGINE_DIR} {transcribe.OGG_READER}",
         # the work directory in RAM (`TMPDIR`): the WAV of 40 MiB, the audio of 20 MiB and 4 MiB more; not `/tmp`,
         # which `DynamicUser` keeps on the disk
         "--property=TemporaryFileSystem=/dev/shm:size=67108864,mode=1777",
@@ -128,6 +136,11 @@ PINNED_PROPERTIES = (
     "PrivateNetwork=yes",
     "RestrictAddressFamilies=",
     "PrivateTmp=yes",
+    "InaccessiblePaths=/tmp /var/tmp",
+    "RootDirectory=/run/agent-transcribe/root",
+    "MountAPIVFS=yes",
+    "BindReadOnlyPaths=/usr/bin /usr/lib -/usr/lib64 /bin /lib -/lib64 /usr/local/lib/agent-transcribe/transcribe.sh"
+    " -/opt/agent-transcribe /opt/agent-guest/agent_guest/ogg.py",
     "TemporaryFileSystem=/dev/shm:size=67108864,mode=1777",
     "PrivateDevices=yes",
     "PrivateIPC=yes",
@@ -180,6 +193,44 @@ def test_the_unit_s_settings_are_exactly_the_pinned_ones() -> None:
     )
     assert [word.removeprefix("--setenv=") for word in argv if word.startswith("--setenv=")] == list(PINNED_ENVIRONMENT)
     assert len(argv) == 6 + len(PINNED_PROPERTIES) + len(PINNED_ENVIRONMENT) + 2
+
+
+def test_the_unit_sees_only_what_it_runs() -> None:
+    """The bound paths follow the script, the engine, the Ogg reader and the root the transcriber names (the Linux
+    tests point them at copies), and the variables of the script name the same engine and reader."""
+    transcriber = LinuxTranscriber(
+        script="/srv/t/transcribe.sh", engine_dir="/srv/t/engine", ogg_reader="/srv/t/ogg.py", root_dir="/srv/t/root"
+    )
+    assert transcriber.visible() == (
+        *transcribe.SYSTEM_PATHS, "/srv/t/transcribe.sh", "-/srv/t/engine", "/srv/t/ogg.py"
+    )  # fmt: skip
+    argv = transcriber.argv("agent-transcribe-x")
+    assert "--property=RootDirectory=/srv/t/root" in argv
+    assert f"--property=BindReadOnlyPaths={' '.join(transcriber.visible())}" in argv
+    assert "--setenv=ENGINE_DIR=/srv/t/engine" in argv
+    assert "--setenv=OGG_READER=/srv/t/ogg.py" in argv
+    # no path of the guest's state, configuration or keys
+    assert not any(path.lstrip("-").startswith(("/etc", "/var", "/home", "/root", "/opt/agent-guest/")) for path in (
+        transcribe.SYSTEM_PATHS
+    ))  # fmt: skip
+
+
+def test_the_empty_root_is_made_with_its_mode_whatever_the_umask(tmp_path: Path) -> None:
+    """`empty_root` makes the root and its parents, 0755 under any umask (the unit's user must enter it), keeps one that
+    exists, and a failure (here a file in the way) changes nothing for the caller: the unit's start fails instead."""
+    root = tmp_path / "run" / "root"
+    old = os.umask(0o077)
+    try:
+        transcribe.empty_root(str(root))
+        transcribe.empty_root(str(root))
+    finally:
+        os.umask(old)
+    assert root.is_dir()
+    assert root.stat().st_mode & 0o777 == 0o755
+    blocked = tmp_path / "file"
+    blocked.write_text("")
+    transcribe.empty_root(str(blocked / "root"))
+    assert not (blocked / "root").exists()
 
 
 @pytest.mark.parametrize(
@@ -570,6 +621,23 @@ def _unit(env: dict[str, str]) -> Callable[..., subprocess.CompletedProcess[byte
     return unit
 
 
+def test_a_missing_ogg_reader_is_a_failed_call_not_a_verdict_on_the_audio(tmp_path: Path) -> None:
+    """The Ogg reader is bound as required, the engine's directory as optional (`LinuxTranscriber.visible`): without the
+    reader the unit does not start - systemd-run exits the unit's status 226 (`EXIT_NAMESPACE`, measured on systemd
+    255: `tests/platform/guest_linux/test_transcribe_linux.py`) - and the call fails (`UNAVAILABLE`), so the runner
+    hands the voice message over again. The script itself, run without its reader, answers `EXIT_NO_TRANSCRIPT`: a
+    final verdict on audio that was never read, which the required binding keeps from the guest."""
+    bound = LinuxTranscriber(ogg_reader="/srv/t/ogg.py").visible()
+    assert "/srv/t/ogg.py" in bound
+    assert "-/srv/t/ogg.py" not in bound
+    assert f"-{transcribe.ENGINE_DIR}" in bound
+    env = _stubs(tmp_path, 10)
+    env["OGG_READER"] = str(tmp_path / "missing.py")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    assert failed(LinuxTranscriber(run_command=Runs((226, b""))), ogg(10)) == transcribe.UNAVAILABLE
+
+
 def test_the_script_names_the_exit_codes_of_the_guest() -> None:
     codes = (
         f"readonly TOO_LONG={transcribe.EXIT_TOO_LONG} NO_TRANSCRIPT={transcribe.EXIT_NO_TRANSCRIPT}"
@@ -603,7 +671,8 @@ def test_a_child_killed_by_sigkill_is_a_failed_call(tmp_path: Path, child: str) 
         shim = bin_dir / "python3"
         shim.write_text(f'#!/bin/bash\n[ "$2" != "-c" ] || kill -9 $$\nexec {sys.executable} "$@"\n')
         shim.chmod(0o755)
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_KILLED, b"")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_KILLED, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNAVAILABLE
 
 
@@ -664,7 +733,8 @@ def test_an_engine_that_fails_on_the_audio_is_untranscribable(tmp_path: Path, co
     checks are `VOICE_TOO_LONG` - run end to end through `LinuxTranscriber`, with the unit replaced by the script
     itself."""
     env = _stubs(tmp_path, 10, engine_exit=code)
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNTRANSCRIBABLE
 
 
@@ -684,14 +754,16 @@ def test_a_broken_image_is_a_failed_call_not_a_verdict_on_the_audio(tmp_path: Pa
     elif broken == "python":  # the Ogg reader's interpreter cannot be run
         (bin_dir / "python3").write_text("#!/bin/bash\nexit 126\n")
         (bin_dir / "python3").chmod(0o755)
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_UNAVAILABLE, b"")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_UNAVAILABLE, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNAVAILABLE
 
 
 @pytest.mark.parametrize("says", ["true", "echo", 'printf " \\n\\t\\n"'], ids=["nothing", "empty_line", "blanks"])
 def test_an_engine_that_prints_nothing_is_no_transcript(tmp_path: Path, says: str) -> None:
     env = _stubs(tmp_path, 10, says=says)
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_NO_TRANSCRIPT, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.UNTRANSCRIBABLE
 
 
@@ -717,7 +789,8 @@ def test_a_decoder_ended_by_the_file_size_bound_is_too_long(tmp_path: Path) -> N
     env = _stubs(tmp_path, 1)
     decoder = tmp_path / "bin" / "opusdec"
     decoder.write_text(f"#!{sys.executable} -I\n{ENDS_BY.format('SIGXFSZ')}")
-    assert (_script(env).returncode, _script(env).stdout) == (transcribe.EXIT_TOO_LONG, b"")
+    done = _script(env)
+    assert (done.returncode, done.stdout) == (transcribe.EXIT_TOO_LONG, b"")
     assert failed(LinuxTranscriber(run_command=_unit(env)), ogg(10)) == transcribe.VOICE_TOO_LONG
     decoder.write_text(f"#!{sys.executable} -I\n{ENDS_BY.format('SIGTERM')}")
     assert _script(env).returncode == transcribe.EXIT_NO_TRANSCRIPT

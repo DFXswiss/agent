@@ -126,6 +126,7 @@ SPEC_OUTBOX_KINDS = (
     " operator_quota dfx_key_state dfx_key_issued dfx_key_usage session_wait"  # ADR-081 (contracts/changes/KOR-50.md)
     " session_release"  # ADR-631 sections 3 and 6 (contracts/changes/ADR-631.md)
     " child_prompt"  # ADR-631 section 7 (contracts/changes/ADR-631.md)
+    " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -290,6 +291,7 @@ SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
     "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
+    " load_unknown"  # ADR-819 section 6 (contracts/changes/E-71.md): no device reports a fresh load measurement
     " recovering"  # ADR-371 (contracts/changes/HOT-51.md): the hub's automatic next attempt waits for its time
 )
 # ADR-076 section 1 (KOR-39): category -> (order, reasons).

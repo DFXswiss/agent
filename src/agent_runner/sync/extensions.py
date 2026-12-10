@@ -37,7 +37,11 @@ class ConnectHook:
 @dataclass(frozen=True)
 class HeartbeatSection:
     field: str
-    provide: Callable[[Any], Awaitable[object]]
+    provide: Callable[..., Awaitable[object]]
+    """`provide(context)`; for a `timed` section `provide(context, regular)`."""
+    timed: bool = False
+    """The section is told whether the heartbeat is the regular one of the 15 s period (True) or an early one
+    (`sync.ws.WsClient.heartbeat_frame`): the capacity measures the device's load with the regular one only."""
 
 
 def _items[T](module: str, attribute: str, kind: type[T], package: str) -> list[tuple[str, T]]:

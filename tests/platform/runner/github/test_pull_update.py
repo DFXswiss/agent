@@ -126,7 +126,7 @@ def test_prechecks_check_the_connection_and_the_repository(store_dsn: str, githu
         assert (found.dedupe, found.data) == ({}, await own(env))
         # a repository the identity cannot reach and an owner without a connection
         assert await refused(env, op_type, {"repo": "octo-org/hidden"}) == "repo_not_accessible"
-        assert await refused(env, op_type, {"repo": REPO}, owner=None) == "github_not_connected"
+        assert await refused(env, op_type, {"repo": REPO}, owner=None) == "identity_forbidden"
         assert EXECUTORS[op_type] is pull_update.execute
 
     with_env(store_dsn, github, body)

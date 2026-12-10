@@ -36,10 +36,19 @@ like `dfx.debug`.
 ### 2. One hub login, configured
 
 `AGENT_HUB_LOKI_URL` (an `https` base URL), `AGENT_HUB_LOKI_USER` (default `agent-hub`) and `AGENT_HUB_LOKI_PASSWORD`
-(the secret, from the operator's vault through the hub's deployment) are settings of the hub process. URL and password
-come together or not at all; without them every query is refused `upstream_error` ("no login at the log store
-configured"). The URL is configuration only, so a move of the log store is a change of one setting. The log store
-admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration).
+(the secret) are settings of the hub process. The password is generated on the hub's host and kept only in the
+hub's environment file there; it has no copy in a vault (a renewable value gets no second copy), and only its hash
+leaves the host, to the log store. URL and password come together or not at all;
+without them every query is refused `upstream_error` ("no login at the log store configured"). The URL is
+configuration only, so a move of the log store is a change of one setting. The log store admits `agent-hub` to
+`GET /loki/api/v1/query_range` only (its own configuration).
+
+When the log store sits behind Cloudflare Access, `AGENT_HUB_LOKI_ACCESS_CLIENT_ID` and
+`AGENT_HUB_LOKI_ACCESS_CLIENT_SECRET` hold the hub's service token; the hub then sends them as `CF-Access-Client-Id`
+and `CF-Access-Client-Secret` on every request of `loki.query`. Both unset: no such header (a store without Access).
+Exactly one of them, or the pair without URL and password, is refused at the start: the hub does not start, and the
+error names the variables, never a value. The values live in the same environment file as the password, have no vault
+copy either (Cloudflare shows the secret only when the token is created), and are never printed, logged or audited.
 
 ### 3. Who may read
 
@@ -102,7 +111,8 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   `start` at most 30 days back - the store keeps 30 days); `limit` 1-1000 (default 100); `direction` `backward`
   (default) or `forward`; `step` 1-3600 s. The runner checks them formally (`params_invalid` with pointers); the hub
   checks them again (`agent_hub.loki.params`), because it does not trust a device and cannot import the runner.
-- The request: `GET {url}/loki/api/v1/query_range` with Basic authentication, no redirects, one total deadline of
+- The request: `GET {url}/loki/api/v1/query_range` with Basic authentication and, when the service token of section 2
+  is set, `CF-Access-Client-Id` and `CF-Access-Client-Secret`, no redirects, one total deadline of
   20 s (below the runner's 30 s for its request to the hub), the answer read as a stream of at most 16 MiB (beyond:
   `upstream_error` asking for a narrower query). Parsing and shaping run in a worker thread, never on the hub's event
   loop. There is no other path and no other method.
@@ -156,9 +166,10 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   stores the text and the metadata, never the result.
 - The bundled contracts change (LOKI-01): an older guest refuses the type locally (`unknown_type`), an older hub
   refuses the registration (`unknown_type`).
-- Go-live needs the operator: the login `agent-hub` at the log store, the three settings and the hub's way out to the
+- Go-live needs the operator: the login `agent-hub` at the log store, the login settings (URL, user, password) and,
+  when the store sits behind Cloudflare Access, the service-token pair (section 2), and the hub's way out to the
   store (in the operator's infrastructure repositories), then the release of a workgroup - and that only once ADR-776
-  (the wipe of a closed task) and its follow-up #866 (the guest session folders, the guest journal and the per-task VM
+  (the wipe of a closed task) and its follow-up #883 (the guest session folders, the guest journal and the per-task VM
   disks under the task key) are live on every runner (ADR-776 section 4), so no line of the logs outlives its task on
   runner hardware.
 - Not part of this decision: any other path of the log store (labels, series, tail), a release to single persons.

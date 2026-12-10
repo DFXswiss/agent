@@ -115,7 +115,15 @@ def workflow(name: str) -> dict[Any, Any]:
 
 def test_the_path_filters_are_those_of_the_workflows() -> None:
     assert list(ci.STATIC_PATHS) == workflow("platform-static.yml")[True]["pull_request"]["paths"]
-    assert list(ci.WEB_PATHS) == workflow("platform-web.yml")[True]["pull_request"]["paths"]
+    # platform-web.yml runs only by hand since ADR-889; the check `web` keeps the paths it had on pull requests
+    assert workflow("platform-web.yml")[True] == {"workflow_dispatch": None}
+    assert ci.WEB_PATHS == (
+        "web/**",
+        "contracts/**",
+        "tests/vectors/**",
+        "src/agent_platform/guide.md",
+        ".github/workflows/platform-web.yml",
+    )
 
 
 def test_the_legacy_rule_names_the_platform_areas() -> None:

@@ -6,7 +6,7 @@ Amended by [ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) (2026-12
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
-- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device (on another device only for a final checkpoint within the limit: a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), the fresh session only as a reported emergency path, PR → task as an opaque tag
+- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device (on another device from the final checkpoint only when it is within the limit: a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), the fresh session only as a reported emergency path, PR → task as an opaque tag
 
 ## Context
 - [Idea 40](../KONZEPT.md#k-idee-40): on a later change request the platform finds the earlier task/session and restores
@@ -113,7 +113,8 @@ with their parent, and the parent's transcript holds their reports (decisions/KO
 - Device API (signed; upload and commit: the calling device is assigned to the session's workgroup **and** the main
   session runs or ran on it, rule E7):
   `PUT /v1/device/contexts/{object}/chunks/{index}` `{session_id, ct}` (idempotent for identical bytes, `409
-  id_conflict` otherwise); `POST /v1/device/contexts/{object}/commit` `{manifest, sig}` (verifies signature, session,
+  id_conflict` otherwise; an optional `size` of the whole object lets the hub refuse an object above its limit before
+  it stores a chunk, [ADR-111](111-bounded-hub-storage.md) addendum "a refused checkpoint stores nothing"); `POST /v1/device/contexts/{object}/commit` `{manifest, sig}` (verifies signature, session,
   chunks, digest; marks `complete` atomically; idempotent; one commit per task at a time); `GET
   /v1/device/contexts/{object}` → `{manifest, sig, created_at, completed_at}` and `GET
   /v1/device/contexts/{object}/chunks/{index}` → `{ct}` for any device assigned to the workgroup (a restore may run
@@ -138,10 +139,12 @@ task's checkpoints go after `AGENT_HUB_CONTEXT_CLOSED_DAYS`, default 30 days):
 `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (default 32 MiB per checkpoint since 2026-12-08, 8 GiB before; a checkpoint
 only - a log of ADR-080 has its own `AGENT_HUB_LOG_MAX_OBJECT_BYTES`, default 8 GiB, so logs are unchanged),
 `AGENT_HUB_CONTEXT_KEEP` (default 1 complete
-checkpoint per task, the one a continuation needs; 3 before HOT-37 part 2; older ones are deleted when a newer one completes, never one pinned for a successor), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
+checkpoint per task, the one a continuation needs; 3 before HOT-37 part 2; older ones leave the live tables when a newer one completes, never one pinned for a successor; since rule
+[E-66](../KONZEPT.md#e-66) they move into `hub.context_object_removed` / `hub.context_chunk_removed`, ADR-111 §7), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
 200 GiB per organisation; refusal `413 quota_exceeded` with the numbers; the hub writes the audit row
-`session.context_refused {reason, scope, limit, used, requested}`; the runner keeps the local copy and a restore on the
-same device uses it; after a refusal of scope `object` the runner sends no later checkpoint of the same session above
+`session.context_refused {reason, scope, limit, used, requested, declared?}` (`declared`: the object size the chunk
+declared, [ADR-111](111-bounded-hub-storage.md) addendum "a refused checkpoint stores nothing"); the runner keeps the
+local copy and a restore on the same device uses it; after a refusal of scope `object` the runner sends no later checkpoint of the same session above
 that limit - it stays local the same way, with the log line `upload_skipped`, so the audit row names each such
 session at its first refusal; amended by ADR-776: after the task's close that copy holds the task's wipe, which fails
 loudly as `held_upload` a day after the close), uploads without a new
@@ -262,7 +265,8 @@ entries) against a conversation of 21 MB.
    `history_bytes`.
 3. A stage still accepts the file history in an older archive, and a restore from such a checkpoint puts it back as
    before. A session restored from a newer checkpoint has no file history of its earlier turns: Claude Code's rewind
-   of files reaches back only to the restore; the conversation, its tool results, todos and the workspace are complete.
+   of files reaches back only to the restore; the conversation, its tool results, todos and the workspace are complete,
+   except the bundles of `github.bundle`, which the restore names to fetch again (ADR-111 addendum 2026-12-08, point C).
 4. Nothing stored is changed or deleted: checkpoints already at the hub keep their file history until a newer
    checkpoint of their task replaces them under the rules of §6 that apply today.
 
@@ -277,7 +281,7 @@ compacted transcripts resume across VMs. Damaged lines are never reported. Detai
 
 ## Consequences
 - Idea 40/43.4/39/§16 hold after stop, failure, VM deletion, more than seven days and on another VM or device (on
-  another device only for a final checkpoint within the limit: a final checkpoint above
+  another device from the final checkpoint only when it is within the limit: a final checkpoint above
   `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old
   device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is
   lost, or, without one, by the reported emergency path), and after close within `AGENT_HUB_CONTEXT_CLOSED_DAYS`

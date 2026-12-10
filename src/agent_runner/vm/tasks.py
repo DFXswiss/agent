@@ -40,8 +40,16 @@ from agent_runner.metrics.device import lima_home
 from agent_runner.registry import TaskSpec
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import lima, records, room
-from agent_runner.vm.capacity import NO_USAGE, Usage, disk_free_mib, measured_used_mib, physical_memory_mib
+from agent_runner.vm.capacity import (
+    NO_USAGE,
+    Usage,
+    disk_free_mib,
+    fresh_used_mib,
+    measured_used_mib,
+    physical_memory_mib,
+)
 from agent_runner.vm.extensions import Retire, retire_hooks
+from agent_runner.vm.hostload import HostLoad
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.on_demand import OnDemand
 from agent_runner.vm.pool import VmEnv, VmSettings
@@ -120,6 +128,8 @@ def build_manager(context: Any) -> VmManager:
         cpus=os.cpu_count,
         disk_free_mib=functools.partial(disk_free_mib, home),
         measured_used_mib=measured_used_mib,
+        measured_now_mib=fresh_used_mib,
+        host_load=HostLoad().measure,
         golden_records=config.home / "golden",
     )
     env.session_room = room.checker(

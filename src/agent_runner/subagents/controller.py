@@ -53,8 +53,9 @@
   pings recently ended children again; the guest recognises the ID; of a full child the ID of its newest
   instruction, `turns.ping_id`); without one the end is logged.
 - **Reads** (`spawn_query`, the `platform.query` journal handler): every forwarded read of a tool with a provider is
-  answered by the registered `QueryTool` with the instructing human the journal handler captured when the read arrived
-  (ADR-089 section 1), recorded as `read.session.<tool>` audit (naming the workgroup read and that human,
+  answered by the registered `QueryTool` with the person of the turn the journal handler captured when the read arrived
+  (ADR-089 section 1; for the audit only, ADR-636), recorded as `read.session.<tool>` audit (naming the workgroup read
+  and that person,
   `read_wg_id`/`triggered_by`) and - when the tool checked the arguments - as `platform.read` event, then answered to
   the guest - once per pending call, at most `MAX_READS_PER_SESSION` at a time per session: a further read waits up to
   `PLACE_WAIT_S` for a place (a read with `wait_seconds` then waits that much less) and only then is refused
@@ -101,6 +102,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import access, policy
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
+from agent_runner.pings import note
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
@@ -128,7 +130,7 @@ from agent_runner.subagents.extensions import (
 )
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.subagents.rules import child_limits, harness_line, initial_prompt
-from agent_runner.subagents.turns import Turns
+from agent_runner.subagents.turns import Turns, passed_on
 from agent_runner.terminal import attached
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.records import VmRow
@@ -371,7 +373,7 @@ class Subagents:
             task_id=parent.task_id,
             purpose=str(ctx.params["purpose"]),
             prompt=str(ctx.params["prompt"]),
-            actor_id=op.actor_id,
+            actor_id=passed_on(op),  # never the guessed writer of a typed turn (ADR-636 point 5)
         )
         await self.turns.record_request(op, child, parent.id)
         try:
@@ -576,9 +578,9 @@ class Subagents:
         found = await self.turns.final_ping_id(child) if await self.turns.current(child) else None
         await self.notify_parent(child, found)
 
-    async def notify_parent(self, child: LocalSession, found_id: str | None) -> None:
+    async def notify_parent(self, child: LocalSession, found_id: str | None, *, wake: bool = True) -> None:
         """The `subagent.finished` ping for a parent that has not ended, with the ping ID `found_id` (None: the ID per
-        child, `ping_id`)."""
+        child, `ping_id`); `wake` false: it must not wake an idle parent (`FinishedPing.wake`)."""
         parent_id = child.parent_id
         if self.notify is None or parent_id is None:
             return
@@ -587,7 +589,9 @@ class Subagents:
         if parent is None or parent.state in FINAL:
             return
         try:
-            await self.notify(self.env.context, FinishedPing(parent_id, child.id, found_id or ping_id(child.id)))
+            await self.notify(
+                self.env.context, FinishedPing(parent_id, child.id, found_id or ping_id(child.id), wake=wake)
+            )
         except Exception as exc:
             self.line(f"notify_failed child_session_id={child.id} error={type(exc).__name__}")
 
@@ -668,7 +672,11 @@ class Subagents:
             if found is None:
                 return failure("not_found", NOT_CHILD, target_id=child_id)
             remaining = deadline - self.env.clock()
-            if "finished_at" in found or remaining <= 0:
+            if "finished_at" in found:
+                return QueryOutcome(result=found, result_count=1, target_id=child_id)
+            if remaining <= 0:  # still running: a main session is woken when the turn ends, it need not ask again
+                async with store_session(reader(self.env.db)) as conn:  # a read never waits for a writer
+                    found = await note.noted(conn, call.session, found, note.SUBAGENT)
                 return QueryOutcome(result=found, result_count=1, target_id=child_id)
             await self.sleep(min(WAIT_POLL_S, remaining))
 
@@ -727,11 +735,9 @@ class Subagents:
             else:
                 checked: Mapping[str, Any] | None = None
                 try:
-                    reach, profile = await profile_check.read_profile(
-                        reader(self.env.db), session.id, session.parent_id
-                    )
+                    reach = await profile_check.reach(reader(self.env.db), session.id, session.parent_id)
                     asked = _shortened(arguments, waited)
-                    call = QueryCall(self.env.context, session, tool_name, asked, actor_id, reach, profile)
+                    call = QueryCall(self.env.context, session, tool_name, asked, actor_id, reach)
                     refused = profile_check.read_refusal(reach, tool_name, arguments)
                     outcome = refused if refused is not None else await self.tools[tool_name](call)
                 except Exception as exc:
@@ -836,10 +842,10 @@ class Subagents:
 
         The event's `ref` is the read target (04-crypto.md section 4.3: the hub refuses an empty one), the audited
         target ID - a UUID, as the header contract requires: the tools name checked IDs or scope IDs, else the session.
-        The audit detail also names the workgroup read (`read_wg_id`, null on the organization level) and the
-        instructing human (`triggered_by`, null when unknown; ADR-089 section 4). Written on the read lane
-        (`SessionEnv.read_transaction`, HOT-40): a read never waits for a connection of the writers; when the write
-        fails the read is answered all the same (`query_audit_failed`).
+        The audit detail also names the workgroup read (`read_wg_id`, null on the organization level) and the person of
+        the turn (`triggered_by`, null when unknown; ADR-089 section 4, for the audit only, ADR-636). Written on the
+        read lane (`SessionEnv.read_transaction`, HOT-40): a read never waits for a connection of the writers; when the
+        write fails the read is answered all the same (`query_audit_failed`).
         """
         at = self.env.at()
         target = outcome.target_id or session.id

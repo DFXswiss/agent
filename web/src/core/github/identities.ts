@@ -45,6 +45,7 @@ import { RequestError, type RequestsContext } from '../requests/client';
 import { setGithubIdentities } from '../store/slices/githubIdentities';
 import { putTasks } from '../store/slices/tasks';
 import { authorKey, isRevocable, KIND, verifiedStates } from './connection';
+import { moveGithubRelease } from './release';
 
 export type OwnerKind = 'user' | 'org';
 export type DefaultScope = 'org' | 'wg';
@@ -345,9 +346,12 @@ export async function loadIdentities(context: RequestsContext): Promise<readonly
 
 // --- changes ---
 
-/** `PUT /v1/github-identities/{id}/primary`: an own record becomes the primary one. */
+/** `PUT /v1/github-identities/{id}/primary`: an own record becomes the primary one, and the release of the own
+ *  connection goes with it (`moveGithubRelease`, KONZEPT E-72 point 1B). */
 export async function makePrimary(context: RequestsContext, id: string): Promise<void> {
-  await context.client.request('PUT', `/v1/github-identities/${encodeURIComponent(id)}/primary`, { body: {} });
+  await moveGithubRelease(context, id, async () => {
+    await context.client.request('PUT', `/v1/github-identities/${encodeURIComponent(id)}/primary`, { body: {} });
+  });
 }
 
 /** `DELETE /v1/github-identities/{id}` (`404` counts as done). */

@@ -20,8 +20,11 @@
   with `sha` = `head_sha` and the method (default `merge`): GitHub merges only exactly that head. A repository named
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
   the checks of `head_sha` `success` - leaving out what the app posted under an earlier definition of the base
-  (`earlier_of`); the workgroup's criterion `checks_green` then reads the same state - and, for every check that
-  `.agent/ci.json` on the base branch defines (`required_checks`; none defined is a refusal), the newest status on
+  (`earlier_of`); the workgroup's criterion `checks_green` then reads the same state - and, for every light check
+  that `.agent/ci.json` on the base branch defines and every heavy one that ran for the head (`required_checks`,
+  `ran_of`, ADR-889: a heavy check without any status of the app under the base's digest did not run and is not
+  missing, one that ran and failed blocks, also when it failed under an earlier definition of the base
+  (`failed_earlier`); none defined is a refusal), the newest status on
   `agent/<name>` that the app "agent CI" created `success` under the digest of that file (`green_of`; statuses of any
   other account or of an earlier definition do not count, and a device that names no app refuses; the aggregate
   `agent/ci` of the app `success` under that digest stands for all of them, `AGGREGATE`), `rights_denied`
@@ -305,13 +308,18 @@ async def _decide(
             verdicts = tuple(await store.verdicts(conn, session.wg_id, repo, number, kept=True))
     checks = await checks_of(github, repo, head) if wanted.checks_green or gate is not None else None
     state = None if checks is None else checks["state"]
+    defined: frozenset[str] = frozenset()
     required: frozenset[str] = frozenset()
     version = ""
     found: tuple[Status, ...] = ()
     if checks is not None and gate is not None and gate.login is not None:
-        required, version = await required_checks(github, repo, pull["base_ref"])
+        defined, heavy, version = await required_checks(github, repo, pull["base_ref"])
         found = await statuses_of(github, repo, head) + await app_runs_of(github, repo, head)
-        earlier = earlier_of(found, gate.login, version)
+        # ADR-889: a heavy check that did not run for the head is no missing check; one that ran counts, also red - and
+        # one that failed under an earlier definition of the base keeps blocking until it passes under the current one
+        failed = heavy & failed_earlier(found, gate.login, version)
+        required = (defined - heavy) | (heavy & ran_of(found, gate.login, version)) | failed
+        earlier = earlier_of(found, gate.login, version) - failed
         state = checks_state(
             [r for r in checks["check_runs"] if r["name"] not in earlier],
             [s for s in checks["statuses"] if s["context"] not in earlier],
@@ -333,9 +341,10 @@ async def _decide(
     if checks is not None and gate is not None:
         if gate.login is None:
             raise failure("rights_denied", message=GATE_NO_APP)
-        if not required:
+        if not defined:
             raise failure("rights_denied", message=GATE_UNDEFINED)
-        if state != "success":
+        # nothing required (every check heavy, none ran) and no check at all on the head: nothing to wait for
+        if state != "success" and not (state == "none" and not required):
             raise failure("rights_denied", message=GATE.format(state=state))
         green = green_of(found, gate.login, version)
         missing = [] if AGGREGATE in green else sorted(required - green)
@@ -344,21 +353,37 @@ async def _decide(
     return str(pull["base_ref"])
 
 
-async def required_checks(github: GitHubClient, repo: str, base_ref: str) -> tuple[frozenset[str], str]:
-    """The status contexts the merge gate requires - `agent/<name>` of every check that `.agent/ci.json` on the base
-    branch defines (`ci.definition`), empty when the base has no such file or one that does not fit - and the digest
-    of that file (`definition.version_of`)."""
+async def required_checks(github: GitHubClient, repo: str, base_ref: str) -> tuple[frozenset[str], frozenset[str], str]:
+    """`(defined, heavy, digest)`: the status contexts `agent/<name>` of every check that `.agent/ci.json` on the base
+    branch defines (`ci.definition`), empty when the base has no such file or one that does not fit; those of its
+    heavy checks (ADR-889: the gate requires one only when it ran for the head, `ran_of`); and the digest of that file
+    (`definition.version_of`)."""
     from agent_runner.ci.definition import DefinitionError, parse, version_of  # noqa: PLC0415 - see gate_of
     from agent_runner.ci.github import read_definition  # noqa: PLC0415
 
     raw = await read_definition(github, repo, base_ref)
     version = version_of(raw)
     if raw is None:
-        return frozenset(), version
+        return frozenset(), frozenset(), version
     try:
-        return frozenset(check.context for check in parse(raw)), version
+        checks = parse(raw)
     except DefinitionError:
-        return frozenset(), version
+        return frozenset(), frozenset(), version
+    return (
+        frozenset(check.context for check in checks),
+        frozenset(check.context for check in checks if check.heavy),
+        version,
+    )
+
+
+def ran_of(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
+    """The contexts that `login` posted any status for under the definition `version`: the checks that ran - or were
+    started - for the head (ADR-889). A heavy check without one did not run and is not required."""
+    from agent_runner.ci.definition import version_in  # noqa: PLC0415 - see gate_of
+
+    return frozenset(
+        status.context for status in statuses if status.creator == login and version_in(status.description) == version
+    )
 
 
 @dataclass(frozen=True)
@@ -447,6 +472,26 @@ def earlier_of(statuses: tuple[Status, ...], login: str, version: str) -> frozen
         context
         for context, status in newest.items()
         if status.creator == login and version_in(status.description) not in (None, version)
+    )
+
+
+def failed_earlier(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
+    """The contexts whose newest status `login` created is `failure` under another definition than `version`: a check
+    that ran on the head and failed (`failed`, `timed_out`) before the base changed its `.agent/ci.json` (ADR-889). A
+    changed definition does not make the head's code pass: for a heavy check of the current definition the gate keeps
+    such a status in the state of the head's checks and requires the check until it runs again and passes under the
+    current digest. A cancel or an error of an earlier definition (`error`: superseded, stopped) is no result and is
+    left out as before (`earlier_of`)."""
+    from agent_runner.ci.definition import version_in  # noqa: PLC0415 - see gate_of
+
+    newest: dict[str, Status] = {}
+    for status in statuses:
+        if status.creator == login:
+            newest.setdefault(status.context, status)
+    return frozenset(
+        context
+        for context, status in newest.items()
+        if status.state == "failure" and version_in(status.description) not in (None, version)
     )
 
 

@@ -142,8 +142,8 @@ export async function openGitHubSettings(page: Page): Promise<Locator> {
 /**
  * Connects GitHub in the settings (06-web.md section 8.1): "Connect GitHub" sends `github.connect` to the platform
  * device, which starts the device flow at the double; the user code shown in the page is authorized at the double for
- * `login`, the device stores the credential and the page shows the login. Returns the user code and the verification
- * link.
+ * `login`, the device stores the credential and the page shows the login; the connection is then released to the
+ * person's workgroups (`releaseGitHub`). Returns the user code and the verification link.
  */
 export async function connectGitHub(
   page: Page,
@@ -161,7 +161,25 @@ export async function connectGitHub(
   const verification = (await section.getByTestId('github.code.open').getAttribute('href'))!;
   await control(orchestrator, 'POST', '/_double/device', { user_code: userCode, action: 'authorize', login });
   await expect(page.getByTestId('github.connected')).toHaveText(`Connected as ${login}`, { timeout: 60_000 });
+  await releaseGitHub(page);
   return { userCode, verification };
+}
+
+/**
+ * Releases the connection shown in the settings to every workgroup offered there (KONZEPT E-72 point 1B, ADR-636):
+ * the agents of the person's tasks act with it only where it is released, as an owner who connects GitHub for their
+ * tasks does. With `wgs` only those workgroups are checked (an empty list: none).
+ */
+export async function releaseGitHub(page: Page, wgs?: readonly string[]): Promise<void> {
+  const release = page.getByTestId('github.release');
+  const boxes = release.locator('input[type="checkbox"]');
+  await expect(boxes.first()).toBeVisible({ timeout: 30_000 });
+  for (const box of await boxes.all()) {
+    const wg = (await box.getAttribute('data-testid'))!.replace('github.release.wg.', '');
+    await box.setChecked(wgs === undefined || wgs.includes(wg));
+  }
+  await release.getByTestId('github.release.save').click();
+  await expect(release.getByTestId('github.release.saved')).toBeVisible({ timeout: 30_000 });
 }
 
 /**
@@ -177,12 +195,14 @@ export async function storeGitHubToken(scope: Locator, token: string): Promise<v
   await scope.getByTestId('github.start').click();
 }
 
-/** Connects GitHub in the settings with an existing token; the section then names the login, the source and scopes. */
+/** Connects GitHub in the settings with an existing token (the section then names the login, the source and scopes)
+ *  and releases it to the person's workgroups (`releaseGitHub`). */
 export async function connectGitHubToken(page: Page, token: string, login: string): Promise<Locator> {
   const section = await openGitHubSettings(page);
   await expect(section.getByTestId('github.disconnected')).toBeVisible({ timeout: 30_000 });
   await storeGitHubToken(section, token);
   await expect(page.getByTestId('github.connected')).toHaveText(`Connected as ${login}`, { timeout: 60_000 });
+  await releaseGitHub(page);
   return section;
 }
 

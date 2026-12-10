@@ -32,6 +32,24 @@ test('a reload keeps the session but needs the passkey to unlock, then returns t
   await expect(page).toHaveURL(new RegExp(`/o/${done.org}$`));
 });
 
+test('the search text of a full list goes through the sign-in in the fragment and is there again', async ({
+  page,
+  baseURL,
+}) => {
+  await addAuthenticator(page);
+  await onboard(page, { origin: baseURL! });
+  // ADR-796: a search text holds sealed names – it stands in the fragment, which a browser never sends, also on the
+  // way through the sign-in (never inside `next`, which is part of the query)
+  const requests: string[] = [];
+  page.on('request', (request) => requests.push(request.url()));
+  await page.goto('/subscriptions/all?sort=least-free#q=nothing-of-that-name');
+  await expect(page).toHaveURL(/\/login\?next=%2Fsubscriptions%2Fall%3Fsort%3Dleast-free#q=nothing-of-that-name$/);
+  await page.getByTestId('login.submit').click();
+  await expect(page).toHaveURL(/\/subscriptions\/all\?sort=least-free#q=nothing-of-that-name$/);
+  await expect(page.getByTestId('subscriptions.all')).toBeVisible();
+  expect(requests.filter((url) => url.includes('nothing-of-that-name'))).toEqual([]);
+});
+
 test('a cancelled sign-in can be tried again', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   await onboard(page, { origin: baseURL! });

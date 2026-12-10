@@ -22,6 +22,31 @@ verified nor continued, DR-01 decision 1). An org export is therefore an operato
 hand it to an organization's members. The file is sensitive (metadata of all orgs, member IDs): store it encrypted
 with the same care and the same access as a database backup.
 
+Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.md` §2.10) an export also carries:
+
+- the last contact of the org's devices (`device_presence`, exported as ended at the export at the latest, so a
+  restored hub counts the device as offline until it connects again; without the workgroups its last pull drained,
+  `inbox_drained`, live and in its kept rows, as a platform device drains other orgs' workgroups and the column is
+  read only while a connection lasts) and the newest VM start queue
+  (`device_vm_queue`) only of the devices the organization owns, with only the entries that name its own tasks;
+- the anonymous UI health counters (`ui_health_daily`, hub-wide, complete in every export);
+- the kept rows of `row_history` selected like the live rows they were (the org, its workgroups, users, devices,
+  tasks and sessions; the history of a VM start queue under the same rule as the queue), and every row of kind `hub`
+  (the community, the platform's invitations) in every export;
+- the archives `*_removed` (checkpoints and logs, attachments by the org; their chunks by the archived object;
+  receipts, samples and rollups by device; the request nonces, live and archived, by the owner of their key: device keys
+  with the device's org, agent and session keys with their user's orgs, an orchestrator pairing's key with its
+  session's org, the platform root's in every export, a key of no owner or of no known form in none);
+- the passkey ceremonies of the org's users (`ceremony`) without their secrets: the challenge replaced by 32 zero
+  bytes, `hub_value` a zero placeholder where it was set, `expires_at` at most the export time and `used_at`
+  untouched, so a restored ceremony can never complete; a ceremony without a user goes with the user of its
+  pairing or the org of its invitation (a platform invitation's into every export), otherwise into no export;
+- rows with no owner at all (an anonymous agent pairing with its network address, its ceremonies and nonces; in
+  `row_history` kind `none`) stay in the hub database only and go into no export (KONZEPT part D, E-66 (f)).
+
+The restore inserts a table with an identity column (`removed_seq` of the archives) with `OVERRIDING SYSTEM VALUE`, so
+the exported numbers stay, and then moves the column's sequence past the highest number (`setval`).
+
 ## 2. Export (regularly, and before every risky change)
 
 `agent-hub export --org <org id> --out <file>` with the hub's configuration (writer role, hub signing key). The file is

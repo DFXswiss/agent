@@ -1,0 +1,447 @@
+{
+  "names": {
+    "agent_cli.a38": {
+      "TERMINATION_GRACE_S": "physics"
+    },
+    "agent_cli.a38_guard": {
+      "GET_RETRIES": "transport",
+      "HTTP_TIMEOUT_S": "transport",
+      "RETRY_BACKOFF_S": "transport",
+      "_retry_after_epoch": "transport",
+      "_retry_at_text": "transport"
+    },
+    "agent_cli.a38_job_adapters.common": {
+      "DEFAULT_LOCK_POLL_S": "transport",
+      "DIAGNOSTIC_TIMEOUT_S": "transport",
+      "_print_best_effort": "format"
+    },
+    "agent_cli.account_login": {
+      "LOGOUT_WAIT_SECONDS": "transport",
+      "MAIL_POLL_SECONDS": "transport",
+      "STATUS_TIMEOUT_SECONDS": "transport"
+    },
+    "agent_cli.keys": {
+      "TIME_WINDOW_SECONDS": "crypto"
+    },
+    "agent_guest.api_routes.health": {
+      "HEALTH_SECONDS": "transport"
+    },
+    "agent_guest.api_routes.mcp": {
+      "TIMEOUT": "transport"
+    },
+    "agent_guest.api_routes.model": {
+      "TIMEOUT": "transport"
+    },
+    "agent_guest.api_routes.orchestrator_mcp": {
+      "TIMEOUT": "transport",
+      "TOOL_TIMEOUT": "transport"
+    },
+    "agent_guest.apisock": {
+      "RECONNECT_SECONDS": "transport",
+      "WAIT_MARGIN": "transport"
+    },
+    "agent_guest.catalog": {
+      "policy_from": "format"
+    },
+    "agent_guest.control": {
+      "POLL_SECONDS": "transport",
+      "SWITCH_SECONDS": "physics"
+    },
+    "agent_guest.delivery": {
+      "POLL_SECONDS": "transport",
+      "READY_SLOW_POLL": "transport",
+      "WORKING_POLL_SECONDS": "transport"
+    },
+    "agent_guest.gateway": {
+      "CONNECT_TIMEOUT": "transport",
+      "READ_TIMEOUT": "transport"
+    },
+    "agent_guest.journal": {
+      "MAX_WAIT_SECONDS": "transport"
+    },
+    "agent_guest.mcp_tools._forward.__init__": {
+      "WORKVM_MARGIN_SECONDS": "transport"
+    },
+    "agent_guest.mcp_tools.request_operation": {
+      "STEP_SECONDS": "transport"
+    },
+    "agent_guest.memory": {
+      "TRIM_SECONDS": "bound"
+    },
+    "agent_guest.metrics": {
+      "NFT_PRIORITY": "physics",
+      "NFT_TIMEOUT": "physics",
+      "WORKSPACE_TTL": "bound"
+    },
+    "agent_guest.orchestrator": {
+      "TOOL_TIMEOUT_SECONDS": "transport"
+    },
+    "agent_guest.profiler": {
+      "GRACE_SECONDS": "physics",
+      "MAX_SECONDS": "bound"
+    },
+    "agent_guest.sandbox.probe": {
+      "TIMEOUT": "transport"
+    },
+    "agent_guest.sandbox.selftest": {
+      "TIMEOUT": "transport"
+    },
+    "agent_guest.scanner": {
+      "TEXT_CACHE_BUDGET": "bound"
+    },
+    "agent_guest.schema": {
+      "_Walk.choice": "format"
+    },
+    "agent_guest.sessions": {
+      "TMUX_CHECK_SECONDS": "physics",
+      "WATCH_INTERVAL_SECONDS": "transport"
+    },
+    "agent_guest.ticker": {
+      "RETRY_SECONDS": "transport",
+      "Ticker.schedule": "format"
+    },
+    "agent_guest.tmux": {
+      "TIMEOUT": "physics"
+    },
+    "agent_guest.transcribe": {
+      "GRACE_SECONDS": "transport",
+      "LEFTOVER_STOP_SECONDS": "transport",
+      "OOM_SCORE_ADJUST": "physics",
+      "STOP_SECONDS": "transport"
+    },
+    "agent_guest.transcript": {
+      "ACTIVE_SECONDS": "transport",
+      "POLL_SECONDS": "transport",
+      "QUIET_POLL_SECONDS": "transport",
+      "WATCHED_POLL_SECONDS": "transport"
+    },
+    "agent_runner.bulkio": {
+      "IDLE_S": "bound"
+    },
+    "agent_runner.cfpages.client": {
+      "TIMEOUT_SECONDS": "transport"
+    },
+    "agent_runner.ci.controller": {
+      "ARCHIVE_KEEP_S": "bound"
+    },
+    "agent_runner.ci.link": {
+      "CALL_TIMEOUT": "transport"
+    },
+    "agent_runner.crypto.hpke": {
+      "_key_schedule": "crypto"
+    },
+    "agent_runner.crypto.ids": {
+      "_MAX_MS": "format"
+    },
+    "agent_runner.crypto.log.vectors": {
+      "LogBuilder.admit": "test",
+      "_admit_negatives": "test",
+      "admit_builder": "test"
+    },
+    "agent_runner.dfxdebug.client": {
+      "TIMEOUT_SECONDS": "transport"
+    },
+    "agent_runner.dfxdebug.dto": {
+      "_select_item": "format",
+      "select": "format"
+    },
+    "agent_runner.enroll.org": {
+      "TIMEOUT_S": "transport"
+    },
+    "agent_runner.enroll.platform": {
+      "TIMEOUT_S": "transport"
+    },
+    "agent_runner.github.client": {
+      "TIMEOUT_S": "transport",
+      "UPLOAD_PACK_TIMEOUT_S": "transport"
+    },
+    "agent_runner.github.merge": {
+      "LOCK_POLL_S": "transport"
+    },
+    "agent_runner.github.quota": {
+      "Meter.fallback": "format",
+      "ResponseCache.fallback": "format"
+    },
+    "agent_runner.github.watch": {
+      "Link.candidate_key": "format"
+    },
+    "agent_runner.guestlink.client": {
+      "CONTEXT_TIMEOUT_S": "transport",
+      "DEFAULT_TIMEOUT_S": "transport",
+      "FILES_TIMEOUT_S": "transport",
+      "JOURNAL_MARGIN_S": "transport",
+      "JOURNAL_WAIT_MAX_S": "transport",
+      "ORCHESTRATOR_TIMEOUT_S": "transport",
+      "PROFILE_MARGIN_S": "transport",
+      "RESTORE_CREATE_TIMEOUT_S": "transport",
+      "TELEGRAM_MARGIN_S": "transport",
+      "TELEGRAM_TIMEOUT_S": "transport",
+      "TRANSCRIBE_GRACE_S": "transport",
+      "TRANSCRIBE_TIMEOUT_S": "transport",
+      "VOICE_TIMEOUT_S": "transport"
+    },
+    "agent_runner.hardware": {
+      "PROFILER_TIMEOUT_S": "transport"
+    },
+    "agent_runner.host": {
+      "COMMAND_TIMEOUT_S": "transport"
+    },
+    "agent_runner.install.release": {
+      "FEED_MAX_DAYS": "crypto"
+    },
+    "agent_runner.install.root": {
+      "STATUS_POLL_S": "transport",
+      "UNLOAD_POLL_S": "transport",
+      "WATCHER_POLL_S": "transport"
+    },
+    "agent_runner.install.system": {
+      "FETCH_TIMEOUT_S": "transport",
+      "RUN_TIMEOUT_S": "transport"
+    },
+    "agent_runner.lifecycle": {
+      "EXIT_GRACE_S": "physics",
+      "POOL_CLOSE_S": "physics",
+      "STRAY_TASKS_S": "physics",
+      "SUPERVISOR_STOP_S": "physics",
+      "SWITCH_INTERVAL_S": "physics",
+      "TEARDOWN_S": "physics"
+    },
+    "agent_runner.login.full_login": {
+      "MAX_EXPIRY_MS": "format"
+    },
+    "agent_runner.login.profile": {
+      "INSTALL_TIMEOUT_S": "physics"
+    },
+    "agent_runner.login.sandbox": {
+      "CALL_TIMEOUT": "transport",
+      "TLS_TIMEOUT": "transport"
+    },
+    "agent_runner.logstamp": {
+      "CLOSE_S": "bound"
+    },
+    "agent_runner.mac.box": {
+      "ACCOUNT_TIMEOUT": "transport",
+      "EXIT_TIMEOUT": "format",
+      "KEYSCAN_TIMEOUT": "transport",
+      "PROBE_TIMEOUT": "transport"
+    },
+    "agent_runner.mac.restore": {
+      "LIST_TIMEOUT": "transport"
+    },
+    "agent_runner.mac.screen": {
+      "START_TIMEOUT": "transport",
+      "STOP_TIMEOUT": "transport"
+    },
+    "agent_runner.mail.reader": {
+      "TIMEOUT_SECONDS": "transport"
+    },
+    "agent_runner.metrics.loopwatch": {
+      "ALERT_S": "bound",
+      "CHECK_S": "bound",
+      "MEMORY_EVERY_S": "bound",
+      "MEMORY_WINDOW_S": "bound",
+      "STALL_S": "bound",
+      "TICK_S": "bound"
+    },
+    "agent_runner.metrics.probes": {
+      "PROBE_TIMEOUT_S": "transport"
+    },
+    "agent_runner.metrics.session": {
+      "RETENTION_S": "bound"
+    },
+    "agent_runner.metrics.vm": {
+      "GUEST_TIMEOUT_S": "transport"
+    },
+    "agent_runner.metrics.workvm": {
+      "LIST_TIMEOUT_S": "transport"
+    },
+    "agent_runner.model.exhaustion": {
+      "quota_body": "format"
+    },
+    "agent_runner.operations.pipeline": {
+      "PERIOD_S": "transport",
+      "STORE_ATTEMPTS": "transport"
+    },
+    "agent_runner.operations.register": {
+      "parse_decision": "format"
+    },
+    "agent_runner.operations.tasks": {
+      "LISTEN_RETRY_S": "transport"
+    },
+    "agent_runner.orchestrator.env": {
+      "RELAY_TIMEOUT_S": "transport"
+    },
+    "agent_runner.profiling.host": {
+      "STOP_SECONDS": "transport"
+    },
+    "agent_runner.queries.refetch": {
+      "latest_name": "format"
+    },
+    "agent_runner.quota.operator": {
+      "MAX_WINDOWS": "bound",
+      "REPORT_S": "bound"
+    },
+    "agent_runner.quota.parsers": {
+      "MAX_PERCENT": "format",
+      "MAX_WINDOWS": "bound"
+    },
+    "agent_runner.quota.reader": {
+      "TIMEOUT_S": "transport"
+    },
+    "agent_runner.quota.renewal": {
+      "TIMEOUT_S": "transport"
+    },
+    "agent_runner.requests.service": {
+      "RESPOND_DELAYS": "transport"
+    },
+    "agent_runner.selfcheck.check": {
+      "JOIN_S": "transport"
+    },
+    "agent_runner.sessions.lookahead": {
+      "BACKOFF_S": "transport"
+    },
+    "agent_runner.sessions.service": {
+      "BACKOFF_MAX_S": "transport",
+      "BACKOFF_MIN_S": "transport",
+      "POLL_S": "transport",
+      "SessionService.schedule": "format",
+      "SessionService.schedule_start": "format",
+      "SessionService.schedule_stop": "format"
+    },
+    "agent_runner.sessions.start": {
+      "ACCEPT_BUDGET_S": "physics",
+      "STEP_BUDGET_S": "physics",
+      "StartTimer.over_budget": "physics",
+      "TOOLS_BUDGET_S": "physics",
+      "TUI_BUDGET_S": "physics",
+      "VM_BUDGET_S": "physics"
+    },
+    "agent_runner.store.cluster": {
+      "DURABLE_POLL_S": "transport",
+      "DURABLE_WAIT_S": "transport",
+      "admits_without_password": "crypto"
+    },
+    "agent_runner.store.migrate": {
+      "LOCK_TIMEOUT_MS": "transport"
+    },
+    "agent_runner.store.pool": {
+      "OPEN_TIMEOUT_S": "transport",
+      "SUPERUSER_RESERVE": "physics"
+    },
+    "agent_runner.store.tasks": {
+      "WATCH_S": "transport"
+    },
+    "agent_runner.subagents.controller": {
+      "ANSWER_ATTEMPTS": "transport",
+      "ANSWER_BACKOFF_S": "transport",
+      "WAIT_POLL_S": "transport"
+    },
+    "agent_runner.supervisor": {
+      "HOOK_SHARE": "physics",
+      "STOP_TIMEOUT_S": "physics"
+    },
+    "agent_runner.sync.backoff": {
+      "BASE_S": "transport",
+      "CAP_S": "transport"
+    },
+    "agent_runner.sync.http": {
+      "BULK_DEADLINE_S": "transport",
+      "CLOSE_WAIT_S": "transport",
+      "CONTROL_DEADLINE_S": "transport",
+      "HEAL_AFTER_S": "transport",
+      "KEEPALIVE_EXPIRY_S": "transport",
+      "PROBE_DEADLINE_S": "transport",
+      "PROBE_EVERY_S": "transport",
+      "QUIET_S": "transport",
+      "REQUEST_TIMEOUT_S": "transport",
+      "RETRY_AFTER_MAX_S": "transport",
+      "TIME_WINDOW_S": "crypto",
+      "_STALE_ERRORS": "transport",
+      "_retry_after": "format"
+    },
+    "agent_runner.sync.tasks": {
+      "LISTEN_RETRY_S": "transport"
+    },
+    "agent_runner.sync.ws": {
+      "EARLY_BEAT_S": "transport",
+      "OPEN_TIMEOUT_S": "transport",
+      "STABLE_S": "transport"
+    },
+    "agent_runner.telegram.bridge": {
+      "POLL_TIMEOUT_S": "transport"
+    },
+    "agent_runner.telegram.client": {
+      "DOWNLOAD_MAX_S": "transport",
+      "DOWNLOAD_TIMEOUT_S": "transport",
+      "MAX_POLL_TIMEOUT_S": "bound",
+      "POLL_MARGIN_S": "transport",
+      "TIMEOUT_S": "transport"
+    },
+    "agent_runner.terminal.requests": {
+      "POLL_SECONDS": "transport"
+    },
+    "agent_runner.vm.golden": {
+      "HEALTH_POLL_S": "transport",
+      "HEALTH_TIMEOUT_S": "physics",
+      "INSTALL_TIMEOUT_S": "physics",
+      "SELFTEST_TIMEOUT_S": "physics",
+      "TUI_TIMEOUT_S": "physics"
+    },
+    "agent_runner.vm.lifecycle": {
+      "WG_WAIT_NOTED_S": "format"
+    },
+    "agent_runner.vm.lima": {
+      "DEFAULT_TIMEOUTS": "transport",
+      "EXIT_TIMEOUT": "format"
+    },
+    "agent_runner.vm.pool": {
+      "HEALTH_CALL_S": "transport",
+      "HEALTH_POLL_S": "transport",
+      "HEALTH_TIMEOUT_S": "physics",
+      "SELFTEST_POLL_S": "transport",
+      "_admission": "format"
+    },
+    "agent_runner.vnc.requests": {
+      "MARGIN_SECONDS": "transport"
+    },
+    "agent_runner.vnc.screen": {
+      "START_TIMEOUT": "transport",
+      "STOP_TIMEOUT": "transport"
+    },
+    "agent_runner.workvm.accounts": {
+      "COMMAND_TIMEOUT": "transport"
+    },
+    "agent_runner.workvm.cli": {
+      "LOOKUP_TIMEOUT": "transport"
+    },
+    "agent_runner.workvm.firewall": {
+      "BOOTSTRAP_ATTEMPTS": "transport",
+      "CLIENT_SECONDS": "transport",
+      "LAUNCHCTL_TIMEOUT": "transport",
+      "PFCTL_TIMEOUT": "transport",
+      "POLL_SECONDS": "transport"
+    },
+    "agent_runner.workvm.image": {
+      "PROVISION_TIMEOUT_S": "physics",
+      "SMOKE_TIMEOUT_S": "physics"
+    },
+    "agent_runner.workvm.journal": {
+      "ANSWER_ATTEMPTS": "transport"
+    },
+    "agent_runner.workvm.manager": {
+      "ANSWER_RESERVE": "transport",
+      "BROWSE_RESERVE": "transport",
+      "CALL_MARGIN": "transport",
+      "GUEST_MARGIN": "transport",
+      "QUEUE_POLL": "transport",
+      "SYNC_TIMEOUT": "transport",
+      "WAIT_LOG_S": "format",
+      "_budget": "transport"
+    },
+    "agent_runner.workvm.testrun": {
+      "ANSWER_MARGIN": "transport",
+      "POLL_SECONDS": "transport"
+    }
+  },
+  "settings": {}
+}

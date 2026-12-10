@@ -11,8 +11,9 @@ written anywhere and never leave the controller.
   the merge gate;
 - `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft, created_at, head_ref,
   same_repository, title, labels)`; `same_repository` compares GitHub's numeric repository IDs of head and base (a
-  release rule serves no fork, `repos.Repository.release`); `title` and the label names only order the checks that
-  wait for room (`controller.priority_of`, ADR-817);
+  release rule serves no fork, `repos.Repository.release`); `title` and the label names order the checks that wait
+  for room (`controller.priority_of`, ADR-817), `draft` and the label `ci` decide whether light checks start
+  (`controller.light_allowed`, ADR-889);
 - `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<ref>` -> the file's bytes, None when it is missing
   (`read_definition`; the controller asks for the base branch of the pull request);
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
@@ -45,6 +46,12 @@ written anywhere and never leave the controller.
   request (Pull requests: write; GitHub refuses a second open pull request of the same head and base with `422`);
 - `branch_head` (ADR-865, the build rules): `GET /repos/{repo}/branches/{branch}` -> the SHA of the branch's head
   commit (`commit.sha`, Contents: read); None when GitHub answers `404` (the branch does not exist).
+- `orders` (ADR-889, the manual start of checks): `GET /repos/{repo}/issues/comments?sort=created&direction=desc`
+  (the newest `ORDER_PAGE` comments of the repository, one request per poll, answered from the response cache while
+  nothing changed) -> every comment with a line `/agent-ci run <40-hex head sha> [<check> ...]` (`COMMAND`) whose
+  author is a person's account (`user.type` `User`, never a bot or an app) with write access to the repository
+  (`GET /repos/{repo}/collaborators/{login}/permission` answers `admin` or `write`; Metadata read) as
+  `Order(comment_id, number, sha, names, created_at)`. The login is used for that one read and kept nowhere.
 
 Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write, Checks write. Every
 failure is
@@ -77,7 +84,16 @@ from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate, TextRefused
 
-__all__ = ["JWT_AHEAD_S", "JWT_BACK_S", "TOKEN_MARGIN_S", "AppGitHub", "GitHubUnavailable", "Pull", "app_jwt"]
+__all__ = [
+    "JWT_AHEAD_S",
+    "JWT_BACK_S",
+    "TOKEN_MARGIN_S",
+    "AppGitHub",
+    "GitHubUnavailable",
+    "Order",
+    "Pull",
+    "app_jwt",
+]
 
 SHA = gitobj.OID_RE
 REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
@@ -117,6 +133,14 @@ def run_phase(state: str, description: str) -> tuple[str, str | None]:
 
 COMMENT_PAGES = 10
 """At most 1000 comments of a pull request are read for its Review 1 comment."""
+ORDER_PAGE = 100
+"""The newest comments of a repository `orders` reads per poll."""
+COMMAND = re.compile(r"^/agent-ci run ([0-9a-f]{40})((?:[ \t]+[a-z0-9][a-z0-9_-]{0,39})*)[ \t]*\r?$", re.MULTILINE)
+"""The manual start of checks for exactly one head (ADR-889): `/agent-ci run <head sha>` starts every heavy check of
+the base's `.agent/ci.json` on that head, `/agent-ci run <head sha> <name> ...` the named checks."""
+WRITE = frozenset({"admin", "write"})
+"""The answers of GitHub's `permission` of a collaborator that may order checks (`maintain` answers `write`)."""
+ISSUE_URL = re.compile(r"/issues/([1-9][0-9]{0,9})$")
 
 
 VENDOR_NAMES = "vendor_names"
@@ -144,7 +168,39 @@ class Pull:
     title: str = ""
     """The pull request's title ("" when GitHub's answer has none); it only orders waiting checks (ADR-817)."""
     labels: tuple[str, ...] = ()
-    """The names of the pull request's labels; they only order waiting checks (ADR-817)."""
+    """The names of the pull request's labels: they order waiting checks (ADR-817), and the label `ci` lets the light
+    checks of a draft start (`controller.light_allowed`, ADR-889)."""
+
+
+@dataclass(frozen=True)
+class Order:
+    """A person's manual start of checks for one head (module docstring, `orders`; ADR-889)."""
+
+    comment_id: int
+    number: int
+    sha: str
+    names: tuple[str, ...]
+    """The named checks; empty: every heavy check of the definition."""
+    created_at: float
+    """When the comment was posted (Unix seconds)."""
+
+
+def order_of(item: object) -> tuple[Order, str] | None:
+    """`(order, author login)` of a repository issue comment that carries the command (`COMMAND`) and was posted by a
+    person's account (`user.type` `User`), None otherwise."""
+    if not isinstance(item, dict):
+        return None
+    body, user, ident, url = item.get("body"), item.get("user"), item.get("id"), item.get("issue_url")
+    created = _time(item.get("created_at"))
+    if not isinstance(body, str) or not isinstance(user, dict) or not isinstance(url, str) or created is None:
+        return None
+    if type(ident) is not int or user.get("type") != "User" or not isinstance(user.get("login"), str):
+        return None
+    found, number = COMMAND.search(body), ISSUE_URL.search(url)
+    if found is None or number is None:
+        return None
+    names = tuple(dict.fromkeys(found.group(2).split()))
+    return Order(ident, int(number.group(1)), found.group(1), names, created), str(user["login"])
 
 
 def _labels(value: object) -> tuple[str, ...]:
@@ -568,6 +624,42 @@ class AppGitHub:
 
         found: str | None = await self._call(repository, read)
         return found
+
+    async def orders(self, repository: Repository) -> list[Order]:
+        """The manual starts of checks among the newest comments of the repository (module docstring, `orders`)."""
+
+        async def read(client: GitHubClient) -> list[Order]:
+            answer = await client.request(
+                "GET",
+                f"/repos/{repository.repo}/issues/comments",
+                params={"sort": "created", "direction": "desc", "per_page": ORDER_PAGE},
+            )
+            items = answer.data if isinstance(answer.data, list) else []
+            found: list[Order] = []
+            allowed: dict[str, bool] = {}
+            for item in items:
+                parsed = order_of(item)
+                if parsed is None:
+                    continue
+                order, login = parsed
+                if login not in allowed:
+                    try:
+                        permission = await client.request(
+                            "GET", f"/repos/{repository.repo}/collaborators/{login}/permission"
+                        )
+                    except GitHubError as error:
+                        if error.kind != "not_found":
+                            raise
+                        allowed[login] = False  # not a collaborator
+                    else:
+                        data = permission.data if isinstance(permission.data, dict) else {}
+                        allowed[login] = data.get("permission") in WRITE
+                if allowed[login]:
+                    found.append(order)
+            return found
+
+        orders: list[Order] = await self._call(repository, read)
+        return orders
 
     async def released(self, repository: Repository, ref: str, directory: str) -> migration_numbers.Released:
         found: migration_numbers.Released = await self._call(

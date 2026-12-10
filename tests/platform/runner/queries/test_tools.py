@@ -44,19 +44,18 @@ def test_list_workgroups_names_every_workgroup_with_the_session_access(rig: Rig)
         alice = await k.session(1)
         bob = await k.session(2, wg=WG_ONE, owner=BOB, task=TASK_ONE)
         await k.instruct(alice, ALICE)
-        # alice writes everywhere; the device does not serve workgroup two, so the session cannot read it
+        # alice writes everywhere, but a session reads only its own workgroup (ADR-636, KONZEPT E-72 point 2C)
         assert await k.ok(alice, "list_workgroups") == {
             "workgroups": [
                 {"id": WG, "name": "General", "is_default": True, "my_access": "write"},
-                {"id": WG_ONE, "name": "Research", "is_default": False, "my_access": "read"},
+                {"id": WG_ONE, "name": "Research", "is_default": False, "my_access": None},
                 {"id": WG_TWO, "name": "Secret Lab", "is_default": False, "my_access": None},
             ]
         }
-        # bob's session: bob's explicit read on its own workgroup one, read on the default one, none on two
+        # bob's session: bob's explicit read on its own workgroup one and nothing else, whoever instructs it
         await k.instruct(bob, BOB)
         found = (await k.ok(bob, "list_workgroups"))["workgroups"]
-        assert [(w["id"], w["my_access"]) for w in found] == [(WG, "read"), (WG_ONE, "read"), (WG_TWO, None)]
-        # an unknown instructing human: only the own workgroup
+        assert [(w["id"], w["my_access"]) for w in found] == [(WG, None), (WG_ONE, "read"), (WG_TWO, None)]
         await k.instruct(bob, None)
         found = (await k.ok(bob, "list_workgroups"))["workgroups"]
         assert [(w["id"], w["my_access"]) for w in found] == [(WG, None), (WG_ONE, "read"), (WG_TWO, None)]

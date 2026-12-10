@@ -29,7 +29,7 @@ from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import b64u_decode, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.encoding import b64u_encode
-from agent_runner.github import device_flow, operator
+from agent_runner.github import connect_store, device_flow, operator
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.signing import new_seed, public_blob, public_line
 from agent_runner.requests.service import service_for
@@ -429,6 +429,7 @@ def test_without_a_key_nothing_is_stored(store_dsn: str, gh: GitHub) -> None:
         {"org_id": "01A1EE56-5E00-7359-8EC3-2C90DD7AE358"},
         {"signing_key": "yes"},
         {"identity_id": None},
+        {"release_wg": "default"},
     ],
 )
 def test_malformed_bodies_end_failed(store_dsn: str, gh: GitHub, body: Json) -> None:
@@ -446,6 +447,7 @@ def test_parse_request() -> None:
     assert device_flow.parse_request({"identity_id": named, "signing_key": True}) == device_flow.Request(
         identity_id=named, signing_key=True
     )
+    assert device_flow.parse_request({"release_wg": named}) == device_flow.Request(release_wg=named)
 
 
 # --- signing keys ---------------------------------------------------------------------------------------------------
@@ -641,6 +643,126 @@ SEED = new_seed()
 SIGNING = {"alg": "ssh-ed25519", "seed": b64u_encode(SEED), "public": public_line(SEED, ""), "github_key_id": 7}
 
 
+def test_a_reconnect_of_the_same_account_keeps_its_release(store_dsn: str, gh: GitHub) -> None:
+    """ADR-636: the owner's release of the primary record (`use`) survives a reconnect of the same GitHub account; a
+    record of another account starts without one."""
+
+    async def body(env: Env) -> None:
+        env.hub.records[(ALICE, "github")] = make_record(kit.github_body(token=OCTO))
+        await cache.fetch(env.context, ALICE, "github")
+        await connect(env, {"token": OCTO_REPO})
+        assert (await primary_body(env))["use"] == {"wgs": [kit.RELEASED_WG]}
+        (added,) = await connect(env, {"token": OTHER})
+        assert "use" not in hub(env).opened(added["identity_id"])
+
+    run(store_dsn, gh, body)
+
+
+WG_WAITING = "01930001-0000-7000-8000-0000000000cc"
+
+
+def _release_changed_before_the_write(env: Env, released: tuple[str, ...] | None) -> None:
+    """The owner's other device writes the next version of the primary record with the release `released` (None:
+    withdrawn) just before the runner's first write reaches the hub."""
+    original = env.hub.put
+    pending = [True]
+
+    def put(owner: str, kind: str, sent: Any) -> tuple[int, dict[str, Any]]:
+        if pending and (owner, kind) == (ALICE, "github"):
+            pending.clear()
+            header = primary(env)["header"]
+            env.hub.records[(ALICE, "github")] = make_record(
+                kit.github_body(token=OCTO, released=released),
+                version=int(header["version"]) + 1,
+                record_id=str(header["id"]),
+            )
+        return original(owner, kind, sent)
+
+    env.hub.put = put  # type: ignore[method-assign,assignment]
+
+
+@pytest.mark.parametrize(
+    ("released", "release_wg", "expected"),
+    [
+        (None, None, None),
+        ((WG_WAITING,), None, {"wgs": [WG_WAITING]}),
+        (None, WG_WAITING, {"wgs": [WG_WAITING]}),
+        ((kit.RELEASED_WG, WG_WAITING), None, {"wgs": [kit.RELEASED_WG, WG_WAITING]}),
+    ],
+)
+def test_a_release_changed_during_a_reconnect_is_kept(
+    store_dsn: str, gh: GitHub, released: tuple[str, ...] | None, release_wg: str | None, expected: Json | None
+) -> None:
+    """ADR-636 (Review 2 of #636): a reconnect reads the release, and the owner withdraws or changes it on another
+    device before the runner's write arrives. The write is pinned to the version it read, so it conflicts, reads the
+    new version and carries that release (plus `release_wg`): a withdrawn release stays withdrawn, never the old one."""
+
+    async def body(env: Env) -> None:
+        env.hub.records[(ALICE, "github")] = make_record(kit.github_body(token=OCTO))
+        await cache.fetch(env.context, ALICE, "github")
+        _release_changed_before_the_write(env, released)
+        request: Json = {"token": OCTO_REPO} if release_wg is None else {"token": OCTO_REPO, "release_wg": release_wg}
+        (answer,) = await connect(env, request)
+        assert answer["step"] == "done"
+        assert primary(env)["header"]["version"] == 3
+        stored = await primary_body(env)
+        assert (stored["token"], stored.get("use")) == (OCTO_REPO, expected)
+
+    run(store_dsn, gh, body)
+
+
+def test_a_primary_record_that_does_not_verify_at_the_write_carries_nothing(store_dsn: str, gh: GitHub) -> None:
+    """The pinned read of the primary record (`_primary_slot`): a record that does not verify on this device is
+    replaced with its version and ID, carrying nothing, as `cache.current_slot` does."""
+
+    async def body(env: Env) -> None:
+        env.hub.records[(ALICE, "github")] = make_record(kit.github_body(token=OCTO), author="bob")
+        record_id = primary(env)["header"]["id"]
+        (answer,) = await connect(env, {"token": OCTO_REPO, "identity_id": record_id})
+        assert answer == done("octo-user", record_id)
+        assert primary(env)["header"]["version"] == 2
+        assert "use" not in await primary_body(env)
+
+    run(store_dsn, gh, body)
+
+
+def test_a_connection_made_for_a_waiting_operation_is_released_to_its_workgroup(store_dsn: str, gh: GitHub) -> None:
+    """ADR-636 (`release_wg`): the waiting card's connect stores the connection released to the task's workgroup, so
+    the held operation goes on with it - added to the primary record's release, which a reconnect carries over, sorted,
+    never twice, at most `MAX_RELEASE` workgroups. A further record (another account, or a named one) stores no release
+    of its own: the primary record's release is the one `release-github` and the web show and take back."""
+
+    async def body(env: Env) -> None:
+        (first,) = await connect(env, {"token": OCTO_REPO, "release_wg": WG_WAITING})
+        assert first == done("octo-user", primary(env)["header"]["id"])
+        assert (await primary_body(env))["use"] == {"wgs": [WG_WAITING]}
+        await connect(env, {"token": OCTO, "release_wg": kit.RELEASED_WG})
+        assert (await primary_body(env))["use"] == {"wgs": sorted([WG_WAITING, kit.RELEASED_WG])}
+        await connect(env, {"token": OCTO_REPO, "release_wg": WG_WAITING})
+        assert (await primary_body(env))["use"] == {"wgs": sorted([WG_WAITING, kit.RELEASED_WG])}
+        (added,) = await connect(env, {"token": OTHER, "release_wg": WG_WAITING})
+        assert "use" not in hub(env).opened(added["identity_id"])
+        await connect(env, {"token": OTHER, "identity_id": added["identity_id"], "release_wg": kit.RELEASED_WG})
+        assert "use" not in hub(env).opened(added["identity_id"])
+        await connect(env, {"token": OCTO_REPO, "identity_id": primary(env)["header"]["id"]})
+        assert (await primary_body(env))["use"] == {"wgs": sorted([WG_WAITING, kit.RELEASED_WG])}
+
+    run(store_dsn, gh, body)
+
+
+def test_a_full_release_takes_no_further_workgroup() -> None:
+    full = [f"01930001-0000-7000-8000-0000000001{index:02x}" for index in range(connect_store.MAX_RELEASE)]
+    body: Json = {"use": {"wgs": list(full)}}
+    connect_store._release(body, WG_WAITING)
+    assert body["use"] == {"wgs": full}
+    empty: Json = {"use": "broken"}
+    connect_store._release(empty, WG_WAITING)
+    assert empty["use"] == {"wgs": [WG_WAITING]}
+    untouched: Json = {}
+    connect_store._release(untouched, None)
+    assert untouched == {}
+
+
 def test_a_reconnect_of_the_same_account_keeps_its_signing_key(store_dsn: str, gh: GitHub) -> None:
     async def body(env: Env) -> None:
         (first,) = await connect(env, {"token": OCTO, "signing_key": True})
@@ -695,6 +817,8 @@ def test_a_named_record_carries_its_key_only_when_it_opens_for_the_same_account(
         assert stored["token"] == OTHER
         assert (stored.get("signing_key") == SIGNING) is kept
         assert ("signing_key" in stored) is kept
+        # the owner's release lives on the primary record only: a further record keeps none (ADR-636)
+        assert "use" not in stored
         assert SCHEMAS.errors("credentials/github.json", stored) == []
 
     run(store_dsn, gh, body)

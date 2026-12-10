@@ -15,7 +15,8 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   (the orgs it is an active member of), presence (`online`, `last_seen_at`), `agent_version`, `pause` (null, or
   since when, which platform operator and why the device is closed for new sessions: `agent_hub.platform.pause`;
   `online` stays the presence, the scheduler counts a closed device as offline), the capacity fields of
-  the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons`; the `cpus` of
+  the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
+  score `load` of ADR-819; the `cpus` of
   `capacity` is the number of CPUs), `name_hint` (absent while none is known), the newest device sample (`latest`) and
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
   the CPUs, null without both or above 100 %) and `group_counts` (its listed VMs per group).
@@ -59,7 +60,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS, is_stale, latest_samples, share
 from agent_hub.scheduler.core import Capacity
-from agent_hub.scheduler.load import OCCUPYING, online_after
+from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
 
 Connection = psycopg.Connection[Any]
 ADMIN_ROLES = ("operator", "inviter")
@@ -103,7 +104,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
             " ARRAY(SELECT m.org_id FROM hub.org_member m WHERE m.principal_id = d.id AND m.kind = 'device'"
             " AND m.removed_seq IS NULL ORDER BY m.org_id LIMIT %s),"
             " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
-            " p.disconnected_at IS NULL"
+            f" p.disconnected_at IS NULL, {LOAD_COLUMNS}"
             " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'"
             " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
             (ORG_IDS_MAX + 1, DEVICES_MAX + 1),
@@ -130,7 +131,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "last_seen_at": None if seen is None else format_time(seen),
                 "agent_version": row[5],
                 "pause": pause_json(row[9], row[10], row[11]),
-                **capacity.fields(),
+                **capacity.fields(load_json(stored_load(*row[-4:]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 "latest": sample,
                 "stale": is_stale(sample, now),

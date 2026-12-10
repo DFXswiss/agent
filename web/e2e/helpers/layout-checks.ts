@@ -96,7 +96,7 @@ export async function axeViolations(page: Page): Promise<string[]> {
  * Two painted frames: the page has answered a change of the viewport (its `ResizeObserver` callbacks run in the frame
  * after the change – a chart sizes its canvas there, `ui/charts/UPlotChart.tsx`).
  */
-async function settled(page: Page): Promise<void> {
+export async function settled(page: Page): Promise<void> {
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))),
   );

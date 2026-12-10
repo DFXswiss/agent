@@ -125,7 +125,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("device_sig", B),
         ("handover_sig", B),
     ],
-    "request_nonce": [("key_id", T), ("nonce", T), ("seen_at", TS)],
+    # the owner of the key, for the export (rule E-66, migration 20261210092541_removed_archives)
+    "request_nonce": [("key_id", T), ("nonce", T), ("seen_at", TS), ("owner_kind", T), ("owner_id", U)],
     "device": [
         ("id", U),
         ("kind", T),
@@ -147,6 +148,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("placement_paused_at", TS),
         ("placement_paused_by", U),
         ("placement_pause_reason", T),
+        # migration 20261210092700_device_load: the copy of the device's newest load measurement (ADR-819 section 3)
+        ("load_score", SI),
+        ("load_measured_at", TS),
+    ],
+    # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
+    # section 2.8)
+    "device_load": [
+        ("device_id", U),
+        ("measured_at", TS),
+        ("cpu_use_pct", SI),
+        ("memory_use_pct", SI),
+        ("score", SI),
     ],
     "device_presence": [
         ("device_id", U),
@@ -581,7 +594,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("handed_to", U),  # ADR-631 section 8, migration 0105_handed_runs: a test run handed to another device
         ("handed_object", U),
         ("handed_mib", INT),
-        ("executor_id", U),  # ADR-538 step P1, migration 0106_central_executor
+        ("executor_id", U),  # ADR-538 step P1, migration 20261210111730_central_executor
     ],
     # ADR-631 section 8, migration 0105_handed_runs: CI checks handed to a device with room
     "ci_handover": [
@@ -790,6 +803,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("oom_kills", BI),
         ("mem_state", T),
         ("mem_alarms", A),
+        # the CPU health measured inside the guest (CPU-HEALTH, migration 20261210090918_cpu_health)
+        ("cpu_busy_ratio", R),
+        ("cpu_job_busy_ratio", R),
+        ("cpu_psi_some_avg10", R),
+        ("cpu_psi_some_total_usec", BI),
+        ("load1", R),
+        ("cpu_probe", T),
+    ],
+    # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 20261210090918_cpu_health)
+    "job_memory": [
+        ("device_id", U),
+        ("job_id", T),
+        ("run_id", T),
+        ("workvm_id", T),
+        ("session_id", U),
+        ("started_at", TS),
+        ("ended_at", TS),
+        ("interval_ms", INT),
+        ("step_ms", INT),
+        ("peak_bytes", BI),
+        ("oom_kills", BI),
+        ("samples", J),
+        ("received_at", TS),
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
@@ -996,6 +1032,32 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uptime_seconds", BI),
         ("reachable", BOOL),
         ("state", T),
+        # CPU-HEALTH (migration 20261210090918_cpu_health)
+        ("cpu_busy_ratio_avg", R),
+        ("cpu_busy_ratio_max", R),
+        ("cpu_job_busy_ratio_avg", R),
+        ("cpu_job_busy_ratio_max", R),
+        ("cpu_psi_some_avg10_avg", R),
+        ("cpu_psi_some_avg10_max", R),
+        ("load1_avg", R),
+        ("load1_max", R),
+        ("cpu_psi_some_total_usec", BI),
+        # the memory inside a VM or work VM as series (migration 20261210090918_cpu_health)
+        ("guest_mem_total_bytes_avg", BI),
+        ("guest_mem_total_bytes_max", BI),
+        ("guest_mem_available_bytes_avg", BI),
+        ("guest_mem_available_bytes_max", BI),
+        ("swap_total_bytes_avg", BI),
+        ("swap_total_bytes_max", BI),
+        ("mem_psi_some_avg10_avg", R),
+        ("mem_psi_some_avg10_max", R),
+        ("mem_psi_full_avg10_avg", R),
+        ("mem_psi_full_avg10_max", R),
+        ("mem_psi_some_avg60_avg", R),
+        ("mem_psi_some_avg60_max", R),
+        ("mem_psi_full_avg60_avg", R),
+        ("mem_psi_full_avg60_max", R),
+        ("oom_kills", BI),
     ],
     "usage_counter": [
         ("session_id", U),
@@ -1132,7 +1194,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "community_wrap": [("epoch", INT), ("user_id", U), ("wrap", B), ("sig", B), ("created_at", TS)],
     # the platform key (ADR-470, migration 0071_platform_key)
     "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
-    # the central certificates (ADR-538 section 1, migration 0106_central_executor)
+    # the central certificates (ADR-538 section 1, migration 20261210111730_central_executor)
     "central_certificate": [("device_id", U), ("seq", BI), ("sig", B), ("created_at", TS)],
     "platform_key_wrap": [
         ("epoch", INT),
@@ -1197,7 +1259,35 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
+    # what the hub deletes or overwrites (rule E-66, migration 20261210092540_row_history)
+    "row_history": [
+        ("id", U),
+        ("table_name", T),
+        ("op", T),
+        ("row_key", J),
+        ("old_values", J),
+        ("sel_kind", T),
+        ("sel_id", U),
+        ("changed_at", TS),
+        ("xact", BI),
+    ],
 }
+ARCHIVED = (
+    "context_object",
+    "context_chunk",
+    "attachment_object",
+    "attachment_chunk",
+    "outbox_receipt",
+    "metric_sample",
+    "metric_rollup",
+    "request_nonce",
+)
+"""The bulk tables whose removed rows move to `<table>_removed` (rule E-66, migration 20261210092541_removed_archives):
+the live columns with their names and types after the order of removal and its time."""
+for _table in ARCHIVED:
+    EXPECTED[f"{_table}_removed"] = [("removed_seq", BI), ("removed_at", TS), *EXPECTED[_table]]
+KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
+"""Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
 
 UNLOGGED = ("browser_watch", "browser_live")
 
@@ -1215,6 +1305,7 @@ APPEND_ONLY = (
     "fx_rate",
     "credit_entry",
     "charge",
+    "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -1245,8 +1336,10 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
+    "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
+    "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
     "reservation_counter": ("session_id", "vm_id", "resource", "price_id"),  # ADR-477 section 7, migration 0070
@@ -1271,7 +1364,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
-    "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 0106_central_executor)
+    "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -1348,18 +1441,26 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
     # the ticket fields (KOR-77, migration 0044), and the one way terminal output leaves the event table (HOT-37,
     # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
-    # presence rows, also against the previous hub code (migration 0095_device_presence_kept), and the guard of a
-    # session's model binding (ADR-791, migration 0101_session_model_binding)
-    assert functions == [
-        ("device_presence_kept",),
-        ("prune_browser",),
-        ("prune_terminal",),
-        ("refuse_change",),
-        ("session_agent_path",),
-        ("session_binding_fixed",),
-        ("task_number",),
-        ("task_status",),
-    ]
+    # presence rows, also against the previous hub code (migration 0095_device_presence_kept), the guard of a
+    # session's model binding (ADR-791, migration 0101_session_model_binding), and what keeps the rows the hub deletes
+    # or overwrites (rule E-66, migrations 20261210092540_row_history and 20261210092541_removed_archives)
+    assert functions == sorted(
+        [
+            ("device_presence_kept",),
+            ("keep_in_place",),
+            ("keep_row",),
+            ("nonce_owner",),
+            ("request_nonce_owner",),
+            ("prune_browser",),
+            ("prune_terminal",),
+            ("refuse_change",),
+            ("session_agent_path",),
+            ("session_binding_fixed",),
+            ("task_number",),
+            ("task_status",),
+            *((f"{table}_removed",) for table in ARCHIVED),
+        ]
+    )
 
 
 def test_only_the_live_state_of_the_browser_is_unlogged(owner: psycopg.Connection[Any]) -> None:
@@ -1458,6 +1559,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
+        ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 20261210090918_cpu_health
+        ("job_memory", "(run_id) WHERE (run_id IS NOT NULL)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("subscription_usage", "(session_id)"),  # ADR-103 section 5, migration 0078_subscription_usage_session
@@ -1478,7 +1581,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
         ("operation", "(wg_id, created_at DESC, id DESC)"),
-        # ADR-538 step P1, migration 0106_central_executor: the routed operations the desired state reads
+        # ADR-538 step P1, migration 20261210111730_central_executor: the routed operations the desired state reads
         ("operation", "(device_id, decided_at) WHERE (executor_id IS NOT NULL)"),
         (
             "operation",
@@ -1504,6 +1607,23 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
+        # the keep tables by table and time and by their export selection (rule E-66, migration
+        # 20261210092540_row_history), the archives by their export key (migration 20261210092541_removed_archives)
+        ("row_history", "(table_name, changed_at)"),
+        ("row_history", "(sel_kind, sel_id)"),
+        ("context_object_removed", "(org_id)"),
+        ("context_chunk_removed", "(object_id)"),
+        ("attachment_object_removed", "(org_id)"),
+        ("attachment_chunk_removed", "(object_id)"),
+        ("outbox_receipt_removed", "(device_id)"),
+        ("metric_sample_removed", "(device_id)"),
+        ("metric_rollup_removed", "(device_id)"),
+        ("request_nonce_removed", "(owner_kind, owner_id)"),
+        # the owner of a removed credential record for the history of its cascade children (`github_app`)
+        (
+            "row_history",
+            "(((row_key ->> 'id'::text))) WHERE ((table_name = 'credential'::text) AND (op = 'delete'::text))",
+        ),
         # production logs, migration 0106_production_logs (ADR-775)
         ("logs_release", "(org_id)"),
         ("log_query", "(wg_id, started_at DESC, operation_id DESC)"),
@@ -1658,6 +1778,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
         ("push_subscription", "lang", ["de", "en"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
+        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 20261210090918_cpu_health
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
             "audit",
@@ -1735,8 +1856,9 @@ def _privileges(connection: psycopg.Connection[Any], role: str, table: str) -> s
 def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> None:
     for table in EXPECTED:
         granted = _privileges(owner, migrated_db.writer_role, table)
-        if table == "schema_version":
-            assert granted == {"SELECT"}
+        if table == "schema_version" or table in KEEP_TABLES:
+            # the keep tables are written by their triggers only (rule E-66): the hub code cannot forge a row
+            assert granted == {"SELECT"}, table
         elif table in (
             "event_audit_cover",
             "task_counter",
@@ -1757,6 +1879,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
             assert granted == {"SELECT", "INSERT"}, table
+        elif table == "job_memory":
+            # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
+            assert granted == {"SELECT", "INSERT"}, table
         elif table == "github_delivery":
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks)
             assert granted == {"SELECT", "INSERT"}, table
@@ -1768,7 +1893,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
-            # migration 0106_central_executor)
+            # migration 20261210111730_central_executor)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
@@ -1822,6 +1947,11 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "prune_terminal",
         "prune_browser",
         "device_presence_kept",
+        "keep_row",
+        "keep_in_place",
+        "nonce_owner",
+        "request_nonce_owner",
+        *(f"{table}_removed" for table in ARCHIVED),
         "session_binding_fixed",
     )
     for function in functions:

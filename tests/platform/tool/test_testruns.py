@@ -7,11 +7,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from agent_hub.monitoring.read import job_view
 from agent_platform import testruns, workvm
 from agent_runner.crypto import runlog
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
+from .fakes.account_views import views
 from .fakes.runlogs import add_log, logs_of
 from .fakes.sessions import add_session, device_event, state_of
 from .hubfake import HubFake, User
@@ -122,6 +124,102 @@ def test_list_and_show(tool: Tool, hub: HubFake, account: User) -> None:
     hub.wraps[:] = [wrap for wrap in hub.wraps if wrap["scope"] != "wg" or wrap["recipient_id"] != account.id]
     locked = tool.run("test", "list", "--session", session)[1]
     assert (locked["runs"], locked["locked"]) == ([], 6)
+
+
+def test_show_adds_the_memory_timeline_of_an_ended_run(tool: Tool, hub: HubFake, account: User) -> None:
+    """JOB-TIMELINE: `test show` of an ended run carries its memory timeline from the hub with a summary; a running
+    run and a run the hub has no timeline of carry null."""
+    _wg, device, _task, session, place = setup(tool, hub, account)
+    log = add_log(hub, account, device, ref="tr-000000000001", output=b"collected 4 items\n", place=place)
+    device_event(hub, account, device, "test.run", final("tr-000000000001", log, started_at=at(60)), **place)
+    device_event(hub, account, device, "test.run", body("tr-000000000002", started_at=at(20)), **place)
+    device_event(hub, account, device, "test.run", final("tr-000000000003", log, started_at=at(10)), **place)
+    timeline: dict[str, Any] = {
+        "job_id": "j-000000000001",
+        "run_id": "tr-000000000001",
+        "peak_bytes": 4096,
+        "oom_killed": True,
+        "samples": [
+            [0, 1024, 8192, 0, 0, 1_000_000],
+            [5000, None, None, None, None, None],
+            [10000, 4096, 512, 50.0, 25.0, 21_000_000],
+            [15000, 4096, 512, 50.0, 25.0, 31_000_000],
+        ],
+    }
+    timeline.update(job_view(timeline["samples"], timeline["peak_bytes"], timeline["oom_killed"]))
+    views(hub).jobs["tr-000000000001"] = timeline
+    code, shown = tool.run("test", "show", "tr-000000000001", "--session", session)
+    assert code == 0, shown
+    # the hub's cores and summary as the hub computes them (E-58), shown as they are
+    assert shown["memory"] == timeline
+    assert shown["memory"]["summary"] == {
+        "points": 4,
+        "missing": 1,
+        "max_job_bytes": 4096,
+        "min_available_bytes": 512,
+        "max_psi_some_avg10": 50.0,
+        "max_job_cores": 2.0,  # 10 s of CPU in 5 s; the pairs with the missed point give none
+        "peak_bytes": 4096,
+        "oom_killed": True,
+    }
+    assert tool.run("test", "show", "tr-000000000002", "--session", session)[1]["memory"] is None  # still running
+    assert tool.run("test", "show", "tr-000000000003", "--session", session)[1]["memory"] is None  # no timeline
+    broken_answers: list[dict[str, Any]] = [{"samples": [[0, 1]]}, {"cores": []}, {"cores": None}, {"summary": None}]
+    for broken in broken_answers:
+        views(hub).jobs["tr-000000000001"] = {**timeline, **broken}
+        refused = tool.run("test", "show", "tr-000000000001", "--session", session)[1]
+        assert refused["reason"] == "response_invalid", broken
+    hub.hooks[("GET", "/v1/monitoring/job")] = lambda _body, _request: (403, {"error": "forbidden"})
+    assert tool.run("test", "show", "tr-000000000001", "--session", session)[1]["hub_error"] == "forbidden"
+
+
+def test_show_of_a_work_vm_job_carries_its_memory_timeline(tool: Tool, hub: HubFake, account: User) -> None:
+    """JOB-TIMELINE: `test show j-…` shows a command of `workvm_exec` (its `workvm.run` event, key `job`) and, once it
+    ended, its memory timeline; a running job carries null."""
+    _wg, device, task, session, place = setup(tool, hub, account)
+    ended = run_body("j-0000000000bb", state="exited", exit_code=0, ended_at=at(0), output="ok\n", output_bytes=3)
+    device_event(hub, account, device, "workvm.run", ended, **place)
+    device_event(hub, account, device, "workvm.run", run_body("j-0000000000cc"), **place)
+    timeline: dict[str, Any] = {
+        "job_id": "j-0000000000bb",
+        "run_id": None,
+        "peak_bytes": None,
+        "oom_killed": None,
+        "samples": [],
+    }
+    timeline.update(job_view([], None, None))
+    views(hub).jobs["j-0000000000bb"] = timeline
+    code, shown = tool.run("test", "show", "j-0000000000bb", "--session", session)
+    assert code == 0, shown
+    assert (shown["task_id"], "run" in shown) == (task, False)
+    assert shown["job"] == {"session_id": session, **ended}
+    assert shown["memory"]["summary"] == {
+        "points": 0,
+        "missing": 0,
+        "max_job_bytes": None,
+        "min_available_bytes": None,
+        "max_psi_some_avg10": None,
+        "max_job_cores": None,
+        "peak_bytes": None,
+        "oom_killed": None,
+    }
+    assert tool.run("test", "show", "j-0000000000cc", "--session", session)[1]["memory"] is None
+    assert tool.run("test", "show", "j-0000000000dd", "--session", session)[1]["error"] == "not_found"
+    # JOB-TIMELINE: a CI check's job has no `workvm.run` event, only its timeline (named by the audit row `ci.job`)
+    ci = {**timeline, "job_id": "j-0000000000ee", "task_id": task, "session_id": session}
+    ci.update(job_view([[0, None, 4096, None, None, 10], [5000, None, None, None, None, None]], None, None))
+    views(hub).jobs["j-0000000000ee"] = ci
+    code, shown = tool.run("test", "show", "j-0000000000ee", "--task", task)
+    assert code == 0, shown
+    assert (shown["task_id"], shown["job"], shown["memory"]["job_id"]) == (task, None, "j-0000000000ee")
+    # a point that lacks only the job's bytes was measured; only the point without any value was missed
+    assert (shown["memory"]["summary"]["points"], shown["memory"]["summary"]["missing"]) == (2, 1)
+    assert tool.run("test", "show", "j-0000000000ee", "--session", session)[1]["job"] is None
+    # a timeline of another task or session is not this task's job
+    views(hub).jobs["j-0000000000ee"] = {**ci, "session_id": "01930000-0000-7000-8000-0000000000ff"}
+    assert tool.run("test", "show", "j-0000000000ee", "--session", session)[1]["error"] == "not_found"
+    views(hub).jobs["j-0000000000ee"] = {**ci, "task_id": "01930000-0000-7000-8000-0000000000fe"}
+    assert tool.run("test", "show", "j-0000000000ee", "--task", task)[1]["error"] == "not_found"
 
 
 def test_place_refusals(tool: Tool, hub: HubFake, account: User) -> None:

@@ -52,6 +52,55 @@ shows at most a link to that place, such as "Go to your AI subscriptions". Each 
 
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
+## Calm pages (E-70)
+
+This is a rule of the owner ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70)), in the owner's words: „Jede Seite soll
+grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt
+sind. Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange Listen, in denen man scrollen muss, sind als
+Bug zu bewerten.“ A page of the web client opens with a compact overview; the full list is shown only on request, on a
+sub-page of its own; nothing is removed; function and content do not change. The criteria C1–C14 are in
+[06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages), their reasons in
+[ADR-796](docs/platform/adr/796-calm-pages.md). A landing page is what a route shows when it is opened without a
+request for more. For a change of the web client each of these is a defect:
+
+- A landing page is higher than the limit at either size: 1385 px at 1470 × 923, 2532 px at 390 × 844, measured right
+  after the page is ready with nothing expanded (C2).
+- A list on a landing page shows more than 10 items, or shows 10 of more without the link "Show all {n}" (C3), or a
+  landing page does not open with its summary of at most six figures (C14).
+- A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
+  sort, does not use the shared `WindowedList`, or loses its state on reload (C4).
+- Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"
+  control and its count, an active filter that is not a removable chip, no "Reset" while a filter is active (C5).
+- Detail is open by default (charts, explanations, per-item breakdowns), or a deep link that worked before no longer
+  opens its target (C6).
+- A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
+  the exact time is reachable by hover only (C7).
+- A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead
+  of a word from the catalogs (C8).
+- A UUID, in full or shortened, is visible on a landing page; an ID is shown anywhere other than on demand behind a
+  copy control (C9).
+- A German text mixes the form of address, uses a second term for one thing, writes "ß", formats a number, a
+  percentage or a date by hand instead of through `Intl`, or writes a plural as "VM(s)"; or the English catalog is not
+  changed in step (C10).
+- A command or an internal code is the only way to do something or the only explanation (C11).
+- The document scrolls sideways at either size, or a box inside `main` scrolls sideways that is not a code, terminal
+  or Markdown block or marked `data-scroll-ok` with a reason (C12).
+- A destructive action (remove, sign out, revoke) stands side by side with harmless ones, or lost its confirmation
+  (C13).
+- Information or a function a page had is removed or no longer reachable. The pull request that converts a page lists
+  every piece of information and every control the page had and the place each has afterwards; a missing list is a
+  defect, and so is a conversion that changes function or content.
+- An entry is added to the allow-list `web/e2e/volume/calm-allow.ts`, an entry names no work package, or a change
+  makes a listed route pass and leaves its entry (the guard fails on that as well). The list only shrinks.
+- A page builds its own overview, sub-page, filter bar, disclosure, time or state label, ID control, table or action
+  group instead of using or extending the building block in `web/src/ui/calm/` ("Use what already exists").
+- A new sub-page is not added to `web/tests/ui/one-place.test.tsx` as the one place of its list ("Every view in one
+  place").
+
+Not a defect: a route that is on the allow-list with its work package and that the change does not touch
+([calm-pages-work-packages.md](docs/platform/calm-pages-work-packages.md)); a change to such a route that does not make
+it worse against any criterion.
+
 ## The hub does not delete (E-66)
 
 This is a general rule of the owner ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)), in the owner's words: „der hub darf
@@ -80,8 +129,9 @@ it. No test of this repository catches these mistakes. Each of these is a defect
 - **A continuation without its acting user.** A continuation the runner writes itself for a turn it interrupted (a
   credit or model pause) does not keep the acting user of the interrupted turn (`triggered_by` of `session.continued`,
   [03-api.md](docs/platform/spec/03-api.md); none when that turn had none, or when that person no longer writes in the
-  session's workgroup when the continuation is stored) for rights, credentials and audit alike. Its instruction still
-  comes from the platform, not from a person (#280, #312).
+  session's workgroup when the continuation is stored) for the audit; its access follows the task, never that person
+  ([KONZEPT E-72](docs/platform/KONZEPT.md#e-72), ADR-636). Its instruction still comes from the platform, not from a
+  person (#280, #312).
 - **A choice that ignores starts in flight.** A choice of a VM, subscription or start slot does not count the starts
   already in flight, or a released scope leaves its own start running (#278, #304, #441, #452, #461).
 - **Blocking work in the wrong place.** File, archive or network work, or a wait, runs on the runner's event loop or
@@ -105,6 +155,36 @@ it. No test of this repository catches these mistakes. Each of these is a defect
 ## A runner device is only hardware (E-62)
 
 A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform (the login VMs a central executor starts for its own logins do not make its host one, ADR-538) - a new way to hold, store, open, renew, measure or log in a subscription or credential, to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)). So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file. Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; changes that devices of an organization need under the recorded exception of ADR-538 §6 until D-538-1; the registry token of the CI controller's image builds and the code that holds and uses it, within the bounds of its recorded exception in ADR-538 §6, until package P4; and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
+
+## A device decides nothing (E-71)
+
+This is a general rule of the owner ([KONZEPT E-71](docs/platform/KONZEPT.md#e-71),
+[ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)), in the owner's words: „Die einzelnen Geräte sind
+eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“ The
+device is the runner (`src/agent_runner`, also `agent-ci` and the Mac controller, with the legacy modules it imports:
+`agent_cli.pg`, `keys`, `account_login`, `store`, `a38_review`, `a38_errors`, `local_ci`, `readme_only`,
+`object_ids`, `a38_guard`, `pr_guard_config`, `a38` and the package `a38_job_adapters`) and the guest agent
+(`src/agent_guest`). Each of these is a defect:
+
+- A change makes the device decide something the hub can decide: choose or rank (a VM, subscription, model, account,
+  device, golden, size), estimate a figure for a decision, fall back on another path or on a default of its own, retry
+  by a schedule or count of its own, admit or refuse work by a rule of its own, schedule work, elect a device for a
+  shared job, or apply a time limit or threshold that is policy - also when the name of the code does not show it and
+  the guard does not find it.
+- A change adds an entry to a work package's file in `tests/platform/runner_decisions/` (an item of the verdict
+  `moves` or `removed`), adds an item of that verdict to
+  [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md), or raises the `ceiling` of a package file -
+  unless the decision exists on the base branch already and the inventory had
+  missed it: then the change records it as an item, names the base commit where it exists, and adds nothing else to
+  the device.
+- A change adds an entry to `stays.json` or `not-decisions.json` of `tests/platform/runner_decisions/` (an item of
+  the verdict `stays`, or a reason that decides nothing: `transport`, `bound`, `physics`, `format`, `crypto`, `test`)
+  that does not meet ADR-820 §3 (a physical necessity of the device, or a name that decides nothing at all).
+- A change replaces a decision of the device by a silent default where the hub's value is missing, instead of a visible
+  failure (`decision_missing`, ADR-820 §4 and §5).
+
+Not a defect: measuring and reporting the device's own state; carrying out a value the hub sent; the work packages of
+the inventory, which move a decision to the hub and shrink the allow-list.
 
 ## Test coverage
 

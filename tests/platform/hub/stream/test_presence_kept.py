@@ -119,7 +119,6 @@ def _offline_everywhere(hub: HubHarness, scene: Scene, device: UUID, last_seen: 
         candidates = load.candidates(connection, scene.wg, now, window)
         candidate = next(item for item in candidates if item.device_id == str(device))
         assert not candidate.online
-        assert candidate.catching_up
         assert fleet._summary(connection, now, window)["online"] == 0
 
 
@@ -147,6 +146,31 @@ def test_the_last_heartbeat_survives_a_disconnect(hub: HubHarness, scene: Scene)
     with hub.pool.connection() as connection:
         offline_since = connection.execute("SELECT offline_since FROM hub.device WHERE id = %s", (device,)).fetchone()
     assert offline_since == (ended,)
+
+
+def test_a_changed_capacity_is_kept(hub: HubHarness, scene: Scene) -> None:
+    """Rule E-66: a heartbeat with another capacity overwrites `device.capacity` (`presence.heartbeat`); the old
+    capacity stays in `hub.row_history` (scope: the device) and the device list serves the new one."""
+    device = UUID(scene.device.id)
+    connected, _ = _connect(hub, device, ONE)
+    beat = {"now": hub.clock.advance(1), "instance": ONE, "connected_at": connected}
+    with hub.pool.connection() as connection:
+        [(before,)] = connection.execute("SELECT capacity FROM hub.device WHERE id = %s", (device,)).fetchall()
+    changed = {**before, **{key: value + 1 for key, value in CAPACITY.items() if isinstance(value, int)}}
+    assert changed != before
+    assert _do(hub, presence.heartbeat, device, capacity=changed, **beat).capacity_changed
+    listed = scene.writer.browser.get(f"/v1/orgs/{scene.org}/devices").json()["devices"]
+    item = next(entry for entry in listed if entry["device_id"] == str(device))
+    assert {key: item["capacity"][key] for key in CAPACITY if key in item["capacity"]} == {
+        key: changed[key] for key in CAPACITY if key in item["capacity"]
+    }
+    with hub.pool.connection() as connection:
+        kept = connection.execute(
+            "SELECT old_values -> 'capacity', sel_kind, sel_id FROM hub.row_history"
+            " WHERE table_name = 'device' AND row_key ->> 'id' = %s AND old_values ? 'capacity'",
+            (str(device),),
+        ).fetchall()
+    assert kept == [(before, "device", device)]
 
 
 def test_the_last_heartbeat_survives_the_expiry(hub: HubHarness, scene: Scene) -> None:

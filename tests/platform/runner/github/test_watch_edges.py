@@ -5,7 +5,6 @@ against the GitHub double, the real guest file code and a hub that records what 
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +24,6 @@ from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.resume import RESUMED
-from agent_runner.sessions import records
 from agent_runner.sync.http import HubRefusal
 
 from ..operations.kit import TASK, WG
@@ -145,10 +143,10 @@ def test_a_notice_waits_while_the_session_cannot_take_it(
 def test_the_person_acted_for_is_checked_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defect 2 of review 1 (and conformity 3/5): a person who no longer writes in the workgroup is never read for
-    and never acted for - the notice's turn acts for nobody -; then the read acts for the person sealed into a notice
-    the hub relays for the link while that person writes in the workgroup, never for the task's owner as such
-    (HOT-14); the identity it opens is the task owner's (ADR-628): nothing is read once the owner no longer writes."""
+    """Defect 2 of review 1 (and conformity 3/5), as ADR-636 changed it: the read acts for the task owner while the
+    owner writes in the workgroup, whoever started the last turn (KONZEPT E-72); a person who no longer writes there is
+    named by nobody - the notice still arrives -; once the owner no longer writes (`owner_gone`) or is not known
+    (`no_owner`), nothing is read."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -172,46 +170,32 @@ def test_the_person_acted_for_is_checked_again(
         async def nobody(*_args: Any) -> None:
             return None
 
+        # the person of the last turn no longer writes: the read still acts for the task owner
+        monkeypatch.setattr(watch, "_actor", nobody)
+        await watch._link_round(deliverer, link)
         monkeypatch.setattr(acting, "still_acting", nobody)
-        with pytest.raises(keeper.Skip, match="actor_gone"):
-            await watch._link_round(deliverer, link)
         assert await watch._hand(deliverer, sid, uuid7(), "x", "01930005-0000-7000-8000-00000000000a")
-        assert acted == [None]  # the notice arrives, its turn acts for nobody
-        async with r.ok.env.pool.connection() as conn:
-            session = await records.get(conn, sid)
-        assert session is not None
-        # the turn's person no longer writes: the read acts for the person sealed into a relayed notice (defect 2 of
-        # round 9), never for the task's owner as such (HOT-14: the owner writes, the owner is not the person of a turn)
-        owner = "01930005-0000-7000-8000-0000000000ee"
-        session = dataclasses.replace(session, owner_id=owner)
-        relay = "01930005-0000-7000-8000-0000000000ab"
-
-        async def only_relay(_context: Any, _conn: Any, _sid: str, person: str | None) -> str | None:
-            return person if person in (relay, owner) else None
-
-        monkeypatch.setattr(acting, "still_acting", only_relay)
-        assert await watch._reader(r.ok.kit.session_env, session) is None
-        assert await watch._reader(r.ok.kit.session_env, session, relay) == relay
+        assert acted[-1] is None  # the notice arrives, its audit names nobody
         monkeypatch.setattr(acting, "still_acting", real)
 
         # the task owner, whose identities the read uses (ADR-628), no longer writes in the workgroup: no read
-        async def gone(*_args: Any) -> bool:
-            return False
-
-        monkeypatch.setattr(keeper, "owner_writes", gone)
+        monkeypatch.setattr(acting, "writing_owner", nobody)
         with pytest.raises(keeper.Skip, match="owner_gone"):
+            await watch._link_round(deliverer, link)
+        monkeypatch.setattr(acting, "task_owner", lambda _session: None)
+        with pytest.raises(keeper.Skip, match="no_owner"):
             await watch._link_round(deliverer, link)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-def test_a_session_without_a_person_of_its_own_is_told_by_the_watch(
+def test_a_session_without_a_person_of_its_own_is_told_once(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defects 1 and 2 of review 1 round 3: an idle session whose last turn has no person who still writes in the
-    workgroup is skipped by the keeper (`no_actor`, `actor_gone`), so the watch tells it itself, acting for nobody - and
-    once; when the hub relays a notice for the session (one it started) whose conflict changed since, the round's own
-    notice acts for the person sealed into it, re-checked."""
+    """Defects 1 and 2 of review 1 round 3, as ADR-636 changed them: an idle session whose last turn has no person who
+    still writes in the workgroup is told by the keeper like any other (it acts for the task owner), never a second
+    time by the watch; when the hub relays a notice for the session (one it started) whose conflict changed since, the
+    round's own notice is attributed to the person sealed into it, re-checked."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -223,6 +207,12 @@ def test_a_session_without_a_person_of_its_own_is_told_by_the_watch(
         env = r.ok.kit.session_env
         person = await watch._actor(env, sid)
         assert person is not None
+        # a typed turn's person is the attached writer, a guess: no notice of the watch names it (ADR-636 point 5)
+        async with env.transaction() as conn:
+            await conn.execute("UPDATE runner.session SET turn_typed = true WHERE id = %s", (sid,))
+        assert await watch._actor(env, sid) is None
+        async with env.transaction() as conn:
+            await conn.execute("UPDATE runner.session SET turn_typed = false WHERE id = %s", (sid,))
         tag = await assign(r, hub, sid, state_name="idle")
         acted: list[str | None] = []
         continuation = acting.continuation
@@ -234,19 +224,18 @@ def test_a_session_without_a_person_of_its_own_is_told_by_the_watch(
         async def nobody(*_args: Any) -> None:
             return None
 
-        async def reads(*_args: Any) -> str:
-            return person
-
         monkeypatch.setattr(acting, "continuation", recorded)
         monkeypatch.setattr(watch, "_actor", nobody)  # the person of the last turn no longer writes
-        monkeypatch.setattr(watch, "_reader", reads)
         await watch.run_once(deliverer)
-        assert (len(files.prompts), acted) == (1, [None])
+        assert files.prompts == []  # the keeper tells an idle session, whoever started its last turn
+        await keeper.run_once(deliverer)
+        assert len(files.prompts) == 1
         await taken(r)
         await watch.run_once(deliverer)
         assert hub.reports[-1]["told_session_id"] == sid
         await keeper.run_once(deliverer)
-        assert len(files.prompts) == 1  # told once: the keeper finds the row told
+        assert len(files.prompts) == 1  # told once
+        acted.clear()
         # a new conflict state (a new base tip); the hub relays a notice of the older state with the person sealed in
         advance(github, "main", {"docs/later.md": "later\n"})
         [link] = (await watch.assignment(deliverer) or ([], []))[0]
@@ -255,8 +244,10 @@ def test_a_session_without_a_person_of_its_own_is_told_by_the_watch(
             link.key, wg_id=WG, epoch=1, tag=tag, task_id=TASK, actor=person, conflict=KEY, text="Old."
         )
         await watch.run_once(deliverer)
+        assert len(files.prompts) == 1  # the new conflict of an idle session is the keeper's to tell
+        await keeper.run_once(deliverer)
         assert [prompt[2] for prompt in files.prompts if prompt[2] == "Old."] == []
-        assert (len(files.prompts), acted) == (2, [None, person])
+        assert (len(files.prompts), acted) == (2, [person])
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

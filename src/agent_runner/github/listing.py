@@ -1,30 +1,30 @@
 """`github.list_identities` (KOR-47, ADR-078 section 3; 03-api.md section 9; `contracts/ops/objects.json`
-`result_github_list_identities`): which GitHub identities the human the session works for may use in this task, which
-one applies now and which humans may be named as co-authors.
+`result_github_list_identities`): which GitHub identities the task may use, which one applies now and which humans may
+be named as co-authors.
 
-The human is the task owner (`identity.person`, `credentials.acting.identity_user`, ADR-628); an operation without
-acting user (HOT-14) is refused `github_not_connected` like every `github.*` type (the pipeline rejects it before),
-one whose owner is not known `identity_forbidden`.
+The human is the task owner (`credentials.acting.identity_user`, KONZEPT E-72, ADR-636), whoever started the turn; a
+session whose owner is not known is refused `identity_forbidden` (`acting.OWNER_UNKNOWN`).
 
-Pre-check (`check`, no connection needed, refuses only an operation without acting user or owner): the task owner
-(`acting_user`, the human of ADR-078) and the identity the resolution picks now (`identity.resolve`; its data, so the
-registration names it); none when nothing resolves or the hub cannot be asked.
+Pre-check (`check`, no connection needed, refuses only a session without a known owner): the task owner
+(`acting_user`) and the identity the resolution picks now (`identity.resolve`; its data, so the registration names
+it); none when nothing resolves or the hub cannot be asked.
 
 Executor (`execute`; its only GitHub requests are the account checks of keyed records, `GET /user` once per record
 version, FIX-03):
 
-- `acting_user` (the task owner, ADR-628), `current` (the identity of the pre-check, null when none);
-- `identities`: every identity the device knows that the task owner may use (`identity.usable`) and that opens with
-  a valid login (`credentials.acting`): the owner's own primary record, the records named by the session's and task's
-  choice and by the workgroup's and organization's default, and every cached identity record. The records of the
-  task owner, the task organization and the operator organization (`identity.signer_owners`) are listed at the hub
-  on **every** call (`identity.keyed` with `listed`, FIX-03): before, an owner was listed only while nothing of it was
-  cached, so a record added later (a company account connected with a signing key) stayed missing until the owner's
-  `credentials` hint reached the device. A company record in the App form (ADR-681) is listed with its bot login
-  `<slug>[bot]`. `source` says why it is usable (`own`, `task_org`, `operator`), `signing` whether its commits are
-  signed: the body holds a signing key, it is a company record's App (GitHub signs), or a record of the same GitHub
-  account that the user may use holds one whose token is that account's (FIX-02, `commit.account_signer`). In a
-  private organization this is the user's own records only (`identity.usable`, ADR-113);
+- `acting_user`, `current` (the identity of the pre-check, null when none);
+- `identities`: every identity the device knows that the task owner may use (`identity.usable`) and that opens with a
+  valid login (`credentials.acting`): the owner's own primary record while released to the workgroup, the records named
+  by the session's and task's choice and by the workgroup's and organization's default, and every cached identity
+  record. The records of the task owner, the task organization and the operator organization (`identity.signer_owners`)
+  are listed at the hub on **every** call (`identity.keyed` with `listed`, FIX-03): before, an owner was listed only
+  while nothing of it was cached, so a record added later (a company account connected with a signing key) stayed
+  missing until the owner's `credentials` hint reached the device. A company record in the App form (ADR-681) is
+  listed with its bot login `<slug>[bot]`. `source` says why it is usable (`own`, `task_org`, `operator`), `signing`
+  whether its commits are signed: the body holds a signing key, it is a company record's App (GitHub signs), or a
+  record of the same GitHub account that the user may use holds one whose token is that account's (FIX-02,
+  `commit.account_signer`). In a private organization this is the user's own records only (`identity.usable`,
+  ADR-113);
 - `co_authors`: every author of a delivered prompt of the task stored on this device (`acting.instructors`; the task
   owner through the prompt that created the task) whose own primary identity is no copy of the operator's account
   (`people.account`: login and account ID only, never the token), with its login.

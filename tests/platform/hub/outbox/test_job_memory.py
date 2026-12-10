@@ -1,0 +1,151 @@
+"""U-HUB-outbox (JOB-TIMELINE): the item `job_memory` stores the memory and CPU timeline of one ended job of a work VM
+(agent docs/platform/spec/08-monitoring.md section 4.1, 03-api.md section 6.1)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.outbox.support import NOT_CONTRACT, Outbox, item
+
+WVM = "wvm-0a1b2c3d"
+JOB = "j-0a1b2c3d4e5f"
+SAMPLES = [
+    [0, 12582912, 7516192768, 0, 0, 1000],
+    [5003, None, None, None, None, None],
+    [10000, 3221225472, 268435456, 42.0, 10.0, 19_000_000],
+]
+"""The memory pressure of a point (positions 3 and 4) is in percent 0..100, like the kernel reports it."""
+
+
+def job(session: str, **changes: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "job_id": JOB,
+        "run_id": "tr-0a1b2c3d4e5f",
+        "workvm_id": WVM,
+        "session_id": session,
+        "started_at": "2026-12-01T12:00:00.000Z",
+        "ended_at": "2026-12-01T12:00:20.000Z",
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "peak_bytes": 3221225472,
+        "oom_kills": 1,
+        "samples": SAMPLES,
+    }
+    body.update(changes)
+    return body
+
+
+def test_job_memory_is_stored_once(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    assert outbox.statuses(item(1, "job_memory", job(session))) == [(1, "ok", None)]
+    # the same job reported again (a retry) keeps the first row
+    assert outbox.statuses(item(2, "job_memory", job(session, peak_bytes=1))) == [(2, "ok", None)]
+    rows = outbox.desk.rows(
+        "SELECT device_id::text, job_id, run_id, workvm_id, session_id::text, interval_ms, step_ms, peak_bytes,"
+        " oom_kills, samples FROM hub.job_memory"
+    )
+    assert rows == [
+        (
+            outbox.device.id,
+            JOB,
+            "tr-0a1b2c3d4e5f",
+            WVM,
+            session,
+            5000,
+            5000,
+            3221225472,
+            1,
+            SAMPLES,
+        )
+    ]
+    assert ("job_memory", "ok") in {(kind, status) for _seq, kind, status, _error in outbox.receipts()}
+
+
+def test_job_memory_rights(outbox: Outbox) -> None:
+    """The job's session is the one a work VM sample may name: on the pushing device, or - the job of a CI check - a
+    session of an assigned workgroup on another device that registered its pull request (spec 16 section 18.6)."""
+    scene = outbox.scene
+    _task, foreign = outbox.session(scene.other_device)
+    _task, outside = scene.start_session(scene.other_device, wg=scene.draft.default_wg)
+    cases = [
+        job(foreign),  # another device's session in an assigned workgroup, but it registered no pull request
+        job(outside, job_id="j-00000000000a"),  # another device, a workgroup not assigned here
+        job(new_id(), job_id="j-00000000000b"),  # an unknown session
+    ]
+    statuses = outbox.statuses(*[item(seq, "job_memory", body) for seq, body in enumerate(cases, 1)])
+    assert statuses == [(1, "rejected", "forbidden"), (2, "rejected", "forbidden"), (3, "rejected", "not_found")]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.job_memory") == [(0,)]
+    # the CI check's job under the session that registered its pull request is stored
+    outbox.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " SELECT wg_id, 1, %s, task_id, id, now() FROM hub.session WHERE id = %s",
+        "A" * 43,
+        foreign,
+    )
+    assert outbox.statuses(item(4, "job_memory", job(foreign))) == [(4, "ok", None)]
+    assert outbox.desk.rows("SELECT device_id::text, session_id::text FROM hub.job_memory") == [
+        (outbox.device.id, foreign)
+    ]
+
+
+def test_job_memory_of_a_handed_run_or_check(outbox: Outbox) -> None:
+    """A `test.run` or CI check the hub handed to the pushing device runs there under the source session's ID; its
+    timeline is read after the run ended and is stored from that device (`handover.runs.handled_for`). A run handed to
+    another device gives this one no right."""
+    scene = outbox.scene
+    _task, run_session = scene.start_session(scene.other_device, wg=scene.draft.default_wg)
+    _task, check_session = scene.start_session(scene.other_device, wg=scene.draft.default_wg)
+    _task, elsewhere = scene.start_session(scene.other_device, wg=scene.draft.default_wg)
+    bodies = [
+        job(run_session),
+        job(check_session, job_id="j-00000000000c"),
+        job(elsewhere, job_id="j-00000000000d"),
+    ]
+    statuses = outbox.statuses(*[item(seq, "job_memory", body) for seq, body in enumerate(bodies, 1)])
+    assert statuses == [(1, "rejected", "forbidden"), (2, "rejected", "forbidden"), (3, "rejected", "forbidden")]
+    for session, target in ((run_session, outbox.device.id), (elsewhere, scene.other_device.id)):
+        outbox.desk.execute(  # an ended run: the timeline comes after the end
+            "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+            " created_at, finished_at, handed_to) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id,"
+            " 'test.run', 'succeeded', now(), now(), %s FROM hub.session WHERE id = %s",
+            new_id(),
+            target,
+            session,
+        )
+    outbox.desk.execute(
+        "INSERT INTO hub.ci_handover (id, org_id, wg_id, task_id, session_id, source_id, target_id, object_id,"
+        " memory_mib, state, created_at, updated_at) SELECT %s, org_id, wg_id, task_id, id, device_id, %s, %s, 1024,"
+        " 'ended', now(), now() FROM hub.session WHERE id = %s",
+        new_id(),
+        outbox.device.id,
+        new_id(),
+        check_session,
+    )
+    statuses = outbox.statuses(*[item(seq, "job_memory", body) for seq, body in enumerate(bodies, 4)])
+    assert statuses == [(4, "ok", None), (5, "ok", None), (6, "rejected", "forbidden")]
+    assert sorted(outbox.desk.rows("SELECT session_id::text FROM hub.job_memory")) == sorted(
+        [(run_session,), (check_session,)]
+    )
+
+
+def test_job_memory_shape(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    cases = [
+        job(session, step_ms=4999),
+        job(session, ended_at="2026-12-01T11:59:59.000Z"),
+        job(session, samples=[[5, 1, 2, 0, 0, 0], [4, 1, 2, 0, 0, 0]]),
+        job(session, samples=[[0, -1, 2, 0, 0, 0]]),
+        job(session, samples=[[0, 1, 2, 100.5, 0, 0]]),  # a pressure above 100 % is no reading
+        job(session, samples=[[0, 1, 2, 0, -1, 0]]),
+        job(session, samples=[[0, 1, 2.5, 0, 0, 0]]),
+        job(session, samples=[[0.5, 1, 2, 0, 0, 0]]),
+        job(session, samples=[[0, 1, 2, 0, 0, 1.5]]),  # the CPU time is a count
+        job(session, samples=[[0, 1, 2, 0, 0]]),  # a point without the CPU time
+        job(session, run_id="j-0a1b2c3d4e5f"),
+        job(session, workvm_id="vm-0a1b2c3d"),
+        job(session, command="pytest"),
+    ]
+    for seq, bad in enumerate(cases, 1):
+        response = outbox.push(item(seq, "job_memory", bad), extensions=NOT_CONTRACT)
+        assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": "request_invalid"}]

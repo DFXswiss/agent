@@ -3,10 +3,12 @@
 Status: Accepted (2026-12-01); amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05): the company
 account of a team organization is a GitHub App owned by its GitHub organization, acting as `<slug>[bot]`; a person's
 user token is no longer a company account (those records were removed on 2026-12-05), GitHub signs the App's commits
-instead of a key of the record (sections 2 and 3), and the guard's `company_accounts` accepts bot logins (section 5).
-Amended by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): "the person" whose own account writes is
-the task owner, not the person who gave the instruction; the co-author line still names the person who gave the
-instruction.
+instead of a key of the record (sections 2 and 3), and the guard's `company_accounts` accepts bot logins (section 5);
+amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72) point
+1B): "the person who gave the instruction" whose own account acts (sections 1 and 3) is the task owner, whose own
+account acts only where released to the workgroup; the person of the turn is named as `Co-authored-by` and in the
+audit only, and a typed turn or a turn without one known person names the task owner as co-author.
+Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026-12-04): "the person" whose own account writes is the task owner, not the person who gave the instruction; the co-author line still names the person who gave the instruction.
 
 - [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -48,6 +50,11 @@ default and the operator's account are never chosen there and never a fallback:
   organization (`403 identity_forbidden`) and denies the registration of an operation that names a company record for
   a task of a private organization (H2a, `rights_denied`), so an older runner cannot act with one there either.
 An organization whose verified log the runner has not loaded counts as private (fail closed).
+
+> **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)
+> point 1B):** the own connection that acts is the task owner's, and only while the owner released it to the
+> workgroup (`use.wgs`); without it every GitHub step of a private organization is refused with that remedy, whoever
+> instructs. The person of the turn is named in the audit only.
 
 ### 2. Team organization: a company account per workgroup
 - **Where it lives.** A company account is the `github` credential record of the organization of ADR-078 section 1:
@@ -106,6 +113,11 @@ When the author or the committer of `github.commit` is a company record:
   identity, so push, pull request and comments are the company account's as well.
 The rule "exactly one person per instruction" (ADR-070) is unchanged: the acting user is the verified author of the
 turn's prompt, the co-author is that person.
+
+> **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)):**
+> the acting user decides no account any more; it is named as the first co-author and in the audit only. A turn
+> typed into the window (whose writer is only a guess) and a turn without one known person name the task owner as the
+> first co-author instead, so such a commit still carries the human trailer that section 5 lets a repository require.
 
 > **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** for a GitHub App record the commit is
 > created without author, committer and signature, so GitHub signs it and names the bot (`<slug>[bot] <<bot

@@ -22,7 +22,7 @@ driver and a live main session of its task on this device, one step each when it
 3. **Step**: `driver.step(current)` returns the next `Step`: the new step name and counters, the delay until its next
    step (None: none until the mode changes), the operations to request and whether to wake the session.
 4. **Operations**: every request is recorded as an operation of the task's main session in state `received` with the
-   chooser of the mode as acting user (A15: drivers act with the rights of the person who chose the mode) and goes
+   chooser of the mode as acting user (for the audit only; the operation acts with the task's access, ADR-636) and goes
    through the ordinary pipeline - formal checks, pre-checks, registration at the hub, audit, execution, result.
 5. **Wake-up**: when the step has work for the model, the session is resumed if it is paused and gets a content-free
    platform sentence naming the operation (`wake`; the path of the continuation after a model or credit pause,
@@ -57,9 +57,9 @@ from agent_runner.operations import records as operations
 from agent_runner.operations.journal import CHANNEL
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
-from agent_runner.prompts import queue, speaker
-from agent_runner.prompts.deliver import HOLD_S, deliverer_for
-from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.prompts import speaker
+from agent_runner.prompts.deliver import deliverer_for
+from agent_runner.prompts.wake import instruction_waits, wake_vm
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession, time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -76,6 +76,12 @@ WAKE = (
     " and continue as the section of the mode in your rules says."
 )
 WAKE_LINE = speaker.check(speaker.PLATFORM + "a driver of a working mode of this task has work for the session.")
+WAKE_KIND = "mode.wake"
+
+
+def wake_id(ref: str) -> str:
+    """The stable prompt ID of the wake for the driver's operation `ref` (module docstring, step 5)."""
+    return stable_ping_id(WAKE_KIND, ref)
 
 
 @dataclass(frozen=True)
@@ -216,14 +222,14 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
     env = deliverer.env
     if not await _instruction_first(deliverer, session_id):
         return False
-    prompt_id = stable_ping_id("mode.wake", ref)
+    prompt_id = wake_id(ref)
     async with deliverer.lock(session_id):
         async with env.transaction() as conn:
             acts = None if actor is None else await acting.still_acting(context, conn, session_id, actor)
             await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=CAUSE)
             if acts != actor:
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
-        row = await _wake_vm(deliverer, session_id)
+        row = await wake_vm(deliverer, session_id)
         if row is None:
             return False
         try:
@@ -242,45 +248,17 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
     return True
 
 
-async def _instruction_waits(deliverer: Any, session_id: str) -> bool:
-    """An instruction of a person waits for the session: its delivery waits for the lock, a delivery row was not handed
-    to the guest yet, or a prompt of the task is stored and its routing still on its way (`deliver.HOLD_S`)."""
-    if session_id in deliverer.wanted:
-        return True
-    async with deliverer.env.transaction() as conn:
-        session = await records.get(conn, session_id)
-        if session is None:
-            return False
-        if any(row.state == "pending" for row in await queue.open_rows(conn, session_id)):
-            return True
-        return await queue.unrouted_recent(conn, session.task_id, HOLD_S)
-
-
 async def _instruction_first(deliverer: Any, session_id: str) -> bool:
-    """True when no instruction of a person waits for the session any longer: a waiting one is handed over first (the
-    delivery resumes the session for it), so the wake follows it at the guest; else the wake waits (`wake_deferred`)."""
-    if not await _instruction_waits(deliverer, session_id):
+    """True when no instruction of a person waits for the session any longer (`prompts.wake.instruction_waits`): a
+    waiting one is handed over first (the delivery resumes the session for it), so the wake follows it at the guest;
+    else the wake waits (`wake_deferred`)."""
+    if not await instruction_waits(deliverer, session_id):
         return True
     await deliverer.advance(session_id)
-    if not await _instruction_waits(deliverer, session_id):
+    if not await instruction_waits(deliverer, session_id):
         return True
     deliverer.env.log(f"runner.modes wake_deferred session_id={session_id}")
     return False
-
-
-async def _wake_vm(deliverer: Any, session_id: str) -> Any:
-    """The running VM of the session, resumed for the wake when it was paused; None when it cannot take it now. A
-    session already `resuming` (the delivery resumed it for an instruction just now) is not resumed a second time."""
-    env = deliverer.env
-    async with env.transaction() as conn:
-        found = await records.get(conn, session_id)
-    if found is None or found.state in records.FINAL:
-        return None
-    if found.state == "suspended" and await deliverer.resumer.resume(found) != RESUMED:
-        return None
-    async with env.transaction() as conn:
-        current = await records.get(conn, session_id)
-    return None if current is None else await vm_running(env, current)
 
 
 async def _wake_due(context: Any, mode: TaskMode) -> bool:

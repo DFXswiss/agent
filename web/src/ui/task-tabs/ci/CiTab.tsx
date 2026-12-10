@@ -2,7 +2,7 @@
 // for the pull request heads of this task - per head (one run) the repository, number and commit, and per check its
 // name, state (waiting for Review 1, queued, running, passed, failed, timed out, cancelled, error, superseded), start,
 // duration, exit code and test counts, and "Open log" once it ended (`ui/logs/LogView`: text only, one page at a
-// time). The runs are a windowed list (`task.ci`, ADR-086), newest first; the checks of one run are at most 20 (the
+// time) with the memory and CPU timeline of its job (JOB-TIMELINE, `OpenJobMemory`: the check's one place for it). The runs are a windowed list (`task.ci`, ADR-086), newest first; the checks of one run are at most 20 (the
 // limit of `.agent/ci.json`). `?tab=ci&run=<run>` shows one run alone: the stable address the CI controller gives the head's aggregated
 // commit status (`CiConfig.page`). Everything shown comes from verified, decrypted `ci.check` events checked against
 // the contract (`core/ci/checks`); React renders it as text, so nothing from a pull request becomes markup or a link.
@@ -30,6 +30,7 @@ import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { OpenLog } from '../../logs/LogView';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { LoadError } from '../../screens/errors/pages';
+import { OpenJobMemory } from '../../screens/monitoring/JobMemory';
 import { useAppEnv } from '../../shell/context';
 import { EventTime } from '../chat/EventTime';
 
@@ -96,6 +97,7 @@ function CheckRow({ run, check }: { readonly run: CiRun; readonly check: CiCheck
         ) : (
           <span className="text-gray-600">{t(CI_OPEN.has(check.state) ? 'ci.log.pending' : 'ci.log.none')}</span>
         )}
+        {!CI_OPEN.has(check.state) && check.job_id !== null && <OpenJobMemory id={check.job_id} />}
       </td>
     </tr>
   );
