@@ -173,8 +173,13 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
   for the check `web`) when a person asks for it.
 - The guard turns a draft ready only after the label `ci` (or a person marks it ready).
 - Enforcement: `tests/platform/test_ci_start_rule.py` fails for any workflow or job outside the explicit allowlists that
-  can start automatically, a light job with a service, container or Docker build, a missing gate or wrong pull request
-  types, a missing cancelling concurrency group, a schedule or `workflow_run` outside the control workflows, or a label
-  other than `ci` in a job condition; it also checks the kinds of `.agent/ci.json`.
+  can start automatically; a light or control job with a service, container, Docker build or `docker://` image, a
+  started service (`systemctl start`, `service <x> start`, `pg_ctl`, `initdb`) or a browser; a control step that calls a
+  build or test tool or an action not pinned for it; an automatic job that starts another workflow run or a heavy
+  suite's command; a missing gate or pull request types other than exactly the five; a light workflow whose triggers
+  are not exactly `pull_request`, `push` to exactly develop, staging and main, `workflow_dispatch` (and optionally
+  `workflow_call`); a concurrency group other than the shared one, or a serialized or deploy workflow that would
+  cancel; a schedule, `workflow_run` or `pull_request_target` outside the control workflows; or a label other than
+  `ci` in a job condition; it also checks the kinds of `.agent/ci.json`.
   `tests/platform/runner/ci/test_start_rule.py` and the gate cases of `tests/platform/runner/github/test_merge.py`
   prove the controller and the merge gate.

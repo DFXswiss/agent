@@ -72,6 +72,10 @@ GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.r
 REF_GROUP = "${{ github.workflow }}-${{ github.ref }}"
 """The exact concurrency group of every non-serialized workflow without one (push-only, or a manual heavy suite)."""
 DOCKER = re.compile(r"\bdocker(?:-compose|\s+(?:build|compose|buildx|run))\b")
+DOCKER_USES = re.compile(r"^docker(?:/|://)")
+"""A Docker action or a container image as a step (`docker/build-push-action`, `docker://postgres:16`)."""
+SERVICE = re.compile(r"\bsystemctl\s+start\b|\bservice\s+\S+\s+start\b|\bpg_ctl\b|\binitdb\b")
+"""A step that starts a service (the platform tests need PostgreSQL: that is why they are heavy)."""
 BROWSER = re.compile(r"playwright\s+install|playwright\s+test|puppeteer|cypress", re.IGNORECASE)
 TOOLS = re.compile(r"(?:^|[\s;&|(`])(?:npm|npx|node|pip3?|pytest|make|docker|python3?\s+-m\s+pytest)\b")
 """What a control step may not call: a build, a test or a container."""
@@ -111,8 +115,8 @@ def _light_trigger_breaches(name: str, on: dict[str, Any]) -> list[str]:
     branches = (push or {}).get("branches") if isinstance(push, dict) else None
     if "push" not in on:
         found.append(f"{name}: light workflow without push")
-    elif not isinstance(branches, list) or not branches or not set(branches) <= BRANCHES:
-        found.append(f"{name}: push of a light workflow must name branches of {sorted(BRANCHES)}")
+    elif not isinstance(branches, list) or set(branches) != BRANCHES:
+        found.append(f"{name}: push of a light workflow must name exactly the branches {sorted(BRANCHES)}")
     return found
 
 
@@ -177,8 +181,10 @@ def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, au
         found.append(f"{where}: a step runs a heavy suite's command")
     if kind == "deploy":
         return found
-    if DOCKER.search(run) or uses.startswith(("docker/", "./.github/actions/docker")):
+    if DOCKER.search(run) or DOCKER_USES.search(uses) or uses.startswith("./.github/actions/docker"):
         found.append(f"{where}: {kind} job with a Docker build or compose step")
+    if SERVICE.search(run):
+        found.append(f"{where}: {kind} job starts a service")
     if BROWSER.search(run) or BROWSER.search(uses) or uses.startswith("browser-actions/"):
         found.append(f"{where}: {kind} job with a browser")
     if kind == "control":
@@ -307,7 +313,42 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "types",
     ),
     # D) only the shared triggers in a light workflow
-    ("D-push-without-branches", "platform-static.yml", lambda d: d[True].update({"push": None}), "must name branches"),
+    (
+        "D-push-without-branches",
+        "platform-static.yml",
+        lambda d: d[True].update({"push": None}),
+        "must name exactly the branches",
+    ),
+    (
+        "f-push-main-only",
+        "platform-static.yml",
+        lambda d: d[True].update({"push": {"branches": ["main"]}}),
+        "must name exactly the branches",
+    ),
+    (
+        "f-push-develop-only",
+        "platform-pr-check.yml",
+        lambda d: d[True].update({"push": {"branches": ["develop"]}}),
+        "must name exactly the branches",
+    ),
+    (
+        "M2-docker-image-step",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"uses": "docker://postgres:16"}),
+        "Docker",
+    ),
+    (
+        "M2-systemctl-start",
+        "platform-pr-check.yml",
+        lambda d: _step(d["jobs"]["check"], {"run": "sudo systemctl start postgresql"}),
+        "starts a service",
+    ),
+    (
+        "M2-initdb",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"run": "initdb -D /tmp/pg && pg_ctl -D /tmp/pg start"}),
+        "starts a service",
+    ),
     ("D-issue-comment", "platform-pr-check.yml", lambda d: d[True].update({"issue_comment": None}), "issue_comment"),
     (
         "D-pull-request-target",
