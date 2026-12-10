@@ -206,7 +206,7 @@ changes a task column that is not in it):
 
 | Cause | Task columns it can change | Whose tasks | Recorded as |
 |---|---|---|---|
-| the fields route, a rule's action, a bulk edit | the fields named; with a status change also `status`, `status_id`, `resolution_id` and `status_at`; with a type change away from the level epic also `color` (set to NULL). **A change into a `completed` status closes the task, as the fields route does today** (`src/agent_hub/tasks/fields.py`, `update`: `close_task`, `stop_sessions`, then the audit rows): the close state `state`, `state_reason`, `state_at`, `closed_at`, `completed_by`, a row of `task_transition`, and every live session of the task is stopped. **A change out of `completed`** reopens it without an agent: the same close-state columns (`state` idle, `closed_at` and `completed_by` NULL) and a row of `task_transition`; no session is touched | tasks the person (the rule's author) may write | `task.fields` per task, naming every changed field. On completing also `task.close` (`by: "user"` for a person, `by: "rule"` with `rule_run` for a rule, section 8 item 6) and one `session.stopping` or `session.stopped` per live session, with the same actor – all three as the base writes them. A reopening has no audit action of its own on the base and gets none: its row is the `task.fields` row with the new status |
+| the fields route, a rule's action, a bulk edit | the fields named – the existing `status`, `urgency`, `assignee_id`, `topic_id` and the new ones –; **`last_activity_at`**, which `fields.update` raises on every change (`GREATEST(last_activity_at, now)`, `src/agent_hub/tasks/fields.py`); with a status change also `status`, `status_id`, `resolution_id` and `status_at`; with a type change away from the level epic also `color` (set to NULL). **A change into a `completed` status closes the task, as the fields route does today** (`src/agent_hub/tasks/fields.py`, `update`: `close_task`, `stop_sessions`, then the audit rows): the close state `state`, `state_reason`, `state_at`, `closed_at`, `completed_by` and `last_activity_at` (set to the time of the close by `close_task`, `src/agent_hub/sessions/taskstate.py`), a row of `task_transition`, and every live session of the task is stopped. **A change out of `completed`** reopens it without an agent: the same close-state columns (`state` idle, `closed_at` and `completed_by` NULL) and a row of `task_transition`; no session is touched | tasks the person (the rule's author) may write | `task.fields` per task, naming every changed field. On completing also `task.close` (`by: "user"` for a person, `by: "rule"` with `rule_run` for a rule, section 8 item 6) and one `session.stopping` or `session.stopped` per live session, with the same actor – all three as the base writes them. A reopening has no audit action of its own on the base and gets none: its row is the `task.fields` row with the new status |
 | the hub's own status changes (section 1 item 10): the first prompt of a captured task, a close, a reopening – by this release or by the code of a previous one | `status`; `status_id` (NULL); `resolution_id` (NULL); `status_at` (through the trigger); the close state as today | the task of the prompt, close or reopening | `task.fields` with `system: true`, `task.close` (as today) |
 | a migration of this design | `rank` and `status_at` of the tasks that exist (backfill); the defaults of the new columns | every task | the migration itself (schema change; no audit row, no person acted) |
 | a status archived with `move_to`; a topic given another workflow (the job) | `status_id` (and `status_at` with it) | every task that holds the status, in every workgroup – rule 2, exception (a) | `task.fields` with `reason` per task |
@@ -224,8 +224,26 @@ changes a task column that is not in it):
 | the jobs `work.automation` and `work.due` | none of their own: a rule's actions are the first row; `work.due` writes notifications and events | – | – |
 | archiving or restoring an own type, a resolution, a workflow, a board, a column or a rule; editing a workflow's transitions, a default status's name or position, a board, a rule, a topic's types; unarchiving a sprint; answering an offer; watching; a mention | none | – | the audit row of the configuration or act |
 
+**`last_activity_at` – one rule.** On the base the column is the time of the task's latest activity – the default
+order of the task lists and of the start page (ADR-108) – and two writers raise it: `fields.update`, for every
+change of a field, and the task's state changes (`refresh_task`, `close_task`). This design keeps exactly that:
+**a path raises `last_activity_at` if and only if it changes the task through `fields.update`** – the fields
+route, a rule's action, each task of a bulk edit, a topic move by the route (first row) – or closes it. No
+other path of the table touches it: not a rank request or a spread (an order a person sets must not reorder the
+lists by activity), not a sprint start, completion or archive and not the sub-tasks that follow a parent (one
+act over many tasks is no activity on each of them), not the job `work.workflow_change` or an archived status
+(configuration), not a work log or its void, a watcher or a mention (as a link on the base does not), not the
+start of the keys, not a migration's backfill and not a trigger's repair.
+
+**The existing columns of `hub.task`** (the table as the base's migrations build it), each named so that none is
+written unseen: the fields route's function writes `status`, `urgency`, `assignee_id`, `topic_id` and
+`last_activity_at`; a change into or out of `completed` also `state`, `state_reason`, `state_at`, `closed_at` and
+`completed_by` (first row). **No path of this design writes** `id`, `org_id`, `wg_id`, `owner_id`, `created_at`,
+`number`, `placement_device_id`, `placement_vm_id`, `github_identity`, `model_consent`, `agent_profile`,
+`analysis`, `request_operation_id`, `model_id`, `moved_at` or `move_after_turn`.
+
 The test WM-HUB-causes (07-testing.md §2.6) is written against exactly these rows: every row is a case, and a
-change of a task column outside its row fails the test.
+change of a task column outside its row – an existing column included – fails the test.
 
 The projections of section 7 are rebuilt from exactly these rows (the status and sprint rows, the rows of points and
 of the time estimates, and the two work-log rows), which is why a change of several tasks is never one row for all.
@@ -1895,7 +1913,32 @@ no burndown by time.
     answers the hub's code and the refused field's pointer in that task's result, agent-parity.md,
     "Refusals a command opens"; section 4 item 2) – that task's result, while the other tasks are changed.
 11. **Calm pages** ([E-70](../KONZEPT.md#e-70), C1–C14). A board, a backlog and a timeline are work surfaces, and
-    they are calm pages all the same; no route is added to `web/e2e/volume/calm-allow.ts`.
+    they are calm pages all the same; no route is added to `web/e2e/volume/calm-allow.ts`. **Every full-list
+    sub-page of this design is the shared full-list shell** (`FullListPage`) **with its search and its sort**
+    (C4), and each names its default order – a full list without a search or a sort is a defect. A name or a
+    title is sealed, so the search and a sort by name run in the client over the opened names, as in the task
+    overview. The default order of each, with the further sorts it offers:
+
+    | Full list | Default order | Also sorted by |
+    |---|---|---|
+    | every project (`/o/:org/p/all`) | open tasks, most first | name |
+    | one column (`…/board/:column`), one list of the backlog (`…/backlog/all`) | rank – the order a person set | urgency, due date, last activity |
+    | the lanes (`…/board/lanes`) | name | number of cards |
+    | the sprints of a board (`…/backlog/sprints`) | number, newest first | name, state |
+    | every epic (`…/timeline/all`) | rank | start date, due date |
+    | the boards of a project (`…/settings/boards/all`) | position | name |
+    | the types offered (`…/settings/types/all`) | the project's order | name |
+    | rules (`…/automation/all`) | name | last change, state |
+    | runs (`…/runs/all`) | time, newest first | result, rule |
+    | dashboards (`…/dashboards/all`), workflows (`…/workflows/all`), issue types (`…/issue-types/all`) | name | last change |
+    | the statuses of a workflow (`…/:workflow/statuses`) | the workflow's order: category, then position | name |
+    | the transitions of a workflow (`…/:workflow/transitions`) | position | name, from status, to status |
+    | the resolutions (`/o/:org/workflows/resolutions`) | the organization's order (`position`) | name |
+    | the watchers of a task (`…/watchers`) | since, newest first | name |
+    | the work logs of a task (`…/worklogs`) | started, newest first | person, duration |
+
+    Where the default order is one a person sets (rank, a workflow's or the organization's order, a project's
+    order), reordering is offered only in that order.
 
     | Page | Opens with (C14) | Lists on the landing page (C2, C3) | Full list (C4) |
     |---|---|---|---|
@@ -1924,7 +1967,11 @@ no burndown by time.
     (C7). Dragging works within the shown rows and on the
     full-list sub-pages; a card dropped on a column beyond its tenth row is placed by rank and counted.
 12. **One place.** Every route of item 1, with each of its sub-pages, is added to `web/tests/ui/one-place.test.tsx`
-    as the one place of its view by the package that builds it: the projects and their full list; a project's board
+    as the one place of its view by the package that builds it – and, by the same package, to the hub's list of
+    web routes (`SPA_ROUTES` of `src/agent_hub/static_routes.py`, ADR-642 §5 and ADR-796 §5: the hub serves a
+    listed page route with `200` whatever the feature switch says, and an address it does not list is answered
+    with the page and the status `404` on a reload), to the list IDs of `web/src/core/lists/ids.ts` and to the
+    `COVERS` of a volume spec, as do the new header items and settings sections (package rule 8): the projects and their full list; a project's board
     and each column; the backlog and its full lists; the timeline and its full list; the reports and each report;
     the project settings, the types offered with their full list, the boards of a project with their full list
     and one board's settings; the full list of a board's sprints (`…/backlog/sprints`); the rules of a project with their full list, their

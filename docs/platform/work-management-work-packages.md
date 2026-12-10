@@ -83,6 +83,45 @@ specification sections it names).
 8. **Web packages** build pages from `web/src/ui/calm/` and `web/src/ui/work/`, keep C1–C14 without an entry in
    `web/e2e/volume/calm-allow.ts`, add every new route to 06-web.md §2.4, to `web/tests/ui/one-place.test.tsx` and to
    the volume suite's routes, change the German and the English catalog in step, and work in both themes.
+   **What a new page, list, header item or settings section also needs** – each web package does it for what it
+   adds, and its areas name the files:
+   - **the hub's list of web routes:** every new page and sub-page is entered in `SPA_ROUTES` of
+     `src/agent_hub/static_routes.py` (ADR-642 §5, ADR-796 §5), with the count in
+     `tests/platform/hub/core/test_static_headers.py`; `test_spa_routes_are_the_routes_of_the_web_client` fails
+     for a web route the hub does not list. Without the entry a reload of the address is answered by the
+     catch-all `not_found_page`, the page with the status `404`. So a package of kind "Web" changes this one hub
+     file and its test, and nothing else of the hub. **A page route of the feature is listed whatever the switch
+     says:** `SPA_ROUTES` is static, the hub answers it `200` like every other page route, and with the switch
+     off the web client shows its not-found page (`WORK_ROUTE`, as #914 built it);
+   - **the volume suite's coverage** (ADR-086 §4, 06-web.md §12.4): every new list gets its ID in the closed set
+     `web/src/core/lists/ids.ts`, and a volume spec names in its `COVERS` every new list ID, every new header
+     item (the search, "Create") and every new settings section (theme, shortcuts, the notification switches);
+   - **every full-list sub-page uses the shared full-list shell** (`FullListPage`) with its search and its sort
+     (C4, 06-web.md §12.3c) and names its default order; a full list without a search or a sort is a defect
+     (REVIEW.md, "Calm pages"). The table of ADR-906 §10 item 11 names the default order of each.
+
+   **Areas of each web package for this rule** – beside its screens, every one of them changes
+   `src/agent_hub/static_routes.py` and `tests/platform/hub/core/test_static_headers.py` for its pages,
+   `web/src/core/lists/ids.ts` for its lists and a volume spec's `COVERS` for its lists, header items and
+   settings sections:
+
+   | Package | Pages it enters in `SPA_ROUTES` | Lists, header items and settings sections it enters in the volume coverage |
+   |---|---|---|
+   | WM-04 | – | the settings section of the theme |
+   | WM-11 | – | the saved filters of the views menu |
+   | WM-13 | `/o/:org/p/:topic/reports`, `…/reports/:report` | the data table of a report |
+   | WM-15 | `/o/:org/p/:topic/settings/automation`, `…/automation/all`, `…/automation/runs`, `…/automation/runs/all`, `/o/:org/automation`, `…/all`, `…/runs`, `…/runs/all` | the rules and the runs |
+   | WM-17 | `/o/:org/t/:task/watchers`, `/o/:org/t/:task/worklogs` | the watchers and the work logs; the settings section of the notification switches |
+   | WM-18 | `/o/:org/p`, `/o/:org/p/all`, `/o/:org/p/:topic` | the projects; the header items search and "Create" |
+   | WM-19 | `/o/:org/p/:topic/settings`, `…/settings/types`, `…/settings/types/all`, `…/settings/boards`, `…/settings/boards/all`, `…/settings/boards/:board`, `/o/:org/workflows`, `…/workflows/all`, `…/workflows/:workflow`, `…/:workflow/statuses`, `…/:workflow/transitions`, `/o/:org/workflows/resolutions`, `/o/:org/issue-types`, `…/issue-types/all` | the types offered, the boards, the columns and quick filters of a board, the workflows, statuses, transitions, resolutions and issue types |
+   | WM-20 | `/o/:org/p/:topic/board`, `…/board/:column`, `…/board/lanes` | the cards of a column, the lanes |
+   | WM-21 | `/o/:org/p/:topic/backlog`, `…/backlog/all`, `…/backlog/sprints` | the lists of the backlog, the sprints |
+   | WM-22 | `/o/:org/p/:topic/timeline`, `…/timeline/all` | the epics and their children |
+   | WM-23 | – | the settings section of the shortcuts; the list of the command palette |
+   | WM-24 | `/o/:org/dashboards`, `…/dashboards/all`, `/o/:org/dashboards/:dashboard` | the dashboards and the panels of a dashboard |
+
+   WM-08 and WM-25 add no page: they extend the task page and the task overview, whose routes the hub lists
+   already, and enter the lists they add (the children of a task; none for WM-25) the same way.
 9. **Design acceptance of a web package.** The pull request shows screenshots of every new screen and dialog in
    light and dark, at 1470 × 923 and at 390 × 844, with the empty state, a filled state and an error state. The
    package takes them itself: its own Playwright specs (`web/e2e/work/screens/`, a targeted run of those files
@@ -94,7 +133,9 @@ specification sections it names).
    and type, contrast, focus, the phone layout.
 10. **Specification.** A package turns the "planned" marks of the sections it builds into the built state (the
     heading keeps `ADR-906`, the mark names the package as built) and updates the old statements its change touches
-    (REVIEW.md, "A changed rule, an old text"). The marks exist only once this design (pull request #906) is on
+    (REVIEW.md, "A changed rule, an old text") – among them the tree "with every page" of ADR-642 §2, which each
+    package that adds a navigation entry extends with its entry (the status note of ADR-642 names the planned
+    entries). The marks exist only once this design (pull request #906) is on
     `develop`. Pull request #914 (WM-01) and #906 may be merged in either order. When a package's pull request is
     merged first, it cannot turn the marks: they are turned by one follow-up pull request of that package's task,
     opened as soon as #906 is merged. When #906 is merged first, the package turns its marks in its own pull
@@ -152,7 +193,7 @@ specification sections it names).
     `contracts/audit/read.<resource>.json` in the base's form (the empty detail) and the regenerated
     `src/agent_hub/audit/detail_schemas.py`; without them the route's declaration fails at import
     (`make_spec` of `src/agent_hub/http/routing.py`). **Every route has its index entry:** a package enters each
-    route it adds in `contracts/api/INDEX.json` (its name, its `read_resource` for a `GET`, its owner and its
+    route it adds in `contracts/api/INDEX.json` (its method and path, its name, its `auth` and `rights`, its `request` and `response` contracts, its `read_resource` for a `GET`, its owner and its
     section of 03-api.md) and in the specification table `tests/platform/contracts/spec/endpoints-<package>.json`
     (`tests/platform/contracts/test_index.py` compares the two and fails for a route in one and not the other).
     **Every event kind has its three tables:** a package enters each event kind it adds in

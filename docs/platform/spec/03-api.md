@@ -1238,7 +1238,7 @@ exists").
 **New routes.** "admin" is `org:admin`, "member" `org:member`; a route over tasks counts only tasks of workgroups the
 caller reads. **Paging, one form for every list of this section:** an opaque `cursor` and `limit` (default 50, at
 most 200, the hub's `LIST_MAX`), the answer names `next_cursor` (null on the last page) and a malformed cursor is
-`400 request_invalid` at `/cursor` – the form `GET /v1/workgroups/{wg}/pr-links` has (§4); the lists of §1 that
+`400 request_invalid` at `/cursor` – the parameters and the answer field `GET /v1/workgroups/{wg}/pr-links` has (§4: `cursor`, `limit`, `next_cursor`), with this section's own default limit of 50 (that route's is 100); the lists of §1 that
 page with `before` / `next_before`, the task list of a workgroup among them, keep theirs. A write that names a version
 (`expected_version`) answers `409 conflict` with `detail.version` when the stored one differs. **Each write route has its audit action** (the one list is ADR-906 §11, "Audit actions of this ADR"; the contract
 of each is `contracts/audit/<action>.json`): the workflow `PUT` `workflow.put`, its archive and unarchive
