@@ -64,6 +64,27 @@ def test_with_the_token_every_request_carries_both_headers(logs: Logs, store: Lo
     assert CLIENT_SECRET not in kept
 
 
+def test_a_refusal_of_the_store_hides_the_token(logs: Logs, store: LogStore) -> None:
+    # a store (or the proxy in front of it) that echoes the token in a 400: the session reads the message without it
+    state = logs.ops.hub.app.state
+    access = LokiAccess(client_id=CLIENT_ID, client_secret=CLIENT_SECRET)
+    state.hub = replace(state.hub, config=replace(state.hub.config, loki=LokiLogin(URL, USER, PASSWORD, access)))
+    store.status = 400
+    store.body = f"parse error, headers {CLIENT_ID} {CLIENT_SECRET}".encode()
+    logs.released()
+    _, session = logs.session()
+    operation = logs.accepted(session)
+    found = logs.answer(operation, session)
+    assert found["outcome"] == "failed"
+    assert found["code"] == "params_invalid"
+    assert CLIENT_ID not in found["message"]
+    assert CLIENT_SECRET not in found["message"]
+    assert "[hidden] [hidden]" in found["message"]
+    kept = stored(logs)
+    assert CLIENT_ID not in kept
+    assert CLIENT_SECRET not in kept
+
+
 def test_the_token_settings() -> None:
     found = load_config(
         hub_environ(
