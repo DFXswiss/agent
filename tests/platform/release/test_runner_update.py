@@ -156,7 +156,7 @@ class FakeDevice:
         self.installs: list[list[str]] = []
         """Every `workvm install` (as root)."""
         self.workvm_rc = 0
-        self.accounts = {"HOME": "/Users/runner", "USER": "runner", "LOGNAME": "runner", "SHELL": "/bin/zsh"}
+        self.accounts = {"HOME": "/var/runner-home", "USER": "runner", "LOGNAME": "runner", "SHELL": "/bin/zsh"}
         """What launchd sets for the runner account (`System.account`)."""
         self.looked_up: list[str] = []
         self.doctor_env: list[str] = []
@@ -1549,7 +1549,7 @@ def test_preflight_runs_the_doctor_with_the_home_launchd_gives_the_daemon(device
     assert line(device, "release.preflight").startswith(f"release.preflight active={OLD[:12]} doctor_warn=0")
     assert device.looked_up == ["runner"]  # the account the plist names
     assert device.doctor_env == [
-        f"AGENT_RUNNER_HOME={device.home}", "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB=400", "HOME=/Users/runner",
+        f"AGENT_RUNNER_HOME={device.home}", "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB=400", "HOME=/var/runner-home",
         "LOGNAME=runner", "PATH=/usr/bin", "SHELL=/bin/zsh", "USER=runner",
     ]  # fmt: skip
     # without them (the environment before this change) the same healthy device fails as on 10.12.
@@ -1558,17 +1558,17 @@ def test_preflight_runs_the_doctor_with_the_home_launchd_gives_the_daemon(device
     assert "release.preflight doctor_fail=lima,vz" in device.lines
     assert device.lines[-1] == "release.red phase=preflight reason=doctor_failed exit=1"
     # a variable the plist sets wins over the account's, as with launchd
-    device.accounts = {"HOME": "/Users/runner", "SHELL": "/bin/zsh"}
+    device.accounts = {"HOME": "/var/runner-home", "SHELL": "/bin/zsh"}
     data = plistlib.loads(device.plist.read_bytes())
-    data["EnvironmentVariables"]["HOME"] = "/Users/elsewhere"
+    data["EnvironmentVariables"]["HOME"] = "/var/elsewhere-home"
     device.plist.write_bytes(plistlib.dumps(data))
     device.lines.clear()
     assert main(device, "preflight", "--commit", NEW) == 0
-    assert "HOME=/Users/elsewhere" in device.doctor_env
-    assert "HOME=/Users/runner" not in device.doctor_env
+    assert "HOME=/var/elsewhere-home" in device.doctor_env
+    assert "HOME=/var/runner-home" not in device.doctor_env
 
 
-def test_the_account_comes_from_the_account_database() -> None:
+def test_the_account_comes_from_the_account_database(monkeypatch: pytest.MonkeyPatch) -> None:
     import pwd  # noqa: PLC0415 - only this test reads the real account database
 
     me = pwd.getpwuid(os.getuid())
@@ -1578,6 +1578,12 @@ def test_the_account_comes_from_the_account_database() -> None:
     with pytest.raises(ru.Red) as raised:
         ru._account("no-such-runner-account-x")
     assert raised.value.reason == "account_unknown"
+    # each variable from its own field of the entry (the real account may share a value with a default)
+    entry = pwd.struct_passwd(("runner", "*", 501, 20, "Runner", "/var/runner-home", "/bin/zsh"))
+    monkeypatch.setattr(ru.pwd, "getpwnam", lambda name: entry if name == "runner" else pwd.getpwnam(name))
+    assert ru._account("runner") == {
+        "HOME": "/var/runner-home", "USER": "runner", "LOGNAME": "runner", "SHELL": "/bin/zsh",
+    }  # fmt: skip
 
 
 def test_an_unknown_runner_account_is_a_red_preflight(device: FakeDevice) -> None:
