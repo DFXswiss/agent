@@ -267,6 +267,7 @@ def test_clearing_keeps_marks_for_the_pause_and_revoked_and_drops_others(
         assert receipts._marked(rig.context) == {ALICE: {CHAT: [2, 3]}}  # 1 dropped after its 400, 2 kept for the pause
         await receipts.clear(rig.context, ALICE, client, CHAT)  # the pause holds: nothing is tried
         assert rig.bot.calls.count("setMessageReaction") == 5
+        assert rig.env.log().count("receipt_clear_failed") == 2  # the 400 and the 429, nothing in the pause
         rig.env.clock.now += 3
         rig.bot.scripted["setMessageReaction"] = [refusal(401, "Unauthorized")]
         with pytest.raises(Revoked):
@@ -307,9 +308,10 @@ def test_the_command_menu_is_set_once_per_checked_record(store_dsn: str, monkeyp
         assert "getUpdates" in rig.bot.calls
         await rig.record(bot_body(), version=3)
         rig.bot.scripted["setMyCommands"] = [refusal(429, retry_after=2)]
-        before = rig.bot.calls.count("setMyCommands")
+        before, logged = rig.bot.calls.count("setMyCommands"), rig.env.log().count("commands_failed")
         await bridge.poll_once(rig.context, ALICE, backoff(), checked)
         assert rig.bot.calls.count("setMyCommands") == before + 1  # the pause holds: the German menu is not tried
+        assert rig.env.log().count("commands_failed") == logged + 1
         assert "kind=rate_limited" in rig.env.log()
         assert len(rig.bot.menus) == 3
 

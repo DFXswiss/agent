@@ -83,6 +83,13 @@ def test_a_report_of_the_orchestrator_renders_every_element() -> None:
         ("`x<y`", "<code>x&lt;y</code>"),
         ("`**not bold**`", "<code>**not bold**</code>"),
         ("###### klein", "<b>klein</b>"),
+        ("# C#", "<b>C#</b>"),
+        ("## Titel ##", "<b>Titel</b>"),
+        ("***wichtig***", "<b><i>wichtig</i></b>"),
+        ("___auch___", "<b><i>auch</i></b>"),
+        ("see https://example.com/_foo_/bar*x*", "see https://example.com/_foo_/bar*x*"),
+        ("https://a.com/x_y_z and _it_", "https://a.com/x_y_z and <i>it</i>"),
+        ("[https://a.com/_b_](https://a.com/_b_)", '<a href="https://a.com/_b_">https://a.com/_b_</a>'),
         ("#hashtag ohne Leerzeichen", "#hashtag ohne Leerzeichen"),
         ("- a\n* b\n+ c", "• a\n• b\n• c"),
         ("- a\n  - b\n    - c", "• a\n  • b\n    • c"),
@@ -324,6 +331,16 @@ def test_random_markdown_gives_parts_telegram_accepts(seed: int) -> None:
     joined = "".join(part.plain for part in found)
     for letter in ("w", "b", "x", "y", "z", "l", "ä", "\N{GRINNING FACE}"):
         assert joined.count(letter) >= text.count(letter)
+
+
+def test_a_backtick_fence_line_with_a_further_backtick_opens_no_block() -> None:
+    """As CommonMark reads it: such a line is inline code, so no block opens and nothing is closed for it."""
+    assert markup._fence("```a`b") is None
+    assert markup._fence("~~~a`b") == ("~~~", "a`b")
+    assert markup._open_fence("```a`b\nmore\n") is None
+    found = markup.split_markdown("```a`b\n" + "z " * 30, limit=20)
+    assert found[0] == "```a`b\n"  # cut at its line break like any text: no closing fence added
+    assert "".join(found) == "```a`b\n" + "z " * 30
 
 
 def test_a_fence_line_cut_before_its_end_opens_no_block() -> None:
