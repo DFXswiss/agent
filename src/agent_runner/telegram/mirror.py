@@ -83,8 +83,9 @@ logged once and that chat gets none for the rest of the turn; any other failure 
 only) and the next renewal tries again. A chat action carries no text, and the times live
 in this daemon's memory only.
 
-**Receipts** (ADR-706 section 12): after a pass settled a message for a chat, the receipt reactions of that chat's
-prompts come off (`receipts.clear`: an answer reached the chat).
+**Receipts** (ADR-706 section 12): when a pass settles a message for a chat, the receipt reactions of that chat's
+prompts marked until then are owed to come off (`receipts.answered`), and every pass that gets this far takes off what
+is owed (`receipts.clear_owed`) - also what a pass ended by the bot's pause or a `429` owed.
 """
 
 from __future__ import annotations
@@ -396,6 +397,7 @@ async def mirror_once(context: Any, owner: str, idle: float, every: float) -> fl
             )
             # a message ends the indicator at Telegram: renewed at once after one
             await _typing(context, owner, client, current, chats=found.accounts, every=every, renew=bool(delivered))
+            await receipts.clear_owed(context, owner, client)  # also what a pass ended by a pause owed
         except Revoked:
             raise Revoked((found.version, found.record_id)) from None
         return delay
@@ -499,8 +501,8 @@ async def _mirror(
             if isinstance(outcome, float):
                 return outcome
             (waiting if outcome == RETRY else delivered).add(account.chat_id)
-    for chat_id in sorted(delivered):  # an answer reached the chat: the receipts of its prompts come off
-        await receipts.clear(context, owner, client, chat_id)
+            if outcome != RETRY:  # an answer reached the chat: the receipts of its prompts are owed to come off
+                receipts.answered(context, owner, account.chat_id)
     if not waiting:  # every message read is settled for every chat it is due to
         marks[(owner, current.id)] = Mark(due.seq, due.numbering, _chats(chats))
     return every

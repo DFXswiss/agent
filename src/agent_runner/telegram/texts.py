@@ -88,9 +88,7 @@ HELP = (
     " zeigt, ob dein Orchestrator arbeitet, /help zeigt diesen Text. Einen Chat verknüpfen oder lösen und deinen"
     " Orchestrator starten kannst du im Web-Client."
 )
-STATUS_WORKING = (
-    "Your orchestrator is working on a turn." "\n\n" "Dein Orchestrator arbeitet gerade."
-)
+STATUS_WORKING = "Your orchestrator is working on a turn.\n\nDein Orchestrator arbeitet gerade."
 STATUS_WAITING = (
     "Your orchestrator is running and waits for your message."
     "\n\n"
@@ -101,7 +99,7 @@ STATUS_PAUSED = (
     "\n\n"
     "Dein Orchestrator ist pausiert. Deine nächste Nachricht weckt ihn."
 )
-STATUS_STARTING = "Your orchestrator is starting." "\n\n" "Dein Orchestrator startet."
+STATUS_STARTING = "Your orchestrator is starting.\n\nDein Orchestrator startet."
 COMMANDS = {
     None: (("status", "Is my orchestrator working?"), ("help", "How this chat works")),
     "de": (("status", "Arbeitet mein Orchestrator?"), ("help", "So funktioniert dieser Chat")),

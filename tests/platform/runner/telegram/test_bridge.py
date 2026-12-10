@@ -216,7 +216,9 @@ def test_an_answer_over_the_cap_is_read_one_update_at_a_time(store_dsn: str, mon
         assert rig.bot.limits[:2] == [UPDATE_LIMIT, 1]
         assert (await row(rig)).update_offset == 2
         assert await poll(rig) == 0.0  # two of them fit below the cap
-        assert [text for _session, text in delivery.env.handed] == [quoted + word for word in ("first", "second", "third")]
+        assert [text for _session, text in delivery.env.handed] == [
+            quoted + word for word in ("first", "second", "third")
+        ]
         assert (await row(rig)).state == "ok"
 
     run(store_dsn, monkeypatch, body)

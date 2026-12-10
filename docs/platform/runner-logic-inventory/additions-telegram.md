@@ -127,10 +127,10 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 - risk: medium
 
 ### TG-09  The device chooses and words the platform's replies and sends each at most once
-- where: `src/agent_runner/telegram/inbound.py` `send_fixed` (252), `_fixed` (285), `_final` (305), `_uncertain` (311), `_start` (328), `_linked` (381); `src/agent_runner/telegram/texts.py` `ALL` (52)
+- where: `src/agent_runner/telegram/inbound.py` `send_fixed` (252), `_fixed` (285), `_final` (305), `_uncertain` (311), `_start` (328), `_linked` (381), `_status` (ADR-706 §12); `src/agent_runner/telegram/texts.py` `ALL` (52)
 - names: `agent_runner.telegram.inbound:send_fixed`, `agent_runner.telegram.inbound:_fixed`, `agent_runner.telegram.inbound:_final`, `agent_runner.telegram.inbound:_linked`, `agent_runner.telegram.texts:ALL`
 - kind: choose, retry-policy, policy-check
-- decides: which of seven fixed texts answers which outcome, that an update with an unknown hand-over only ever gets "may not have arrived", that a failed fixed text is never sent again except after a rate limit, that the end-to-end notice goes once per account, and the wording.
+- decides: which of the fixed texts (`texts.ALL`: 17 since ADR-706 §12, with `/help` and the four `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever gets "may not have arrived", that a failed fixed text is never sent again except after a rate limit, that the end-to-end notice goes once per account, and the wording.
 - inputs: the update's stored state, the Bot API's answer, the notice row, the constants of `texts.py`.
 - hub knows today: nothing; no text and no outcome reaches it.
 - two devices differ: versions send other wording; the notice record is per device, so an account gets it again from another device.

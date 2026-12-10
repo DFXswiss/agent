@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import html
 import json
+import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -274,6 +275,10 @@ def _normal(found: FakeBot, method: str, params: Json) -> httpx.Response:
     return _send_message(found, params)
 
 
+_COMMAND_NAME_RE = re.compile(r"[a-z0-9_]{1,32}")
+"""A bot command's name as the Bot API takes it: 1 to 32 lowercase letters, digits or underscores."""
+
+
 def _chat_setting(found: FakeBot, method: str, params: Json) -> httpx.Response:
     """`sendChatAction` (`typing`), `setMessageReaction` (at most one emoji, as for a bot) and `setMyCommands` (at most
     100 commands, descriptions of 1 to 256 characters) as Telegram answers them."""
@@ -290,6 +295,8 @@ def _chat_setting(found: FakeBot, method: str, params: Json) -> httpx.Response:
     commands = params["commands"]
     if len(commands) > 100 or not all(1 <= len(item["description"]) <= 256 for item in commands):
         return refusal(400, "Bad Request: BOT_COMMAND_DESCRIPTION_INVALID")
+    if not all(_COMMAND_NAME_RE.fullmatch(item["command"]) for item in commands):
+        return refusal(400, "Bad Request: BOT_COMMAND_INVALID")
     found.menus.append((params.get("language_code"), commands))
     return ok(True)
 

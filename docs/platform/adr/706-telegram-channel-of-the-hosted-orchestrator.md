@@ -43,7 +43,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 
 ### 1. One conversation, two channels
 - Telegram is a second channel of the hosted orchestrator's existing conversation: a text from a linked Telegram account
-  becomes an ordinary `prompt` event of the orchestrator's task, and every assistant text of the orchestrator's main
+  becomes an ordinary `prompt` event of the orchestrator's task (but the bridge's own `/help` and `/status` alone, which
+  get a fixed text, §12; a reply carries the replied-to text with it, §12), and every assistant text of the orchestrator's main
   session is mirrored to every linked chat. There is no second session, no second task and no separate history: the
   web chat shows the Telegram prompts (marked "via Telegram") and the answers, Telegram shows the answers to web
   prompts as well.
@@ -485,14 +486,17 @@ inventory of pull request #907). This section takes over the parts that need no 
   not running (the fixed text of §6). With more text, or addressed to another bot, they are prompts like any text.
   Strangers stay refused silently (§6).
 - **Receipt** (nanobot's `react_emoji`): a prompt or voice message the orchestrator took (`accepted`) gets the reaction
-  👀 on its message (`setMessageReaction`), which comes off when the mirror next settled a message for that chat. Best
-  effort: a failure is logged by its kind and not repeated, the bot's pause keeps the marks for a later pass, a `401` of
-  taking one off is `token_revoked`; the marks live in the daemon's memory, so after a restart a mark that was not taken
-  off stays on its message.
+  👀 on its message (`setMessageReaction`). When the mirror settles a message for that chat, the reactions of the
+  messages marked until then are owed to come off, and every pass of the mirror takes off what is owed - also after a
+  pass the bot's pause or a `429` ended, at the first pass after it. Best effort: a failure is logged by its kind and
+  not repeated, a `401` of taking one off is `token_revoked` (it stays owed for the next token); the marks live in the
+  daemon's memory, so after a restart a mark that was not taken off stays on its message.
 - **Reply context** (nanobot's `_extract_reply_context`, OpenClaw's quoted context): a prompt that replies to a message
   carries the part the person quoted, else that message's text or caption, in one line `[Reply to …: …]` before its
-  text (`[Reply to the orchestrator: …]` for the bot's own message), cut at 4096 characters. It is the person's own
-  chat with the bot, so nothing of another person reaches the orchestrator (§1 keeps forwarded messages out).
+  text (line breaks made spaces, cut at 4096 characters; `[Reply to the orchestrator: …]` for the bot's message,
+  `[Reply to the bridge: …]` for one of the fixed texts of §6). A reply to a forwarded message (`forward_origin`)
+  carries no context: another person wrote it, and §1 keeps it out. So nothing of another person reaches the
+  orchestrator.
 - The client's methods grow by `setMessageReaction` and `setMyCommands`; no hub contract, migration or record
   changes, and no added working permission (§8).
 

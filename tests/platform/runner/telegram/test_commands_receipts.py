@@ -15,7 +15,7 @@ from agent_runner.sync.backoff import Backoff
 from agent_runner.telegram import bot, bridge, inbound, mirror, receipts, store, texts
 from agent_runner.telegram.bot import Revoked
 
-from ..credentials.kit import ALICE
+from ..credentials.kit import ALICE, BOB
 from .support import (
     BOT_ID,
     CHAT,
@@ -64,6 +64,7 @@ async def states(rig: Rig) -> dict[int, str]:
         ("/status", inbound.STATUS),
         ("/status  ", inbound.STATUS),
         (f"/help@{USERNAME}", inbound.HELP),
+        (f"/status@{USERNAME.upper()}", inbound.STATUS),  # the username without case, as for `/start`
         ("/help@another_bot", None),
         ("/status please", None),
         ("/Help", None),
@@ -86,10 +87,14 @@ def test_a_command_for_a_bot_without_a_username_in_the_record() -> None:
     ("extra", "expected"),
     [
         ({}, "Weiter so"),
-        ({"reply_to_message": {"message_id": 3, "text": "Soll ich mergen?", "from": {"id": BOT_ID, "is_bot": True}}},
-         "[Reply to the orchestrator: Soll ich mergen?]\n\nWeiter so"),
-        ({"reply_to_message": {"message_id": 3, "text": "mein Text", "from": {"id": USER, "is_bot": False}}},
-         "[Reply to: mein Text]\n\nWeiter so"),
+        (
+            {"reply_to_message": {"message_id": 3, "text": "Soll ich mergen?", "from": {"id": BOT_ID, "is_bot": True}}},
+            "[Reply to the orchestrator: Soll ich mergen?]\n\nWeiter so",
+        ),
+        (
+            {"reply_to_message": {"message_id": 3, "text": "mein Text", "from": {"id": USER, "is_bot": False}}},
+            "[Reply to: mein Text]\n\nWeiter so",
+        ),
         (
             {
                 "reply_to_message": {"message_id": 3, "text": "eins zwei drei", "from": {"id": BOT_ID, "is_bot": True}},
@@ -104,6 +109,24 @@ def test_a_command_for_a_bot_without_a_username_in_the_record() -> None:
         ({"reply_to_message": {"message_id": 3, "text": "q" * 5000}}, "[Reply to: " + "q" * 4096 + "…]\n\nWeiter so"),
         ({"reply_to_message": {"message_id": 3, "text": "q" * 4096}}, "[Reply to: " + "q" * 4096 + "]\n\nWeiter so"),
         ({"quote": {"text": "without a reply"}}, "Weiter so"),
+        (  # a forwarded message another person wrote: never passed on (ADR-706 section 1)
+            {"reply_to_message": {"message_id": 3, "text": "fremd", "forward_origin": {"type": "user"}}},
+            "Weiter so",
+        ),
+        (
+            {
+                "reply_to_message": {
+                    "message_id": 3,
+                    "text": "eins\n\nzwei  ]drei",
+                    "from": {"id": USER, "is_bot": False},
+                }
+            },
+            "[Reply to: eins zwei ]drei]\n\nWeiter so",
+        ),
+        (
+            {"reply_to_message": {"message_id": 3, "text": texts.HELP, "from": {"id": BOT_ID, "is_bot": True}}},
+            "[Reply to the bridge: " + " ".join(texts.HELP.split()) + "]\n\nWeiter so",
+        ),
     ],
 )
 def test_the_message_a_prompt_replies_to_goes_with_it(extra: dict[str, Any], expected: str) -> None:
@@ -254,33 +277,69 @@ def _client(rig: Rig) -> Any:
     return bot.make_client(TOKEN, bot.pause_of(rig.context, ALICE, BOT_ID))
 
 
-def test_clearing_keeps_marks_for_the_pause_and_revoked_and_drops_others(
+def test_what_an_answer_owes_comes_off_also_after_a_pause_and_a_revoked_token(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """An answer owes the marks made until then; a 400 drops one, the pause and a 429 keep the rest owed, a 401 is
+    `Revoked` with the mark still owed; a mark made after the answer stays until the next answer."""
+
     async def body(rig: Rig) -> None:
         client = _client(rig)
+        state = receipts.of(rig.context, ALICE)
         await receipts.mark(rig.context, ALICE, client, CHAT, 0)  # a message without an ID is not marked
         await marked(rig, 1, 2, 3)
-        assert receipts._marked(rig.context) == {ALICE: {CHAT: [1, 2, 3]}}
+        receipts.answered(rig.context, ALICE, CHAT)
+        receipts.answered(rig.context, ALICE, 12345)  # a chat without marks owes nothing
+        await marked(rig, 4)  # after the answer: not owed by it
+        assert (state.marked, state.owed) == ({CHAT: [1, 2, 3, 4]}, {CHAT: 3})
         rig.bot.scripted["setMessageReaction"] = [refusal(400), refusal(429, retry_after=3)]
-        await receipts.clear(rig.context, ALICE, client, CHAT)
-        assert receipts._marked(rig.context) == {ALICE: {CHAT: [2, 3]}}  # 1 dropped after its 400, 2 kept for the pause
-        await receipts.clear(rig.context, ALICE, client, CHAT)  # the pause holds: nothing is tried
-        assert rig.bot.calls.count("setMessageReaction") == 5
+        await receipts.clear_owed(rig.context, ALICE, client)
+        assert (state.marked, state.owed) == ({CHAT: [2, 3, 4]}, {CHAT: 2})  # 1 dropped after its 400, 2 kept
+        await receipts.clear_owed(rig.context, ALICE, client)  # the pause holds: nothing is tried
+        assert rig.bot.calls.count("setMessageReaction") == 6
         assert rig.env.log().count("receipt_clear_failed") == 2  # the 400 and the 429, nothing in the pause
         rig.env.clock.now += 3
         rig.bot.scripted["setMessageReaction"] = [refusal(401, "Unauthorized")]
         with pytest.raises(Revoked):
-            await receipts.clear(rig.context, ALICE, client, CHAT)
-        assert receipts._marked(rig.context) == {ALICE: {CHAT: [2, 3]}}
-        await receipts.clear(rig.context, ALICE, client, CHAT)
-        assert receipts._marked(rig.context) == {ALICE: {}}
+            await receipts.clear_owed(rig.context, ALICE, client)
+        assert (state.marked, state.owed) == ({CHAT: [2, 3, 4]}, {CHAT: 2})
+        await receipts.clear_owed(rig.context, ALICE, client)
+        assert (state.marked, state.owed) == ({CHAT: [4]}, {})
         assert rig.bot.reactions[-2:] == [(CHAT, 2, None), (CHAT, 3, None)]
-        await receipts.clear(rig.context, ALICE, client, 12345)  # a chat without marks: nothing
-        await marked(rig, 4)
+        receipts.answered(rig.context, ALICE, CHAT)
+        await receipts.clear_owed(rig.context, ALICE, client)
+        assert (state.marked, state.owed) == ({}, {})
+        await marked(rig, 5)
         inbound.forget(rig.context, ALICE)  # the owner's bridge stopped
-        assert ALICE not in receipts._marked(rig.context)
+        assert receipts.of(rig.context, ALICE).marked == {}
+        receipts.forget(rig.context, BOB)  # nothing kept for another owner: nothing to drop
         await client.aclose()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_receipt_an_answer_owes_comes_off_after_a_429_in_the_same_pass(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass delivers the answer, then a later message of the pass gets a `429`: the receipt stays owed and comes
+    off at the first pass after the pause, without a further answer."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        rig.bot.updates = [message(7, "Ja")]
+        await poll(rig)
+        await rig.served()
+        await rig.output("eins", "m1", ts="2026-11-25T12:00:00.000Z")
+        await rig.output("zwei", "m2", ts="2026-11-25T12:01:00.000Z")
+        rig.bot.scripted["sendMessage"] = [NORMAL, refusal(429, retry_after=3)]
+        assert await mirror_once(rig) == 3.0
+        assert rig.bot.reactions == [(CHAT, 7, receipts.EMOJI)]
+        rig.env.clock.now += 3
+        await rig.rows("UPDATE runner.telegram_out SET next_at = now() - interval '1 second' RETURNING 1")
+        rig.bot.scripted["sendMessage"] = [refusal(500, "Internal Server Error")]  # no further answer arrives
+        assert await mirror_once(rig) == 2.0
+        assert rig.bot.reactions == [(CHAT, 7, receipts.EMOJI), (CHAT, 7, None)]
 
     run(store_dsn, monkeypatch, body)
 

@@ -36,8 +36,9 @@ nanobot do): `/help` and `/status` alone (`command`; with `@<name>` only for the
 linked account are answered with a fixed text (`texts.HELP`; `_status`: the session's state as this device holds it)
 and never handed over; with more text, or for another bot, they are prompts like any other text. The text of a prompt
 that replies to a message carries the part quoted, or that message's text or caption, in one line before it
-(`with_reply`). A prompt or voice message the orchestrator took (`accepted`) gets the receipt reaction on its message
-(`receipts.mark`), which the mirror takes off when the next answer reached the chat.
+(`with_reply`) - not of a forwarded message, which another person wrote. A prompt or voice message the orchestrator
+took (`accepted`) gets the receipt reaction on its message (`receipts.mark`), which the mirror takes off once the next
+answer reached the chat.
 
 `handle(context, poll, bot, client, update)` - `SETTLED` when the update is settled (the poller confirms its offset),
 `LINKED` when it is settled and linked an account (the poller confirms it and ends the batch: the rest is judged at the
@@ -464,10 +465,11 @@ def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
 
 def command(text: object, username: str | None) -> str | None:
     """`HELP` or `STATUS` for `/help` or `/status` alone (also `/help@<name>` when `<name>` is the bot's username of the
-    record, as for `/start`), else None: a command with more text, or of another bot, is a prompt like any other
-    text."""
+    record, compared without case as for `/start`), else None: a command with more text, or of another bot, is a
+    prompt like any other text."""
     found = _COMMAND_RE.fullmatch(text) if isinstance(text, str) else None
-    if found is None or (found.group(2) is not None and found.group(2) != username):
+    addressee = None if found is None else found.group(2)
+    if found is None or (addressee is not None and (username is None or addressee.casefold() != username.casefold())):
         return None
     return HELP if found.group(1) == "help" else STATUS
 
@@ -475,21 +477,27 @@ def command(text: object, username: str | None) -> str | None:
 def with_reply(message: Mapping[str, Any], text: str) -> str:
     """The prompt's text with the message it replies to (ADR-706 section 12, as nanobot's `_extract_reply_context`):
     the part of it the person quoted (`quote.text`), else its text or caption, in one line `[Reply to ...: ...]` before
-    the text, cut at `client.TEXT_MAX_UNITS` characters (no Telegram text is longer); the orchestrator's own message
-    is named as such. A reply to a message without text is the text alone."""
+    the text - its line breaks and runs of spaces made one space, cut at `client.TEXT_MAX_UNITS` characters (no
+    Telegram text is longer). A message of the bot is the orchestrator's, unless it is one of the bridge's own fixed
+    texts (`texts.ALL`). A reply to a message without text, or to a forwarded message (`forward_origin`: another person
+    wrote it, ADR-706 section 1), is the text alone."""
     reply, quote = message.get("reply_to_message"), message.get("quote")
+    if not isinstance(reply, Mapping) or "forward_origin" in reply:
+        return text
+    whole = reply.get("text") if isinstance(reply.get("text"), str) else reply.get("caption")
     quoted = quote.get("text") if isinstance(quote, Mapping) else None
-    if not isinstance(reply, Mapping):
-        return text
     if not isinstance(quoted, str) or not quoted.strip():
-        quoted = reply.get("text") if isinstance(reply.get("text"), str) else reply.get("caption")
+        quoted = whole
     if not isinstance(quoted, str) or not quoted.strip():
         return text
-    if len(quoted) > TEXT_MAX_UNITS:  # longer than any Telegram text: cut there (nanobot cuts its reply context too)
-        quoted = quoted[:TEXT_MAX_UNITS] + "…"
+    line = " ".join(quoted.split())
+    if len(line) > TEXT_MAX_UNITS:  # longer than any Telegram text: cut there (nanobot cuts its reply context too)
+        line = line[:TEXT_MAX_UNITS] + "…"
     sender = reply.get("from")
-    whose = "Reply to the orchestrator" if isinstance(sender, Mapping) and sender.get("is_bot") is True else "Reply to"
-    return f"[{whose}: {quoted}]\n\n{text}"
+    whose = "Reply to"
+    if isinstance(sender, Mapping) and sender.get("is_bot") is True:
+        whose = "Reply to the bridge" if whole in texts.ALL else "Reply to the orchestrator"
+    return f"[{whose}: {line}]\n\n{text}"
 
 
 def _of_account(
