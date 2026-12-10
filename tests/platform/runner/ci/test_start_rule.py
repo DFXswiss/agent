@@ -464,6 +464,62 @@ def test_a_light_check_a_command_names_runs_on_an_unlabelled_draft(tmp_path: Pat
     assert link.ops("cancel") == []
 
 
+def test_a_command_starts_a_light_check_queued_and_paused_on_an_unlabelled_draft(tmp_path: Path) -> None:
+    """Post-merge Review 1 of #895, defect 1 (queued): `lint` is queued on a pull request that then becomes a draft
+    without the label `ci` (paused); `/agent-ci run <sha> lint` starts it."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    link.fits = {"standard": False}
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.fits = {}
+    _tick(control)
+    assert _started(link) == []
+    assert _statuses(github, "agent/lint")[-1] == ("pending", PAUSED)
+    orders.append(Order(1, 7, SHA, ("lint",), WALL + 1))
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert control.heads[(REPO, 7)].runs[0].ordered
+    _tick(control)
+    assert link.ops("cancel") == []  # ordered: not stopped while the pull request stays such a draft
+
+
+def test_a_command_starts_a_light_check_stopped_on_an_unlabelled_draft_again(tmp_path: Path) -> None:
+    """Post-merge Review 1 of #895, defect 1 (running): `lint` runs on a labelled draft, the label is removed and
+    `_pause` stops it; `/agent-ci run <sha> lint` starts it again under its new key."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    _tick(control)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "stopped"}]
+    orders.append(Order(1, 7, SHA, ("lint",), WALL + 1))
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint"), (7, SHA, "lint")]
+    assert link.ops("check")[-1]["key"].endswith("/lint#1")
+    link.finish("ck-000000000001", "cancelled", reason="stopped")
+    link.finish("ck-000000000002")
+    _tick(control)
+    assert _statuses(github, "agent/lint")[-1][0] == "success"
+    assert len(link.ops("cancel")) == 1
+
+
+def test_a_command_does_not_start_a_check_that_ended_again(tmp_path: Path) -> None:
+    """The command marks only open runs: a light check that passed on the head is not started twice."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    _tick(control)
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    orders.append(Order(1, 7, SHA, ("lint",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert not control.heads[(REPO, 7)].runs[0].ordered
+
+
 def test_a_restart_keeps_what_a_command_ordered_and_how_often_a_check_was_stopped(tmp_path: Path) -> None:
     """The ledger keeps `ordered` and `attempts`: a light check a command ordered on an unlabelled draft stays ordered
     after a restart, and a stopped light check starts after a restart under its new key."""
@@ -484,7 +540,9 @@ def test_a_restart_keeps_what_a_command_ordered_and_how_often_a_check_was_stoppe
     assert keys == [(7, "lint"), (8, "lint#2")]
 
 
-def test_a_handled_command_is_forgotten_once_its_head_is_no_longer_the_head(tmp_path: Path) -> None:
+def test_a_handled_command_is_forgotten_once_the_read_no_longer_returns_it(tmp_path: Path) -> None:
+    """A handled command stays in the ledger while the read of the newest comments returns it - also when its head is
+    no longer the head - and a failed read forgets nothing; once the read no longer returns it, it is forgotten."""
     control, _link, github, _clock, _logs, orders = _mixed(tmp_path)
     github.open = [Pull(7, SHA, "develop")]
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
@@ -493,9 +551,44 @@ def test_a_handled_command_is_forgotten_once_its_head_is_no_longer_the_head(tmp_
     assert list(control.handled) == [1]
     github.open = [Pull(7, NEW, "develop")]
     _tick(control)
+    assert list(control.handled) == [1]  # its head may come back (a push back, a reopen)
+    reader = control.commands
+
+    async def failing(repository: Any) -> list[Order]:
+        raise GitHubUnavailable("server_error")
+
+    control.commands = failing
+    _tick(control)
+    assert list(control.handled) == [1]
+    control.commands = reader
+    orders.clear()  # the comment fell out of the newest 100
+    _tick(control)
     assert control.handled == {}
     assert _ledger(control)["orders"] == []
     assert 1 in control.seen  # still not applied again in this start
+
+
+@pytest.mark.parametrize("way", ["closed-and-reopened", "pushed-over-and-back"])
+def test_a_restart_never_replays_a_command_whose_head_comes_back(tmp_path: Path, way: str) -> None:
+    """Post-merge Review 1 of #895, defect 2: `suite` was ordered and failed; the pull request is closed (or its head
+    pushed over), the controller restarts, and the pull request is reopened with the same head (or the head pushed back)
+    while the comment is still among the newest 100: `suite` does not start a second time without a new comment."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    suite = next(f"ck-{i:012x}" for i, body in enumerate(link.ops("check"), 1) if body["check"]["name"] == "suite")
+    link.finish(suite, "failed")
+    _tick(control, poll=False)
+    github.open = [] if way == "closed-and-reopened" else [Pull(7, NEW, "develop")]
+    _tick(control)
+    restarted = _restart(control)
+    _tick(restarted)
+    github.open = [Pull(7, SHA, "develop")]
+    for _ in range(3):
+        _tick(restarted)
+    assert [name for _number, sha, name in _started(link) if sha == SHA].count("suite") == 1
 
 
 def test_the_ledger_leaves_out_commands_that_do_not_fit(tmp_path: Path) -> None:

@@ -40,11 +40,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    another head (an older one, or one of another pull request) starts nothing (`ci.order_dropped reason=not_the_head`,
    logged once) but is read again on every poll, so a command for a head newer than the poll's list of pull requests
    applies once that head is listed; a check that already has a run on the head is not started twice. A light check
-   a command names runs also on a draft without the label `ci` (`Run.ordered`). A heavy check that ran always gets its
-   own status `agent/<name>`, also when the repository's `statuses` is `aggregate` (`posts_check`). **A replay never
-   starts a check again; only a new comment does**: every command that names a current head is kept in the ledger
-   with its head and names (`handled`, until its head is no longer the head of its pull request), and so is a command
-   not applied yet (`pending`); a restarted controller skips every comment the ledger names. A heavy check that was
+   a command names runs also on a draft without the label `ci` (`Run.ordered`), also one that already waits there,
+   queued or stopped by `_pause`. A heavy check that ran always gets its own status `agent/<name>`, also when the
+   repository's `statuses` is `aggregate` (`posts_check`). **A replay never starts a check again; only a new comment
+   does**: every handled command is kept in the ledger with its head and names (`handled`) as long as the read of the
+   newest comments returns it - also while its pull request is closed or its head is pushed over, since a reopen or a
+   push back makes that head current again - and so is a command not applied yet (`pending`); a restarted controller
+   skips every comment the ledger names. A heavy check that was
    queued or running at the restart comes back from the ledger's head (`_resume`), also on a draft without the label
    `ci` (step 2); one that had ended stays ended: the head's aggregate then counts the checks that run after the
    restart, but the heavy check's own status from before stays on the commit, so the merge gate still requires it and
@@ -118,9 +120,9 @@ runner answers `not_found` (`cancels`, `_send_cancels`); it never counts as done
 **The ledger** (`LEDGER`, `<spool>/open-heads.json`, mode 0600): after every poll and tick the controller writes, when
 it changed, every head it follows with an open check (repository, number, head, digest of the definition, each open
 check's name with the runner's check ID once it started, the link of its statuses, and which open checks post their
-own status, were ordered by a command or were stopped, `Orphan`), the orphans not decided yet, the
-cancels the runner has not taken, and the manual commands of step 2a (`orders`: the handled ones that name a current
-head, by comment ID with head and names; `pending`: those not applied yet). A restarted controller reads it at its
+own status, were ordered by a command or were stopped, `Orphan`), the orphans not decided yet, the cancels the runner
+has not taken, and the manual commands of step 2a (`orders`: the handled ones the read of the newest comments still
+returns, by comment ID with head and names; `pending`: those not applied yet). A restarted controller reads it at its
 first poll or tick (`ci.ledger_loaded`): its cancels are sent again, its handled commands are never applied again, its
 pending ones wait for their head again, its heads become orphans, and each poll decides on the orphans of a repository
 with the complete list of its open pull requests (`_settle`): a closed pull request cancels the orphan's checks; a newer
@@ -767,8 +769,8 @@ class Controller:
     """Comments of manual commands that named no current head when they were read (logged once, at most
     `ORDERS_SEEN_MAX`): read again on every poll, so one whose head is listed later still applies."""
     handled: dict[int, Command] = field(default_factory=dict)
-    """Comment ID -> the manual command it holds, for every handled command that names the current head of an open
-    pull request (at most `ORDERS_SEEN_MAX`): kept in the ledger, so a restart never applies one again (ADR-889)."""
+    """Comment ID -> the manual command it holds, for every handled command the read of the newest comments still
+    returns (at most `ORDERS_SEEN_MAX`): kept in the ledger, so a restart never applies one again (ADR-889)."""
     pending: dict[tuple[str, int], tuple[str, set[str]]] = field(default_factory=dict)
     """Manual commands not applied to a followed head yet: `(repository key, number)` -> `(head sha, names)`; kept in
     the ledger."""
@@ -1153,10 +1155,12 @@ class Controller:
 
     async def _orders(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Take the new manual commands of the repository (ADR-889, `AppGitHub.orders`): each names exactly one head; a
-        command for a head that is not the current head of an open pull request is dropped. A command is applied once:
-        the ledger keeps the handled ones of current heads (`handled`), so a restart never applies one again (module
-        docstring, step 2a); a handled command whose head is no longer the head of its pull request is forgotten, since
-        it could start nothing. The checks start through `_grow` once the head is followed."""
+        command for a head that is not the current head of an open pull request starts nothing. A command is applied
+        once: the ledger keeps every handled one (`handled`) for as long as the read of the newest comments still
+        returns it - also while its head is not the current head, since a pull request that is closed and reopened, or a
+        head pushed over and pushed back, makes it current again - so a restart never applies one again (module
+        docstring, step 2a). A handled command the read no longer returns can never be read again and is forgotten; a
+        failed read forgets nothing. The checks start through `_grow` once the head is followed."""
         if self.commands is None:
             return
         try:
@@ -1166,8 +1170,9 @@ class Controller:
             self.log(f"ci.github_failed call=orders error={error.kind}")
             return
         heads = {pull.number: pull.head_sha for pull in pulls}
-        for ident, (repo, number, sha, _names) in list(self.handled.items()):
-            if repo == repository.key and heads.get(number) != sha:
+        returned = {order.comment_id for order in found}
+        for ident, (repo, _number, _sha, _names) in list(self.handled.items()):
+            if repo == repository.key and ident not in returned:
                 del self.handled[ident]
         for order in sorted(found, key=lambda order: order.comment_id):
             if order.comment_id in self.seen:
@@ -1410,7 +1415,13 @@ class Controller:
         has no other way in). A check already in `runs` is not added again. The head's archive is fetched when a check
         is added, or a check queued again after a restart (`_resume`) waits, and the head has none (its checks had
         ended, or a restart); False when that failed (asked again on the next poll). The head's first run audits it
-        `accepted`."""
+        `accepted`. A command that names a check with an open run marks that run ordered (`Run.ordered`): a light check
+        paused on a draft without the label `ci` - queued, or stopped by `_pause` - is queued to start again; a check
+        that ended is not started twice."""
+        for run in head.runs:
+            named = run.check.name in head.orders or (run.check.heavy and ALL_HEAVY in head.orders)
+            if named and run.state not in FINAL:
+                run.ordered = True
         known = {run.check.name for run in head.runs}
         wanted = [
             check

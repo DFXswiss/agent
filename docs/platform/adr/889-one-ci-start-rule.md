@@ -189,13 +189,16 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    starts nothing (`ci.order_dropped reason=not_the_head`, logged once) but is read again on every poll, so a command
    for a head pushed after the poll's list of pull requests applies once that head is listed; a check that already
    has a run on the head is not started twice (push a new commit to run it again). A light check the command names runs
-   also on a draft without the label `ci`; an unordered light check that runs when its pull request becomes such a
-   draft again is stopped in the runner and waits for the label or ready for review. Every heavy check that has a run on a head gets its own status
-   `agent/<name>`, in every setting of the repository's `statuses`, also `aggregate` (`controller.posts_check`).
+   also on a draft without the label `ci`, also one that already waits there (queued, or stopped as below): the command
+   queues it to start again; an unordered light check that runs when its pull request becomes such a draft again is
+   stopped in the runner and waits for the label or ready for review. Every heavy check that has a run on a head gets
+   its own status `agent/<name>`, in every setting of the repository's `statuses`, also `aggregate`
+   (`controller.posts_check`).
    **Restart:** a replay never starts a check again; only a new comment does. The controller's restart ledger
-   (`open-heads.json` of #888) keeps every handled command that names a current head, by comment ID with its head and
-   names (`orders`, forgotten once the head is no longer the head of its pull request), and every command not applied
-   yet (`pending`). A restarted controller skips every comment the ledger names, so a heavy check that had ended is not
+   (`open-heads.json` of #888) keeps every handled command, by comment ID with its head and names (`orders`), for as
+   long as the read of the newest 100 comments returns it - also while its pull request is closed or its head is pushed
+   over, because a reopen or a push back makes that head current again; a failed read forgets nothing - and every
+   command not applied yet (`pending`). A restarted controller skips every comment the ledger names, so a heavy check that had ended is not
    started again - also when the runner no longer joins its key (it keeps a key for `KEEP_S`, one hour, and forgets it
    when it restarts), so a flaky failure never comes back `success`. A heavy check that was queued or running at the
    restart comes back from the ledger's head (`Controller._resume`), also on a draft without the label `ci` (the

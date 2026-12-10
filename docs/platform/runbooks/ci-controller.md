@@ -498,15 +498,18 @@ an older head is dropped (`ci.order_dropped number=<n> reason=not_the_head`). Th
 `write`); other comments are ignored. The controller reads the newest 100 comments of each repository once per poll,
 so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
-(push a new commit to run it again).
+(push a new commit to run it again). A light check the command names runs also on a draft without the label `ci`, also
+one that waits there already (queued, or stopped when the pull request became such a draft).
 
 Every heavy check that has a run on a head gets its own status `agent/<name>` on GitHub, in every setting of `statuses`
 (§9), also `aggregate`.
 
 **After a restart of the controller** (an update, `launchctl kickstart`): a replay never starts a check again; only a
-new comment does. The ledger (`open-heads.json` in the spool) keeps every handled command that names a current head
-(`orders`: comment ID, head and names) and every command not applied yet (`pending`); the restarted controller skips
-the comments it names (no `ci.order` line for them) and applies the pending ones once. A heavy check that was queued
+new comment does. The ledger (`open-heads.json` in the spool) keeps every handled command (`orders`: comment ID, head
+and names) as long as the read of the newest 100 comments returns it - also while the pull request is closed or its
+head is pushed over, since a reopen or a push back makes that head current again - and every command not applied yet
+(`pending`); the restarted controller skips the comments it names (no `ci.order` line for them) and applies the
+pending ones once. A heavy check that was queued
 or running at the restart comes back from the ledger's heads (the heads with open checks), also on a draft without the
 label `ci`: the restarted controller follows it again and it ends with its result (`ci.orphan_resumed`). One that had
 ended is not started again, also when the runner no longer knows its key: the restarted controller starts the head's
