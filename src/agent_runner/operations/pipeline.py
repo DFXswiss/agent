@@ -7,7 +7,7 @@
 
 1. **Checks** (`_check`): workgroup settings of the latest verified `settings.workgroup` event (defaults otherwise),
    whether a GitHub identity may be available for the task (`github.identity.available`, KOR-47; the task owner's
-   records, `credentials.acting.identity_user`, KONZEPT E-71: the agent acts as the agent of its task, whoever started
+   records, `credentials.acting.identity_user`, KONZEPT E-72: the agent acts as the agent of its task, whoever started
    the turn), the task's commits, then the formal checks (`checks.check`), the type enabled on this device (an
    executor, and a pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's pre-check
    (`extensions.PRECHECKS`; any error other than `CheckFailed` is `upstream_error`, except `github.app.NotInstalled` -
@@ -112,7 +112,9 @@
    reason=guest_unreachable seconds=`) instead of every scan for `ANSWER_WINDOW_S` (the loop of 2026-12-04), and at
    once when that time would fall beyond the last scan of `ANSWER_WINDOW_S` (the window less `PERIOD_S`), after which
    no scan comes back to the answer. Both
-   count as answered; a late final answer still gets its `operation.finished` notice.
+   count as answered; a late final answer still gets its `operation.finished` notice. The notice is sent before the
+   answer is marked answered (`answered_at`): a daemon that stops in between delivers the answer again after its start
+   and sends the notice again with the same ping ID, so the wake of a waiting main session (`pings.wake`) is not lost.
 
 `answer(operation_id)` and `wait_answer(operation_id, seconds)` give the current MCP outcome of an operation for
 `get_operation` (RUN-08).
@@ -1443,18 +1445,21 @@ class Pipeline:
                     f" seconds={int(waited)}"
                 )
                 delivered = True
-        if delivered:
-            self.unanswered.pop(op.id, None)
-            async with self.env.transaction() as conn:
-                await records.update(conn, op.id, answered_at=self.now())
+        if not delivered:
+            return
+        self.unanswered.pop(op.id, None)
         # an MCP call answered `pending` with `waiting` before (`_tell_waiting`) learns the end like a late one
         told = op.id in self._told
         late = op.answer.get("status") != "pending" and (self.elapsed(op) >= PENDING_AFTER_S or told)
-        if delivered and late:
+        if late:
             self._told.discard(op.id)  # kept until the end was delivered: a later delivery still sends the notice
             if op.local_error is None and op.id not in self.finished:
                 self.finished.add(op.id)
                 await self._notify(op)
+        # stored after the notice: a daemon that stops in between delivers the answer again after its start and sends
+        # the notice with the same ping ID (`op_finished`), so a session waiting for its wake is never left waiting
+        async with self.env.transaction() as conn:
+            await records.update(conn, op.id, answered_at=self.now())
 
     async def _gone(self, op: Operation, row: vm_records.VmRow) -> str | None:
         """Why no agent on the VM `row` can take the answer of `op` any more (module docstring, step 7), None while one

@@ -130,7 +130,7 @@ it. No test of this repository catches these mistakes. Each of these is a defect
   credit or model pause) does not keep the acting user of the interrupted turn (`triggered_by` of `session.continued`,
   [03-api.md](docs/platform/spec/03-api.md); none when that turn had none, or when that person no longer writes in the
   session's workgroup when the continuation is stored) for the audit; its access follows the task, never that person
-  ([KONZEPT E-71](docs/platform/KONZEPT.md#e-71), ADR-636). Its instruction still comes from the platform, not from a
+  ([KONZEPT E-72](docs/platform/KONZEPT.md#e-72), ADR-636). Its instruction still comes from the platform, not from a
   person (#280, #312).
 - **A choice that ignores starts in flight.** A choice of a VM, subscription or start slot does not count the starts
   already in flight, or a released scope leaves its own start running (#278, #304, #441, #452, #461).
@@ -155,6 +155,36 @@ it. No test of this repository catches these mistakes. Each of these is a defect
 ## A runner device is only hardware (E-62)
 
 A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform (the login VMs a central executor starts for its own logins do not make its host one, ADR-538) - a new way to hold, store, open, renew, measure or log in a subscription or credential, to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)). So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file. Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; changes that devices of an organization need under the recorded exception of ADR-538 §6 until D-538-1; the registry token of the CI controller's image builds and the code that holds and uses it, within the bounds of its recorded exception in ADR-538 §6, until package P4; and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
+
+## A device decides nothing (E-71)
+
+This is a general rule of the owner ([KONZEPT E-71](docs/platform/KONZEPT.md#e-71),
+[ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)), in the owner's words: „Die einzelnen Geräte sind
+eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“ The
+device is the runner (`src/agent_runner`, also `agent-ci` and the Mac controller, with the legacy modules it imports:
+`agent_cli.pg`, `keys`, `account_login`, `store`, `a38_review`, `a38_errors`, `local_ci`, `readme_only`,
+`object_ids`, `a38_guard`, `pr_guard_config`, `a38` and the package `a38_job_adapters`) and the guest agent
+(`src/agent_guest`). Each of these is a defect:
+
+- A change makes the device decide something the hub can decide: choose or rank (a VM, subscription, model, account,
+  device, golden, size), estimate a figure for a decision, fall back on another path or on a default of its own, retry
+  by a schedule or count of its own, admit or refuse work by a rule of its own, schedule work, elect a device for a
+  shared job, or apply a time limit or threshold that is policy - also when the name of the code does not show it and
+  the guard does not find it.
+- A change adds an entry to a work package's file in `tests/platform/runner_decisions/` (an item of the verdict
+  `moves` or `removed`), adds an item of that verdict to
+  [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md), or raises the `ceiling` of a package file -
+  unless the decision exists on the base branch already and the inventory had
+  missed it: then the change records it as an item, names the base commit where it exists, and adds nothing else to
+  the device.
+- A change adds an entry to `stays.json` or `not-decisions.json` of `tests/platform/runner_decisions/` (an item of
+  the verdict `stays`, or a reason that decides nothing: `transport`, `bound`, `physics`, `format`, `crypto`, `test`)
+  that does not meet ADR-820 §3 (a physical necessity of the device, or a name that decides nothing at all).
+- A change replaces a decision of the device by a silent default where the hub's value is missing, instead of a visible
+  failure (`decision_missing`, ADR-820 §4 and §5).
+
+Not a defect: measuring and reporting the device's own state; carrying out a value the hub sent; the work packages of
+the inventory, which move a decision to the hub and shrink the allow-list.
 
 ## Test coverage
 

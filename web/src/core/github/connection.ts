@@ -92,7 +92,7 @@ export type GithubConnection =
       readonly createdAt: string;
       readonly version: number;
       readonly revocable: boolean;
-      /** The workgroups the connection is released to (ADR-636, KONZEPT E-71 point 1B; `github/release.ts`). */
+      /** The workgroups the connection is released to (ADR-636, KONZEPT E-72 point 1B; `github/release.ts`). */
       readonly wgs: readonly string[];
     }
   | { readonly status: 'disconnected' }
@@ -287,7 +287,7 @@ export interface ConnectOptions {
   /** Also create and register an own signing key. */
   readonly signingKey?: boolean;
   /** Store the own connection released to this workgroup as well: the workgroup of the task whose operation waits for
-   *  it (`release_wg`, KONZEPT E-71 point 1B, ADR-636). */
+   *  it (`release_wg`, KONZEPT E-72 point 1B, ADR-636). */
   readonly releaseWg?: string | undefined;
 }
 

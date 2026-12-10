@@ -74,7 +74,7 @@ def test_the_quote_is_checked_against_the_instruction_of_the_turn(
         assert not await asks(ORG, "nutze den testmodus")  # another author
         assert not await asks(OWNER, "nutze den testmodus", sess=replace(main, depth=1))
         # an operation of a turn of text typed into the pane has no verified instruction text: the owner's older prompt
-        # proves nothing about it (KONZEPT E-71, ADR-636). The operation's stamp decides, never the session's current
+        # proves nothing about it (KONZEPT E-72, ADR-636). The operation's stamp decides, never the session's current
         # flag, which a later turn may have changed before the pre-check runs - in both directions.
         assert not await asks(OWNER, "nutze den testmodus", typed=True)
         await conn.execute("UPDATE runner.session SET turn_typed = true WHERE id = %s", (MAIN,))

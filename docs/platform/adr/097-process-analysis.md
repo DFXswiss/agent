@@ -1,7 +1,7 @@
 # ADR-097: Process analysis – a button starts a read-only analysis task over authorised usage, audit, operations and metrics
 
 Status: Accepted (2026-11-26, after a review of the draft with fresh context; its findings are worked in); amended by
-[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-71](../KONZEPT.md#e-71) point 2C): a process
+[ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72) point 2C): a process
 analysis reads only its own workgroup and the organization level like every session - the figure reads of other
 workgroups in §7 are gone, and scope `org` analyses the organization level from the task's workgroup.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the central executor answers the read tools of a session on a platform device, checks every row of the answer and seals it under the session key, not the runner (§4a). Until then this decision holds as written.
@@ -90,7 +90,7 @@ Builds on [ADR-089](089-sessions-read-like-their-human.md) (sessions read like t
 ### 3. Four new read tools (03-api.md §8.1), for every session
 They are ordinary platform read tools (class `read` in the `tools` map of `contracts/ops/classes.json`), available to every session
 under the read scope of ADR-089, not only to analyses (E-11: what a person may read, their AI may read). Each reads
-**one workgroup** – `workgroup_id`, default the session's – through `ReadScope.readable`: since ADR-636 (E-71 point 2C) only the
+**one workgroup** – `workgroup_id`, default the session's – through `ReadScope.readable`: since ADR-636 (E-72 point 2C) only the
 session's own workgroup, with the owner's effective access, device assigned to the workgroup, within the profile's reach; otherwise `not_found`, `forbidden` or
 `unavailable` exactly as ADR-089 (an unreadable workgroup is absent, never partly visible). Organization-level rows
 (audit rows without a workgroup, the organization's billing) are not read by sessions: for people they are an admin

@@ -39,7 +39,7 @@ five low findings; all worked into the ADR or answered below).
    almost nothing (E-11).
 
    Later change to decisions 6 and 9 ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md),
-   [KONZEPT E-71](../KONZEPT.md#e-71), owner decision 2C): the tools read only the session's own workgroup and the
+   [KONZEPT E-72](../KONZEPT.md#e-72), owner decision 2C): the tools read only the session's own workgroup and the
    organization level - a process analysis too; it reads no figures of other workgroups, and scope `org` analyses the
    organization level from the task's workgroup. The boundary is the task's workgroup, no longer owner ∩ instructing
    human.

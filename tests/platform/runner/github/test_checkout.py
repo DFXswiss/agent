@@ -40,7 +40,7 @@ SCHEMAS = SchemaSet(CONTRACTS)
 def test_a_typed_turn_checks_out_with_the_task_owners_released_account(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """KONZEPT E-71, ADR-636: bob types into the pane of the owner's session (his window paired with `write`); the
+    """KONZEPT E-72, ADR-636: bob types into the pane of the owner's session (his window paired with `write`); the
     turn's `github.checkout` runs like a prompt of the task - with the owner's released account, never refused for want
     of a confirmed sender - and the registration names bob."""
     github = start_github(world=world())

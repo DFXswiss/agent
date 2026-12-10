@@ -1,7 +1,7 @@
 // E2E-19 (07-testing.md section 2.1; 03-api.md sections 8, 8.1, 10; ADR-089): session platform reads. The session calls
 // every MCP read tool; the answers match what the user sees in the web (workgroups, members, the task and its prompt,
 // its own operation). A task of another workgroup of the same org is asked for by its ID: a session reads only its own
-// workgroup and the organization level, whoever instructs it (ADR-089 as amended by ADR-636, KONZEPT E-71 point 2C), so
+// workgroup and the organization level, whoever instructs it (ADR-089 as amended by ADR-636, KONZEPT E-72 point 2C), so
 // its task, messages and task whiteboard are refused `not_found` and `list_workgroups` names it with `my_access` null -
 // although the owner, the org's only member and an admin, may read every workgroup and the device serves that one
 // (the task ran there). The refusals are audited `denied` with that workgroup. Every read is audited at the
@@ -229,7 +229,7 @@ test('@E2E-19 @R-8.7 @R-8.8 @R-8.9 @R-P.5 @needs-vm the session reads its own wo
     timeout: 30_000,
   });
 
-  // The other workgroup, readable for the owner, is no workgroup the session reads (E-71 point 2C): nothing of it.
+  // The other workgroup, readable for the owner, is no workgroup the session reads (E-72 point 2C): nothing of it.
   for (const index of [14, 15, 16])
     expect(value(index)).toEqual({ error: 'not_found', message: 'There is no such task you can read.' });
 

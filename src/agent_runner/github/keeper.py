@@ -25,7 +25,7 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
 
 1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`), with the task owner's
    records as every operation of the task while the owner still writes in the session's workgroup
-   (`credentials.acting.writing_owner`, KONZEPT E-71, ADR-636; the person of the last turn plays no part); an unknown
+   (`credentials.acting.writing_owner`, KONZEPT E-72, ADR-636; the person of the last turn plays no part); an unknown
    owner, one who no longer writes there, or no usable identity, is a round without action; the workgroup's
    repository list and protected branches apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a

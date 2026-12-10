@@ -1,0 +1,6 @@
+{
+  "session_id": "01a1ee56-5e00-700a-8f1b-340691d99f0b",
+  "state": "working",
+  "instruction_id": "01a1ee56-5e00-700a-8f1b-340691d99f0c",
+  "wake": "This session gets a prompt when this turn of the subagent ends: with nothing else to do, end your turn now instead of asking again."
+}

@@ -1,4 +1,4 @@
-// The release of the own GitHub connection to workgroups (KONZEPT E-71 point 1B, ADR-636): the primary `github`
+// The release of the own GitHub connection to workgroups (KONZEPT E-72 point 1B, ADR-636): the primary `github`
 // record opened, its release replaced, sealed again under the newest own CK as the user with `expected_version`, a
 // concurrent version changed once more and never overwritten, the settings state read again.
 import { describe, expect, it } from 'vitest';

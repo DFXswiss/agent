@@ -77,7 +77,7 @@ organization and workgroup, commit author, committer, co-authors and signature. 
     co-authors included, for which it returns only login and account ID (attribution, never the token).
 
     Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md),
-    [KONZEPT E-71](../KONZEPT.md#e-71)): the identity follows the task, not the acting human. The task owner's own
+    [KONZEPT E-72](../KONZEPT.md#e-72)): the identity follows the task, not the acting human. The task owner's own
     records act only in a workgroup the owner released the primary record to; besides them only company accounts
     enabled for the workgroup and the operator's account. A missing acting human no longer rejects an operation; the
     person of the turn is kept for the audit only.

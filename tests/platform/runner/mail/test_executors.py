@@ -99,7 +99,7 @@ def test_a_released_mailbox_is_found_by_name_or_id_and_answers_text_and_links(
 
 
 def test_a_typed_turn_finds_a_released_mailbox_like_a_prompt(store_dsn: str, mail: Callable[[], MailDouble]) -> None:
-    """KONZEPT E-71, ADR-636: the release to the workgroup decides; a turn typed by bob into alice's session, and one
+    """KONZEPT E-72, ADR-636: the release to the workgroup decides; a turn typed by bob into alice's session, and one
     of nobody known, read the mailbox exactly like a prompt of alice."""
     double = _double(mail, "typed@example.org")
     _send(double, "typed@example.org", text="Code 123456")

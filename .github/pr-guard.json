@@ -22,8 +22,7 @@
     "enabled": true,
     "workflows": [
       ".github/workflows/platform-pr-check.yml",
-      ".github/workflows/platform-static.yml",
-      ".github/workflows/platform-web.yml"
+      ".github/workflows/platform-static.yml"
     ]
   },
   "lifecycle": {

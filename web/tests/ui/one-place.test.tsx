@@ -116,6 +116,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   Chart: {
     modules: [
       'src/ui/screens/monitoring/EntityCharts.tsx',
+      'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
     ],
@@ -137,6 +138,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       "the select of the organization's models (ADR-641 section 7): choosing the model of a new task, and the " +
       "owner's change of it on the tab Details - the same field of one value",
+  },
+  // the load score of a device (ADR-819 section 10, E-71): one figure, one component
+  LoadFigure: {
+    modules: ['src/ui/screens/devices/Capacity.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
+    reason:
+      'the load score of a device: on its device card (its one place, with the CPU and the RAM use as its two ' +
+      "bars), and named on the device page of the platform operator's fleet beside the capacity warning, read from " +
+      'the same field `load` through this one component - no further card, list or page shows the score',
   },
   // the usage strip (`usage-strip.tsx`), mounted through its slot
   UsageSlot: {
@@ -193,6 +202,13 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       "an operation as an event of the conversation at its time, and in the task's register of operations with its " +
       'pages ("Load more") and its detail drawer',
+  },
+  // the memory and CPU timeline of one ended job (JOB-TIMELINE, `screens/monitoring/JobMemory.tsx`)
+  OpenJobMemory: {
+    modules: ['src/ui/chat-items/test.run.tsx', 'src/ui/chat-items/workvm.run.tsx', 'src/ui/task-tabs/ci/CiTab.tsx'],
+    reason:
+      'the timeline of a different job, each at the place of that job: an ended test run and an ended command of ' +
+      'workvm_exec on their cards of the conversation, an ended CI check on its row in the tab "CI" (ADR-691)',
   },
   // a row of "The organization's subscriptions" in "Model access and quotas"
   Subscription: {

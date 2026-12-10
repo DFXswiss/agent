@@ -275,6 +275,17 @@ for option in noexec nosuid nodev; do
   findmnt -n -o OPTIONS /srv/sessions | tr ',' '\n' | grep -qx "$option" || die "/srv/sessions lacks $option"
 done
 
+log "session folder encryption"
+# ADR-776 section 4: the guest encrypts each session directory with an fscrypt v2 policy under a key of the session
+# (agent_guest/fscrypt.py), so the root file system the session mount lies on needs ext4's `encrypt` feature. It is set
+# on the mounted file system and kept by every clone of the golden.
+root_dev=$(findmnt -n -o SOURCE /)
+[ "$(findmnt -n -o FSTYPE /)" = ext4 ] || die "the root file system is not ext4"
+if ! tune2fs -l "$root_dev" | grep -q '^Filesystem features:.*\bencrypt\b'; then
+  tune2fs -O encrypt "$root_dev" >/dev/null
+fi
+tune2fs -l "$root_dev" | grep -q '^Filesystem features:.*\bencrypt\b' || die "$root_dev lacks the encrypt feature"
+
 log "services"
 # The image's kernel settings (no executable memfd, ADR-045) apply now, for the self-test of this build, and at boot.
 sysctl -q -p /etc/sysctl.d/60-agent-guest.conf

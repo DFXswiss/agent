@@ -1,4 +1,4 @@
-"""U-RUN-mail, end to end (KONZEPT E-71, ADR-636): a turn typed into a session's pane reads a released mailbox through
+"""U-RUN-mail, end to end (KONZEPT E-72, ADR-636): a turn typed into a session's pane reads a released mailbox through
 the real path - the guest's journal (`prompt_accepted` of a typed turn while bob's window is paired with `write`, then
 `operation.request`), the pipeline's checks, the hub's registration and the real `mail.find` executor against the mail
 double - like a prompt of the task, and the registration names bob."""

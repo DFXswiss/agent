@@ -156,7 +156,7 @@ def test_requests_the_hub_refuses(ops: Ops, who: str) -> None:
 
 
 def test_the_asker_is_the_task_owner_whoever_instructs(ops: Ops) -> None:
-    """KONZEPT E-71, ADR-636: the session asks as the agent of its task, so the captured task belongs to the task
+    """KONZEPT E-72, ADR-636: the session asks as the agent of its task, so the captured task belongs to the task
     owner even when another member gave the instruction (`triggered_by`; for a typed turn only a guess); that member
     may be the person asked, the owner may not."""
     scene = ops.scene

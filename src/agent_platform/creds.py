@@ -14,7 +14,7 @@
   `credentials release-dfx-debug --wg <wg>... | --none` changes only the release; it does the job of `mailbox release`
   for the one `dfx_debug` record of the user, which has no `--id` and no hub release mirror (ADR-110 section 2). The
   list shows the API URL and the released workgroups, never the address or the signature.
-- `credentials release-github --wg <wg>... | --none` (KONZEPT E-71, ADR-636): the same job for the own GitHub
+- `credentials release-github --wg <wg>... | --none` (KONZEPT E-72, ADR-636): the same job for the own GitHub
   connection (the primary `github` record, `use.wgs`): only in these workgroups do the agents of the user's tasks act
   with it. Both commands are `release_record` for their kind: the record is opened (also when the device that made a
   connection wrote it), changed and sealed again as the user, pinned to the version read; `github status` and the list
@@ -315,7 +315,7 @@ def _not_releasable(kind: str, code: str) -> PlatformError:
 
 def release_record(account: Account, kind: str, args: Any) -> dict[str, Any]:
     """The one job of `credentials release-dfx-debug` and `credentials release-github`: release the user's record of
-    `kind` - the debug sign-in (ADR-110 section 2) or the own GitHub connection, its primary record (KONZEPT E-71,
+    `kind` - the debug sign-in (ADR-110 section 2) or the own GitHub connection, its primary record (KONZEPT E-72,
     ADR-636) - to exactly these workgroups (`--none`: to none), so the agents of the user's tasks there may use it.
     The record - also one the device that made a GitHub connection wrote - is opened, its release (`use.wgs`) changed
     and sealed again as the user; the secret is not asked for again. A missing record or one that does not open is
@@ -377,7 +377,7 @@ def github_release(account: Account) -> tuple[str | None, list[str]]:
 
 def move_github_release(account: Account, identity: str, promote: Callable[[], object]) -> None:
     """`promote` makes the own record `identity` the primary one, and the release of the own connection follows the
-    mark (KONZEPT E-71 point 1B, ADR-636): it is taken off the record that stops being primary first and given to the
+    mark (KONZEPT E-72 point 1B, ADR-636): it is taken off the record that stops being primary first and given to the
     new primary record afterwards, so a demoted record never keeps a release it no longer shows - made primary again,
     it would release every own account once more without a new release. A refused `promote` gives the release back
     to the record that stays primary; a failure after it leaves less released, never more. A primary record this tool

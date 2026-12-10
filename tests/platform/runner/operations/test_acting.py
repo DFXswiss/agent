@@ -233,7 +233,7 @@ def test_a_platform_continuation_keeps_the_person_of_the_interrupted_turn(rig: R
 
 
 def test_a_typed_turn_names_the_one_writer_attached_to_its_pane(rig: Rig) -> None:
-    """KONZEPT E-71, ADR-636: a turn of text typed into the pane (a `prompt_accepted` whose ID names neither a
+    """KONZEPT E-72, ADR-636: a turn of text typed into the pane (a `prompt_accepted` whose ID names neither a
     delivery nor a continuation of the session) gets as its acting user - for the audit only - the one person attached
     to write (`terminal.attached.writer`); nobody when no writer, only a reader or several writers are attached. A
     delivered prompt keeps its verified author, whoever is attached."""
@@ -386,7 +386,7 @@ def test_a_child_session_acts_for_the_person_who_instructed_its_parent(rig: Rig)
 
 def test_a_continuation_of_the_platform_is_attributed_to_the_person_of_the_turn_it_continues(rig: Rig) -> None:
     """HOT-28: a continuation prompt the platform stored for a session is attributed to the person it was stored with
-    (for the audit, KONZEPT E-71) - once, only in that session, and like any prompt it cannot make a running turn of
+    (for the audit, KONZEPT E-72) - once, only in that session, and like any prompt it cannot make a running turn of
     another person that person's."""
 
     async def body(env: Any) -> None:

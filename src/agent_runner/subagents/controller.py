@@ -102,6 +102,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import access, policy
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
+from agent_runner.pings import note
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
@@ -577,9 +578,9 @@ class Subagents:
         found = await self.turns.final_ping_id(child) if await self.turns.current(child) else None
         await self.notify_parent(child, found)
 
-    async def notify_parent(self, child: LocalSession, found_id: str | None) -> None:
+    async def notify_parent(self, child: LocalSession, found_id: str | None, *, wake: bool = True) -> None:
         """The `subagent.finished` ping for a parent that has not ended, with the ping ID `found_id` (None: the ID per
-        child, `ping_id`)."""
+        child, `ping_id`); `wake` false: it must not wake an idle parent (`FinishedPing.wake`)."""
         parent_id = child.parent_id
         if self.notify is None or parent_id is None:
             return
@@ -588,7 +589,9 @@ class Subagents:
         if parent is None or parent.state in FINAL:
             return
         try:
-            await self.notify(self.env.context, FinishedPing(parent_id, child.id, found_id or ping_id(child.id)))
+            await self.notify(
+                self.env.context, FinishedPing(parent_id, child.id, found_id or ping_id(child.id), wake=wake)
+            )
         except Exception as exc:
             self.line(f"notify_failed child_session_id={child.id} error={type(exc).__name__}")
 
@@ -669,7 +672,11 @@ class Subagents:
             if found is None:
                 return failure("not_found", NOT_CHILD, target_id=child_id)
             remaining = deadline - self.env.clock()
-            if "finished_at" in found or remaining <= 0:
+            if "finished_at" in found:
+                return QueryOutcome(result=found, result_count=1, target_id=child_id)
+            if remaining <= 0:  # still running: a main session is woken when the turn ends, it need not ask again
+                async with store_session(reader(self.env.db)) as conn:  # a read never waits for a writer
+                    found = await note.noted(conn, call.session, found, note.SUBAGENT)
                 return QueryOutcome(result=found, result_count=1, target_id=child_id)
             await self.sleep(min(WAIT_POLL_S, remaining))
 

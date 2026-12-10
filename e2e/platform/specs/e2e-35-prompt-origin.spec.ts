@@ -1,7 +1,7 @@
 // E2E-35 (07-testing.md section 2.1; 05-runner.md section 5.4): prompt origin since KONZEPT E-52. Text typed straight
 // into the session's tmux pane (test hook) is no longer refused: the UserPromptSubmit hook accepts it as a turn of no
 // platform prompt (`session.hook` `allow`, no `session.prompt_refused`), the model answers it, and it is no signed
-// `prompt` event of the task (nobody's prompt; the turn acts as the agent of the task, KONZEPT E-71). A further prompt from the
+// `prompt` event of the task (nobody's prompt; the turn acts as the agent of the task, KONZEPT E-72). A further prompt from the
 // chat is accepted as usual; the identical prompt event sent to the hub again is replayed and never delivered twice.
 // Runs on T1.
 import { readFileSync } from 'node:fs';

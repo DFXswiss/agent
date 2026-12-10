@@ -81,12 +81,14 @@ def failure(error: str, message: str, *, target_id: str | None = None, read_wg_i
 
 @dataclass(frozen=True)
 class FinishedPing:
-    """The content-free `subagent.finished` ping for the parent session: kind, IDs, a stable ping ID."""
+    """The content-free `subagent.finished` ping for the parent session: kind, IDs, a stable ping ID; `wake` false for
+    a ping that must not wake an idle parent (the end of a child whose VM moved, `Turns.release`)."""
 
     parent_session_id: str
     child_session_id: str
     ping_id: str
     kind: str = "subagent.finished"
+    wake: bool = True
 
 
 QueryTool = Callable[[QueryCall], Awaitable[QueryOutcome]]

@@ -1,6 +1,6 @@
 {
   "name": "e2e-53-shared-task-github",
-  "description": "E2E-53 (KONZEPT E-71, ADR-636): Ada's task, Wendy writes in it. Ada's plain first prompt is answered with text. Wendy's first prompt asks for a comment while Ada's connection is released to no workgroup: the request is refused identity_unavailable and the session says so. After Ada released her connection to the workgroup, Wendy's second prompt asks for a comment, which runs at once with Ada's account - the task's access, not Wendy's. Ada's next prompt asks for another comment, which runs with the same account.",
+  "description": "E2E-53 (KONZEPT E-72, ADR-636): Ada's task, Wendy writes in it. Ada's plain first prompt is answered with text. Wendy's first prompt asks for a comment while Ada's connection is released to no workgroup: the request is refused identity_unavailable and the session says so. After Ada released her connection to the workgroup, Wendy's second prompt asks for a comment, which runs at once with Ada's account - the task's access, not Wendy's. Ada's next prompt asks for another comment, which runs with the same account.",
   "steps": [
     {
       "id": "first",

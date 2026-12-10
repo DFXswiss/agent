@@ -5,10 +5,13 @@
 // the overview for a reload (a new VM or session), which the screen does at most every `RELOAD_MS` – an entity that a
 // reload still does not list (the hub samples more than the overview shows, e.g. a deleted VM) is not asked for again.
 // A read keeps the samples the previous overview knew (`carryOver`); only the newest of overlapping reads is applied.
-// `session` frames update the VM of a listed session (`withSessionVm`).
+// `session` frames update the VM of a listed session (`withSessionVm`). The memory timeline of an ended job (a test
+// run's or a work VM job's) is read into `jobs` only when the user opens it (`loadJob` of `core/monitoring/job.ts`,
+// which loads with the timeline panel, not with the first load of the app: 06-web.md section 12.2).
 import type { TasksContext } from '../../tasks/pull';
 import { sendErrorCode } from '../../tasks/send';
 import { isRecord } from '../../registry';
+import type { JobTimeline } from '../../monitoring/job';
 import {
   applySamples,
   carryOver,
@@ -63,9 +66,20 @@ export interface SeriesEntry {
   readonly window: HubWindow | null;
 }
 
+/** `missing`: the hub has no memory timeline of the job (`404 not_found`). */
+export type JobStatus = LoadStatus | 'missing';
+
+export interface JobEntry {
+  readonly status: JobStatus;
+  readonly code: string | null;
+  readonly timeline: JobTimeline | null;
+}
+
 export interface MonitoringState {
   readonly orgs: Readonly<Record<string, OrgMonitoring>>;
   readonly series: Readonly<Record<string, SeriesEntry>>;
+  /** Job ID (`tr-…`, `j-…`) → its memory timeline, read when the user opens it; an ended job's timeline stays. */
+  readonly jobs: Readonly<Record<string, JobEntry>>;
 }
 
 declare module '../store' {
@@ -76,7 +90,7 @@ declare module '../store' {
 
 export const slice: Slice<'monitoring'> = {
   name: 'monitoring',
-  initial: () => ({ orgs: {}, series: {} }),
+  initial: () => ({ orgs: {}, series: {}, jobs: {} }),
 };
 
 const EMPTY: OrgMonitoring = {

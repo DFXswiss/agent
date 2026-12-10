@@ -7,8 +7,9 @@ runner instances with separate `AGENT_RUNNER_HOME`").
   and VM prefix `<run prefix>r<n>-` (the run's VM cleanup covers it), otherwise the environment of `runner-1`. It
   adopts the run's golden image when the run has one and starts waiting for enrollment (`POST
   /runners/{name}/enroll`). A different `AGENT_RUNNER_MEMORY_RESERVE_MIB` gives it a different capacity (E2E-38:
-  capacity-based scheduling); `pool_size` 0 holds its warm pool empty (`AGENT_RUNNER_TEST_POOL_EMPTY`), 1 is the
-  runner's fixed pool of one VM (ADR-009 addendum; default: that of `runner-1`). An instance that will
+  the second device of the scheduling scenario); `pool_size` 0 holds its warm pool empty
+  (`AGENT_RUNNER_TEST_POOL_EMPTY`), 1 is the runner's fixed pool of one VM (ADR-009 addendum; default: that of
+  `runner-1`). An instance that will
   enroll as an org device (`"device": "org"`) gets no platform OpenRouter key file (the runner refuses it on org
   devices, 05-runner.md section 1.3). `session_idle_seconds` / `vm_idle_seconds` (60 s minimum) let an idle session
   be suspended and then its VM stop quickly (E2E-38: the scheduler's stopped-VM path). No fixed number of sessions

@@ -1,0 +1,26 @@
+{
+  "ceiling": 8,
+  "names": {
+    "agent_runner.contexts.involvement": {
+      "RESOLVE_WINDOW": "CT-22",
+      "_retry": "CT-22"
+    },
+    "agent_runner.contexts.outcomes": {
+      "ROUND_S": "CT-23"
+    },
+    "agent_runner.contexts.prlinks": {
+      "_retry": "CT-21"
+    },
+    "agent_runner.contexts.store": {
+      "ADOPTED_WAIT_S": "CT-21"
+    },
+    "agent_runner.github.keeper": {
+      "TICK_S": "GA-38",
+      "candidates": "GA-38"
+    },
+    "agent_runner.github.watch": {
+      "REHAND_S": "GB-47"
+    }
+  },
+  "settings": {}
+}

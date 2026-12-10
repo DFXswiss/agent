@@ -42,7 +42,7 @@ Goal: every commit a task makes is signed and verified by GitHub, or the operati
   A `signing: "none"` refused for a committer whose commits are signed names that instead: commit again without
   `none` (`KEEP_SIGNED`).
 
-  Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-71](../KONZEPT.md#e-71)):
+  Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-72](../KONZEPT.md#e-72)):
   the record the next step names is one the task owner may act with (`own` only where the owner released it to the
   workgroup, or `task_org` enabled for it), not one of the acting human.
 - Every path that creates a commit of a task goes through this check: `github.commit` (also `merge: true`, the merge

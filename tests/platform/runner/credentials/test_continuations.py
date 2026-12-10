@@ -32,6 +32,7 @@ def test_every_platform_prompt_records_the_person_of_its_turn() -> None:
         "github/moved_target.py",
         "model/fallback.py",
         "model/retry.py",
+        "pings/wake.py",
     ]
     for name, text in writers.items():
         assert "acting.continuation(" in text or "acting.continue_turn(" in text, name
@@ -45,8 +46,15 @@ def test_every_continuation_checks_that_its_person_still_writes_in_the_workgroup
     assert sorted(callers) == ["billing/pause.py", "github/watch.py", "model/fallback.py", "modes/drivers.py"]
     for name, text in callers.items():
         assert text.count("acting.still_acting(") >= text.count("acting.continuation("), name
+    # the wake of a finished operation or subagent (`pings/wake.py`) continues the last turn with its typed flag too
     helpers = sorted(name for name, text in _modules().items() if "acting.continue_turn(" in text)
-    assert helpers == ["github/keeper.py", "github/moved_target.py", "model/fallback.py", "model/retry.py"]
+    assert helpers == [
+        "github/keeper.py",
+        "github/moved_target.py",
+        "model/fallback.py",
+        "model/retry.py",
+        "pings/wake.py",
+    ]
     acting = _modules()["credentials/acting.py"]
     helper = acting[acting.index("async def continue_turn(") : acting.index("def continued(")]
     assert "await still_acting(" in helper

@@ -24,14 +24,17 @@ A VM that has no other device to go to (a work VM of a session running here, `De
 only while another start of its kind boots: on a busy host the starts go one after the other at the pace of the host,
 never all waiting until the 1-minute load average has fallen (owner, 2026-12-03: after a restart the queue stood for up
 to six minutes). `queued_mib` is the RAM of the work and CI VMs waiting here, `queued` their number; the heartbeat
-reports both beside `memory_free_mib`, and the hub leaves that RAM out of the device's free RAM, so it places new
-sessions on another device while this one has a queue, and names the queue as the reason when it is what is short.
+reports both beside `memory_free_mib`, and the hub names the queue as the reason of the capacity warning when it is
+what is short. Neither orders the devices: the hub places a session by the device's load score alone (ADR-819).
 
 Running work is never ended by the admission. The verdict names the first reason that refuses (`cpu`, `memory`,
 `disk`, `macos`, `turn`) with the numbers it was decided with (`Verdict.numbers`, the last refusal per kind in
-`refusals`); the caller waits in its queue or answers `capacity_exhausted` (the hub places the session on another
-device where it fits). The waiting requests are mirrored in `runner.workvm_wait` with their kind for `agent-runner
-status` (`mirror`, display only); `oldest_wait` gives the longest wait per kind (metric and alert).
+`refusals`); the caller waits in its queue or answers `capacity_exhausted` (the hub places the session's next
+attempt). A session the hub placed is refused only for what is physically impossible - `memory`, `disk`, `macos`,
+`turn` - never for the CPU (ADR-819 section 8: `vm.lifecycle.VmManager._take_slot` asks no CPU question; the runner
+measures and reports its CPU use, it does not send a session back because it finds itself busy). The waiting requests
+are mirrored in `runner.workvm_wait` with their kind for `agent-runner status` (`mirror`, display only); `oldest_wait`
+gives the longest wait per kind (metric and alert).
 
 **CPU** (Release 44, 2026-12-02): the admission decides by the CPU time that is really free, not by the load average.
 At 02:18 UTC the 1-minute load of a 36-core host was 38.1 (over the bound of 34) while `top` showed 18 % idle - macOS
@@ -43,12 +46,11 @@ person's session was refused. Now:
   the device sample does; without `top` - not macOS, a failed probe - the cores less the 1-minute load), one
   measurement for `CPU_SAMPLE_S`, shared by every caller.
 - Every VM admitted holds `START_CORES` for `START_S` (`started`, its boot): the waiting requests are admitted one by
-  one, each with the effect of the ones just started, never all at once on one measurement. So does a new main session
-  placed on a running VM (`booting`, `vm.lifecycle.VmManager.ensure_vm`): the host's check of the next one counts it.
-- A session (`SESSION`, also the warm pool of workgroup VMs) needs `START_CORES` of the idle cores left after the
-  starts; a work, browser, test or CI VM needs the same above the host's reserve (`CPU_LOAD_MAX_PERCENT`, else about
-  1-2 cores) and `SESSION_CORES` for the start of a session: when the CPU is short the work VMs wait first, and a
-  person's session is refused for CPU only when no core is idle at all.
+  one, each with the effect of the ones just started, never all at once on one measurement.
+- The warm pool of workgroup VMs (kind `SESSION`, speculative starts: `vm.pool.Pool.refill`) is refilled while
+  `START_CORES` of the idle cores are left after the starts; a work, browser, test or CI VM needs the same above the
+  host's reserve (`CPU_LOAD_MAX_PERCENT`, else about 1-2 cores) and `SESSION_CORES` for the start of a session: when
+  the CPU is short the work VMs wait first. The VM of a session the hub placed passes no CPU check at all (above).
 
 **The VM start queue for the hub** (VM-QUEUE, 08-monitoring.md section 4.2): every waiting request and every hold
 carries the task it starts for (`Ticket.task_id`: the work VM's task, or the task whose session start was refused -
@@ -334,8 +336,7 @@ class Admission:
     async def placed(self, kind: str) -> None:
         """A request of `kind` for the task the current start names got its place without a new VM - a running VM,
         or a VM whose start `started` counted already: its hold ends (VM-QUEUE), and no VM boots, so no admission is
-        counted for the estimate and this call holds no core. The caller books one with `booting` where an agent's
-        start does (a new main session on a running VM, `vm.lifecycle.VmManager.ensure_vm`)."""
+        counted for the estimate and this call holds no core."""
         found = self.hold(kind)
         if found is not None:
             self.tickets.remove(found)
@@ -425,9 +426,9 @@ class Admission:
         return [ticket for ticket in self.live() if ticket.until is None and ticket.kind != SESSION]
 
     def queued_mib(self) -> int:
-        """The RAM the VMs of `queue` will take. The heartbeat reports it as `memory_queued_mib` and the hub leaves it
-        out of the device's free RAM, so it places new sessions on another device while this one has a queue (owner,
-        2026-12-03: a full device gives way to the other one; contracts/changes/CAPACITY-STATE.md)."""
+        """The RAM the VMs of `queue` will take. The heartbeat reports it as `memory_queued_mib`; the hub names it as
+        the reason `queued` of the capacity warning when the queue leaves too little (contracts/changes/
+        CAPACITY-STATE.md). It orders no devices (ADR-819)."""
         return sum(ticket.memory_mib for ticket in self.queue())
 
     def queued(self) -> int:
@@ -493,10 +494,6 @@ class Admission:
         found = await self.cpu_numbers(kind)
         left = float(found["idle_cores"]) - float(found["starting_cores"]) - float(found["reserve_cores"])
         return left >= START_CORES
-
-    def cpu_within(self, load: float) -> bool:
-        """Whether the host's CPU `load` (per core) admits a new VM: at most `cpu_load_max`."""
-        return load <= self.cpu_load_max
 
     async def judge(self, demand: Demand, device: Device, own: Ticket | None = None) -> Verdict:
         """Whether `demand` may start now on `device` (module docstring); call it under `lock`. A refusal names its

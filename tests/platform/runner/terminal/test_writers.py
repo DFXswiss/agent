@@ -1,4 +1,4 @@
-"""U-RUN-terminal: the people attached to write into a session's pane (KONZEPT E-71, ADR-636 point 5;
+"""U-RUN-terminal: the people attached to write into a session's pane (KONZEPT E-72, ADR-636 point 5;
 `agent_runner.terminal.attached.writing`, `writer`, `agent_runner.terminal.requests._writer`).
 
 A connection the hub paired with `write` counts its verified requester as a writer while it runs; a reader never

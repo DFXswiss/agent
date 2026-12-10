@@ -137,7 +137,9 @@ device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid 
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
   placement_paused_at:time@placement placement_paused_by:uuid@placement placement_pause_reason:operator@placement
+  load_score:number@metrics load_measured_at:time@metrics
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
+device_load: metrics | device_id:uuid measured_at:time cpu_use_pct:number memory_use_pct:number score:number
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
   inbox_drained:uuids disconnected_at:time
 device_request: operations | id:uuid user_id:uuid device_id:uuid kind:code state:code envelope:json@ciphertext
@@ -169,6 +171,13 @@ metric_rollup: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   mem_limit_bytes_max:number disk_used_bytes_avg:number disk_used_bytes_max:number disk_limit_bytes_avg:number
   disk_limit_bytes_max:number free_vm_slots_avg:number free_vm_slots_max:number free_mem_bytes_avg:number
   free_mem_bytes_max:number net_rx_bytes:number net_tx_bytes:number uptime_seconds:number reachable:flag state:code
+  cpu_busy_ratio_avg:number cpu_busy_ratio_max:number cpu_job_busy_ratio_avg:number cpu_job_busy_ratio_max:number
+  cpu_psi_some_avg10_avg:number cpu_psi_some_avg10_max:number load1_avg:number load1_max:number
+  cpu_psi_some_total_usec:number guest_mem_total_bytes_avg:number guest_mem_total_bytes_max:number
+  guest_mem_available_bytes_avg:number guest_mem_available_bytes_max:number swap_total_bytes_avg:number
+  swap_total_bytes_max:number mem_psi_some_avg10_avg:number mem_psi_some_avg10_max:number
+  mem_psi_full_avg10_avg:number mem_psi_full_avg10_max:number mem_psi_some_avg60_avg:number
+  mem_psi_some_avg60_max:number mem_psi_full_avg60_avg:number mem_psi_full_avg60_max:number oom_kills:number
 metric_rollup_cursor: metrics | id:number received_through:time folded_through:time
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
   measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
@@ -179,6 +188,10 @@ metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   received_at:time session_id:uuid cpus:number guest_mem_total_bytes:number guest_mem_available_bytes:number
   mem_reserve_bytes:number swap_total_bytes:number mem_psi_some_avg10:number mem_psi_some_avg60:number
   mem_psi_full_avg10:number mem_psi_full_avg60:number oom_kills:number mem_state:code mem_alarms:code
+  cpu_busy_ratio:number cpu_job_busy_ratio:number cpu_psi_some_avg10:number cpu_psi_some_total_usec:number
+  load1:number cpu_probe:code
+job_memory: metrics | device_id:uuid job_id:code run_id:code workvm_id:code session_id:uuid started_at:time
+  ended_at:time interval_ms:number step_ms:number peak_bytes:number oom_kills:number samples:json received_at:time
 notification: notifications | id:uuid recipient_id:uuid kind:code org_id:uuid wg_id:uuid task_id:uuid ref:code
   created_at:time read_at:time
 operation: operations | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid device_id:uuid actor_id:uuid

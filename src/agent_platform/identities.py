@@ -424,7 +424,7 @@ def name_of(found: dict[str, dict[str, Any]], identity: object) -> dict[str, Any
 
 def make_primary(account: Account, identity: str) -> dict[str, Any]:
     """`github primary --identity`; the release of the own connection follows the primary mark
-    (`creds.move_github_release`, KONZEPT E-71 point 1B)."""
+    (`creds.move_github_release`, KONZEPT E-72 point 1B)."""
     from agent_platform import creds  # noqa: PLC0415 - `creds` imports this module
 
     checked = uuid_argument(identity)

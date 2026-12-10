@@ -33,6 +33,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
 from agent_runner.operations.settings import DEFAULTS
 from agent_runner.sessions.records import LocalSession
+from agent_runner.workvm.manager import VOLUME_FAILED
 from tests.platform.runner.credentials.kit import ALICE, BOB, Env, kit_env, pid
 from tests.platform.runner.mail.kit import OpEnv
 
@@ -546,7 +547,7 @@ def test_a_task_without_a_release_is_refused(store_dsn: str, monkeypatch: pytest
         assert api.requests == []  # nothing reached Cloudflare
         assert workvms.packed == []  # and nothing left the VM
         assert op_env.audits() == []
-        # who started the turn plays no part (KONZEPT E-71, ADR-636): another writer's prompt and a typed turn
+        # who started the turn plays no part (KONZEPT E-72, ADR-636): another writer's prompt and a typed turn
         # (no instructing person) use the owner's released token like the owner's own instruction
         for actor in (BOB, None):
             request = PrecheckRequest(env.context, operation(actor), session(), DEFAULTS, PARAMS)
@@ -624,6 +625,9 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
         workvms.error = "workvm_not_running"
         stopped = await _fails(env, op_env)
         assert (stopped.code, stopped.message) == ("workvm_unavailable", executors.NO_VM)
+        workvms.error = "workvm_volume_failed"  # the task volume did not open (ADR-776 section 4)
+        closed = await _fails(env, op_env)
+        assert (closed.code, closed.message) == ("workvm_unavailable", VOLUME_FAILED)
         monkeypatch.setattr(executors, "workvms_for", lambda _context: None)
         absent = await _fails(env, op_env)
         assert absent.code == "workvm_unavailable"
@@ -632,6 +636,7 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
             "params_invalid",
             "params_invalid",
             "upstream_error",
+            "workvm_unavailable",
             "workvm_unavailable",
             "workvm_unavailable",
         ]

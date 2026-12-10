@@ -1,7 +1,7 @@
 # ADR-351: Agreements with people run on the platform – a task captured for a person, answered on its whiteboard
 
 Status: Accepted (2026-12-01); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-71](../KONZEPT.md#e-71)): the person the session acts for is the task owner - the captured task belongs to the
+[E-72](../KONZEPT.md#e-72)): the person the session acts for is the task owner - the captured task belongs to the
 owner and the owner is the one a request may not name; the person of the turn is named in the audit only.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §5 and the consequences - with the last steps of P7 the text of `person.request` is sealed by the guest under the session key, and the party open decision D-538-3 names for the session's events checks it and writes the `task.meta` event; the runner device no longer seals or signs it (§4a). Until then this decision holds as written.
 

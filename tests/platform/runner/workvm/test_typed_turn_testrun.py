@@ -1,4 +1,4 @@
-"""Test runs, end to end from a typed turn (KONZEPT E-71, ADR-636): a turn typed into a session's pane starts a test
+"""Test runs, end to end from a typed turn (KONZEPT E-72, ADR-636): a turn typed into a session's pane starts a test
 run through the real path - the guest's journal (`prompt_accepted` of a typed turn while bob's window is paired with
 `write`, then `operation.request`), the pipeline with the real pre-check of `test.run`, the hub's registration and the
 real `test.run` executor (`workvm.testrun.TestRuns` on the fake Lima, job helper and guest of `kit.World`) - like a

@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/monitoring-job.response.json",
+  "title": "GET /v1/monitoring/job response",
+  "description": "the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, 08-monitoring.md section 4.1): sampled inside the VM every interval_ms from start to end (step_ms > interval_ms: a long timeline folded to the worse value of two neighbours); peak_bytes and oom_kills of the job's cgroup, oom_killed = oom_kills > 0 (null when the VM could not say); samples [offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec (the job's CPU time so far)]; the memory pressures in percent 0..100, every value but the offset null = a missed point; the samples ordered by offset, and what the clients show of them computed by the hub (E-58): cores per point and the summary",
+  "type": "object",
+  "properties": {
+    "job_id": {
+      "type": "string",
+      "pattern": "^j-[0-9a-f]{12}$"
+    },
+    "run_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^tr-[0-9a-f]{12}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "workvm_id": {
+      "$ref": "../common.json#/$defs/workvm_id"
+    },
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "wg_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "started_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "ended_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "interval_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600000
+    },
+    "step_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "peak_bytes": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "oom_kills": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "oom_killed": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "samples": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "description": "[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec] as the runner sent it (outbox/objects.json#/$defs/job_memory_point): the hub stored only points whose offset is an integer, whose byte and CPU values are integers or null and whose pressures are 0..100 (percent) or null (a producer rule, CTR-02 item 14)",
+        "items": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minItems": 6,
+        "maxItems": 6
+      },
+      "maxItems": 4320
+    },
+    "cores": {
+      "type": "array",
+      "description": "aligned with samples: the cores the job used between a point and the one before it (its CPU time between them over the time between them, 3 decimals); null for the first point, a pair with a missed point, a CPU time that fell and two points at the same offset",
+      "items": {
+        "anyOf": [
+          {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "maxItems": 4320
+    },
+    "summary": {
+      "type": "object",
+      "description": "what the clients show of the timeline (E-58): points, missed points (every value but the offset null), the largest job bytes, the smallest available bytes, the largest memory pressure (PSI some avg10, percent), the most cores, the peak (the cgroup's peak_bytes, else the largest measured job bytes) and oom_killed; null where no point measured the value",
+      "properties": {
+        "points": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4320
+        },
+        "missing": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4320
+        },
+        "max_job_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "min_available_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_psi_some_avg10": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_job_cores": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peak_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oom_killed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "points",
+        "missing",
+        "max_job_bytes",
+        "min_available_bytes",
+        "max_psi_some_avg10",
+        "max_job_cores",
+        "peak_bytes",
+        "oom_killed"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "job_id",
+    "run_id",
+    "workvm_id",
+    "session_id",
+    "task_id",
+    "wg_id",
+    "started_at",
+    "ended_at",
+    "interval_ms",
+    "step_ms",
+    "peak_bytes",
+    "oom_kills",
+    "oom_killed",
+    "samples",
+    "cores",
+    "summary"
+  ],
+  "additionalProperties": false
+}

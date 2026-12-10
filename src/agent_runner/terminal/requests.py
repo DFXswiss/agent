@@ -43,7 +43,7 @@ tool made for this one connection.
    connection with it.
 7. While a connection paired with `write` runs, its person (`flow.user`: the verified requester, the person also for a
    request of the person's agent) counts as a writer of the session (`terminal.attached.writing`): the audit names
-   that person for a turn of text typed into the pane (`credentials.acting`, KONZEPT E-71, ADR-636). What the turn
+   that person for a turn of text typed into the pane (`credentials.acting`, KONZEPT E-72, ADR-636). What the turn
    may do follows from the task alone, as for every prompt. A reader never counts.
 
 Nothing of the connection is stored or logged but its start and end and, for files, their number or the code or error

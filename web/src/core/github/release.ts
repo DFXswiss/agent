@@ -1,4 +1,4 @@
-// The release of the user's own GitHub connection to workgroups (KONZEPT E-71 point 1B, ADR-636; twin of the agent
+// The release of the user's own GitHub connection to workgroups (KONZEPT E-72 point 1B, ADR-636; twin of the agent
 // tool's `agent-platform credentials release-github`). The agent of a task acts with the task owner's own connection
 // only in the workgroups the owner released it to, like a mailbox (ADR-099 section 3); nothing released = it acts for
 // no task, and only company accounts enabled for the workgroup or the operator's account act there.
@@ -128,7 +128,7 @@ async function primaryRelease(context: RequestsContext): Promise<{ id: unknown; 
 }
 
 /**
- * `promote` makes the own record `id` the primary one, and the release follows the mark (KONZEPT E-71 point 1B, twin
+ * `promote` makes the own record `id` the primary one, and the release follows the mark (KONZEPT E-72 point 1B, twin
  * of the agent tool's `creds.move_github_release`): it is taken off the record that stops being primary first and
  * given to the new primary record afterwards, so a demoted record never keeps a release it no longer shows - made
  * primary again, it would release every own account once more. A refused `promote` gives the release back to the record

@@ -166,7 +166,7 @@ export async function connectGitHub(
 }
 
 /**
- * Releases the connection shown in the settings to every workgroup offered there (KONZEPT E-71 point 1B, ADR-636):
+ * Releases the connection shown in the settings to every workgroup offered there (KONZEPT E-72 point 1B, ADR-636):
  * the agents of the person's tasks act with it only where it is released, as an owner who connects GitHub for their
  * tasks does. With `wgs` only those workgroups are checked (an empty list: none).
  */

@@ -1,4 +1,4 @@
-"""Who triggered an operation or a session (ADR-083 section 2; KOR-46) - for the audit only (KONZEPT E-71, ADR-636).
+"""Who triggered an operation or a session (ADR-083 section 2; KOR-46) - for the audit only (KONZEPT E-72, ADR-636).
 
 `triggered_by` of `hub.operation` and `hub.session` is the person whose instruction the row follows from: for an
 operation the acting user the runner stamped on the turn (`POST /v1/device/operations`; for a typed turn the attached

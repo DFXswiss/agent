@@ -35,6 +35,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_runner.metrics import cpu
+from agent_runner.metrics.cpu import Reading
 from agent_runner.metrics.memory import VmMemory
 
 MAX_COUNT = 2**53 - 1
@@ -76,6 +78,10 @@ VM_FIELDS = (
     "net_tx_bytes",
     "uptime_seconds",
 )
+VM_CPU_COUNTS = ("cpu_total_usec", "cpu_psi_some_total_usec")
+VM_CPU_PERCENTS = ("cpu_psi_some_avg10",)
+"""The optional CPU health of the guest's `vm` object (CPU-HEALTH): an older guest sends none of them, a value outside
+the contract refuses the whole answer like any other."""
 SESSION_COUNTS = (
     "cpu_usage_usec",
     "mem_current_bytes",
@@ -289,6 +295,9 @@ class GuestMetrics:
     """Memory inside the VM (`agent_runner.metrics.memory`); its optional parts None when the guest omits them."""
     services: Mapping[str, GuestService] = field(default_factory=dict)
     """Memory of the guest services (HOT-55); empty for a guest image that does not report it."""
+    cpu: Reading | None = None
+    """The VM's CPU reading (CPU-HEALTH, `cpu.from_guest`); its counters are None from a guest that does not send
+    them."""
 
 
 def _services(value: object) -> dict[str, GuestService]:
@@ -335,9 +344,15 @@ def parse_guest_metrics(data: Mapping[str, Any]) -> GuestMetrics:
     parsed = tuple(_session(item) for item in sessions)
     if len({item.session_id for item in parsed}) != len(parsed):
         raise ProbeError("guest")
+    for name in VM_CPU_COUNTS:
+        if name in vm:
+            _count(vm[name])
+    for name in VM_CPU_PERCENTS:
+        if name in vm and cpu.percent(vm[name]) is None:
+            raise ProbeError("guest")
     values = {name: _count(vm.get(name)) for name in VM_FIELDS}
     services = _services(data.get("services"))
-    return GuestMetrics(values, float(load), parsed, _guest_memory(vm, values), services)
+    return GuestMetrics(values, float(load), parsed, _guest_memory(vm, values), services, cpu=cpu.from_guest(vm))
 
 
 def _optional_count(vm: Mapping[str, Any], name: str) -> int | None:
@@ -350,7 +365,7 @@ def _optional_percent(vm: Mapping[str, Any], name: str) -> float | None:
         return None
     if not isinstance(value, int | float) or isinstance(value, bool) or not 0 <= value <= 100:
         raise ProbeError("guest")
-    return float(value)
+    return round(float(value), 4)
 
 
 def _guest_memory(vm: Mapping[str, Any], values: Mapping[str, int]) -> VmMemory:

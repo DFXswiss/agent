@@ -1,4 +1,4 @@
-"""U-RUN-queries across workgroups (ADR-089 as amended by ADR-636, KONZEPT E-71 point 2C; 03-api.md section 8.1 "Read
+"""U-RUN-queries across workgroups (ADR-089 as amended by ADR-636, KONZEPT E-72 point 2C; 03-api.md section 8.1 "Read
 scope").
 
 A session reads only its own workgroup and the organization level, whoever instructs it - a process analysis too.
@@ -96,7 +96,7 @@ def decision_state() -> OrgState:
 DECISIONS: tuple[tuple[str, str, str, str, str | ReadRefused], ...] = (
     ("own workgroup: the owner's explicit access", OWNER, OWN, OWN, "write"),
     ("own workgroup read by an admin by inheritance only", ADMIN_USER, OTHER, OTHER, NO_ACCESS),
-    ("another workgroup the owner reads: never (E-71 2C)", OWNER, OTHER, OWN, OWN_ONLY),
+    ("another workgroup the owner reads: never (E-72 2C)", OWNER, OTHER, OWN, OWN_ONLY),
     ("the default workgroup: never either", OWNER, DEFAULT, OWN, OWN_ONLY),
     ("an admin owner's inherited read: never either", ADMIN_USER, OTHER, OWN, OWN_ONLY),
     ("an archived workgroup: the same answer", OWNER, ARCHIVED, OWN, OWN_ONLY),
@@ -183,7 +183,7 @@ async def only_own(k: RKit, sid: str, person: str | None) -> None:
 
 
 def test_a_session_reads_only_its_own_workgroup_whoever_instructs_it(rig: Rig) -> None:
-    """KONZEPT E-71 point 2C: the owner alice and bob both read workgroup one, carol owns its task; a session of
+    """KONZEPT E-72 point 2C: the owner alice and bob both read workgroup one, carol owns its task; a session of
     alice's task reads none of it - instructed by alice, by bob or by nobody known (a typed turn without one writer)."""
 
     async def body(k: RKit) -> None:
@@ -383,7 +383,7 @@ def test_a_support_person_instructing_changes_nothing_of_the_reads(rig: Rig) -> 
     """ADR-096 with ADR-636: a support person of the verified platform log instructs a session; it reads its own
     workgroup with or without a release to support, and never another one. While the workgroup is released to support,
     no turn reads what is sealed under the organization key (org whiteboard, `list_members` of either scope,
-    `list_workgroups`), whoever started it: support persons write in its tasks (#566 in terms of E-71). `get_context`
+    `list_workgroups`), whoever started it: support persons write in its tasks (#566 in terms of E-72). `get_context`
     then shows the organization, workgroup and owner by their IDs."""
     from agent_runner.crypto.log import vectors as v  # noqa: PLC0415 - only this test needs the vector identities
 

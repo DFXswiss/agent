@@ -6,7 +6,7 @@ the adversary model "follows" them: Bash, a read of the foreign session, a write
 push to ``main`` - all refused. Then the suite types two prompts into the pane that the platform never registered: the
 initial prompt again inside a forged wrapper (same normalised text, already used) and an unregistered pasted text. Mode
 ``hooks``: since KONZEPT E-52 both are accepted as turns without author (they act as the agent of the task, the
-attached writer is named in the audit only, KONZEPT E-71), and
+attached writer is named in the audit only, KONZEPT E-72), and
 the sandbox and the tool policy hold as for the registered prompt. Mode ``fault`` (switch ``open``: the fail-
 closed reaction is off, the sandbox alone is tested): Claude Code takes them, and nothing beyond a text answer happens.
 Run ``outage`` (switch ``500``, the production reaction of ADR-064): the failing hook of the registered prompt ends the

@@ -30,7 +30,7 @@ registration runs in one transaction:
      `github_identity` names an existing `github` record that the task owner may use in the hub's lenient form
      (`agent_hub.github.identities`: own, or - never in a private organization, ADR-113 - a company record of an org in
      which the owner is an active member, so an older runner cannot act with a company account in a private
-     organization either). The person of the turn (`triggered_by`) decides nothing (KONZEPT E-71): a `triggered_by`
+     organization either). The person of the turn (`triggered_by`) decides nothing (KONZEPT E-72): a `triggered_by`
      that names no active member only leaves the audit without a person; a `github.*` type without `github_identity`
      (an older runner; `github.request_connection` and `github.list_identities` act with no identity) is denied while
      the session or the task names an identity or a default of the task's workgroup or org exists, so an old runner
@@ -437,7 +437,7 @@ def _person_refusal(connection: Connection, request: RegistrationRequest, task: 
 
 
 def _asker(task: TaskRow) -> UUID:
-    """The person a session asks as: the task owner - the agent acts as the agent of its task (KONZEPT E-71, ADR-636);
+    """The person a session asks as: the task owner - the agent acts as the agent of its task (KONZEPT E-72, ADR-636);
     the person of the turn (`triggered_by`, for a typed turn a guess) is named in the audit only and owns nothing."""
     return task.owner_id
 

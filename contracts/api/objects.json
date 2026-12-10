@@ -1828,6 +1828,22 @@
       ],
       "additionalProperties": false
     },
+    "cpu_state": {
+      "description": "CPU-HEALTH (optional, an older hub omits it): the CPU state of a VM or work VM from its newest fresh sample that measured the CPU - full above 90 % busy or 20 % CPU pressure (PSI some avg10), tight above 70 % / 5 %, ok below; a work VM is judged on the busy share of its job limit (cpu_job_busy_ratio, vCPUs - 1); ok only when the busy share was measured; null without such a sample (08-monitoring.md section 6)",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ok",
+            "tight",
+            "full"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "notification_kind": {
       "type": "string",
       "enum": [
@@ -2412,6 +2428,84 @@
             }
           ]
         },
+        "cpu_busy_ratio": {
+          "description": "CPU-HEALTH: busy share of the guest's vCPUs since the previous sample (0..1)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_job_busy_ratio": {
+          "description": "CPU-HEALTH (work VM samples): busy share of the vCPUs its jobs may use (vCPUs - 1, #374) since the previous sample (0..1), null when the busy share or the vCPUs are unknown",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_psi_some_avg10": {
+          "description": "CPU-HEALTH: avg10 of the some line of /proc/pressure/cpu in percent (0..100)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_psi_some_total_usec": {
+          "description": "CPU-HEALTH (counter): stall time of the some line of /proc/pressure/cpu in microseconds",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "load1": {
+          "description": "CPU-HEALTH: 1-minute load of the guest",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_probe": {
+          "description": "CPU-HEALTH: ok = measured inside the guest, unavailable = the guest did not answer in time (no CPU value), null = not a VM or a sample without CPU health",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "cpus": {
           "type": "integer",
           "minimum": 1,
@@ -2589,77 +2683,6 @@
       ],
       "additionalProperties": false
     },
-    "cpu_use": {
-      "anyOf": [
-        {
-          "type": "object",
-          "description": "the CPU load of a device (agent_hub.scheduler.core.Capacity.cpu_use, contracts/changes/DEVICE-CPU.md): the reported load per core and the admission's bound in percent, whether the load is over the bound, the busy share of the cores (at most 1) and, with the reported cores, load and bound in cores",
-          "properties": {
-            "load_pct": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "bound_pct": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "short": {
-              "type": "boolean"
-            },
-            "share": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            },
-            "cores": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "load_cores": {
-              "anyOf": [
-                {
-                  "type": "number",
-                  "minimum": 0
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "bound_cores": {
-              "anyOf": [
-                {
-                  "type": "number",
-                  "minimum": 0
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "load_pct",
-            "bound_pct",
-            "short",
-            "share",
-            "cores",
-            "load_cores",
-            "bound_cores"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "null while the runner does not report both cpu_load_pct and cpu_load_max_pct"
-    },
     "session_limit": {
       "anyOf": [
         {
@@ -2697,8 +2720,8 @@
         "memory_use": {
           "$ref": "#/$defs/memory_use"
         },
-        "cpu_use": {
-          "$ref": "#/$defs/cpu_use"
+        "load": {
+          "$ref": "../common.json#/$defs/device_load"
         },
         "session_limit": {
           "$ref": "#/$defs/session_limit"
@@ -2730,7 +2753,7 @@
         "capacity_low",
         "capacity_reasons",
         "memory_use",
-        "cpu_use",
+        "load",
         "session_limit"
       ],
       "additionalProperties": false

@@ -9,7 +9,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
 | `capacity` | `size` | `fits`: a CI VM would start now (`can_start`), a lost handover answer or `handover_room` |
 | `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, size, timeout_seconds), `head` | `check_id` |
-| `result` | `check_id` | `state`; once final `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM |
+| `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id` (opaque, `TARGET`), `result`, `detail` | an audit row `ci.job` through the outbox |
 | `report` | `owner`, `run`, `head`, `check`, `state`, `reason`, `check_id`, `queued_at` | an event `ci.check` |
@@ -124,7 +124,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -144,7 +144,7 @@ from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import LocalSession, known_ids
-from agent_runner.workvm import full_suite, jobs, records
+from agent_runner.workvm import full_suite, jobmemory, jobs, records
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import CI_SCOPE, SIZES, SYNC_TIMEOUT, WORKSPACE, CallFailed, Identity, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -175,7 +175,8 @@ TARGET = re.compile(r"ci:[0-9a-f]{24}(?::[0-9a-f]{8})?")
 SUPERSEDED = "superseded"
 CANCEL_REASONS = frozenset({SUPERSEDED, "closed", "stopped"})
 RESULTS = frozenset({"ok", "denied", "failed"})
-DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id")
+DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id", "job_id")
+"""The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version)."""
 REFUSALS = frozenset({"workvm_unavailable", "timeout", "limit_exceeded", "credit_exhausted"})
 FINAL = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_click", "browser_snapshot", "browser_wait"})
@@ -342,6 +343,8 @@ class Check:
     log: dict[str, Any] | None = None
     workvm_id: str | None = None
     job_id: str | None = None
+    job_started_at: datetime | None = None
+    """When the job started (the runner's clock), the start of its timeline's window (JOB-TIMELINE)."""
     cancel: str | None = None
     ended_at: float | None = None
     task: asyncio.Task[None] | None = None
@@ -370,6 +373,7 @@ class Check:
             "log": self.log if final else None,
             "reason": self.reason if final else None,
             "workvm_id": self.workvm_id,
+            "job_id": self.job_id,
         }
 
 
@@ -811,7 +815,7 @@ class Area:
         if started is None or started.returncode != 0:
             found.end("error", reason="start_failed")
             return
-        found.job_id = job_id
+        found.job_id, found.job_started_at = job_id, self.workvms.deps.now()
         deadline = self.clock() + found.spec.timeout_seconds
         heard = self.clock()
         while True:
@@ -876,10 +880,12 @@ class Area:
             return True
         return False
 
-    async def _keep(self, vm: WorkVm, found: Check, job_id: str) -> None:
-        """The summary and the stored log of the check's job (no log without output or when the capture fails)."""
+    async def _keep(self, vm: WorkVm, found: Check, job_id: str) -> bool:
+        """The summary and the stored log of the check's job (no log without output or when the capture fails); False
+        when the VM did not answer for the job (HOT-45: its timeline is not asked for then)."""
         shell = self.workvms.deps.shell_for(vm)
-        with contextlib.suppress(WorkVmError):
+        answered = True
+        try:
             piece = jobs.parse_piece(
                 await shell(
                     jobs.wait_argv(job_id, None, TAIL_CHARS * 4, 0),
@@ -889,6 +895,9 @@ class Area:
                 ),
                 limit=TAIL_CHARS * 4,
             )
+        except WorkVmError:
+            answered = False
+        else:
             found.summary = summarize(jobs.text(piece.body)[-TAIL_CHARS:])
             found.output_bytes = max(found.output_bytes, piece.output_bytes)
             found.duration_ms = max(found.duration_ms, piece.duration_ms)
@@ -901,14 +910,39 @@ class Area:
                 )
             except Exception as error:  # the status keeps the state; the log line keeps the fact
                 self.log(f"runner.ci capture_failed check_id={found.check_id} error={type(error).__name__}")
+        return answered
+
+    async def _remember(self, vm: WorkVm, found: Check, job_id: str, ended: datetime, *, silent: bool) -> None:
+        """The memory timeline of the check's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`), under
+        the session that bears the check: the runner's window is the job's start and `ended` (taken before the log
+        capture, which may take minutes); without a start time it began `duration_ms` before `ended`. A VM whose alarm
+        is raised, or that did not answer for the job just before (`silent`), is not asked (HOT-45, like
+        `WorkVms._remember`): the check has no timeline, and the log line says why."""
+        if silent or vm.id in self.workvms.alerted:
+            self.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
+            return
+        started = found.job_started_at or ended - timedelta(milliseconds=found.duration_ms)
+        await jobmemory.remember(
+            self.workvms.deps.shell_for(vm),
+            self.workvms.deps.report_memory,
+            self.log,
+            job_id=job_id,
+            run_id=None,
+            workvm_id=vm.id,
+            session_id=found.owner.session_id,
+            started_at=min(started, ended),
+            ended_at=ended,
+        )
 
     async def _finish(self, vm: WorkVm, found: Check) -> None:
-        """Keep the log, delete the VM (runs on every path, module docstring step 4)."""
+        """Keep the log and the memory timeline, delete the VM (runs on every path, module docstring step 4)."""
         if found.state not in FINAL:
             found.end("error", reason="vm_lost")  # the task was cancelled while the job ran
+        ended = self.workvms.deps.now()  # the job's end, before the log capture takes its time
         try:
             if found.job_id is not None:
-                await self._keep(vm, found, found.job_id)
+                answered = await self._keep(vm, found, found.job_id)
+                await self._remember(vm, found, found.job_id, ended, silent=not answered)
         finally:
             await self.workvms.delete(vm, reason="ci_ended")
             self._closed(found)
@@ -973,7 +1007,8 @@ class Area:
             or TARGET.fullmatch(target) is None
             or result not in RESULTS
             or not isinstance(detail, dict)
-            or tuple(sorted(detail)) != tuple(sorted(DETAIL_KEYS))
+            or set(detail) not in (set(DETAIL_KEYS), set(DETAIL_KEYS) - {"job_id"})
+            or not (detail.get("job_id") is None or jobs.JOB_ID_RE.fullmatch(str(detail["job_id"])))
         ):
             raise LinkRefused("request_invalid")
         item = {
@@ -982,7 +1017,7 @@ class Area:
             "task_id": task,
             "target_kind": "ci_job",
             "target_id": target,
-            "detail": {key: detail[key] for key in DETAIL_KEYS},
+            "detail": {key: detail[key] for key in DETAIL_KEYS if key in detail},
         }
         await self.enqueue_audit(item)
         return {}

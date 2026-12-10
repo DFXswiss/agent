@@ -1633,6 +1633,13 @@ open `workvm.request`; a stopped one (paused session) reads "stopped – starts 
 A run whose own last event still says running while its operation is `failed` with `device_failed` is shown
 cancelled with "Reason: the device failed" / "Grund: Gerät ausgefallen" (the hub cannot write the encrypted run
 event; the operation state wins, ADR-087 §5).
+An ended test run and an ended `workvm.run` job of a work VM (not of a dedicated Mac, which records none) offer their
+memory timeline (JOB-TIMELINE, 08-monitoring.md §4.1) on their chat card, where the session page shows its runs
+(ADR-642): a button opens it below the card and only then reads it
+(`GET /v1/monitoring/job`, rights of the session's workgroup): the hub's peak, highest pressure and most cores
+(`summary`, E-58), a marker when the OOM killer ended the job, the charts of the job's bytes with the VM's MemAvailable,
+of the VM's memory pressure (percent) and of the cores the job used; a missed point is a gap, never 0. A job without a
+timeline yet (it reaches the hub a few seconds after the end) gets a note and the task tabs' "Reload".
 
 ### 5.4b Platform browser (KOR-44, ADR-085)
 
@@ -1768,7 +1775,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   when it was queued; per check its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out,
   cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
   ended (the log viewer of §5.2, text only, one page at a time). There is no live log: a running check shows "After
-  the end".
+  the end". An ended check that names its job (`job_id`) also offers the job's memory and CPU timeline below its row
+  (JOB-TIMELINE, 08-monitoring.md §4.1), like the card of a test run (§5.4a): the tab is the check's one place for it.
 - **Source.** The verified, decrypted `ci.check` events of the task (`core/ci/checks.ts`): the newest four pages of the
   kind for the task (with `ref` = the run for one head) are read when the tab opens, the live channel adds the rest. A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
@@ -1947,25 +1955,31 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   and a stopped synchronisation, free capacity as the rest of the memory bar, the prepared VMs and the capacity badge;
   the history of each in its charts.
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
-  last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
-  bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
-  load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
-  VMs, in cores; since Release 44 the load shown follows the admission's idle-core verdict - at most the bound while a
-  session still finds an idle core, over it when none is idle, 05-runner.md §3.4) – the CPU bar red while the CPU is
-  over its bound, the memory bar red while the hub names the really free memory (or an older runner's VM slots) short
-  (`capacity_reasons`, CAPACITY-STATE; the figures and both verdicts are the hub's `memory_use` and `cpu_use`) – and
+  last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, first the
+  device's **load** (rule E-71, ADR-819 §10): its one load score in percent ("Load 63%", the number the hub places new
+  sessions by) with its two inputs as two bars of one style, one under the other – the CPU use and the RAM use of the
+  whole device ("CPU 63% in use", "Memory of the device 47% in use"; they carry no verdict and are never red; each
+  percentage is written for the locale through `Intl`, `formatPercent`, §12.3c C10) –, all
+  read from the hub's `load` of the row; a score the hub does not count as fresh (`load.fresh`, the client judges no
+  age) is greyed with "no current measurement", a device that never reported one shows a dash ("Load –"); no second
+  card, list or page shows the score. Then the memory bar of the VM budget ("229 of 488 GiB memory in use"), red
+  while the hub names the really free memory (or an older runner's VM slots) short
+  (`capacity_reasons`, CAPACITY-STATE; the figure and its verdict are the hub's `memory_use`: room, not load) – and
   under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
   ("16.4 of at most 56 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB"; the queue only while VMs wait), so measured use
   and promise stand apart, the **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2) with what the hub found
-  short (one "Capacity low: …" for the host - "CPU", "memory", "CPU and memory", "VM places" -, then "All VM places
+  short (one "Capacity low: …" for the host - "memory", "VM places" -, then "All VM places
   promised" and "VMs waiting for memory", joined by " · "; red while the host itself is short, amber for the promise
   and the queue alone; the plain "Capacity low" from a hub that names no reasons; the client decides no reason itself,
-  and both bars take their red from the same reasons) and its (i): the rule with the device's load, bound, really free
-  memory, promise, queue and threshold, each with the hub's verdict (the load per core in percent when the runner does
-  not report its cores; a hub that names no reasons is said to be older instead; an (i) still open when a poll ends the
+  and the memory bar takes its red from the same reasons; the CPU is no reason of the warning any more - the reason
+  `cpu` ended with E-71, and a hub that still names it is read without it) and its (i): the rule with the device's
+  really free memory, promise, queue and threshold, each with the hub's verdict (a hub that names no reasons is said
+  to be older instead; an (i) still open when a poll ends the
   warning stays and says that the warning has ended); the fleet page (`/platform/fleet`) names the same reasons in its badge, the
-  queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and the details CPUs
-  (only while there is no CPU bar, which names the cores; §12.3b), free disk (only while there is no disk bar), running
+  queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and on the page of
+  one device (`/platform/fleet/:device`) beside the badge
+  the device's load score through the card's own component (`LoadFigure`, `web/tests/ui/one-place.test.tsx`), and the
+  details CPUs (always: the CPU bar shows percent and names no cores), free disk (only while there is no disk bar), running
   VMs, active sessions and the limits "sessions per VM" and "VMs" (ADR-075; the VMs themselves with their workgroup and
   "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
@@ -2050,7 +2064,8 @@ all still shown, in these places:
   "needs attention first", name, most VMs, highest CPU use and highest memory use, and the filters state (visible),
   kind and "needs attention" (behind "More filters").
 - **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
-  capacity-low badge, the age of its values, version, uptime, the last contact as a relative time with the exact
+  capacity-low badge, the load score beside it ("Load 63%", the hub's `load`, ADR-819 §10, through the component of
+  the device card; the landing page and the full list do not show it), the age of its values, version, uptime, the last contact as a relative time with the exact
   time on demand, CPU, memory, disk, network, the organizations) and its VMs in the six groups, each a disclosure
   with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory
   raised an alarm – or the address names it (`?pool=1`); a search (kind, state, organization, workgroup) and a filter
@@ -2069,7 +2084,7 @@ The data behind these three pages, as the hub delivers it (where each value stan
 - Every device of the platform, platform and org devices of every org, newest enrolment first: name (the decrypted
   label where the admin reads the device's org, else the runner's hardware name, else "Device without a readable
   name" with the copy control of its ID), kind, state other than active, online/offline, reachable, capacity-low
-  badge, version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
+  badge, the load score ("Load 63%", the hub's `load`, ADR-819), version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
   disk as used of present, network (the hub's rate of the newest sample, else totals), the owning org of an org device
   or the orgs a platform device serves. The hub's `summary`: devices, online, VMs of the whole platform, counted
   before any cap; its figures stand at the top of `/platform/fleet`.
@@ -2137,7 +2152,7 @@ The data behind these three pages, as the hub delivers it (where each value stan
   is offered only while an eligible device can run a sign-in (`can` of `GET /v1/me/devices`, which the hub computes:
   `github.device_flow` or `github.operator`, or no GitHub ways at all from an older runner; KOR-65), and the flow lists
   only such devices; otherwise the section says the sign-in is not set up and offers the token alone.
-- **Release (ADR-636, KONZEPT E-71 point 1B):** a connected account shows checkboxes of the workgroups of the user's
+- **Release (ADR-636, KONZEPT E-72 point 1B):** a connected account shows checkboxes of the workgroups of the user's
   organizations with explicit access (and those it is released to already); "Save the release" opens the primary
   record, replaces its sealed `use {wgs}` and stores it again as the user with `expected_version` (one retry after a
   concurrent write; `core/github/release.ts`). The agents of the user's tasks act with the account only in the checked
@@ -2456,7 +2471,18 @@ telegram connect` on its own command line with the token on stdin, never in a co
   of the newest sample (`net_rx_rate`/`net_tx_rate`),
   else the totals; memory and disk the hub's shares of the sample (`mem_share`, `disk_share`), the context % the hub's
   `context_share` of the session; the cost is the hub's `cost_micro_usd` shown in USD (presentation only). A value is
-  greyed with its age once the client clock is past the hub's `stale_at` of its sample.
+  greyed with its age once the client clock is past the hub's `stale_at` of its sample. Their charts add "Memory in
+  the VM" (`guest_mem_available_bytes` against `guest_mem_total_bytes` over the chosen range, raw or rollups;
+  `08-monitoring.md` §1.1): the row shows the newest value inside, the chart its course, the "Memory" chart stays the
+  host's footprint.
+- CPU health of a VM and a work VM (CPU-HEALTH, 08-monitoring.md §1 and §6): on its row the badge of the hub's
+  `cpu_state` ("CPU: Enough reserve", "tight", "full"), the CPU pressure, the load and, for a work VM, the busy share of
+  its vCPUs and of its job limit (vCPUs − 1); a workgroup VM's busy time stands once, in its "CPU" cell (a work VM's
+  "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "not measured", like the memory
+  inside the VM. The badge is a judgement of the sample: a row whose sample turned stale shows none. The charts add the
+  CPU pressure ("CPU pressure", PSI some avg10) and the load and, for a work VM only, "CPU busy" (the busy share of its
+  vCPUs and of its job limit); a workgroup VM's busy time is its "CPU" chart, so it has no second one. The stall counter
+  (`cpu_psi_some_total_usec`) is stored and selectable but has no chart of its own: the CPU pressure is charted once.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a listed VM (their row's `vm_id`: mostly paused sessions without a VM and sessions being continued) are not
   shown on the monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or

@@ -36,7 +36,7 @@ and [ADR-088](../adr/088-full-subagents-and-limits-as-settings.md), reviewed wit
    `triggered_by` and personal connections.
 
    Later change to decisions 3-6 ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md),
-   [KONZEPT E-71](../KONZEPT.md#e-71), owner decision 2C): a session reads only its own workgroup and the organization
+   [KONZEPT E-72](../KONZEPT.md#e-72), owner decision 2C): a session reads only its own workgroup and the organization
    level, whoever instructs it; another workgroup answers `forbidden` (`queries.rights.OWN_ONLY`). There is no
    intersection with the instructing person any more, and an unknown person narrows nothing further. `acting.stamp`
    keeps the person of the turn for the audit only (`triggered_by`); it decides neither reads nor connections.

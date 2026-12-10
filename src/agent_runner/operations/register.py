@@ -15,7 +15,7 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `invalid.type` (a guest-rejected request may name anything; the params event keeps the exact type);
 - `requested_at` of the journal record when it is a contract time, else the device time;
 - `triggered_by` (KOR-47, ADR-078 sections 2 and 6): the acting user stamped at the receipt (`operation.actor_id`,
-  `credentials.acting`, HOT-14), for the audit only (KONZEPT E-71, ADR-636); left out without one, and left out for
+  `credentials.acting`, HOT-14), for the audit only (KONZEPT E-72, ADR-636); left out without one, and left out for
   a `subagent.request` or `subagent.instruct` of a typed turn (`CHILD_TYPES`): the hub hands that person to a child
   on another device (ADR-631 section 7, `subagents.remote`), and a typed turn's writer is a guess that is never passed
   on to a child (ADR-636 point 5, as `subagents.turns.passed_on` for a child on this device);

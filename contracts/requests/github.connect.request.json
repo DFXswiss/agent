@@ -34,7 +34,7 @@
     },
     "release_wg": {
       "$ref": "../common.json#/$defs/uuid",
-      "description": "store the connection released to this workgroup as well (KONZEPT E-71 point 1B, ADR-636): the agents of the requesting user's tasks there act with it at once; ignored for a company account (org_id)"
+      "description": "store the connection released to this workgroup as well (KONZEPT E-72 point 1B, ADR-636): the agents of the requesting user's tasks there act with it at once; ignored for a company account (org_id)"
     }
   },
   "required": [],

@@ -7,6 +7,7 @@ schema; every outbox item against `outbox/<kind>.json` when it is pushed.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -722,6 +723,76 @@ def test_a_late_final_answer_pings_operation_finished(rig: Rig) -> None:
         await kit_.pipeline.process(op_id)
         assert kit_.notified == [op_id]
         assert len(kit_.guest.answers()) == 1  # the late answer is still given (get_operation reads it)
+
+    run(rig, body)
+
+
+def test_a_late_end_after_a_hub_restart_or_a_failure_pings_operation_finished(rig: Rig) -> None:
+    """A main session that waits for its wake (`pings.wake`) gets the notice whatever the end: an operation the hub
+    registers only once it is back after a restart, and one whose executor fails."""
+
+    async def body(env: Any) -> None:
+        async def exists(_ctx: OperationContext) -> dict[str, Any]:
+            raise OperationFailed("branch_exists")
+
+        kit_, _ = await comment_kit(env, executors={"github.create_branch": exists})
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        await kit_.age(op_id, 25)  # the MCP call already returned `pending`
+        kit_.hub.unreachable = 2  # the hub restarts: the registration is retried until it answers
+        await kit_.pipeline.process(op_id)
+        assert ((await kit_.op(op_id)).state, kit_.notified) == ("succeeded", [op_id])
+        failed_id = await kit_.request(sid, "github.create_branch", {"repo": REPO, "branch": "x", "from": "main"})
+        await kit_.age(failed_id, 25)
+        await kit_.pipeline.process(failed_id)
+        failed = await kit_.op(failed_id)
+        assert (failed.state, failed.error_code) == ("failed", "branch_exists")
+        assert kit_.notified == [op_id, failed_id]
+
+    run(rig, body)
+
+
+def test_a_daemon_that_stops_after_the_notice_sends_it_again_after_its_start(rig: Rig) -> None:
+    """The notice goes out before the answer is marked answered: a daemon that stops in between (here: while the
+    notifier runs) leaves `answered_at` empty, and the next daemon delivers the answer again and sends the notice
+    again (the ping ID is stable per operation, `pings.op_finished`), so a session waiting for its wake is not left
+    waiting."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        await kit_.age(op_id, 25)
+
+        async def stopping(_context: Any, _op: Any) -> None:
+            raise asyncio.CancelledError
+
+        kit_.pipeline.notify = stopping
+        with pytest.raises(asyncio.CancelledError):
+            await kit_.pipeline.process(op_id)
+        assert (await kit_.op(op_id)).answered_at is None
+        notified: list[str] = []
+
+        async def record(_context: Any, op: records.Operation) -> None:
+            notified.append(op.id)
+
+        restarted = Pipeline(
+            kit_.kit.session_env,
+            client=env.sync.client,
+            sealer=env.sync.pusher.sealer,
+            executors={"task.set_title": ok},
+            notify=record,
+            sleep=env.clock.sleep,
+        )
+        await restarted.process(op_id)
+        assert notified == [op_id]
+        assert (await kit_.op(op_id)).answered_at is not None
+        await restarted.process(op_id)  # answered: nothing more
+        async with env.pool.connection() as conn:  # delivered again by the same daemon: the notice went out once
+            await records.update(conn, op_id, answered_at=None)
+        await restarted.process(op_id)
+        assert notified == [op_id]
+        assert (await kit_.op(op_id)).answered_at is not None
 
     run(rig, body)
 

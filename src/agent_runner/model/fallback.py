@@ -62,7 +62,7 @@ operator's pool by the rules of ADR-052) and, as soon as a valid access is there
 renewal sentence (`RENEWED`) - no person needs to write anything; the held prompts follow it in their order. The
 sentence has the platform's sender line (`LINE`) and is recorded first with the person of the interrupted turn and its
 typed flag (`acting.continue_turn`, audit `session.continued`; HOT-51 point 7): the continued turn names that person in
-the audit only, its connections follow the task (the owner's released records, KONZEPT E-71, ADR-636). Towards a hub
+the audit only, its connections follow the task (the owner's released records, KONZEPT E-72, ADR-636). Towards a hub
 with `model_fallback.api >= 2` the audit `session.model_switched` with the cause `renewed` (metadata only) gives the
 task its quiet line. After `revocation.MAX_TRIES` continuations without a successful answer, without a valid access
 within `revocation.WAIT_S`, or when the session ended, the refusal is given up: the error stays visible as before and
@@ -496,7 +496,7 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
     """Continue the refused session on its valid access: the renewal sentence (or, for a model the former access did
     not cover, the model sentence; its prompt ID stable per refusal and try) with the platform's sender line, recorded
     first with the person of the interrupted turn (`acting.turn_actor`, HOT-51 point 7: the continued turn keeps that
-    person for the audit; its access follows the task, KONZEPT E-71), then the audit lines; True while it must be
+    person for the audit; its access follows the task, KONZEPT E-72), then the audit lines; True while it must be
     tried again (it is no longer idle, its VM or guest cannot be reached now)."""
     env: SessionEnv = deliverer.env
     async with deliverer.lock(session_id):

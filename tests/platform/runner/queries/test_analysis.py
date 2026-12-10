@@ -2,7 +2,7 @@
 `list_workgroup_operations` and `get_metrics` through the real read path (journal record -> handler -> tool ->
 `platform.read` event, audit, answer) in the fixture org of `kit.py`, with the hub's device routes of
 `analysis_kit.AnalysisHub`. Each tool reads one workgroup under the read scope of ADR-089 as amended by ADR-636 (the
-own workgroup for every session, whoever instructs it, a process analysis too (KONZEPT E-71 point 2C); the profile's
+own workgroup for every session, whoever instructs it, a process analysis too (KONZEPT E-72 point 2C); the profile's
 reach), passes paging and grouping through,
 drops every hub row that does not have the contract's form (audit details only as flat tokens) and maps the hub's
 refusals. Every result is checked against `contracts/mcp/tools/<tool>.output.json` by the kit."""
@@ -10,8 +10,10 @@ refusals. Every result is checked against `contracts/mcp/tools/<tool>.output.jso
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -222,6 +224,17 @@ def test_a_guest_before_hot_33_sees_repo_read_only_as_repo_not_accessible(rig: R
     analysis(rig, body)
 
 
+def test_get_metrics_takes_every_series_of_its_contract() -> None:
+    """The metrics `get_metrics` accepts are those of its contract and of the device route it reads, the memory inside a
+    VM or work VM (08-monitoring.md section 1.1) included."""
+    contracts = Path(__file__).parents[4] / "contracts"
+    tool = json.loads((contracts / "mcp" / "objects.json").read_text(encoding="utf-8"))
+    route = json.loads((contracts / "api" / "device-workgroup-metrics.request.json").read_text(encoding="utf-8"))
+    assert set(tool["$defs"]["input_get_metrics"]["properties"]["metric"]["enum"]) == analysis_api.METRICS
+    assert set(route["properties"]["metric"]["enum"]) == analysis_api.METRICS
+    assert {"guest_mem_available_bytes", "mem_psi_full_avg60", "oom_kills"} <= analysis_api.METRICS
+
+
 def test_a_guest_without_adr_631_sees_device_short_as_upstream_error(rig: Rig) -> None:
     """`subagents.guest_features.MOVES`: a guest without the change ADR-631 knows no `device_short`; one with it reads
     the code as it is, and a guest before HOT-33 gets the same older code."""
@@ -281,7 +294,7 @@ def test_get_metrics_reads_a_series_of_an_entity_of_the_workgroup(rig: Rig) -> N
 def test_the_read_scope_of_adr_636_holds_for_every_tool(rig: Rig) -> None:
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)
-        # an ordinary session reads only its own workgroup, whoever instructs it (KONZEPT E-71 point 2C)
+        # an ordinary session reads only its own workgroup, whoever instructs it (KONZEPT E-72 point 2C)
         for person in (None, ALICE, BOB):
             await k.instruct(sid, person)
             for tool in TOOLS:
@@ -407,7 +420,7 @@ def test_a_hub_without_the_routes_needs_an_update(rig: Rig) -> None:
 
 
 def test_a_process_analysis_reads_only_its_own_workgroup(rig: Rig) -> None:
-    """KONZEPT E-71 point 2C: a session reads only its own workgroup and the organization level, a process analysis
+    """KONZEPT E-72 point 2C: a session reads only its own workgroup and the organization level, a process analysis
     too - neither figures nor content of another workgroup its task owner may read."""
 
     async def body(k: RKit, hub: AnalysisHub) -> None:

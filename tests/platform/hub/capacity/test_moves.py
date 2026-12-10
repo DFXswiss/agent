@@ -1,6 +1,6 @@
 """U-HUB-capacity (ADR-631 implementation step 3): a task moves off a device short of room while another has room.
 
-The scene: the scene's device `S` (short: CPU over its bound and a work start waiting longer than 60 s in its VM
+The scene: the scene's device `S` (short: its capacity warning on and a work start waiting longer than 60 s in its VM
 queue), the scene's other device `B` and, where a test needs them, two more devices of the organization. A task is
 created on `S` while the others are away. The job `capacity.rebalance`, the prompt path and the end of a released
 session run through the hub's real code (the device state, the outbox and the registration through the signed device
@@ -26,15 +26,16 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import jobs as capacity_jobs
 from agent_hub.capacity import marks, rebalance, room
 from agent_hub.config import ConfigError, load_config
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.db.pool import transaction
 from agent_hub.failover import sweep, watchdog
+from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import placement
 from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import PushContext
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
-from agent_hub.scheduler.core import CPU_STEP_PCT
+from agent_hub.scheduler.core import LOAD_FRESH_SECONDS
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -55,9 +56,8 @@ SHORT = {
     "vm_slots_free": 1,
     "pool_ready": 0,
     "memory_free_mib": 1000,
-    "cpu_load_pct": 180,
-    "cpu_load_max_pct": 100,
 }
+"""A capacity whose warning is on: less than a tenth of the RAM above the reserve is free."""
 ROOM = {
     "vm_memory_budget_mib": 32768,
     "vm_memory_used_mib": 8192,
@@ -65,9 +65,10 @@ ROOM = {
     "vm_slots_free": 7,
     "pool_ready": 2,
     "memory_free_mib": 40000,
-    "cpu_load_pct": 20,
-    "cpu_load_max_pct": 100,
 }
+"""A capacity whose warning is off."""
+WARNING = {"vm_memory_budget_mib": 500000}
+"""Over `ROOM`: the capacity warning is on, although the free RAM covers a task."""
 CLASS_TYPES = {
     "write": "github.comment",
     "run": "test.run",
@@ -432,7 +433,7 @@ def _short_now(moves: Moves) -> tuple[bool, set[str]]:
 
 
 def test_a_queue_entry_is_judged_as_the_scheduler_judges_it(moves: Moves) -> None:
-    """Review 2 of ebf0ca3: each entry is judged by the scheduler's `load.waited_long` - aged at the sample's `ts`, not
+    """Review 2 of ebf0ca3: each entry is judged by `room.waited_long` - aged at the sample's `ts`, not
     the hub's clock, and an unreadable `since` (an impossible date the outbox body accepts) proves no wait and never
     raises, so neither the round nor a prompt fails; the other entries are still judged. Entries that are no list prove
     no wait either."""
@@ -448,7 +449,7 @@ def test_a_queue_entry_is_judged_as_the_scheduler_judges_it(moves: Moves) -> Non
     assert _short_now(moves) == (False, set())
     broken = {"kind": "work", "task_id": task, "since": "2026-02-31T00:00:00.000Z"}
     slow = {"kind": "work", "task_id": None, "since": format_time(moves.now() - timedelta(seconds=120))}
-    assert room.slow_work({"stale": False, "ts": format_time(moves.now()), "entries": {"work": [slow]}}) == []
+    assert room.slow_work((moves.now(), {"work": [slow]})) == []
     moves.desk.execute(
         "UPDATE hub.device_vm_queue SET ts = %s, entries = %s WHERE device_id = %s",
         moves.now(),
@@ -460,11 +461,90 @@ def test_a_queue_entry_is_judged_as_the_scheduler_judges_it(moves: Moves) -> Non
     assert moves.mark(session).target == moves.room.id
 
 
+SAMPLED = parse_time("2026-12-07T12:00:00.000Z")
+LONG = {"kind": "work", "since": "2026-12-07T11:58:00.000Z"}
+CI_LONG = {**LONG, "kind": "ci"}
+WORK_AND_CI = frozenset({"work", "ci"})
+
+
+@pytest.mark.parametrize(
+    ("entry", "kinds", "slow"),
+    [
+        (LONG, room.WORK_KINDS, True),
+        ({**LONG, "since": "2026-12-07T11:59:00.000Z"}, room.WORK_KINDS, False),  # 60 s: not longer than the bound
+        ({**LONG, "since": "2026-12-07T11:58:59.999Z"}, room.WORK_KINDS, True),
+        (CI_LONG, room.WORK_KINDS, False),  # a test run waits behind work starts only
+        (CI_LONG, WORK_AND_CI, True),  # a CI check waits behind work and CI starts
+        (LONG, frozenset({"ci"}), False),
+        ({**CI_LONG, "since": "2026-12-07T11:59:30.000Z"}, WORK_AND_CI, False),
+        ({**LONG, "since": "2026-02-31T00:00:00.000Z"}, room.WORK_KINDS, False),  # an impossible date
+        ({**LONG, "since": 5}, room.WORK_KINDS, False),
+        ({"kind": "work"}, room.WORK_KINDS, False),
+        ("work", room.WORK_KINDS, False),
+        (None, room.WORK_KINDS, False),
+    ],
+)
+def test_waited_long_counts_the_kinds_it_is_given_and_never_raises(
+    entry: object, kinds: frozenset[str], slow: bool
+) -> None:
+    """One entry of a queue is slow when it is a start of one of the kinds asked for that had waited longer than
+    `SLOW_QUEUE_SECONDS` at the sample; an entry of another shape or with an unreadable `since` proves no wait."""
+    assert room.waited_long(SAMPLED, entry, kinds) is slow
+    assert bool(room.slow_work((SAMPLED, [entry]), kinds)) is slow
+    assert room.slow_work(None, kinds) == []
+
+
+OUT_OF_RANGE = ("9999-12-31T23:59:59.999Z", "0001-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z")
+"""Sample times the outbox's pattern accepts that lie far outside the stale bound of the hub's clock."""
+
+
+def _queues(moves: Moves, *devices: Actor) -> dict[str, room.Queue]:
+    """`room.fresh_queues` of the devices as the hub reads them now, by device ID."""
+    with moves.desk.hub.pool.connection() as connection:
+        found = room.fresh_queues(connection, [UUID(device.id) for device in devices], moves.now())
+    return {str(device_id): queue for device_id, queue in found.items()}
+
+
+def test_a_sample_is_fresh_within_the_stale_bound_behind_or_ahead(moves: Moves) -> None:
+    """A queue counts while its sample lies within the monitoring's stale bound of the hub's clock, behind or ahead
+    (`room.fresh_queues`); the row of a device that reported none is absent, and a stale row of one device changes
+    nothing for another."""
+    moves.desk.online(moves.short, SHORT)
+    moves.queue(moves.room)
+    assert set(_queues(moves, moves.short, moves.room)) == {moves.room.id}
+    shifts = ((-STALE_SECONDS, True), (-STALE_SECONDS - 1, False), (STALE_SECONDS, True), (STALE_SECONDS + 1, False))
+    for shift, fresh in shifts:
+        sampled = moves.now() + timedelta(seconds=shift)
+        moves.queue(moves.short, waited=900, ts=sampled)
+        found = _queues(moves, moves.short, moves.room)
+        assert set(found) == ({moves.short.id, moves.room.id} if fresh else {moves.room.id}), shift
+        assert _short_now(moves)[0] is fresh, shift
+        if fresh:
+            assert found[moves.short.id][0] == sampled
+            assert isinstance(found[moves.short.id][1], list)
+
+
+@pytest.mark.parametrize("ts", OUT_OF_RANGE)
+def test_a_sample_time_out_of_range_never_breaks_a_round_or_a_prompt(moves: Moves, ts: str) -> None:
+    """The outbox accepts any `ts` of its pattern. The database judges the stored time, so such a row is no fresh
+    queue: its device is not short, neither the round nor a prompt raises or asks for a release, and the row of
+    another device is judged as before."""
+    task, session = moves.task()
+    moves.make_short()
+    moves.queue(moves.room)
+    moves.desk.execute("UPDATE hub.device_vm_queue SET ts = %s::timestamptz WHERE device_id = %s", ts, moves.short.id)
+    assert set(_queues(moves, moves.short, moves.room)) == {moves.room.id}
+    assert _short_now(moves) == (False, set())
+    assert moves.run() == 0
+    moves.prompt(task)
+    assert moves.mark(session).requested_at is None
+
+
 def test_no_device_with_room_keeps_the_task(moves: Moves) -> None:
-    """The other device is over its bound too, or its free RAM does not cover the task's work VM."""
+    """The other device's capacity warning is on too, or its free RAM does not cover the task's work VM."""
     _task, session = moves.task()
     moves.make_short()
-    moves.desk.online(moves.room, {**ROOM, "cpu_load_pct": 150})
+    moves.desk.online(moves.room, {**ROOM, **WARNING})
     assert moves.run() == 0
     moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 2000})
     assert moves.run() == 0
@@ -507,40 +587,45 @@ def test_a_disconnected_short_device_is_not_asked(moves: Moves) -> None:
     assert moves.mark(session).target == moves.room.id
 
 
-def test_starts_in_flight_make_a_device_short(moves: Moves) -> None:
-    """ADR-626's `cpu_over`: the CPU load the device reports is within its bound and its memory is not short, so a
-    slow work start alone does not make it short; a start in flight on it (`SESSION_LOAD_PCT` over its 4 cores) puts
-    its load over the bound, and the task moves."""
+def test_a_slow_work_start_or_a_full_load_alone_does_not_make_a_device_short(moves: Moves) -> None:
+    """Short is the capacity warning with a slow work start (ADR-631 section 1 as ADR-819 amended it): while the
+    warning is off, a slow work start does not make the device short, whatever its load score - the score orders the
+    devices for a new session and is no part of short -, and neither do starts in flight on it; with the warning on,
+    the task moves."""
     _task, session = moves.task()
-    moves.desk.online(moves.short, {**ROOM, "cpu_load_pct": 90, "cpus": 4})
+    moves.desk.online(moves.short, ROOM, load=(100, 100))
     moves.queue(moves.short)
-    with moves.desk.hub.pool.connection() as connection:
-        found = room.device(connection, moves.short.id, moves.now())
-    assert (found.starting, room.is_short(found)) == (0, False)
+    assert _short_now(moves)[0] is False
     assert moves.run() == 0
     moves.desk.offline(moves.room)
-    moves.desk.started()
+    moves.desk.started()  # a start in flight on `S`
     moves.desk.online(moves.room, ROOM)
-    with moves.desk.hub.pool.connection() as connection:
-        found = room.device(connection, moves.short.id, moves.now())
-    assert (found.starting, found.candidate().cpu_over, room.is_short(found)) == (1, True, True)
+    assert _short_now(moves)[0] is False
+    assert moves.run() == 0
+    moves.desk.online(moves.short, {**ROOM, **WARNING}, load=(5, 5))
+    assert _short_now(moves)[0] is True
     assert moves.run() == 1
     assert moves.mark(session).requested_at is not None
 
 
-def test_less_than_one_headroom_step_or_memory_short_is_no_room(moves: Moves) -> None:
-    """A candidate has room only at least one headroom step (`CPU_STEP_PCT`) below its CPU bound and not short of
-    memory, even when its free RAM covers the task (ADR-626's terms)."""
+def test_a_device_with_its_warning_on_or_without_a_fresh_score_is_no_room(moves: Moves) -> None:
+    """A candidate has room only while it is eligible for the task as the scheduler judges it - its load score is
+    fresh (ADR-819 section 6) - and its capacity warning is off, even when its free RAM covers the task."""
     _task, session = moves.task()
     moves.make_short()
-    moves.desk.online(moves.room, {**ROOM, "cpu_load_pct": 100 - CPU_STEP_PCT + 1})
-    assert moves.run() == 0
-    moves.desk.online(moves.room, {**ROOM, "vm_memory_budget_mib": 500000})
+    moves.desk.online(moves.room, {**ROOM, **WARNING})
     with moves.desk.hub.pool.connection() as connection:
-        assert room.device(connection, moves.room.id, moves.now()).capacity.memory_short
+        assert room.device(connection, moves.room.id, moves.now()).capacity.low
     assert moves.run() == 0
+    moves.desk.online(moves.room, ROOM)
+    moves.desk.execute(
+        "UPDATE hub.device SET load_measured_at = %s WHERE id = %s",
+        moves.now() - timedelta(seconds=LOAD_FRESH_SECONDS + 1),
+        moves.room.id,
+    )
+    assert moves.run() == 0  # its score is stale: nothing is known about its load
     assert moves.mark(session).requested_at is None
-    moves.desk.online(moves.room, {**ROOM, "cpu_load_pct": 100 - CPU_STEP_PCT})
+    moves.desk.online(moves.room, ROOM, load=(100, 100))  # a fresh score, however high
     assert moves.run() == 1
     assert moves.mark(session).requested_at is not None
 
@@ -1294,7 +1379,7 @@ def test_the_next_session_goes_elsewhere_when_the_target_has_no_room_any_more(mo
     moves.make_short()
     moves.prompt(task)
     assert moves.mark(session).target == moves.room.id
-    moves.desk.online(moves.room, {**ROOM, "cpu_load_pct": 150})
+    moves.desk.online(moves.room, {**ROOM, **WARNING})
     moves.answer(session, "releasing")
     moves.end(session)
     assert moves.mains(task)[1][2] == third.id
@@ -1907,8 +1992,9 @@ def test_busy_to_a_cut_moves_the_task_after_its_turn(moves: Moves) -> None:
 
 
 def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_booked(moves: Moves) -> None:
-    """`S` short with four idle tasks, one of them pinned; `B` ranks first and has room for one task (4 GiB each),
-    `C` has room for two, `D` is over its bound. Round one: the longest unused task books `B`, the second goes to `C`
+    """`S` short with four idle tasks, one of them pinned; `B` has the lowest load score among the devices with room
+    and has room for one task (4 GiB each), `C` has room for two, `D`'s capacity warning is on, so its still lower
+    score counts for nothing. Round one: the longest unused task books `B`, the second goes to `C`
     (`B` is booked), the pinned one stays, the fourth waits for the next round (two per device and round); round two
     asks for it on `C`, where one task is booked already."""
     second = moves.device()
@@ -1919,18 +2005,19 @@ def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_boo
         moves.desk.hub.clock.advance(1)
     pinned_task, pinned = tasks[2]
     moves.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", moves.short.id, pinned_task)
-    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000, "vm_slots_free": 7})
-    moves.desk.online(second, {**ROOM, "memory_free_mib": 9000, "vm_slots_free": 3})
-    moves.desk.online(full, {**ROOM, "memory_free_mib": 9000, "cpu_load_pct": 190})
-    moves.make_short()
+
+    def report() -> None:
+        moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000, "vm_slots_free": 7}, load=(20, 10))
+        moves.desk.online(second, {**ROOM, "memory_free_mib": 9000, "vm_slots_free": 3}, load=(30, 40))
+        moves.desk.online(full, {**ROOM, **WARNING, "memory_free_mib": 9000}, load=(5, 5))
+        moves.make_short()
+
+    report()
     assert moves.run() == 2
     targets = [moves.mark(session).target for _task, session in tasks]
     assert targets == [moves.room.id, second.id, None, None]
     moves.desk.hub.clock.advance(rebalance.INTERVAL_SECONDS)  # the next round
-    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000, "vm_slots_free": 7})
-    moves.desk.online(second, {**ROOM, "memory_free_mib": 9000, "vm_slots_free": 3})
-    moves.desk.online(full, {**ROOM, "memory_free_mib": 9000, "cpu_load_pct": 190})
-    moves.make_short()
+    report()
     assert moves.run() == 1
     assert moves.mark(tasks[3][1]).target == second.id
     assert moves.mark(pinned).requested_at is None

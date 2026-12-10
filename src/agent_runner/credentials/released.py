@@ -6,7 +6,7 @@ task of the owner - the one check of `dfx.debug` (ADR-110 section 3) and of the 
 record of `kind`, or raises `CheckFailed` with the remedy of `texts` (E-05):
 
 - the operation belongs to a task of the owner (`session.owner_id`) - `rights_denied` `owner_unknown` for a session
-  whose owner is not known. Who started the turn plays no part (KONZEPT E-71, point 3A for the debug sign-in, ADR-636):
+  whose owner is not known. Who started the turn plays no part (KONZEPT E-72, point 3A for the debug sign-in, ADR-636):
   the agent acts as the agent of its task, so a prompt of any writer of the task, a typed turn and a continuation of
   the platform use the owner's released record alike; the owner's release to the workgroup (below) is the consent;
 - the record verifies and opens under the owner's `CK` on this device (`credentials.cache`) - `not_found` with

@@ -27,7 +27,7 @@ differently on the same tip was never told.
    task has none); a failed session of such a task is not started again for it.
 2. **State**: per link, with the identity the task's operations use (as the keeper, `keeper._client_data`: one of the
    task or of its owner, ADR-628), acting for the task owner while the owner still writes in the workgroup
-   (`acting.writing_owner`, KONZEPT E-71, ADR-636: the person of the last turn plays no part; else `owner_gone`, or
+   (`acting.writing_owner`, KONZEPT E-72, ADR-636: the person of the last turn plays no part; else `owner_gone`, or
    `no_owner` while the owner is not known, and no connection is used), scoped to the
    repository with `contents: read` (`ops.on_repo`, a company App's token, ADR-681): one read of the pull request
    (`GET /pulls/{n}`, answered `304` while unchanged) and, for a conflict, of its base tip: `merged` or `closed` when

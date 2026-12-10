@@ -144,7 +144,7 @@ def test_the_person_acted_for_is_checked_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Defect 2 of review 1 (and conformity 3/5), as ADR-636 changed it: the read acts for the task owner while the
-    owner writes in the workgroup, whoever started the last turn (KONZEPT E-71); a person who no longer writes there is
+    owner writes in the workgroup, whoever started the last turn (KONZEPT E-72); a person who no longer writes there is
     named by nobody - the notice still arrives -; once the owner no longer writes (`owner_gone`) or is not known
     (`no_owner`), nothing is read."""
     github = start_github(world=world())

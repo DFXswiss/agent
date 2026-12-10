@@ -1,7 +1,7 @@
 # ADR-524: Sessions deploy to Cloudflare Pages through the platform's operations `cloudflare.pages_deploy` and `cloudflare.pages_rollback` – the owner's sealed Pages token, released to workgroups and listed projects, used by the device itself
 
 Status: Proposed (2026-12-03); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-71](../KONZEPT.md#e-71)): section 3 no longer asks who started the turn; every turn of the owner's task uses the
+[E-72](../KONZEPT.md#e-72)): section 3 no longer asks who started the turn; every turn of the owner's task uses the
 owner's released Pages token, as it uses the debug sign-in (ADR-110 section 3), and the release to the workgroup and
 the list of projects stay the owner's consent.
 
@@ -48,7 +48,7 @@ deploy move to the central executor of ADR-538 in task 01a2518c-af98-7b51-808d-c
 
 ### 3. Who may use it, and for which project (E-31, A15)
 As ADR-110 §3, at the pre-check and again at the execution: the session belongs to a task of the token's owner
-(`rights_denied` while the owner is not known); who started the turn plays no part ([E-71](../KONZEPT.md#e-71),
+(`rights_denied` while the owner is not known); who started the turn plays no part ([E-72](../KONZEPT.md#e-72),
 ADR-636, which replaces the earlier rule that only the owner's own instruction used the token), so a prompt of any
 writer of the task, a typed turn and a continuation of the platform use it alike; the record verifies and opens on the device; its **sealed** release names the session's
 workgroup and the owner has explicit `read` or `write` access to it now. In addition the project must be on the owner's

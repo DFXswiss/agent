@@ -1,7 +1,7 @@
 # ADR-681: A GitHub App is the company identity of a team organization
 
 Status: Accepted (2026-12-05); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05,
-[E-71](../KONZEPT.md#e-71)): the person whose own account and defaults count (sections 3 and 4) is the task owner,
+[E-72](../KONZEPT.md#e-72)): the person whose own account and defaults count (sections 3 and 4) is the task owner,
 whose own account acts only where released to the workgroup; the acting person of a commit's trailer is the person of
 the turn, the task owner for a typed turn or a turn without one known person, and the keeper's App merge commit names
 the task owner.

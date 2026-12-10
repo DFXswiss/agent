@@ -7,7 +7,7 @@
   still wait for the hub's decision; another owner's queries are not counted; a refused query never reaches the API;
 - a continuation the platform writes for an interrupted turn keeps the person of that turn for the audit only: a
   continuation of the owner's turn, of another writer's turn and of a turn without a person all use the owner's
-  released sign-in (KONZEPT E-71 point 3A, ADR-636).
+  released sign-in (KONZEPT E-72 point 3A, ADR-636).
 """
 
 from __future__ import annotations
@@ -193,7 +193,7 @@ def test_refused_queries_never_count_also_while_they_wait_for_the_hub(
 def test_every_continuation_uses_the_released_sign_in_and_keeps_its_person_for_the_audit(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """KONZEPT E-71 point 3A: the owner's release suffices for every turn of the owner's tasks; the person of the
+    """KONZEPT E-72 point 3A: the owner's release suffices for every turn of the owner's tasks; the person of the
     continued turn is only named (`actor_id`)."""
 
     async def body(kit: OKit, api: DfxApi, served: dict[str, Any]) -> None:

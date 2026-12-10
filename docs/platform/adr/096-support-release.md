@@ -9,7 +9,7 @@ the client) and [§8 point 6](../KONZEPT.md#k-8-b6) (reads are logged), and inte
 [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19). Key model: `key-model.md` §11
 "KOR-56" and rule KM-33. Builds on ADR-023 (platform root), ADR-058 (admins read every workgroup), ADR-060 (root
 certification of a user's identity keys) and ADR-082 (one entitlement function in three verifiers). Section 4
-amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-71](../KONZEPT.md#e-71)): a
+amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)): a
 support person's prompt changes neither the reads nor the GitHub identity of the session.
 
 - [KONZEPT](../KONZEPT.md): [Idee 29](../KONZEPT.md#k-idee-29), [Idee 30](../KONZEPT.md#k-idee-30), [§8 Punkt 4](../KONZEPT.md#k-8-b4), [§8 Punkt 6](../KONZEPT.md#k-8-b6), [A7](../KONZEPT.md#a-7), [A12](../KONZEPT.md#a-12), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
@@ -137,7 +137,7 @@ support person's prompt changes neither the reads nor the GitHub identity of the
   refreshes its platform log once before it refuses an unknown author (a prompt is never lost), the browser shows an
   event of a person granted after its last platform-log refresh with the next refresh. A prompt of support runs in the task with
   the task owner's model access and is billed to the organization; the prompt's human (ADR-083) is the
-  support person, named in the audit only: since ADR-636 ([E-71](../KONZEPT.md#e-71)) the session reads its own
+  support person, named in the audit only: since ADR-636 ([E-72](../KONZEPT.md#e-72)) the session reads its own
   workgroup (not the organization level while the release is active, ADR-636 point 3) and acts with the task's GitHub identity (the task owner's released records),
   whoever instructs it - the support person's own identities are never used.
 

@@ -1,7 +1,7 @@
 """Executor `github.request_connection` (KOR-25; 03-api.md section 9, `contracts/ops/objects.json`
 `result_github_request_connection`).
 
-The session asks for the GitHub connection of the task owner (`credentials.acting.identity_user`, KONZEPT E-71,
+The session asks for the GitHub connection of the task owner (`credentials.acting.identity_user`, KONZEPT E-72,
 ADR-636) when its task needs GitHub but no other type fits yet. The formal checks and the pre-check
 (`precheck.connection`) see whether the owner is connected; while not, the runner holds the operation and asks the
 owner in the task's chat (KOR-25 part 3, `operations.pipeline`); an own record not released to the workgroup is

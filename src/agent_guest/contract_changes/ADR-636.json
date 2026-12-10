@@ -1,5 +1,5 @@
 {
-  "summary": "The read tools' workgroup_id names only the session's own workgroup: a session reads no other workgroup (KONZEPT E-71 point 2C).",
+  "summary": "The read tools' workgroup_id names only the session's own workgroup: a session reads no other workgroup (KONZEPT E-72 point 2C).",
   "parts": [
     "contracts/mcp/objects.json"
   ]
