@@ -116,7 +116,7 @@ TRUSTED_ASSOCIATION = (
 )
 """A person's accepted association. A bot's association never counts: GitHub gives a bot account `CONTRIBUTOR` once one
 of its commits is on the default branch (`github-actions[bot]`, `renovate[bot]`, `dependabot[bot]`), so the type check
-keeps every bot but the allowlisted platform App out (app#1872 Review 2)."""
+keeps every bot but the allowlisted platform App out (found in a review of another repository of the rule)."""
 PLATFORM_APP_CLAUSE = (
     "(github.event.comment.user.type == 'Bot' && "
     "contains(fromJSON('[\"dfx-agent[bot]\"]'), github.event.comment.user.login))"
@@ -534,7 +534,8 @@ RELEASE_CONFLICT_RULE = (
     "older head. No workflow closes this gap: a canceller on the push of `develop` or `staging` would race the new "
     "`pull_request` run of a release pull request without a conflict and could cancel that newer run instead."
 )
-"""wallet-api Review 1: GitHub starts no `pull_request` run while a pull request has a merge conflict, so a conflicted
+"""A review of another repository of the rule: GitHub starts no `pull_request` run while a pull request has a merge
+conflict, so a conflicted
 release pull request's older run is not cancelled; a push canceller would race the newer run, so no workflow changes."""
 RELEASE_WRONG = ("each newer commit starts a newer run in the same group",)
 """The unqualified claim (a conflicted release pull request starts no newer run)."""
@@ -1444,7 +1445,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "trigger set changed",
     ),
     # a release pull request's newer commit starts a newer run of every workflow that ran for the older one, which
-    # cancels it in the same group: no paths filter, and the type synchronize (backend Review 2)
+    # cancels it in the same group: no paths filter, and the type synchronize (a review of another repository)
     *[
         (
             f"R-release-{how}-{name}",
@@ -2933,7 +2934,8 @@ HEAD_RULE = (
     "`main`, compared without case); such a back-merge pull request gets a notice and nothing, since its dispatch "
     "would run on that branch's ref, join the group of its push runs and outlive the pull request's close."
 )
-"""Backend review: a back-merge pull request into develop must not be dispatched on the long-lived branch's ref."""
+"""A review of another repository of the rule: a back-merge pull request into develop must not be dispatched on the
+long-lived branch's ref."""
 
 
 @pytest.mark.parametrize(
@@ -2952,7 +2954,7 @@ CASE_RULE = (
     "variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such "
     "as `fix/A` and `fix/a`): their runs would share concurrency groups and cancel each other."
 )
-"""Backend pass 10: case-insensitive expressions and group names."""
+"""A review of another repository of the rule: case-insensitive expressions and group names."""
 
 
 @pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
@@ -2969,7 +2971,7 @@ BASE_RULE = (
     "the notice that it targets another base and nothing is dispatched, since the close of such a pull request would "
     "not cancel a dispatched run."
 )
-"""Front-api pass 12: the gate's base check."""
+"""A review of another repository of the rule: the gate's base check."""
 
 
 def test_the_adr_states_the_gate_s_base_check() -> None:
@@ -3213,7 +3215,8 @@ def test_any_other_bot_is_refused(tmp_path: Path, login: str, user_type: str) ->
 
 BOTS = ("github-actions[bot]", "renovate[bot]", "dependabot[bot]")
 """Bot accounts that comment with an accepted association: GitHub gives a bot `CONTRIBUTOR` once one of its commits is
-on the default branch (live in DFXswiss/app), and an App installed in the organization can show as `MEMBER`."""
+on the default branch (seen live in another repository of the organization), and an App installed in the organization
+can show as `MEMBER`."""
 GATE_BOT_CHECK = 'user.get("type") != "Bot" and '
 """The gate script's type check of a person's comment (`trusted_person`)."""
 
@@ -3403,7 +3406,8 @@ EVENT_CASE_RULE = (
     "`success`, so such a head costs only the seconds of the failing first steps and starts no guard job. A failed "
     "`pull_request` run of a real release pull request reaches the guard through its schedule instead."
 )
-"""Front-api Review 1: the release signal's and the guard's branch checks compare without case."""
+"""A review of another repository of the rule: the release signal's and the guard's branch checks compare without
+case."""
 
 
 def _event_breaches(name: str, data: dict[Any, Any]) -> list[str]:
@@ -4054,7 +4058,8 @@ OLD_BRANCH_WRONG = (
     "its pull request events still start the old copies",
     "ends skipped there, which branch protection counts as passed though nothing ran",
     "a branch gets its cancellers only once it carries them",
-    # check runs belong to the commit: a missing check of the pull request is no guarantee (front-api Review 1)
+    # check runs belong to the commit: a missing check of the pull request is no guarantee (a review of another
+    # repository)
     "a missing required check blocks the merge",
     "is missing - not skipped -",
     # Review 1 pass 3 (1): an old branch's pull request starts nothing; its runs use the merge commit's files
@@ -4476,7 +4481,8 @@ APP_WRONG = (
     "none of the accepted author associations",
     "author association NONE",
 )
-"""app#1872 Review 2: GitHub gives a bot account `CONTRIBUTOR`; no text may say an App has no accepted association."""
+"""A review of another repository of the rule: GitHub gives a bot account `CONTRIBUTOR`; no text may say an App has no
+accepted association."""
 BOT_TEXTS = (
     "docs/platform/adr/902-no-ci-before-review-1.md",
     "CONTRIBUTING.md",
@@ -4510,7 +4516,7 @@ CANCEL_EXCEPTIONS_RULE = (
     "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a "
     "branch created before this rule until `develop` is merged into it once."
 )
-"""backend Review 1: the cancellers' exceptions, all four, where the cancel rule is stated."""
+"""A review of another repository of the rule: the cancellers' exceptions, all four, where the cancel rule is stated."""
 CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "CONTRIBUTING.md": (
         "(2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new "
@@ -4563,7 +4569,8 @@ EXCEPTION_WRONG = (
     "a newer commit cancels everything of the older one at once without a runner; the deploy",
     "a newer commit cancels everything of the older one at once; the deploy",
 )
-"""backend Review 1: no text names fewer exceptions than the cancellers' limits list, or calls the release pull
+"""A review of another repository of the rule: no text names fewer exceptions than the cancellers' limits list, or calls
+the release pull
 requests the one exception of the whole rule."""
 
 
@@ -4725,7 +4732,8 @@ SKIP_RULE = (
     "the pull request's `pull_request` runs, the canceller of its close included, so closing such a pull request "
     "cancels nothing. Such markers must not be used on a branch of this repository."
 )
-"""wallet-api Review 2 (1): every skip instruction GitHub knows ('Skipping workflow runs'), in a push and in the head
+"""A review of another repository of the rule (1): every skip instruction GitHub knows ('Skipping workflow runs'), in a
+push and in the head
 commit of a pull request."""
 OLD_BRANCH_CANCEL_RULE = (
     "A branch created before this rule carries no cancellers and the old group names of its light workflows until "
@@ -4737,7 +4745,8 @@ GUARD_OLD_BRANCH_CANCEL_RULE = (
     "merged into it once, so until then neither a newer commit nor the close of its pull request cancels a run a "
     "person started by hand on it; the gate dispatches nothing for it."
 )
-"""wallet-api Review 2 (2): a branch from before the rule cancels nothing until it took develop once."""
+"""A review of another repository of the rule (2): a branch from before the rule cancels nothing until it took develop
+once."""
 LIMIT_WRONG = (
     "starts no `push` workflow, so the cancellers do not fire",
     "its former paths",
@@ -4831,7 +4840,8 @@ GATE_PIN_RULE = (
     "every value of the event reaches it through the step's `env`, so no text of a comment, a title or a branch name "
     "ever becomes code."
 )
-"""App pass 14: partial checks of the gate's script were bypassable; the whole step is pinned."""
+"""A review of another repository of the rule: partial checks of the gate's script were bypassable; the whole step is
+pinned."""
 
 
 @pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
