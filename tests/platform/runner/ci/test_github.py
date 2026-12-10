@@ -319,7 +319,7 @@ def test_the_review_1_comment_of_a_platform_app_author_counts() -> None:
     double.pull_files[(REPO, 7)] = [{"status": "modified", "filename": "src/app.py"}]
     app = _app(double)
     repository = config().repositories[0]
-    other = {"id": 9000, "login": "dfx-agent-ci[bot]", "type": "Bot"}
+    other = {"id": 9000, "login": "other-app[bot]", "type": "Bot"}
     double.comments[(REPO, 7)] = [{"body": _review(SHA), "user": other, "created_at": "2026-09-02T00:00:00Z"}]
     assert asyncio.run(app.first_review(repository, 7, SHA)) is False  # not the pull request's author
     double.comments[(REPO, 7)] = [{"body": _review(SHA), "user": bot, "created_at": "2026-09-02T00:00:00Z"}]

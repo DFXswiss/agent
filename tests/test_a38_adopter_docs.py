@@ -65,7 +65,7 @@ RUN = (
     " && (contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\",\"CONTRIBUTOR\"]'), "
     "github.event.comment.author_association)"
     " || (github.event.comment.user.type == 'Bot'"
-    " && contains(fromJSON('[\"dfx-agent[bot]\",\"dfx-agent-ci[bot]\"]'), github.event.comment.user.login))))"
+    " && contains(fromJSON('[\"dfx-agent[bot]\"]'), github.event.comment.user.login))))"
     " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled'"
     " && github.event.workflow_run.conclusion != 'skipped'"
     " && (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch'))"
@@ -78,8 +78,8 @@ SWEEP = "(github.event_name == 'schedule' || (github.event_name == 'workflow_dis
 
 def test_example_guard_runs_its_job_only_for_trusted_review_comments_and_runs_after_review_1() -> None:
     """No CI before Review 1 (ADR-902): a comment starts a guard job only when it carries the review marker and its
-    author is OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR or one of the platform Apps dfx-agent[bot] and
-    dfx-agent-ci[bot] - the guard's own marker comments and every other comment are set aside."""
+    author is OWNER, MEMBER, COLLABORATOR or CONTRIBUTOR or the platform App dfx-agent[bot] - the guard's own marker
+    comments and every other comment are set aside."""
     path = Path(__file__).resolve().parents[1] / "examples" / "a38-guard.yml"
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     guard = workflow["jobs"]["guard"]

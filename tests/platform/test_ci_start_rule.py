@@ -49,7 +49,7 @@ CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
 CONTROL_PINS = {
-    "a38-guard.yml": "ce9484b2e8bfd0a31b02a56577dc9e4c750db88a8faf0de5fb13f2452e892eb4",
+    "a38-guard.yml": "a8e1aec5204c33c27ff48bad0f51fb913e0622262857c12e431e77ce5fc73e12",
     "a38-pr-event.yml": "6d64170716f23054f4d73eef26034737eab01b4ab5875ff3a70eab00a0f9d417",
     "auto-release-pr.yaml": "13bc03d7de1ec3e827c324588ae5da6dd31eede6a76f787bd19ac3efbb95d72b",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
@@ -72,9 +72,9 @@ TRUSTED_ASSOCIATION = (
 )
 PLATFORM_APP_CLAUSE = (
     "(github.event.comment.user.type == 'Bot' && "
-    'contains(fromJSON(\'["dfx-agent[bot]","dfx-agent-ci[bot]"]\'), github.event.comment.user.login))'
+    "contains(fromJSON('[\"dfx-agent[bot]\"]'), github.event.comment.user.login))"
 )
-"""The platform Apps whose comments count (ADR-902): a pull request one of them opened gets its Review 1 comment from
+"""The platform App whose comments count (ADR-902): a pull request it opened gets its Review 1 comment from
 that App, which has none of the accepted author associations and is no collaborator. Any other bot is refused."""
 TRUSTED_POSTER = f"({TRUSTED_ASSOCIATION} || {PLATFORM_APP_CLAUSE})"
 GUARD_CONDITION = (
@@ -487,7 +487,7 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
         "reviews = [comment for comment in comments if review1_head(comment) == head]",
         "if not any(may_write(repo, comment) for comment in reviews):",
         'WRITERS = {"write", "maintain", "admin"}',
-        'PLATFORM_APPS = {"dfx-agent[bot]", "dfx-agent-ci[bot]"}',
+        'PLATFORM_APPS = {"dfx-agent[bot]"}',
         'return answer.get("permission") in WRITERS',
         'return user.get("type") == "Bot" and user.get("login") in PLATFORM_APPS',
         "inputs = declared(repo, workflow, head)",
@@ -1313,10 +1313,35 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         ),
         "takes a runner on issue_comment",
     ),
+    # the former login dfx-agent-ci[bot] is no account any more: re-adding it to an allowlist is a breach
+    (
+        "A7-gate-condition-readds-the-former-login",
+        GATE_FILE,
+        lambda d: d["jobs"][GATE_JOB].update(
+            {"if": GATE_CONDITION.replace('["dfx-agent[bot]"]', '["dfx-agent[bot]","dfx-agent-ci[bot]"]')}
+        ),
+        "the gate condition changed",
+    ),
+    (
+        "A8-guard-condition-readds-the-former-login",
+        "a38-guard.yml",
+        lambda d: d["jobs"]["guard"].update(
+            {"if": GUARD_CONDITION.replace('["dfx-agent[bot]"]', '["dfx-agent[bot]","dfx-agent-ci[bot]"]')}
+        ),
+        "takes a runner on issue_comment",
+    ),
+    (
+        "A9-gate-script-readds-the-former-login",
+        GATE_FILE,
+        lambda d: _gate_script(
+            d, 'PLATFORM_APPS = {"dfx-agent[bot]"}', 'PLATFORM_APPS = {"dfx-agent[bot]", "dfx-agent-ci[bot]"}'
+        ),
+        "the dispatch head check changed",
+    ),
     (
         "A6-gate-script-without-the-allowlist",
         GATE_FILE,
-        lambda d: _gate_script(d, 'PLATFORM_APPS = {"dfx-agent[bot]", "dfx-agent-ci[bot]"}', "PLATFORM_APPS = set()"),
+        lambda d: _gate_script(d, 'PLATFORM_APPS = {"dfx-agent[bot]"}', "PLATFORM_APPS = set()"),
         "the dispatch head check changed",
     ),
     # D2) private members (CONTRIBUTOR) pass the conditions; the gate checks write access itself
@@ -2046,7 +2071,7 @@ def test_a_poster_with_write_access_starts_the_gate_also_as_a_private_member(
     assert _dispatched(calls) == sorted(LIGHT_FILES)
 
 
-@pytest.mark.parametrize("login", ["dfx-agent[bot]", "dfx-agent-ci[bot]"])
+@pytest.mark.parametrize("login", ["dfx-agent[bot]"])
 def test_a_platform_app_s_review_1_comment_starts_the_gate_without_a_permission_check(
     tmp_path: Path, login: str
 ) -> None:
@@ -2639,9 +2664,10 @@ RACE_RULE = (
 APP_RULE = (
     "A pull request a platform App opened gets its Review 1 comment from that App, whose account has none of these "
     "author associations and is no collaborator, so the gate's and the guard's comment condition also accept a "
-    "comment whose `user.type` is `Bot` and whose login is on the explicit allowlist `dfx-agent[bot]`, "
-    "`dfx-agent-ci[bot]`, and the gate skips the permission check for it; any other bot is refused. The CI controller "
-    "uses the guard's count, which compares numeric user IDs, so it accepts the bot author's own comment."
+    "comment whose `user.type` is `Bot` and whose login is on the explicit allowlist `dfx-agent[bot]` "
+    "(the platform App's only current login: a login on the allowlist that no account holds could later be "
+    "registered by anyone), and the gate skips the permission check for it; any other bot is refused. The CI "
+    "controller uses the guard's count, which compares numeric user IDs, so it accepts the bot author's own comment."
 )
 
 
@@ -2823,6 +2849,7 @@ OLD_TEXTS = (
     "light check is never held for Review 1",
     "a light check needs none",
     "(with write access)",
+    "dfx-agent-ci[bot]",  # the platform App's former login: no account holds it, anyone could register it
 )
 """Stale texts of the old behaviour: the three-value association list, a skip on a moved head, light checks that start
 without Review 1."""
