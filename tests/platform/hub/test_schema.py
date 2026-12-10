@@ -147,6 +147,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("placement_paused_at", TS),
         ("placement_paused_by", U),
         ("placement_pause_reason", T),
+        # migration 20261210092700_device_load: the copy of the device's newest load measurement (ADR-819 section 3)
+        ("load_score", SI),
+        ("load_measured_at", TS),
+    ],
+    # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
+    # section 2.8)
+    "device_load": [
+        ("device_id", U),
+        ("measured_at", TS),
+        ("cpu_use_pct", SI),
+        ("memory_use_pct", SI),
+        ("score", SI),
     ],
     "device_presence": [
         ("device_id", U),
@@ -1215,6 +1227,7 @@ APPEND_ONLY = (
     "fx_rate",
     "credit_entry",
     "charge",
+    "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -1245,6 +1258,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
+    "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption

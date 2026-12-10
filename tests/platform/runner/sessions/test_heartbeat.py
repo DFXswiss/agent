@@ -11,12 +11,13 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+from agent_hub.scheduler.core import LOAD_KEYS as HUB_LOAD_KEYS
 from agent_hub.stream.ws import CAPACITY_KEYS, OPTIONAL_CAPACITY_KEYS, parse_heartbeat
 from agent_runner.crypto.ids import uuid7
 from agent_runner.sessions import heartbeat, records
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import extensions
-from agent_runner.sync.ws import EMPTY_CAPACITY, MAX_FRAME_BYTES, split_heartbeat
+from agent_runner.sync.ws import EMPTY_CAPACITY, LOAD_KEYS, MAX_FRAME_BYTES, MAX_LIST_ITEMS, split_heartbeat
 
 from ..sync.fakehub import SCHEMAS
 
@@ -85,14 +86,19 @@ def test_a_device_with_1500_sessions_and_300_vms_sends_every_one_in_several_fram
         assert [item["session_id"] for item in found] == created
         vm_state = max(("pool", "assigning", "running", "stopping", "stopped"), key=len)
         vms = [{"vm_id": f"vm-{n:08x}", "state": vm_state} for n in range(300)]
-        capacity = dict.fromkeys(sorted(CAPACITY_KEYS | OPTIONAL_CAPACITY_KEYS), 2**53 - 1)
+        capacity = dict.fromkeys(sorted(CAPACITY_KEYS | OPTIONAL_CAPACITY_KEYS), 2**53 - 1) | dict.fromkeys(
+            LOAD_KEYS, 100
+        )
         frames = split_heartbeat({"type": "heartbeat", "capacity": capacity, "sessions": found, "vms": vms})
         assert len(frames) > 1
         sessions: list[Any] = []
         listed_vms: list[Any] = []
-        for text in frames:
+        without_load = {key: value for key, value in capacity.items() if key not in LOAD_KEYS}
+        for index, text in enumerate(frames):
             assert len(text.encode()) <= MAX_FRAME_BYTES
-            assert parse_heartbeat(text) == capacity  # the hub takes every frame on its own
+            # the hub takes every frame on its own; the load measurement is in the first one only, so the hub stores
+            # one measurement for the heartbeat, not one per frame
+            assert parse_heartbeat(text) == (without_load if index else capacity)
             frame = json.loads(text)
             assert SCHEMAS.errors("ws/device/heartbeat.json", frame) == []
             sessions += frame["sessions"]
@@ -109,6 +115,30 @@ def test_the_frame_split_keeps_1000_items_per_list_and_sends_an_empty_heartbeat_
     frames = [json.loads(text) for text in split_heartbeat({**empty, "vms": short})]
     assert [len(frame["vms"]) for frame in frames] == [1000, 1000, 500]
     assert all(frame["sessions"] == [] for frame in frames)
+
+
+def test_only_the_first_frame_of_a_split_heartbeat_carries_the_load_measurement() -> None:
+    """ADR-819 section 3: one measurement per heartbeat. The hub stores a measurement for every frame that carries
+    one, so the frames after the first carry the capacity without `cpu_use_pct` and `memory_use_pct`."""
+    assert LOAD_KEYS == HUB_LOAD_KEYS
+    capacity = {**EMPTY_CAPACITY, "cpu_use_pct": 63, "memory_use_pct": 47}
+    whole = {"type": "heartbeat", "capacity": capacity, "sessions": [], "vms": []}
+    assert [json.loads(text) for text in split_heartbeat(whole)] == [whole]
+    listed = [{"session_id": str(uuid7()), "state": "idle"} for _ in range(MAX_LIST_ITEMS * 2 + 1)]
+    frames = [json.loads(text) for text in split_heartbeat({**whole, "sessions": listed})]
+    assert len(frames) == 3  # split by the frame size of 64 KiB
+    assert [item for frame in frames for item in frame["sessions"]] == listed
+    assert [frame["capacity"] for frame in frames] == [capacity, EMPTY_CAPACITY, EMPTY_CAPACITY]
+    for frame in frames:
+        assert SCHEMAS.errors("ws/device/heartbeat.json", frame) == []
+    assert [parse_heartbeat(json.dumps(frame)) for frame in frames] == [capacity, EMPTY_CAPACITY, EMPTY_CAPACITY]
+    # a heartbeat without a measurement is split as before
+    unmeasured = {**whole, "capacity": dict(EMPTY_CAPACITY), "sessions": listed}
+    plain = [json.loads(text) for text in split_heartbeat(unmeasured)]
+    assert [frame["capacity"] for frame in plain] == [EMPTY_CAPACITY] * 3
+    # a frame without a capacity object is left as it is
+    bare: dict[str, object] = {"type": "heartbeat", "capacity": None, "sessions": [], "vms": []}
+    assert [json.loads(text) for text in split_heartbeat(bare)] == [bare]
 
 
 def test_the_sessions_area_provides_the_field() -> None:

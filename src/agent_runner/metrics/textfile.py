@@ -223,7 +223,7 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
     single(
         "agent_runner_device_capacity_low",
         "1 when a new VM is short of room: under 10 % of the RAM above the reserve free"
-        " for it (really free or still to be promised), or CPU over its bound.",
+        " for it (really free or still to be promised).",
         capacity.capacity_low,
     )
     single(

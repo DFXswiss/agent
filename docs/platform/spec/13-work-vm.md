@@ -766,8 +766,9 @@ machine-id at first boot (cloud-init new instance-id).
   the admission's bound) holds a work VM back only while
   another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool
   refill keep the hard bound. The device's heartbeat reports the RAM of its waiting work VMs (`memory_queued_mib`), and
-  the hub leaves it out of the device's free RAM, so it places new sessions on another device while this one has a
-  queue; its warning then names the queue (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free.
+  the hub leaves it out of the device's free RAM for the capacity warning only: the warning then names the queue
+  (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free. The queue orders nothing: a new session goes
+  to the eligible device with the lowest load score (ADR-819 §4), whether a device has a queue or not.
 - Scale: one device holds as many work VMs as its measured room admits (ADR-364: the RAM above the reserve with the
   bounded overcommit, less what the workgroup VMs hold); more parallel agents need more execution devices (ADR-059
   decision 11).

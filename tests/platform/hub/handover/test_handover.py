@@ -1,7 +1,7 @@
 """U-HUB-handover (ADR-631 implementation step 5): test runs and CI checks of a device short of room run on a device
 with room.
 
-The scene: the scene's device `S` (short: CPU over its bound and a work start waiting longer than 60 s in its VM
+The scene: the scene's device `S` (short: its capacity warning on and a work start waiting longer than 60 s in its VM
 queue) and its other device `B` (room), both of the organization and assigned to the workgroup. Registrations, uploads,
 outbox items, the CI handover routes and the device state run through the hub's real code with the devices' signed
 clients; the workspace copies are sealed like checkpoints (`tests/platform/hub/contexts/support.py`).
@@ -24,8 +24,10 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CI_CHECKS
 from agent_hub.failover import sweep
 from agent_hub.handover import checks, jobs, runs, target
+from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.operations import placement
+from agent_hub.scheduler.core import LOAD_FRESH_SECONDS
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.conftest import hub_environ
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, Sealed
@@ -33,7 +35,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, World, new_id
-from tests.platform.hub.outbox.support import Outbox, item
+from tests.platform.hub.outbox.support import Outbox, item, sample
 from tests.platform.hub.tasks.support import Desk
 
 SHORT = {
@@ -43,9 +45,8 @@ SHORT = {
     "vm_slots_free": 1,
     "pool_ready": 0,
     "memory_free_mib": 1000,
-    "cpu_load_pct": 180,
-    "cpu_load_max_pct": 100,
 }
+"""A capacity whose warning is on: less than a tenth of the RAM above the reserve is free."""
 ROOM = {
     "vm_memory_budget_mib": 32768,
     "vm_memory_used_mib": 8192,
@@ -53,9 +54,8 @@ ROOM = {
     "vm_slots_free": 7,
     "pool_ready": 2,
     "memory_free_mib": 40000,
-    "cpu_load_pct": 20,
-    "cpu_load_max_pct": 100,
 }
+"""A capacity whose warning is off."""
 RESULT: Json = {
     "state": "passed",
     "exit_code": 0,
@@ -246,7 +246,7 @@ def test_short_needs_the_warning_and_a_slow_work_start(scene: Scene) -> None:
     assert _short(scene, scene.short)
     assert not _short(scene, scene.room)  # no queue
     scene.queue(scene.room)
-    assert not _short(scene, scene.room)  # neither over its CPU bound nor short of memory
+    assert not _short(scene, scene.room)  # its capacity warning is off
     scene.queue(scene.short, waited=30)
     assert not _short(scene, scene.short)  # the start waits less than 60 s
     scene.queue(scene.short, kind="ci")
@@ -261,31 +261,84 @@ def test_short_needs_the_warning_and_a_slow_work_start(scene: Scene) -> None:
         assert not target.short(connection, new_id(), scene.now())  # an unknown device
 
 
-def test_short_takes_the_terms_of_adr_626(scene: Scene) -> None:
-    """Short is `cpu_over` (with the starts in flight) or `Capacity.memory_short`, each alone."""
-    scene.desk.online(scene.short, {**ROOM, "cpu_load_pct": 101})
-    assert _short(scene, scene.short)  # over its CPU bound, the memory free
-    scene.desk.online(scene.short, {**SHORT, "cpu_load_pct": 20})
-    assert _short(scene, scene.short)  # short of memory, the CPU free
-    scene.desk.online(scene.short, {**ROOM, "cpu_load_pct": 100, "cpus": 4})
-    assert not _short(scene, scene.short)  # on its bound, not over it
+def test_a_sample_ahead_of_the_hubs_clock_beyond_the_stale_bound_is_not_short(scene: Scene) -> None:
+    """The queue counts while its sample lies within the monitoring's stale bound of the hub's clock, behind or ahead
+    (`agent_hub.capacity.room.fresh_queues`): a device whose clock runs ahead proves no wait by a sample of the
+    future, however long its start says it waited."""
+    shifts = (
+        (-STALE_SECONDS, True),
+        (-STALE_SECONDS - 1, False),
+        (STALE_SECONDS, True),
+        (STALE_SECONDS + 1, False),
+        (7200, False),
+    )
+    for shift, fresh in shifts:
+        scene.queue(scene.short, waited=900)
+        scene.desk.execute(
+            "UPDATE hub.device_vm_queue SET ts = %s WHERE device_id = %s",
+            scene.now() + timedelta(seconds=shift),
+            scene.short.id,
+        )
+        assert _short(scene, scene.short) is fresh, shift
+
+
+@pytest.mark.parametrize("ts", ["9999-12-31T23:59:59.999Z", "0001-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z"])
+def test_a_sample_time_out_of_range_is_not_short_and_breaks_no_registration(scene: Scene, ts: str) -> None:
+    """The outbox accepts any `ts` of its pattern and the hub stores it. The database judges the stored time, so such
+    a row is no fresh queue: the device is not short for a test run or a CI check, nothing raises, the row of the
+    other device is judged as before, and a `test.run` registered on the device is accepted and stays there."""
+    scene.desk.execute("DELETE FROM hub.device_vm_queue WHERE device_id = %s", scene.short.id)
+    slow = {
+        "kind": "work",
+        "task_id": None,
+        "memory_mib": 4096,
+        "cpus": 2,
+        "since": format_time(scene.now() - timedelta(seconds=900)),
+        "reason": "memory",
+        "hold": False,
+    }
+    queue = {"counts": {"session": 0, "work": 1, "ci": 0}, "entries": [slow]}
+    seq = scene.outbox.position(scene.short) + 1
+    stored = item(seq, "metrics", {"samples": [sample("device", scene.short.id, ts, vm_queue=queue)]})
+    assert scene.outbox.statuses(stored, device=scene.short) == [(seq, "ok", None)]
+    assert scene.desk.rows("SELECT count(*) FROM hub.device_vm_queue WHERE device_id = %s", scene.short.id) == [(1,)]
+    scene.queue(scene.room)
+    assert not _short(scene, scene.short)
+    with scene.desk.hub.pool.connection() as connection:
+        assert not target.short(connection, scene.short.id, scene.now(), kinds=target.CI_KINDS)
+        assert capacity_room.device(connection, scene.short.id, scene.now()).queue is None
+        assert capacity_room.device(connection, scene.room.id, scene.now()).queue is not None
+    task, session = scene.session()
+    assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]
+
+
+def test_short_is_the_capacity_warning_whatever_the_load_score(scene: Scene) -> None:
+    """Short is the capacity warning (`Capacity.low`) with a slow start (ADR-631 section 1 as ADR-819 amended it); the
+    load score orders the devices for a new session and is no part of short, and neither are starts in flight."""
+    scene.desk.online(scene.short, ROOM, load=(100, 100))
+    assert not _short(scene, scene.short)  # the warning is off: a full load alone is no shortage
     task, _session = scene.session()
     scene.desk.execute("UPDATE hub.session SET state = 'agent_starting' WHERE task_id = %s", task)
-    assert _short(scene, scene.short)  # a start in flight takes it over its bound
+    assert not _short(scene, scene.short)  # nor is a start in flight
+    scene.desk.online(scene.short, SHORT, load=(5, 5))
+    assert _short(scene, scene.short)  # the warning is on, however low the load
 
 
-def test_room_needs_a_headroom_step_and_no_memory_short(scene: Scene) -> None:
-    """A device has room with at least `CPU_STEP_PCT` of CPU headroom (its starts in flight counted) and its memory
-    not short (ADR-626's terms), besides the free RAM."""
+def test_room_needs_a_fresh_score_and_no_capacity_warning(scene: Scene) -> None:
+    """A device has room while it is eligible as the scheduler judges it - its load score is fresh (ADR-819 section
+    6) - and its capacity warning is off, besides the free RAM."""
     task, session = scene.session()
-    scene.desk.online(scene.room, {**ROOM, "cpu_load_pct": 81})
-    assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]  # 19 points: less than a step
-    scene.desk.online(scene.room, {**ROOM, "cpu_load_pct": 80})
-    assert scene.run(session, scene.copy(task, session))[1]["handed_to"] == scene.room.id  # one step
-    scene.desk.online(scene.room, {**ROOM, "cpu_load_pct": 80, "memory_measured_free_mib": 2000})
+    scene.desk.online(scene.room, {**ROOM, "memory_measured_free_mib": 2000})
     assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]  # short of really free memory
-    scene.desk.online(scene.room, {key: value for key, value in ROOM.items() if not key.startswith("cpu_")})
-    assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]  # no load reported: on its bound
+    scene.desk.online(scene.room, ROOM)
+    scene.desk.execute(
+        "UPDATE hub.device SET load_measured_at = %s WHERE id = %s",
+        scene.now() - timedelta(seconds=LOAD_FRESH_SECONDS + 1),
+        scene.room.id,
+    )
+    assert "handed_to" not in scene.run(session, scene.copy(task, session))[1]  # its score is stale
+    scene.desk.online(scene.room, ROOM, load=(100, 100))
+    assert scene.run(session, scene.copy(task, session))[1]["handed_to"] == scene.room.id  # fresh, however high
 
 
 def _booked(scene: Scene, device: Actor) -> int:

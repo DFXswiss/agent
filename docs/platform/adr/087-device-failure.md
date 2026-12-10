@@ -208,7 +208,7 @@ every later session, subagent, work VM and test run of its tasks. ADR-631 (a tas
 room while another device has room) adds a second reason to move, with the same means where they fit:
 
 - **A task now also moves off a device that is short of room** while another device has room (ADR-631 §1: the device
-  is over its bound and a work start of its VM queue waits longer than 60 s; the other device is a candidate of §3.1
+  is short - its capacity warning is on and a work start of its VM queue waits longer than 60 s, `03-api.md` §4.6.2; the other device is a candidate of §3.1
   with room for the task's work VMs). Unlike §3 the device works and decides itself: the hub asks it to release the
   task's main session (`release`, ADR-631 §3), and the device ends the session `stopped` with the reason `device_short`
   - not `device_failed` - and uploads its final checkpoint, so nothing running is lost when that checkpoint is within

@@ -159,7 +159,7 @@ CPU and disk.
 | `POOL_SIZE` | retired | no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1 |
 | `MEMORY_RESERVE_MIB` | empty = the host's base need, 4 GiB | the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need |
 | `VM_LOAD_MAX_PERCENT` | 85 | a running workgroup VM takes one more session only while its own free resources last, measured before every placement: its 1-minute load per vCPU is at most this (10–100) and its free RAM is enough (§3.3.1, `vm.room`) |
-| `CPU_LOAD_MAX_PERCENT` | empty = about 1–2 cores stay free | the busy share of the cores up to which the device admission (§3.8) starts a work, browser, test or CI VM: the rest of the cores is the host's reserve, which such a VM leaves idle (with 1 core more for a session's start); sessions need only 1 idle core; a work VM waiting in the queue is held back by it only while another start boots (§3.7: the starts go one after the other at the host's pace). Empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–400) replaces the rule, 100 and above keep no reserve |
+| `CPU_LOAD_MAX_PERCENT` | empty = about 1–2 cores stay free | the busy share of the cores up to which the device admission (§3.8) starts a work, browser, test or CI VM: the rest of the cores is the host's reserve, which such a VM leaves idle (with 1 core more for a session's start); the VM of a session the hub placed passes no CPU check (ADR-819 §8), the warm pool is refilled while 1 core is idle; a work VM waiting in the queue is held back by it only while another start boots (§3.7: the starts go one after the other at the host's pace). Empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–400) replaces the rule, 100 and above keep no reserve |
 | `SESSION_IDLE_SECONDS` / `VM_IDLE_SECONDS` | 1800 / 1800 | |
 | `TEXTFILE_DIR` | empty = textfile sink off | node_exporter textfile directory (08 §3) |
 | `MODEL_CATALOG` | packaged `model-catalog.json` | §10.5 |
@@ -399,9 +399,9 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   always returned. A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
   the older ones with the first page. One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
   §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
-  cannot read fails the organization's starts loudly instead of being missing. The hub records which scopes a pull in this form drained; the scheduler places
-  a new session on a device that is still catching up on the workgroup only when no other device with room has work
-  starts that do not wait (03-api.md §4.6.2).
+  cannot read fails the organization's starts loudly instead of being missing. The hub records which scopes a pull in this form drained
+  (`device_presence.inbox_drained`); the record is kept, but the scheduler no longer reads it: a device that is still
+  catching up on the workgroup is no longer passed over (ADR-819 §4, 03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull. The features of
   the upgrade (`Agent-Features`) are computed again after every heartbeat, off the event loop; when they differ from
@@ -586,26 +586,15 @@ point 9).
   (`limactl delete`); the reconciliation then marks the VM `deleted`.
 - A workgroup may have several VMs on a device (ADR-075); a VM belongs to exactly one workgroup for its life. The
   VM of a session is chosen under the in-process lock of its workgroup, and the session row names its VM before the
-  lock is released, so two starts never both take the last place of a VM. **Host check** (ADR-626 addendum of
-  2026-12-07, `VmManager._host_gate`): before any VM is chosen, a new main session - not a subagent, not a resume, not
-  the restart of a failed start (HOT-42), not a test task's own VM - is refused `capacity_exhausted` (`host_cpu`,
-  `host_memory`; `runner.vm.slot_refused`, with the hold of every refusal, §3.8) while the admission would refuse a
-  session's VM for the CPU (§3.8, the verdict the heartbeat reports as `cpu_load_pct` over `cpu_load_max_pct`) or less
-  than a tenth of the RAM above the reserve is really free (`memory_measured_free_mib`; the promise and the queue bound
-  new VMs only): the room check of (3) measures the VM, never the host, so without it a host over its capacity would
-  still fill its running VMs. The refusal does not wait for a passing peak (`PASSING`): the hub places the next
-  attempt elsewhere (ADR-049). The check and the booking of the start's core (§3.8: every start holds a core while it
-  boots) are one step under the device's lock, as for a slot (§3.4), so new main sessions of several workgroups that
-  arrive together count each other and do not all pass on the same idle cores; a start that then takes a slot hands
-  the booking to the slot (counted once), and a start that is refused or fails afterwards gives it back. The attempt
-  right after such a refusal is the hub's last resort - it found no better device, or the task is pinned here - and passes (`runner.vm.host_last_resort wg_id= reason= …`): the task's newest
-  other main session on this device ended `failed` without a VM (`runner.session`, so also after a restart and however
-  long the hub held the attempt back), and the hub's `resume_from` of the new session is absent or older than that
-  refusal, so no session of the task ran in between (`vm.records.refused_before`). A device refuses a task at most once
-  in a row, and an old refusal lets no later session through - except when the hub names no `resume_from` because the
-  previous main session had not ended when the new one was created (a failover successor): then an older refusal of
-  the task on this device admits it once (ADR-626 addendum of 2026-12-07). A start placed on a running VM holds `START_CORES` for
-  `START_S` like a boot (§3.8), so the next check counts it. Order (deterministic): (1) the VM the hub names
+  lock is released, so two starts never both take the last place of a VM. **No host check** (ADR-819 §8, rule E-71):
+  the hub alone decides which device takes a session, by the load score it computes from the CPU use and the RAM use
+  the runner measures and reports (§3.4). The runner does not rank devices, compares itself with no bound to send a
+  session away and does not guess the hub's next attempt: the former host check of new main sessions (the CPU bound
+  and "less than a tenth of the RAM really free", with the refusal reasons of its own and the last-resort admission
+  tied to the hub's `resume_from`) is removed. A session the hub placed is refused only for what is physically
+  impossible - the reasons `memory`, `turn`, `disk` and `macos` of §3.8, a VM that cannot be cloned or booted - with
+  `capacity_exhausted` (`runner.vm.slot_refused`), and the hub then leaves the device out for one heartbeat interval
+  (`03-api.md` §4.6.2). Order (deterministic): (1) the VM the hub names
   (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
   their size; a running one gets the room check of (3) and is taken when it has room; without room the session leaves
@@ -777,7 +766,7 @@ twice as many handlers, half the handlers for model requests (`agent_guest.capac
 A VM whose guest does not answer within 2 s is **not measured** and counts as having no room for a new task: a
 guest that cannot answer its own metrics in 2 s is the overloaded VM of the finding, not a VM with room ("first look
 whether there is room, and if not take a new VM"). The device itself is not measured here: whether a further VM may start is the device admission's (§3.8: free RAM
-above the reserve, the host's CPU load, disk). The numbers are no count of sessions; a VM takes as many as its
+above the reserve and disk; a session's VM passes no CPU check, ADR-819 §8). The numbers are no count of sessions; a VM takes as many as its
 measured resources allow.
 
 #### 3.3.2 Size of a workgroup VM and its change (HOT-32)
@@ -828,8 +817,8 @@ A new VM fits when its memory plus host share fits into the room; what idle work
 workgroup VM, not for the warm pool's refill. Stopped VMs hold nothing (RAM is returned on stop; Spike A
 high-water-mark finding). Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
 `vm_memory_used_mib` the real use, `vm_slots_total`/`vm_slots_free` the VMs of the default size the budget holds and
-the room takes now (derived from the bytes; `vm_slots_free = 0` while the CPU is over its bound). A session needing a
-new VM goes through the device admission (§3.8): CPU load and disk first, then the room - when only idle work VMs hold
+the room takes now (derived from the bytes; the free slots follow the RAM only, the CPU never sets them to zero, ADR-819 §8). A session needing a
+new VM goes through the device admission (§3.8), which checks no CPU for it: the disk first, then the room - when only idle work VMs hold
 it, they give way (`RECLAIM`, §3.7); else a pool VM is given up, idle work VMs are stopped, or the least recently used
 idle VM of another workgroup (no running or suspended session younger than `VM_IDLE_SECONDS`) is stopped; else the
 request fails with `capacity_exhausted` and the reason `memory` (the hub then
@@ -853,29 +842,46 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `disk_free_mib` of the volume holding `$LIMA_HOME`, `vms_running`, `sessions_active` (occupying sessions),
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
-budget), and every input of the capacity warning (`contracts/changes/DEVICE-CPU.md`, `CAPACITY-STATE.md`):
-`memory_free_mib` (the room as far as the memory goes, whatever the CPU, at most the RAM above the reserve - the room
-`vm_slots_free` is derived from), `memory_measured_free_mib` (the real room alone), `memory_promised_mib` with its
-bound `memory_promise_max_mib`, the work and CI VMs waiting in this device's queue with their RAM (`vms_queued`,
-`memory_queued_mib` - `Admission.queued`, `Admission.queued_mib`; the hub leaves that RAM out of the device's free RAM,
-so it places new sessions on another device while this one has a queue; owner, 2026-12-03) and `cpu_load_pct` with
-`cpu_load_max_pct` (the 1-minute load per core
-and the admission's bound for it in whole percent, `vm.capacity.cpu_percents`; since Release 44 the load follows the
-admission's idle-core verdict, §3.8: at most the bound while a session still finds an idle core (a higher load is
-reported at the bound), at least one percent over it when the admission refuses a session for the CPU). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
-treats their absence as no limit). The enrollment body keeps the five base counters. The
-live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-075).
+budget), and every input of the capacity warning (`contracts/changes/CAPACITY-STATE.md`):
+`memory_free_mib` (the room as far as the memory goes, at most the RAM above the reserve - the room
+`vm_slots_free` is derived from; the CPU takes no slot), `memory_measured_free_mib` (the real room alone),
+`memory_promised_mib` with its bound `memory_promise_max_mib`, and the work and CI VMs waiting in this device's queue
+with their RAM (`vms_queued`, `memory_queued_mib` - `Admission.queued`, `Admission.queued_mib`; the hub names the
+queue as a reason of the capacity warning when it leaves too little, and orders no devices by it). The former
+settings `sessions_per_vm` and `vms_max` are no longer reported (the hub treats their absence as no limit), and the
+two counters of DEVICE-CPU, `cpu_load_pct` and `cpu_load_max_pct` (the 1-minute load average per core and the
+admission's bound), left the heartbeat with ADR-819: the runner sends no verdict of its own about its CPU. The
+enrollment body keeps the five base counters. The live channel announces `log.org_assign` and `vm.choice`
+(`Agent-Features`, ADR-075).
 
-**What the hub places by** (ADR-626, `03-api.md` §4.6.2): `cpu_load_pct`, `cpu_load_max_pct` and `cpus` of every
-heartbeat order the devices before their free RAM - a device over its bound with the sessions the hub placed there
-that do not work yet (75 % of one core each) goes after every device that is not over it (the last resort, a device whose
-work starts wait - ADR-471 addendum of 2026-12-07 - and a device whose inbox is catching up still go last, in this
-order from the last), and the CPU headroom counts in steps of 20 points. The runner reports the same figures as
-before. Its admission starts no VM over the CPU bound (§3.8), a full VM refuses a new task with `capacity_exhausted`
-(§3.3.1), and since the ADR-626 addendum of 2026-12-07 the host check of §3.3 refuses a new main session while the host
-is over its CPU bound or short of really free memory, also into a running VM with room - the hub's view lags a
-heartbeat. The hub places the next attempt elsewhere; the attempt right after such a refusal passes as the last resort,
-so with every device over its bound a task is refused at most once per device in a row.
+**The load measurement** (rule E-71, ADR-819 §2; `vm/hostload.py`, called by `VmManager.report`). With every
+regular heartbeat - every 15 seconds (`sync.ws.HEARTBEAT_S`), the owner's interval - the runner measures two figures of
+the whole device and reports them as `cpu_use_pct` and `memory_use_pct`, whole percentages from 0 to 100, rounded half
+up, both or neither. Only the regular heartbeat measures: a heartbeat sent early because a VM changed its state
+(`WsClient.beat_soon`) reads no counters and carries no measurement (`VmManager.report(measure=False)`), and it never
+moves the regular one, which stays due 15 s after the previous regular one, also over a reconnect
+(`WsClient._due`) - so there is one measurement over a window of 15 s every 15 s. Of a heartbeat split into several
+frames only the first frame carries the measurement (`sync.ws.split_heartbeat`). The two figures:
+
+- **CPU use**: the busy share of all cores over the time since the previous measurement,
+  `100 x (1 - idle_delta / total_delta)` of the kernel's cumulative CPU time counters - not the load average, which
+  counts waiting threads and exceeds 100 %. macOS: `host_statistics(HOST_CPU_LOAD_INFO)` of the Mach kernel read
+  through `ctypes` (the tick counters user, system, idle and nice over all cores; they are 32 bits wide, so the
+  difference is taken modulo 2^32). Linux: the first line of `/proc/stat`, idle is `idle + iowait`. The first
+  heartbeat after the runner starts has no previous reading and carries no measurement; so does one whose counters
+  cannot be read, went backwards or did not move.
+- **RAM use**: `100 x (total - available) / total` of the host. macOS: active + wired + compressor pages of `vm_stat`
+  (the reading the admission takes for the capacity, `vm.capacity.measured_used_mib`) over the installed RAM, only
+  when the newest probe succeeded (`vm.capacity.fresh_used_mib`): the stand-in of `VM_STAT_HOLD_S` for a failed probe
+  is an old figure and no measurement, and a reading that cannot be true gives none. Linux: `MemTotal` and
+  `MemAvailable` of `/proc/meminfo`.
+
+The measurement starts no thread and no process and waits for nothing, so it runs on the event loop with the
+heartbeat. The runner only measures and reports (E-62): it computes no score and compares the figures with nothing.
+**What the hub places by** (`03-api.md` §4.6.2): the hub computes the device's load score, the larger of the two
+figures, stores every measurement and places a new session on the eligible device with the lowest stored score, the
+smallest device ID among equal scores. A device whose heartbeat carries no measurement keeps its older score, which
+stops being fresh after 30 seconds; such a device takes no new session until it measures again.
 
 ### 3.5 Lifecycle rules
 
@@ -1035,7 +1041,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   the session waits for room or is placed again by the hub. The workgroup pool refill
   uses only room nobody holds (`Capacity.slots_free_now`). Run and browser VMs are not yielding. A work VM never runs
   on another device than its session (ADR-059 decision 11): a request that does not fit waits; the hub places new
-  sessions by the reported capacity.
+  sessions on the eligible device with the lowest reported load score (ADR-819 §4) - the reported capacity only says
+  whether a device has room for the session at all.
 
 - **Held** by a work VM in `starting`, `running`, `stopping` or `deleting` and by a warm pool entry
   (`workvm.records.SLOT_STATES`; unique index `workvm_slot_held`, migration `0042_workvm_slots`). A `stopped` VM keeps
@@ -1143,7 +1150,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   `agent_runner_workvm_requests_waiting` and `agent_runner_workvm_stopped` (08 §3); `workvm_status` reports a stopped
   VM as `stopped`; the capacity metrics `agent_runner_workvm_memory_free_bytes`, `agent_runner_workvm_cpu_load_ratio`
   and `agent_runner_workvm_disk_used_bytes` (08 §3); `agent-runner status` prints `runner.status.workvm slots= held=
-  free= stopped= waiting= oldest_wait_s= memory_free_mib= cpu_load_pct= cpu_load_max_pct= disk_used_gib=
+  free= stopped= waiting= oldest_wait_s= memory_free_mib= load_pct= load_max_pct= disk_used_gib=
   disk_quota_gib=<n|none>`.
 
 ### 3.8 Device admission
@@ -1173,10 +1180,12 @@ use it up to 100 %.
   idle** - `top -l 2 -n 0 -s 1`, the idle share of the second sample times the cores, one measurement for 5 s shared by
   every check (without `top`: the cores less the 1-minute load) -, less 1 core for every VM admitted in the last 30 s
   (it boots; a warm pool clone as well, and a second clone of one refill round only when the CPU still admits it), so
-  waiting requests are admitted one by one with the effect of the ones just started. A session - and
-  the warm pool of workgroup VMs - needs 1 idle core of that; a work, browser, test or CI VM needs it above the host's
+  waiting requests are admitted one by one with the effect of the ones just started. The warm pool of workgroup VMs
+  (speculative starts) needs 1 idle core of that; a work, browser, test or CI VM needs it above the host's
   reserve (about 1–2 cores, or what `CPU_LOAD_MAX_PERCENT` leaves, §1.3) and 1 more core for the start of a session:
-  when the CPU is short, work VMs wait first and a person's session is refused for CPU only when no core is idle; a
+  when the CPU is short, work VMs wait first. **The VM of a session the hub placed passes no CPU check** (ADR-819 §8,
+  `VmManager._take_slot`): the runner reports its CPU use, the hub places by it, and a placed session is not sent
+  back because the device finds itself busy; a
   work VM waiting in its queue is held back by the CPU only while another start of that queue boots
   (`Demand.booting`, §3.7). Not the load average
   any more (Release 44, 2026-12-02: macOS counts briefly waiting threads of the virtualisation in it - load 38.1 on 36
@@ -1190,18 +1199,16 @@ use it up to 100 %.
   or call in progress, and unused for `WORKVM_IDLE_SECONDS` or without a working session; stopped with their disk,
   started again on demand) - for a workgroup VM, for a work VM request whose RAM is short before it waits, and every
   minute while the host's really free memory is below its reserve (`WorkVms.pressure_pass`, ADR-364).
-- A workgroup VM refused here fails its session with `capacity_exhausted` (`cpu`, `disk`, `turn` or no slot), the hub
+- A workgroup VM refused here fails its session with `capacity_exhausted` (`memory`, `disk`, `turn`, `macos` or no slot; never `cpu`), the hub
   places the next attempt - here or on another device where it fits - unless the session takes a VM of an older
   golden (§3.3, §3.3.1); a work VM request waits in its queue (§3.7).
-  A session start refused for a passing peak (`cpu`, `disk`, `turn`) chooses again every 2 s for up to 60 s first
+  A session start refused for a refusal that passes on its own (`PASSING`: `disk`, `turn`; the CPU refuses no
+  session's VM) chooses again every 2 s for up to 60 s first
   (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
-  starts on a VM with room go on meanwhile: a peak passes within twice the 30 s of a VM's boot (Release 44,
-  2026-12-02: a golden build refused three starts for 30 s with two-thirds of the RAM free). This wait is for the slot
-  of a VM only: the host check of a new main session (§3.3; `host_cpu`, `host_memory`) runs before it and refuses at
-  once, also for a CPU peak that would pass within those 60 s - a burst of boots included, whose cores it counts like
-  the slot's check -, because the hub places the next attempt on another device and the attempt that comes back
-  passes as the last resort. Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
-  `idle_cores= starting_cores= reserve_cores= need_cores= cores= source=` (cpu), `disk_free_mib= need_mib=` (disk), `need_mib= room_mib= room_now_mib= used_mib= promised_mib=
+  starts on a VM with room go on meanwhile (Release 44, 2026-12-02: a golden build refused three starts for 30 s with
+  two-thirds of the RAM free). No host check of a new main session runs before it any more (§3.3, ADR-819 §8).
+  Every refusal logs the numbers it was decided with: `runner.vm.slot_refused wg_id= reason= …` -
+  `idle_cores= starting_cores= reserve_cores= need_cores= cores= source=` (cpu, a work, browser, test or CI VM only), `disk_free_mib= need_mib=` (disk), `need_mib= room_mib= room_now_mib= used_mib= promised_mib=
   budget_mib= in_flight=` and `ahead_mib=` (turn) or `released_mib=` (memory) -, and the refused placement names the
   reason (`runner.vm.placement … code=capacity_exhausted detail=`). A stopped VM of an older golden whose replacement
   was refused for capacity is not restarted against the same refusal (the restart needs the same slot). A waiting work,

@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.device.features import LOG_POLICY
 from agent_hub.platform import fleet
+from agent_hub.scheduler.core import LOAD_KEYS
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.orgs.support import Actor
@@ -128,10 +129,12 @@ def test_every_device_of_the_platform(watch: Watch) -> None:
     assert "vms_truncated" not in found
 
 
-M6 = json.loads(
+REPORTED = json.loads(
     (Path(__file__).resolve().parents[4] / "contracts/fixtures/ws/device/heartbeat/valid/memory-queue.json").read_text()
 )["capacity"]
-"""The M6's capacity as its runner reports it (CAPACITY-STATE): RAM really free, two VMs waiting in its queue."""
+M6 = {key: value for key, value in REPORTED.items() if key not in LOAD_KEYS}
+"""The M6's capacity as its runner reports it (CAPACITY-STATE) and the hub stores it: RAM really free, two VMs waiting
+in its queue. The load measurement of that heartbeat is no part of the stored capacity (ADR-819 section 3)."""
 
 
 def test_the_fleet_names_what_is_short(watch: Watch) -> None:
@@ -237,6 +240,8 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     reader = admin(watch)
     ids = scene(watch)
     watch.desk.set_capacity(watch.own, fixture["devices"][0]["capacity"])
+    measured = fixture["devices"][0]["load"]
+    watch.desk.measure(watch.own, measured["cpu_pct"], measured["memory_pct"])
     watch.sample("device", watch.own.id, watch.own, age=1, cpu_ratio=9.0)
     shown = fixture["vms"][0]
     values = {key: shown["latest"][key] for key in ("mem_used_bytes", "mem_limit_bytes", "disk_used_bytes")}
@@ -250,7 +255,11 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     assert agent["memory_share"] == shown["memory_share"] == 0.5
     figures = ("mem_share", "disk_share", "guest_mem_available_share")
     assert [agent["latest"][key] for key in figures] == [shown["latest"][key] for key in figures] == [0.5, 0.25, 0.125]
-    for key in ("capacity_low", "capacity_reasons", "memory_use", "cpu_use", "session_limit"):
+    # the device's load (ADR-819): the score and its two figures as the hub stored the measurement, fresh at its clock
+    for key in ("score_pct", "cpu_pct", "memory_pct", "fresh"):
+        assert own["load"][key] == fixture["devices"][0]["load"][key], key
+    assert "cpu_use" not in own
+    for key in ("capacity_low", "capacity_reasons", "memory_use", "session_limit"):
         assert own[key] == fixture["devices"][0][key], key
     assert devices[watch.shared.id]["cpu_share"] is None  # its sample is gone from the raw retention: none
     groups = {item["vm_id"]: item["group"] for item in found["vms"]}

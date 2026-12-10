@@ -1,13 +1,14 @@
 // The one presentation of a device (06-web.md section 7.3, ADR-760, ADR-642): the card of the page "Devices". It shows
 // what the verified log says of the device (name, kind, workgroups or "Whole organization", decertified), what the
-// hub's device list adds (presence, last seen, version, the memory and CPU bars with the capacity-low badge and its (i),
+// hub's device list adds (presence, last seen, version, the load score with its bars, the memory bar, the capacity-low badge and its (i),
 // the capacity details, whom a platform device serves) and what the monitoring overview measured (06-web.md section
 // 9.1: the age of the newest value, reachability, the disk as a third bar of the same style, network, uptime), with the
 // prepared VMs, the drill-down "VMs of your workgroups (n)" (their rows follow the card in the same windowed list,
 // `monitoring/tree.ts`) and "Charts". Every figure is shown once: the memory only as the bar of the hub's `memory_use`
 // (the measured use against the RAM above the device's reserve, the installed RAM the runner reports named beside it in
-// words, no computed reserve, E-58), the CPU
-// only as the bar of `cpu_use` (its measured series in the charts), the free disk only while no disk bar names it. The
+// words, no computed reserve, E-58), the device's load only as its score with the CPU and the RAM use of the whole
+// device as two bars (`load`, ADR-819; the measured CPU series in the charts), the free disk only while no disk bar
+// names it. The
 // admin's controls stand on the card; controls the user's verified rights do not allow are not rendered.
 import '../../../core/i18n/lazy/device-card';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';

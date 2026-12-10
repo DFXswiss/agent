@@ -29,7 +29,8 @@ stored, so a sample stored before them gets them as well. Sessions carry the sha
 request used (`context_share`, null without a usage row or a window; the one rule of it,
 `agent_hub.consumption.totals.context_share`, KONZEPT E-58). Devices carry presence and the capacity fields of
 the device list (`agent_hub.scheduler.core.Capacity.fields`: `capacity_low` - the host is really short, ADR-364 - with
-what is short, `capacity_reasons`, `memory_use`, `cpu_use`, `session_limit`) and, once their runner proposed one,
+what is short, `capacity_reasons`, `memory_use`, the load score `load` of ADR-819, `session_limit`) and, once their
+runner proposed one,
 `name_hint` (`agent_hub.device.name_hint`), sessions the VM their row names (`vm_id`, null without one) and their
 `usage_counter` row (null before the first `usage` item). `summary` counts what the screen warns about, over every
 entity the member sees and before the session cap: the devices with `capacity_low`, the VMs and work VMs whose fresh

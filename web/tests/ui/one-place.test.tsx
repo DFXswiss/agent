@@ -137,6 +137,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       "the select of the organization's models (ADR-641 section 7): choosing the model of a new task, and the " +
       "owner's change of it on the tab Details - the same field of one value",
   },
+  // the load score of a device (ADR-819 section 10, E-71): one figure, one component
+  LoadFigure: {
+    modules: ['src/ui/screens/devices/Capacity.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
+    reason:
+      'the load score of a device: on its device card (its one place, with the CPU and the RAM use as its two ' +
+      "bars), and named on the device page of the platform operator's fleet beside the capacity warning, read from " +
+      'the same field `load` through this one component - no further card, list or page shows the score',
+  },
   // the usage strip (`usage-strip.tsx`), mounted through its slot
   UsageSlot: {
     modules: ['src/ui/task-tabs/chat/ChatTab.tsx'],

@@ -423,6 +423,16 @@ class Estate:
                 "INSERT INTO hub.device_response (request_id, seq, envelope, created_at) VALUES (%s, 1, 'reply', %s)",
                 (request, now),
             ),
+            # one load measurement of the device (ADR-819 section 3: the append-only history behind its score)
+            (
+                "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score)"
+                " VALUES (%s, %s, 63, 47, 63)",
+                (device.id, now),
+            ),
+            (
+                "UPDATE hub.device SET load_score = 63, load_measured_at = %s WHERE id = %s",
+                (now, device.id),
+            ),
             (
                 "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes,"
                 " reachable, state, received_at) VALUES ('device', %s, %s, %s, 0.30000001192092896, 1024, true,"

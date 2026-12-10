@@ -1,20 +1,19 @@
 """Where a handed test run or CI check runs (ADR-631 sections 1 and 8).
 
-The terms short and room are those of ADR-626, as ADR-631 section 1 requires; this module reuses the scheduler's
-functions for them and repeats none of their bounds:
+The terms short and room are those of ADR-631 section 1 as ADR-819 amended it; this module reuses the functions of
+`agent_hub.capacity.room` for them and repeats none of their bounds:
 
-- The source device is **short** (`short`) while it is over its bound in ADR-626's terms - its CPU load with its starts
-  in flight over the admission's bound (`agent_hub.scheduler.core.Candidate.cpu_over`, the starts from
-  `agent_hub.scheduler.load.starting`) or short of memory (`Capacity.memory_short`) - and its VM start queue (VM-QUEUE,
-  fresh by `agent_hub.scheduler.load.fresh_queues`) holds a start of the run's kinds that had waited longer than
-  `agent_hub.scheduler.core.WORK_WAIT_SECONDS` when the device sampled it (`agent_hub.scheduler.load.work_waits`; a test
-  run waits behind work starts, `load.WORK_KINDS`, a CI check behind work and CI starts, `CI_KINDS`).
+- The source device is **short** (`short`, `agent_hub.capacity.room.is_short`) while its capacity warning is on
+  (`Capacity.low`) and its VM start queue (VM-QUEUE, fresh by `agent_hub.capacity.room.fresh_queues`: sampled within
+  the stale bound of the hub's clock, behind or ahead) holds a start of the run's kinds that had waited longer
+  than `agent_hub.capacity.room.SLOW_QUEUE_SECONDS` when the device sampled it (a test run waits behind work starts,
+  `WORK_KINDS`, a CI check behind work and CI starts, `CI_KINDS`).
 - A device **has room** for a run that needs `need_mib` (the RAM of the run's VM the runner named) when it is one of the
   scheduler's candidates for the task without the source device (`agent_hub.scheduler.load.elsewhere`: the pin, the
   keys of the task's workgroup scope, the owner's credential key, the credit, an organization's own devices only for a
-  task of such a device; each candidate is tested, in scheduler order), it is not short of memory, its CPU headroom with
-  its starts in flight (`Candidate.cpu_headroom_pct`) is at least one headroom step of ADR-626
-  (`agent_hub.scheduler.core.CPU_STEP_PCT`) - a runner that reports no load counts as on its bound and has none - and
+  task of such a device; each candidate is tested, in scheduler order: the lowest load score first), it is eligible as
+  the scheduler judges it (`agent_hub.capacity.room.eligible`: a fresh load score among the points), its capacity
+  warning is off (`agent_hub.capacity.room.has_room`) and
   its free RAM (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers `need_mib`
   plus everything **booked** on it (`agent_hub.capacity.room.booked_mib`: the moves and the children booked there, and
   `booked_mib` of this module): every test run handed to it that has not started
@@ -49,11 +48,13 @@ from agent_hub.device.access import DeviceView
 from agent_hub.device.features import CI_CHECKS
 from agent_hub.placement import service as placement
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import CPU_STEP_PCT, Candidate, Capacity, ranked
+from agent_hub.scheduler.core import Capacity
 from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
-CI_KINDS = frozenset({load.WORK, "ci"})
+WORK_KINDS = capacity_room.WORK_KINDS
+"""The VM starts a test run waits behind: work starts only."""
+CI_KINDS = frozenset({capacity_room.WORK, "ci"})
 """The VM starts a CI check waits behind (VM-QUEUE kinds; a test run waits behind `work` only)."""
 HINT_MIB = 32768
 """The RAM of the largest CI size (`xlarge`, `agent_runner.workvm.manager.SIZES`): a device with room for the hint
@@ -71,22 +72,12 @@ class Plan:
     candidates: tuple[tuple[UUID, Capacity], ...]
 
 
-def short(
-    connection: Connection, device_id: UUID | str, now: datetime, *, kinds: frozenset[str] = load.WORK_KINDS
-) -> bool:
-    """The device is short (module docstring); a device without a fresh queue is not. `kinds` are the starts that
-    count: a test run waits behind work starts only; a CI check waits behind work and CI starts, since the admission
-    admits both kinds from one budget (`CI_KINDS`)."""
-    key = UUID(str(device_id))
-    queue = load.fresh_queues(connection, [key], now).get(key)
-    if queue is None or not load.work_waits(*queue, kinds=kinds):
-        return False
-    row = cast(tuple[Any], connection.execute("SELECT capacity FROM hub.device WHERE id = %s", (key,)).fetchone())
-    capacity = Capacity.of(row[0])
-    if capacity.memory_short:
-        return True
-    starts = load.starting(connection, [str(key)]).get(str(key), 0)
-    return Candidate(str(key), online=True, capacity=capacity, starting=starts).cpu_over
+def short(connection: Connection, device_id: UUID | str, now: datetime, *, kinds: frozenset[str] = WORK_KINDS) -> bool:
+    """The device is short (module docstring); a device without a fresh queue, and an unknown one, is not. `kinds` are
+    the starts that count: a test run waits behind work starts only; a CI check waits behind work and CI starts, since
+    the admission admits both kinds from one budget (`CI_KINDS`)."""
+    found = capacity_room.find(connection, device_id, now)
+    return found is not None and capacity_room.is_short(found, kinds)
 
 
 def _source(connection: Connection, device_id: UUID | str) -> load.Source:
@@ -98,17 +89,14 @@ def _source(connection: Connection, device_id: UUID | str) -> load.Source:
 
 
 def _with_room(
-    connection: Connection, found: load.Inputs, need_mib: int, feature: str | None
+    connection: Connection, found: load.Inputs, need_mib: int, feature: str | None, now: datetime
 ) -> list[tuple[UUID, Capacity]]:
-    """The usable candidates in scheduler order that are not short of memory, have at least one headroom step of CPU
-    (`CPU_STEP_PCT`) and whose free RAM covers `need_mib` (before the bookings, which `pick` reads); with `feature` only
-    those that announced it (module docstring)."""
+    """The eligible candidates in scheduler order whose capacity warning is off and whose free RAM covers `need_mib`
+    (before the bookings, which `pick` reads); with `feature` only those that announced it (module docstring)."""
     rooms = [
         (UUID(item.device_id), item.capacity)
-        for item, _fit in ranked(found.candidates)
-        if not item.capacity.memory_short
-        and item.cpu_headroom_pct() >= CPU_STEP_PCT
-        and item.capacity.host_free_mib >= need_mib
+        for item, _fit in capacity_room.eligible(found.candidates, now)
+        if capacity_room.has_room(item, need_mib, 0)
     ]
     if feature is None or not rooms:
         return rooms
@@ -159,7 +147,7 @@ def room_hint(connection: Connection, view: DeviceView, now: datetime, online_se
     source = _source(connection, device_id)
     for _org_id, wg_id in view.assigned():
         inputs = _hint_inputs(connection, wg_id, source, now, online_seconds)
-        found = _with_room(connection, inputs, HINT_MIB, CI_CHECKS)
+        found = _with_room(connection, inputs, HINT_MIB, CI_CHECKS, now)
         if pick(connection, Plan(HINT_MIB, tuple(found)), now) is not None:
             return True
     return False
@@ -189,7 +177,7 @@ def plan(
     need_mib: int,
     now: datetime,
     online_seconds: int,
-    kinds: frozenset[str] = load.WORK_KINDS,
+    kinds: frozenset[str] = WORK_KINDS,
     feature: str | None = None,
 ) -> Plan | None:
     """The candidates with room for the run before any booking (no lock); None when the source is not short. With
@@ -205,7 +193,7 @@ def plan(
         owner=task.owner_id,
         online_seconds=online_seconds,
     )
-    return Plan(need_mib, tuple(_with_room(connection, found, need_mib, feature)))
+    return Plan(need_mib, tuple(_with_room(connection, found, need_mib, feature, now)))
 
 
 def pick(connection: Connection, chosen: Plan | None, now: datetime) -> UUID | None:

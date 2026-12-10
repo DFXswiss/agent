@@ -76,6 +76,7 @@ import { useI18n } from '../../i18n';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { CapacityBadge } from '../devices/CapacityBadge';
+import { LoadFigure } from '../devices/LoadFigure';
 import { NotAvailable } from '../errors/pages';
 import { MemoryBadge, MemoryInside } from '../monitoring/memory';
 import { Age, Metric, orNone } from '../monitoring/parts';
@@ -933,6 +934,8 @@ function DeviceDetail({
               testId="platform-fleet.device.capacity-low"
             />
           )}
+          {/* the device's load score, through the device card's own component (ADR-819 section 10) */}
+          <LoadFigure load={device.load} testId="platform-fleet.device.load" />
           <Age item={device} testId="platform-fleet.device.age" />
         </div>
         <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
