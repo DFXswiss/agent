@@ -49,8 +49,8 @@ CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
 CONTROL_PINS = {
-    "a38-guard.yml": "a3836c986a933b0cbca6c11a2832f72d5ca9aa917556502844810f37ac6d2f0a",
-    "a38-pr-event.yml": "6d64170716f23054f4d73eef26034737eab01b4ab5875ff3a70eab00a0f9d417",
+    "a38-guard.yml": "b37aca23a2401e18f9ff30623dca8adb455c9bf63a5f2d1df577461fecd8b522",
+    "a38-pr-event.yml": "1126c3080e67e9ada7668ab31f258ebfaaff6f55ee535cc30e66cb6f9b692117",
     "auto-release-pr.yaml": "13bc03d7de1ec3e827c324588ae5da6dd31eede6a76f787bd19ac3efbb95d72b",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
 }
@@ -65,11 +65,11 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-web.yml": "0d267634f970a358150248f0f81b58bc8b17ca6001a923997ebc820de2522c15",
     f"{WF}ci-cancel-platform-web-e2e.yml": "4a64e63c8a6064f3299dc0cb8f81e5e68f6d545bc354faf9c5358f02bac2f750",
     f"{WF}ci-cancel-test.yml": "bc8221495431f61385d17e8fdd95dece4cd8881a77a5a382937a469f1feb0935",
-    f"{WF}a38-guard.yml": "7173835ab894d628efd9b422dffb810063d87f8018acdbd236ac77ecc87fa7e1",
-    f"{WF}a38-pr-event.yml": "55d4450976d989b66decf3407d710b1de4a6bf17533218909cf106eb2e97927e",
+    f"{WF}a38-guard.yml": "788c8a4d824ed2cad443a909ee1ae354bd4543dadc5c7f9bb12a4489f09f3c6c",
+    f"{WF}a38-pr-event.yml": "7d9b1a61dcfbb7883243e6f3ef86ac347ec8735edb4945b5f74e4aa39605f713",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    "examples/a38-guard.yml": "ae687b0e268e119e363eb9fcf75730f92949f09e6328ecaa76bd55112dae1d40",
-    "examples/a38-pr-event.yml": "77e32bca9d3204acd8b918aa88cbb0a89f51066a9beda3f4043e890b77269e82",
+    "examples/a38-guard.yml": "01bf35e7c0da928bb286ebfda6d16a48a1d804132414edc0bda3806136e85ac4",
+    "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
 """Extends `CONTROL_PINS`: the stable control workflow files of this rule, each pinned whole by the SHA-256 of its
 normalised text (`normalised_file`: line endings LF, exactly one final newline; nothing else, since indentation and
@@ -121,12 +121,15 @@ PLATFORM_APP_CLAUSE = (
 that App, which has none of the accepted author associations and is no collaborator. Any other bot is refused."""
 TRUSTED_POSTER = f"({TRUSTED_ASSOCIATION} || {PLATFORM_APP_CLAUSE})"
 RELEASE_RUN = (
-    "(github.event.workflow_run.event == 'pull_request' && "
+    "(github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && "
     "github.event.workflow_run.head_repository.full_name == github.repository && "
     "(github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))"
 )
 """A completed `pull_request` run counts only as a release pull request's: its head is develop or staging of this
-repository (a pull request from a fork or into another base never starts the guard through it)."""
+repository (a pull request from a fork or into another base never starts the guard through it), and only when it ended
+`success`: GitHub compares `head_branch` without case, so a case variant (`Develop` into staging) passes the branch
+check, but its first steps fail in bash, and a failed run starts no guard job (the schedule reads a failed release
+run)."""
 GUARD_RUN_EVENTS = f"({RELEASE_RUN} || github.event.workflow_run.event == 'workflow_dispatch')"
 GUARD_CONDITION = (
     "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == "
@@ -816,6 +819,8 @@ def violations(workflows: dict[str, dict[Any, Any]]) -> list[str]:
             found += _gate_breaches(data)
         if name.startswith(CANCEL_PREFIX):
             found += _canceller_breaches(name, data, workflows)
+        if name == "a38-pr-event.yml":
+            found += _event_breaches(name, data)
         # every job condition raw first, before any normalising: a padded template is a string, always true on GitHub
         found += example_breaches(name, data)
         for job_name, job in (data.get("jobs") or {}).items():
@@ -1058,6 +1063,13 @@ RELEASE_RUN_BREACHES = (
     ),
     ("head-repository-not-equal", "full_name == github.repository", "full_name != ''"),
     ("main-as-head", "head_branch == 'staging'", "head_branch == 'main'"),
+    # a failed run - such as a case variant's (`Develop` into staging), whose first steps fail - starts no guard job
+    ("failed-run", "github.event.workflow_run.conclusion == 'success' && ", ""),
+    (
+        "any-conclusion",
+        "conclusion == 'success' && github.event.workflow_run.head_repository",
+        "conclusion != 'cancelled' && github.event.workflow_run.head_repository",
+    ),
 )
 """Ways to let the guard start for a completed `pull_request` run that is no release pull request's."""
 
@@ -3085,6 +3097,122 @@ condition lets a branch `Develop` through; this step compares in bash, with case
 develop, staging and main fail closed."""
 
 
+EVENT_RUN = "\n".join(
+    [
+        "# GitHub compares expressions without case (`Develop` passes the job condition); bash compares with case",
+        'if [ "$HEAD_REPO" != "$REPO" ] || { [ "$HEAD_REF:$BASE_REF" != "develop:staging" ] && '
+        '[ "$HEAD_REF:$BASE_REF" != "staging:main" ]; }; then',
+        '  echo "::error title=a38 pr event::${HEAD_REPO}:${HEAD_REF} -> ${BASE_REF} is no release pull request '
+        '(names compare with case)"',
+        "  exit 1",
+        "fi",
+        "",
+    ]
+)
+EVENT_STEP = {
+    "name": "The pull request is a release pull request of this repository",
+    "env": {
+        "HEAD_REF": "${{ github.head_ref }}",
+        "BASE_REF": "${{ github.base_ref }}",
+        "HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
+        "REPO": "${{ github.repository }}",
+    },
+    "run": EVENT_RUN,
+}
+"""The first step of the release signal `a38 pr event` (and of its consumer example), compared whole: its job condition
+lets a case variant (`Develop` into staging) through, since GitHub compares expressions without case; this step compares
+in bash, with case, so such a run fails at once, and the guard takes no failed `pull_request` run."""
+EVENT_CASE_RULE = (
+    "A pull request from a case variant of a release branch of this repository (such as `Develop` into `staging`) "
+    "passes the job conditions of `a38 pr event` and the light workflows, which GitHub compares without case, but "
+    "their first steps compare in bash, with case, and fail before anything else, and `release source branch` fails "
+    "it in its first step as well; the guard's `workflow_run` branch takes a `pull_request` run only when it ended "
+    "`success`, so such a head costs only the seconds of the failing first steps and starts no guard job. A failed "
+    "`pull_request` run of a real release pull request reaches the guard through its schedule instead."
+)
+"""Front-api Review 1: the release signal's and the guard's branch checks compare without case."""
+
+
+def _event_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """The release signal's first step is the exact case-sensitive release check; nothing turns its failure into a
+    pass (no continue-on-error, no defaults, its keys exactly)."""
+    job = (data.get("jobs") or {}).get("event") or {}
+    steps = job.get("steps") or []
+    found: list[str] = []
+    if not steps or steps[0] != EVENT_STEP:
+        found.append(f"{name}/event: its first step is not the case-sensitive release check")
+    if "continue-on-error" in job or "defaults" in job or "defaults" in data:
+        found.append(f"{name}/event: continue-on-error or defaults around the case-sensitive release check")
+    return found
+
+
+def _event(env: dict[str, str], run: str = EVENT_RUN) -> int:
+    """Exit code of a first step's script under bash with `env` (unset variables are empty)."""
+    names = ("HEAD_REF", "BASE_REF", "HEAD_REPO", "REPO", "AUTHOR", "AUTOMATION")
+    full = dict.fromkeys(names, "") | env | {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    return subprocess.run(["bash", "-c", run], env=full, capture_output=True, check=False).returncode
+
+
+RELEASE_CASES = [
+    ({"HEAD_REF": "develop", "BASE_REF": "staging"}, True),
+    ({"HEAD_REF": "staging", "BASE_REF": "main"}, True),
+    ({"HEAD_REF": "Develop", "BASE_REF": "staging"}, False),
+    ({"HEAD_REF": "DEVELOP", "BASE_REF": "staging"}, False),
+    ({"HEAD_REF": "Staging", "BASE_REF": "main"}, False),
+    ({"HEAD_REF": "develop", "BASE_REF": "Staging"}, False),
+    ({"HEAD_REF": "develop", "BASE_REF": "main"}, False),
+    ({"HEAD_REF": "feature", "BASE_REF": "staging"}, False),
+    ({"HEAD_REF": "develop", "BASE_REF": "staging", "HEAD_REPO": "f/r"}, False),
+    ({"HEAD_REF": "develop", "BASE_REF": "staging", "HEAD_REPO": "O/R"}, False),
+]
+"""Release pull requests and case variants (`o/r` the repository and, unless named, the head repository)."""
+
+
+@pytest.mark.parametrize(("env", "passes"), RELEASE_CASES)
+@pytest.mark.parametrize("where", [WF, "examples/"])
+def test_the_release_signal_s_first_step_compares_with_case(where: str, env: dict[str, str], passes: bool) -> None:
+    step = load(ROOT / where / "a38-pr-event.yml")["jobs"]["event"]["steps"][0]
+    assert step == EVENT_STEP
+    assert (_event({"HEAD_REPO": "o/r", "REPO": "o/r"} | env, step["run"]) == 0) is passes
+
+
+@pytest.mark.parametrize(("env", "passes"), RELEASE_CASES)
+def test_the_release_source_check_fails_a_case_variant(env: dict[str, str], passes: bool) -> None:
+    """`release source branch` compares in bash already: a case variant can never end `success` there."""
+    step = load(WORKFLOWS / "platform-release-source.yml")["jobs"]["source"]["steps"][0]
+    automation = "github-actions[bot]"
+    full = {"HEAD_REPO": "o/r", "REPO": "o/r", "AUTHOR": automation, "AUTOMATION": automation} | env
+    assert (_event(full, step["run"]) == 0) is passes
+
+
+@pytest.mark.parametrize(
+    ("label", "change"),
+    [
+        ("step-removed", lambda steps: steps.pop(0)),
+        ("exit-0", lambda steps: steps[0].update({"run": steps[0]["run"].replace("exit 1", "exit 0")})),
+        ("lowercased", lambda steps: steps[0].update({"run": steps[0]["run"].replace("$HEAD_REF:", "${HEAD_REF,,}:")})),
+        (
+            "fork-passes",
+            lambda steps: steps[0].update({"run": steps[0]["run"].replace('"$HEAD_REPO" != "$REPO"', "false")}),
+        ),
+        ("continue-on-error", lambda steps: steps[0].update({"continue-on-error": True})),
+        ("after-the-signal", lambda steps: steps.reverse()),
+    ],
+)
+def test_a_weakened_release_signal_step_is_a_breach(label: str, change: Any) -> None:
+    workflows = committed()
+    change(workflows["a38-pr-event.yml"]["jobs"]["event"]["steps"])
+    assert any("case-sensitive release check" in line for line in violations(workflows)), label
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md", "docs/a38-guard.md"],
+)
+def test_the_docs_state_the_case_variant_cost(relative: str) -> None:
+    assert normal(EVENT_CASE_RULE) in _doc(relative)
+
+
 def _pr(head: str, base: str, *, head_repo: str = "o/r") -> dict[str, str]:
     """The step's environment of a `pull_request` run of `o/r`."""
     return {"EVENT": "pull_request", "HEAD_REF": head, "BASE_REF": base, "HEAD_REPO": head_repo, "REPO": "o/r"}
@@ -3627,9 +3755,10 @@ OLD_BRANCH_RULE = (
     "A branch created before this rule carries the old workflow files until it takes `develop`. The `pull_request` "
     "runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run at all) use "
     "the workflow files of the pull request's merge commit, which carries `develop`'s new ones, so a pull request of "
-    "such a branch into `develop` starts nothing on its events, and its required check `check` is missing - not "
-    "skipped - until the branch takes `develop` and gets a Review 1 comment for the new head; a missing required "
-    "check blocks the merge. The cancellers of its close run as well, from the merge commit. Only a push to such a "
+    "such a branch into `develop` starts nothing on its events, and its pull request starts no run of the required "
+    "check `check` until the branch takes `develop` and gets a Review 1 comment for the new head. Check runs belong "
+    "to the commit, not to the pull request: only a run dispatched by the gate or started by a person for that head "
+    "counts. The cancellers of its close run as well, from the merge commit. Only a push to such a "
     "branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none, and the "
     "gate skips the branch's old light workflows, which declare no input `head`, with the notice \"take develop "
     'once, then Review 1 for the new head". Remedy: merge `develop` into the branch, so its next head follows this '
@@ -3642,15 +3771,19 @@ GUARD_OLD_BRANCH_RULE = (
     "A branch created before this rule carries the old workflow files until it takes the default branch. The "
     "`pull_request` runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run "
     "at all) use the workflow files of the pull request's merge commit, which carries the default branch's new ones, "
-    "so a pull request of such a branch starts nothing on its events, and its required light check is missing - not "
-    "skipped - until the branch takes the default branch and gets a Review 1 comment for the new head; a missing "
-    "required check blocks the merge. The cancellers of its close run as well, from the merge commit. Only a push to "
+    "so a pull request of such a branch starts nothing on its events, and its pull request starts no run of its "
+    "required light check until the branch takes the default branch and gets a Review 1 comment for the new head. "
+    "Check runs belong to the commit, not to the pull request: only a run dispatched by the gate or started by a "
+    "person for that head counts. The cancellers of its close run as well, from the merge commit. Only a push to "
     "such a branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none."
 )
 OLD_BRANCH_WRONG = (
     "its pull request events still start the old copies",
     "ends skipped there, which branch protection counts as passed though nothing ran",
     "a branch gets its cancellers only once it carries them",
+    # check runs belong to the commit: a missing check of the pull request is no guarantee (front-api Review 1)
+    "a missing required check blocks the merge",
+    "is missing - not skipped -",
 )
 """The former claims of the old-branch texts, false for a pull request whose runs use its merge commit's files."""
 

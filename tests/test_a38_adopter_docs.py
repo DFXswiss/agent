@@ -69,6 +69,7 @@ RUN = (
     " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled'"
     " && github.event.workflow_run.conclusion != 'skipped'"
     " && ((github.event.workflow_run.event == 'pull_request'"
+    " && github.event.workflow_run.conclusion == 'success'"
     " && github.event.workflow_run.head_repository.full_name == github.repository"
     " && (github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))"
     " || github.event.workflow_run.event == 'workflow_dispatch'))"
