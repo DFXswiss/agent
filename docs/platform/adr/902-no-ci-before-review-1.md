@@ -111,8 +111,9 @@ and the pull request through the API, check out no code of it and build or test 
    comment with `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` by `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` or by the allowlisted platform App `dfx-agent[bot]` (no
    write-access check here: the guard counts reviews by user ID); on `workflow_run` of `a38 pr event`,
    `platform-pr-check` and `platform-static` only for a successful run of event `pull_request` whose head is `develop`
-   or `staging` of this repository (a release pull request's) or of event `workflow_dispatch` (the light runs after
-   Review 1), never for a cancelled or skipped run or a push run; a completed `pull_request` run of a fork or of any
+   or `staging` of this repository (a release pull request's; a `pull_request` run that did not end `success` starts no
+   guard job, and a failed release run reaches the guard through its schedule) or for a completed run of event
+   `workflow_dispatch` (the light runs after Review 1), never for a cancelled or skipped run or a push run; a completed `pull_request` run of a fork or of any
    other head starts no guard job; its schedule and a manual run stay. Every other event gets a skipped job in a group of its own.
    The guard's pinned action needs no new revision: it resolves the open pull request of a completed run by its head
    repository, branch and SHA (`_reconcile_workflow_run`), which also finds the pull request of a dispatched run.

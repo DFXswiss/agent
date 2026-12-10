@@ -65,10 +65,10 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-web.yml": "0d267634f970a358150248f0f81b58bc8b17ca6001a923997ebc820de2522c15",
     f"{WF}ci-cancel-platform-web-e2e.yml": "4a64e63c8a6064f3299dc0cb8f81e5e68f6d545bc354faf9c5358f02bac2f750",
     f"{WF}ci-cancel-test.yml": "bc8221495431f61385d17e8fdd95dece4cd8881a77a5a382937a469f1feb0935",
-    f"{WF}a38-guard.yml": "788c8a4d824ed2cad443a909ee1ae354bd4543dadc5c7f9bb12a4489f09f3c6c",
+    f"{WF}a38-guard.yml": "54efcd4d5786726fa24ff7e6e7bd13cc92c1f0c46e505c5eeb35acbd20470cd0",
     f"{WF}a38-pr-event.yml": "7d9b1a61dcfbb7883243e6f3ef86ac347ec8735edb4945b5f74e4aa39605f713",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    "examples/a38-guard.yml": "01bf35e7c0da928bb286ebfda6d16a48a1d804132414edc0bda3806136e85ac4",
+    "examples/a38-guard.yml": "0e7e995407b59d8d6e9138250e3a20c1886be9abf5d200f60188e922f6f82bcb",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
 """Extends `CONTROL_PINS`: the stable control workflow files of this rule, each pinned whole by the SHA-256 of its
@@ -3784,6 +3784,8 @@ OLD_BRANCH_WRONG = (
     # check runs belong to the commit: a missing check of the pull request is no guarantee (front-api Review 1)
     "a missing required check blocks the merge",
     "is missing - not skipped -",
+    # Review 1 pass 3 (1): an old branch's pull request starts nothing; its runs use the merge commit's files
+    "old `pull_request` triggers still start runs",
 )
 """The former claims of the old-branch texts, false for a pull request whose runs use its merge commit's files."""
 
@@ -3795,6 +3797,62 @@ OLD_BRANCH_WRONG = (
 def test_no_document_keeps_the_former_old_branch_claims(relative: str) -> None:
     text = _doc(relative)
     assert [claim for claim in OLD_BRANCH_WRONG if claim in text] == []
+
+
+SET_ASIDE_DOC = (
+    "every cancelled or skipped run; every `pull_request` run that did not end `success` (a failed release run "
+    "reaches the guard through its schedule); and every completed run that is neither a release pull request's nor a "
+    "dispatched light run's."
+)
+SET_ASIDE_COMMENT = (
+    "a cancelled or skipped run; a pull_request run that did not end success (a failed release run reaches the guard "
+    "through its schedule); and every completed run that is neither a release pull request's"
+)
+SET_ASIDE_WRONG = "cancelled or skipped run; and every completed run that is neither"
+"""Review 1 pass 3 (2): the set-aside runs of the guard name the `pull_request` run that did not end `success`."""
+GUARD_ADR_RULE = (
+    "only for a successful run of event `pull_request` whose head is `develop` or `staging` of this repository (a "
+    "release pull request's; a `pull_request` run that did not end `success` starts no guard job, and a failed release "
+    "run reaches the guard through its schedule) or for a completed run of event `workflow_dispatch` (the light runs "
+    "after Review 1)"
+)
+ADOPTER_STEP = (
+    "Copy `examples/a38-pr-event.yml` onto `.github/workflows/a38-pr-event.yml` and adapt its release branch pairs to "
+    "the repository's release path, in the trigger, the job condition and the first step alike. Under the guard's "
+    "`workflow_run` list `a38 pr event` and, next to it, the names of the light workflows the repository's gate "
+    "dispatches after Review 1, so the guard reads a head's result once its light checks ended; never a heavy suite "
+    "and never the guard itself. The guard takes only a successful `pull_request` run and a completed dispatched light "
+    "run; its schedule reconciles every other case, such as a failed release run."
+)
+ADOPTER_WRONG = (
+    "onto `.github/workflows/a38-pr-event.yml` unchanged",
+    "list no CI workflow there",
+    "reconciles the pull request after its CI finished",
+)
+"""Review 1 pass 3 (3): an adopter adapts the release pairs and lists its light workflows under `workflow_run`."""
+
+
+def test_the_guard_docs_name_the_failed_pull_request_run_among_the_set_aside_runs() -> None:
+    text = _doc("docs/a38-guard.md")
+    assert normal(SET_ASIDE_DOC) in text
+    assert SET_ASIDE_WRONG not in text
+
+
+@pytest.mark.parametrize("relative", [f"{WF}a38-guard.yml", "examples/a38-guard.yml"])
+def test_the_guard_s_concurrency_comment_names_the_failed_pull_request_run(relative: str) -> None:
+    comments = _comments(relative)
+    assert normal(SET_ASIDE_COMMENT) in comments
+    assert SET_ASIDE_WRONG not in comments
+
+
+def test_the_adr_s_guard_paragraph_takes_only_a_successful_pull_request_run() -> None:
+    assert normal(GUARD_ADR_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+def test_the_adoption_steps_adapt_the_signal_and_list_the_light_workflows() -> None:
+    text = _doc("docs/a38.md")
+    assert normal(ADOPTER_STEP) in text
+    assert [wrong for wrong in ADOPTER_WRONG if wrong in text] == []
 
 
 def test_the_guard_docs_state_the_old_branch_rule() -> None:
