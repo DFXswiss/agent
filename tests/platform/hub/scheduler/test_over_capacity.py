@@ -115,7 +115,7 @@ def test_the_ram_alone_loads_a_device_as_much_as_the_cpu() -> None:
     small = device(SMALL, with_room(cpu_use_pct=10), vm=True)
     assert small.load is not None
     assert small.load.score == 99
-    assert small.capacity.strain == ()
+    assert small.capacity.strain() == ()
     assert chosen(small, device(LARGE, roomy())).device_id == LARGE
     idle = device(SMALL, with_room(cpu_use_pct=10, memory_use_pct=20), vm=True)
     assert chosen(idle, device(LARGE, roomy())).device_id == SMALL

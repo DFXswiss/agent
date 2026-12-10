@@ -2247,8 +2247,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ([Offene Abweichungen](#d-offen)).
 - **Ergänzt (2026-12-10, Entscheidung des Auftraggebers):** Arbeits-VMs sollen nicht 45 Minuten und mehr auf einem
   vollen kleinen Gerät warten, während andere Geräte freie Plätze haben; ein Gerät mit einer langen Warteschlange
-  bekommt keine neuen Sessions, solange andere Platz haben. Umgesetzt als siebter Punkt der Ja-Nein-Frage vor der
-  Reihenfolge ([ADR-910](adr/910-a-strained-device-takes-no-new-session-while-another-has-room.md)): ein Gerät, auf
+  bekommt keine neuen Sessions, solange andere Platz haben. Umgesetzt als achter Punkt der Ja-Nein-Frage vor der
+  Reihenfolge (ADR-819 §5) ([ADR-910](adr/910-a-strained-device-takes-no-new-session-while-another-has-room.md)): ein Gerät, auf
   dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
   aufnahmefähiges Gerät nichts davon hat. Die Reihenfolge bleibt die Auslastung allein.
 

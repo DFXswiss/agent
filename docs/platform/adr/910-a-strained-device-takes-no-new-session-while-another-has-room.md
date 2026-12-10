@@ -1,7 +1,7 @@
 # ADR-910: A strained device takes no new session while another device has room for its work
 
 Status: Accepted (2026-12-10, the owner's decision of the same day); amends [ADR-819](819-one-load-score-per-device.md)
-§5 (the eligibility gets point 7) and with it rule [E-71](../KONZEPT.md#e-71) (the yes-or-no question before the order)
+§5 (the eligibility gets point 8) and with it rule [E-71](../KONZEPT.md#e-71) (the yes-or-no question before the order)
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -61,14 +61,16 @@ counters the device reports (the hub computes, the device only reports, E-58, E-
 
 - `queue` - VMs wait in its queue: `vms_queued` above 0, or the RAM they will take leaves less than a tenth of the
   RAM above the reserve (the warning's reason `queued`);
-- `slots` - no free VM slot and no ready pool VM (or an older runner's warning reason `slots`);
+- `slots` - no free VM slot left after the new VMs of its pending sessions (`Fit.slots_free`, the starts in flight)
+  and no ready pool VM (or an older runner's warning reason `slots`);
 - `memory` - the really free or the promisable RAM is short (the warning's reasons `memory`, `promised`).
 
-### 2. Point 7 of the eligibility
+### 2. Point 8 of the eligibility
 
-After points 1-6 of ADR-819 §5 (online, keys, paid, a fresh score, room for the session, not refused): when at least
-one device that passed them is not strained, every strained device is no candidate. The placement log names it
-`not_eligible=<device>:strained(queue+slots)`. When every device that passed points 1-6 is strained, all stay
+After points 1-7 of ADR-819 §5 (online, assigned, keys, paid, a fresh score, room for the session, not refused): when
+at least one device that passed them is not strained, every strained device is no candidate for a new session
+(`core.choose`, through `core.judge(..., strain=True)`). The placement log names it
+`not_eligible=<device>:strained(queue+slots)`. When every device that passed points 1-7 is strained, all stay
 eligible. The order is untouched: the lowest stored score, then the smallest device ID.
 
 This is a yes or no, as E-71 requires for "Platz für die VM": a device on which the session's work VMs would wait
@@ -78,18 +80,20 @@ before), and devices that are alike keep their order (none strained, or all stra
 
 ### 3. The cap on queued demand per device
 
-The cap is point 7 itself: a single queued VM (`vms_queued` 1) already marks the device, so its queued demand gets no new
+The cap is point 8 itself: a single queued VM (`vms_queued` 1) already marks the device, so its queued demand gets no new
 session on top while any device has room. No figure of a "long" queue is introduced: the owner's rule E-71 forbids
 thresholds in the order, and the smallest robust bound is the empty queue. The large devices are not touched by a
 short-lived entry for long: the queue counts only tickets still waiting (`agent_runner.admission.Admission.queue`), so
 a VM whose start was granted leaves it, and when they are strained together the score orders them as before.
 
-### 4. What else uses it
+### 4. What does not use it
 
 The targets of ADR-631 - a moved task, a child placed elsewhere, a handed test run or CI check - are the scheduler's
-eligible devices (`agent_hub.capacity.room.eligible`), so point 7 applies to them too when the switch is on: no task is
-moved onto a strained device while another has room. Their own condition (the capacity warning off, the free RAM
-covers the need and the bookings) is unchanged.
+eligible devices (`agent_hub.capacity.room.eligible`, which calls `judge` without `strain`), and point 8 does not apply
+to them. Their own room test (`agent_hub.capacity.room.has_room`: the capacity warning off, the free RAM less the queue
+covers the start's need and the bookings) already asks what a start needs; applied before it, point 8 would let a
+device that is not strained but lacks that RAM take away a strained device that has it, and a move or a handed run
+that found a target before would find none.
 
 ## Consequences
 
@@ -99,13 +103,13 @@ covers the need and the bookings) is unchanged.
   finish. Moving them is ADR-631's job and needs `AGENT_HUB_CAPACITY_MOVE=1` (the owner's or operator's switch of the
   hub's environment; no device changes).
 - The roll-out changes no stored data, no contract, no runner and no migration. A hub process that starts with this
-  code judges the next placement by point 7; a session already placed, a VM in a queue and a running turn are not
+  code judges the next placement by point 8; a session already placed, a VM in a queue and a running turn are not
   touched.
 
 ## Alternatives
 
 - **A key in the order** (strained devices last, then the score): equal in effect, but a second key of the order, which
-  E-71 forbids in the owner's words ("keine Stufen, keine Schwellen"). Point 7 is a yes or no before the order.
+  E-71 forbids in the owner's words ("keine Stufen, keine Schwellen"). Point 8 is a yes or no before the order.
 - **A strained device never eligible** (also when every device is strained): a workgroup with one device, or with every
   device busy, would wait although a device could take the session - a regression against ADR-819.
 - **A work VM on another device than its session**: rejected above (the workspace mirror and its sealing).

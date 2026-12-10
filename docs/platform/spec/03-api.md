@@ -442,11 +442,13 @@ credit is used up; (4) **a fresh score** - its stored score was measured at most
 before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a
 default, so a device that never reported a measurement, a device of a runner release before E-71 and a device whose
 measurement fails take no new session; (5) **room for the session** (`Candidate.fit`, below): a VM of the workgroup
-on the device with room, or a new VM is possible; (6) **not refused since its last report** (below); (7) **room for
-the session's work while another device has it** (ADR-910): a *strained* device (`Capacity.strain`: `queue` - VMs wait
-in its queue, `vms_queued` above 0 or the warning's reason `queued`; `slots` - no free VM slot and no ready pool VM, or
-an older runner's reason `slots`; `memory` - the reasons `memory` or `promised`) is no candidate while a device that
-passed points 1-6 is not strained; when every such device is strained, all stay eligible. The fit also
+on the device with room, or a new VM is possible; (6) **not refused since its last report** (below); (7) for a new session only
+(`core.choose`; ADR-819 §5 point 8, ADR-910) **room for the session's work while another device has it**: a
+*strained* device (`Capacity.strain`: `queue` - VMs wait in its queue, `vms_queued` above 0 or the warning's reason
+`queued`; `slots` - no free VM slot after its pending sessions' new VMs and no ready pool VM, or an older runner's
+reason `slots`; `memory` - the reasons `memory` or `promised`) is no candidate while a device that passed points (1)-(6)
+is not strained; when every such device is strained, all stay eligible. The targets of ADR-631 (a move, a child, a
+handed run) are judged without point (7): their own room test decides. The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
 6500 ms, a new VM with `pool_ready > 0` 3000 ms else 8000 ms.
 

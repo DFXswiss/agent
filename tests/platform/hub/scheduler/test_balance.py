@@ -11,9 +11,9 @@ with room (at most 9 sessions per VM) or starts a VM in a free slot, else it ref
 physically not there; the hub then counts that device refused for the workgroup and without a free slot until its next
 heartbeat (ADR-819 section 5 point 7) and places the attempt again.
 
-The simulation asserts the rule as it is (ADR-819 sections 4 and 7, with point 7 of ADR-910: the small device without a
-free slot is not eligible while another device has one): at every placement the eligible device with the lowest stored
-score takes the session, the smallest device ID among equal scores, and a burst within one interval
+The simulation asserts the rule as it is (ADR-819 sections 4 and 7, with section 5 point 8 of ADR-910: the small device
+without a free slot is not eligible while another device has one): at every placement the eligible device with the
+lowest stored score takes the session, the smallest device ID among equal scores, and a burst within one interval
 lands on one device because nothing corrects the stored score between two measurements.
 """
 

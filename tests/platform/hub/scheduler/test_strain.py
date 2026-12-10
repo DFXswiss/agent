@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.capacity.room import eligible
+from agent_hub.capacity.room import eligible, has_room
 from agent_hub.scheduler.core import (
     RUNNING,
     STRAIN_MEMORY,
@@ -35,6 +35,8 @@ MINI = "01900000-0000-7000-8000-00000000000a"
 """The small device: its ID is the smallest, so a tie would choose it."""
 STUDIO = "01900000-0000-7000-8000-00000000000b"
 ULTRA = "01900000-0000-7000-8000-00000000000c"
+FULL = "01900000-0000-7000-8000-00000000000d"
+REFUSED = "01900000-0000-7000-8000-00000000000e"
 NOW = datetime(2026, 12, 10, 16, 30, 0, tzinfo=UTC)
 
 
@@ -95,8 +97,8 @@ def placed(*candidates: Candidate) -> Placement:
 
 def test_the_small_device_of_the_finding_is_strained_by_its_queue_and_its_slots() -> None:
     assert STRAINS == (STRAIN_QUEUE, STRAIN_SLOTS, STRAIN_MEMORY)
-    assert mini().strain == (STRAIN_QUEUE, STRAIN_SLOTS)
-    assert studio().strain == ()
+    assert mini().strain() == (STRAIN_QUEUE, STRAIN_SLOTS)
+    assert studio().strain() == ()
 
 
 @pytest.mark.parametrize(
@@ -117,16 +119,16 @@ def test_the_small_device_of_the_finding_is_strained_by_its_queue_and_its_slots(
     ],
 )
 def test_each_strain_from_the_reported_counters(changes: dict[str, int], expected: tuple[str, ...]) -> None:
-    assert studio(**changes).strain == expected
+    assert studio(**changes).strain() == expected
 
 
 def test_an_older_runner_is_strained_by_its_slots_reason() -> None:
     """A runner before DEVICE-CPU reports no free memory: its warning `slots` (under a tenth free) is the strain."""
     older = Capacity.of({"vm_memory_budget_mib": 65536, "vm_slots_total": 20, "vm_slots_free": 1})
     assert older.reasons == ("slots",)
-    assert older.strain == (STRAIN_SLOTS,)
+    assert older.strain() == (STRAIN_SLOTS,)
     roomy = Capacity.of({"vm_memory_budget_mib": 65536, "vm_slots_total": 20, "vm_slots_free": 10})
-    assert roomy.strain == ()
+    assert roomy.strain() == ()
 
 
 def test_a_runner_before_capacity_state_is_strained_by_its_memory_figure() -> None:
@@ -135,7 +137,7 @@ def test_a_runner_before_capacity_state_is_strained_by_its_memory_figure() -> No
         {"vm_memory_budget_mib": 65536, "vm_slots_total": 8, "vm_slots_free": 4, "memory_free_mib": 10}
     )
     assert before.reasons == ("memory",)
-    assert before.strain == (STRAIN_MEMORY,)
+    assert before.strain() == (STRAIN_MEMORY,)
 
 
 # --- the placement ---
@@ -145,7 +147,7 @@ def test_the_overloaded_small_device_takes_no_new_session_while_the_large_ones_h
     """The finding: the small device has the lowest score and the workgroup's running VM, the large ones have room.
     The session goes to the least loaded large device, and the log names why the small one was passed over."""
     small = device(MINI, mini(), 20, vm=True)
-    assert small.fit().level == 1  # without point 7 it would take the session: lowest score, running VM
+    assert small.fit().level == 1  # without the strain it would take the session: lowest score, running VM
     decision = placed(small, device(STUDIO, studio(free=10), 45), device(ULTRA, studio(free=43), 30))
     assert decision.device_id == ULTRA
     assert decision.detail == (
@@ -161,7 +163,7 @@ def test_a_queued_work_vm_alone_keeps_a_device_out() -> None:
 
 def test_every_device_strained_the_score_orders_them_as_before() -> None:
     """No device has room for the work: all stay eligible and the lowest score takes the session, so a workgroup
-    with strained devices only never waits for point 7."""
+    with strained devices only never waits for the strain."""
     decision = placed(device(MINI, mini(), 20, vm=True), device(STUDIO, studio(vms_queued=2), 45))
     assert decision.device_id == MINI
     assert decision.detail == f"score=20 new_vm=no pinned=no candidates={MINI}:20,{STUDIO}:45 not_eligible=-"
@@ -190,27 +192,56 @@ def test_equal_devices_keep_the_order_of_adr_819() -> None:
 
 
 def test_a_strained_device_is_judged_only_after_the_points_before() -> None:
-    """Only a device that passed points 1-6 frees the others' strain: a roomy device that is offline, stale or full
-    does not keep the strained one out, and the strained one is then named with nothing."""
+    """Only a device that passed every point before frees the others' strain: a roomy device that is offline, stale,
+    full or refused does not keep the strained one out, and the strained one is then named with nothing."""
     small = device(MINI, mini(), 20, vm=True)
     offline = Candidate(device_id=STUDIO, online=False, capacity=studio(), load=Load(10, NOW))
     stale = Candidate(device_id=ULTRA, online=True, capacity=studio(), load=Load(10, NOW - timedelta(seconds=31)))
-    judged = judge([small, offline, stale], NOW)
+    full = device(FULL, studio(free=0, pool_ready=1, disk_free_mib=0), 10)
+    assert full.fit().level == 0  # no room for a session: its pool VM needs disk it does not have
+    assert full.capacity.strain() == ()  # and no strain: a ready pool VM is room for a VM
+    refused = device(REFUSED, studio(), 10, refused=True)
+    judged = judge([small, offline, stale, full, refused], NOW, strain=True)
     assert [item.device_id for _score, item, _fit in judged.eligible] == [MINI]
     assert [(item.device_id, reason) for item, reason in judged.not_eligible] == [
         (STUDIO, "offline"),
         (ULTRA, "stale(31)"),
+        (FULL, "full"),
+        (REFUSED, "refused"),
     ]
 
 
-def test_a_handed_start_or_a_move_targets_only_a_device_with_room() -> None:
-    """The targets of ADR-631 (a moved task, a handed test run or CI check, a child placed elsewhere) are the
-    scheduler's eligible devices (`agent_hub.capacity.room.eligible`): no strained device while a roomy one is."""
-    found = eligible([device(MINI, mini(), 5, vm=True), device(STUDIO, studio(), 45), device(ULTRA, studio(), 30)], NOW)
-    assert [item.device_id for item, _fit in found] == [ULTRA, STUDIO]
+def test_the_slots_of_pending_sessions_count_as_taken() -> None:
+    """A device with one free slot whose pending session needs a new VM has no slot left for the work: strained by
+    `slots` (the starts in flight count, as in `Candidate.fit`)."""
+    pending = device(MINI, studio(free=1), 10, pending=1)
+    fit = pending.fit()
+    assert (fit.level, fit.slots_free, fit.pending_new_vms) == (3, 0, 1)
+    assert pending.capacity.strain() == ()  # the reported slot alone looks free
+    assert pending.capacity.strain(fit.slots_free) == (STRAIN_SLOTS,)
+    decision = placed(pending, device(STUDIO, studio(), 80))
+    assert decision.device_id == STUDIO
+    assert decision.detail.endswith(f"not_eligible={MINI}:strained(slots)")
+
+
+def test_the_targets_of_a_move_or_a_handed_run_keep_a_strained_device_with_room() -> None:
+    """The targets of ADR-631 (a moved task, a handed test run or CI check, a child placed elsewhere) are judged
+    without the strain (`agent_hub.capacity.room.eligible`): their own room test decides, so a device that is not
+    strained but lacks the RAM a start needs never takes away a strained device that has it (Review 1 of #910)."""
+    tight = device(
+        STUDIO, studio(memory_free_mib=12288, memory_measured_free_mib=12288, vm_memory_budget_mib=65536), 10
+    )
+    queued = device(ULTRA, studio(vms_queued=1, memory_queued_mib=8192, memory_free_mib=81920), 50)
+    assert (tight.capacity.strain(), queued.capacity.strain()) == ((), (STRAIN_QUEUE,))
+    found = eligible([tight, queued], NOW)
+    assert [item.device_id for item, _fit in found] == [STUDIO, ULTRA]
+    assert [item.device_id for item, _fit in found if has_room(item, 16384, 0)] == [ULTRA]
+    # a new session, by contrast, goes to the device whose work would not wait
+    assert placed(tight, queued).device_id == STUDIO
 
 
 def test_without_any_eligible_device_the_waiting_reason_is_unchanged() -> None:
-    """Point 7 never turns a placement into a wait: with nothing eligible the reasons are those of points 1-6."""
+    """The strain never turns a placement into a wait: with nothing eligible the reasons are those of the points
+    before it."""
     refused = device(MINI, mini(), 20, vm=True, refused=True)
     assert choose([refused], now=NOW) == NoPlacement("capacity_exhausted")
