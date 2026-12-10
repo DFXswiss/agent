@@ -46,8 +46,12 @@ default, or `forwarded`; refused without trusted proxies): behind a trusted reve
 per-source limits is the rightmost untrusted address of that one header (KOR-06). `DOWNLOADS_DIR` (absolute path of an
 existing directory; no default, unset = no downloads): the download area of an own device (ADR-074 §7, below).
 `LOKI_URL` (an `https` base URL of the log store), `LOKI_USER` (default `agent-hub`) and `LOKI_PASSWORD` (the secret,
-from the operator's vault through the deployment): the hub's one read login for `loki.query` (ADR-775 §2); URL and
-password together or not at all (none: every log query is refused `upstream_error`). Any
+generated on the hub's host and kept only in its environment file, no vault copy): the hub's one read login for
+`loki.query` (ADR-775 §2); URL and password together or not at all (none: every log query is refused
+`upstream_error`). `LOKI_ACCESS_CLIENT_ID` and `LOKI_ACCESS_CLIENT_SECRET` (printable ASCII without spaces, 1-256):
+the Cloudflare Access service token in front of the log store, sent as `CF-Access-Client-Id` and
+`CF-Access-Client-Secret` on every request of `loki.query`; both or neither (neither: no such header), and only with
+URL and password, otherwise the hub does not start. Any
 other `AGENT_HUB_*` name is refused (`AGENT_HUB_TEST_*` belongs to the test suites).
 
 **Runner downloads (ADR-074 §7).** `GET /downloads/runner/{name}` (anon, outside `/v1/` like `/agents.md` and

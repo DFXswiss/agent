@@ -36,10 +36,20 @@ like `dfx.debug`.
 ### 2. One hub login, configured
 
 `AGENT_HUB_LOKI_URL` (an `https` base URL), `AGENT_HUB_LOKI_USER` (default `agent-hub`) and `AGENT_HUB_LOKI_PASSWORD`
-(the secret, from the operator's vault through the hub's deployment) are settings of the hub process. URL and password
-come together or not at all; without them every query is refused `upstream_error` ("no login at the log store
-configured"). The URL is configuration only, so a move of the log store is a change of one setting. The log store
-admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration).
+(the secret) are settings of the hub process. The password is generated on the hub's host and kept only in the
+hub's environment file there (for production `/srv/agent-hub/secrets/loki.env` in the VM `agent-core`); it has no
+copy in a vault, and only its hash leaves the host, to the log store (DFXServer/server `docs/policy/credentials.md`,
+"Two classes of secrets": a renewable value has no second copy). URL and password come together or not at all;
+without them every query is refused `upstream_error` ("no login at the log store configured"). The URL is
+configuration only, so a move of the log store is a change of one setting. The log store admits `agent-hub` to
+`GET /loki/api/v1/query_range` only (its own configuration).
+
+When the log store sits behind Cloudflare Access, `AGENT_HUB_LOKI_ACCESS_CLIENT_ID` and
+`AGENT_HUB_LOKI_ACCESS_CLIENT_SECRET` hold the hub's service token; the hub then sends them as `CF-Access-Client-Id`
+and `CF-Access-Client-Secret` on every request of `loki.query`. Both unset: no such header (a store without Access).
+Exactly one of them, or the pair without URL and password, is refused at the start: the hub does not start, and the
+error names the variables, never a value. The values live in the same environment file as the password, have no vault
+copy either (Cloudflare shows the secret only when the token is created), and are never printed, logged or audited.
 
 ### 3. Who may read
 
