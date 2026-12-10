@@ -10,15 +10,22 @@ device, no client (KONZEPT E-50, E-71) - the hub reads the file at its start and
   section 1: `dev-<service>.<zone>` is `dev`, `stg-<service>.<zone>` is `stg`, any other DNS name is `prd`, and a host
   that is no DNS name with a zone (`localhost`, an address: development and the test suites) is `local`.
   `environment_of` is the twin of `agent_runner.github.approval_policy.environment_of`, which the hub cannot import;
-  both are tested against `contracts/vectors/environment.json`. The one difference: the approval gate runs nowhere
-  outside the three environments (None there), while a product feature needs a defined value (`local`).
+  both are tested against `contracts/vectors/environment/hosts.json`. The one difference: the approval gate runs
+  nowhere outside the three environments (None there), while a product feature needs a defined value (`local`).
+- **`local` is on, so production relies on its DNS host** (the decision of ADR-906 section 11): a feature that is on
+  for `local` and off for `prd` is off in production only because the production hub's public URL names a DNS host
+  with a zone. `agent_hub.config.parse_public_url` refuses an address as the public URL, and a single-label name
+  such as `localhost` is the one kind of host that reads as `local`; a production hub is never given one.
 - Every form error is `FeaturesInvalid` and stops the hub's start (`agent_hub.config.load_config`): a file that does
   not load switches nothing on by accident.
 - `Switches` is what one hub process holds (`HubConfig.features`): its environment and the features that are on.
-  A route declares its feature (`HubRouter`, `feature=`; `agent_hub.http.pipeline` answers it `404 not_found` while the
-  feature is off), a task field its feature (`agent_hub.tasks.fields.TaskField`), and any other code asks
-  `context.config.features.enabled(<feature>)`. `GET /v1/config` publishes the switches (`features`), so the web
-  client and the agent tool read them from the hub and hold none of their own.
+  A route declares its feature (`HubRouter`, `feature=`); the app is built without the routes of a feature that is
+  off (`agent_hub.http.routing.served_routes`, `agent_hub.app.create_app`), so such a route does not exist for anybody
+  and its path is answered like any unknown one (`404 not_found`, or by a later route that matches it). A task field
+  declares its feature (`agent_hub.tasks.fields.TaskField`), and any other code asks
+  `context.config.features.enabled(<feature>)`. `GET /v1/config` publishes the switches (`features`): the web client
+  reads them there and holds none of its own. The agent tool cannot read that route with its key; it learns that a
+  feature is off from the hub's `404` on the feature's routes (`agent_platform.work`).
 """
 
 from __future__ import annotations

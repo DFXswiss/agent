@@ -88,8 +88,8 @@ class RouteSpec:
     or `webhook` for GitHub's deliveries, which come in bursts from few addresses (ADR-798 A1)."""
     feature: str | None = None
     """The feature of `agent_hub.features.FEATURES` the route belongs to (ADR-906 section 11); None: always there.
-    While the feature is off in the hub's environment the pipeline answers the route like an unknown one
-    (`404 not_found`)."""
+    While the feature is off in the hub's environment the app is built without the route (`served_routes`), so its
+    path is answered like any unknown one (`404 not_found`)."""
 
     @property
     def signed(self) -> bool:
@@ -240,8 +240,14 @@ def match_route(routes: Iterable[BaseRoute], scope: Scope) -> RouteMatch:
     return RouteMatch(route=None, spec=None, path_params={})
 
 
-def switched_off(match: RouteMatch, switches: Switches) -> bool:
-    """Whether the matched route belongs to a feature that is off in this hub's environment (ADR-906 section 11): the
-    hub then has no such route for anybody."""
-    feature = None if match.spec is None else match.spec.feature
-    return feature is not None and not switches.enabled(feature)
+def served_routes(routes: Iterable[BaseRoute], switches: Switches) -> list[BaseRoute]:
+    """`routes` without the routes of a feature that is off in this hub's environment (ADR-906 section 11), in their
+    order. The app is built from the result, so off is exactly "the route does not exist": the pipeline and the app
+    match a request against the remaining routes only, a path of such a route is `404 not_found` like any unknown
+    one, and a later route that also matches the path answers it."""
+    served: list[BaseRoute] = []
+    for route in routes:
+        spec = route_spec(route)
+        if spec is None or spec.feature is None or switches.enabled(spec.feature):
+            served.append(route)
+    return served

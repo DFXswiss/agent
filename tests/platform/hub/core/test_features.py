@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import WebSocket
+from fastapi import APIRouter, WebSocket
 from psycopg_pool import ConnectionPool
 from starlette.websockets import WebSocketDisconnect
 
@@ -19,7 +19,7 @@ from agent_hub import features
 from agent_hub.config import ConfigError, HubConfig, load_config
 from agent_hub.features import FeaturesInvalid, Switches
 from agent_hub.http.pipeline import POLICY_VIOLATION
-from agent_hub.http.routing import HubRouter, RouteMatch, make_spec, switched_off
+from agent_hub.http.routing import HubRouter, make_spec, served_routes
 from tests.platform.contracts.harness import CONTRACTS, load_json
 from tests.platform.hub.conftest import SWITCHED_OFF, FixedClock, HubHarness, hub_environ, start_hub
 from tests.platform.hub.conftest import switched_off as hub_switched_off
@@ -218,6 +218,18 @@ async def put_work(item: str, body: dict[str, Any]) -> dict[str, Any]:
     return {"item": item, **body}
 
 
+@router.get("/v1/test/over/{item}", auth="anon", right="anon", feature=features.WORK_MANAGEMENT)
+async def over_item(item: str) -> dict[str, Any]:
+    """A route of the feature whose pattern also matches the path of the plain route registered after it."""
+    CALLS.append("over")
+    return {"item": item}
+
+
+@router.get("/v1/test/over/fixed", auth="anon", right="anon")
+async def over_fixed() -> dict[str, Any]:
+    return {"fixed": True}
+
+
 @router.get("/v1/test/plain", auth="anon", right="anon")
 async def plain() -> dict[str, Any]:
     return {"plain": True}
@@ -244,20 +256,28 @@ def test_a_route_of_a_feature_that_is_on_answers(guarded: HubHarness) -> None:
     with guarded.base.websocket_connect("/v1/test/work-ws") as socket:
         assert socket.receive_json() == {"work": True}
     assert CALLS == ["get", "get", "put"]
+    # the first route that matches answers: the feature's pattern comes before the plain route of the same path
+    assert guarded.anon.get("/v1/test/over/fixed").json() == {"item": "fixed"}
+    assert guarded.anon.get("/v1/test/over/other").json() == {"item": "other"}
+    assert CALLS == ["get", "get", "put", "over", "over"]
 
 
 @hub_switched_off
 def test_a_route_of_a_switched_off_feature_is_not_found(guarded: HubHarness) -> None:
     """Off, the hub has no such route for anybody: the answer of an unknown route, also to a signed request (whose
     answer is signed), to a write (nothing ran, no write is recorded) and to a socket; other routes answer."""
-    unknown = guarded.anon.get("/v1/test/nothing-here")
-    for response in (
-        guarded.anon.get("/v1/test/work"),
-        guarded.anon.put("/v1/test/work/one", json={"n": 1}),
-        guarded.anon.get("/v1/test/work", params={"x": "1"}),
+    # every request gets exactly the answer of the same request to a path no route ever had
+    for method, path, never, options in (
+        ("GET", "/v1/test/work", "/v1/test/nothing", {}),
+        ("PUT", "/v1/test/work/one", "/v1/test/nothing/one", {"json": {"n": 1}}),
+        ("GET", "/v1/test/work", "/v1/test/nothing", {"params": {"x": "1"}}),
     ):
+        response = guarded.anon.request(method, path, **options)
+        unknown = guarded.anon.request(method, never, **options)
         assert (response.status_code, response.json()) == (unknown.status_code, unknown.json())
-        assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+        assert response.status_code in (400, 404)
+    found = guarded.anon.get("/v1/test/work")
+    assert (found.status_code, found.json()) == (404, {"error": "not_found"})
     assert guarded.base.head("/v1/test/work").status_code == 404
     browser = guarded.browser()
     signed = browser.put("/v1/test/work/one", json={"n": 1})
@@ -272,6 +292,12 @@ def test_a_route_of_a_switched_off_feature_is_not_found(guarded: HubHarness) -> 
     assert closed.value.code == POLICY_VIOLATION
     assert CALLS == []
     assert guarded.anon.get("/v1/test/plain").json() == {"plain": True}
+    # off is "the route does not exist": a later route that matches the same path answers it, and a path only the
+    # feature's pattern matched is not found
+    assert guarded.anon.get("/v1/test/over/fixed").json() == {"fixed": True}
+    other = guarded.anon.get("/v1/test/over/other")
+    assert (other.status_code, other.json()) == (404, {"error": "not_found"})
+    assert CALLS == []
     with guarded.pool.connection() as connection:
         written = connection.execute("SELECT count(*) FROM hub.audit WHERE action LIKE 'request.%'").fetchone()
     assert written == (0,)
@@ -301,20 +327,34 @@ def test_a_declaration_names_a_known_feature() -> None:
         HubRouter().hub_websocket("/v1/y", auth="anon", right="anon", feature="x")
 
 
-def test_switched_off_reads_the_feature_of_the_matched_route() -> None:
+def test_served_routes_leaves_out_the_routes_of_a_feature_that_is_off() -> None:
+    """The app is built from the served routes: on, every route in its order; off, all but the routes of the feature
+    (in their order); a route without a declaration is never left out here (`collect_routes` refuses it before)."""
     on, off = Switches("dev", frozenset({"work_management"})), Switches("prd")
-    named = make_spec(
-        "GET",
-        "/v1/x",
-        auth="anon",
-        right="anon",
-        read_resource=None,
-        max_body=0,
-        streaming=False,
-        feature="work_management",
-    )
-    plain_spec = make_spec("GET", "/v1/x", auth="anon", right="anon", read_resource=None, max_body=0, streaming=False)
-    assert switched_off(RouteMatch(route=None, spec=named, path_params={}), off)
-    assert not switched_off(RouteMatch(route=None, spec=named, path_params={}), on)
-    assert not switched_off(RouteMatch(route=None, spec=plain_spec, path_params={}), off)
-    assert not switched_off(RouteMatch(route=None, spec=None, path_params={}), off)
+    undeclared = APIRouter()
+    undeclared.add_api_route("/v1/test/undeclared", plain)
+    routes = [*router.routes, *undeclared.routes]
+    paths = [str(getattr(route, "path", "")) for route in routes]
+    assert paths == [
+        "/v1/test/work",
+        "/v1/test/work/{item}",
+        "/v1/test/over/{item}",
+        "/v1/test/over/fixed",
+        "/v1/test/plain",
+        "/v1/test/work-ws",
+        "/v1/test/undeclared",
+    ]
+    assert served_routes(routes, on) == routes
+    assert [str(getattr(route, "path", "")) for route in served_routes(routes, off)] == [
+        "/v1/test/over/fixed",
+        "/v1/test/plain",
+        "/v1/test/undeclared",
+    ]
+    assert served_routes([], off) == []
+
+
+@hub_switched_off
+def test_a_switched_off_route_is_no_route_of_the_app(guarded: HubHarness) -> None:
+    served = {str(getattr(route, "path", "")) for route in guarded.app.router.routes}
+    assert "/v1/test/plain" in served
+    assert not {"/v1/test/work", "/v1/test/work/{item}", "/v1/test/over/{item}", "/v1/test/work-ws"} & served

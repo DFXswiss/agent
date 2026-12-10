@@ -22,10 +22,13 @@ field's name - its key in the request and its column of `hub.task` - to a `TaskF
 entries of the tasks area (`agent_hub.tasks.task_fields`). An entry names the JSON types of its value and its form
 check (`parse`), its check against the stored data under the task's row lock (`check`), its value in the audit row
 `task.fields` (`audit`), whether a change of it notifies the task's watchers (`notifies`), what a move of the task to
-another topic does to it (`topic_move`) and the feature it belongs to (`feature`, `agent_hub.features`): while that
-feature is off in the hub's environment the field is refused like any field the hub does not take (`400
-request_invalid` with its pointer). `requested` checks a request body against the registered fields, `update` applies
-it.
+another topic does to it (`topic_move`) and the feature it belongs to (`feature`, `agent_hub.features`).
+`requested` checks a request body against the registered fields, `update` applies it. The refusals of `requested` are
+`400 request_invalid` with these pointers: a name that is no registered field points at the body (`""`: the name of
+an unknown field is request text and is never repeated), and so does an empty body; a registered field whose feature
+is off in the hub's environment points at the field (`/<name>`), like a value of another JSON type than the field's
+and a value its `parse` refuses. So a switched-off field is told apart from an unknown name, not from a malformed
+value.
 """
 
 from __future__ import annotations
@@ -76,7 +79,12 @@ def audit_text(value: Any) -> Any:
 
 @dataclass(frozen=True)
 class TaskField:
-    """One field of `PUT /v1/tasks/{task}/fields` (module docstring)."""
+    """One field of `PUT /v1/tasks/{task}/fields` (module docstring).
+
+    A package that adds a field whose value must stay in step with the task's topic states in its pull request which
+    mechanism keeps it so: `topic_move` here, which holds only for this route, or a trigger on `hub.task`, which
+    holds for every writer (the hub itself, a job, the code of the previous release); a value every writer must keep
+    needs the trigger, and `topic_move` is then at most the route's way to audit the change."""
 
     parse: Callable[[Any, str], Any]
     """The stored value of the request's value, or `400 request_invalid` with the pointer it is given."""
@@ -119,16 +127,17 @@ def registered() -> dict[str, TaskField]:
 
 
 def optional_id(value: Any, pointer: str) -> UUID | None:
-    """None, or an ID in canonical UUID form (`400 request_invalid` with the pointer otherwise)."""
-    if value is None:
-        return None
-    try:
-        found = UUID(value) if isinstance(value, str) else None
-    except ValueError:
-        found = None
-    if found is None or str(found) != value:
+    """None, or an ID in canonical UUID form (`400 request_invalid` with the pointer otherwise): the body form of
+    `agent_hub.events.routes.parse_uuid`, which decides what a canonical ID is; a value that is no text is refused
+    here, because a body may carry any JSON type."""
+    from agent_hub.events.routes import parse_uuid  # noqa: PLC0415 - the events area imports this module's area
+
+    if value is not None and not isinstance(value, str):
         raise _invalid(pointer)
-    return found
+    try:
+        return parse_uuid(value)
+    except ValueError:
+        raise _invalid(pointer) from None
 
 
 def _not_taken(entry: TaskField, value: Any, switches: Switches) -> bool:
@@ -141,10 +150,10 @@ def _not_taken(entry: TaskField, value: Any, switches: Switches) -> bool:
 
 def requested(body: Mapping[str, Any], switches: Switches) -> dict[str, Any]:
     """The fields a request body names, checked for their form, in the order of the registered fields
-    (`400 request_invalid`): an empty body and a name the hub does not take point at the body (the name of an unknown
-    field is request text), a value of another JSON type than its field's and a field whose feature is off in this
-    hub's environment at the field; then each value is parsed, and the first one out of form is refused with its
-    pointer."""
+    (`400 request_invalid`, the pointers of the module docstring): an empty body and a name that is no registered
+    field point at the body (`""`), a value of another JSON type than its field's and a field whose feature is off in
+    this hub's environment at the field (`/<name>`), all of them in one refusal; then each value is parsed, and the
+    first one out of form is refused with its pointer."""
     known = registered()
     named = [name for name in known if name in body]
     pointers = [f"/{name}" for name in named if _not_taken(known[name], body[name], switches)]

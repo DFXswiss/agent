@@ -60,19 +60,11 @@ from agent_hub.http.context import PENDING_KEY, PRINCIPAL_KEY, SIGNED_KEY, HubCo
 from agent_hub.http.forwarded import client_address
 from agent_hub.http.headers import json_response_messages
 from agent_hub.http.readlog import query_key, read_row
-from agent_hub.http.routing import (
-    API_PREFIX,
-    REQUEST_BODY_BYTES,
-    RouteMatch,
-    RouteSpec,
-    match_route,
-    switched_off,
-)
+from agent_hub.http.routing import API_PREFIX, REQUEST_BODY_BYTES, RouteMatch, RouteSpec, match_route
 from agent_hub.http.writelog import WRITE_METHODS, error_code, guard_row, settle
 
 LOG = logging.getLogger("agent_hub.http")
 UNROUTED = RouteSpec(auth="anon", rights=("anon",), read_resource=None, max_body=REQUEST_BODY_BYTES, streaming=False)
-NO_ROUTE = RouteMatch(route=None, spec=None, path_params={})
 REQUIRED_KIND = {"browser": "session", "device": "device", "agent": "agent", "root": "root"}
 POLICY_VIOLATION = 1008
 SOURCE_KEY = "agent_hub.source"
@@ -328,10 +320,6 @@ class HubPipeline:
         context: HubContext = self.hub.state.hub
         resolve_source(context, scope)
         match = match_route(self.hub.router.routes, scope)
-        hidden = switched_off(match, context.config.features)
-        if hidden:
-            # a route of a feature that is off here (ADR-906 section 11): every gate treats it as an unknown route
-            match = NO_ROUTE
         spec = match.spec or UNROUTED
         write = match.route is not None and scope.get("method") in WRITE_METHODS
         try:
@@ -347,10 +335,6 @@ class HubPipeline:
             if write and error.code != "rate_limited" and isinstance(scope.get(PRINCIPAL_KEY), Principal):
                 await self._settle(context, scope, match, Recording(), status=error.status, code=error.code)
             await self._send_error(context, scope, send, error)
-            return
-        if hidden:
-            # the app still holds the route, so the pipeline gives the answer of an unknown one itself
-            await self._send_error(context, scope, send, HubError("not_found"))
             return
         request: Message = {"type": "http.request", "body": body, "more_body": False}
         acting = ACTING_AGENT.set(acting_agent(principal))
@@ -513,7 +497,7 @@ class HubPipeline:
         spec = match.spec
         connect = await receive()
         try:
-            if spec is None or switched_off(match, context.config.features):
+            if spec is None:
                 raise HubError("not_found")
             signed = signed_headers(scope)
             self._precheck(context, scope, spec, signed)

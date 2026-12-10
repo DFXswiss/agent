@@ -154,7 +154,7 @@
     },
     "features": {
       "type": "object",
-      "description": "the feature switches of the hub's environment (ADR-906 section 11, contracts/changes/WM-01.md): the clients read them here and hold none of their own; absent from an older hub, which has none of these features",
+      "description": "the feature switches of the hub's environment (ADR-906 section 11, contracts/changes/WM-01.md): the web client reads them here and holds none of its own (the agent tool cannot call this route with its key and learns a switched-off feature from the 404 of its routes); absent from an older hub, which has none of these features",
       "properties": {
         "work_management": {
           "type": "boolean"
