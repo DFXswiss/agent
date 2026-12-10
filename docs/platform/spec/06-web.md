@@ -1123,7 +1123,8 @@ them, and apply again after another mode is chosen. The board and list cards sha
 stays the third mode of the task overview's switch, with its code `board` in saved views; its label becomes
 "Situations" / "Situationen", because "Board" then names the status board of a project (§5.7). The task overview
 gains the switch
-"Filters | Query" with saved filters, bulk edit in the table, and columns, filters and groups for the new fields.
+"Filters | Query" with saved filters, bulk edit in the table (the one list of §5.7: status, assignee, sprint,
+urgency, parent, points, labels, a custom field, watch), and columns, filters and groups for the new fields.
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -1844,7 +1845,7 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/p/:topic/timeline/all` | every epic | org:member | WM-22 |
 | `/o/:org/p/:topic/reports` | one key figure per report | org:member | WM-13 |
 | `/o/:org/p/:topic/reports/:report` (`burndown`, `burnup`, `velocity`, `flow`, `created-resolved`) | one report with its chart | org:member | WM-13 |
-| `/o/:org/p/:topic/settings` | key, workflow in use and whether a change of it is pending (the hub's `GET /v1/orgs/{org}/topics/{topic}/work`), link to the fields of the topic | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings` | key (the prefix and whether the keys were started; never a last number), workflow in use and whether a change of it is pending (the hub's `GET /v1/orgs/{org}/topics/{topic}/work`), link to the fields of the topic | org:member (edit: admin) | WM-19 |
 | `/o/:org/p/:topic/settings/types`, `…/settings/board` | which of the organization's and the built-in types the project offers (the types themselves are edited at `/o/:org/issue-types`); the board configuration | org:member (edit: admin) | WM-19 |
 | `/o/:org/p/:topic/settings/automation`, `…/automation/all` | the rules of this project: ten, every rule; a link "{n} rules of the organization also apply" to `/o/:org/automation` | org:member (edit: admin) | WM-15 |
 | `/o/:org/p/:topic/settings/automation/runs`, `…/automation/runs/all` | the runs of this project's rules: the ten newest, the full list (search, order, filters by rule and result) | org:admin | WM-15 |
@@ -1907,7 +1908,10 @@ Changing the project of a task asks, where the target project uses another workf
 the status there (the statuses of the same category) and says that the sprint is left and a new key is given; its
 sub-tasks move with it, and when the hub refuses because one of them cannot be written by the person
 (`subtasks_not_writable`) the dialog says "A sub-task of this task cannot be moved by you" and changes nothing.
-Giving a sub-task a parent of another project is the same move of that sub-task and asks the same.
+Giving a sub-task a parent of another project is the same move of that sub-task and asks the same. A parent the
+person cannot read shows as "a task you cannot read" (the row carries its ID and nothing else), and a change of
+type that the hub refuses with `hierarchy_invalid` says "This type does not fit the task's parent or sub-tasks" –
+also when the person sees none of them.
 **Inventory.** WM-08 converts this tab, so its pull request lists every piece of information and every control of
 §5.2b – "About this task", "Consumption", "Fields", "Model", "Custom fields and labels", "Links", "Pull requests",
 the "being unlocked" line – with its place afterwards; the plan is the table of ADR-906 §10 item 5, and nothing of
@@ -1980,9 +1984,13 @@ edited at `/o/:org/issue-types`; a project's settings only choose which types it
 rules are listed at `/o/:org/automation`, a project's rules at its settings, the runs at the `…/runs` page of each.
 A rule shows whose rights it acts with ("acts as {name}") and, where runs were `not_permitted`, the sentence that
 its author may not write those tasks. The workflow editor lists the statuses in three groups by
-category (add, rename, reorder, initial, default of the category, archive with "move tasks to"), the transitions as
-a table (from, to, name, conditions) and the resolutions; "Assign to project" asks for the mapping of every status in
-use. The board settings map statuses to columns and set limits, swimlane, estimate and mode; "Archive board" is
+category (add, rename, reorder, initial, default of the category, archive – which always asks "move tasks to",
+whether tasks hold the status or not, because the hub asks for it always), the transitions as
+a table (from, to, name, conditions) and the resolutions; "Assign to project" asks for the mapping of every status
+of the project's old workflow, in use or not – the dialog needs only the two workflows and never learns which
+statuses hold tasks the admin cannot read. **Restore:** every list of things that can be archived – workflows, own
+issue types, boards, sprints, rules – has the filter "Archived" behind "More filters" and "Restore" on an archived
+row (the hub's `…/unarchive`; an archived status comes back in the workflow editor). The board settings map statuses to columns and set limits, swimlane, estimate and mode; "Archive board" is
 refused while the board has an active sprint ("Complete the active sprint first"), archives its future sprints with
 it and leaves every task on the project's other boards or its default board. A rule is edited in
 three steps – when (trigger), if (conditions), then (actions) – with the three templates of ADR-906 §8; the runs
@@ -1992,14 +2000,20 @@ neither listed nor counted.
 **Keyboard and bulk (WM-23).** The shortcuts of ADR-906 §10 item 8 through one registry (`core/shortcuts/`),
 inactive while a text input, the terminal or a dialog's text field has the focus, listed by `?`, switched off in
 "Preferences". The command palette (`.`, Ctrl+K) is a dialog with a filtered list of at most ten actions and places.
-The table of §5.1a and `…/backlog/all` get row checkboxes and a bar for up to 100 chosen tasks (status, assignee,
-sprint, urgency, parent, points, labels, watch) with a confirmation that names the changes and a result per task.
+The table of §5.1a and `…/backlog/all` get row checkboxes and a bar for up to 100 chosen tasks. What a bulk edit
+changes is one list, the same as `task bulk` of the agent tool (ADR-906 §10 item 10): status, assignee, sprint,
+urgency, parent, points, labels (add and remove), a custom field of the tasks' topic, and watch – with a
+confirmation that names the changes and a result per task.
 There is no bulk route: the client sends the existing request of each change once per task, one at a time, waits out
 the hub's rate limit and can be stopped between two tasks.
 
-**Notifications (WM-17).** The new kinds of 03-api.md §4.18 are sentences of the catalogs composed from IDs ("{name}
-assigned {key} to you", "{key} moved to {status}"); "Preferences" gets the switches per kind. WM-17 builds every
-sentence but two: `task.agent_offer` and `automation.notice` are WM-15's, with the rules. The sentence of `task.due`
+**Notifications (WM-17, WM-21, WM-22, WM-15).** The new kinds of 03-api.md §4.18 are sentences of the catalogs
+composed from IDs ("{name}
+assigned {key} to you", "{key} moved to {status}"); "Preferences" gets the switches per kind (WM-17). Each sentence
+comes with the package that builds the pages of its data: `task.assigned`, `task.status`, `task.changed` and
+`task.mentioned` with WM-17, `sprint.state` with WM-21, `task.due` with WM-22, `task.agent_offer` and
+`automation.notice` with WM-15; until a kind has its own sentence it shows WM-17's neutral one ("{key} changed").
+The sentence of `task.due`
 names the date ("{key} is due on {date}"): the hub counts its days in UTC and writes it after 00:00 UTC, so "today"
 is never claimed for a reader in another time zone. A mention is picked
 with `@` among the members who read the task, in the texts of one task only: its chat prompts and its task-level
@@ -2865,9 +2879,11 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
-- **Planned (ADR-906 §10 items 1–3; built by WM-18, WM-19, WM-15):** the category "Tasks" gains the pages
-  "Projects" (the word from the catalogs: "Themen / Topics" until decision D-906-1) and "Dashboards", the category
-  "Organization" the pages "Workflows", "Issue types" and "Automation"; while a project is open the sidebar shows, from
+- **Planned (ADR-906 §10 items 1–3; built by WM-18, WM-24, WM-19, WM-15):** the category "Tasks" gains the pages
+  "Projects" (the word from the catalogs: "Themen / Topics" until decision D-906-1; WM-18) and "Dashboards" (the
+  entry comes with its page, WM-24), the category
+  "Organization" the pages "Workflows" and "Issue types" (WM-19) and "Automation" (WM-15) – each entry with the
+  package that builds its page, so no entry leads nowhere; while a project is open the sidebar shows, from
   `lg`, the project and its five views (Board, Backlog, Timeline, Reports, Settings) as a third level below "Tasks",
   and below `lg` these views are the page bar. The header still holds no navigation; it gains two actions as header
   items, the search and the primary button "Create" (§5.7).
