@@ -11,9 +11,13 @@ then claims every start or resume of a session on such an access here before it 
 - refused (`granted` false) when a log query of the task answered or is still open (`hub.log_query` outcome `ok` or
   none yet: the same rule as `logs_read`, `agent_hub.sessions.device_state.LOGS_READ_OUTCOME`) - the device keeps the
   session on the permitted access;
-- granted otherwise, and recorded in `hub.session.outside_claimed_at`; the admission counts such a session as outside
-  until the hub has received a report of it at or after the claim (`service.CLAIM_OPEN`), and from then on by its
-  reported state and access.
+- granted otherwise, and recorded in `hub.session.outside_claimed_at` with the position of the device's outbox at the
+  claim (`outside_claim_position`, sent by the device); the admission counts such a session as outside while the claim
+  is open (`service.CLAIM_OPEN`) and from then on by its reported state and access. The claim closes when the hub
+  applies a transition of the session other than `resuming` that the device wrote after the claim - a higher outbox
+  position (`answered`, called by `agent_hub.outbox.handlers_session`): the hub applies a device's items in their
+  order, so a report written before the claim that arrives late never closes it, and a transition written after it
+  names the session's new access (the device stores the access before it creates the guest session).
 
 Every decided claim is audited `loki.claim` (`ACTION`). A session that is not the device's, is unknown or has ended is
 `404 not_found` (an unknown and a foreign session look alike).
@@ -42,9 +46,10 @@ READ = (
 """The task read production logs: an attempt that answered or has not finished (`device_state.LOGS_READ_OUTCOME`)."""
 
 
-def claim(connection: Connection, device: UUID, session_id: UUID, now: datetime) -> bool:
-    """Grant (True, recorded) or refuse (False: the task read production logs) the claim of a start or resume of the
-    device's session outside the permitted access (module docstring), inside the caller's transaction."""
+def claim(connection: Connection, device: UUID, session_id: UUID, position: int, now: datetime) -> bool:
+    """Grant (True, recorded with the device's outbox `position`) or refuse (False: the task read production logs) the
+    claim of a start or resume of the device's session outside the permitted access (module docstring), inside the
+    caller's transaction."""
     row = connection.execute(
         "SELECT task_id, org_id, wg_id FROM hub.session WHERE id = %s AND device_id = %s AND state <> ALL(%s)",
         (session_id, device, list(service.ENDED)),
@@ -55,7 +60,10 @@ def claim(connection: Connection, device: UUID, session_id: UUID, now: datetime)
     connection.execute(service.LOCK)
     granted = connection.execute(READ, (task_id,)).fetchone() is None
     if granted:
-        connection.execute("UPDATE hub.session SET outside_claimed_at = %s WHERE id = %s", (now, session_id))
+        connection.execute(
+            "UPDATE hub.session SET outside_claimed_at = %s, outside_claim_position = %s WHERE id = %s",
+            (now, position, session_id),
+        )
     actor = session_actor(connection, session_id)
     append_audit(
         connection,
@@ -76,3 +84,15 @@ def claim(connection: Connection, device: UUID, session_id: UUID, now: datetime)
         ),
     )
     return granted
+
+
+def answered(connection: Connection, device: UUID, session_id: UUID | str, state: str, origin_seq: int) -> None:
+    """Close the open claim of the device's session when the transition to `state` at outbox position `origin_seq`
+    answers it: any state but `resuming`, written after the claim (module docstring)."""
+    if state == service.RESUMING:
+        return
+    connection.execute(
+        "UPDATE hub.session SET outside_claim_position = NULL"
+        " WHERE id = %s AND device_id = %s AND outside_claim_position < %s",
+        (session_id, device, origin_seq),
+    )

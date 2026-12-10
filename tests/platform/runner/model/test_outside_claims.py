@@ -6,6 +6,8 @@ asked; an unanswered claim leaves the step out."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,6 +16,7 @@ import pytest
 from agent_runner.loki import claims
 from agent_runner.model import access
 from agent_runner.model.access import AccessRefused
+from agent_runner.sync import outbox
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..sessions.kit import desired, session_id
@@ -56,7 +59,10 @@ def test_a_start_outside_anthropic_is_claimed_first(store_dsn: str, hub: Hub) ->
             senv = found.session_env
             senv.desired = state(api=True, **ASKING)
             assert (await access.resolve(senv, child(2))).label == "platform"  # granted
-            assert hub.calls == [("POST", claims.TARGET, {"session_id": session_id(2)})]
+            [(method, target, body)] = hub.calls
+            assert (method, target, body["session_id"]) == ("POST", claims.TARGET, session_id(2))
+            async with env.pool.connection() as conn:
+                assert body["position"] == await outbox.head(conn)  # the device's outbox position at the claim
             hub.calls.clear()
             assert (await access.resolve(senv, child(3, "auto"))).label == "subscription"  # Anthropic: not claimed
             assert await access.decide(senv, child(4)) is not None  # a probe claims nothing
@@ -66,9 +72,10 @@ def test_a_start_outside_anthropic_is_claimed_first(store_dsn: str, hub: Hub) ->
                 await access.resolve(senv, child(5))
             assert refused.value.reason == "model_quota_exhausted"
             assert f"model_logs_kept session_id={session_id(5)} to=-" in "\n".join(found.lines)
-            hub.answer = HubTransportError("unreachable")  # no answer: nothing leaves Anthropic on a guess
-            with pytest.raises(AccessRefused):
+            hub.answer = HubTransportError("unreachable")  # no answer: nothing leaves Anthropic, the start tries again
+            with pytest.raises(access.ClaimUnanswered) as unanswered:
                 await access.resolve(senv, child(6))
+            assert unanswered.value.reason == access.UNAVAILABLE  # what a caller that does not retry sees
             assert f"model_logs_kept session_id={session_id(6)}" not in "\n".join(found.lines)
             hub.calls.clear()
             senv.desired = state(api=True)  # a hub that does not ask: as before
@@ -89,9 +96,19 @@ def test_a_start_outside_anthropic_is_claimed_first(store_dsn: str, hub: Hub) ->
         pytest.param(HubRefusal(404, "not_found"), claims.UNANSWERED, id="refused"),
     ],
 )
-def test_the_answers_of_a_claim(hub: Hub, answer: Any, expected: str) -> None:
+def test_the_answers_of_a_claim(hub: Hub, monkeypatch: pytest.MonkeyPatch, answer: Any, expected: str) -> None:
+    @asynccontextmanager
+    async def store(_pool: Any) -> AsyncIterator[Any]:
+        yield None
+
+    async def head(_conn: Any) -> int:
+        return 7
+
+    monkeypatch.setattr(claims, "store_session", store)
+    monkeypatch.setattr(outbox, "head", head)
     hub.answer = answer
-    assert asyncio.run(claims.claim(object(), ASKING, "s")) == expected
+    assert asyncio.run(claims.claim(SimpleNamespace(pool=None), ASKING, "s")) == expected
+    assert hub.calls == [("POST", claims.TARGET, {"session_id": "s", "position": 7})]
 
 
 def test_a_claim_without_a_hub_or_its_request_is_not_made(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -75,6 +75,7 @@ class ClaimRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     session_id: Uuid7
+    position: int = Field(ge=0, le=9007199254740991)
 
 
 class ReleaseRequest(BaseModel):
@@ -188,15 +189,15 @@ async def post_query(context: Context, principal: ActiveDevice, body: QueryReque
     return found
 
 
-def _claim(context: HubContext, device: UUID, session_id: UUID) -> dict[str, Any]:
+def _claim(context: HubContext, device: UUID, session_id: UUID, position: int) -> dict[str, Any]:
     with context.pool.connection() as connection, connection.transaction():
-        return {"granted": claims.claim(connection, device, session_id, context.clock())}
+        return {"granted": claims.claim(connection, device, session_id, position, context.clock())}
 
 
 @router.post("/v1/device/loki/claim", auth="device", right="device:session")
 async def post_claim(context: Context, principal: ActiveDevice, body: ClaimRequest) -> dict[str, Any]:
     """A device claims a start or resume of its session outside the permitted model access (`claims`, LOKI-02)."""
-    return await asyncio.to_thread(_claim, context, device_id(principal), UUID(body.session_id))
+    return await asyncio.to_thread(_claim, context, device_id(principal), UUID(body.session_id), body.position)
 
 
 def _view(context: HubContext, user: UUID, wg: UUID, before: str | None, limit: str | None) -> dict[str, Any]:

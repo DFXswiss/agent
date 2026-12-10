@@ -79,9 +79,15 @@ admits `agent-hub` to `GET /loki/api/v1/query_range` only (its own configuration
   the walk of `model.access` before its `platform` step). The hub decides the claim under the lock of the admission
   (`agent_hub.loki.claims`): it refuses it while a log query of the task answered or is open - the device leaves the
   step out as for its own mark -, else it records it (`hub.session.outside_claimed_at`, migration
-  `0107_outside_claims`), and the admission counts that session as outside until a report of it other than `resuming`
-  was received at or after the claim (`service.CLAIM_OPEN`). So a claim and an admission never interleave, and neither
-  depends on how soon a report arrives. A claim the hub does not answer leaves the step out as well. The condition of
+  `0107_outside_claims`, with the position of the device's outbox at the claim), and the admission counts that session
+  as outside while the claim is open (`service.CLAIM_OPEN`). The claim closes when the hub applies a transition of the
+  session other than `resuming` that the device wrote after it (`claims.answered`): the hub applies a device's items
+  in their order, so a report written before the claim that arrives late never closes it, and a transition written
+  after it names the new access (a start and a resume store the chosen access before they create the guest session).
+  So a claim and an admission never interleave, and neither depends on how soon a report arrives. A claim the hub
+  does not answer moves nothing outside: the start or resume is tried again (`model.access.ClaimUnanswered`; a start
+  up to `CLAIM_ATTEMPTS` times within its turn, a resume up to `MAX_ATTEMPTS`), then the session fails
+  `model_access_unavailable`. The condition of
   its rollout: this change is live on the hub and on every runner before `AGENT_HUB_CAPACITY_MOVE` is switched on
   together with a workgroup released for production logs - an older runner does not claim.
 

@@ -37,58 +37,73 @@ def child(logs: Logs, parent: str, device: Actor, *, state: str = "suspended") -
     return found
 
 
-def claim(logs: Logs, session: str, device: Actor) -> Any:
+def claim(logs: Logs, session: str, device: Actor, position: int = 0) -> Any:
     logs.ops.hub.clock.advance(0.3)
-    return logs.ops.fleet.client(device).post(CLAIM, json={"session_id": session})
+    return logs.ops.fleet.client(device).post(CLAIM, json={"session_id": session, "position": position})
 
 
-def claimed_at(logs: Logs, session: str) -> Any:
-    [(found,)] = logs.desk.rows("SELECT outside_claimed_at FROM hub.session WHERE id = %s", session)
-    return found
-
-
-def report(logs: Logs, session: str, state: str, seq: int) -> None:
-    """A transition of the session the hub received now (the device's report after its start)."""
-    logs.ops.hub.clock.advance(0.3)
-    now = logs.ops.hub.clock()
-    logs.desk.execute(
-        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at) VALUES (%s, %s, %s, %s, %s)",
-        session,
-        seq,
-        state,
-        now,
-        now,
+def claimed(logs: Logs, session: str) -> tuple[Any, Any]:
+    """`outside_claimed_at` and `outside_claim_position` of the session."""
+    [(at, position)] = logs.desk.rows(
+        "SELECT outside_claimed_at, outside_claim_position FROM hub.session WHERE id = %s", session
     )
+    return at, position
 
 
-def test_a_granted_claim_holds_the_log_queries_of_the_task_until_a_report_answers_it(
+def report(logs: Logs, device: Actor, origin_seq: int, session: str, state: str, **extra: Any) -> None:
+    """A transition of the session as the device's outbox item at `origin_seq` (applied in the device's order)."""
+    outbox = logs.ops.outbox
+    assert outbox.statuses(outbox.transition(origin_seq, session, state, **extra), device=device)[0][1] == "ok"
+
+
+def test_a_granted_claim_holds_the_log_queries_of_the_task_until_a_later_report_answers_it(
     logs: Logs, store: LogStore
 ) -> None:
     logs.released()
     _task, session = logs.session()
     other = logs.scene.other_device
-    remote = child(logs, session, other)  # a child on another device, which has not heard of any query
-    response = claim(logs, remote, other)
+    remote = child(logs, session, other, state="working")  # a child on another device, which has heard of no query
+    response = claim(logs, remote, other, position=2)  # two items of the device are written, not yet pushed
     assert (response.status_code, response.json()) == (200, {"granted": True})
-    assert claimed_at(logs, remote) is not None
+    at, position = claimed(logs, remote)
+    assert at is not None
+    assert position == 2
     operation = logs.accepted(session)
     assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
     assert store.requests == []
-    report(logs, remote, "resuming", 1)  # its resume is under way: still held
+    # reports the device wrote before its claim arrive late: the hub still shows the old access, the claim holds
+    report(logs, other, 1, remote, "idle")
+    report(logs, other, 2, remote, "working")
+    assert claimed(logs, remote)[1] == 2
     assert logs.answer(logs.accepted(session), session)["code"] == "rights_denied"
-    report(logs, remote, "working", 2)  # reported back on the permitted access: the claim is answered
+    report(logs, other, 3, remote, "idle", model_access="subscription")  # written after the claim: it answers it
+    assert claimed(logs, remote) == (at, None)
     assert logs.answer(logs.accepted(session), session)["outcome"] == "ok"
     assert len(store.requests) == 1
+
+
+def test_a_resuming_report_does_not_answer_a_claim(logs: Logs, store: LogStore) -> None:
+    logs.released()
+    _task, session = logs.session()
+    other = logs.scene.other_device
+    remote = child(logs, session, other)  # suspended
+    assert claim(logs, remote, other).json() == {"granted": True}
+    report(logs, other, 1, remote, "resuming")  # written after the claim, but the start is still under way
+    assert claimed(logs, remote)[1] == 0
+    assert logs.answer(logs.accepted(session), session)["code"] == "rights_denied"
+    report(logs, other, 2, remote, "failed", reason="sandbox_failed")  # the start ended: the session no longer counts
+    assert claimed(logs, remote)[1] is None
+    assert logs.answer(logs.accepted(session), session)["outcome"] == "ok"
 
 
 def test_a_claim_answered_by_a_report_outside_counts_by_that_report(logs: Logs, store: LogStore) -> None:
     logs.released()
     _task, session = logs.session()
     other = logs.scene.other_device
-    remote = child(logs, session, other)
+    remote = child(logs, session, other, state="working")
     assert claim(logs, remote, other).json() == {"granted": True}
-    logs.desk.execute("UPDATE hub.session SET state = 'working', model_access = 'platform' WHERE id = %s", remote)
-    report(logs, remote, "working", 1)
+    report(logs, other, 1, remote, "idle", model_access="platform")
+    assert claimed(logs, remote)[1] is None
     assert logs.answer(logs.accepted(session), session) == failed("rights_denied", service.NOT_ANTHROPIC)
     logs.desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE id = %s", remote)
     assert logs.answer(logs.accepted(session), session)["outcome"] == "ok"  # an ended session does not count
@@ -102,7 +117,7 @@ def test_the_claim_of_a_task_that_read_production_logs_is_refused(logs: Logs, st
     logs.earlier(owner=logs.scene.writer.id, task=task, count=1, finished=finished)  # answered, or still open
     response = claim(logs, remote, other)
     assert (response.status_code, response.json()) == (200, {"granted": False})
-    assert claimed_at(logs, remote) is None
+    assert claimed(logs, remote) == (None, None)
 
 
 def test_a_failed_query_does_not_refuse_a_claim(logs: Logs, store: LogStore) -> None:

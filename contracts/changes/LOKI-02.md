@@ -5,7 +5,7 @@ outside the permitted model access, also across devices); follow-up of LOKI-01.
 
 ## API (`api/`)
 - `POST /v1/device/loki/claim` (`device:session`): the device claims a start or resume of its session on a model
-  access outside the permitted one before it makes it; the answer is `{granted}` (`device-loki-claim.*`). The hub
+  access outside the permitted one before it makes it, with its outbox position at that moment; the answer is `{granted}` (`device-loki-claim.*`). The hub
   decides under the lock of the log query's admission: `granted` false while a log query of the task answered or is
   open, else the claim is recorded and the hub runs no log query of the task until it has received a report of the
   session. A session that is not the device's, unknown or ended is `404 not_found`.
@@ -19,4 +19,6 @@ Hub action `loki.claim` (group `operation`, detail `{granted}`, the session as t
 for a granted claim, `denied` for one refused because the task read production logs.
 
 ## Hub store
-Hub migration `0107_outside_claims`: `hub.session.outside_claimed_at` (additive).
+Hub migration `0107_outside_claims`: `hub.session.outside_claimed_at` and `outside_claim_position` (additive). The
+hub clears the position when it applies a `session_transition` other than `resuming` of the session from a higher
+outbox position (no change of the item's contract).

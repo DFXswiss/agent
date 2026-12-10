@@ -130,6 +130,19 @@ class AccessRefused(Exception):
         self.reason = reason
 
 
+class ClaimUnanswered(AccessRefused):
+    """The hub did not answer the claim of a start outside Anthropic (`loki.claims`, ADR-775 section 3): a start or
+    resume tries again (`CLAIM_UNANSWERED`); every other caller sees no access (`UNAVAILABLE`)."""
+
+    def __init__(self) -> None:
+        super().__init__(UNAVAILABLE)
+
+
+CLAIM_UNANSWERED = "claim_unanswered"
+"""The internal reason of a start or resume whose claim the hub did not answer: retried, never reported; the session
+fails `UNAVAILABLE` only once its attempts are used up."""
+
+
 @dataclass(frozen=True)
 class Stamp:
     """What a provisioning was built from (no secret): compared by the refresh."""
@@ -578,12 +591,16 @@ def kept(found: Walk, step: str, *, logs: bool) -> bool:
 async def _claimed(env: Any, desired: Desired, found: Walk) -> bool:
     """A start or resume on the `platform` step - the only step outside Anthropic (`anthropic`) - is claimed at the hub
     first while the hub asks for it (`loki.claims`, ADR-775 section 3: a log query on another device this device has
-    not heard of yet); a refusal because the task read production logs leaves the step out as `kept` does, an
-    unanswered claim leaves it out without that mark."""
+    not heard of yet); a refusal because the task read production logs leaves the step out as `kept` does. A claim
+    the hub does not answer ends the walk with `ClaimUnanswered`: the start or resume is tried again, never moved
+    outside on a guess."""
     answer = await log_claims.claim(env.context, env.desired, desired.session_id)
+    if answer == log_claims.UNANSWERED:
+        raise ClaimUnanswered
     if answer == log_claims.READ:
         found.logs = True
-    return answer in (log_claims.GRANTED, log_claims.NOT_NEEDED)
+        return False
+    return True
 
 
 def serves(env: Any, desired: Desired, step: str) -> bool:
