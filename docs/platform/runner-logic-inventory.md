@@ -59,10 +59,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 138 | 10 | 4 | 152 |
 | medium | 197 | 22 | 13 | 232 |
-| low | 90 | 22 | 78 | 190 |
-| total | 425 | 54 | 95 | 574 |
+| low | 90 | 22 | 79 | 191 |
+| total | 425 | 54 | 96 | 575 |
 
-574 items in 794 modules; 330 modules decide nothing (their line in the module table names why).
+575 items in 794 modules; 330 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -653,6 +653,7 @@ covers that.
 | AG-03 | low | stays | schedule | `src/agent_guest/control_routes/journal_checkpoint.py` `tick` (26), `startup` (36) | that the journal's write-ahead log is copied into the database every 5 s, which bounds the journal records (events and operation requests of the sessions) a crash of the VM's kernel can take with it. | - |
 | AG-04 | low | stays | choose | `src/agent_guest/transcript.py` `TranscriptFollower._candidates` (495), `TranscriptFollower._choose` (508), `TranscriptFollower.step` (539) | which conversation file of the session's project directory is read and reported as the session's conversation ID: at first the one of the stored ID, otherwise the regular file of the session user with the newest change time; a newer file replaces the current one after that was read to its end. | - |
 | AR-01 | low | stays | schedule | `src/agent_runner/inbox/pull.py` `Inbox.loop` (373), `PERIOD_S` (57) | that the inbound events are pulled every 30 s, besides every pull a hint or a reconnect asks for, and that a failed pull is tried again only after that period. | - |
+| AR-05 | low | stays | threshold, local-state | `src/agent_runner/terminal/attached.py` `writer` (88), `GRACE_SECONDS` (50) | that the one person attached to write into a session's pane is still named as the writer of a typed turn for 120 s after their last write connection ended (audit only, ADR-636 point 5). | - |
 | CR-35 | low | stays | schedule, local-state | `src/agent_runner/billing/meter.py` `metering` (204), `tick` (210), `run` (235) | that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s; when not metering it forgets where it stood. | - |
 | CR-51 | low | stays | admit, threshold | `src/agent_runner/platformjoin/reconcile.py` `items` (65), `step` (93), `join_entry` (48) | of the organizations the hub names, the device signs only for its own valid certification and where its verified copy allows its own join; at most 50 per run; a refusal is skipped until the next state. | - |
 | CR-54 | low | stays | policy-check, fallback, local-state | `src/agent_runner/enroll/org.py` `open_invitation` (260), `check_log` (207), `anchor_log` (225), `entitled_keys` (408), `store_enrollment` (426); `src/agent_runner/enroll/platform.py` `enroll_platform` (190); `src/agent_runner/enroll/cli.py` `enroll` (57) | whether the invitation and log verify (with the unsigned anchoring as a first step when the log names platform devices, fully verified after), which package keys the device keeps, refusal of a non-empty store, `platform_root_mismatch`; and the kind `org` or `platform`, fixed by the operator's flag. | - |
@@ -751,7 +752,7 @@ covers that.
 | additions for device code develop brought after the inventory | [additions-develop.md](runner-logic-inventory/additions-develop.md) | 4 |
 | additions for the names the guard flags (guest) | [additions-guest.md](runner-logic-inventory/additions-guest.md) | 4 |
 | additions of Review 2 | [additions-review.md](runner-logic-inventory/additions-review.md) | 12 |
-| additions for the names the guard flags (runner) | [additions-runner.md](runner-logic-inventory/additions-runner.md) | 4 |
+| additions for the names the guard flags (runner) | [additions-runner.md](runner-logic-inventory/additions-runner.md) | 5 |
 | additions of the sample check | [additions-sample.md](runner-logic-inventory/additions-sample.md) | 3 |
 | additions for the runner settings | [additions-settings.md](runner-logic-inventory/additions-settings.md) | 1 |
 | additions for the Telegram bridge | [additions-telegram.md](runner-logic-inventory/additions-telegram.md) | 14 |
@@ -1494,7 +1495,7 @@ covers that.
 | `src/agent_runner/telegram/tasks.py` | TG-02 |
 | `src/agent_runner/telegram/texts.py` | TG-09 |
 | `src/agent_runner/terminal/__init__.py` | none - docstring only |
-| `src/agent_runner/terminal/attached.py` | SE-27, SE-33 |
+| `src/agent_runner/terminal/attached.py` | AR-05, SE-27, SE-33 |
 | `src/agent_runner/terminal/requests.py` | SE-14, SE-39 |
 | `src/agent_runner/threads.py` | VM-57 |
 | `src/agent_runner/vm/__init__.py` | none - empty file |
