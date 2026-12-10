@@ -950,6 +950,7 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
     # handed over before: by this device after a lost answer, or by another device that served the bot
     if refused.error == "id_conflict" and refused.cause == PROMPT_TAKEN:
         await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
+        await receipts.mark(item.context, item.owner, item.client, item.verdict.chat_id, item.verdict.message_id)
         return True
     if refused.error in KEEP:
         return await _hold_handed(item)

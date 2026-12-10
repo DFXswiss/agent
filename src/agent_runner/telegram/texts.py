@@ -95,9 +95,10 @@ STATUS_WAITING = (
     "Dein Orchestrator läuft und wartet auf deine Nachricht."
 )
 STATUS_PAUSED = (
-    "Your orchestrator is paused. Your next message wakes it."
+    "Your orchestrator is paused. A message wakes it when it can be resumed; the web client shows why it is paused."
     "\n\n"
-    "Dein Orchestrator ist pausiert. Deine nächste Nachricht weckt ihn."
+    "Dein Orchestrator ist pausiert. Eine Nachricht weckt ihn, sobald er fortgesetzt werden kann; der Web-Client zeigt,"
+    " warum er pausiert ist."
 )
 STATUS_STARTING = "Your orchestrator is starting.\n\nDein Orchestrator startet."
 COMMANDS = {

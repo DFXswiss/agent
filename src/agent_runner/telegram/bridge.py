@@ -301,12 +301,12 @@ async def _command_menu(context: Any, owner: str, client: TelegramClient, found:
     """The bot's command menu (`setMyCommands`, `texts.COMMANDS`: the default and the German one; ADR-706 section 12),
     set by the device that serves the owner (after the hub took its status, `serving`) once per record version - not
     again until the next version, the next start of the owner's bridge or of the daemon. A failure is logged by its
-    kind and not tried again for that version; a `429` (the bot's pause) ends it there, a `401` is `Revoked`
-    (`poll_once`: `token_revoked`)."""
+    kind and not tried again for that version, except the bot's pause: while it holds, and after a `429`, the menu is
+    not taken as set, and the first pass after the pause sets it; a `401` is `Revoked` (`poll_once`:
+    `token_revoked`)."""
     menus = _menus(context)
-    if menus.get(owner) == (found.record_id, found.version):
+    if menus.get(owner) == (found.record_id, found.version) or client.paused() > 0:
         return
-    menus[owner] = (found.record_id, found.version)
     for language, commands in texts.COMMANDS.items():
         try:
             await client.set_my_commands(commands, language)
@@ -314,8 +314,9 @@ async def _command_menu(context: Any, owner: str, client: TelegramClient, found:
             if error.kind == "unauthorized":
                 raise Revoked from None
             inbound.log_line(context, f"commands_failed owner={owner} kind={error.kind}")
-            if error.kind == "rate_limited":
+            if error.kind == "rate_limited":  # not set yet: the first pass after the bot's pause sets it
                 return
+    menus[owner] = (found.record_id, found.version)
 
 
 async def _settle_updates(

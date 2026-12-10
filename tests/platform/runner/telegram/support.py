@@ -275,6 +275,11 @@ def _normal(found: FakeBot, method: str, params: Json) -> httpx.Response:
     return _send_message(found, params)
 
 
+STANDARD_REACTIONS = frozenset(
+    "👍👎❤🔥🥰👏😁🤔🤯😱🤬😢🎉🤩🤮💩🙏👌🕊🤡🥱🥴😍🐳🌚🌭💯🤣⚡🍌🏆💔🤨😐🍓🍾💋🖕😈😴😭🤓👻👀🎃🙈😇😨🤝🤗🎅🎄☃💅🤪🗿🆒💘🙉🦄😘💊🙊😎👾🤷😡"
+)
+"""The emoji the Bot API takes as a reaction (`ReactionTypeEmoji`, its list of standard reactions, single characters
+only here); any other is `400 REACTION_INVALID`."""
 _COMMAND_NAME_RE = re.compile(r"[a-z0-9_]{1,32}")
 """A bot command's name as the Bot API takes it: 1 to 32 lowercase letters, digits or underscores."""
 
@@ -287,17 +292,24 @@ def _chat_setting(found: FakeBot, method: str, params: Json) -> httpx.Response:
         found.actions.append((params["chat_id"], params["action"]))
         return ok(True)
     if method == "setMessageReaction":
-        reaction = params["reaction"]
-        if len(reaction) > 1 or any(item.get("type") != "emoji" for item in reaction):
-            return refusal(400, "Bad Request: REACTIONS_TOO_MANY")
-        found.reactions.append((params["chat_id"], params["message_id"], reaction[0]["emoji"] if reaction else None))
-        return ok(True)
+        return _reaction(found, params)
     commands = params["commands"]
     if len(commands) > 100 or not all(1 <= len(item["description"]) <= 256 for item in commands):
         return refusal(400, "Bad Request: BOT_COMMAND_DESCRIPTION_INVALID")
     if not all(_COMMAND_NAME_RE.fullmatch(item["command"]) for item in commands):
         return refusal(400, "Bad Request: BOT_COMMAND_INVALID")
     found.menus.append((params.get("language_code"), commands))
+    return ok(True)
+
+
+def _reaction(found: FakeBot, params: Json) -> httpx.Response:
+    """`setMessageReaction` as Telegram answers a bot: at most one reaction, an emoji of the standard list."""
+    reaction = params["reaction"]
+    if len(reaction) > 1 or any(item.get("type") != "emoji" for item in reaction):
+        return refusal(400, "Bad Request: REACTIONS_TOO_MANY")
+    if any(item.get("emoji") not in STANDARD_REACTIONS for item in reaction):
+        return refusal(400, "Bad Request: REACTION_INVALID")
+    found.reactions.append((params["chat_id"], params["message_id"], reaction[0]["emoji"] if reaction else None))
     return ok(True)
 
 

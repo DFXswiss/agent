@@ -74,9 +74,14 @@ _ONE_LINE_FENCE_RE = re.compile(r"```([^`\n]+)```")
 _HEADING_RE = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", re.MULTILINE)
 """A heading; a closing run of `#` counts only after a space (CommonMark), so `# C#` keeps its `#`."""
 _LINK_RE = re.compile(r"\[([^\]\n]+)\]\(([^()\s]+)\)")
-_BARE_ADDRESS_RE = re.compile(r"(?<![\w(\"'=/])(?:https?://|tg://)[^\s<>()\[\]`]+")
-"""An address written as it is (not the target of a link): kept out of the emphasis rules, so `_` or `*` in it stay."""
-_BOLD_ITALIC_RE = (re.compile(r"\*\*\*(?=\S)(.+?)(?<=\S)\*\*\*"), re.compile(r"(?<!\w)___(?=\S)(.+?)(?<=\S)___(?!\w)"))
+_BARE_ADDRESS_RE = re.compile(r"(?<![\w(\"'=/])(?:https?://|tg://)[^\s<>()\[\]`\x00*]*[^\s<>()\[\]`\x00*_.,;:!?]")
+"""An address written as it is (not the target of a link): kept out of the emphasis rules, so `_` inside it stays. It
+ends before a space, a bracket, a backtick, held code (`_HOLD`), a `*`, and before trailing `_` or punctuation, so
+emphasis or code written right after it still applies."""
+_BOLD_ITALIC_RE = (
+    re.compile(r"(?<!\*)\*\*\*(?=[^\s*])(.+?)(?<=[^\s*])\*\*\*(?!\*)"),
+    re.compile(r"(?<![\w_])___(?=[^\s_])(.+?)(?<=[^\s_])___(?![\w_])"),
+)
 _BOLD_RE = (re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*"), re.compile(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)"))
 _ITALIC_RE = (
     re.compile(r"(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![\w*])"),

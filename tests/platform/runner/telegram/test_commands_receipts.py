@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.sync.backoff import Backoff
 from agent_runner.telegram import bot, bridge, inbound, mirror, receipts, store, texts
 from agent_runner.telegram.bot import Revoked
@@ -21,8 +22,11 @@ from .support import (
     CHAT,
     MAIN,
     NORMAL,
+    OTHER_BOT_ID,
+    STANDARD_REACTIONS,
     TOKEN,
     USER,
+    Guest,
     Rig,
     bot_body,
     guest,
@@ -285,11 +289,13 @@ def test_what_an_answer_owes_comes_off_also_after_a_pause_and_a_revoked_token(
 
     async def body(rig: Rig) -> None:
         client = _client(rig)
-        state = receipts.of(rig.context, ALICE)
+        state = receipts.of(rig.context, ALICE, BOT_ID)
         await receipts.mark(rig.context, ALICE, client, CHAT, 0)  # a message without an ID is not marked
         await marked(rig, 1, 2, 3)
-        receipts.answered(rig.context, ALICE, CHAT)
-        receipts.answered(rig.context, ALICE, 12345)  # a chat without marks owes nothing
+        receipts.answered(rig.context, ALICE, BOT_ID, CHAT)
+        receipts.answered(rig.context, ALICE, BOT_ID, 12345)  # a chat without marks owes nothing
+        receipts.answered(rig.context, ALICE, OTHER_BOT_ID, CHAT)  # another bot's message IDs: nothing of this bot
+        assert receipts.of(rig.context, ALICE, OTHER_BOT_ID).owed == {}
         await marked(rig, 4)  # after the answer: not owed by it
         assert (state.marked, state.owed) == ({CHAT: [1, 2, 3, 4]}, {CHAT: 3})
         rig.bot.scripted["setMessageReaction"] = [refusal(400), refusal(429, retry_after=3)]
@@ -306,14 +312,87 @@ def test_what_an_answer_owes_comes_off_also_after_a_pause_and_a_revoked_token(
         await receipts.clear_owed(rig.context, ALICE, client)
         assert (state.marked, state.owed) == ({CHAT: [4]}, {})
         assert rig.bot.reactions[-2:] == [(CHAT, 2, None), (CHAT, 3, None)]
-        receipts.answered(rig.context, ALICE, CHAT)
+        receipts.answered(rig.context, ALICE, BOT_ID, CHAT)
         await receipts.clear_owed(rig.context, ALICE, client)
         assert (state.marked, state.owed) == ({}, {})
         await marked(rig, 5)
+        receipts.of(rig.context, BOB, BOT_ID).marked[CHAT] = [9]  # another owner's marks stay
         inbound.forget(rig.context, ALICE)  # the owner's bridge stopped
-        assert receipts.of(rig.context, ALICE).marked == {}
-        receipts.forget(rig.context, BOB)  # nothing kept for another owner: nothing to drop
+        assert receipts.of(rig.context, ALICE, BOT_ID).marked == {}
+        assert receipts.of(rig.context, BOB, BOT_ID).marked == {CHAT: [9]}
         await client.aclose()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_marks_of_a_chat_are_bounded(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Beyond `MARKED_MAX` the oldest mark is forgotten (it stays on its message) and is owed no more."""
+
+    async def body(rig: Rig) -> None:
+        monkeypatch.setattr(receipts, "MARKED_MAX", 2)
+        client = _client(rig)
+        state = receipts.of(rig.context, ALICE, BOT_ID)
+        await marked(rig, 9, 1, 2)  # nothing owed yet: the oldest is only forgotten
+        assert (state.marked, state.owed) == ({CHAT: [1, 2]}, {})
+        receipts.answered(rig.context, ALICE, BOT_ID, CHAT)
+        await marked(rig, 3)
+        assert (state.marked, state.owed) == ({CHAT: [2, 3]}, {CHAT: 1})
+        await marked(rig, 4)
+        assert (state.marked, state.owed) == ({CHAT: [3, 4]}, {CHAT: 0})
+        await receipts.clear_owed(rig.context, ALICE, client)
+        assert (state.marked, state.owed) == ({CHAT: [3, 4]}, {})
+        await client.aclose()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_an_emoji_telegram_does_not_take_as_a_reaction_is_logged(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(rig: Rig) -> None:
+        assert receipts.EMOJI in STANDARD_REACTIONS
+        monkeypatch.setattr(receipts, "EMOJI", "🦖")
+        await marked(rig, 1)
+        assert rig.bot.reactions == []
+        assert "kind=bad_request" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_prompt_the_hub_holds_already_gets_its_receipt(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`prompt_taken`: the update is stored `accepted` (the hub holds the prompt), and the message gets the receipt."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+
+        async def taken(self: Guest, session_id: str, text: str, prompt_id: str) -> dict[str, Any]:
+            raise GuestRefused("orchestrator", 409, "id_conflict", cause="prompt_taken")
+
+        monkeypatch.setattr(Guest, "orchestrator_telegram", taken)
+        rig.bot.updates = [message(3, "schon da")]
+        await poll(rig)
+        assert await states(rig) == {3: store.ACCEPTED}
+        assert rig.bot.reactions == [(CHAT, 3, receipts.EMOJI)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_message_the_chat_blocked_owes_no_receipt(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An answer that did not reach the chat (`403`, `400`) takes no receipt off and renews no typing."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        rig.bot.updates = [message(7, "Ja")]
+        await poll(rig)
+        await rig.served()
+        await rig.output("eins", "m1", ts="2026-11-25T12:00:00.000Z")
+        await rig.output("zwei", "m2", ts="2026-11-25T12:01:00.000Z")
+        rig.bot.scripted["sendMessage"] = [refusal(403, "Forbidden: bot was blocked by the user"), refusal(400)]
+        assert await mirror_once(rig) == 2.0
+        assert rig.bot.reactions == [(CHAT, 7, receipts.EMOJI)]
+        assert receipts.of(rig.context, ALICE, BOT_ID).owed == {}
 
     run(store_dsn, monkeypatch, body)
 
@@ -373,6 +452,14 @@ def test_the_command_menu_is_set_once_per_checked_record(store_dsn: str, monkeyp
         assert rig.env.log().count("commands_failed") == logged + 1
         assert "kind=rate_limited" in rig.env.log()
         assert len(rig.bot.menus) == 3
+        before = rig.bot.calls.count("setMyCommands")
+        await bridge.poll_once(rig.context, ALICE, backoff(), checked)  # the pause holds: nothing tried
+        assert rig.bot.calls.count("setMyCommands") == before
+        rig.env.clock.now += 2
+        await bridge.poll_once(rig.context, ALICE, backoff(), checked)  # after the pause: the menu of version 3
+        assert len(rig.bot.menus) == 5
+        await bridge.poll_once(rig.context, ALICE, backoff(), checked)
+        assert len(rig.bot.menus) == 5
 
     run(store_dsn, monkeypatch, body)
 

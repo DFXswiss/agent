@@ -83,9 +83,10 @@ logged once and that chat gets none for the rest of the turn; any other failure 
 only) and the next renewal tries again. A chat action carries no text, and the times live
 in this daemon's memory only.
 
-**Receipts** (ADR-706 section 12): when a pass settles a message for a chat, the receipt reactions of that chat's
-prompts marked until then are owed to come off (`receipts.answered`), and every pass that gets this far takes off what
-is owed (`receipts.clear_owed`) - also what a pass ended by the bot's pause or a `429` owed.
+**Receipts** (ADR-706 section 12): when a pass delivers a message to a chat (`DONE`; not one blocked or failed,
+`GIVEN_UP`), the receipt reactions of that chat's prompts marked until then are owed to come off
+(`receipts.answered`), and every pass that gets this far takes off what is owed (`receipts.clear_owed`) - also what a
+pass ended by the bot's pause or a `429` owed.
 """
 
 from __future__ import annotations
@@ -113,7 +114,9 @@ KEEP_PENDING = frozenset({"server", "unreachable"})
 """Failures of a send (a `5xx`, a timeout, an unreachable Telegram) that keep the message pending with backoff until
 its draft is gone or older than the read window (module docstring); `429` keeps it pending as well and pauses the
 bot."""
-DONE, RETRY = "done", "retry"
+DONE, RETRY, GIVEN_UP = "done", "retry", "given_up"
+"""What `send` reports for a chat: every part went out (`DONE`), the chat waits (`RETRY`), or the message is settled
+without reaching the chat - blocked (`403`) or failed (`400`; `GIVEN_UP`)."""
 MARKS = "_telegram_mirror_marks"
 """The attribute of the daemon's context that holds the high-water marks (module docstring)."""
 TYPED = "_telegram_typed"
@@ -342,7 +345,7 @@ async def send(
                 await _put(context, session_id, message, chat_id, state=store.BLOCKED, parts_sent=index)
                 async with session(context.pool) as conn:
                     await store.count(conn, owner, blocked=1)
-                return DONE
+                return GIVEN_UP
             if error.kind == "rate_limited":
                 wait = float(error.retry_after or 1)
                 later = now + timedelta(seconds=wait)
@@ -351,7 +354,7 @@ async def send(
                 return wait
             if error.kind == "bad_request":
                 await _put(context, session_id, message, chat_id, state=store.FAILED, parts_sent=index)
-                return DONE
+                return GIVEN_UP
             attempts += 1
             kept = error.kind in KEEP_PENDING or attempts < MAX_ATTEMPTS  # until the draft is gone (module docstring)
             state = store.PENDING if kept else store.FAILED
@@ -460,6 +463,26 @@ async def _typing(
                 return
 
 
+def _settle_chat(
+    context: Any,
+    owner: str,
+    client: TelegramClient,
+    chat_id: int,
+    *,
+    outcome: str,
+    waiting: set[int],
+    delivered: set[int],
+) -> None:
+    """What a `send` to a chat leaves for the rest of the pass: a chat that waits (`RETRY`) holds its later messages;
+    an answer that reached it (`DONE`) renews "typing…" and owes the receipts of its prompts (`receipts.answered`); a
+    message blocked or failed (`GIVEN_UP`) does neither."""
+    if outcome == RETRY:
+        waiting.add(chat_id)
+    elif outcome == DONE:
+        delivered.add(chat_id)
+        receipts.answered(context, owner, client.bot_id, chat_id)
+
+
 async def _mirror(
     context: Any,
     owner: str,
@@ -500,9 +523,7 @@ async def _mirror(
             outcome = await send(context, owner, client, current.id, message=message, chat_id=account.chat_id, row=row)
             if isinstance(outcome, float):
                 return outcome
-            (waiting if outcome == RETRY else delivered).add(account.chat_id)
-            if outcome != RETRY:  # an answer reached the chat: the receipts of its prompts are owed to come off
-                receipts.answered(context, owner, account.chat_id)
+            _settle_chat(context, owner, client, account.chat_id, outcome=outcome, waiting=waiting, delivered=delivered)
     if not waiting:  # every message read is settled for every chat it is due to
         marks[(owner, current.id)] = Mark(due.seq, due.numbering, _chats(chats))
     return every
