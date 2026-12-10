@@ -519,8 +519,7 @@ resolution.
       status, because its default status cannot be archived (item 2).
 16. **Reading the configuration of a topic.** What the hub holds about a topic is read with one route: `GET
     /v1/orgs/{org}/topics/work` (org member) answers `{topics: [topic_work]}` for every topic that has a row – paged as the other lists of 03-api.md §4.18: an opaque `cursor`
-    and `limit` (default 50, at most 200), the answer names `next_cursor`, null on the last page; `topic work`
-    without a topic reads every page and answers one list in its JSON object –, and
+    and `limit` (default 50, at most 200), the answer names `next_cursor`, null on the last page –, and
     `GET /v1/orgs/{org}/topics/{topic}/work` one of them (a topic without any row: the defaults), with `topic_work`
     `{topic_id, workflow_id | null, change_pending, keys {started} }` – the workflow in use (null: the default
     workflow), whether a change of it is still being worked off, and whether the topic's keys were started (section
@@ -556,13 +555,40 @@ of item 6), `api/resolutions.*`, `api/resolution-put.*`, `api/resolution-archive
 
 **Bounds.** 50 live workflows per organization, 30 live statuses and 200 live transitions per workflow, 20 live
 resolutions per organization. **The stored objects are bounded as well** – nothing is deleted, so an archived
-status, transition or resolution stays stored: a workflow holds at most 100 statuses and at most 1 000
+status, transition or resolution stays stored: a workflow holds at most 100 statuses and at most 400
 transitions, live and archived together, and an organization at most 100 resolutions, live and archived
 together. Beyond each bound `413 quota_exceeded` (scope `workflow`; its description of `detail.quota` in
 `contracts/common.json` names each bound with its unit – workflows, statuses, transitions, resolutions). A
 request that would add an object beyond a total bound is refused that way; archiving and restoring add no object
 and stay possible. So the read of one workflow and the full structure of its `PUT` hold at most 100 statuses and
-1 000 transitions, and the list of the resolutions at most 100 rows. No bound counts tasks.
+400 transitions, and the list of the resolutions at most 100 rows. No bound counts tasks.
+
+**The sealed bodies stay below the event limit – one computation for every sealed profile of this ADR.** An
+event's ciphertext is at most 256 KiB, 262 144 bytes (03-api.md §12), and the hub refuses a larger one. A body is
+UTF-8 JSON (04-crypto.md §4.3), and its ciphertext is 16 bytes longer, the tag of AES-GCM. The computation takes
+the largest form of each part: a character as six bytes (four in UTF-8 at most; six is the escape `\u00XX` that
+JSON writes for a control character), an ID as the 36
+characters of a UUID, an entry of a map `{<id>: <name>}` as 42 bytes beside its name (the ID, four quotes, a colon
+and a comma), and the keys and punctuation of an object as the number of bytes the row names. Lengths count
+characters (code points), as in ADR-455 §2. A name or title is 1–60 characters on one line, so at most 360 bytes,
+and an entry of a map at most 402.
+
+| Kind | Bounds of the body | Largest body in bytes |
+|---|---|---|
+| `workflow.profile` | the name; one name per stored status and transition, at most 100 and 400 (the stored bounds above) | 500 × 402 + 360 + 60 = 201 420 |
+| `resolution.profile`, `type.profile` | the name | 360 + 20 = 380 |
+| `topic.work` (section 2) | a key of at most 10 characters of `A-Z0-9`, one byte each; at most 10 former keys | 11 × 13 + 30 = 173 |
+| `board.profile` (section 3) | the name; one name per stored column, at most 50 (section 3, Bounds); at most 10 quick filters, each an ID, a name and a query of at most 2 000 characters | 360 + 50 × 402 + 10 × (36 + 360 + 12 000 + 60) + 60 = 145 080 |
+| `sprint.profile` (section 4) | the name; a goal of at most 500 characters | 360 + 3 000 + 30 = 3 390 |
+| `filter.profile` (section 6) | the name; a query of at most 4 000 characters (section 6 item 1) | 360 + 24 000 + 60 = 24 420 |
+| `dashboard.profile` (section 7) | the name; at most 16 gadgets (six figures, ten panels), each a title, at most five IDs (its own, a filter, a board, a sprint, a topic), a query of at most 2 000 characters and at most 300 bytes of codes, dates, keys and punctuation | 360 + 16 × (360 + 180 + 12 000 + 300) + 80 = 205 880 |
+| `automation.profile` (section 8) | the name; a description of at most 500 characters | 360 + 3 000 + 40 = 3 400 |
+
+The largest of them, `dashboard.profile`, is 79 % of the limit and `workflow.profile` 77 %. The schema of each
+body (`contracts/events/<kind>.json`) carries its bounds – the lengths and the numbers of entries –, the writing
+client refuses a body beyond them, and a reader ignores a body that breaks its schema, as for every sealed
+profile (section 7, Bounds). The stored bounds of the hub (statuses, transitions, columns) are what keeps a body
+that names every stored object within its own.
 
 **Routes and commands.** `GET /v1/orgs/{org}/workflows` and `GET /v1/orgs/{org}/workflows/{workflow}` (org member);
 the routes above. **Archived objects in the reads – one rule for every list of this ADR:** a list answers the live
@@ -764,9 +790,14 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
 of adopted items – one row per start, also for a topic without tasks; the keys themselves are `task.key` rows);
 `changes/WM-03.md`.
 
-**Bounds.** 50 live own types per organization (`413 quota_exceeded` with the existing scope `org`, the scope of
+**Bounds.** 50 live own types per organization and at most 100 stored, live and archived together – an archived
+type stays stored, and a request beyond either bound is refused, while archiving and restoring add no stored
+type and stay possible at the stored bound – (`413 quota_exceeded` with the existing scope `org`, the scope of
 a limit per organization, whose description in `contracts/common.json` gains them with their unit – "the own
-issue types of an organization, in types" –, as it names the links of a task "in links"; WM-03); 500 children per
+issue types of an organization, in types" –, as it names the links of a task "in links"; WM-03). So the list of
+the types a topic offers, which is read and written whole and keeps a row for every type the topic ever
+offered, holds at most 105 rows: the five built-in types and the stored own types of the organization (one row
+per type, the unique index `topic_type_one`). 500 children per
 parent (the existing scope `task`, item 3, "the children of a task, in tasks"; WM-03); 2 000 items per start of keys (`400 request_invalid`, a bound of the request). No
 scope is added here.
 
@@ -834,8 +865,8 @@ columns and no order a person sets.
    speaks in status IDs as everywhere: a board's map and `status_ids` name a default status by its ID where the
    workflow has rows, and the hub stores the category). Names are
    sealed in the org-scope kind **`board.profile`** (`ref` = the board ID, org admin) `{name, columns: {<column id>:
-   <name>}, quick_filters: [{id, name, query, pinned?}]}` (at most 10 quick filters, each a query of section 6; at
-   most two are `pinned`, item 8a).
+   <name>}, quick_filters: [{id, name, query, pinned?}]}` (at most 10 quick filters, each a query of section 6 of
+   at most 2 000 characters; at most two are `pinned`, item 8a; the sizes: section 1, Bounds).
 4. **The default board is computed.** A topic without a board row has one board all the same: `GET
    /v1/orgs/{org}/topics/{topic}/boards` answers it with `board_id` null – mode `kanban`, one column per live status
    of the topic's workflow in its order, named after the status, no limits. Saving its configuration creates the row
@@ -927,7 +958,12 @@ columns and no order a person sets.
 
 **Bounds.** 10 live boards per topic (the project's settings list them on one page, section 10 item 11), 10 live columns per board (a board is read side by side; ten columns are
 also what its settings page lists without a sub-page, section 10 item 11), 100 tasks per rank request, 10 quick
-filters.
+filters. **The stored columns are bounded as well:** an archived column stays stored and is final (item 4), and
+every board `PUT` carries all stored columns, so a board holds at most 50 columns, live and archived together. A
+`PUT` that would add a column beyond a bound is `413 quota_exceeded` (scope `board`; its description of
+`detail.quota` in `contracts/common.json` names each bound with its unit – boards, columns); archiving a column
+adds none. So the read of one board, the full configuration of its `PUT` and the `columns` of `board.profile`
+hold at most 50 columns.
 
 **Commands** (agent-parity.md, "Routes and commands"): `board list|create|show|edit|archive|unarchive|view`, `task
 rank`. `board view` also reads one column in full and the list of the swimlanes, the web sub-pages
@@ -1326,7 +1362,9 @@ its query and show wrong rows. (A new column or group is different: where it is 
    either while the task is in the sprint, whatever caused it: the fields route, a work log (`task.worklog`) or the
    voiding of one (`task.worklog_void`). The original estimate is no series of a report.
 
-   The rebuild covers the rows written before this ADR, so the status reports work for existing tasks.
+   The rebuild covers the rows written before this ADR, so the status reports work for existing tasks. An audit
+   row that the code of a previous release writes during a rollout has no projection row of its own and reaches
+   the projections the same way, through `agent-hub rebuild-projections`.
    **Which rows a reader counts.** A projection row stores the task's workgroup (`wg_id`), and a report counts the
    rows of the workgroups the caller reads, exactly as every list does. A task's workgroup never changes (section
    2 item 3), so the column is the same in every row of a task and needs no second rule.
@@ -1361,7 +1399,9 @@ its query and show wrong rows. (A new column or group is different: where it is 
    figure says "no sprint yet".
 3. **Dashboards with gadgets.** A dashboard is the org-scope kind **`dashboard.profile`** (`ref` = the dashboard ID,
    org member, owned by its author like a view) `{name, shared, figures: [gadget], panels: [gadget], deleted?}` with
-   a gadget `{id, type, title?, filter_id? | query?, group_by?, board_id?, sprint?, report?, topic_id?, range?}`.
+   a gadget `{id, type, title?, filter_id? | query?, group_by?, board_id?, sprint?, report?, topic_id?, range?}`
+   (a gadget's own `query` is at most 2 000 characters – a longer query is a saved filter, named by `filter_id`;
+   the sizes: section 1, Bounds).
    **What each type needs, inside the sealed schema** (`events/dashboard.profile.json`, WM-24; the hub sees
    none of it): `count`, `filter_results` and `pie` a `filter_id` or a `query` (`pie` also `group_by`); the
    sprint gadgets a `board_id` and `sprint` (`active` or a sprint ID); `report` its `report` code and what that
@@ -1409,8 +1449,9 @@ enforces. 50 live dashboards per person, six figures and ten panels each are bou
 The writing client counts the person's live dashboards before it writes and refuses the 51st; the schema of the
 body carries the two gadget bounds, and a reader ignores a body that breaks it, as for every sealed profile. The
 same holds for the bounds inside the other sealed bodies of this ADR (ten quick filters and two pinned of
-`board.profile`, ten former keys of `topic.work`); the hub bounds only the size and the number of events as for
-every kind (03-api.md §10).
+`board.profile`, ten former keys of `topic.work`, the lengths of names, descriptions and queries); the hub bounds
+only the size and the number of events as for every kind (03-api.md §10). Under these bounds the largest body of
+every sealed profile stays below the size the hub takes (the table of section 1, Bounds).
 
 **Commands** (agent-parity.md, "Routes and commands"): `report burndown|burnup|velocity|flow|created-resolved`,
 `dashboard list|show|create|edit|share|delete` (`edit` adds, configures, moves and
@@ -1429,7 +1470,8 @@ a sealed profile needs no table.
 1. **A rule is trigger → conditions → actions, in codes and IDs, and the hub runs it.** `automation_rule` (`id`,
    `org_id`, `topic_id` NULL = every topic, `trigger`, `trigger_params`, `conditions`, `actions`, `enabled`,
    `version`, `created_by`, `created_at`, `updated_by`, `updated_at`, `archived_at`); name and description are sealed
-   in the org-scope kind **`automation.profile`** (`ref` = the rule ID, org admin) `{name, description}`.
+   in the org-scope kind **`automation.profile`** (`ref` = the rule ID, org admin) `{name, description}` (name 1–60
+   characters on one line, description at most 500).
 2. **Triggers** (closed catalog): `task.created`, `task.status_changed` (`from`, `to`: status IDs or categories),
    `task.assigned`, `task.field_changed` (`field`: `urgency`, `points`, `sprint`, `parent`, `due_date`,
    `start_date`), `task.linked`, `children.all_completed` (the last open child of a task entered a `completed`
@@ -1475,7 +1517,7 @@ a sealed profile needs no table.
    on a task whose agent runs would be a false statement the moment the switch turns on again, so ending it is
    integrity of data that exists (section 11 item 2), while no new offer is written.
 6. **Where and as whom a rule runs.** The change that triggers a rule writes an `automation_event` row in its own
-   transaction; the hub job `work.automation` (a `Job` of `src/agent_hub/jobs/runner.py` needs its `interval_seconds`: `work.automation` and `work.workflow_change` run at most 5 seconds apart, so a rule such as "pull request merged → done" acts within about that delay after its event, and `work.due` at most an hour apart, acting once per UTC day – the record of "once" is the kept `notification` rows of the kind `task.due` it wrote for that task and day, which survive a restart) takes the events in order per organization, outside any request, and
+   transaction; the hub job `work.automation` (a `Job` of `src/agent_hub/jobs/runner.py` needs its `interval_seconds`: `work.automation` and `work.workflow_change` run at most 5 seconds apart, so a rule such as "pull request merged → done" acts within about that delay after its event, and `work.due` at most an hour apart, acting once per UTC day. Each of its two acts has its own record of "once", which survives a restart: for the notification the kept `notification` rows of the kind `task.due` it wrote for that task and day, which exist only for an assignee who reads the task and record nothing else; for the trigger `due.reached` the kept `automation_event` row itself, which the job writes for every open task whose `due_date` is the current UTC day, whether it has an assignee or not – at most one per task and UTC day, by the unique index `automation_event_due_once` (`task_id`, the UTC day of `created_at`) where `trigger` is `due.reached`; a later pass of the job on that day inserts with `ON CONFLICT DO NOTHING` and adds none, so a rule on `due.reached` runs once per task and day) takes the events in order per organization, outside any request, and
    runs each matching enabled rule in one transaction per rule and task. The actions of a rule name exactly the task of
    its trigger (for `children.all_completed` the parent, for a sprint trigger each task of the sprint). What the hub
    itself does as a consequence of such a change happens as for a person's change and under the same rights: when
@@ -1939,9 +1981,14 @@ no burndown by time.
     in the row of that route ("Order, one rule for every list of this section" there): by rank – a column, a
     list of the backlog, the epics of the timeline; by `position` – the statuses (category, then `position`) and
     the transitions of a workflow, the resolutions, the types a topic offers, the boards of a topic, the sprints
-    of a board; newest first, which is the base's rule (02-data-model.md §1 principle 5, 06-web.md §12.4:
-    `created_at` descending, then the ID descending) – the workflows, the own issue types, the rules, the runs,
-    the work logs and, by `since`, the watchers. **The lists without a hub route take the client's order under
+    of a board; newest first, which is the base's rule (02-data-model.md §1 principle 5, 06-web.md §12.4: the
+    time the row was created descending, then the ID descending), by the time column the list's table has – by
+    `created_at` the workflows (`workflow`), the own issue types (`issue_type`), the rules (`automation_rule`)
+    and the work logs (`work_log`), by `at` the runs (`automation_run`, which has no `created_at`) and by `since`
+    the watchers (`task_watcher`). The lists by rank and by `position` are not newest first, on purpose and
+    beside the exceptions principle 5 documents: their order is one a person sets (a rank, the order of a
+    workflow's statuses and transitions, of the resolutions, of a topic's types, boards and sprints), and a list
+    by creation time would not show it. **The lists without a hub route take the client's order under
     the same base rule:** the dashboards and the saved filters are sealed events and are listed newest first by
     the hub time of the object's first event, then its ID descending; the projects of `/o/:org/p/all` come from
     the counts route with `group_by=project` and stand in the order of its `groups` (`count` descending, then
@@ -1950,7 +1997,7 @@ no burndown by time.
     over the rows it has loaded, and the page offers "load all" with the count (ADR-086, ADR-455 §5), as the
     task table does today; which further sorts a page offers is its package's choice under this rule, among
     values the loaded rows hold. The statuses and the transitions of a workflow come whole with the
-    read of that workflow, live and archived together and bounded at 100 and 1 000 stored objects (section 1,
+    read of that workflow, live and archived together and bounded at 100 and 400 stored objects (section 1,
     Bounds); the resolutions page reads every page of the organization's list with `?archived=true` (at most 100
     stored). So the sorts of 06-web.md §5.7 on these three sub-pages run over the whole list, and each shows its
     archived objects behind the filter "Archived". Where the default order is one a person sets (rank, a workflow's
@@ -1963,12 +2010,12 @@ no burndown by time.
     | Timeline | epics open, due in the window, late dependencies | ten epics by rank; per epic a closed disclosure with its first ten children by rank and "Show all {n}" | `…/timeline/all` (epics); the children of an epic: the task overview filtered by that parent |
     | Reports | one key figure per report – five: burndown, burnup, velocity, cumulative flow, created against resolved –, each the link to its report | no list; a chart opens on the report's own sub-page, which a person opens on purpose | `…/reports/:report` (the chart with its data table behind a disclosure; a table of more than ten rows shows ten and "Show all {n}" in place, C6) |
     | Projects, Dashboards, Workflows, Issue types, Automation (rules), runs of rules | their counts | ten rows | `…/all` (the runs: `…/runs/all`) |
-    | One workflow (`/o/:org/workflows/:workflow`) | statuses, transitions, projects that use it | two lists: its first ten statuses in the hub order (category – to do, in progress, completed –, then `position`) and its first ten transitions by `position`, each with "Show all {n}" | `…/:workflow/statuses` (up to 30 live, grouped by category, with add, rename, order, archive and – behind the filter "Archived" – restore; at most 100 stored, live and archived together) and `…/:workflow/transitions` (up to 200 live as a table with search and filters by from and to status, with add, conditions, archive and – behind the filter "Archived" – restore; at most 1 000 stored, live and archived together) |
+    | One workflow (`/o/:org/workflows/:workflow`) | statuses, transitions, projects that use it | two lists: its first ten statuses in the hub order (category – to do, in progress, completed –, then `position`) and its first ten transitions by `position`, each with "Show all {n}" | `…/:workflow/statuses` (up to 30 live, grouped by category, with add, rename, order, archive and – behind the filter "Archived" – restore; at most 100 stored, live and archived together) and `…/:workflow/transitions` (up to 200 live as a table with search and filters by from and to status, with add, conditions, archive and – behind the filter "Archived" – restore; at most 400 stored, live and archived together) |
     | Resolutions (`/o/:org/workflows/resolutions`) | – (a full-list sub-page of Workflows) | – | itself: at most 20 live rows by `position` and "Done"; the archived ones behind the filter "Archived" (at most 100 stored, live and archived together) |
     | Project settings (`…/settings`) – one version, here, in 06-web.md §5.7 and in the package | – (the page is its own summary) | no list: six lines, each a value and a link – the key (the prefix; the line opens the dialog "Key of this project", where an admin starts the keys and sets or renames the prefix – the old prefix stays among the former keys), the workflow in use (to its page; a pending change), the types offered (their number; to `…/settings/types`), the boards (their number; to `…/settings/boards`), the rules of the project (their number; to `…/settings/automation`), the fields of the topic (to the existing dialog) | – |
     | Boards of a project (`…/settings/boards`) | boards, archived boards | the live boards, at most ten by their bound, each a row to its settings, and "Create board"; the computed default board is the one row while none is stored | `…/settings/boards/all`: every board, the archived ones behind the filter "Archived" with "Restore" |
-    | Types offered (`…/settings/types`) | types offered, types hidden | the first ten types in their order with "Show all {n}" | `…/settings/types/all` (up to 55: the five built-in and the organization's own, with order and hide) |
-    | One board's settings (`…/settings/boards/:board`; the board is in the path) | mode, columns, statuses in no column, quick filters | two lists that cannot exceed ten rows by their bounds: the live columns (at most ten per board, each row naming its statuses, edited in the row's dialog) and the quick filters (at most ten); "Archive board" | none needed: both lists are bounded at ten, and an archived column is not listed because archiving a column is final (section 3 item 4) |
+    | Types offered (`…/settings/types`) | types offered, types hidden | the first ten types in their order with "Show all {n}" | `…/settings/types/all` (up to 105: the five built-in and the organization's own, at most 100 stored, live and archived together; with order and hide) |
+    | One board's settings (`…/settings/boards/:board`; the board is in the path) | mode, columns, statuses in no column, quick filters | two lists that cannot exceed ten rows by their bounds: the live columns (at most ten per board, each row naming its statuses, edited in the row's dialog) and the quick filters (at most ten); "Archive board" | none needed: both lists are bounded at ten, and an archived column is not listed because archiving a column is final (section 3 item 4; a board stores at most 50 columns, live and archived together) |
     | Sprints of a board (`…/backlog/sprints`) | – (a full-list sub-page of the backlog) | – | itself: every sprint of the board – future, active, closed, archived – with the filter by state and "Restore" on an archived one |
     | Task page: children, watchers, work logs | the task's own fields | ten children, ten watchers; the logs as a count | the task overview filtered by the parent; `/o/:org/t/:task/watchers`; `/o/:org/t/:task/worklogs` |
     | Board: one column, the lanes (`…/board/:column`, `…/board/lanes`) | – (full-list sub-pages) | – | themselves, windowed |

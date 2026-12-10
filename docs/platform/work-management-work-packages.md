@@ -522,7 +522,7 @@ Shared files and how the parallel packages avoid each other:
   not a task holds the status, an archive whose tasks lie only in workgroups the admin cannot read answered exactly
   like one without tasks, an archive while a change is pending refused, a mapping that misses an unused status
   refused, the bounds – of the live objects and of the stored ones, live and archived together (100 statuses and
-  1 000 transitions per workflow, 100 resolutions per organization: an object added beyond is `413`, an archive
+  400 transitions per workflow, 100 resolutions per organization: an object added beyond is `413`, an archive
   and a restore at the bound are taken; the read of a workflow with archived objects answers all of them; the
   resolutions list paged with `?archived=true`) –, the order of each list of its routes as 03-api.md §4.18 names
   it, the change job with a restart in the middle and with
@@ -547,7 +547,8 @@ Shared files and how the parallel packages avoid each other:
   sub-tasks or none, `403 forbidden` with `subtasks_not_writable` when one cannot be written by the caller; a
   sub-task that gets a parent of another topic is moved the same way), key
   resolution by a current or an ended key, the kinds `type.profile` and `topic.work`, **the quota scopes it extends, each with its unit in the
-  description of `detail.quota` of `contracts/common.json`** (the 50 live own types use the existing scope `org`:
+  description of `detail.quota` of `contracts/common.json`** (the own types – 50 live and at most 100 stored, live and archived together, so that the list of a topic's
+  types holds at most 105 rows – use the existing scope `org`:
   "the own issue types of an organization, in types"; the 500 children of a parent the existing scope `task`: "the
   children of a task, in tasks" – as that description names the links "in links"; WM-16a adds "the open watchers
   of a task, in watchers" and WM-16b "the live work logs of a task, in logs" to `task` the same way), the new
@@ -610,7 +611,8 @@ Shared files and how the parallel packages avoid each other:
   itself) and the rank module, the write-only
   `rank` of the fields route (alone or with `status_id`, one transaction), `POST /v1/tasks/rank` for several tasks,
   the audit row `task.rank` of a person's move and the kept ranks of a spread, `order=rank` (also for the children of a task, the list with the filter `parent`; `task list --order rank`), the
-  rank as the third recorded exception of rule 2a, boards, at most ten columns and the status map (**a default
+  rank as the third recorded exception of rule 2a, boards, at most ten live columns and at most 50 stored, live
+  and archived together (`413 quota_exceeded`, scope `board`), and the status map (**a default
   status is stored by its category in `board_column_status`, in every workflow, so its column follows a workflow
   change and a board made under the built-in workflow keeps its columns**; a new board names its `topic_id`, which never changes; the hub
   gives its position; a column is archived by `archived: true` in the board's `PUT` and its statuses are mapped in
@@ -622,7 +624,8 @@ Shared files and how the parallel packages avoid each other:
   last stored one; WM-07 adds the refusal while a sprint is active and the archiving of its future sprints), the board view and the column pages without sprints (WM-07 adds the sprint choice and the sprint
   and estimate figures), `where` on both board routes with WM-10's compiler, swimlane keys (the epic of a card is
   found through the card's own parents, which are in its workgroup; an epic of another topic included), `over_limit`, the handler for a status that goes (the columns follow the
-  mapping) and `unmapped_status_ids`, the kind `board.profile` with pinned quick filters, its query field `rank`, the
+  mapping) and `unmapped_status_ids`, the kind `board.profile` with pinned quick filters and the bounds of its body (ADR-906 §1, Bounds: at most 50
+  column names, ten quick filters, a query of at most 2 000 characters), its query field `rank`, the
   commands.
 - **Areas:** `src/agent_hub/work/rank/`, `src/agent_hub/work/boards/`, a task field file, migrations, `contracts/`
   (with `vectors/rank/midpoints.json`), `src/agent_platform/boards.py`.
@@ -632,7 +635,8 @@ Shared files and how the parallel packages avoid each other:
   request with one task the caller may not write (`403`) and with one the caller cannot read (`404`, as an unknown
   one), a board created without and changed to another `topic_id`, `over_limit` per reader, the default board of the default and of an own workflow, a status
   in no column, the columns of the default statuses through a workflow change and from the built-in workflow to an
-  own one (every task with `status_id` NULL stays on the board), an eleventh column refused, a column archived with
+  own one (every task with `status_id` NULL stays on the board), an eleventh live column and a 51st stored column refused
+  (`413`), a column archived with
   and without a new place for its statuses, the completed window, lanes (the
   lane of a sub-task is its story's epic – the key of a lane is the `epic_id` of the card's row, WM-03's one source of a task's epic, not a second computation –; no lane of a task the caller cannot read), a board archived and taken back, the last board archived, readable
   workgroups only; WM-HUB-rank-board, WM-HUB-rights,
@@ -811,7 +815,10 @@ Shared files and how the parallel packages avoid each other:
 
 - **Scope:** ADR-906 §8: rules (a new rule names its `topic_id` or null once; enable, disable, archive and
   unarchive), events, the job `work.automation`, runs, offers, the triggers (subscribers of the
-  hub's signals; `due.reached` on the UTC day), the actions (what the hub does as a consequence of a rule's change,
+  hub's signals; `due.reached` on the UTC day: this package makes WM-09's job `work.due` write one
+  `automation_event` row for every open task that is due on the current UTC day, whether it has an assignee or
+  not, at most one per task and UTC day by the unique index `automation_event_due_once` – the record of "once"
+  for the trigger, which no notification row is), the actions (what the hub does as a consequence of a rule's change,
   such as sub-tasks following their parent's sprint, under the author's rights and with the run in each audit
   row), the throttle by triggering events (a sprint trigger is one event and runs once per task of the sprint), **the rights of a rule** (it acts with the rights of its author `updated_by`, checked
   at every run; `not_permitted` where the author may not write the task or is no active admin any more), the run
@@ -857,7 +864,8 @@ Shared files and how the parallel packages avoid each other:
   conditions stored as trees and written as queries by the agent tool, **a rule names no task** (a condition over
   a field or function marked as naming a task – `parent`, `epic`, `key`, `childrenOf()`, `linkedTasks()`, except
   `parent IS [NOT] EMPTY` – and `set_field` on the parent are refused on saving; a run records per action only
-  statuses, users and sprints), the kind `automation.profile`, the
+  statuses, users and sprints), the kind `automation.profile` (name 1–60 characters on one line, description at
+  most 500), the
   notifications
   `task.agent_offer` and `automation.notice` through WM-16a's function, the commands.
 - **Tests:** hub (WM-HUB-automation: every trigger, condition and action; the three template rules end to end at the
@@ -866,7 +874,9 @@ Shared files and how the parallel packages avoid each other:
   who reads only some tasks; depth, the same-rule guard, both throttles counted in events, a rule on
   `sprint.completed` of a sprint with 1 000 tasks reaching every task, a rule that sets a parent's sprint with
   sub-tasks its author may and may not write, a rule archived and unarchived, a rule with each task-naming field
-  refused, a scan of every stored rule and run for a task ID other than the run's `task_id`, the 20 failures; **a rule that completes a task** – both completing templates: the task is closed, its live
+  refused, a scan of every stored rule and run for a task ID other than the run's `task_id`, the 20 failures;
+  `due.reached` for a task with and without an assignee, once per task and UTC day over several passes of the
+  job `work.due` and a restart; **a rule that completes a task** – both completing templates: the task is closed, its live
   session is stopped, the rows `task.fields`, `task.close` (`by: "rule"`, `rule_run`) and `session.stopping` carry
   the rule as actor and pass the closed contracts, `by` is `user` for a person's and for an agent's edit through
   the fields route, the `task_transition` row of a rule's close holds the rule ID and the notification of the
@@ -1003,7 +1013,7 @@ Shared files and how the parallel packages avoid each other:
   `…/:workflow/statuses` (up to 30 live, by category, with the editing, archive with `move_to` and restore
   behind the filter "Archived") and `…/:workflow/transitions` (up to 200 live as a
   table with search and filters, with conditions, archive and restore behind the filter "Archived"; both lists
-  come whole with the read of the workflow, at most 100 statuses and 1 000 transitions stored, live and archived
+  come whole with the read of the workflow, at most 100 statuses and 400 transitions stored, live and archived
   together, and the resolutions page reads every page of its list, at most 100 stored; a restore the
   hub refuses because a live transition exists for the same pair, `transition_exists`, says so and offers that
   one) –, **the types offered as a calm page** (`…/settings/types` with ten
@@ -1085,7 +1095,8 @@ Shared files and how the parallel packages avoid each other:
   list of allowed kinds with its scope and right, gated by the switch, and the contract `events/dashboard.profile.json`;
   no table and no route –, the navigation entry "Dashboards" (in WM-18's tree), the bounds the clients keep
   because the body is sealed (50 live dashboards per person, counted by the writing client; six figures and ten
-  panels in the schema of the body; the schema also carries what each gadget type needs – a `topic_id` and a
+  panels and a gadget's own query of at most 2 000 characters in the schema of the body, under which the largest
+  body stays below the event limit, ADR-906 §1, Bounds; the schema also carries what each gadget type needs – a `topic_id` and a
   `range` (`{days}` or `{from, to}`) for `created_resolved_net` and for the `flow` and `created-resolved` report
   panels, a `board_id` and `sprint` for the sprint gadgets and the sprint reports, ADR-906 §7 item 3), the view type `work.dashboard`, `/o/:org/dashboards`, `…/all` and one dashboard as a
   calm page: at most six figure gadgets as its summary (each a value of the hub; a query with a client rest is
@@ -1447,6 +1458,7 @@ of the remaining estimate, read from `task.fields`, `task.worklog` and `task.wor
 | `automation_event` | `created_at` | column | `timestamptz` | NOT NULL | – | – | new column |
 | `automation_event` | `processed_at` | column | `timestamptz` | NULL | – | – | new column |
 | `automation_event` | `automation_event_open` (`org_id`, `created_at`, `id`) WHERE `processed_at` IS NULL | index | – | – | – | – | new index |
+| `automation_event` | `automation_event_due_once` (`task_id`, ((`created_at` AT TIME ZONE 'UTC')::date)) WHERE `trigger` = `'due.reached'` | unique index | – | – | – | – | new index |
 | `automation_run` [AO] | – | table | – | – | – | – | new table, append-only (`hub.refuse_change()`) |
 | `automation_run` | `id` | column, PK | `uuid` | NOT NULL | – | – | new column |
 | `automation_run` | `rule_id` | column | `uuid` | NOT NULL | – | `automation_rule(id)` | new column |
@@ -1475,7 +1487,9 @@ of the remaining estimate, read from `task.fields`, `task.worklog` and `task.wor
 | `audit` | `actor_kind` CHECK gains `automation` | check constraint | – | – | – | – | changed constraint |
 
 Storage: `HISTORY` – `automation_rule`; `kept` – `automation_event` (`processed_at` set once) and `task_offer`
-(`answered_at`, `answer`, `answered_by` set once, together); append-only – `automation_run`.
+(`answered_at`, `answer`, `answered_by` set once, together); append-only – `automation_run`. The unique index
+`automation_event_due_once` is the record that the trigger `due.reached` fired for a task on a UTC day: the job
+`work.due` inserts with `ON CONFLICT DO NOTHING`, so a later pass on the same day adds no row.
 
 ### WM-16a
 
