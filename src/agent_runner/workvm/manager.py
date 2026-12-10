@@ -4182,13 +4182,13 @@ class WorkVms:
                 exported = Path(scratch) / "export.tar"
                 await _export(env, session, root, exported, known=sync.known_keys(previous) if new_guest else None)
                 exported_at = time.monotonic()
-                transferred = sealfile.plain_size(exported)
+                transferred = await bulkio.run(sealfile.plain_size, exported)
                 pushed = await self._mirror(vm, session, root, exported, previous)
                 if pushed is None:
                     await bulkio.run(exported.unlink)
                     await _export(env, session, root, exported)
                     exported_at = time.monotonic()
-                    transferred += sealfile.plain_size(exported)
+                    transferred += await bulkio.run(sealfile.plain_size, exported)
                     pushed = await self._mirror(vm, session, root, exported, previous)
                     assert pushed is not None  # an export without `known` omits nothing
             done = time.monotonic()

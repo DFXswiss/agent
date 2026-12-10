@@ -45,7 +45,10 @@ from agent_runner.crypto.keys import Identity
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.operations import records, results
+from agent_runner.operations.settings import MergeCriteria
 from agent_runner.queries import projection, refetch
+from agent_runner.reviews import criteria, gate_facts
+from agent_runner.reviews import store as review_store
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox
 from agent_runner.taskwipe import wipe
@@ -201,6 +204,8 @@ COVERED = [
 ]
 """Every table the artefacts of `store_task` fill."""
 NOT_PER_TASK = {
+    "merge_gate_fact": "what the merge gate reads of a wiped task: references and session tags, no ID of a task"
+    " (ADR-776 section 4, `reviews.gate_facts`)",
     "child_params": "a parent's instruction to a child placed here, named by the parent's session and operation on"
     " another device; kept a day (`subagents.remote.KEEP_PARAMS`) and sealed with the task's key (ADR-776 section 4)",
     "access_limit": "a model access key's limit (own:<person>, operator:<file>, dfxkey:<key>)",
@@ -1837,5 +1842,87 @@ def test_the_audit_of_a_gone_task_names_it_only_as_its_target(store_dsn: str, tm
             ("ok", False, ids.task),
         ]
         assert await rig.rows("SELECT count(*) FROM runner.session WHERE task_id = %s", ids.task) == [(0,)]
+
+    run(store_dsn, home, body)
+
+
+def test_what_the_merge_gate_reads_of_a_wiped_task_stays_as_references(store_dsn: str, tmp_path: Path) -> None:
+    """ADR-776 section 4, ADR-094 section 5: the wipe of a closed reviewing task keeps what the workgroup's merge gate
+    compares - a verdict's repository, number, head, outcome and profile, a commit's SHA, the session as a tag - so its
+    rejection still blocks the head and its committers are still kept apart; no ID of the task stays."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    verdict, commit = uuid7(), uuid7()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        await rig.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
+            " VALUES (%s, %s, %s, %s, 'review.verdict', 'succeeded', %s, %s),"
+            " (%s, %s, %s, %s, 'github.commit', 'succeeded', '{}', %s)",
+            verdict,
+            ids.main,
+            ids.task,
+            ids.wg,
+            json.dumps({"repo": "Org/Repo", "number": 7, "head_sha": "ABC1", "outcome": "rejected"}),
+            json.dumps({"profile": "review"}),
+            commit,
+            ids.child,
+            ids.task,
+            ids.wg,
+            json.dumps({"commit_sha": "DEF2"}),
+        )
+        await wiper(rig).note([ids.task], [])
+        [row] = await wiper(rig).due(4)
+        assert await wiper(rig).attempt(row, frozenset()) == "done"
+        assert await rig.rows("SELECT count(*) FROM runner.operation WHERE task_id = %s", ids.task) == [(0,)]
+        main_tag, child_tag = gate_facts.session_tag(ids.main), gate_facts.session_tag(ids.child)
+        async with rig.pool.connection() as conn:
+            [kept] = await review_store.verdicts(conn, ids.wg, "org/repo", 7)
+            committers = await review_store.committers(conn, ids.wg, {"def2", "other"})
+            assert await review_store.verdicts(conn, ids.wg, "org/repo", 7, task_id=ids.task) == []
+        assert (kept.session_id, kept.head_sha, kept.outcome, kept.profile) == (main_tag, "abc1", "rejected", "review")
+        assert committers == {child_tag}
+        facts = criteria.Facts(head_sha="abc1", session_id=uuid7(), verdicts=(kept,), committers=frozenset(committers))
+        refused = criteria.refusal(MergeCriteria(passed_verdicts=1), True, facts)
+        assert refused is not None
+        assert "rejected this head" in refused  # the closed task's rejection still blocks the head
+        stored = json.dumps(await rig.rows("SELECT * FROM runner.merge_gate_fact"), default=str)
+        for named in (ids.task, ids.main, ids.child, verdict, commit):
+            assert named not in stored  # references and tags only
+
+    run(store_dsn, home, body)
+
+
+def test_a_closed_task_the_desired_state_no_longer_names_is_asked_about_before_its_audit(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """The device may leave a closed task's workgroup before the wipe ends: a task the desired state no longer names is
+    asked about again, and when the hub answers `gone` its audit names it only as the target (the hub would refuse
+    `task_id`); a task still named is not asked."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    asked: list[str] = []
+
+    async def gone(task_id: str) -> str | None:
+        asked.append(task_id)
+        return "gone"
+
+    async def unknown(task_id: str) -> str | None:
+        return None
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        await wiper(rig).note([ids.task], [])
+        [row] = await wiper(rig).due(4)
+        assert row.learned == "closed"
+        assert await wiper(rig).naming(row, frozenset({ids.task}), gone) == row  # still named: not asked
+        assert await wiper(rig).naming(row, frozenset(), None) == row  # nobody to ask
+        assert asked == []
+        assert await wiper(rig).naming(row, frozenset(), unknown) == row  # no answer: named as before
+        assert await wiper(rig).attempt(row, frozenset(), named=frozenset(), ask=gone) == "done"
+        assert asked == [ids.task]
+        [audit] = await rig.audits()
+        assert ("task_id" in audit, audit["target_id"]) == (False, ids.task)
 
     run(store_dsn, home, body)

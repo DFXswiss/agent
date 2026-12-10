@@ -262,6 +262,13 @@ its directory went, and the cached chunk left in place, open with no key after t
   key unwraps. The links of the kept GitHub archives and the blob store's blobs (`contexts.gitpart`, sealed with a key
   of the device) are repository content as GitHub serves it, kept for every task that reads the same commit, never a
   result; a scratch file of an operation of no task (a login) is not task data.
+- What the merge gate of the workgroup reads of the task (`runner.merge_gate_fact`, store migration
+  `0084_merge_gate_facts`, `agent_runner.reviews.gate_facts`): `github.merge` with merge criteria compares the verdicts
+  and commits of every task of the workgroup (ADR-094 section 5), so the wipe keeps, in its deleting transaction, per
+  succeeded `review.verdict` the repository, the number, the head, the outcome and the profile and per commit the SHA,
+  each with the session as a tag (SHA-256 of a fixed prefix and the session ID) - references, no content, no ID of the
+  task. A rejection by a reviewing task that has closed still blocks its head, and a session that wrote the pull
+  request is still kept apart from its verdicts.
 - **The remaining gap: the guest session folders and the per-task VM disks.** Inside the shared workgroup VM the guest
   keeps a session's directories (transcript, workspace) on the VM's disk; the guest removes them at the purge (§2
   step 2), but their blocks stay in the VM disk's free space. The disks of a task's work, browser and test VMs are
