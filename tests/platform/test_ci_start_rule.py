@@ -619,6 +619,15 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
         found.append(f"{where}: job-level defaults in a light job")
     if (job.get("env") or {}) != LIGHT_JOB_ENV:
         found.append(f"{where}: job env {job.get('env')!r} is not the pinned {LIGHT_JOB_ENV!r}")
+    # no action outside the pinned ones: an action's `pre` hook (JS `runs.pre`, container `pre-entrypoint`) runs before
+    # the first step and could write BASH_ENV or PATH through $GITHUB_ENV / $GITHUB_PATH or start a container
+    if "uses" in job:
+        found.append(f"{where}: a light job calls the workflow {job['uses']!r}")
+    allowed = LIGHT_ACTIONS.get(where, frozenset())
+    for index, step in enumerate(job.get("steps") or []):
+        uses = step.get("uses") if isinstance(step, dict) else None
+        if uses is not None and uses not in allowed:
+            found.append(f"{where}: step {index} uses {uses!r}, not a pinned action of this light job")
     first = (job.get("steps") or [None])[0]
     if first != RACE_STEP:
         found.append(f"{where}: its first step is not the fail-closed head check")
@@ -754,6 +763,26 @@ OLD_GUARD = (
     "(github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'skipped'))) }}"
 )
 """The guard condition before ADR-902: every human comment started a guard job."""
+
+CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+LIGHT_ACTIONS: dict[str, frozenset[str]] = {
+    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
+    "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION}),
+}
+"""The only actions each light job may use, by exact name and commit: the ones it uses today. Neither has a `pre`
+hook (their `runs` are `main` and `post`); any other `uses:` - another action or ref, a local `./` action, a
+`docker://` image - is refused, since its `pre` hook would run before the fail-closed first step. A change here needs
+the owner's decision and a check of the new action's `runs`."""
+ACTION_BREACHES = (
+    ("other-action", "actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea"),
+    ("checkout-by-tag", "actions/checkout@v4"),
+    ("checkout-other-commit", "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"),
+    ("local-action", "./.github/actions/setup"),
+    ("docker-image", "docker://alpine:3.20"),
+    ("checkout-case", "Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"),
+)
+"""`uses:` values a light job may not take; each would be inserted before and after the first step."""
 
 DEFAULTS_BREACHES = (("shell", "true {0}"), ("working-directory", "/tmp/elsewhere"))
 """`defaults.run` keys that would neutralise the first step: a default shell replaces bash, a default working directory
@@ -1411,6 +1440,46 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("PATH", "/tmp:/usr/bin"),
             ("HARMLESS", "1"),
         )
+    ],
+    # no action outside the pinned ones: its pre hook would run before the first step
+    *[
+        (
+            f"S5-action-{label}-{where}-{name}",
+            name,
+            lambda d, job=job, uses=uses, at=at: d["jobs"][job]["steps"].insert(
+                at if at >= 0 else len(d["jobs"][job]["steps"]), {"uses": uses}
+            ),
+            "not a pinned action",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+        for label, uses in ACTION_BREACHES
+        for where, at in (("after-first-step", 1), ("last", -1))
+    ],
+    *[
+        (
+            f"S6-checkout-ref-swapped-{name}",
+            name,
+            lambda d, job=job: next(s for s in d["jobs"][job]["steps"] if "uses" in s).update(
+                {"uses": "actions/checkout@v4"}
+            ),
+            "not a pinned action",
+        )
+        for name, job in sorted(LIGHT_JOBS)
+    ],
+    (
+        "S7-setup-python-in-the-pr-check",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"]["check"]["steps"].insert(1, {"uses": SETUP_PYTHON_ACTION}),
+        "not a pinned action",
+    ),
+    *[
+        (
+            f"S8-job-calls-a-workflow-{name}",
+            name,
+            lambda d, job=job: d["jobs"][job].update({"uses": "./.github/workflows/test.yml"}),
+            "a light job calls the workflow",
+        )
+        for name, job in sorted(LIGHT_JOBS)
     ],
     # a cancelled dispatched light run (a new commit or the close cancelled it) starts no guard job
     (
@@ -2487,6 +2556,27 @@ SURROUNDING_RULE = (
     "exactly a pinned map, today empty (`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_FUNC_*` or `PATH` would "
     "change what its bash runs)."
 )
+
+
+ACTIONS_RULE = (
+    "No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, "
+    "`pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` "
+    "through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it "
+    "uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in "
+    "`platform-static`; neither has a `pre` hook), and every other `uses:` - another action or ref, a local `./` "
+    "action, a `docker://` image or a called workflow - is refused."
+)
+
+
+def test_the_adr_states_the_action_pin() -> None:
+    assert normal(ACTIONS_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+def test_the_action_pin_is_what_the_light_jobs_use_today() -> None:
+    workflows = committed()
+    for name, job in LIGHT_JOBS:
+        steps = workflows[name]["jobs"][job]["steps"]
+        assert {step["uses"] for step in steps if "uses" in step} == LIGHT_ACTIONS[f"{name}/{job}"]
 
 
 CANCELLED_RUN_RULE = (
