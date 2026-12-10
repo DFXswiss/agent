@@ -7,11 +7,11 @@ is named by its page, never by a URL.
 from __future__ import annotations
 
 TEXT_ONLY = (
-    "Only text and voice messages you write or speak reach your orchestrator. Videos, stickers, forwarded and edited"
-    " messages are not passed on."
+    "Only text and voice messages, pictures and files you send reach your orchestrator. Videos, stickers, forwarded"
+    " and edited messages are not passed on."
     "\n\n"
-    "Nur Text- und Sprachnachrichten, die du schreibst oder sprichst, erreichen deinen Orchestrator. Videos, Sticker,"
-    " weitergeleitete und bearbeitete Nachrichten werden nicht weitergegeben."
+    "Nur Text- und Sprachnachrichten, Bilder und Dateien, die du sendest, erreichen deinen Orchestrator. Videos,"
+    " Sticker, weitergeleitete und bearbeitete Nachrichten werden nicht weitergegeben."
 )
 FILES_NOT_YET = (
     "Files and pictures are not accepted yet. Please describe what you need as a text or voice message."
@@ -43,6 +43,24 @@ NOT_FETCHED = (
 """Telegram will not give the voice message's file: a `400` (other than "file is too big") or a `404` of `getFile` or
 of the download - an unknown or expired `file_id`, a path it no longer serves (`inbound._audio`). Not `NOT_DELIVERED`,
 which says the orchestrator could not take it in time; the person can only send it again."""
+ATTACHMENT_TOO_LARGE = (
+    "Your file is too large: Telegram lets the bot download at most 20 MB. Please send a smaller file."
+    "\n\n"
+    "Deine Datei ist zu gross: Telegram lässt den Bot höchstens 20 MB herunterladen. Bitte sende eine kleinere Datei."
+)
+ATTACHMENT_NOT_FETCHED = (
+    "Your file could not be fetched from Telegram. Please send it again."
+    "\n\n"
+    "Deine Datei konnte nicht von Telegram geholt werden. Bitte sende sie noch einmal."
+)
+"""`NOT_FETCHED` for a picture or a file (ADR-908): Telegram will not give its file."""
+ATTACHMENT_REFUSED = (
+    "Your file could not be passed on to your orchestrator. Please send it again, or upload it in the web client."
+    "\n\n"
+    "Deine Datei konnte nicht an deinen Orchestrator weitergegeben werden. Bitte sende sie noch einmal oder lade sie"
+    " im Web-Client hoch."
+)
+"""The guest refused a picture or a file (`request_invalid`: the tool would not attach it, nothing was sent)."""
 NOT_RUNNING = (
     'Your orchestrator is not running. Open the page "Orchestrator" in the web client to start it again.'
     "\n\n"
@@ -92,4 +110,7 @@ ALL = (
     VOICE_TOO_LONG,
     UNTRANSCRIBABLE,
     NOT_FETCHED,
+    ATTACHMENT_TOO_LARGE,
+    ATTACHMENT_NOT_FETCHED,
+    ATTACHMENT_REFUSED,
 )

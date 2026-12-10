@@ -4046,9 +4046,15 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      (`client.DOWNLOAD_MAX_S`, 180 s, bounded as a whole), the hand-over (`guestlink.client.VOICE_TIMEOUT_S`, 580 s,
      bounded as a whole) and the fixed text after it (`sendMessage`, 30 s, bounded per phase of the request - connect,
      write, each read - not as a whole); the store's writes and the hub's status come on top. Every
-     other answer is that of a text. A document, a photo or an audio file of a linked account gets the fixed text that
-     files are not accepted yet (the sealed upload waits for the owner's decision D-835-2), once per album
-     (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`). A sticker,
+     other answer is that of a text. A document, a photo or an audio file of a linked account (ADR-908, the owner's
+     decision of D-835-2) takes the voice message's path - its size checked by what Telegram names, the download right
+     before each hand-over, the same holds and bounds - to the guest route
+     `POST /v1/sessions/{id}/orchestrator/telegram/file` `{data, name, type, caption, album, prompt_id}`, whose tool
+     attaches it to a prompt of the orchestrator's task (the caption after a fixed first line); its texts for a file
+     too large, not fetched or refused by the tool are `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_NOT_FETCHED` and
+     `ATTACHMENT_REFUSED`. A guest without the change `ADR-908` gets the fixed text that files are not accepted yet,
+     once per album (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`).
+     A sticker,
      an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
      account gets the fixed text that only text and voice messages reach the orchestrator, once per album too (an
      album of videos); a service message in
@@ -4229,12 +4235,15 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
-German, in one message, without personal data, a host name or an address: only text and voice messages the user writes
-or speaks reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
+German, in one message, without personal data, a host name or an address: only text and voice messages, pictures and
+files the user sends reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the three texts of ADR-908
+for a picture or a file - too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not passed on
+(`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
 the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
 request a new code (to the sender of the right code when the record could not be written); and the five texts of
-ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, until the owner's decision D-835-2), the voice
+ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, since ADR-908 only from a guest without its
+change), the voice
 message is too large - Telegram lets the bot download at most 20 MB (`FILE_TOO_LARGE`), the voice message is too long -
 at most 10 minutes are transcribed (`VOICE_TOO_LONG`), the voice message could not be transcribed
 (`UNTRANSCRIBABLE`), and the voice message could not be fetched from Telegram - send it again (`NOT_FETCHED`). The runner tables hold IDs, offsets, states and counters, never a token, a text, audio or a

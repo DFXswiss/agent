@@ -17,7 +17,7 @@ every answer with the pinned hub key (`agent_runner.sync.http.HubClient`); only 
   which the signed client reports as `hub_unreachable`.
 - `refused_in_session(argv)`: every command but the guest's own (`guest_command`: `pair --session`, `mcp --socket`,
   `telegram-prompt --session`) and the allow-list `SESSION_ALLOWED` (hub work that prints), and every command with an
-  option that writes a path (`PATH_OPTIONS`).
+  option that writes or reads a path (`PATH_OPTIONS`).
 """
 
 from __future__ import annotations
@@ -50,8 +50,9 @@ TIMEOUT_S = 60.0
 # read the mode catalogue and switch a task's working modes (a field of the task, E-49). No
 # organization, workgroup, member, device, whiteboard, credential, billing, GitHub, test or community command, no
 # generic `api` call; the hub and the runner admit only the routes of these commands
-# (`agent_hub.agents.scope.ORCHESTRATION_WRITES`). Every command whose option writes a path stays refused
-# (`PATH_OPTIONS`).
+# (`agent_hub.agents.scope.ORCHESTRATION_WRITES`; since ADR-908 also the upload of a prompt's attachments, so `task
+# create --attach` and `task prompt --attach` pass on the files the user sent it). Every command whose option writes
+# or reads a path stays refused (`PATH_OPTIONS`).
 SESSION_ALLOWED: tuple[tuple[str, ...], ...] = (
     ("guide",),
     ("search",),
@@ -75,8 +76,12 @@ SESSION_ALLOWED: tuple[tuple[str, ...], ...] = (
     ("modes", "list"),
     ("task", "mode"),
 )
-PATH_OPTIONS = ("--output", "--config")
-"""Options that make the tool write a path of its own account (its key store among them): refused in session mode."""
+PATH_OPTIONS = ("--output", "--config", "--file")
+"""Options that make the tool write or read a path of its own account: refused in session mode. `--output` and
+`--config` write (its key store among them); `--file` reads (ADR-908, ADR-835 §2 F1): the tool runs as `agent-orch`,
+which reads the agent's private keys, so `task prompt --file` would let the orchestrator's model attach them to a
+prompt. The orchestrator passes files on with `--attach` instead, which names an attachment of a prompt it received
+(`tasks.attached`) and reads no path."""
 BARE = frozenset({"--version", "--help", "-h"})
 
 _PATH: contextvars.ContextVar[str | None] = contextvars.ContextVar("agent_platform_relay", default=None)

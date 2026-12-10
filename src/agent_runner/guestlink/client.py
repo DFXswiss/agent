@@ -26,6 +26,7 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `orchestrator_import(session_id, state)` | `POST /v1/sessions/{id}/orchestrator/import` |
 | `orchestrator_telegram(session_id, text, prompt_id)` | `POST /v1/sessions/{id}/orchestrator/telegram` (Telegram) |
 | `orchestrator_telegram_voice(session_id, audio, prompt_id)` | `POST /v1/sessions/{id}/orchestrator/telegram/voice` |
+| `orchestrator_telegram_file(session_id, data, ...)` | `POST /v1/sessions/{id}/orchestrator/telegram/file` |
 | `answer_relay(pending_id, answer)` | `POST /v1/relay/{id}/answer` (the hub's answer to a `hub.relay` record) |
 | `metrics()` | `GET /v1/metrics` |
 | `profile(request)` | `POST /v1/profile` (a py-spy profile of the control or API process, 05-runner.md section 5.6) |
@@ -91,6 +92,13 @@ transcription with its grace (`TRANSCRIBE_TIMEOUT_S` and `TRANSCRIBE_GRACE_S`; t
 transcription left and of its own unit count to that bound), then the agent tool's run as for a text - and the margin
 of its answer (both in `TELEGRAM_TIMEOUT_S`), so the runner never gives up on a guest that is still within its own
 bounds."""
+FILE_TOOL_TIMEOUT_S = 600.0
+"""The guest's bound of the agent tool's run for a Telegram picture or file (`agent_guest.orchestrator.
+FILE_TOOL_TIMEOUT_SECONDS`, which the runner cannot import; a test keeps the two equal): the tool seals the file and
+uploads it in up to 21 chunks of 1 MiB through the relay before it sends the prompt (ADR-908)."""
+FILE_TIMEOUT_S = FILE_TOOL_TIMEOUT_S + TELEGRAM_MARGIN_S
+"""Read limit of a Telegram picture or file handed to the hosted orchestrator (ADR-908): the tool's run and the margin of
+the guest's answer, as `TELEGRAM_TIMEOUT_S` for a text."""
 PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 """Read limit of a profile beyond its duration: py-spy's grace (`profiler.GRACE_SECONDS`) and 30 s for packing and
 sending up to 64 MiB compressed."""
@@ -514,6 +522,32 @@ class GuestClient:
             raise GuestUnreachable("orchestrator")
         return _prompt_answer(answer)
 
+    async def orchestrator_telegram_file(
+        self, session_id: str, data: bytes, described: Mapping[str, Any], prompt_id: str
+    ) -> dict[str, Any]:
+        """Hand a picture or a file the user sent over Telegram (its bytes; `described`: its `name`, `type`, `caption`
+        and `album`) to the session's claimed hosted orchestrator (ADR-908): the orchestrator's tool attaches it to a
+        prompt of its own task with the event ID `prompt_id`, whose text is the caption after a fixed first line.
+        Answers and refusals as `orchestrator_telegram` (`request_invalid`: the tool would not attach it, nothing was
+        sent). The file and its caption are the user's content: only in the body, never in a log line or an error. The
+        body (up to 20 MiB as b64u in JSON) is built in a worker thread, and the request is bounded as a whole by
+        `FILE_TIMEOUT_S`, as a voice message's by its own."""
+        path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/telegram/file"
+        body = await asyncio.to_thread(file_body, data, described, prompt_id)
+        headers = {"Content-Type": "application/json"}
+        answer: dict[str, Any] = {}
+        timed_out = False
+        try:
+            async with asyncio.timeout(FILE_TIMEOUT_S):
+                answer = await self._json(
+                    "orchestrator", "POST", path, content=body, headers=headers, timeout=FILE_TIMEOUT_S
+                )
+        except TimeoutError:
+            timed_out = True
+        if timed_out:  # raised outside the handler: no chained exception
+            raise GuestUnreachable("orchestrator")
+        return _prompt_answer(answer)
+
     async def answer_relay(self, pending_id: str, answer: Mapping[str, Any]) -> None:
         path = f"/v1/relay/{_segment(pending_id, 'relay')}/answer"
         await self._json("relay", "POST", path, json=dict(answer), timeout=ORCHESTRATOR_TIMEOUT_S)
@@ -527,6 +561,16 @@ def voice_body(audio: bytes, prompt_id: str) -> bytes:
     unpadded = memoryview(encoded)[: len(encoded) - (-len(audio) % 3)]
     tail = json.dumps(prompt_id).encode("ascii")
     return b"".join((b'{"audio":"', unpadded, b'","prompt_id":', tail, b"}"))
+
+
+def file_body(data: bytes, described: Mapping[str, Any], prompt_id: str) -> bytes:
+    """The JSON body of `orchestrator_telegram_file`: `{"data": b64u, "name", "type", "caption", "album",
+    "prompt_id"}`, the file's base64url copied once into the body as `voice_body` does."""
+    encoded = base64.urlsafe_b64encode(data)
+    unpadded = memoryview(encoded)[: len(encoded) - (-len(data) % 3)]
+    rest = {key: described[key] for key in ("name", "type", "caption", "album")}
+    tail = json.dumps({**rest, "prompt_id": prompt_id}, separators=(",", ":")).encode("utf-8")
+    return b"".join((b'{"data":"', unpadded, b'",', tail[1:]))
 
 
 def _prompt_answer(answer: Mapping[str, Any]) -> dict[str, Any]:

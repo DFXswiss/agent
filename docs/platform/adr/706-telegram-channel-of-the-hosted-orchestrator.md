@@ -47,9 +47,11 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   session is mirrored to every linked chat. There is no second session, no second task and no separate history: the
   web chat shows the Telegram prompts (marked "via Telegram") and the answers, Telegram shows the answers to web
   prompts as well.
-- Text and, since step 2, voice in; text out. A voice message becomes a prompt through its offline transcript, and a
-  file (a document, a photo or an audio file) gets the fixed text that files are not accepted yet
-  ([ADR-835](835-telegram-voice-messages-and-files.md)). A sticker, a location, an edit of an earlier message, a
+- Text and, since step 2, voice, pictures and files in; text out. A voice message becomes a prompt through its offline
+  transcript ([ADR-835](835-telegram-voice-messages-and-files.md)), and a file (a document, a photo or an audio file)
+  a prompt with the file attached, which the orchestrator passes on to the tasks it creates
+  ([ADR-908](908-telegram-pictures-and-files-as-attachments.md); a guest without that change answers it with the fixed
+  text that files are not accepted yet). A sticker, a location, an edit of an earlier message, a
   forwarded message (`forward_origin`: its text was written by another person), a video, an animation or any other
   message without text of a linked account in its private chat gets one fixed text that only text and voice messages
   the user writes or speaks reach the orchestrator (`texts.TEXT_ONLY`, English and German) and becomes no prompt;

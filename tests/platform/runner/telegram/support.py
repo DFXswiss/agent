@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -530,6 +530,15 @@ class Guest:
             raise self.env.failures.pop(0)
         return {"event_id": self.env.event_id, "scope_seq": len(self.env.voices), "session_id": session_id}
 
+    async def orchestrator_telegram_file(
+        self, session_id: str, data: bytes, described: Mapping[str, Any], prompt_id: str
+    ) -> dict[str, Any]:
+        self.env.files.append((session_id, data, dict(described)))
+        self.env.prompt_ids.append(prompt_id)
+        if self.env.failures:
+            raise self.env.failures.pop(0)
+        return {"event_id": self.env.event_id, "scope_seq": len(self.env.files), "session_id": session_id}
+
 
 class GuestEnv:
     """`SessionEnv`'s parts: the store's transaction, a guest client per VM, and what `billing.pause.deferred` reads (no
@@ -543,6 +552,9 @@ class GuestEnv:
         self.handed: list[tuple[str, str]] = []
         self.voices: list[tuple[str, bytes]] = []
         """The voice messages handed to the guest's voice route (ADR-835), with their audio."""
+        self.files: list[tuple[str, bytes, dict[str, Any]]] = []
+        """The pictures and files handed to the guest's file route (ADR-908): their bytes and `{name, type, caption,
+        album}`."""
         self.prompt_ids: list[str] = []
         self.failures: list[BaseException] = []
         self.during_voice: list[Callable[[], None]] = []
@@ -619,11 +631,13 @@ def guest(
     vm: bool = True,
     current: bool | None = True,
     voice: bool | None = None,
+    files: bool | None = None,
     **options: Any,
 ) -> Deliverer:
     """Install the delivery's doubles for the inbound path; `vm=False`: the session's VM does not run; `current`: the
     VM's golden has the guest change `ADR-706` (None: the real check, which takes the unknown VM of these tests for an
-    older guest); `voice`: it has the change `ADR-835` too (None: as `current`)."""
+    older guest); `voice`: it has the change `ADR-835` too (None: as `current`); `files`: it has the change `ADR-908`
+    too (None: as `current`)."""
     env = GuestEnv(rig.env.pool)
     found = Deliverer(env, rig, **options)
     monkeypatch.setattr(inbound, "deliverer_for", lambda _context: found)
@@ -635,9 +649,11 @@ def guest(
     if current is not None:
 
         async def current_guest(_db: Any, _vm_id: str | None, version: Any) -> bool:
-            assert version in (inbound.GUEST, inbound.VOICE_GUEST)
+            assert version in (inbound.GUEST, inbound.VOICE_GUEST, inbound.FILES_GUEST)
             if version == inbound.VOICE_GUEST and voice is not None:
                 return voice
+            if version == inbound.FILES_GUEST and files is not None:
+                return files
             return current
 
         monkeypatch.setattr(guest_features, "current_guest", current_guest)

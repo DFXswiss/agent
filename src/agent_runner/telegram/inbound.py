@@ -20,8 +20,10 @@ settled without an answer and counts neither as a wrong code nor `refused`; any 
 links nothing (a wrong code, which still counts as a miss of that sender, a barred sender, no open request) is settled
 without an answer and not counted `refused` either. A linked account gets the end-to-end notice once (`_linked`). A
 voice message of a linked account (`media.voice_of`, ADR-835) is a prompt too, whose text the guest transcribes
-(`VOICE`); a document, a photo or an audio file (`FILES`) gets the fixed text that files are not accepted yet (the
-owner's decision D-835-2 is open), once per album (`media_group_id`, `_once_per_album`). An authorized private message
+(`VOICE`); a document, a photo or an audio file (`FILES`, ADR-908: the owner's decision of D-835-2, option F1) is a
+prompt too, whose text is its caption and to which the guest's tool attaches the file (`media.file_of`) - a guest
+without the change `ADR-908` (`FILES_GUEST`) answers it with the fixed text that files are not accepted yet, once per
+album (`media_group_id`, `_once_per_album`). An authorized private message
 of another kind (sticker, video, an `edited_message`, any other message without text, and a forwarded
 message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer, also once per
 album (an album of videos); a service
@@ -102,6 +104,14 @@ offers it again):
   an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have
   arrived" and nothing else; an account no longer linked settles it `uncertain` with no text (the chat is no longer
   linked), never counted `refused`.
+- **file** (ADR-908): the voice message's path, with these differences. Only the size Telegram names is checked before
+  the download (`texts.ATTACHMENT_TOO_LARGE`); its texts for a file too large or not fetched are
+  `texts.ATTACHMENT_TOO_LARGE` and `texts.ATTACHMENT_NOT_FETCHED`; only a guest with the change `ADR-908` takes it (the
+  route `.../orchestrator/telegram/file`, with the file's bytes, its name and media type, its caption and its album),
+  an older golden gets `texts.FILES_NOT_YET` once per album; the guest's `request_invalid` (the tool would not attach
+  it, nothing was sent) gets `texts.ATTACHMENT_REFUSED`. No transcription runs, so the guest never answers
+  `voice_in_progress`, `transcriber_busy` or `transcriber_unavailable` for it. Each item of an album is a message and a
+  prompt of its own that names the album: the orchestrator keeps them together (one task with every file).
 - the fixed texts go at most once: the update's state is stored first, then the text is sent (`_fixed`). A text that
   fails otherwise is logged and not tried again (a `403` counts a blocked chat; a timeout or a server error may have
   delivered it), and a `401` raises `Revoked` (the poller stops until the record changes). The bot's pause after a
@@ -143,8 +153,9 @@ from agent_runner.vm import records as vm_records
 
 REFUSE, TEXT_ONLY, START, PROMPT, IGNORE = "refuse", "text_only", "start", "prompt", "ignore"
 VOICE, FILES = "voice", "files"
-"""A voice message (a prompt whose text the guest transcribes) and a file (not accepted yet; ADR-835)."""
-HANDED = frozenset({PROMPT, VOICE})
+"""A voice message (a prompt whose text the guest transcribes) and a picture or a file (a prompt with the file attached,
+ADR-908; a guest without that change answers it with the fixed text that files are not accepted yet, ADR-835)."""
+HANDED = frozenset({PROMPT, VOICE, FILES})
 """The verdicts whose update is handed over to the orchestrator."""
 TRANSCRIBER_UNAVAILABLE = "transcriber_unavailable"
 """`detail.cause` of the guest's `503 unavailable` when the transcription's call failed (the unit could not be run, did
@@ -157,6 +168,9 @@ for a voice message: the text route never transcribes, so there the cause is a t
 REFUSED_VOICE = {"untranscribable": texts.UNTRANSCRIBABLE, "voice_too_long": texts.VOICE_TOO_LONG}
 """`detail.cause` of the guest's `request_invalid` for a voice message that is not transcribed (nothing was sent), with
 its fixed text."""
+FILES_GUEST = guest_features.Change("ADR-908")
+"""The guest change that brings the route `.../orchestrator/telegram/file` (`contract_changes/ADR-908.json`): a picture
+or a file is handed over only to a guest with it; an older golden answers it with `texts.FILES_NOT_YET`, as before."""
 TOO_BIG = "too big"
 """What Telegram's description of a `400` of `getFile` says for a file over its download bound ("file is too big")."""
 NOT_FOUND = 404
@@ -269,7 +283,15 @@ class Verdict:
     """The voice message of a `VOICE` verdict."""
     album: str | None = None
     """The `media_group_id` of a `FILES` or `TEXT_ONLY` verdict's message, when it belongs to an album (photos and
-    files, or videos): its fixed text goes once per album (`_once_per_album`)."""
+    files, or videos): its fixed text goes once per album (`_once_per_album`), and a handed-over file names it, so the
+    orchestrator keeps the files of one album together (ADR-908)."""
+    file: media.File | None = None
+    """The picture or file of a `FILES` verdict (its caption is `text`, never in a `repr`)."""
+
+    @property
+    def download(self) -> media.Voice | media.File | None:
+        """What is downloaded right before each hand-over: the voice message or the file (None for a text)."""
+        return self.voice if self.voice is not None else self.file
 
 
 @dataclass(frozen=True)
@@ -451,8 +473,8 @@ def _of_account(update: Mapping[str, Any], message: Mapping[str, Any], text: obj
     voice = media.voice_of(message)
     if voice is not None:
         return Verdict(VOICE, user_id, chat_id, voice=voice)
-    if media.has_file(message):
-        return Verdict(FILES, user_id, chat_id, album=album)
+    if media.has_file(message):  # `file` None: a file of a form Telegram does not send, nothing to download (`_act`)
+        return Verdict(FILES, user_id, chat_id, media.caption_of(message), album=album, file=media.file_of(message))
     if not isinstance(text, str) or not text.strip():  # a video, a sticker, ...: a video album gets one answer
         return Verdict(TEXT_ONLY, user_id, chat_id, album=album)
     return Verdict(PROMPT, user_id, chat_id, text)
@@ -643,10 +665,20 @@ async def _prompt(item: _Item) -> bool:
     if waiting is not None:
         return waiting
     row = await vm_running(deliverer.env, current)
-    change = GUEST if item.verdict.voice is None else VOICE_GUEST
-    if row is None or not await guest_features.current_guest(item.context.pool, current.vm_id, change):
+    if row is None:
+        return await _hold(item)
+    if not await guest_features.current_guest(item.context.pool, current.vm_id, _change(item.verdict)):
+        if item.verdict.file is not None:  # an older golden takes no file: the fixed text of ADR-835, as before
+            return await (_uncertain(item) if item.unknown else _once_per_album(item, texts.FILES_NOT_YET))
         return await _hold(item)
     return await _hand_over(item, deliverer.env, row)
+
+
+def _change(verdict: Verdict) -> guest_features.Change:
+    """The guest change the hand-over of `verdict` needs: a text, a voice message (ADR-835) or a file (ADR-908)."""
+    if verdict.voice is not None:
+        return VOICE_GUEST
+    return GUEST if verdict.file is None else FILES_GUEST
 
 
 async def _not_ready(
@@ -702,11 +734,11 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
     message is downloaded first and handed over for its transcription - not before the `_VoiceWait.next_at` of a former
     hand-over the guest still transcribes (kept without a download meanwhile), and only once this pass is counted in
     the stored `attempts` (`_count_pass`)."""
-    voice = item.verdict.voice
+    voice, downloaded = item.verdict.voice, item.verdict.download
     audio = b""
     waiting = _voice_waits(item.context).get(_voice_key(item))
-    if voice is not None:
-        item, fetched = await _voice_audio(item, voice, waiting)
+    if downloaded is not None:
+        item, fetched = await _voice_audio(item, downloaded, waiting)
         if isinstance(fetched, bool):
             return fetched
         audio = fetched
@@ -715,10 +747,7 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
     session_id = item.poll.session_id
     try:
         async with await env.client(row) as guest:
-            if voice is None:
-                answer = await guest.orchestrator_telegram(session_id, item.verdict.text, item.prompt_id)
-            else:
-                answer = await guest.orchestrator_telegram_voice(session_id, audio, item.prompt_id)
+            answer = await _send(guest, item, session_id, audio)
     except GuestRefused as refused:
         busy = refused.error == "state_conflict" and refused.cause in (VOICE_IN_PROGRESS, TRANSCRIBER_BUSY)
         if voice is not None and busy:
@@ -734,7 +763,23 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
     return True
 
 
-async def _voice_audio(item: _Item, voice: media.Voice, waiting: _VoiceWait | None) -> tuple[_Item, bytes | bool]:
+async def _send(guest: Any, item: _Item, session_id: str, data: bytes) -> dict[str, Any]:
+    """The guest's answer to the hand-over of a text, a voice message (`data`: its audio) or a picture or file (`data`:
+    its bytes, with its name, media type, caption and album, ADR-908)."""
+    verdict = item.verdict
+    if verdict.voice is not None:
+        return cast(dict[str, Any], await guest.orchestrator_telegram_voice(session_id, data, item.prompt_id))
+    if verdict.file is not None:
+        found = verdict.file
+        album = media.album_label(verdict.album)
+        described = {"name": found.name, "type": found.type, "caption": verdict.text, "album": album}
+        return cast(dict[str, Any], await guest.orchestrator_telegram_file(session_id, data, described, item.prompt_id))
+    return cast(dict[str, Any], await guest.orchestrator_telegram(session_id, verdict.text, item.prompt_id))
+
+
+async def _voice_audio(
+    item: _Item, voice: media.Voice | media.File, waiting: _VoiceWait | None
+) -> tuple[_Item, bytes | bool]:
     """The item of this pass and the audio for a hand-over of a voice message (`_audio`), or the update's outcome: kept
     without a download while its wait lasts (`_VoiceWait.next_at`: a hold after a hand-over, or after a download that
     did not reach Telegram or ran out of time) and while the bot's pause after a `429` holds (the client would ask
@@ -753,7 +798,14 @@ async def _voice_audio(item: _Item, voice: media.Voice, waiting: _VoiceWait | No
     return item, fetched
 
 
-async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
+def _fetch_texts(item: _Item) -> tuple[str, str]:
+    """The "too large" and "could not be fetched" texts of the update: a voice message's, or a file's (ADR-908)."""
+    if item.verdict.file is not None:
+        return texts.ATTACHMENT_TOO_LARGE, texts.ATTACHMENT_NOT_FETCHED
+    return texts.FILE_TOO_LARGE, texts.NOT_FETCHED
+
+
+async def _audio(item: _Item, voice: media.Voice | media.File) -> bytes | bool:
     """The audio of a voice message (`media.fetch`), or the outcome of the update when it cannot be had (module
     docstring): nothing was handed over for this attempt, so a failure keeps the update without an unknown outcome -
     one that did not reach Telegram or ran out of time (`unreachable`, which may have taken the download's whole
@@ -762,23 +814,24 @@ async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
     failed download hands nothing over, so it keeps the count of `TRANSCRIBER_UNAVAILABLE` answers in a row the wait
     carries (`_unavailable`) - `unreachable` as a server error or a `429`. A fixed text kept for the bot's pause is owed
     (`_voice_text`): no new download for it."""
+    too_large, not_fetched = _fetch_texts(item)
     try:
         return await media.fetch(item.client, voice)
     except FileTooLarge:
-        return await _voice_text(item, texts.FILE_TOO_LARGE)
+        return await _voice_text(item, too_large)
     except FileUnavailable:  # Telegram names no file to download: asking again gives the same answer
         log_line(item.context, f"voice_download_failed owner={item.owner} kind=file_unavailable")
-        return await _voice_text(item, texts.NOT_FETCHED)
+        return await _voice_text(item, not_fetched)
     except TelegramError as error:
         if error.kind == "unauthorized":
             raise Revoked from None
         log_line(item.context, f"voice_download_failed owner={item.owner} kind={error.kind}")
         if error.kind == "bad_request" or error.status == NOT_FOUND:
             too_big = TOO_BIG in (error.description or "").lower()
-            return await _voice_text(item, texts.FILE_TOO_LARGE if too_big else texts.NOT_FETCHED)
+            return await _voice_text(item, too_large if too_big else not_fetched)
         former = _voice_waits(item.context).get(_voice_key(item))
         failed = former.unavailable if former is not None else 0  # handed nothing over: the count in a row goes on
-        return await _hold_voice(item, spaced=error.kind == UNREACHABLE, final=texts.NOT_FETCHED, unavailable=failed)
+        return await _hold_voice(item, spaced=error.kind == UNREACHABLE, final=not_fetched, unavailable=failed)
 
 
 async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool) -> bool:
@@ -858,15 +911,16 @@ async def _hold_handed(item: _Item, *, unknown: bool = False) -> bool:
     other update, by `MAX_HOLDS`, but neither downloaded nor handed over again before `VOICE_HOLD_S` (`_hold_voice`),
     so up to 20 MiB are not downloaded every `bridge.HOLD_S`: after a refusal of `KEEP` and an outcome nobody can tell
     (`unknown`). (The guest's `TRANSCRIBER_UNAVAILABLE` is held by `_hold_voice` directly, with its count in a row,
-    `_refused`.)"""
-    if item.verdict.voice is not None:
+    `_refused`.) A picture or a file (ADR-908) is held as a voice message: it is downloaded for each hand-over too."""
+    if item.verdict.download is not None:
         return await _hold_voice(item, unknown=unknown, spaced=True)
     return await _hold(item, unknown=unknown)
 
 
 async def _final_handed(item: _Item, text: str) -> bool:
-    """`_final` after a hand-over; a voice message's text kept for the bot's pause is owed (`_voice_text`)."""
-    if item.verdict.voice is not None:
+    """`_final` after a hand-over; the text of a voice message or a file kept for the bot's pause is owed
+    (`_voice_text`)."""
+    if item.verdict.download is not None:
         return await _voice_text(item, text)
     return await _final(item, text)
 
@@ -886,6 +940,8 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
     if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
         return await _unavailable(item, former)
     if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
+        if item.verdict.file is not None:  # the tool would not attach the file (ADR-908)
+            return await _final_handed(item, texts.ATTACHMENT_REFUSED)
         return await _final_handed(item, REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED))
     return await _hold_handed(item, unknown=True)
 
@@ -990,22 +1046,25 @@ async def _act(item: _Item, bot: Bot) -> bool:
         return await _once_per_album(item, texts.TEXT_ONLY)
     if action == IGNORE:  # a service message: nobody wrote it, so no answer and not counted `refused`
         return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
-    if action == FILES:  # the sealed upload waits for the owner's decision D-835-2 (ADR-835)
-        return await _once_per_album(item, texts.FILES_NOT_YET)
-    voice = item.verdict.voice
-    if voice is None:
-        return await _prompt(item)
-    return await _voice_prompt(item, voice)
+    voice, found_file = item.verdict.voice, item.verdict.file
+    if voice is not None:
+        return await _voice_prompt(item, media.too_long_or_large(voice))
+    if found_file is not None:  # a picture or a file (ADR-908): handed over as a voice message is
+        return await _voice_prompt(item, media.file_too_large(found_file))
+    if action == FILES:  # a file of a form Telegram does not send: there is nothing to download
+        return await _once_per_album(item, texts.ATTACHMENT_NOT_FETCHED)
+    return await _prompt(item)
 
 
-async def _voice_prompt(item: _Item, voice: media.Voice) -> bool:
+async def _voice_prompt(item: _Item, early: str | None) -> bool:
     """Hand a voice message over (`_prompt`): one too long or too large gets its fixed text at once, and one whose
     fixed text was kept for the bot's pause only that text (`_VoiceWait.owed`), without a new download or hand-over.
     Without a wait in memory - after a restart, which forgets the waits and an owed text - an update whose stored
     passes reached `MAX_VOICE_HOLDS` is settled with "not delivered" ("may not have arrived" after an unknown outcome)
     without a download: the stored passes bound the repeats across restarts, also of a daemon that crashes in each
-    pass during the download or the hand-over (`_count_pass` counts the pass before them)."""
-    early = media.too_long_or_large(voice)
+    pass during the download or the hand-over (`_count_pass` counts the pass before them). `early` is the fixed text by
+    what Telegram names (`media.too_long_or_large`, `media.file_too_large`), None when it may be downloaded; a picture
+    or a file (ADR-908) takes this path as well."""
     if early is not None:
         return await _final(item, early)
     waiting = _voice_waits(item.context).get(_voice_key(item))

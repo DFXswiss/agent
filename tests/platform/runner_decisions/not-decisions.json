@@ -74,6 +74,7 @@
       "WORKSPACE_TTL": "bound"
     },
     "agent_guest.orchestrator": {
+      "FILE_TOOL_TIMEOUT_SECONDS": "transport",
       "TOOL_TIMEOUT_SECONDS": "transport"
     },
     "agent_guest.profiler": {
@@ -169,6 +170,8 @@
       "CONTEXT_TIMEOUT_S": "transport",
       "DEFAULT_TIMEOUT_S": "transport",
       "FILES_TIMEOUT_S": "transport",
+      "FILE_TIMEOUT_S": "transport",
+      "FILE_TOOL_TIMEOUT_S": "transport",
       "JOURNAL_MARGIN_S": "transport",
       "JOURNAL_WAIT_MAX_S": "transport",
       "ORCHESTRATOR_TIMEOUT_S": "transport",
