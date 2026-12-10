@@ -82,10 +82,12 @@ measure only). The token is created on the device and never printed here.
   that way stays as it is.
 - `subscriptions remove --id`: `DELETE /v1/subscriptions/{id}` (`404` counts as done).
 - `subscriptions usage [--period five_hour|week|range] [--since] [--until]` (ADR-103): `GET
-  /v1/me/subscriptions/usage` - per subscription the span, the measured window, the total (own subscriptions only) and
-  per person requests, tokens (input, output, cache read, cache write), sessions, `token_share` and
+  /v1/me/subscriptions/usage` - per subscription the span, the measured window, the total (own and workspace
+  subscriptions) and per person requests, tokens (input, output, cache read, cache write), sessions, `token_share` and
   `estimated_percent` (an estimate, `estimate` says why); `you` marks the caller. Own subscriptions carry `name` and
-  `email` as `list` shows them; another owner's subscription lists only the caller's row; a further one is named by its
+  `email` as `list` shows them; a subscription of the workspace (`workspace`, ADR-896: another owner's the user's
+  sessions may use through the user's organizations) lists every person of those organizations' use; any other
+  subscription of another owner lists only the caller's row; a further one is named by its
   `label` as `shared` of `list` names those, without `owner_id` (ADR-703), another person's primary one by `owner_id`.
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
   `by_session` (ADR-103 section 5): every session with its task, first and last use, requests and tokens, and the

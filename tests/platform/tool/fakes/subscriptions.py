@@ -236,7 +236,13 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if found.hours is not None:
             return 200, found.hours
         empty = {"start": query["since"], "tokens": 0}
-        return 200, {"since": query["since"], "until": query["until"], "minute": int(query["minute"]), "hours": [empty]}
+        return 200, {
+            "since": query["since"],
+            "until": query["until"],
+            "minute": int(query["minute"]),
+            "hours": [empty],
+            "lines": [],
+        }
 
     hub.override("r_devices", devices)
     path = r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)"

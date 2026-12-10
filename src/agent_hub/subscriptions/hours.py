@@ -1,13 +1,24 @@
-"""Token use per hour on the caller's Claude subscriptions (SUB-HOURS; 03-api.md section 4.8): the answer of `GET
+"""Token use per hour on "My subscriptions" (SUB-HOURS, ADR-896; 03-api.md section 4.8): the answer of `GET
 /v1/me/subscriptions/usage/hours`, from which the bar chart "Token use per hour" of "My subscriptions" is drawn.
 
-The rows are exactly those the usage overview counts (`agent_hub.subscriptions.usage`, ADR-103 section 3): every row
-of a subscription the caller **owns** (every person's use) and the caller's own rows on a subscription of another
-owner. `tokens` is the sum of their four token counts, the `tokens` of the overview, so the hours of an answer add up
-to the overview's `total.tokens` of the own subscriptions plus the caller's `tokens` on the others for the answer's
-span (`period=range` from the answer's `since` - the start of the first hour - to its `until`). Only
-`hub.subscription_usage` holds tokens: a token file of a platform device (the operator's subscriptions) has no rows
-there, so it adds nothing.
+The subscriptions are those the page lists (`agent_hub.subscriptions.summary`), each in the line (category and
+provider) of the course "net free" it counts in: every subscription record of the caller - `workspace` when it is the
+primary record or its use names the pool or an organization (`hub.subscription_use`, the rule of `summary._records`),
+else `view` - and every subscription of the caller's workspace (`shared.usable_by`, ADR-703, ADR-896), in `workspace`.
+Per hour and line the tokens (the sum of the four token counts, the `tokens` of the usage overview) of:
+
+- every row of an own record (everybody's use, ADR-103 section 3);
+- every row of a workspace subscription by the sessions of its workspace organizations (`Shared.workspace`) and every
+  row of the caller (ADR-896 section 2) - the rows the usage overview shows of it;
+- beside them, the line `other`: the caller's own rows on every other subscription of another owner (ADR-103 section 3:
+  another person's primary record a prompt of the caller ran on, a further record released no more), listed only when
+  it holds tokens in the span.
+
+A line of `workspace` or `view` is listed when its category holds a subscription the page lists, in the order of the
+categories (`workspace` first), `other` last; every line has one value per hour. `hours[].tokens` is the sum of the
+lines of the hour, so the hours add up to the overview's totals of its subscriptions (`total.tokens`, and the caller's
+row on the others) for the answer's span. Only `hub.subscription_usage` holds tokens: a token file of a platform device
+(the operator's subscriptions) has no rows there, adds nothing and makes no line (ADR-896 section 7).
 
 The span: `since` (required) and `until` (default now), at most 92 days (`agent_hub.analysis.reads.period`), and
 `minute` (default 0): the minute after the full UTC hour at which the viewer's hours begin (a multiple of 5 from 0 to
@@ -31,27 +42,42 @@ import psycopg
 from agent_hub.analysis.reads import period
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.log.platform import PlatformState
+from agent_hub.subscriptions.shared import usable_by
+from agent_hub.subscriptions.store import owner_records
 
 Connection = psycopg.Connection[Any]
 HOUR = timedelta(hours=1)
 MINUTES = frozenset(str(minute) for minute in range(0, 60, 5))
 """The values of `minute`: the slots of five minutes (`outbox.SLOT`) an hour can begin with."""
-SUM = "input_tokens + output_tokens + cache_read_tokens + cache_write_tokens"
+WORKSPACE, VIEW, OTHER = "workspace", "view", "other"
+CATEGORIES = (WORKSPACE, VIEW)
+"""The categories of the page (`summary.CATEGORIES`), in the order of the lines."""
+PROVIDER = "claude"
+SUM = "u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens"
+HOUR_OF = "floor(extract(epoch FROM u.slot - %(since)s) / 3600)::int"
+SPAN = "u.slot >= %(since)s AND u.slot < %(until)s"
+RELEASED = "SELECT credential_id FROM hub.subscription_use WHERE owner_id = %s"
+"""The caller's records whose use names the pool or an organization (`summary._records`)."""
 HOURS = (
-    "SELECT hour, sum(tokens) FROM ("
-    f" SELECT floor(extract(epoch FROM slot - %(since)s) / 3600)::int AS hour, {SUM} AS tokens"
-    " FROM hub.subscription_usage WHERE credential_id IN (SELECT id FROM hub.credential WHERE owner_id = %(caller)s)"
-    " AND slot >= %(since)s AND slot < %(until)s"
+    "SELECT hour, line, sum(tokens) FROM ("
+    f" SELECT {HOUR_OF} AS hour,"
+    " CASE WHEN u.credential_id = ANY(%(view)s::uuid[]) THEN 'view' ELSE 'workspace' END AS line,"
+    f" {SUM} AS tokens FROM hub.subscription_usage u WHERE u.credential_id = ANY(%(own)s::uuid[]) AND {SPAN}"
     " UNION ALL"
-    f" SELECT floor(extract(epoch FROM slot - %(since)s) / 3600)::int, {SUM}"
-    " FROM hub.subscription_usage WHERE user_id = %(caller)s AND owner_id <> %(caller)s"
-    " AND slot >= %(since)s AND slot < %(until)s"
-    ") AS used GROUP BY hour"
+    f" SELECT {HOUR_OF}, 'workspace', {SUM} FROM hub.subscription_usage u"
+    f" WHERE u.credential_id = ANY(%(shared)s::uuid[]) AND {SPAN} AND (u.user_id = %(caller)s OR EXISTS ("
+    " SELECT 1 FROM unnest(%(seen_ids)s::uuid[], %(seen_orgs)s::uuid[]) AS seen(id, org)"
+    " WHERE seen.id = u.credential_id AND seen.org = u.org_id))"
+    " UNION ALL"
+    f" SELECT {HOUR_OF}, 'other', {SUM} FROM hub.subscription_usage u"
+    f" WHERE u.user_id = %(caller)s AND {SPAN} AND NOT u.credential_id = ANY(%(listed)s::uuid[])"
+    ") AS used GROUP BY hour, line"
 )
-"""Per hour of the span (its index from `since`) the tokens of the rows the usage overview counts (module docstring):
-the rows of the caller's own records by the primary key (record and slot, as the overview reads them; a row's
-`owner_id` is its record's owner), the caller's rows on other owners' records by `subscription_usage_user` (person and
-slot)."""
+"""Per hour of the span (its index from `since`) and line the tokens of the rows the module docstring counts: the
+caller's records by the primary key (record and slot), the workspace's by the primary key and their workspace
+organizations (`seen`: one pair of record and organization each), the caller's rows on every other record by
+`subscription_usage_user` (person and slot)."""
 
 
 @dataclass(frozen=True)
@@ -78,15 +104,71 @@ def checked(since: str | None, until: str | None, minute: str | None, now: datet
     return Query(hour_of(found.since, shift), found.until, shift)
 
 
-def answer(connection: Connection, caller: UUID, query: Query) -> dict[str, Any]:
-    """`GET /v1/me/subscriptions/usage/hours` (module docstring)."""
-    params = {"caller": caller, "since": query.since, "until": query.until}
-    used = {int(hour): int(tokens) for hour, tokens in connection.execute(HOURS, params).fetchall()}
+@dataclass(frozen=True)
+class Listed:
+    """The subscriptions the page lists (module docstring): the caller's records by category, the workspace's with
+    their workspace organizations."""
+
+    own: dict[UUID, str]
+    shared: dict[UUID, list[str]]
+
+    def categories(self) -> list[str]:
+        """The categories that hold a listed subscription, in the order of the lines."""
+        held = {*self.own.values(), *([WORKSPACE] if self.shared else [])}
+        return [category for category in CATEGORIES if category in held]
+
+
+def listed(connection: Connection, caller: UUID, platform: PlatformState | None) -> Listed:
+    """The subscriptions the page lists for the caller (module docstring)."""
+    released = {row[0] for row in connection.execute(RELEASED, (caller,)).fetchall()}
+    own = {
+        identity.id: WORKSPACE if identity.primary or identity.id in released else VIEW
+        for identity in owner_records(connection, caller)
+    }
+    shared = {item.id: item.workspace() for item in usable_by(connection, caller, platform)}
+    return Listed(own, shared)
+
+
+def answer(connection: Connection, caller: UUID, query: Query, platform: PlatformState | None = None) -> dict[str, Any]:
+    """`GET /v1/me/subscriptions/usage/hours` (module docstring); `platform` the verified platform state (the
+    operator's pool counts for the caller's workspace only with it)."""
+    found = listed(connection, caller, platform)
+    pairs = [(record, org) for record, orgs in found.shared.items() for org in orgs]
+    params = {
+        "caller": caller,
+        "since": query.since,
+        "until": query.until,
+        "own": list(found.own),
+        "view": [record for record, category in found.own.items() if category == VIEW],
+        "shared": list(found.shared),
+        "seen_ids": [record for record, _org in pairs],
+        "seen_orgs": [org for _record, org in pairs],
+        "listed": [*found.own, *found.shared],
+    }
+    used: dict[str, dict[int, int]] = {}
+    for hour, line, tokens in connection.execute(HOURS, params).fetchall():
+        used.setdefault(line, {})[int(hour)] = int(tokens)
     count = -(-(query.until - query.since) // HOUR)  # every hour that begins before `until`
-    hours = [{"start": format_time(query.since + index * HOUR), "tokens": used.get(index, 0)} for index in range(count)]
+    categories = found.categories() + ([OTHER] if any(used.get(OTHER, {}).values()) else [])
+    lines = [
+        {
+            "category": category,
+            "provider": PROVIDER,
+            "tokens": [used.get(category, {}).get(index, 0) for index in range(count)],
+        }
+        for category in categories
+    ]
+    hours = [
+        {
+            "start": format_time(query.since + index * HOUR),
+            "tokens": sum(values.get(index, 0) for values in used.values()),
+        }
+        for index in range(count)
+    ]
     return {
         "since": format_time(query.since),
         "until": format_time(query.until),
         "minute": query.minute,
         "hours": hours,
+        "lines": lines,
     }
