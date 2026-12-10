@@ -20,7 +20,8 @@ and delete it. Further records are created without the mark and never get it.
   the week of Fable count, `agent_hub.models.quotas`). `duplicate` marks the primary record whose account is already a
   subscription of one of the user's organizations (`agent_hub.subscriptions.accounts`, HOT-39), false for every other
   record. `need` is what the record needs before it can be measured again (`{cause, blocker, since}`,
-  `agent_hub.subscriptions.need`), null when it needs nothing. `reading_of(...)`: that reading of one record (also
+  `agent_hub.subscriptions.need`; for an unreadable reading an older device reported without a need, a login by its
+  owner, `need_of`), null when it needs nothing. `reading_of(...)`: that reading of one record (also
   of another owner's record, for the usage overview of ADR-103).
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a further subscription's `use` (ADR-090 section 3) and
   the subscriptions a device is told about (`GET /v1/device/state` `subscriptions.shared`), by the one rule of
@@ -152,6 +153,15 @@ def reading_of(connection: Connection, record: UUID, owner: UUID, primary: bool)
     return _further_readings(connection, "credential_id = %s", record).get(record)
 
 
+def need_of(stored: dict[str, Any] | None, reading: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What a record needs (module docstring): the stored need, else - for a reading that could not be read, reported
+    without a need by an older device - a login by its owner since that reading (cause `unreadable`, blocker `manual`).
+    The hub derives it once for every client (owner rule 2026-12-10: no client infers a state); None when nothing."""
+    if stored is not None or reading is None or not reading["unreadable"]:
+        return stored
+    return {"cause": "unreadable", "blocker": "manual", "since": reading["fetched_at"]}
+
+
 def rows_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str, Any]]:
     """`GET /v1/me/subscriptions` (module docstring)."""
     readings = _further_readings(connection, "owner_id = %s", user)
@@ -168,7 +178,7 @@ def rows_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str
             state = None if reading is None else subscription_usage(reading["windows"], now)
             fable = None if reading is None else subscription_usage(reading["windows"], now, fable=True)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
-        found.append({**row, "duplicate": duplicate and identity.primary, "need": needs.get(identity.id)})
+        found.append({**row, "duplicate": duplicate and identity.primary, "need": need_of(needs.get(identity.id), reading)})
     return found
 
 

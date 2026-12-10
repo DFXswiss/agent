@@ -4660,7 +4660,8 @@
             "token_expiring",
             "token_expired",
             "token_refused",
-            "renewal_failed"
+            "renewal_failed",
+            "unreadable"
           ]
         },
         "blocker": {

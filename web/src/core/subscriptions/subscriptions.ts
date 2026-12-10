@@ -336,13 +336,6 @@ export async function openSubscription(
   return openedBody(parseJson(await openCredential(key.key, record, sigKey)));
 }
 
-/** What an unreadable reading without the hub's `need` (an older hub or device) asks: its owner logs it in. */
-const unreadableNeed = (reading: Reading): Need => ({
-  cause: 'unreadable',
-  blocker: 'manual',
-  since: reading.fetchedAt,
-});
-
 function recordRow(item: Listed, opened: Opened | null, code: string | null): SubscriptionRow {
   // a record that does not open here shows "not verifiable" and nothing else (ADR-082 section 9.14): no use, no login
   // asked for – the hub's state and need come from plaintext no one signed for this owner. Its figures and whether it
@@ -366,8 +359,9 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
       mailbox: false,
     };
   }
-  // never "not readable" (2026-12-01): what is needed, else whether it is logged in
-  const found = item.need ?? (opened.token && item.reading?.unreadable === true ? unreadableNeed(item.reading) : null);
+  // never "not readable" (2026-12-01): what is needed - the hub's `need`, also for an unreadable reading (owner rule
+  // 2026-12-10: the browser infers no state) -, else whether it is logged in
+  const found = item.need;
   const status: Status = found !== null ? needStatus(found) : !opened.token ? 'not_logged_in' : 'logged_in';
   return {
     key: item.id,

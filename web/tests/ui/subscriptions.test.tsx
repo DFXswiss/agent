@@ -228,7 +228,11 @@ async function fullWorld(): Promise<CredWorld> {
       item(1, { reading: measured({ fetched_at: iso(OLD) }) }),
       item(2, { primary: true, reading: measured() }),
       item(3),
-      item(4, { reading: measured({ unreadable: true }) }),
+      // an unreadable reading: the hub names the login it needs (`need_of`, owner rule 2026-12-10)
+      item(4, {
+        reading: measured({ unreadable: true }),
+        need: { cause: 'unreadable', blocker: 'manual', since: measured({ unreadable: true }).fetched_at },
+      }),
       item(5, { reading: measured() }),
       item(6),
       item(7, { updated_at: 'never' }),

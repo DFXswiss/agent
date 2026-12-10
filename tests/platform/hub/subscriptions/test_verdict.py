@@ -4,6 +4,8 @@ what a client could open or load (the query parameters `skip` and `unloaded` of 
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -72,6 +74,28 @@ def test_a_record_that_does_not_verify_is_unverifiable(desk: Desk) -> None:
     assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, epoch=7))) == verdict.UNVERIFIABLE
 
 
+def test_a_stored_header_that_does_not_name_the_record_or_a_writer_is_unverifiable(desk: Desk) -> None:
+    writer = desk.scene.writer
+    record = _store(desk, writer, _sealed(desk, writer))
+    with desk.hub.pool.connection() as connection:
+        stored = load_identity(connection, record, KIND)
+        assert stored is not None
+        header = json.loads(stored.header_text)
+        epochs = {1}
+
+        def judged(text: str) -> str:
+            return verdict.verdict(connection, replace(stored, header_text=text), epochs)
+
+        assert judged(stored.header_text) == verdict.VERIFIED
+        # not a header, not an object, another record, owner or kind
+        for text in ("x", "[]", json.dumps({**header, "id": str(uuid7())}), json.dumps({**header, "kind": "github"})):
+            assert judged(text) == verdict.UNVERIFIABLE
+        assert judged(json.dumps({**header, "owner": desk.scene.reader.id})) == verdict.UNVERIFIABLE
+        # an author that is no text, no ID, or nobody the hub knows (no user, device or agent of the owner)
+        for author in (5, "not-an-id", str(uuid7())):
+            assert judged(json.dumps({**header, "author": author})) == verdict.UNVERIFIABLE
+
+
 def _need(desk: Desk, owner: Actor, record: UUID, blocker: str | None) -> None:
     device = desk.scene.device.id
     with desk.hub.pool.connection() as connection, connection.transaction():
@@ -105,6 +129,23 @@ def test_the_hub_counts_the_subscriptions_that_ask_their_owner_to_act(desk: Desk
     forged["sig"] = b64u_encode(bytes(64))
     _need(desk, writer, _store(desk, writer, forged), "manual")
     assert requests() == 2
+    # a reading an older device could not read and reported without a need: the hub names the login it needs, in the
+    # list and in the count alike (no client infers it)
+    refused = _store(desk, writer, _sealed(desk, writer))
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+            " VALUES (%s, %s, NULL, true, %s, %s)",
+            (refused, writer.id, desk.hub.clock(), desk.scene.device.id),
+        )
+    listed = {item["id"]: item for item in writer.browser.get("/v1/me/subscriptions").json()["subscriptions"]}
+    assert listed[str(refused)]["need"] == {
+        "cause": "unreadable",
+        "blocker": "manual",
+        "since": listed[str(refused)]["reading"]["fetched_at"],
+    }
+    assert listed[str(renewing)]["need"]["blocker"] is None
+    assert requests() == 3
     # another user's records are not the caller's
     assert desk.scene.reader.browser.get("/v1/me/attention/summary").json()["subscription_requests"] == 0
 

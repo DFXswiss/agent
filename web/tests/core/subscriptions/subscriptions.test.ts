@@ -304,11 +304,9 @@ describe('loadSubscriptions', () => {
       status: 'not_logged_in',
       use: { pool: false, orgs: [] },
     });
-    // never "not readable" (2026-12-01): an unreadable reading without the hub's need (an older hub) asks for a login
-    expect(byKey[id(4)]).toMatchObject({
-      status: 'login_needed',
-      need: { cause: 'unreadable', blocker: 'manual', since: byKey[id(4)]!.reading!.fetchedAt },
-    });
+    // an unreadable reading without the hub's need: the browser infers nothing (owner rule 2026-12-10) - the hub names
+    // the need of such a reading itself (`need_of`), an answer without one shows the record as it is
+    expect(byKey[id(4)]).toMatchObject({ status: 'logged_in', need: null });
     expect(byKey[id(5)]).toMatchObject({ status: 'logged_in', reading: null });
     const codes = Object.fromEntries(
       rows.filter((row) => row.status === 'unverifiable').map((row) => [row.key, row.code]),

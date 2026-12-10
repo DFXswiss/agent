@@ -65,18 +65,21 @@ def _author_key(connection: Connection, owner: UUID, author: object) -> bytes | 
         return None
 
 
-def verdict(connection: Connection, identity: Identity, epochs: set[int]) -> str:
-    """`verified` or `unverifiable` for one stored record of the owner (module docstring); `epochs`: `_epochs`."""
-    owner = identity.owner.id
-    try:
-        header = json.loads(identity.header_text)
-    except ValueError:
+def verdict(
+    connection: Connection,
+    identity: Identity,
+    epochs: set[int],
+    keys: dict[object, bytes | None] | None = None,
+) -> str:
+    """`verified` or `unverifiable` for one stored record of the owner (module docstring); `epochs`: `_epochs`; `keys`:
+    the writers' keys already looked up in this read, by author (one lookup per author, not per record)."""
+    author = _author(identity)
+    if author is None:
         return UNVERIFIABLE
-    if not isinstance(header, dict):
-        return UNVERIFIABLE
-    if (header.get("id"), header.get("owner"), header.get("kind")) != (str(identity.id), str(owner), SUBSCRIPTION):
-        return UNVERIFIABLE
-    key = _author_key(connection, owner, header.get("author"))
+    known = {} if keys is None else keys
+    if author not in known:
+        known[author] = _author_key(connection, identity.owner.id, author)
+    key = known[author]
     if key is None:
         return UNVERIFIABLE
     try:
@@ -86,7 +89,24 @@ def verdict(connection: Connection, identity: Identity, epochs: set[int]) -> str
     return VERIFIED if checked.get("epoch") in epochs else UNVERIFIABLE
 
 
+def _author(identity: Identity) -> str | None:
+    """The author the stored header names, when the header names the record's ID, owner and kind (module docstring,
+    step 1); else None."""
+    try:
+        header = json.loads(identity.header_text)
+    except ValueError:
+        return None
+    if not isinstance(header, dict):
+        return None
+    named = (header.get("id"), header.get("owner"), header.get("kind"))
+    if named != (str(identity.id), str(identity.owner.id), SUBSCRIPTION):
+        return None
+    author = header.get("author")
+    return author if isinstance(author, str) else None
+
+
 def verdicts(connection: Connection, owner: UUID, identities: list[Identity]) -> dict[UUID, str]:
     """The verdict of every given record of the owner, by record ID."""
     epochs = _epochs(connection, owner)
-    return {identity.id: verdict(connection, identity, epochs) for identity in identities}
+    keys: dict[object, bytes | None] = {}
+    return {identity.id: verdict(connection, identity, epochs, keys) for identity in identities}
