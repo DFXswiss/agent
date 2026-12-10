@@ -1258,6 +1258,10 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("always-and-ref-main", "always() && github.ref == 'refs/heads/main'"),
             ("not-always", "!always()"),
             ("cancelled-and-context", "cancelled() && github.ref != ''"),
+            ("embedded-template-after-success", "success() && '${{ always() }}'"),
+            ("embedded-template-only", "'${{ success() }}'"),
+            ("embedded-template-in-comparison", "github.ref != '${{ always() }}'"),
+            ("embedded-template-in-text", "'x${{ failure() }}y'"),
         )
     ],
     *[
@@ -2174,12 +2178,12 @@ def _tokens(text: str) -> list[tuple[str, str]]:
     return found
 
 
-def _condition(text: Any) -> list[tuple[str, str]]:
-    """The tokens of a step's `if:` without a `${{ }}` around it."""
+def _unwrapped(text: Any) -> str:
+    """A step's `if:` without one `${{ }}` that wraps the whole value."""
     raw = str(text).strip()
     if raw.startswith("${{") and raw.endswith("}}"):
         raw = raw[3:-2]
-    return _tokens(raw)
+    return raw
 
 
 def _status_call(tokens: list[tuple[str, str]], index: int, name: str) -> bool:
@@ -2216,11 +2220,17 @@ def runs_after_failure(condition: Any) -> bool:
     `cancelled`, in any case, inside `${{ }}` or not) gets GitHub's implicit `success() &&` and is allowed. With a
     status function only three forms are allowed: exactly `success()`, exactly `cancelled()`, or a top-level
     conjunction that starts with `success() &&` (no `||` outside parentheses; `success() && (...)` included).
-    Everything else - and a condition the checker cannot read - is refused."""
-    if not STATUS_FUNCTION.search(str(condition)):
+    Everything else - and a condition the checker cannot read - is refused. A condition that, after one `${{ }}`
+    around the whole value is removed, still contains `${{` or `}}` anywhere - also inside a string - is refused
+    first: GitHub splits such a template into `format(...)` with the embedded expression (`'${{ always() }}'`) and
+    drops the implicit `success() &&`."""
+    raw = _unwrapped(condition)
+    if "${{" in raw or "}}" in raw:
+        return True
+    if not STATUS_FUNCTION.search(raw):
         return False
     try:
-        tokens = _condition(condition)
+        tokens = _tokens(raw)
         if len(tokens) == 3 and (_status_call(tokens, 0, "success") or _status_call(tokens, 0, "cancelled")):
             return False
         if len(tokens) > 4 and _status_call(tokens, 0, "success") and tokens[3] == ("op", "&&"):
@@ -2280,6 +2290,15 @@ its failure into a pass or a skip."""
         ("success() && github.ref != '')", True),
         ("(success() && github.ref != '')", True),  # the conjunction must start with success() at the top
         ("success ( ) && github.ref != ''", False),  # whitespace inside the call is the same call
+        # an embedded template inside the condition, also inside a string: GitHub turns it into format(...) with the
+        # embedded expression and drops the implicit success() && - refused
+        ("success() && '${{ always() }}'", True),
+        ("'${{ success() }}'", True),
+        ("github.ref != '${{ always() }}'", True),
+        ("'x${{ failure() }}y'", True),
+        ("${{ success() && '${{ always() }}' }}", True),
+        ("github.ref != '}}'", True),
+        ("${{ github.ref }} == 'x'", True),
         # allowed: no status function (implicit success() &&), exactly success(), exactly cancelled(), or a
         # top-level conjunction starting with success() &&
         ("github.event_name == 'push'", False),
@@ -2304,8 +2323,10 @@ LATER_RULE = (
     "The first step's failure cannot be bypassed: it has exactly the keys `name`, `if`, `env` and `run`, the light "
     "jobs carry no `continue-on-error`, and the `if:` of a later step either names no status function (GitHub's "
     "implicit `success() &&` then holds) or is exactly `success()`, exactly `cancelled()` or a top-level conjunction "
-    "starting with `success() &&` (function names compared without case, `${{ }}` unwrapped); every other condition "
-    "is refused, whatever the event."
+    "starting with `success() &&` (function names compared without case, one `${{ }}` around the whole value "
+    "unwrapped); a condition that then still contains `${{` or `}}` anywhere, also inside a string, is refused, "
+    "since GitHub splits such a template into `format(...)` and drops the implicit `success() &&`, and so is every "
+    "other condition, whatever the event."
 )
 
 
