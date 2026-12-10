@@ -88,9 +88,21 @@ changes.
 without the label its job is skipped, and the lifecycle does not mark a pull request ready on a skipped required run
 (`pr_lifecycle.ci_state`). The flow is: draft -> defect-free Review 1 comment -> the author sets the label `ci` ->
 the light checks run (the `labeled` event) -> the guard marks the pull request ready. A person may mark a draft ready
-instead; the `ready_for_review` event then runs the light checks. A release pull request (a draft of
-`auto-release-pr.yaml`) gets its green run of `platform-pr-check` and `platform-static` from the push run of its head
-branch: the head SHA is the same, and the lifecycle counts every run of the head.
+instead; the `ready_for_review` event then runs the light checks.
+
+**Release pull requests.** `auto-release-pr.yaml` opens them as drafts (#880 `staging` -> `main` and #881 `develop` ->
+`staging` were both drafts of `github-actions[bot]` on 2026-12-10). Their `pull_request` runs were not held as "Action
+required": on the head of #880 (`staging`, c03af7d8) the pull request runs `check`, `release source branch` and `event`
+and the push runs `static` and `web` all completed `success` (before this change the light workflows ran on drafts).
+Under this rule the light jobs of their `pull_request` runs run when the release pull request is no draft or a draft
+with `ci`, and are skipped otherwise. The push run of the head branch (`platform-static` and, newly, `platform-pr-check`
+run on every push to develop, staging and main) still checks the same commit, but while the release pull request is a
+draft its `pull_request` run that ends `skipped` comes after that push run, so for GitHub's required checks it is the
+newest suite of the workflow on that commit and is the check that counts - and a skip is no evidence that anything
+passed. The guard's lifecycle does not mark such a draft ready: `.github/pr-guard.json` excludes the bases `staging`
+and `main`, so the lifecycle does not act on release pull requests at all (`pr_lifecycle`, `scope_decision ==
+"exclude"`). A person marks the release pull request ready or sets the label `ci`; either starts the real run of the
+light checks that becomes the newest suite and decides the merge.
 
 **Required checks.** No heavy GitHub job is required: `.github/pr-guard.json` names only `platform-pr-check`, and
 `platform-web` left `workflow_approval`. The branch protection and rulesets of GitHub are settings outside this

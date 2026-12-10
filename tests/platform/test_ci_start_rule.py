@@ -4,7 +4,7 @@
 A draft without the label `ci` starts no CI job; the label `ci` or a pull request that is not a draft starts only the
 light checks; a heavy suite starts only by hand (`workflow_dispatch`, or `workflow_call` from a manual run); a newer
 commit cancels the run of the older one. The allowlists below are explicit: a new workflow or job has to be named in
-one of them before it may start on an automatic trigger.
+one of them before it may start on an automatic trigger, and what a light, control or deploy job may run is pinned.
 """
 
 from __future__ import annotations
@@ -24,13 +24,40 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 LIGHT_JOBS = frozenset({("platform-static.yml", "static"), ("platform-pr-check.yml", "check")})
 """Light jobs: format, lint, types, build, unit tests without services; under about five minutes on the runner."""
+LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
 """Control workflows: no build and no test; they may keep their own triggers."""
+CONTROL_USES = {
+    "a38-guard.yml": ("DFXswiss/agent/.github/actions/a38-guard@",),
+    "auto-release-pr.yaml": ("actions/checkout@",),
+}
+"""The only actions a control job may use (pinned per file; any other `uses` fails)."""
 DEPLOY = frozenset({"agent-core-dev.yaml", "agent-core-prd.yaml"})
-"""Deploy workflows: unchanged, with their own serialization."""
-SERIALIZED = frozenset({"a38-guard.yml", "auto-release-pr.yaml"})
-"""Control workflows serialized on purpose (`cancel-in-progress: false`): a guard run or a release step must finish."""
+"""Deploy workflows: unchanged, with their own serialization (today: no concurrency group)."""
+SERIALIZED_GROUPS: dict[str, str | None] = {
+    "a38-guard.yml": (
+        "${{ ((github.event_name == 'issue_comment' && github.event.comment.user.type == 'Bot' && "
+        "contains(github.event.comment.body, '<!-- PR-GUARD:')) || (github.event_name == 'workflow_run' && "
+        "(github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'skipped' || "
+        "(github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == "
+        "github.event.repository.default_branch && !github.event.workflow_run.pull_requests[0])))) && "
+        "format('a38-pr-guard-idle-{0}', github.run_id) || (github.event_name == 'schedule' || "
+        "(github.event_name == 'workflow_dispatch' && inputs.all_open)) && format('a38-pr-guard-sweep-{0}', "
+        "github.repository) || format('a38-pr-guard-pr-{0}-{1}', github.repository, github.event.issue.number || "
+        "github.event.workflow_run.pull_requests[0].number || github.event.inputs.pr || "
+        "(github.event.workflow_run.head_repository.full_name && format('{0}:{1}', "
+        "github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)) || "
+        "github.run_id) }}"
+    ),
+    "auto-release-pr.yaml": "auto-release-pr",
+    "agent-core-dev.yaml": None,
+    "agent-core-prd.yaml": None,
+}
+"""Workflows serialized on purpose and today's group (None: no concurrency at all): a guard run, a release step and a
+deploy must finish, so none of them may get `cancel-in-progress: true` or another group."""
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
+LIGHT_TRIGGERS = frozenset({"pull_request", "push", "workflow_dispatch", "workflow_call"})
+BRANCHES = frozenset({"develop", "staging", "main"})
 TYPES = ["opened", "synchronize", "reopened", "ready_for_review", "labeled"]
 GATE = (
     "github.event_name != 'pull_request' || !github.event.pull_request.draft || "
@@ -41,8 +68,19 @@ event's label: every `labeled` event of a non-draft pull request (or of a draft 
 so a skipped run never becomes the newest suite of a mergeable head - GitHub counts only the newest suite of a workflow
 for required checks, and a job skipped by `if:` reports success."""
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
-"""The exact concurrency group of a light pull-request workflow: no group of its own for a label event."""
-DOCKER = re.compile(r"\bdocker(?:-compose|\s+(?:build|compose|buildx))\b")
+"""The exact concurrency group of every non-serialized workflow with a pull request trigger."""
+REF_GROUP = "${{ github.workflow }}-${{ github.ref }}"
+"""The exact concurrency group of every non-serialized workflow without one (push-only, or a manual heavy suite)."""
+DOCKER = re.compile(r"\bdocker(?:-compose|\s+(?:build|compose|buildx|run))\b")
+BROWSER = re.compile(r"playwright\s+install|playwright\s+test|puppeteer|cypress", re.IGNORECASE)
+TOOLS = re.compile(r"(?:^|[\s;&|(`])(?:npm|npx|node|pip3?|pytest|make|docker|python3?\s+-m\s+pytest)\b")
+"""What a control step may not call: a build, a test or a container."""
+STARTS = re.compile(r"gh\s+workflow\s+run|/dispatches\b|gh\s+run\s+rerun|/rerun\b")
+"""A step that starts another workflow run."""
+HEAVY_COMMAND = re.compile(
+    r"\bpytest\b|python3?\s+-m\s+pytest|agent_ci_check\.py\s+(?:platform|legacy|web)\b|test:e2e|playwright\s+test"
+)
+"""The commands of the heavy suites."""
 LABEL_LITERAL = re.compile(r"label\.name\s*[!=]=\s*'([^']*)'|labels\.\*\.name\s*,\s*'([^']*)'")
 
 
@@ -64,43 +102,95 @@ def triggers(data: dict[Any, Any]) -> dict[str, Any]:
     return dict(on)
 
 
+def _light_trigger_breaches(name: str, on: dict[str, Any]) -> list[str]:
+    """D and H: a light workflow has exactly the shared triggers."""
+    found = [f"{name}: trigger {event} not allowed in a light workflow" for event in sorted(set(on) - LIGHT_TRIGGERS)]
+    if "workflow_dispatch" not in on:
+        found.append(f"{name}: light workflow without workflow_dispatch")
+    push = on.get("push") if "push" in on else None
+    branches = (push or {}).get("branches") if isinstance(push, dict) else None
+    if "push" not in on:
+        found.append(f"{name}: light workflow without push")
+    elif not isinstance(branches, list) or not branches or not set(branches) <= BRANCHES:
+        found.append(f"{name}: push of a light workflow must name branches of {sorted(BRANCHES)}")
+    return found
+
+
+def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -> list[str]:
+    """E and K: the group and the cancel of every workflow."""
+    concurrency = data.get("concurrency")
+    group = normal(str(concurrency.get("group"))) if isinstance(concurrency, dict) else None
+    cancel = concurrency.get("cancel-in-progress") if isinstance(concurrency, dict) else None
+    found: list[str] = []
+    if name in SERIALIZED_GROUPS:
+        pinned = SERIALIZED_GROUPS[name]
+        if pinned is None and concurrency is not None:
+            found.append(f"{name}: serialized workflow got a concurrency group")
+        elif pinned is not None and group != normal(pinned):
+            found.append(f"{name}: serialized workflow's group changed")
+        elif pinned is not None and cancel is not False:
+            found.append(f"{name}: serialized workflow must keep cancel-in-progress: false")
+    elif "workflow_call" not in on:  # a called workflow runs in its caller's group
+        want = GROUP if ("pull_request" in on or "pull_request_target" in on) else REF_GROUP
+        if group != want:
+            found.append(f"{name}: concurrency group is not {want}")
+        elif cancel is not True:
+            found.append(f"{name}: concurrency without cancel-in-progress: true")
+    return found
+
+
+def _workflow_file(uses: str) -> str:
+    """The file name a `uses` names (`./.github/workflows/x.yml` or `owner/repo/.../x.yml@ref` -> `x.yml`)."""
+    return uses.rsplit("/", maxsplit=1)[-1].split("@", maxsplit=1)[0]
+
+
 def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
-    """The rules c), d) and e) on the workflow level."""
+    """The rules c, D, E, H, K and e on the workflow level."""
     found: list[str] = []
     on = triggers(data)
-    pull = "pull_request" in on or "pull_request_target" in on
-    # e) schedule and workflow_run only in control workflows
-    if {"schedule", "workflow_run"} & set(on) and name not in CONTROL:
-        found.append(f"{name}: schedule/workflow_run outside CONTROL")
-    # c) the pull_request types
-    for event in ("pull_request", "pull_request_target"):
-        if event in on and name not in CONTROL and (on[event] or {}).get("types") != TYPES:
-            found.append(f"{name}: {event} types {(on[event] or {}).get('types')} are not {TYPES}")
-    concurrency = data.get("concurrency")
-    concurrency = concurrency if isinstance(concurrency, dict) else {}
-    group = concurrency.get("group")
-    cancels = concurrency.get("cancel-in-progress") is True
-    # d) a newer commit cancels the older run
-    if ({"pull_request", "pull_request_target", "push"} & set(on)) and name not in DEPLOY | SERIALIZED:
-        if not isinstance(group, str):
-            found.append(f"{name}: no concurrency group")
-        else:
-            if pull and "github.event.pull_request.number" not in group:
-                found.append(f"{name}: concurrency group not keyed by the pull request number")
-            if "push" in on and "github.ref" not in group:
-                found.append(f"{name}: concurrency group not keyed by github.ref")
-            if not cancels:
-                found.append(f"{name}: concurrency without cancel-in-progress: true")
-            if pull and name not in CONTROL and normal(group) != GROUP:
-                found.append(f"{name}: concurrency group is not {GROUP}")
-    # a heavy (manual) workflow: a newer manual start on the same ref cancels the older one
-    if set(on) == {"workflow_dispatch"} and not (isinstance(group, str) and "github.ref" in group and cancels):
-        found.append(f"{name}: manual workflow without a cancelling concurrency group keyed by github.ref")
+    # e) schedule, workflow_run and pull_request_target only in control workflows
+    for event in ("schedule", "workflow_run", "pull_request_target"):
+        if event in on and name not in CONTROL:
+            found.append(f"{name}: {event} outside CONTROL")
+    # c) the pull_request types: exactly the five
+    if "pull_request" in on and name not in CONTROL and (on["pull_request"] or {}).get("types") != TYPES:
+        found.append(f"{name}: pull_request types {(on['pull_request'] or {}).get('types')} are not {TYPES}")
+    if name in LIGHT_FILES:
+        found += _light_trigger_breaches(name, on)
+    found += _concurrency_breaches(name, data, on)
+    return found
+
+
+def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, automatic: set[str]) -> list[str]:
+    """b, G, J and L for one step of an automatically started job of `kind` light, control or deploy."""
+    found: list[str] = []
+    run, uses = str(step.get("run") or ""), str(step.get("uses") or "")
+    manual_only = normal(str(step.get("if") or "")) in (
+        "github.event_name == 'workflow_dispatch'",
+        "github.event_name != 'push'" if automatic == {"push"} else "-",
+    )
+    if STARTS.search(run) and not manual_only:
+        found.append(f"{where}: a step starts another workflow run")
+    if uses.startswith("./.github/workflows/") and _workflow_file(uses) not in LIGHT_FILES:
+        found.append(f"{where}: a step uses the workflow {uses}")
+    if HEAVY_COMMAND.search(run):
+        found.append(f"{where}: a step runs a heavy suite's command")
+    if kind == "deploy":
+        return found
+    if DOCKER.search(run) or uses.startswith(("docker/", "./.github/actions/docker")):
+        found.append(f"{where}: {kind} job with a Docker build or compose step")
+    if BROWSER.search(run) or BROWSER.search(uses) or uses.startswith("browser-actions/"):
+        found.append(f"{where}: {kind} job with a browser")
+    if kind == "control":
+        if TOOLS.search(run):
+            found.append(f"{where}: control job calls a build, test or container tool")
+        if uses and not uses.startswith(CONTROL_USES.get(name, ())):
+            found.append(f"{where}: control job uses {uses}")
     return found
 
 
 def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, Any]) -> list[str]:
-    """The rules a), b), c) and e) on the job level."""
+    """The rules a, b, c, e, G, J and L on the job level."""
     found: list[str] = []
     where = f"{name}/{job_name}"
     light = (name, job_name) in LIGHT_JOBS
@@ -109,16 +199,20 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
     # a) only allowlisted jobs start on an automatic trigger
     if automatic and not light and name not in CONTROL | DEPLOY:
         found.append(f"{where}: starts on {sorted(automatic)} but is not LIGHT, CONTROL or DEPLOY")
-    # b) a light job has no service, container or Docker build
-    if light and ("services" in job or "container" in job):
-        found.append(f"{where}: light job with services or a container")
-    for step in job.get("steps") or [] if light else []:
-        uses = str(step.get("uses") or "")
-        if DOCKER.search(str(step.get("run") or "")) or uses.startswith(("docker/", "./.github/actions/docker")):
-            found.append(f"{where}: light job with a Docker build or compose step")
+    if automatic:
+        # b, J) no service or container in any automatically started job
+        if "services" in job or "container" in job:
+            found.append(f"{where}: automatic job with services or a container")
+        uses = str(job.get("uses") or "")
+        if uses and _workflow_file(uses) not in LIGHT_FILES:
+            found.append(f"{where}: an automatic job calls the workflow {uses}")
+        kind = "light" if light else "control" if name in CONTROL else "deploy"
+        if kind == "deploy" and "pull_request" in on:
+            kind = "control"  # a deploy job on a pull request is held to the control rules
+        for step in job.get("steps") or []:
+            found += _step_breaches(where, step, kind=kind, name=name, automatic=automatic)
     # c) the exact gate on every job of a pull-request workflow outside CONTROL
-    pull = "pull_request" in on or "pull_request_target" in on
-    if pull and name not in CONTROL and normal(condition) != normal(GATE):
+    if "pull_request" in on and name not in CONTROL and normal(condition) != normal(GATE):
         found.append(f"{where}: lacks the CI start rule gate")
     # e) no label other than `ci` in a job condition
     for match in LABEL_LITERAL.finditer(condition):
@@ -148,7 +242,7 @@ def test_the_committed_workflows_keep_the_ci_start_rule() -> None:
 
 def test_every_allowlisted_workflow_exists() -> None:
     names = set(committed())
-    assert {name for name, _job in LIGHT_JOBS} | CONTROL | DEPLOY <= names
+    assert LIGHT_FILES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) <= names
 
 
 def test_the_heavy_suites_start_only_by_hand() -> None:
@@ -157,85 +251,218 @@ def test_the_heavy_suites_start_only_by_hand() -> None:
     assert set(triggers(load(WORKFLOWS / "platform-guest-linux.yml"))) == MANUAL
 
 
-# --- each rule fails on a breach (the test of the test) ----------------------------------------------------------
+# --- each rule fails on a breach (the mutations of the committed workflows) --------------------------------------
 
 
-def _light() -> dict[Any, Any]:
-    return load(WORKFLOWS / "platform-static.yml")
+def _step(job: dict[str, Any], step: dict[str, Any]) -> None:
+    job.setdefault("steps", []).append(step)
 
 
-@pytest.mark.parametrize(
-    ("name", "change", "expected"),
-    [
-        # a) a heavy job on a pull request
-        ("test.yml", lambda d: d.update({True: {"pull_request": {"types": TYPES}}}), "is not LIGHT"),
-        # a) a heavy job on a push
-        ("platform-runner.yml", lambda d: d.update({True: {"push": {"branches": ["develop"]}}}), "is not LIGHT"),
-        # b) a service in a light job
-        ("platform-static.yml", lambda d: d["jobs"]["static"].update({"services": {"db": {}}}), "services"),
-        # b) a Docker build in a light job
-        (
-            "platform-static.yml",
-            lambda d: d["jobs"]["static"]["steps"].append({"run": "docker build ."}),
-            "Docker build",
+def _rename_trigger(data: dict[Any, Any], old: str, new: str) -> None:
+    data[True] = {new if key == old else key: value for key, value in data[True].items()}
+
+
+OLD_LABEL_GROUP = "${{ github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}"
+"""The former group of its own for a label event (ADR-863), which let a skipped suite hide a red one."""
+
+BREACHES: list[tuple[str, str, Any, str]] = [
+    # a) a heavy job on a pull request or a push
+    ("a-heavy-on-pr", "test.yml", lambda d: d.update({True: {"pull_request": {"types": TYPES}}}), "is not LIGHT"),
+    ("a-heavy-on-push", "platform-runner.yml", lambda d: d.update({True: {"push": None}}), "is not LIGHT"),
+    # b) a service, a Docker build or a browser in a light job
+    ("b-service", "platform-static.yml", lambda d: d["jobs"]["static"].update({"services": {"db": {}}}), "services"),
+    ("b-docker", "platform-static.yml", lambda d: _step(d["jobs"]["static"], {"run": "docker build ."}), "Docker"),
+    (
+        "L-playwright",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"run": "npx playwright install --with-deps chromium"}),
+        "browser",
+    ),
+    # c) the gate and the exact pull request types
+    ("c-gate-removed", "platform-static.yml", lambda d: d["jobs"]["static"].pop("if"), "lacks the CI start rule"),
+    (
+        "c-old-label-clause",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"]["check"].update(
+            {"if": f"({GATE}) && (github.event.action != 'labeled' || github.event.label.name == 'ci')"}
         ),
-        # c) the gate missing
-        ("platform-static.yml", lambda d: d["jobs"]["static"].pop("if"), "lacks the CI start rule gate"),
-        # c) the former label clause: a foreign label would skip the job and hide a red run from branch protection
-        (
-            "platform-pr-check.yml",
-            lambda d: d["jobs"]["check"].update(
-                {"if": f"({GATE}) && (github.event.action != 'labeled' || github.event.label.name == 'ci')"}
-            ),
-            "lacks the CI start rule gate",
-        ),
-        # d) the former group of its own for a label event
-        (
-            "platform-static.yml",
-            lambda d: d["concurrency"].update(
-                {
-                    "group": GROUP
-                    + "${{ github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}"
-                }
-            ),
-            "concurrency group is not",
-        ),
-        # c) ready_for_review missing
-        (
-            "platform-pr-check.yml",
-            lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened", "labeled"]}),
-            "types",
-        ),
-        # c) an extra type
-        (
-            "platform-pr-check.yml",
-            lambda d: d[True]["pull_request"].update({"types": [*TYPES, "edited"]}),
-            "types",
-        ),
-        # d) no cancel
-        ("platform-static.yml", lambda d: d["concurrency"].update({"cancel-in-progress": False}), "cancel"),
-        # d) not keyed by the pull request
-        ("platform-pr-check.yml", lambda d: d["concurrency"].update({"group": "x-${{ github.ref }}"}), "number"),
-        # e) a schedule outside control
-        ("platform-static.yml", lambda d: d[True].update({"schedule": [{"cron": "0 * * * *"}]}), "schedule"),
-        # e) another label in a job condition
-        (
-            "platform-static.yml",
-            lambda d: d["jobs"]["static"].update({"if": "github.event.label.name == 'CI-heavy'"}),
-            "names the label",
-        ),
-    ],
-)
-def test_a_breach_is_found(name: str, change: Any, expected: str) -> None:
+        "lacks the CI start rule",
+    ),
+    (
+        "C-drop-labeled",
+        "platform-static.yml",
+        lambda d: d[True]["pull_request"].update({"types": TYPES[:-1]}),
+        "types",
+    ),
+    (
+        "C-drop-ready_for_review",
+        "platform-pr-check.yml",
+        lambda d: d[True]["pull_request"].update({"types": ["opened", "synchronize", "reopened", "labeled"]}),
+        "types",
+    ),
+    (
+        "c-extra-type",
+        "platform-pr-check.yml",
+        lambda d: d[True]["pull_request"].update({"types": [*TYPES, "edited"]}),
+        "types",
+    ),
+    # D) only the shared triggers in a light workflow
+    ("D-push-without-branches", "platform-static.yml", lambda d: d[True].update({"push": None}), "must name branches"),
+    ("D-issue-comment", "platform-pr-check.yml", lambda d: d[True].update({"issue_comment": None}), "issue_comment"),
+    (
+        "D-pull-request-target",
+        "platform-static.yml",
+        lambda d: _rename_trigger(d, "pull_request", "pull_request_target"),
+        "pull_request_target outside CONTROL",
+    ),
+    # H) the shared triggers are required
+    ("H-no-dispatch", "platform-static.yml", lambda d: d[True].pop("workflow_dispatch"), "without workflow_dispatch"),
+    ("H-no-push", "platform-pr-check.yml", lambda d: d[True].pop("push"), "without push"),
+    # E) serialized workflows keep their group and never cancel
+    (
+        "E-release-cancels",
+        "auto-release-pr.yaml",
+        lambda d: d["concurrency"].update({"cancel-in-progress": True}),
+        "cancel-in-progress: false",
+    ),
+    (
+        "E-guard-cancels",
+        "a38-guard.yml",
+        lambda d: d["concurrency"].update({"cancel-in-progress": True}),
+        "cancel-in-progress: false",
+    ),
+    (
+        "E-deploy-group",
+        "agent-core-dev.yaml",
+        lambda d: d.update({"concurrency": {"group": REF_GROUP, "cancel-in-progress": True}}),
+        "got a concurrency group",
+    ),
+    # G) control jobs run no build, test or container
+    (
+        "G-pytest-in-signal",
+        "a38-pr-event.yml",
+        lambda d: _step(d["jobs"]["event"], {"run": "python -m pytest tests"}),
+        "control job calls",
+    ),
+    (
+        "G-docker-in-release-source",
+        "platform-release-source.yml",
+        lambda d: _step(d["jobs"]["source"], {"run": "docker build ."}),
+        "Docker",
+    ),
+    (
+        "G-postgres-in-release-source",
+        "platform-release-source.yml",
+        lambda d: d["jobs"]["source"].update({"services": {"postgres": {"image": "postgres:16"}}}),
+        "services",
+    ),
+    (
+        "G-foreign-action",
+        "a38-pr-event.yml",
+        lambda d: _step(d["jobs"]["event"], {"uses": "actions/setup-node@v4"}),
+        "control job uses",
+    ),
+    # J) no automatic job starts a workflow or a heavy suite
+    (
+        "J-guard-dispatches",
+        "a38-guard.yml",
+        lambda d: _step(d["jobs"]["guard"], {"run": "gh workflow run platform-runner.yml"}),
+        "starts another workflow run",
+    ),
+    (
+        "J-signal-dispatches",
+        "a38-pr-event.yml",
+        lambda d: _step(d["jobs"]["event"], {"run": "gh workflow run platform-runner.yml --ref develop"}),
+        "starts another workflow run",
+    ),
+    (
+        "J-rerun",
+        "auto-release-pr.yaml",
+        lambda d: _step(d["jobs"]["create-release-pr"], {"run": "gh run rerun 1"}),
+        "starts another workflow run",
+    ),
+    (
+        "J-full-pytest-in-light",
+        "platform-static.yml",
+        lambda d: _step(d["jobs"]["static"], {"run": "python3 -m pytest tests/platform"}),
+        "heavy suite's command",
+    ),
+    (
+        "J-agent-ci-check-platform",
+        "platform-pr-check.yml",
+        lambda d: _step(d["jobs"]["check"], {"run": "python3 -I scripts/agent_ci_check.py platform"}),
+        "heavy suite's command",
+    ),
+    (
+        "J-calls-heavy-workflow",
+        "platform-pr-check.yml",
+        lambda d: d["jobs"].update({"guest": {"if": GATE, "uses": "./.github/workflows/platform-guest-linux.yml"}}),
+        "calls the workflow",
+    ),
+    # K) exact groups
+    (
+        "K-signal-group-run-id",
+        "a38-pr-event.yml",
+        lambda d: d["concurrency"].update({"group": GROUP + "-${{ github.run_id }}"}),
+        "concurrency group is not",
+    ),
+    (
+        "K-old-label-group",
+        "platform-static.yml",
+        lambda d: d["concurrency"].update({"group": GROUP + OLD_LABEL_GROUP}),
+        "concurrency group is not",
+    ),
+    (
+        "K-heavy-group",
+        "platform-web.yml",
+        lambda d: d["concurrency"].update({"group": "platform-web-${{ github.sha }}"}),
+        "concurrency group is not",
+    ),
+    ("K-no-cancel", "platform-static.yml", lambda d: d["concurrency"].update({"cancel-in-progress": False}), "cancel"),
+    # e) schedule outside control; another label in a job condition
+    ("e-schedule", "platform-static.yml", lambda d: d[True].update({"schedule": [{"cron": "0 * * * *"}]}), "schedule"),
+    (
+        "e-other-label",
+        "platform-static.yml",
+        lambda d: d["jobs"]["static"].update({"if": "github.event.label.name == 'CI-heavy'"}),
+        "names the label",
+    ),
+]
+
+
+@pytest.mark.parametrize(("case", "name", "change", "expected"), BREACHES, ids=[case for case, *_ in BREACHES])
+def test_a_breach_is_found(case: str, name: str, change: Any, expected: str) -> None:
     workflows = committed()
     change(workflows[name])
-    assert any(expected in line and line.startswith(name) for line in violations(workflows)), violations(workflows)
+    found = violations(workflows)
+    assert any(expected in line and line.startswith(name) for line in found), (case, found)
+
+
+def test_a_push_only_workflow_takes_the_ref_group() -> None:
+    """K for a push-only workflow that is not serialized: exactly `${{ github.workflow }}-${{ github.ref }}`."""
+    job = {"if": GATE, "runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}
+    base = {True: {"push": {"branches": ["develop"]}}, "jobs": {"build": job}}
+    good = {**base, "concurrency": {"group": REF_GROUP, "cancel-in-progress": True}}
+    bad = {**base, "concurrency": {"group": REF_GROUP + "-${{ github.sha }}", "cancel-in-progress": True}}
+    assert not any("concurrency" in line for line in violations({"push-only.yml": good}))
+    assert any("concurrency group is not" in line for line in violations({"push-only.yml": bad}))
 
 
 def test_an_unknown_workflow_on_a_pull_request_is_a_breach() -> None:
     workflows = committed()
     workflows["new.yml"] = {True: {"pull_request": {"types": TYPES}}, "jobs": {"build": {"if": GATE}}}
     assert any(line.startswith("new.yml/build") and "is not LIGHT" in line for line in violations(workflows))
+
+
+def test_a_deploy_dispatch_only_on_a_manual_run_is_allowed() -> None:
+    """The deploy workflow's notification of another repository runs only on a manual run (`github.event_name !=
+    'push'` in a push-and-dispatch workflow); the same step without that condition fails."""
+    workflows = committed()
+    assert not violations(workflows)
+    job = workflows["agent-core-dev.yaml"]["jobs"]["build-and-push"]
+    step = next(step for step in job["steps"] if "/dispatches" in str(step.get("run")))
+    step.pop("if")
+    assert any("starts another workflow run" in line for line in violations(workflows))
 
 
 # --- .agent/ci.json ------------------------------------------------------------------------------------------------

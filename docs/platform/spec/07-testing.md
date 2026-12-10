@@ -449,8 +449,10 @@ no schedule starts them or a gate job of them (amending
 [ADR-817](../adr/817-ci-never-queues-for-hours.md)). Nothing is held, so nothing is released: the release workflow
 `platform-review-hold.yml` and its signal are gone, and `scripts/review_hold.py` only answers `released=false` to a
 workflow file from before ADR-863 that still runs its gate. The release pull requests `develop` -> `staging` and
-`staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) follow the same rule; as
-drafts of `auto-release-pr.yaml` they get their light checks from the push run of their head branch (the same SHA).
+`staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) follow the same rule: while
+one is a draft of `auto-release-pr.yaml`, its `pull_request` run ends `skipped` and, newer than the push run of the
+same commit, is the check GitHub counts (no evidence); the guard does not act on these bases, so a person marks it ready
+or sets `ci`, which starts the real run that decides the merge (ADR-889).
 
 The pull-request lifecycle (`.github/pr-guard.json`) requires `platform-pr-check` alone: it reports a required
 workflow without a run for the head as missing, and `platform-static` runs only for its paths, so it cannot be the

@@ -14,8 +14,9 @@ name: platform-static
 # A pull request runs it only when it touches what ruff, mypy and the migration series check read (the platform paths
 # of the Makefile's PY_PATHS, their configuration and the series declaration; the migrations are under src/**);
 # develop always runs it. staging and main are the branches of the STG and production environments (ADR-758): every
-# push to them runs the same gate, and so their release pull requests (drafts until a person marks them ready) have a
-# run for their head. `ready_for_review` starts it when a draft becomes ready. Every `labeled` event runs it again on a
+# push to them runs the same gate. Their release pull requests are drafts until a person marks them ready: until then
+# their pull_request run is skipped and, newer than the push run, is the check GitHub counts - no evidence - and
+# `ready_for_review` (or the label `ci`) starts the real run that decides the merge. Every `labeled` event runs it again on a
 # pull request that is not a draft or carries `ci` (light, so allowed): it is never skipped there, so no skipped run can
 # become the newest suite of a mergeable head and hide a red one from branch protection (GitHub counts only the newest
 # suite of a workflow, and a skipped job reports success). A skipped run arises only on a draft without `ci`, which

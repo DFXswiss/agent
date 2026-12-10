@@ -21,7 +21,7 @@ permissions:
 
 # one group per branch: a newer manual run of the same branch cancels the older one
 concurrency:
-  group: platform-runner-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
