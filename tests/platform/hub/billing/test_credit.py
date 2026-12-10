@@ -83,6 +83,54 @@ def test_charges_settle_into_the_balance(bill: Bill) -> None:
     assert bill.account() == (4_551_800, 4_551_800)
 
 
+def test_a_settled_charge_is_kept_and_counted_once(bill: Bill) -> None:
+    """Rule E-66: the settle still takes the pending charge out of the live table with `DELETE ... RETURNING` and books
+    it once; the row is kept in `row_history` (selected by the org). A second settle books nothing again."""
+    bill.platform()
+    bill.add_prices()
+    _task, session = bill.meter.session("platform")
+    assert bill.usage(session, model=FLASH, access_origin="platform", tokens=TOKENS) == ("ok", None)
+    with _connection(bill) as connection:
+        [(charge, amount)] = connection.execute("SELECT charge_id, amount_micro_usd FROM hub.charge_pending").fetchall()
+    bill.settle()
+    bill.settle()
+    assert bill.account() == (5_000_000 - amount, 5_000_000 - amount)
+    assert bill.pending() == 0
+    with _connection(bill) as connection:
+        kept = connection.execute(
+            "SELECT op, row_key, old_values, sel_kind, sel_id::text FROM hub.row_history"
+            " WHERE table_name = 'charge_pending'"
+        ).fetchall()
+    assert kept == [
+        (
+            "delete",
+            {"charge_id": str(charge)},
+            {"charge_id": str(charge), "org_id": bill.org, "amount_micro_usd": amount},
+            "org",
+            bill.org,
+        )
+    ]
+
+
+def test_the_previous_codes_delete_returning_still_returns_the_row(bill: Bill) -> None:
+    """A rollout: the previous hub code's raw `DELETE ... RETURNING` of a pending charge still returns the row it
+    removed, and the trigger keeps it."""
+    bill.platform()
+    bill.add_prices()
+    _task, session = bill.meter.session("platform")
+    bill.usage(session, model=FLASH, access_origin="platform", tokens=TOKENS)
+    with _connection(bill) as connection, connection.transaction():
+        returned = connection.execute(
+            "DELETE FROM hub.charge_pending WHERE org_id = %s RETURNING charge_id, amount_micro_usd", (bill.org,)
+        ).fetchall()
+        kept = connection.execute(
+            "SELECT (old_values ->> 'charge_id')::uuid, (old_values ->> 'amount_micro_usd')::bigint"
+            " FROM hub.row_history WHERE table_name = 'charge_pending'"
+        ).fetchall()
+    assert len(returned) == 1
+    assert kept == returned
+
+
 def test_operator_grants_and_sets(bill: Bill) -> None:
     now = bill.hub.clock()
     with _connection(bill) as connection, connection.transaction():

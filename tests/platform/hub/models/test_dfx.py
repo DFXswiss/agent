@@ -16,6 +16,7 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.models import dfx
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.billing.support import price_list
+from tests.platform.hub.kept import history
 from tests.platform.hub.models.support import ENVELOPE, Keys
 from tests.platform.hub.orgs.support import new_id
 
@@ -45,6 +46,9 @@ def test_only_the_online_announced_platform_device_is_the_issuer(keys: Keys) -> 
     assert keys.status("dfx_key_state", {"issuer": False}) == ("ok", None)
     assert "dfx_keys" not in keys.state()
     assert keys.rows("SELECT count(*) FROM hub.dfx_issuer") == [(0,)]
+    # rule E-66: the withdrawn announcement is kept in row_history (by the device)
+    [(op, key, _old, kind, sel)] = history(keys.hub.pool, "dfx_issuer", "delete")
+    assert (op, key, kind, sel) == ("delete", {"device_id": keys.issuer.id}, "device", keys.issuer.id)
 
 
 def test_requests_need_active_billing_and_credit(keys: Keys, published: MemoryPublisher) -> None:
@@ -102,6 +106,13 @@ def test_a_device_that_leaves_is_revoked_and_its_final_spend_closes_the_key(
     assert _hinted(published) == {keys.device.id, issuer.id}
     envelope, _booked, revoked, closed = keys.key()
     assert (envelope, revoked is not None, closed) == (None, True, None)
+    # rule E-66: the revocation is kept in row_history (by the org) without the envelope it cleared
+    kept = history(keys.hub.pool, "dfx_key")
+    revocation = [row for row in kept if "revoked_at" in row[2]]
+    assert [(row[0], row[2], row[3], row[4]) for row in revocation] == [
+        ("update", {"revoked_at": None}, "org", keys.org)
+    ]
+    assert all("envelope" not in row[2] for row in kept)
     assert keys.listed() == [
         {
             "key_ref": "dfx-key-0001",
@@ -295,6 +306,15 @@ def test_the_spend_is_booked_once_and_split_over_the_sessions(keys: Keys) -> Non
     assert [q["cost_micro_usd"] for _s, _p, _a, q in found[:2]] == [weights[s] for s in ordered]
     assert keys.bill.pending() == 1060
     assert keys.rows("SELECT count(*) FROM hub.dfx_key_cost") == [(0,)]
+    # rule E-66: the booking consumed the reported costs; each is kept in row_history (by the org)
+    removed = history(keys.hub.pool, "dfx_key_cost", "delete")
+    assert sorted((row[1]["session_id"], row[3], row[4]) for row in removed) == sorted(
+        [(first, "org", keys.org), (second, "org", keys.org)]
+    )
+    assert sorted(row[2]["cost_micro_usd"] for row in history(keys.hub.pool, "dfx_key_cost") if row[0] == "update") == [
+        100,
+        300,
+    ]
     days = keys.rows(
         "SELECT wg_id::text, device_id::text, amount_micro_usd, quantity FROM hub.charge_daily ORDER BY wg_id"
     )

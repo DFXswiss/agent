@@ -1,8 +1,8 @@
 """CLI of the storage area (ADR-027 section 4; HOT-37, ADR-111 section 1).
 
-- `agent-hub storage-cleanup [--phase P ...] [--batch N] [--pause-ms N] [--kinds] [--closed-days N]`: the one-time
-  cleanup of the stored backlog (`agent_hub.storage.cleanup`), with the hub configuration from the environment like
-  the hub process, beside the running hub.
+- `agent-hub storage-cleanup [--phase P ...] [--batch N] [--pause-ms N] [--kinds]`: the one-time cleanup of the
+  stored screen content (`agent_hub.storage.cleanup`), with the hub configuration from the environment like the hub
+  process, beside the running hub.
 - `agent-hub storage-reclaim [--table T ...] [--plain] [--lock-timeout-ms N]`: give the freed space back to the file
   system (`agent_hub.storage.reclaim`), as the owner (`AGENT_HUB_OWNER_DATABASE` only, like `agent-hub migrate`).
 
@@ -36,7 +36,6 @@ CLOCK = [system_clock]
 HIGHEST_BATCH = 100_000
 HIGHEST_PAUSE_MS = 60_000
 HIGHEST_LOCK_TIMEOUT_MS = 600_000
-HIGHEST_CLOSED_DAYS = 3650
 
 
 def _count(highest: int, lowest: int = 1) -> Any:
@@ -62,12 +61,7 @@ def cleanup_command(args: argparse.Namespace) -> int:
     except PoolTimeout:
         print("agent-hub: the hub database is not reachable", file=sys.stderr)
         return EXIT_UNAVAILABLE
-    settings = cleanup.Settings(
-        keep=config.context_keep,
-        closed_days=args.closed_days or config.context_closed_days,
-        batch=args.batch,
-        pause_ms=args.pause_ms,
-    )
+    settings = cleanup.Settings(batch=args.batch, pause_ms=args.pause_ms)
     try:
         run = cleanup.Run(pool=pool, now=CLOCK[0](), settings=settings, out=sys.stdout)
         cleanup.cleanup(run, tuple(args.phase or cleanup.DEFAULT_PHASES), kinds=args.kinds)
@@ -101,7 +95,7 @@ def reclaim_command(args: argparse.Namespace) -> int:
 
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     """Add `storage-cleanup` and `storage-reclaim`."""
-    parser = subparsers.add_parser("storage-cleanup", help="remove the stored backlog beyond the storage rules once")
+    parser = subparsers.add_parser("storage-cleanup", help="remove the stored screen content once (rule E-46)")
     parser.add_argument(
         "--phase",
         action="append",
@@ -113,12 +107,6 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
         "--pause-ms", type=_count(HIGHEST_PAUSE_MS, 0), default=cleanup.DEFAULT_PAUSE_MS, help="pause between batches"
     )
     parser.add_argument("--kinds", action="store_true", help="also report events and bytes per event kind")
-    parser.add_argument(
-        "--closed-days",
-        type=_count(HIGHEST_CLOSED_DAYS),
-        default=None,
-        help="checkpoints of tasks closed this many days ago go (default AGENT_HUB_CONTEXT_CLOSED_DAYS)",
-    )
     parser.set_defaults(handler=cleanup_command)
     vacuum = subparsers.add_parser(
         "storage-reclaim", help="give freed space back to the file system (owner role, AGENT_HUB_OWNER_DATABASE)"

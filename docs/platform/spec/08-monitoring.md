@@ -203,9 +203,12 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 
 - Outbox item `metrics` (`03-api.md` §6.1) with samples of the device, its VMs and sessions → `metric_sample`
   (raw, 7 h since HOT-37) → 5-minute `metric_rollup` (avg/max, 90 days) built by a hub background task every 5 min.
+  These spans bound what the charts load, not what is stored (rule [E-66](../KONZEPT.md#e-66),
+  [ADR-111](../adr/111-bounded-hub-storage.md) §7): older raw samples move into `metric_sample_removed`, older rollups
+  into `metric_rollup_removed` (`02-data-model.md` §2.10), which no API reads.
 - The same pass folds the rollups of sessions and work VMs that became final into `metric_total` (CPU and memory per
-  entity, kept after the rollups) and adds their network egress to `reservation_counter`; raw samples are pruned only
-  up to what was folded, none before the first fold (ADR-477 §2 and §7).
+  entity, kept after the rollups) and adds their network egress to `reservation_counter`; raw samples leave the live
+  table only up to what was folded, none before the first fold (ADR-477 §2 and §7).
 - A work VM that does not run (`stopping`, `stopped`, `deleting`) is sampled for its sizes (`13-work-vm.md` §10); its
   samples stay raw samples and never reach a rollup, so they add no runtime, CPU or memory to a task
   (`rollup.WORKVM_RAN`).
@@ -261,7 +264,7 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
   admission judges holds it back), and whether it is a refused session's hold (the hub places its next attempt, here
   or on another device, unless the session was placed here meanwhile). No name, no title, no text.
 - The hub keeps the newest queue of each device (`device_vm_queue`, `02-data-model.md` §2.8; an older sample never
-  replaces it) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`). A device that
+  replaces it; a replaced queue is kept in `hub.row_history`, rule E-66) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`). A device that
   never reported one has no queue: the display says "not available", never "nobody waiting".
 - The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,
   longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs;
@@ -433,8 +436,10 @@ The hub accepts at most 64 views and 8 KiB per report, clamps each view's values
 `hub.ui_health_daily` per UTC day, version and view type (`reports` counts the reports). Nothing about the sender is
 stored (no user, org, device, address); only the version the hub serves (its own, the web client's `config.version`)
 is kept by name, every other version (a tab of an older build, an invented one) counts as `other`; the reports of a
-day are added under an advisory lock of that day; rows older than 90 days are deleted (job
-`telemetry.ui_health_purge`, hourly); the anonymous rate limit (30/min per source: an IPv4 address or an IPv6 /64 network) applies. With very few users a day's counter may in practice belong to one
+day are added under an advisory lock of that day; the rows are kept (rule [E-66](../KONZEPT.md#e-66): no job deletes
+them, and the trigger `ui_health_daily_kept` turns a delete of the previous hub code into nothing) and every org export
+carries them complete (hub-wide);
+the read below still covers at most 90 days; the anonymous rate limit (30/min per source: an IPv4 address or an IPv6 /64 network) applies. With very few users a day's counter may in practice belong to one
 person; it still names no person, task or content.
 
 Platform operators (`platform:inviter`) read the counters with `GET /v1/platform/ui-health?days=` (1–90, default 7;

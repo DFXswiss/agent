@@ -1,9 +1,10 @@
 # ADR-111: A checkpoint holds only what git does not hold
 
 Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert); addendum 2026-12-08 (dead space and
-autovacuum, no file history, 32 MiB per checkpoint, no Git bundles)
+autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); the deletion rule of 1 December is replaced by
+[E-66](../KONZEPT.md#e-66) (section 7, 2026-12-08)
 
-- [KONZEPT](../KONZEPT.md): –
+- [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
 
 Changes the checkpoint content of [ADR-072](072-session-context-resume.md) §2 and §6. Keeps the zero-knowledge hub of
@@ -55,13 +56,16 @@ the database.**
   under a key of its own (ADR-072 §3), the hub cannot share chunks without learning which parts of two workspaces are
   equal, and a chain of deltas would have to be kept whole until the next full checkpoint.
 - **How many.** `AGENT_HUB_CONTEXT_KEEP` is **1** per task since part 2 (the owner's rule of 1 December: only what a
-  continuation needs is kept, and it needs the newest checkpoint; part 1 kept 3 as a fallback). A newest checkpoint
+  continuation needs is kept, and it needs the newest checkpoint; part 1 kept 3 as a fallback). Since E-66 (section 7)
+  this is the number a reader sees: the older checkpoints move into the archive `hub.context_object_removed` /
+  `hub.context_chunk_removed` instead of being deleted; "pruned" and "deleted" below mean this move. A newest checkpoint
   that does not restore takes the documented emergency path (`context_missing`, ADR-072 §7), as before when all three
   failed; the runner's local cache keeps the previous one on the device that took it. A checkpoint the hub pinned for a
   successor after a device failure (`session.restore_object`, ADR-087 §3) is never pruned before that successor has completed one of its
   own.
-- **Closed tasks.** A closed task is not continued unless someone reopens it with a prompt. Its checkpoints are deleted
-  `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **30**) days after closing (job `storage.context_retention`, hourly, one
+- **Closed tasks.** A closed task is not continued unless someone reopens it with a prompt. Its checkpoints leave the
+  live tables (since E-66: move into the archive, section 7) `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default **30**) days
+  after closing (job `storage.context_retention`, hourly, one
   object per transaction; the delete repeats the condition in the same statement, so a task reopened meanwhile keeps
   them). Reason: a follow-up of a closed task - a review comment, a failed release - comes within
   days; four weeks cover a review cycle and a release with margin, and with the reference the checkpoints of that
@@ -69,10 +73,12 @@ the database.**
   before (ADR-072 §1); after it the new main session takes the documented path `context_missing` - it reads the task's
   messages, and its repositories are where the task left them on GitHub (branch, pull request). Idle and failed tasks
   keep their checkpoints: they are not ended ("Retry" and the next prompt continue them).
-- **One-time cleanup.** `agent-hub storage-cleanup` applies the rules once to the stored backlog, beside the running hub,
-  as its writer role: the checkpoints beyond `KEEP` and those of tasks closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago (or
-  `--closed-days` ago, for an operator who must free space sooner), one object per transaction with a pause between
-  batches; it prints the size of the database and of every table before and after.
+- **One-time cleanup (until E-66).** `agent-hub storage-cleanup` applied the rules once to the stored backlog, beside
+  the running hub, as its writer role, one object per transaction with a pause between batches, and printed the size of
+  the database and of every table before and after. Since E-66 (section 7) its phases for checkpoints, receipts and
+  samples, its option for the closed days and the keep and closed-days fields of its settings are gone: the jobs move
+  such rows into the archives, which frees no disk, so a one-time run would gain nothing. Only the phases `terminal`
+  and `browser` (section 2) remain; its settings are the batch and the pause.
 - **Giving the space back.** `agent-hub storage-reclaim` runs `VACUUM (FULL, ANALYZE)` table by table as the owner,
   each statement with a `lock_timeout` (default 5 s; a busy table is skipped and reported). Chosen over `pg_repack`:
   after the cleanup the checkpoint tables hold little, so the exclusive lock lasts about a minute per GB that remains,
@@ -108,7 +114,14 @@ after the action (ADR-085). `hub.prune_browser` (migration 0051) removes such ev
 account, and `agent-hub storage-cleanup --phase browser` runs it; no default run includes that phase, no job calls
 it, and the browser keeps recording. Whether these pictures go is the owner's decision.
 
-### 3. No full copies of outputs; passing-through rows go (part 2)
+Under E-66 the removal of `session.terminal` events and the prepared removal of `browser.action` events are a recorded
+exception, not changed by section 7: E-46 orders the deletion of recordings, E-66 forbids the hub to delete. The owner
+decides between the two ([KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)); until then both phases stay as
+described here.
+
+### 3. No full copies of outputs; passing-through rows leave the live tables (part 2)
+Since E-66 (section 7) every "go", "pruned" and "retention" of this section means a move into the table's archive
+`hub.<table>_removed`; nothing is deleted.
 - **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary`, `input_summary` and a file's
   `patch` at 8192 characters (`agent_runner.sessions.clip.cap`, marked). The full content stays in the session's
   transcript, its workspace and git. **`workvm.run`** keeps the first 2048 and the last characters of a job's output
@@ -129,7 +142,9 @@ it, and the browser keeps recording. Whether these pictures go is the owner's de
 - **Every table has a named bound** (`agent_hub.storage.bounds.BOUNDS`: `retention`, `latest`, `entity` or `record`
   with its rule). `tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an
   entry, and for a table that grows with time (`event`, the checkpoint tables, receipts, samples, rollups) without a
-  `retention`: a new table cannot be merged without its rule.
+  `retention`: a new table cannot be merged without its rule. Since E-66 `retention` bounds what readers load (the
+  live table), not what is stored; `agent_hub.storage.history` names for every table how what the hub removes or
+  overwrites is kept (section 7), and its guard test fails for a table without an entry.
 - **Database size per active task**: the job `storage.textfile` writes `agent_hub.prom` every minute into
   `AGENT_HUB_TEXTFILE_DIR` (the hub host's node_exporter textfile directory, like the runner's file) with the database
   and table sizes, the active (not closed) tasks and `agent_hub_database_bytes_per_active_task`. The alert rule
@@ -146,14 +161,79 @@ chain is never shortened (ADR-063). The audit table (224 MB, 300 000 rows) is th
 changed. Its growth is one row per distinct read in five minutes, not per request.
 
 ### 6. Measured (part 2)
+Measured before E-66: since section 7 `test_measured_sizes` runs only the phase `terminal` and asserts that the
+checkpoints, receipts and samples stay as they are; the figures below are those of part 2.
 `test_measured_sizes` at 1/100 of the production hub of 1 December, sizes after `VACUUM FULL` before and after the
-cleanup (`--closed-days 1`): `context_chunk` 102.6 → 13.8 MB, `event` 74.4 → 18.2 MB, `outbox_receipt` 6.3 → 0.08 MB,
+cleanup of that time (closed days 1): `context_chunk` 102.6 → 13.8 MB, `event` 74.4 → 18.2 MB, `outbox_receipt` 6.3 → 0.08 MB,
 `metric_sample` 4.3 → 0.6 MB; together 187.6 → 32.8 MB. What remains: one checkpoint per open task, still the full
 archive of before part 1 until the task takes its next (reduced) checkpoint; the sealed tool, file and run events
 already stored (no terminal event remains, rule E-46). At full size that is about 3.3 GB right after the cleanup, plus
 the audit (224 MB), going down as the open tasks take new checkpoints; growth from then on is the tasks' own work.
 
+### 7. The hub does not delete (E-66, 2026-12-08)
+The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented on 8 December, replaces the rule of
+1 December (*what is a copy, derivable or only passing through is not kept*) for the data the hub receives:
+
+- **Bounds are on what readers load, not on what is stored.** The live tables keep their rows, columns, indexes and
+  readers, and the retention jobs of sections 1 and 3 stay, as **move** jobs: a row that leaves `context_object`,
+  `context_chunk`, `attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup` or
+  `request_nonce` is moved into its typed archive twin `hub.<table>_removed` (migration `20261210092541_removed_archives`). No API reads an archive.
+- **Every other delete or overwrite is kept by a trigger.** `hub.keep_row()` copies the old row into the append-only
+  table `hub.row_history` before a delete or update of a kept table loses it (migration `20261210092540_row_history`), also for
+  older hub code during a rollout and for `ON DELETE CASCADE` children. A removed passkey, credential, agent or link
+  stays unusable; only its data stays. Secret columns are never copied. The triggers are named `<table>_history` and
+  `<table>_removed`; their functions run `SECURITY DEFINER`, and the writer holds only `SELECT` on the keep tables, so
+  the hub code cannot write or forge a kept row (`02-data-model.md` §2.10).
+- **The list.** `agent_hub.storage.history` names every hub table as kept (`HISTORY` or archive) or exempt with its
+  reason; a guard test enforces it. The exempt places (secret material, the content of deleted community messages,
+  the recordings of section 2, data derived at run time or held elsewhere, and past migrations) are listed with their
+  reasons in [KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen).
+- **No disk is freed.** `agent-hub storage-cleanup` keeps only the phases `terminal` and `browser`; `storage-reclaim`
+  gives back only what those and `VACUUM` free.
+
+**Growth.** Without deletion the database grows. Figures from this repository: the database grew from 11 to 14 GB
+in 3 h 40 min on 30 November (about 0.8 GB/h at the checkpoint sizes of that day; data disk 95 % full; section
+"Context"); the measurement of 1 December (`tests/platform/hub/storage/test_measured_sizes.py`): `context_chunk`
+9.8 GB in 5200 chunks, `event` 6.4 GB, `outbox_receipt` 683 MB for 3.6 million rows of 7 days, `metric_sample` 484 MB
+for 1.15 million rows of 48 hours; quota readings every 15 minutes (`agent_hub/subscriptions/history.py`), device
+samples every 15 s ([08-monitoring.md](../spec/08-monitoring.md)). Expected growth per day of what is now kept
+(rows a day = cadence × count; bytes = rows × the row size):
+
+| Table (what writes) | Rows per day | Bytes per day | Basis |
+|---|---|---|---|
+| `outbox_receipt_removed` | about 514 000 | about 98 MB | 3.6 million rows / 683 MB in the 7 days the receipts were kept on 1 December (`test_measured_sizes.py`; section 3) |
+| `metric_sample_removed` | about 575 000 | about 242 MB, up to about 259 MB | 1.15 million rows / 484 MB in the 48 h the samples were kept on 1 December (same; 420 B a row); the CPU health of `20261210090918_cpu_health` adds at most about 30 B a row (four `real`, one `bigint`, `cpu_probe`; NULL for devices and sessions), at most about 17 MB a day |
+| `metric_rollup_removed`, from day 90 | about 28 800 | about 12 MB, up to about 16 MB | 575 000 samples a day / 5 760 samples per entity a day (one per 15 s, `agent_runner/metrics/tasks.py:30`) = about 100 entities × 288 five-minute buckets; 420 B a row like a sample (a rollup has as many columns); `20261210090918_cpu_health` adds 24 columns of the CPU health and the memory inside a VM (16 `real`, 8 `bigint`), at most 128 B a row, about 3.7 MB a day |
+| `context_object_removed`, `context_chunk_removed` | – | unknown; at most about 19 GB | 0.8 GB/h × 24 h at the full checkpoints of 30 November (section "Context"); checkpoints are smaller since section 1, and the repository has no figure for them since - the main risk, measured before the rollout |
+| `request_nonce_removed` | one per signed request | about 0.2 KB per signed request, kept for ever and exported with the owner of its key | every signed request inserts one nonce (`agent_hub/auth/gate.py:146` → `agent_hub/http/nonces.py:26-35`), which moves to the archive 600 s later; row from the column list: tuple header 24 B, `removed_seq` 8, `removed_at` 8, `seen_at` 8, `key_id` (`session.` and 32 hex, about 41 B), `nonce` (about 23 B) plus the primary key and the `(owner_kind, owner_id)` index plus `owner_kind`/`owner_id`, about 0.2 KB. The repository has no count of signed requests: the audit (300 000 rows, 224 MB, section 5) is no proxy, because it writes one `read.<resource>` row per distinct read in 300 s and none for most writes of a device |
+| `row_history`: `usage_counter` (`context_used_tokens` and the other latest values) | at most 8 640 per session that makes requests all day | at most 2.9 MB per such session | one `usage` item per session at most every 10 s (`agent_runner/model/merge.py:53`, `WINDOW_S`), each an UPSERT that sets the latest values (`agent_hub/usage/outbox.py:82`, `UPSERT_COUNTER`); 0.33 KB a row |
+| `row_history`: `device.capacity` | at most 5 760 per device | at most 2.9 MB per device | a heartbeat every 15 s (`agent_hub/scheduler/jobs.py:6`, 03-api.md §6.2) writes the capacity only when it changed (`agent_hub/stream/presence.py:160-163`); 0.5 KB a row (the capacity object of about ten counters) |
+| `row_history`: `device_vm_queue` | at most 5 760 per device | at most about 115 MB per device whose full queue changes at every sample; 0 while it is empty or unchanged | one device sample every 15 s (`agent_runner/metrics/tasks.py:30`) replaces the queue, a row only when `counts` or `entries` changed; up to 100 entries of about 0.2 KB (kind, task, size, since, reason), about 20 KB a row before TOAST compression |
+| `row_history`: session placement | 1 per placement, plus 1 per wait, retry or move, plus 1 per release request, answer or clearing of a capacity move and 1 per change of a task's move marks | about 0.4 KB per placement | the watched placement and release columns of `session` (`agent_hub.storage.history.SESSION_PLACEMENT`, `SESSION_RELEASE`) and `moved_at`, `move_after_turn` of `task` |
+| `row_history`: quota readings | at most 96 per window of a primary record (`five_hour`, `seven_day`, `weekly:<model>`), per further subscription and per platform device | about 34 KB per window, 58 KB per further subscription, 96 × (0.2 + 0.3 per token file) KB per platform device | a reading every 900 s (`agent_runner/quota/subscription.py:79`, `agent_runner/quota/operator.py:29`), a row only when a watched value changed; 0.35 KB (one window), 0.6 KB (the windows of a subscription) |
+| `row_history`: `subscription_sample`, `operator_sample`, from day 90 | 96 per subscription or token file (at most 288) | about 86 KB per subscription or file (at most 0.26 MB) | one sample per reading (900 s) in a 300 s bucket (`agent_hub/subscriptions/history.py:18-20`, `:65`), leaving the live table after 90 days; 0.9 KB a row (reading, state, `fable_state`) |
+| `row_history`: every other table | one per change a person or device makes (sign-in, record, link, setting, mute) | small against the rows above | one row per change |
+
+Row sizes of `row_history` follow from its column list (`02-data-model.md` §2.10): about 210 B in the table (tuple
+header 24 B, `id` 16, `sel_id` 16, `changed_at` 8, `xact` 8, the short texts, `row_key` as jsonb about 50-60 B) and
+about 120 B in its three indexes, plus the jsonb of the changed values (about 45 B for one number, more for objects).
+The repository names no count of signed requests, working sessions, devices, owners or subscriptions of the production hub: the
+operator multiplies the figures per unit by the counts of the deployment. Together without the checkpoints: about
+352 MB a day, up to about 373 MB with the CPU health (receipts, samples, from day 90 rollups) plus per working session up to 2.9 MB, per device up to
+2.9 MB (and up to 115 MB with a busy start queue), per further subscription about 0.06 MB and per primary record
+about 0.03 MB per window (0.1 MB with three windows), from day 90 another 0.09 MB per subscription.
+
+**Rollout.** Before deploying, the operator measures the daily sum of the sizes in `session.context_saved` of the
+audit, the counts the table needs (working sessions, devices, subscriptions) and the free disk of the hub, and sizes the
+data disk for the expected growth ([runbooks/hub-storage.md](../runbooks/hub-storage.md) §6). During the rollout the
+export of the previous hub code refuses to run against the new schema (its rules do not know the new tables) until the
+new code runs - as with every new table; take the export before the migration or after the new code is up. A restore
+from several export files keeps only the newest version of a row in its merge (`agent_hub.backup.restore.merged_sql`);
+the older versions travel inside the export as `row_history`.
+
 ## Consequences
+- Since E-66 (section 7) nothing of the consequences below frees disk except the phases `terminal` and `browser`;
+  "gives back" and "go" mean that the rows leave the live tables for their archive.
 - The checkpoint tables stop growing with the size of the repositories; they grow with the work done in the sessions
   and give the checkpoints of closed tasks back after 30 days. Existing full checkpoints are replaced by small ones as
   the tasks go on (one per task since part 2) or go with the cleanup.

@@ -1,21 +1,20 @@
 """Retention of the context checkpoints (HOT-37, ADR-111 section 1).
 
-The commit of a checkpoint deletes what it supersedes (`agent_hub.contexts.store.commit`). Two things are left here:
-
-- **Closed tasks** (`closed`). A task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago loses its
-  checkpoints and its logs (the full outputs of test runs and work VM jobs, ADR-080; since HOT-37 part 2). A prompt
-  to it later starts the documented emergency path (`context_missing`: the new session reads the task's messages,
-  ADR-072 section 7) instead of the original conversation. The job `storage.context_retention` deletes them.
-- **Superseded checkpoints** of the stored backlog (`superseded`): what the commit rule deletes - the complete
-  checkpoints of a task beyond `AGENT_HUB_CONTEXT_KEEP` - unless a successor still waits to restore it
-  (`agent_hub.contexts.store.UNPINNED`). The commits keep the rule; the cleanup (`agent_hub.storage.cleanup`) applies
-  it once to the backlog (a task whose last commit happened before a change of the setting).
+The commit of a checkpoint deletes what it supersedes (`agent_hub.contexts.store.commit`). One thing is left here:
+**closed tasks** (`closed`). A task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago loses its
+checkpoints and its logs (the full outputs of test runs and work VM jobs, ADR-080; since HOT-37 part 2). A prompt to
+it later starts the documented emergency path (`context_missing`: the new session reads the task's messages, ADR-072
+section 7) instead of the original conversation. The job `storage.context_retention` removes them.
 
 A `Rule` is the condition on the checkpoint `o`. `find` lists a batch of objects it holds for; `delete` removes them
 one per transaction (their chunks follow by cascade, so a long run never holds a long lock) and **repeats the
 condition in the same statement**: an object for which it no longer holds - its task was reopened, a successor pinned
 it, a newer checkpoint went - stays. The closed task's row is locked for share in that statement, so a reopening that
 runs at the same time is waited for and then seen.
+
+A removed object and its chunks move to `hub.context_object_removed` and `hub.context_chunk_removed` (rule E-66,
+migration `20261210092541_removed_archives`): no reader of a checkpoint finds it any more, so the bound of ADR-111
+holds for what the readers load, and nothing is lost.
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.contexts.store import UNPINNED
 from agent_hub.db.pool import transaction
 from agent_hub.storage.counts import Pruned
 
@@ -52,18 +50,6 @@ def closed(cutoff: datetime) -> Rule:
         "o.kind <> 'workspace' AND EXISTS (SELECT 1 FROM hub.task t WHERE t.id = o.task_id AND t.state = 'closed'"
         " AND t.closed_at < %(cutoff)s FOR SHARE)",
         {"cutoff": cutoff},
-    )
-
-
-def superseded(keep: int) -> Rule:
-    """Complete checkpoints the commit rule supersedes (module docstring)."""
-    return Rule(
-        "o.kind = 'context' AND o.state = 'complete'"
-        " AND (SELECT count(*) FROM hub.context_object n JOIN hub.session ns ON ns.id = n.session_id"
-        " JOIN hub.session s ON s.id = o.session_id WHERE n.task_id = o.task_id AND n.kind = 'context'"
-        " AND n.state = 'complete' AND (ns.created_at, ns.id, n.id) > (s.created_at, s.id, o.id)) >= %(keep)s"
-        " AND " + UNPINNED,
-        {"keep": keep},
     )
 
 

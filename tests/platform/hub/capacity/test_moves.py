@@ -1758,6 +1758,38 @@ def test_the_round_asks_a_task_waiting_for_its_move_after_a_turn_without_the_coo
     assert moves.mark(session).target == moves.room.id
 
 
+def test_a_new_request_keeps_the_mark_and_the_move_after_turn_it_replaces(moves: Moves) -> None:
+    """KONZEPT E-66 (20261210092540_row_history): a new request clears the task's `move_after_turn` and replaces the
+    session's answered mark; `hub.row_history` keeps the values it replaced, while the readers see only the new mark."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    moves.answer(session, "busy")
+    moves.desk.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", moves.now(), task)
+    moves.desk.hub.clock.advance(20)
+    moves.make_short()
+    assert moves.run() == 1
+    mark = moves.mark(session)
+    assert (mark.open, mark.outcome) == (True, None)
+    assert moves.desk.rows("SELECT move_after_turn FROM hub.task WHERE id = %s", task) == [(None,)]
+    replaced = [
+        values
+        for (values,) in moves.desk.rows(
+            "SELECT old_values FROM hub.row_history WHERE table_name = 'session' AND op = 'update'"
+            " AND row_key ->> 'id' = %s AND old_values ? 'release_outcome' ORDER BY changed_at, id",
+            str(session),
+        )
+    ]
+    assert any(v["release_outcome"] == "busy" and v["release_closed_at"] is not None for v in replaced), replaced
+    kept = moves.desk.rows(
+        "SELECT old_values ->> 'move_after_turn' IS NULL, sel_kind, sel_id::text FROM hub.row_history"
+        " WHERE table_name = 'task' AND op = 'update' AND row_key ->> 'id' = %s ORDER BY changed_at, id",
+        str(task),
+    )
+    # the first row is the test's own setting of the mark (it replaced NULL), the second the request's clearing
+    assert kept == [(True, "task", str(task)), (False, "task", str(task))]
+
+
 def test_the_bound_per_round_counts_the_marks_of_every_hub_process(moves: Moves) -> None:
     """`REBALANCE_PER_ROUND` counts the marks requested for the short device within the last `INTERVAL_SECONDS`
     under the audit lock: a second process's round right after the first asks nothing more; the next round asks

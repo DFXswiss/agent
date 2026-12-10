@@ -20,6 +20,7 @@ from agent_hub.modes import catalog
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.kept import history
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows, frames
@@ -132,6 +133,11 @@ def test_a_writer_switches_a_mode_on_and_off(ops: Ops, published: MemoryPublishe
     assert _delete(ops, task).status_code == 200  # off already: unchanged
     assert len(audit_rows(ops.desk, "task.mode_off")) == 1
     assert _put(ops, task).json()["mode"]["way"] == "web"  # on again
+    # rule E-66: the switch-on cleared the reason of the switch-off; the cleared reason is kept in row_history
+    kept = history(ops.desk.hub.pool, "task_mode")
+    assert [(row[0], row[2]) for row in kept] == [("update", {"reason": None}), ("update", {"reason": "person"})]
+    assert {(row[3], row[4]) for row in kept} == {("task", task)}
+    assert "reason" not in _task(ops, task)["modes"][0]
 
 
 def test_refusals_of_the_person_routes(ops: Ops) -> None:

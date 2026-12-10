@@ -660,7 +660,8 @@ groups:
           description: >-
             agent_hub_database_bytes_per_active_task is above 50 MiB for 30
             minutes. A table without a working bound grows (HOT-37): look at
-            agent_hub_table_bytes and run agent-hub storage-cleanup.
+            agent_hub_table_bytes. The keep tables (row_history and the
+            *_removed archives) grow by rule E-66 and are never cleaned up.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }

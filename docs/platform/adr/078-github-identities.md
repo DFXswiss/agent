@@ -144,7 +144,8 @@ An explicit choice (1–3) that H may not use is rejected (`identity_forbidden`,
 does not open is `github_not_connected` and held like a missing connection (ADR-066), and so is a default whose
 record cannot be opened yet (for example before the device received the key's epoch): reconnecting the account
 restores the same record ID (§1), or a writer changes the task's choice. A default that H may not use is skipped. The
-hub deletes defaults together with their record. Without any usable identity the operation is held for the
+hub deletes defaults together with their record (since rule [E-66](../KONZEPT.md#e-66) the live rows go, and the
+record's metadata, its defaults and enablements stay in `hub.row_history`, never the sealed `ct`). Without any usable identity the operation is held for the
 connection as before (E-05) - on a device that may receive H's credential key (a `cred` reader of H in the verified
 logs, judged again after bringing the logs up to the hub's heads); on any other device H's connection can never
 arrive, and the operation is rejected at once with `identity_unavailable`, naming the causes and their repairs
