@@ -20,9 +20,9 @@ Interface:
   most every 10 s and before any other hook or state record of the session; ``insert`` returns the head for a counted
   record. ``flush_summaries(every=False)`` writes the due summaries (all with ``every``); ``wait_closed(timeout)``
   waits for ``close()`` (the ticker of ``control_routes/hook_summary.py``)
-* with ``Journal.sealer`` the body of a session's record is stored sealed under the session's journal key
-  (``journalseal``, ADR-776 section 4: ``{"sealed": text}``, opened only by the runner); a session whose encrypted
-  folder is locked writes only its state and error records (``folder_locked`` for any other)
+* with ``Journal.sealer`` the body of a session's record of a kind with content is stored sealed under the session's
+  journal key (``journalseal``, ADR-776 section 4: ``{"sealed": text}``; ``Journal.body`` opens it where the guest
+  reads it back); a session whose encrypted folder is locked writes no such record (``folder_locked``)
 * ``Journal.read(after, limit, wait) -> (records, head)`` - records with ``seq > after`` ascending; waits up to
   ``wait`` seconds for the first record (long poll), returns early on ``close()``
 * ``Journal.ack(through)`` - marks records ``seq <= through`` acknowledged (``state_conflict`` if beyond the head);
@@ -295,6 +295,13 @@ class Journal:
         self._head = seq
         self._appended = True
         return seq
+
+    def body(self, session_id: str | None, kind: str, stored: str) -> Any:
+        """A stored body as the guest reads it back: a sealed one opened with the session's key (``journalseal``; an
+        empty object when it does not open), any other parsed."""
+        if session_id is None or self.sealer is None:
+            return json.loads(stored)
+        return self.sealer.body(session_id, kind, stored)
 
     def append(self, kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
         with self.transaction() as db:

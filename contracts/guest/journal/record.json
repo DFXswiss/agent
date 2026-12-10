@@ -1171,14 +1171,7 @@
               "const": "session.state"
             },
             "body": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/body_session_state"
-                },
-                {
-                  "$ref": "#/$defs/body_sealed"
-                }
-              ]
+              "$ref": "#/$defs/body_session_state"
             }
           },
           "required": [
@@ -1351,14 +1344,7 @@
               "const": "session.tools_ready"
             },
             "body": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/body_session_tools_ready"
-                },
-                {
-                  "$ref": "#/$defs/body_sealed"
-                }
-              ]
+              "$ref": "#/$defs/body_session_tools_ready"
             }
           },
           "required": [
@@ -1387,14 +1373,7 @@
               "const": "session.pr_missing"
             },
             "body": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/body_session_pr_missing"
-                },
-                {
-                  "$ref": "#/$defs/body_sealed"
-                }
-              ]
+              "$ref": "#/$defs/body_session_pr_missing"
             }
           },
           "required": [
@@ -1423,14 +1402,7 @@
               "const": "usage"
             },
             "body": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/body_usage"
-                },
-                {
-                  "$ref": "#/$defs/body_sealed"
-                }
-              ]
+              "$ref": "#/$defs/body_usage"
             }
           },
           "required": [
@@ -1603,14 +1575,7 @@
               "const": "ping.delivered"
             },
             "body": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/body_ping_delivered"
-                },
-                {
-                  "$ref": "#/$defs/body_sealed"
-                }
-              ]
+              "$ref": "#/$defs/body_ping_delivered"
             }
           },
           "required": [
@@ -1718,14 +1683,7 @@
               "const": "metrics"
             },
             "body": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/body_metrics"
-                },
-                {
-                  "$ref": "#/$defs/body_sealed"
-                }
-              ]
+              "$ref": "#/$defs/body_metrics"
             }
           },
           "required": [
@@ -1761,14 +1719,7 @@
               "const": "guest.error"
             },
             "body": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/body_guest_error"
-                },
-                {
-                  "$ref": "#/$defs/body_sealed"
-                }
-              ]
+              "$ref": "#/$defs/body_guest_error"
             }
           },
           "required": [
@@ -2303,7 +2254,7 @@
     },
     "body_sealed": {
       "type": "object",
-      "description": "the body of a record of a session with a journal key, sealed by the guest under that key (agent_guest.journalseal, ADR-776 section 4): v1. and base64url of nonce, ciphertext and tag; only the runner opens it",
+      "description": "the body of a record of a kind with content of a session with a journal key, sealed by the guest under that key (agent_guest.journalseal, ADR-776 section 4): v1. and base64url of nonce, ciphertext and tag; the kinds of codes, times, IDs and counts stay in clear",
       "properties": {
         "sealed": {
           "type": "string",

@@ -297,23 +297,27 @@ its directory went, and the cached chunk left in place, open with no key after t
   space and of a deleted VM's disk in the host's free space are ciphertext no key opens. The guest journal of the VM
   (one SQLite file of every session, outside the folders) holds what a session's records carry - output, tool calls,
   hook events, requests, the answers of its operations - so its content is sealed too (`agent_guest.journalseal`): the
-  body of every record of a session with a folder key, `pending.request`, `pending.answer` and the sender line
+  body of every record of a kind with content of a session with a folder key (all but the kinds of codes, times, IDs
+  and counts, `journalseal.CLEAR_KINDS`: states, errors, usage), `pending.request`, `pending.answer` and the sender line
   `prompt_registry.speaker` under the session's journal key, HKDF-SHA256 of its folder key, and the prompt digest
   `prompt_registry.sha256` keyed with it. The guest keeps that key in the session's encrypted base (`journal.key`,
   root's, 0400): readable while the kernel holds the folder key, across restarts of the control process, gone with
   the purge. The cipher uses the standard library only, as every guest module (the kernel's AEAD socket `algif_aead`
   is disabled in the Ubuntu image): a SHAKE256 keystream under the key and a random nonce, the construction of KMAC
   (NIST SP 800-185), with HMAC-SHA256 over the session, the record's kind or column, the nonce and the ciphertext,
-  checked before anything is decrypted. Only the runner opens a sealed record (`agent_runner.sessions.sealed`, from
-  the task's key, before the record's handler); one that does not open is skipped like an invalid record. A session
-  whose folder is encrypted but locked (a VM restarted before the session's resume) writes only its state and error
-  records, codes and times in clear - its agent cannot read its folder, so it has no content - and anything else is
-  refused (`folder_locked`). So the rows the purge zeroes, the pages SQLite freed before, the WAL frames before a
+  checked before anything is decrypted. The runner opens a sealed record with the key it derives from the task's key
+  (`agent_runner.sessions.sealed`, before the record's handler; one that does not open is skipped like an invalid
+  record), the guest only where it reads such a record back itself (its counters, its transcript reader:
+  `Journal.body`). A session whose folder is encrypted but locked (a VM restarted before the session's resume, or one
+  whose folder the guest locked for its purge or removal) has no content - its agent cannot read its folder - so a
+  record with content is refused (`folder_locked`), and so are a pending call, a late answer and a prompt registration
+  of it (`not_found`): nothing of it is written in clear. So the rows the purge zeroes, the pages SQLite freed before, the WAL frames before a
   checkpoint and their blocks in the VM disk's free space hold of a session's content only ciphertext the destroyed
   task key opened. What stays outside: the guest's metadata of a session (IDs, digests, the fact lines of its harness,
   a pending notice) in its meta directory, and of its journal rows the sequence numbers, times, kinds, session and
-  prompt IDs, the state of a pending call, the draft pull-request state of its task (repository names, pull request
-  numbers) and the records written before this change or for a session without a folder key, which the purge zeroes
+  prompt IDs, the records of `CLEAR_KINDS`, the state of a pending call, the draft pull-request state of its task
+  (repository names, pull request numbers) and the records written before this change or for a session without a
+  folder key, which the purge zeroes
   (§2 step 2); and on a work VM what the task installs or writes outside
   those directories (`/usr`, `/etc`, `/opt`, package caches, other services' data under `/var/lib`). A guest of an older
   golden gets no key and keeps its folders as before (its guest version names it); a VM of an older work image keeps

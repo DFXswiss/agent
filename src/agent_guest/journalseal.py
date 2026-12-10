@@ -21,12 +21,14 @@ the tag is HMAC-SHA256(authentication key, ``VERSION`` || len(aad) || aad || non
 anything is decrypted (encrypt-then-MAC). The associated data binds a sealed text to its session and its purpose (the
 record's kind, or the column), so it opens nowhere else. Text form: ``v1.`` + base64url(nonce || ciphertext || tag).
 
-**Records.** A sealed record keeps ``seq``, ``ts``, ``session_id`` and ``kind`` and has the body ``{"sealed": text}``
-(``envelope``); the runner opens it with the key it derives (``agent_runner.sessions.sealed``), the guest never reads
-it back. A session without a folder key (an older runner) is written as before. A session whose folder is encrypted but
-whose key file cannot be read (a restarted VM before the session's resume) can produce no content - its agent cannot
-read its folder - so only its state and error records (``LOCKED_KINDS``, codes and times only) are written, in clear;
-anything else is refused (``Locked``).
+**Records.** A record of a kind that carries content (every kind but ``CLEAR_KINDS``: output, tool calls, hook events,
+file changes, requests, reads, refusals, relays) keeps ``seq``, ``ts``, ``session_id`` and ``kind`` and has the body
+``{"sealed": text}`` (``envelope``); the runner opens it with the key it derives (``agent_runner.sessions.sealed``),
+the guest where it reads such a body itself (``Sealer.body``: the counters of ``metrics``, the transcript reader). The
+kinds of ``CLEAR_KINDS`` carry codes, times, IDs and counts only and stay in clear, so the guest's own queries on them
+(a refused prompt, a session's state) work as before. A session without a folder key (an older runner) is written as
+before. A session whose folder is encrypted but whose key file cannot be read (a restarted VM before the session's
+resume) can produce no content - its agent cannot read its folder - so a record with content is refused (``Locked``).
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import threading
 from collections.abc import Callable
@@ -50,8 +53,10 @@ NONCE_BYTES = 16
 TAG_BYTES = 32
 KEY_FILE = "journal.key"
 FIELD = "sealed"
-LOCKED_KINDS = frozenset({"session.state", "guest.error"})
-"""The kinds a session whose key file cannot be read may still write, in clear: codes and times, no content."""
+CLEAR_KINDS = frozenset(
+    {"session.state", "guest.error", "usage", "session.tools_ready", "session.pr_missing", "ping.delivered", "metrics"}
+)
+"""The kinds written in clear: codes, times, IDs and counts, no content of the session (``03-api.md`` section 7.2)."""
 ANSWER = "pending.answer"
 REQUEST = "pending.request"
 SPEAKER = "prompt.speaker"
@@ -184,6 +189,9 @@ class Sealer:
         self._is_encrypted = fscrypt.encrypted if encrypted is None else encrypted
         self._keys: dict[str, bytes] = {}
         self._plain: set[str] = set()
+        self._had_key: set[str] = set()
+        """Sessions this process knew a key of: once forgotten (purge, removal) they stay locked, also when their base
+        is gone, so nothing of them is written in clear afterwards."""
         self._lock = threading.Lock()
 
     def put(self, session_id: str, fs_key: bytes) -> bytes | None:
@@ -197,13 +205,16 @@ class Sealer:
         write_key(base, key)
         with self._lock:
             self._keys[session_id] = key
+            self._had_key.add(session_id)
             self._plain.discard(session_id)
         return key
 
     def forget(self, session_id: str) -> None:
-        """The session's folder is locked (its purge, or its removal after it ended): its key leaves this process."""
+        """The session's folder is locked (its purge, or its removal after it ended): its key leaves this process; the
+        session stays known as one with a key (``locked``)."""
         with self._lock:
-            self._keys.pop(session_id, None)
+            if self._keys.pop(session_id, None) is not None:
+                self._had_key.add(session_id)
             self._plain.discard(session_id)
 
     def key(self, session_id: str) -> bytes | None:
@@ -212,12 +223,14 @@ class Sealer:
             found = self._keys.get(session_id)
             if found is not None or session_id in self._plain:
                 return found
+            had_key = session_id in self._had_key
         base = self._session_dir(session_id)
         found = read_key(base)
         with self._lock:
             if found is not None:
                 self._keys[session_id] = found
-            elif not self._encrypted(base):
+                self._had_key.add(session_id)
+            elif not had_key and not self._encrypted(base):
                 self._plain.add(session_id)  # a folder never becomes encrypted later
         return found
 
@@ -230,28 +243,52 @@ class Sealer:
             return True
 
     def locked(self, session_id: str) -> bool:
-        """The session's folder is encrypted but its key cannot be read now."""
-        return (
-            self.key(session_id) is None
-            and session_id not in self._plain
-            and self._encrypted(self._session_dir(session_id))
-        )
+        """The session's folder is encrypted (or had a key in this process) but its key cannot be read now."""
+        if self.key(session_id) is not None:
+            return False
+        with self._lock:
+            if session_id in self._had_key:
+                return True
+            if session_id in self._plain:
+                return False
+        return self._encrypted(self._session_dir(session_id))
 
     def record(self, session_id: str, kind: str, text: str) -> str:
-        """The stored body of a record of the session: sealed with its key, in clear without one; ``Locked`` for a
-        kind with content of a session whose folder is locked (module docstring)."""
+        """The stored body of a record of the session: a kind with content sealed with its key, in clear without one;
+        ``Locked`` for such a kind of a session whose folder is locked; a kind of ``CLEAR_KINDS`` as it is (module
+        docstring)."""
+        if kind in CLEAR_KINDS:
+            return text
         key = self.key(session_id)
         if key is not None:
             sealed = seal(key, session_id, kind, text.encode("utf-8", "surrogatepass"))
             return '{"' + FIELD + '":"' + sealed + '"}'
-        if kind not in LOCKED_KINDS and self.locked(session_id):
+        if self.locked(session_id):
             raise Locked(session_id)
         return text
 
-    def column(self, session_id: str, purpose: str, text: str) -> str:
-        """A payload column of the session's rows: an envelope under its key, in clear without one."""
+    def body(self, session_id: str, kind: str, stored: str) -> Any:
+        """The body of a stored record as the guest reads it back: a sealed one opened (an empty object when it does
+        not open - the session's folder locked, or changed), any other parsed as it is."""
+        value = json.loads(stored)
+        text = sealed_text(value)
+        if text is None:
+            return value
         key = self.key(session_id)
         if key is None:
+            return {}
+        try:
+            return json.loads(open_text(key, session_id, kind, text))
+        except (SealError, UnicodeDecodeError, json.JSONDecodeError):
+            return {}
+
+    def column(self, session_id: str, purpose: str, text: str) -> str:
+        """A payload column of the session's rows: an envelope under its key, in clear for a session without one;
+        ``Locked`` for a session whose folder is locked (the caller refuses the write)."""
+        key = self.key(session_id)
+        if key is None:
+            if self.locked(session_id):
+                raise Locked(session_id)
             return text
         sealed = seal(key, session_id, purpose, text.encode("utf-8", "surrogatepass"))
         return '{"' + FIELD + '":"' + sealed + '"}'

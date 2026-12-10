@@ -1,7 +1,8 @@
 """Sealed guest journal records (ADR-776 section 4, `agent_guest.journalseal`).
 
-A guest with `GUEST-FSCRYPT` stores the body of every record of a session with a folder key sealed under the
-session's journal key and hands it out as `{"sealed": text}`; only the runner opens it. The key is
+A guest with `GUEST-FSCRYPT` stores the body of every record of a kind with content of a session with a folder key
+sealed under the session's journal key (`journalseal.CLEAR_KINDS` stay in clear) and hands it out as
+`{"sealed": text}`. The key is
 `journalseal.journal_key(taskwipe.folders.session_key(task key, session))` - the folder key the runner sends with the
 session's start and resume, so nothing new travels - and the task's key is destroyed by the wipe, after which no copy of
 the record left in the VM disk's free space opens.

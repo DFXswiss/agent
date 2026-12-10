@@ -22,7 +22,8 @@ Interface:
   ``state_conflict``); ``wait(pending_id, timeout, session_id) -> answer | None`` blocks until answered, the time
   limit or ``close()``. With the journal's ``sealer`` the request and the answer are stored sealed under the session's
   journal key (``journalseal``, ADR-776 section 4); an answer that no longer opens (the session's folder locked) is
-  no answer
+  no answer, and a call or answer of a session whose folder is locked is refused ``not_found`` (never stored in
+  clear)
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from agent_guest import journalseal
 from agent_guest.clock import iso_ms, uuid7
 from agent_guest.journal import Journal, canonical
 from agent_guest.journalseal import ANSWER, REQUEST
@@ -199,9 +201,14 @@ class Pending:
         return pending_id
 
     def _sealed(self, session_id: str, purpose: str, text: str) -> str:
-        """A payload column under the session's journal key (``journalseal``, ADR-776 section 4)."""
+        """A payload column under the session's journal key (``journalseal``, ADR-776 section 4); ``not_found`` for a
+        session whose folder is locked (nothing of it is stored in clear; the runner counts a refused answer as
+        delivered)."""
         sealer = self.journal.sealer
-        return text if sealer is None else sealer.column(session_id, purpose, text)
+        try:
+            return text if sealer is None else sealer.column(session_id, purpose, text)
+        except journalseal.Locked:
+            raise StateError("not_found") from None
 
     def _opened(self, session_id: str, purpose: str, stored: str) -> str | None:
         sealer = self.journal.sealer

@@ -92,8 +92,10 @@ class PromptRegistry:
         return session
 
     def register(self, session_id: str, prompt_id: str, text: str, speaker: str | None = None) -> None:
-        digest = prompt_digest(self.journal, session_id, text)
         sealer = self.journal.sealer
+        if sealer is not None and sealer.locked(session_id):
+            raise StateError("not_found")  # its folder is locked: neither digest nor sender line is stored in clear
+        digest = prompt_digest(self.journal, session_id, text)
         if speaker is not None and sealer is not None:
             speaker = sealer.column(session_id, journalseal.SPEAKER, speaker)
         with self.journal.transaction() as db:

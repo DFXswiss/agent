@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_guest import fscrypt, journalseal
+from agent_guest import fscrypt, journalseal, metrics, transcript
 from agent_guest.control import ControlContext
 from agent_guest.journal import Journal, JournalError
 from agent_guest.prompts import PromptRegistry, prompt_sha256
@@ -72,7 +72,10 @@ def test_the_prompt_digest_is_keyed_with_the_journal_key() -> None:
 
 
 def sealer_for(root: Path, encrypted: set[str]) -> journalseal.Sealer:
-    return journalseal.Sealer(lambda sid: str(root / sid), lambda base: Path(base).name in encrypted)
+    """A sealer whose folders `encrypted` have a policy while they exist (a missing one has none, as in the kernel)."""
+    return journalseal.Sealer(
+        lambda sid: str(root / sid), lambda base: Path(base).name in encrypted and Path(base).is_dir()
+    )
 
 
 def test_the_key_lies_in_the_encrypted_base_and_outlives_a_restart_of_the_control_process(tmp_path: Path) -> None:
@@ -128,9 +131,18 @@ def test_records_and_columns_of_a_session_are_sealed_and_a_locked_folder_writes_
         sealer.record(SESSION_ID, "session.output", text)
     state = json.dumps({"state": "failed", "reason": "vm_restarted"})
     assert sealer.record(SESSION_ID, "session.state", state) == state  # codes only, in clear
-    assert sealer.column(SESSION_ID, journalseal.ANSWER, text) == text
+    with pytest.raises(journalseal.Locked):  # a late answer of a locked session is never stored in clear
+        sealer.column(SESSION_ID, journalseal.ANSWER, text)
     plain = "01a1ee56-5e00-7003-8f1b-340691d99fd2"
     assert sealer.record(plain, "session.output", text) == text  # a session without a folder key: as before
+    assert sealer.column(plain, journalseal.ANSWER, text) == text
+    # a session whose base was removed (cleanup without purge) stays locked once this process knew its key
+    (tmp_path / SESSION_ID).rmdir()
+    assert sealer.locked(SESSION_ID)
+    with pytest.raises(journalseal.Locked):
+        sealer.record(SESSION_ID, "session.output", text)
+    fresh = sealer_for(tmp_path, {SESSION_ID})  # a new process without the base: nothing to protect any more
+    assert not fresh.locked(SESSION_ID)
 
 
 def test_a_refusal_of_the_kernel_counts_as_an_encrypted_folder(tmp_path: Path) -> None:
@@ -175,16 +187,19 @@ def test_the_journal_pending_calls_and_prompts_of_a_session_hold_its_content_onl
     assert registry.decide(SESSION_ID, "Please read " + MARKER) == (True, "Speaker " + MARKER)
     records, _head = context.journal.read(after=0, limit=100)
     mine = [record for record in records if record["session_id"] == SESSION_ID]
-    assert mine
-    assert all(journalseal.sealed_text(record["body"]) is not None for record in mine)
+    content = [record for record in mine if record["kind"] not in journalseal.CLEAR_KINDS]
+    assert {record["kind"] for record in content} == {"platform.query", "session.hook"}
+    assert all(journalseal.sealed_text(record["body"]) is not None for record in content)
+    clear = [record["body"] for record in mine if record["kind"] == "session.state"]
+    assert clear[0]["state"] == "prompt_accepted"  # codes, times and IDs stay in clear
     opened = {
         record["kind"]: json.loads(
             journalseal.open_text(key, SESSION_ID, record["kind"], record["body"]["sealed"]).decode()
         )
-        for record in mine
+        for record in content
     }
     assert opened["platform.query"]["pending_id"] == pending_id
-    assert opened["session.state"]["state"] == "prompt_accepted"
+    assert opened["session.hook"]["decision"] == "allow"
     context.journal.checkpoint()
     path = Path(context.config.journal)
     assert MARKER.encode() not in journal_bytes(path)  # neither the database nor its WAL hold it
@@ -201,6 +216,52 @@ def test_the_journal_pending_calls_and_prompts_of_a_session_hold_its_content_onl
     context.journal.append("guest.error", {"code": "pending_expired"}, SESSION_ID)
     assert context.pending.wait(pending_id, 0, SESSION_ID) is None
     context.pending.answer(pending_id, {"status": "ok", "result": {}})  # not comparable any more: taken as it is
+    with pytest.raises(StateError, match="not_found"):  # nothing of a locked session is stored in clear
+        context.pending.create(SESSION_ID, "query", {"tool": "list_tasks", "arguments": {}})
+    with pytest.raises(StateError, match="not_found"):
+        registry.register(SESSION_ID, "01a1ee56-5e00-7003-8f1b-340691d99fa2", "x", "Speaker " + MARKER)
+
+
+TOOL = {
+    "tool_use_id": "t1",
+    "name": "Read",
+    "input_summary": "a.txt",
+    "input": "{}",
+    "result_summary": MARKER,
+    "is_error": False,
+    "duration_ms": 3,
+}
+DENY = {"event": "PreToolUse", "tool": "Bash", "decision": "deny", "rule": 2, "reason": "no", "path": "/x"}
+
+
+def test_the_guest_reads_its_sealed_records_back_where_it_counts_or_compares_them(
+    context: ControlContext, sealed_context: journalseal.Sealer, tmp_path: Path
+) -> None:
+    """The counters of `metrics` and the transcript reader read hook, tool and output records back: they open them;
+    one that does not open (the folder locked) counts and names nothing."""
+    journal = context.journal
+    journal.append("session.tool", TOOL, SESSION_ID)
+    journal.append("session.hook", DENY, SESSION_ID)
+    journal.append("session.output", {"message_id": "m1", "role": "assistant", "text": MARKER, "turn": 1}, SESSION_ID)
+    assert transcript.hook_wrote(journal, SESSION_ID, "t1")
+    assert not transcript.hook_wrote(journal, SESSION_ID, "t2")
+    assert transcript.journaled_keys(journal, SESSION_ID) == {"session.tool:t1", "session.output:m1"}
+    counters = metrics.JournalCounters()
+    counters.update(context)
+    assert counters.of(SESSION_ID)["hook_denies"] == 1
+    with journal.transaction() as db:
+        stored = db.execute("SELECT body FROM journal WHERE kind = 'session.tool'").fetchone()[0]
+    assert journal.body(SESSION_ID, "session.tool", stored)["tool_use_id"] == "t1"
+    assert journal.body(None, "guest.error", '{"code":"x"}') == {"code": "x"}
+    changed = stored.replace(stored[20:24], "AAAA" if stored[20:24] != "AAAA" else "BBBB")
+    assert journal.body(SESSION_ID, "session.tool", changed) == {}  # changed: opens to nothing
+    (tmp_path / "sessions" / SESSION_ID / journalseal.KEY_FILE).unlink()
+    sealed_context.forget(SESSION_ID)
+    assert journal.body(SESSION_ID, "session.tool", stored) == {}
+    assert not transcript.hook_wrote(journal, SESSION_ID, "t1")
+    assert transcript.journaled_keys(journal, SESSION_ID) == set()
+    context.journal.sealer = None
+    assert transcript.hook_wrote(journal, SESSION_ID, "t9") is False  # without a sealer: as before
 
 
 def test_a_journal_without_a_sealer_writes_as_before(tmp_path: Path) -> None:

@@ -111,7 +111,8 @@ def test_the_journal_of_a_session_with_a_folder_key_is_sealed_with_the_key_in_it
     manager: sessions.SessionManager, kernel: FakeKernel, context: ControlContext
 ) -> None:
     """ADR-776 section 4: the start puts the session's journal key into its encrypted base and installs the manager's
-    keys on the journal; every record of the session from then on is sealed; a restarted VM (key and file gone until
+    keys on the journal; every record of the session with content is sealed from then on, its states stay in clear; a
+    restarted VM (key and file gone until
     the resume) writes no content; the resume brings the key back; the purge takes it from the process."""
     key = secrets.token_bytes(64)
     manager.create(request(fs_key=key_text(key)))
@@ -119,12 +120,13 @@ def test_the_journal_of_a_session_with_a_folder_key_is_sealed_with_the_key_in_it
     base = Path(manager.paths.session_dir(SESSION))
     journal_key = journalseal.journal_key(key)
     assert (base / journalseal.KEY_FILE).read_bytes() == journal_key
+    output = {"message_id": "m1", "role": "assistant", "text": "secret", "turn": 1}
+    context.journal.append("session.output", output, SESSION)
     records, _ = context.journal.read(after=0, limit=100)
     mine = [record for record in records if record["session_id"] == SESSION]
-    assert mine
-    assert all(journalseal.sealed_text(record["body"]) for record in mine)
-    first = mine[0]
-    assert json.loads(journalseal.open_text(journal_key, SESSION, first["kind"], first["body"]["sealed"]))
+    [sealed] = [record for record in mine if record["kind"] == "session.output"]
+    assert json.loads(journalseal.open_text(journal_key, SESSION, "session.output", sealed["body"]["sealed"])) == output
+    assert all(record["body"].get("state") for record in mine if record["kind"] == "session.state")  # in clear
     manager.start(SESSION)
     manager.stop(SESSION, "suspended")
     (base / journalseal.KEY_FILE).unlink()  # a restart of the VM: the folder does not open
