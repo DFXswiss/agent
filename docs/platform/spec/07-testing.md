@@ -425,13 +425,12 @@ tests of every test file on one shard, the files dealt out by their measured sec
 `PYTEST_SHARD_REPORT` the measured seconds per test file in the job summary and in the git-ignored run artifact
 `shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
 at most 7)
-and the job after them at most 2, and a newer run of the same pull request (a newer head, or the label `ci`) or of the
-same branch cancels the older run in the same workflow, because only the newest state counts. The guard keeps at most
-one waiting run per pull request (`docs/a38-guard.md`).
+and the job after them at most 2, and a newer run of the same pull request (a newer head) or of the
+same branch cancels the older run in the same workflow, because only the newest state counts. The guard keeps at most one waiting run per pr group, and a pull request has up to two such groups (docs/a38-guard.md).
 
 No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md), superseding the start parts below): no light check
 starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
-(`ci-after-review-1.yml`) then dispatches `platform-pr-check` and, for its paths, `platform-static` for that head (a draft
+(`ci-after-review-1.yml`) then dispatches `platform-pr-check` and, when the change touches the platform paths its script lists, `platform-static` for that head (a draft
 only with the label `ci`, set before the comment), and a dispatched job whose head moved fails in its first step. Only
 the release pull requests and the pushes of `develop`, `staging` and `main` run them without it. The rest of this paragraph
 is the earlier rule. The CI start rule ([ADR-889](../adr/889-one-ci-start-rule.md), superseding
@@ -463,16 +462,16 @@ same commit, is the check GitHub counts (no evidence); the guard does not act on
 which starts the real run that decides the merge (ADR-889); marking it ready alone starts no run.
 
 The pull-request lifecycle (`.github/pr-guard.json`) requires `platform-pr-check` alone: it reports a required
-workflow without a run for the head as missing, and `platform-static` runs only for its paths, so it cannot be the
-required one. A draft's run of `platform-pr-check` is skipped until the label `ci` is set, so the lifecycle marks a
-draft ready only after the label (the flow: defect-free Review 1 comment, label `ci`, light checks, Ready). The light
-checks that do run for a head block Ready while they are not green; a run skipped for a label other than `ci` decides
+workflow without a run for the head as missing, and the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform paths its script lists, while a release pull request runs it on every commit, so it cannot be the
+required one. A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the defect-free Review 1 comment of its head, so the lifecycle marks a
+draft ready only after both (the flow: label `ci`, defect-free Review 1 comment, light checks, Ready). The light
+checks that do run for a head block Ready while they are not green; a skipped run decides
 nothing, the older run of the same workflow and head does (`ci_state` of `src/agent_cli/pr_lifecycle.py`). The guard
 approves the two light workflows for a fork's pull request (`workflow_approval`) only after its review gate.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
-starts only the jobs that decide something about it: `platform-static` only for changes of its paths, and
+starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the platform paths its script lists (a release pull request runs it on every commit), and
 `platform-pr-check`, one job of seconds.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of

@@ -577,6 +577,44 @@ def test_the_docs_state_when_a_release_pull_request_s_newer_commit_cancels_the_o
     assert [wrong for wrong in RELEASE_WRONG if wrong in text] == []
 
 
+TESTING_SPEC = "docs/platform/spec/07-testing.md"
+TESTING_SENTENCES = (
+    "a newer run of the same pull request (a newer head) or of the same branch cancels the older run in the same "
+    "workflow, because only the newest state counts. The guard keeps at most one waiting run per pr group, and a pull "
+    "request has up to two such groups (docs/a38-guard.md).",
+    "then dispatches `platform-pr-check` and, when the change touches the platform paths its script lists, "
+    "`platform-static` for that head",
+    "the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform "
+    "paths its script lists, while a release pull request runs it on every commit, so it cannot be the required one.",
+    "A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the "
+    "defect-free Review 1 comment of its head, so the lifecycle marks a draft ready only after both (the flow: label "
+    "`ci`, defect-free Review 1 comment, light checks, Ready).",
+    "`platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the "
+    "platform paths its script lists (a release pull request runs it on every commit), and `platform-pr-check`, one "
+    "job of seconds.",
+)
+"""Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
+TESTING_WRONG = (
+    "(a newer head, or the label `ci`)",
+    "The guard keeps at most one waiting run per pull request",
+    "for its paths, `platform-static`",
+    "`platform-static` runs only for its paths",
+    "`platform-static` only for changes of its paths",
+    "skipped until the label `ci` is set",
+    "a run skipped for a label other than `ci`",
+)
+
+
+@pytest.mark.parametrize("sentence", TESTING_SENTENCES)
+def test_the_testing_spec_states_the_current_ci_definitions(sentence: str) -> None:
+    assert normal(sentence) in _doc(TESTING_SPEC)
+
+
+def test_the_testing_spec_keeps_no_stale_ci_claim() -> None:
+    text = _doc(TESTING_SPEC)
+    assert [wrong for wrong in TESTING_WRONG if wrong in text] == []
+
+
 def test_no_canceller_runs_on_a_push_of_a_release_head_for_the_light_workflows() -> None:
     """The decided limit: no push canceller for develop or staging of the light workflows, since it would race the
     newer `pull_request` run of a release pull request without a conflict (`RELEASE_CONFLICT_RULE`)."""
