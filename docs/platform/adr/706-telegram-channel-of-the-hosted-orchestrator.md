@@ -481,7 +481,7 @@ both under the MIT License, whose notices `telegram/markup.py` keeps for the cod
   account, a chat ID, a code, a code hash or a text. Texts travel inside sealed `prompt` and session events as before.
 - **A token given to the user's own agent** (since 2026-12-10, §7): the tool takes it only on stdin and never prints or
   logs it, but a token the user writes into the chat of their own agent is part of that conversation and reaches the
-  agent's model provider - residual risk by the user's choice (KONZEPT E-69, amendment of 2026-12-10). A token
+  agent's model provider - residual risk by the user's choice (KONZEPT [E-69](../KONZEPT.md#e-69), amendment of 2026-12-10). A token
   disclosed that way is revoked and replaced at @BotFather (`/revoke`), then connected again; the linked accounts stay.
 - **Authorization** is the explicit link of a numeric Telegram account by a one-time code that only the signed-in user
   sees, compared on the device in constant time, at most 5 attempts per Telegram account and 10 minutes. A message of
