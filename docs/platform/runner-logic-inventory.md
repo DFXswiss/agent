@@ -1522,7 +1522,7 @@ covers that.
 | `src/agent_runner/vaultuse/__init__.py` | none - package docstring only |
 | `src/agent_runner/vaultuse/executors.py` | none - carries out `web.request`; the hub decides the use of the item (`vault.use`, rule E-76), retries of GET/HEAD are the pipeline's transport |
 | `src/agent_runner/vaultuse/item.py` | none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on |
-| `src/agent_runner/vaultuse/vm.py` | none - asks the hub for each vault item of a job and carries its answer out (the hub decides the use, the release and the kinds: `vault.use`, reasons `vm` and `kind`, rule E-71); the formal checks of a job's items are format and bound - distinct names, none also in `env`, at most `journal.MAX_VAULT_ITEMS` (16) in `workvm/journal.py` `_vault`, none on a dedicated Mac (`mac/manager.py` `NO_VAULT`) |
+| `src/agent_runner/vaultuse/vm.py` | none - asks the hub for each vault item of a job and carries its answer out (the hub decides the use, the release and the kinds: `vault.use`, reasons `vm` and `kind`, rule E-76); the formal checks of a job's items are format and bound - distinct names, none also in `env`, at most `journal.MAX_VAULT_ITEMS` (16) in `workvm/journal.py` `_vault`, none on a dedicated Mac (`mac/manager.py` `NO_VAULT`) |
 | `src/agent_runner/vaultuse/web.py` | none - places the secret where the item's owner named it, masks the answer and keeps the device's own network out of reach (format, bound); `DEFAULT_TIMEOUT` transport, `MAX_TIMEOUT` bound |
 | `src/agent_runner/vm/__init__.py` | none - empty file |
 | `src/agent_runner/vm/capacity.py` | VM-01, VM-02, VM-03, VM-06 |

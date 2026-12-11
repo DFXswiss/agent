@@ -209,7 +209,7 @@ rejected for every other item.
   a value printed by accident; the command runs as root and can always read or transform its own environment and files
   - which is why decision 3 allows this only in a workgroup without another writer.
 - **Where the value travels (rule E-62, ADR-538).** The item is opened through the use route of S1a: the device asks
-  `POST /v1/device/vault/items/{id}/use` with the tool at each job and the hub decides (rule E-71). The work and test
+  `POST /v1/device/vault/items/{id}/use` with the tool at each job and the hub decides (rule E-76). The work and test
   VMs have no boot key before package P7 of ADR-538, so nothing can be sealed to them. The hub answers the item only to
   the device rule E-62 names: **for a session on a platform device the use is refused** (the central executor, not
   the runner, would open it, and it has no sealed path into a VM yet); it becomes possible when the central executor
