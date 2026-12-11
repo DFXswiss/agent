@@ -145,7 +145,7 @@ write leaves behind and never refuses it. The new refusals can reach an older cl
 whoever may configure (D-906-2) gave an own workflow.
 
 **Archived, not deleted.** Workflows, statuses, transitions and resolutions are archived; a default status is never
-archived.
+archived, and a workflow a topic still uses is not archived: the topic is given another workflow first.
 
 **Rejected.** *Status names as hub columns:* the first plaintext names at the hub. *Seeded default rows per
 organization:* a data migration for every organization and task, and a previous release would write rows the new
@@ -202,7 +202,9 @@ the unique custom field of ADR-455:* checked by clients only, not race-free, no 
 that is the existing `#<number>`. *A free hierarchy of any depth:* cycles and unbounded trees; three levels are what
 the order names. *Trees across workgroups:* D-906-8.
 
-Settled by the package WM-03 in its own pull request (the pages by WM-08, WM-18 and WM-19): routes and their
+Settled by the package WM-03 in its own pull request, the hub's resolution of a key and the agent tool's acceptance
+of a key included (the key link in sealed texts by WM-06, the key in the link form of the task page by WM-08, the
+pages by WM-08, WM-18 and WM-19): routes and their
 fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and their
 routes, commands and options, tests.
 
@@ -366,18 +368,18 @@ Keywords and field names are case-insensitive. `cf["<name>"]` names a custom fie
 where a text fits several productions – `bare`, `number`, `date`, `key`, a function name, a keyword – is fixed by
 the shared vectors of WM-10.
 
-- **Who evaluates what.** A predicate over a value the hub holds – an ID, a code, a number, a date: topic, key,
-  type, status and category, priority, people, sprint, parent, epic, resolution, points, dates, estimates, watcher,
+- **Who evaluates what.** A predicate over a value the hub holds – an ID, a code, a number, a date: topic, key, type,
+  status and category, priority, people, sprint, parent, epic, resolution, points, dates, estimates, watcher,
   workgroup, the agent's situation – is evaluated by the **hub**, as a filter of the existing task list and of the
   existing counters. A predicate over a sealed value – title, description, label, repository, a custom field – is
   evaluated by the **client** over the rows the hub answers, with the bounded scan of ADR-086 and its count of
-  searched tasks. The client splits a query into the two parts: the hub part goes to the hub, and the client part
-  is evaluated by the client. A query that cannot be split that way has no hub part: the client evaluates every
-  predicate of it over the scan. **The client can evaluate a predicate over a value the hub holds only when the rows
-  the hub answers carry that value.** A query that cannot be split and holds a predicate over a hub-held value the
-  rows do not carry is refused by both parsers, with the query language's error for it. The package that adds a
-  field says in the field's description whether the rows carry it; WM-10 owns the rule and its shared vectors. For
-  watchers the rows carry the reader's own watching only, so a predicate about another person's watching is
+  searched tasks. The client splits a query into the two parts: the hub part goes to the hub, and the client part is
+  evaluated by the client. A query that cannot be split that way has no hub part: the client evaluates every predicate
+  of it over the scan. **The client can evaluate a predicate over a value the hub holds only when the rows the hub
+  answers carry that value.** A query that cannot be split and holds a predicate over a hub-held value the rows do not
+  carry is refused by both parsers, with the query language's error for it. The package that adds a field says in the
+  field's description whether the rows carry it; WM-10 owns the rule and its shared vectors. For watchers the row with
+  its per-reader object carries the reader's own watching only, so a predicate about another person's watching is
   hub-only.
 - **Counting and ordering.** For the hub fields of the language the hub also answers the count of a query's result per
   value of a hub field and orders the task list by a hub field (`ORDER BY`); on the base it counts by status, urgency,
@@ -621,8 +623,11 @@ are not used.
 - **Keyboard shortcuts and command palette.** The shortcuts a Jira user knows – create, search, next and previous,
   open, the palette – come from one registry, can be switched off by the person and never fire while a field has
   the focus. The palette offers the actions of the focused task, the places of the tree and a jump to a key.
-- **Bulk edit.** A person changes several chosen tasks at once from the table and the backlog; each task is changed
-  by the same hub function and with the same checks as a single edit, and the answer says how many changed.
+- **Bulk edit.** A person changes several chosen tasks at once from the table and the backlog. There is no bulk
+  route: the client – the web client and the agent tool alike – sends the existing write of one task once per chosen
+  task, with the same checks as a single edit. Each task's result is the hub's answer for that task, changed or
+  refused, and is shown per task; no client forms a number of changed tasks (the size of a person's selection is no
+  figure of the database).
 - **Calm pages without an allow-list entry.** A board, a backlog and a timeline are built from the calm building
   blocks and meet C1–C14 as they open: a summary of hub figures, a bounded beginning of each list – of each column,
   each sprint, the epics – and the full list on its own sub-page (open decision D-906-5).
@@ -769,7 +774,7 @@ later reader looks for when lines have moved.
 
 | Existing element | Place | Built on by |
 |---|---|---|
-| the one write of a task's ticket fields, with the close on `completed` | `src/agent_hub/tasks/routes.py:243` (`put_fields`), `src/agent_hub/tasks/fields.py:101` (`update`, which calls `close_task` and `stop_sessions`, lines 126–129) | every write of a new hub field of a task, a status change with its checks included (§1–§5, §9); a rule's action and a bulk edit (§8, §10) |
+| the one write of a task's ticket fields, with the close on `completed` | `src/agent_hub/tasks/routes.py:243` (`put_fields`), `src/agent_hub/tasks/fields.py:101` (`update`, which calls `close_task` and `stop_sessions`, lines 126–129) | every write of a new hub field of a task, a status change with its checks included (§1–§5, §9); a rule's action (§8); a bulk edit, which sends it once per task and adds no route (§10) |
 | the three status codes and the urgencies | `src/agent_hub/tasks/fields.py:40` (`STATUSES`), `:41` (`URGENCIES`); the trigger `task_status` of `src/agent_hub/db/migrations/0044_captured_tasks.sql:30` | the categories (§1); the priority of a card |
 | the hub's own move to `inProgress` on the first prompt | `src/agent_hub/tasks/fields.py:162` (`start_progress`) | the hub's own status changes (§1) |
 | the topic check | `src/agent_hub/tasks/fields.py:65` (`topic_known`) | everything that belongs to a topic (§1–§5) |
@@ -791,7 +796,8 @@ later reader looks for when lines have moved.
 | the situation board | `web/src/ui/screens/tasks/TaskTable.tsx:372` (`TaskBoard`) | stays its own view (§3) |
 | the table, the filters, the views bar, the status mark | `web/src/ui/screens/tasks/TableView.tsx:968`, `TicketFilters.tsx:64`, `ViewsBar.tsx:66`, `StatusMark.tsx:74` | bulk edit, the query beside the filters, saved filters, the agent's state beside the lozenge (§6, §10) |
 | the capture form | `web/src/ui/screens/tasks/CaptureForm.tsx:38` (`CaptureForm`) | "Create" from everywhere (§10) |
-| the parts of the task page | `web/src/ui/screens/task/TaskFields.tsx:85`, `TaskCustomFields.tsx:282`, `TaskLinks.tsx:341` | the two columns (§10) |
+| the parts of the task page | `web/src/ui/screens/task/TaskFields.tsx:85`, `TaskCustomFields.tsx:282`, `TaskLinks.tsx:341` | the two columns (§10); the link form accepts a key (§2) |
+| the renderers of sealed text | `web/src/ui/task-tabs/chat/LinkedText.tsx:11` (`LinkedText`: prompts), `web/src/ui/task-tabs/chat/Markdown.tsx:56` (`Markdown`: an agent's output, whiteboard entries) | a key in such a text becomes a link (§2) |
 | the calm building blocks | `web/src/ui/calm/Overview.tsx:52`, `FullListPage.tsx:109`, `FilterBar.tsx:80`, `Disclosure.tsx:94`, `StateLabel.tsx:15`, `TimeLabel.tsx:37`, `NameWithId.tsx:26`, `ResponsiveTable.tsx:66`, `ActionGroup.tsx:47` | every new page; the lozenge extends `StateLabel` (§10) |
 | the windowed list, the picker, the sheet | `web/src/ui/lists/WindowedList.tsx:169`, `web/src/ui/lists/Picker.tsx:29`, `web/src/ui/responsive/Sheet.tsx:16` | full lists, pickers and the palette, dialogs on a phone (§10) |
 | the shell | `web/src/ui/shell/Nav.tsx:72` (`Nav`), `CategoryNav.tsx:13`, `Header.tsx:41`, `icons.tsx:37` (`ShellIcon`) | the tree, the page bar, the header actions, the icon pattern (§10) |

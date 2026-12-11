@@ -50,16 +50,16 @@ brackets, and no package carries anything its kind does not name.
 |---|---|---|---|
 | WM-01 | hub, web | The feature switch per environment and the extension points every later package declares through: the feature of a route, the registry of task fields, the per-reader object, the web client's and the agent tool's read of the switch. | §11 |
 | WM-02 | hub | Workflows with statuses in three categories, transitions and conditions; the built-in default workflow; the resolutions of the organization; the hub's enforcement and its answer of the moves a task may take; the status of a task moved to another topic; what the hub holds about a topic. | §1 |
-| WM-03 | hub | Issue types, built-in and own, and the types a topic offers; the hierarchy in three levels within one workgroup; children and their progress; keys per topic with their start and the adoption of an existing number list. | §2 |
+| WM-03 | hub | Issue types, built-in and own, and the types a topic offers; the hierarchy in three levels within one workgroup; children and their progress; keys per topic with their start and the adoption of an existing number list; the hub's resolution of a key to its task and the agent tool's acceptance of a key wherever a command names a task. | §2 |
 | WM-04 | web, hub (one setting of the person, with its command) | The theme: semantic colour tokens with a light and a dark set for the whole client, and the person's choice as a central setting. | §10 |
 | WM-05 | hub | The rank and its moves; boards with their configuration, the computed default board, the board the hub computes with columns, swimlanes and WIP marks. | §3 |
-| WM-06 | web | The shared parts of the work pages: lozenge, type and priority icons, avatar, key link, progress, drag and drop with its keyboard equivalent; the ticket parts of the existing row and card; the shared read of the per-reader object. | §10, §3 |
+| WM-06 | web | The shared parts of the work pages: lozenge, type and priority icons, avatar, key link, progress, drag and drop with its keyboard equivalent; the ticket parts of the existing row and card; the key link, applied where the web client renders sealed text – prompts (`LinkedText`), an agent's output and whiteboard entries (`Markdown`), a task's description; the shared read of the per-reader object. | §10, §2, §3 |
 | WM-07 | hub | Sprints with their states, start and completion; a task's sprint with the unit of a parent and its sub-tasks; story points; the backlog the hub computes; the board's estimate unit and sprint health; the notification kind of a sprint's start and end. | §4, §9 |
-| WM-08 | web | The task page in two columns: status button with the hub's transitions, type, parent picker, children with progress, key, epic colour. | §10, §1, §2 |
+| WM-08 | web | The task page in two columns: status button with the hub's transitions, type, parent picker, children with progress, key, epic colour; the link form of the task page accepts a key. | §10, §1, §2 |
 | WM-09 | hub, web (the time zone in the shared read of the per-reader object) | Start and due date; the overdue state for the reader's day, for which it extends the time zone of a request to the per-reader object and puts it into the web's shared read; the timeline the hub computes with spans and dependencies; the one job that finds the tasks whose due day is reached, sends the notification kind of a due day and records the event for the rules. | §5, §9, §12 |
 | WM-10 | hub | The query core: the grammar, the field lists and the shared vectors; the parser, resolver and splitter of the agent tool, with the rule which predicates a client can evaluate; the hub part of a query as a filter of the task list and the counters, the count of a query's result per value of a hub field and the order of the task list by a hub field, with the time zone of a request on those routes and the functions of the reader's day resolved by it; the agent tool's search, which names the zone of its machine; saved filters. | §6, §12 |
 | WM-11 | web | The query language in the web client: its parser against the shared vectors, the query field with completion beside the simple filters, which sends the reader's time zone with a query, saved filters, the query in the header search. | §6, §10 |
-| WM-12 | hub | The projections of the audit rows and the five reports computed from them. | §7 |
+| WM-12 | hub | The projections of the audit rows and the five reports computed from them; it names its projection tables in the row of rule E-66 in part D of the concept when it builds them. | §7 |
 | WM-13 | web | The report pages of a topic. | §7, §10 |
 | WM-14 | hub | Automation rules: the catalogs of triggers, conditions and actions; running rules with the rights of the person who last saved them; the job that runs rules; the record of every run; loop protection; the offer to start an agent; the notification kinds of an offer and of a rule's notice. | §8, §9 |
 | WM-15 | web | Automation in the web client: the rules of a topic and of the organization with their templates, the runs, the offer on the task page. | §8, §10 |
@@ -71,7 +71,7 @@ brackets, and no package carries anything its kind does not name.
 | WM-20 | web | The status board with drag and drop, swimlanes, WIP marks, quick filters and its sub-pages. | §3, §10 |
 | WM-21 | web | Backlog and sprints: planning by drag and drop, creating, starting and completing a sprint, the sprint choice and sprint health of the board, sprint and points on the task page and in "Create". | §4, §10 |
 | WM-22 | web | The timeline with bars, arrows, zoom and editing; start and due date on the task page and in "Create". | §5, §10 |
-| WM-23 | web, hub (one setting of the person, with its command), agent tool (bulk edit) | Keyboard shortcuts with their central switch, the command palette, bulk edit in the web client and in the agent tool. | §10 |
+| WM-23 | web, hub (one setting of the person, with its command), agent tool (bulk edit) | Keyboard shortcuts with their central switch, the command palette, bulk edit in the web client and in the agent tool: the existing write of one task sent once per chosen task, the hub's result shown per task, no bulk route and no count of the client. | §10 |
 | WM-24 | web, contracts (one sealed kind), agent tool (dashboards) | Dashboards and gadgets in the web client and the agent tool, with the sealed kind that holds a dashboard; the label of the Home link to the task overview. | §7, §10 |
 | WM-25 | web, agent tool (list, history, import) | Tickets keep working: the existing table, its groups and filters, the history and the import know the new fields, in the web client and the agent tool. | Context (the statements it changes), §12 (invariant 7) |
 | WM-26 | acceptance | The end-to-end flows of section 6, the final screenshots, rule E-76 and its documents marked built. | all |
@@ -92,9 +92,10 @@ A package depends on another when it cannot be built or tested without what the 
 | WM-05 | WM-02 | a column is a set of statuses of a workflow |
 | | WM-03 | the swimlane by epic; a card carries type and key |
 | | WM-10 | the board is filtered by the hub part of a query |
-| WM-06 | WM-04 | the parts are drawn with the theme's tokens |
+| WM-06 | WM-01 | the per-reader object, whose shared read in the web client it builds |
+| | WM-04 | the parts are drawn with the theme's tokens |
 | | WM-02 | the lozenge shows a status and its category |
-| | WM-03 | type icon, key link, epic badge and progress show what WM-03 answers |
+| | WM-03 | type icon, key link, epic badge and progress show what WM-03 answers; the key link resolves a key through WM-03 |
 | WM-07 | WM-01 | the per-reader object, to which it adds the point sums of the children |
 | | WM-02 | a condition on the points joins the condition catalog |
 | | WM-03 | sub-tasks follow their parent; an epic is in no sprint |
@@ -160,6 +161,7 @@ A package depends on another when it cannot be built or tested without what the 
 | | WM-13, WM-20 | the shortcuts that lead to the reports and the board |
 | WM-24 | WM-10 | a gadget's figure is the hub's count of a query, also per value of a hub field |
 | | WM-11 | a gadget is a saved filter or a query |
+| | WM-12 | a report gadget reads a report of WM-12 and sends its time zone to it |
 | | WM-13, WM-20 | a gadget links to a report or a board, its one place |
 | | WM-21 | the gadget of sprint health links to its one place on the board |
 | | WM-18 | the navigation |
@@ -214,7 +216,8 @@ Only functions that two packages could both claim; everything else belongs to th
 | The navigation entry of a view of a topic | the package that builds the view's page; WM-18 owns the shell and its list of views |
 | Table columns, groups, filters, history entries and import columns of a new field | WM-25, not the hub package of the field |
 | The history entry of a change made by a rule | WM-14 in the agent tool, WM-15 in the web client |
-| Bulk edit in the agent tool | WM-23, with the web's bulk edit |
+| Bulk edit in the agent tool | WM-23, with the web's bulk edit; both send the existing write of one task and build no route |
+| A key where a task is named | WM-03 builds the hub's resolution of a key and the agent tool's acceptance of a key in every command that names a task; WM-06 builds the key link and applies it in the renderers of sealed text; WM-08 makes the link form of the task page accept a key |
 | The setting of a person at the hub with its command (theme, shortcut switch) | the web package that needs it: WM-04, WM-23 |
 | The statements about a project level (ADR-906, D-906-1), if the owner decides for a project | WM-18 amends the requirements R-2.10 and R-12.2, the glossary entry "Task" of `00-overview.md`, the end-to-end case E2E-08 and the title of the test in `web/e2e/whiteboard.spec.ts`; the concept's part A keeps its wording, and the owner's decision is a rule of its part B |
 | Marking rule E-76 built: the KONZEPT entry, its row of open deviations, the requirement row | WM-26 |
