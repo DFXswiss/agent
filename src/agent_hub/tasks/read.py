@@ -84,12 +84,14 @@ OVERVIEW_SQL = (
 its attention record has a category of the overview and is not `done/closed`."""
 
 
+_AGENTS_SQL = "ARRAY(SELECT id FROM hub.agent WHERE user_id = %s)"
 MINE_SQL = (
-    "(t.owner_id = %s OR t.assignee_id = %s OR EXISTS (SELECT 1 FROM hub.agent g WHERE g.user_id = %s"
-    " AND g.id IN (t.owner_id, t.assignee_id)))"
+    f"(t.owner_id = %s OR t.assignee_id = %s OR t.owner_id = ANY({_AGENTS_SQL}) OR t.assignee_id = ANY({_AGENTS_SQL}))"
 )
-"""A task of one person ("My tasks", the query `mine=1`): the person created it or is assigned to it - the task's owner
-or its person is that user or an agent account of that user (ADR-082: an agent acts for its user)."""
+"""A task of one person ("My tasks", the query `mine=1`; parameters: the user four times): the person created it or is
+assigned to it - the task's owner or its person is that user or an agent account of that user (ADR-082: an agent acts
+for its user). The agents are read once into an array (as `agent_hub.audit.query.ACCOUNT_ROWS` does), never per task
+row."""
 
 
 @dataclass(frozen=True)
@@ -114,7 +116,7 @@ class TicketFilter:
         params: list[Any] = []
         if self.mine is not None:
             clauses.append(MINE_SQL)
-            params.extend([self.mine, self.mine, self.mine])
+            params.extend([self.mine] * 4)
         if self.overview is not None:
             clauses.append(OVERVIEW_SQL)
             params.extend([list(OVERVIEW[self.overview]), DONE, CLOSED])

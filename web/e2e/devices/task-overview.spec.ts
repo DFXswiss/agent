@@ -173,11 +173,12 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page.getByTestId('tasks.order')).toBeVisible();
   await expect(page.getByTestId('tasks.filters.more')).not.toHaveAttribute('open', '');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  // a task Ada created and assigns to Bob is his as well - in a workgroup he only reads
+  // a task Ada created and assigns to Bob is his as well - in a workgroup he only reads; the list asks the hub again
+  // on the task's frame (the change is its latest activity, so it comes first)
   await adaUser.request('PUT', `/v1/tasks/${market}/fields`, { assignee_id: bobUser.userId });
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([
-    'Weekly report for the team',
     'Market report for Switzerland',
+    'Weekly report for the team',
   ]);
   await expect(own.getByTestId('dashboard.count.status.inProgress')).toHaveAttribute('data-count', '2');
   // one click on a status filters by it; a second one clears it
@@ -203,11 +204,10 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page).toHaveURL(/\/tasks$/);
   await expect(page.getByTestId('tasks.mine')).toHaveCount(0);
   await expect(rows).toHaveCount(3);
-  await adaUser.request('PUT', `/v1/tasks/${market}/fields`, { assignee_id: null });
   await page.getByTestId('tasks.search').fill('report');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([
-    'Weekly report for the team',
     'Market report for Switzerland',
+    'Weekly report for the team',
   ]);
   await page.getByTestId('tasks.filter.wg').selectOption(research);
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Market report for Switzerland']);

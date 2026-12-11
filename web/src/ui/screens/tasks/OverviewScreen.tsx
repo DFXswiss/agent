@@ -53,7 +53,7 @@ import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { CaptureForm } from './CaptureForm';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
-import { TaskCounters, useTaskCounts } from './TaskCounters';
+import { TaskCounters, type TaskCountersProps, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
 import {
   type HiddenFilter,
@@ -259,7 +259,7 @@ export function OverviewScreen() {
     if (applied || (id === null && !mine)) changed.delete(MINE_PARAM);
     else if (id === null) changed.set(MINE_PARAM, '1');
     if (changed.toString() === params.toString()) return;
-    if (id !== activeView) setMoving(id);
+    setMoving(id);
     setParams(changed);
   };
   /** "My tasks" switched on or off: kept in the address unless the applied view says the same. */
@@ -577,6 +577,18 @@ export function OverviewScreen() {
       </select>
     </div>
   );
+  // the hub's counters and what a click on one sets: the same in the closed card and, for the status of "My tasks",
+  // right below the switch (`TaskCounters` shows the part each place asks for)
+  const counters: Omit<TaskCountersProps, 'part'> = {
+    loaded,
+    overview: mode === 'board' ? '' : tickets.overview,
+    overviewEnabled: mode !== 'board',
+    status: tickets.status,
+    urgency: tickets.urgency,
+    onOverview: (overview) => setTickets({ ...tickets, overview }),
+    onStatus: (status) => setTickets({ ...tickets, status }),
+    onUrgency: (urgency) => setTickets({ ...tickets, urgency }),
+  };
   const empty = filtered ? (
     <p className="text-gray-700">{t('tasks.overview.no-match')}</p>
   ) : (
@@ -699,16 +711,7 @@ export function OverviewScreen() {
         {/* "My tasks": their status at a glance (the hub's counters of the same set; a click filters) and the order */}
         {mine && (
           <div className="flex w-full flex-wrap items-end gap-x-4 gap-y-3" data-testid="tasks.mine">
-            <TaskCounters
-              part="status"
-              loaded={loaded}
-              overview=""
-              status={tickets.status}
-              urgency={tickets.urgency}
-              onOverview={(overview) => setTickets({ ...tickets, overview })}
-              onStatus={(status) => setTickets({ ...tickets, status })}
-              onUrgency={(urgency) => setTickets({ ...tickets, urgency })}
-            />
+            <TaskCounters part="status" {...counters} />
             {orderSelect}
           </div>
         )}
@@ -718,17 +721,7 @@ export function OverviewScreen() {
           {t('tasks.filters.more')}
         </summary>
         <div className="flex flex-col gap-4 border-t border-gray-200 p-4">
-          <TaskCounters
-            part={mine ? 'others' : 'all'}
-            loaded={loaded}
-            overview={mode === 'board' ? '' : tickets.overview}
-            overviewEnabled={mode !== 'board'}
-            status={tickets.status}
-            urgency={tickets.urgency}
-            onOverview={(overview) => setTickets({ ...tickets, overview })}
-            onStatus={(status) => setTickets({ ...tickets, status })}
-            onUrgency={(urgency) => setTickets({ ...tickets, urgency })}
-          />
+          <TaskCounters part={mine ? 'others' : 'all'} {...counters} />
           <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
             <SituationFilter value={null} onChange={chooseSituation} />
             <StateFilter value={filter} onChange={setFilter} />
