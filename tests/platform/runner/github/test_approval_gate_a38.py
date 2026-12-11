@@ -17,10 +17,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-from agent_cli.a38 import report_outcome_lines, report_table_lines
-from agent_cli.a38_guard import LOCAL_CI_BEGIN, LOCAL_CI_END, REVIEW1_LATER, REVIEW1_MISSING
 from agent_cli import a38_guard
+from agent_cli.a38 import report_outcome_lines, report_table_lines
 from agent_cli.a38_errors import GuardError
+from agent_cli.a38_guard import LOCAL_CI_BEGIN, LOCAL_CI_END, REVIEW1_LATER, REVIEW1_MISSING
 from agent_cli.a38_review import (
     BLOCKING_REVIEW_REASON,
     COMPLIANCE_PROMPT,
