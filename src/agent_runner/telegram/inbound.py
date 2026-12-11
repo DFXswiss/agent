@@ -130,10 +130,11 @@ offers it again):
   for a pause the mirror set meanwhile, was not delivered - the update goes back to `held` and gets its text at a pass
   after the pause. The fixed text of a prompt, a voice message or a file replies to that message
   (`Verdict.message_id`), so a text that comes minutes late is never taken for the answer to a later one.
-- every hold of a prompt or a voice message is logged with its reason and pass (`held ... attempt=N reason=...`), and
-  so is a settle with a fixed text after it waited or was refused (`not_delivered`, `not_fetched` or `answered ...
-  reason=...`; "may not have arrived" logs `uncertain`): the reasons are fixed words, the session's state and the
-  guest's checked codes (production 2026-12-11: texts were held for minutes and ended "not delivered" without a line).
+- every hold of a prompt, a voice message or a file is logged with its reason and pass (`held ... attempt=N
+  reason=...`), and so is a settle with a fixed text after it waited or was refused (`not_delivered`,
+  `not_fetched` or `answered ... reason=...`; "may not have arrived" logs `uncertain`): the reasons are fixed words,
+  the session's state and the guest's checked codes (production 2026-12-11: texts were held for minutes and ended
+  "not delivered" without a line).
 
 The text of an update is never stored or logged; the rows hold IDs and states only.
 """
@@ -315,7 +316,8 @@ class Verdict:
     orchestrator keeps the files of one album together (ADR-908)."""
     message_id: int = 0
     """The Telegram message of a `PROMPT`, `VOICE` or `FILES` verdict (0 when it names none): it gets the receipt
-    reaction once the orchestrator took it (`receipts.mark`)."""
+    reaction once the orchestrator took it (`receipts.mark`), and a fixed text that settles it replies to it
+    (`_fixed`)."""
     file: media.File | None = None
     """The picture or file of a `FILES` verdict (its caption is `text`, never in a `repr`)."""
 
@@ -1105,8 +1107,8 @@ async def _unavailable(item: _Item, former: _VoiceWait | None) -> bool:
 
 
 def _held(item: _Item, reason: str) -> None:
-    """The log line of one hold of a prompt or voice message: why it waits and how many passes it had (production
-    2026-12-11: texts were held for minutes and ended "not delivered" without one line on any device)."""
+    """The log line of one hold of a prompt, a voice message or a file: why it waits and how many passes it had
+    (production 2026-12-11: texts were held for minutes and ended "not delivered" without one line on any device)."""
     log_line(
         item.context,
         f"held owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
@@ -1118,14 +1120,14 @@ def _outcome(text: str) -> str:
     """The word of a settle's log line for its fixed text (never the text itself)."""
     if text == texts.NOT_DELIVERED:
         return "not_delivered"
-    if text == texts.NOT_FETCHED:
+    if text in (texts.NOT_FETCHED, texts.ATTACHMENT_NOT_FETCHED):
         return "not_fetched"
     return "answered"
 
 
 def _settled_line(item: _Item, outcome: str, reason: str) -> None:
-    """The log line of a prompt or voice message settled with a fixed text after it waited or was refused; written
-    once the update is settled (a text kept for the bot's pause is not)."""
+    """The log line of a prompt, a voice message or a file settled with a fixed text after it waited or was refused;
+    written once the update is settled (a text kept for the bot's pause is not)."""
     log_line(
         item.context,
         f"{outcome} owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"

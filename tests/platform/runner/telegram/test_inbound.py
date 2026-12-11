@@ -985,7 +985,7 @@ def test_a_text_held_behind_a_resume_is_logged_and_its_answer_replies_to_it(
 @pytest.mark.parametrize(
     ("session", "options", "reason"),
     [
-        ({"state": "starting"}, {}, "session_starting"),
+        ({"state": "agent_starting"}, {}, "session_agent_starting"),
         ({"claimed": False}, {}, "no_pairing"),
         ({}, {"vm": False}, "vm_not_running"),
         ({}, {"current": False}, "older_guest"),
@@ -1065,6 +1065,10 @@ def test_a_refusal_code_goes_into_the_log_only_as_a_word() -> None:
         "guest_state_conflict"
     )
     assert inbound._refusal_reason(GuestRefused("orchestrator", 409, "Bad Code\nx")) == "guest_unknown"
+    # the word of a settle line, never the text: a file that could not be fetched reads as a voice message does
+    assert [inbound._outcome(text) for text in (texts.NOT_FETCHED, texts.ATTACHMENT_NOT_FETCHED)] == ["not_fetched"] * 2
+    assert inbound._outcome(texts.NOT_DELIVERED) == "not_delivered"
+    assert inbound._outcome(texts.UNTRANSCRIBABLE) == "answered"
     assert inbound._refusal_reason(GuestRefused("orchestrator", 409, "state_conflict", cause="other_cause")) == (
         "guest_state_conflict_other_cause"
     )
