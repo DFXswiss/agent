@@ -10,7 +10,10 @@ There is no project level anywhere (R-2.10): organization → workgroup → task
 lives in `agent_hub.github.routes`. The task's model (`model_id` of `POST /v1/tasks`, KONZEPT E-65, ADR-641) is
 checked by the service; `PUT /v1/tasks/{task}/model` lives in `agent_hub.models.routes`. The ticket fields (ADR-107,
 E-41): `POST /v1/tasks` with only the `task.meta` captures a task without an agent, `PUT /v1/tasks/{task}/fields`
-changes status, urgency, person and topic (`agent_hub.tasks.fields`), and the task list filters by them.
+changes status, urgency, person and topic (`agent_hub.tasks.fields`, whose fields are an extension point), and the
+task list filters by them. While the feature `work_management` is on (ADR-906 section 11), `GET /v1/tasks/{task}`
+answers the caller's `reader` beside the row and `GET /v1/workgroups/{wg}/tasks` the `readers` of its rows
+(`agent_hub.tasks.reader`).
 `POST /v1/device/pr-outcomes` (`device:session`, HOT-53): the device reports what became of the pull requests its
 sessions opened, and the system books a task whose pull requests all ended as completed (`agent_hub.tasks.completion`).
 Links between two tasks (ADR-455 section 4): `POST`/`GET /v1/tasks/{task}/links` and
@@ -44,6 +47,7 @@ from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
+from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import publish_rows
@@ -54,7 +58,7 @@ from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, fields, links, queue, read, service
+from agent_hub.tasks import completion, fields, links, queue, read, reader, service
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -108,16 +112,6 @@ class LinkRequest(BaseModel):
     to_task_id: str
     kind: str
     direction: str = links.OUT
-
-
-class FieldsRequest(BaseModel):
-    """Body of `PUT /v1/tasks/{task}/fields` (ADR-107 section 5): at least one field; null clears person or topic."""
-
-    model_config = ConfigDict(extra="forbid")
-    status: str | None = None
-    urgency: str | None = None
-    assignee_id: str | None = None
-    topic_id: str | None = None
 
 
 class PromptRequest(BaseModel):
@@ -223,26 +217,12 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 
 
-def _changes(body: FieldsRequest) -> dict[str, Any]:
-    """The fields the body names, checked for their form (`request_invalid` with the pointer)."""
-    named = body.model_fields_set
-    if not named:
-        raise HubError("request_invalid", detail={"pointers": [""]})
-    changes: dict[str, Any] = {}
-    for name, allowed in (("status", fields.STATUSES), ("urgency", fields.URGENCIES)):
-        if name in named:
-            changes[name] = fields.check_code(getattr(body, name), allowed, f"/{name}")
-    for name in ("assignee_id", "topic_id"):
-        if name in named:
-            value = getattr(body, name)
-            changes[name] = None if value is None else body_id(value, f"/{name}")
-    return changes
-
-
 @router.put("/v1/tasks/{task}/fields", auth="browser", right="task:write")
-async def put_fields(context: Context, principal: CurrentPrincipal, task: str, body: FieldsRequest) -> dict[str, Any]:
+async def put_fields(context: Context, principal: CurrentPrincipal, task: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Body (ADR-107 section 5): at least one field of the registered task fields (`agent_hub.tasks.fields`); null
+    clears person or topic."""
     user = cast(UUID, principal.principal_id)
-    changes = _changes(body)
+    changes = fields.requested(body, context.config.features)
     answer, effects = await asyncio.to_thread(fields.put_fields, context, user, path_id(task), changes)
     effects.flush()
     return answer
@@ -281,7 +261,11 @@ async def delete_link(context: Context, principal: CurrentPrincipal, task: str, 
 def _list(context: HubContext, user: UUID, wg: UUID, **options: Any) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return read.list_tasks(connection, wg, **options)
+        body = read.list_tasks(connection, wg, **options)
+        if context.config.features.enabled(WORK_MANAGEMENT):
+            # what depends on the caller stands beside the rows, never in them (`agent_hub.tasks.reader`)
+            body["readers"] = reader.readers(connection, user, [UUID(row["task_id"]) for row in body["tasks"]])
+        return body
 
 
 def _filter_id(value: str | None, pointer: str) -> UUID | str | None:
@@ -475,7 +459,10 @@ def _task(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        return read.get_task(connection, task)
+        body = read.get_task(connection, task)
+        if context.config.features.enabled(WORK_MANAGEMENT):
+            body["reader"] = reader.readers(connection, user, [task])[0]
+        return body
 
 
 @router.get("/v1/tasks/{task}", auth="browser", right="task:read", read_resource="task")

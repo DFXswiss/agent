@@ -1,6 +1,8 @@
 # ADR-765: The header holds no navigation; the platform pages are a category of the main navigation
 
-Status: Accepted (2026-12-07)
+Status: Accepted (2026-12-07); extended by [ADR-906](906-work-management.md) (planned): the header gains two actions,
+a search and "Create", and still holds no navigation; the package that changes a statement of this ADR names it in
+its own pull request
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no

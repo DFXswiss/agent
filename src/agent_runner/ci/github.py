@@ -261,7 +261,10 @@ def _comment(item: object) -> tuple[str, int, str] | None:
 
 
 def _block_ok(body: str, sha: str) -> bool:
-    """The comment's A38 machine block is well-formed, names exactly `sha` and reports 0 defects (module docstring)."""
+    """The comment's A38 machine block is well-formed, names exactly `sha` and reports 0 defects (module docstring).
+    Exactly `sha`: the guard's own check (`check_comment`) reports the pull request's current head and still counts a
+    Review 1 of an ancestor when only markdown changed after it, or nothing (an empty commit), but a new commit voids
+    Review 1 for the CI controller (ADR-902), as for the platform's hold (`full_suite.reviewed`)."""
     try:
         payload = parse_review_block(body)
     except ReviewError:
@@ -543,7 +546,8 @@ class AppGitHub:
 
     async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
         """Whether a comment of pull request `number` is the defect-free Review 1 of `sha` as the A38 guard counts it
-        (module docstring, spec 16 section 18.6)."""
+        (module docstring, spec 16 section 18.6) and whose machine block names exactly `sha` (`_block_ok`): the guard's
+        verdict alone would also count a Review 1 of an ancestor after markdown-only or empty commits."""
 
         async def read(client: GitHubClient) -> bool:
             items = await client.items(f"/repos/{repository.repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)

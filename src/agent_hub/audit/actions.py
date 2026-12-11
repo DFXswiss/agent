@@ -236,6 +236,7 @@ AUDIT_ACTIONS = frozenset(
         "read.me.credentials",
         "read.me.devices",
         "read.me.invitees",
+        "read.me.pr_involvement",
         "read.me.quotas",
         "read.me.tasks.counts",
         "read.monitoring.overview",

@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by ADR-930: who made a pull request, in every workgroup the caller reads, in one read - the client names the opaque tags of the pull request under every workgroup epoch it holds; 03-api.md section 4.6.",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/pr-involvement",
+      "rights": [
+        "user"
+      ],
+      "section": "4.6"
+    }
+  ]
+}
