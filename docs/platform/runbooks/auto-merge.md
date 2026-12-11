@@ -1,0 +1,78 @@
+# Auto-merge: switching it on for a workgroup
+
+[ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (KONZEPT E-60, accepted by the owner on 2026-12-11).
+The platform merges a pull request with auto-merge into an allowed base once every condition of ADR-695 §3 holds on
+exactly its current head; the hub decides, the device that watches the pull request reads the facts and carries the
+merge out with the organization's separate merge account (§10, decision D4). Nothing is on by default, and every step
+below fails closed: until all of them are done, nothing merges and the pull request shows why
+("Auto-merge: waiting - <reason>").
+
+## What the owner does once
+
+1. **Create the merge account (D4).** A GitHub identity of the organization that is used for nothing else, so that
+   author, reviewer and merger stay apart: a second GitHub App of the GitHub organization (preferred, ADR-681) with the
+   repository permissions `Contents: write` and `Pull requests: write`, read access to `Checks`, `Commit statuses`,
+   `Issues` and `Actions` (the facts it reads: check runs, statuses, review comments, workflow runs), and nothing else
+   (no `Workflows`: a pull request
+   that changes a workflow is a protected path and stays with a person), installed on the repositories that may be
+   auto-merged - or a dedicated machine user with write access to them. Never the platform App that opens the pull
+   requests and never a person's account.
+2. **Register it on agent.dfx.swiss** as a company account of the organization (organization settings, GitHub
+   accounts; ADR-681). Note its identity ID (`agent-platform` lists it with the organization's GitHub accounts).
+3. **Let it merge into `develop` only.** In the repository's rulesets, allow the merge account to merge pull requests
+   into `develop` under the rules that already gate it (the required check `agent/approval` of ADR-871, the A38 guard's
+   status). Keep `staging` and `main` merged by people: the merge account must not be able to bypass their rules. A
+   rule that requires a person's approving review on `develop` makes every automatic merge fail with "refused"
+   (GitHub `405`); after three refusals of one head the pull request shows `stopped`.
+4. **Optionally name the bases and extra protected paths** in the trusted `.github/pr-guard.json` on the default branch
+   (a protected path itself, so a person merges that change):
+
+   ```json
+   "auto_merge": { "bases": ["develop"], "protected_paths": ["scripts/release/**"] }
+   ```
+
+   Without the key the base is `develop`. `staging`, `main`, the default branch when it is a release branch, every base
+   of a release rule and every base in `a38.exclude` are never a base, whatever the file says.
+5. **Switch the workgroup on** (an admin of the organization): in the web, the workgroup's settings, "Auto-merge" (the
+   switch and the merge account), or
+
+   ```sh
+   agent-platform wg auto-merge --wg <workgroup> --on --identity <identity id>
+   ```
+
+   `agent-platform wg auto-merge --wg <workgroup>` shows the setting. `--off` stops every auto-merge of the workgroup at
+   once; the settings of tasks and pull requests stay.
+
+## Per task and per pull request (a person)
+
+- With the task: `agent-platform task create ... --auto-merge` (the same as `--mode auto_merge`), or the mode
+  "Auto-merge" in the web's task form. Later: `agent-platform task mode on --task <task> --mode auto_merge`, or the
+  task's page. A session may only switch it off.
+- One pull request: `agent-platform pr auto-merge --task <task> --pr <owner/name#n | address | n> on|off|inherit` (optional extra conditions,
+  decision D1: `--approvals N`, `--check <name>` repeatable, `--quiet-minutes M`), or the pull request on the task's
+  page. The pull request's setting wins over the task's mode.
+
+## Not built yet
+
+ADR-695 §10 point 8: no notice "merged automatically" to the task's session and none to the task owner after three
+refusals (read the state on the task's pull request: `merged`, `stopped`); the release pull request does not yet list
+the auto-merged pull requests (read the pull requests merged by the merge account on GitHub).
+
+## What a person still merges
+
+Every release pull request (`develop` -> `staging`, `staging` -> `main`), every pull request from a fork, every pull
+request that changes a protected path of ADR-695 §4 (workflows, `.github/pr-guard.json`, `.github/a38.json`,
+`.agent/ci.json`, the guard, the auto-merge code and its contracts, ADR-695, `docs/pull-request-lifecycle.md`), and
+every pull request without auto-merge.
+
+## Faults
+
+| Shown | Meaning | Remedy |
+|---|---|---|
+| `workgroup_off` | the workgroup switch is off | step 5 |
+| `no_merge_account` | the switch names no merge account | steps 1, 2 and 5 |
+| `unread` | the device could not read the pull request with the merge account | install the merge account on the repository (step 1); check that a device serves the workgroup |
+| `release_base`, `protected_path`, `fork` | never automatic | a person merges |
+| `guard`, `review2`, `checks`, `migrations`, `draft_hold`, … | a condition of §3 is missing on the head | the task's session goes on as usual; nothing to do |
+| `refused` | GitHub refused the merge (`405`: rules; `409`: the head moved) | check the rulesets (step 3) |
+| `stopped` | three refusals of one head | fix the cause, then a person sets the pull request's auto-merge again (`agent-platform pr auto-merge ... on`, or `off`/`inherit` and then `on`, or the pull request on the task's page); a new head does not start it again |

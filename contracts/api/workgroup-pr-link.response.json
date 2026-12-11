@@ -39,6 +39,9 @@
         "outcome_at": {
           "type": "null",
           "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
+        },
+        "auto_merge": {
+          "$ref": "objects.json#/$defs/pr_link_auto_merge"
         }
       },
       "required": [
@@ -87,6 +90,9 @@
         },
         "watch": {
           "$ref": "objects.json#/$defs/pr_watch"
+        },
+        "auto_merge": {
+          "$ref": "objects.json#/$defs/pr_link_auto_merge"
         }
       },
       "required": [
@@ -128,6 +134,9 @@
         "outcome_at": {
           "type": "null",
           "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
+        },
+        "auto_merge": {
+          "$ref": "objects.json#/$defs/pr_link_auto_merge"
         }
       },
       "required": [

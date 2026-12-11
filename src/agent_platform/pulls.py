@@ -111,6 +111,39 @@ TAG = re.compile(r"[A-Za-z0-9_-]{43}")
 NUMBER_MAX = 2**31 - 1
 OUTCOMES = (None, "merged", "closed")
 """The `outcome` of a link row (`pr_link_outcome` of contracts/api/objects.json, or none)."""
+AUTO_MERGE_SETTINGS = ("on", "off", "inherit")
+AUTO_MERGE_STATES = (None, "waiting", "merging", "merged", "stopped")
+AUTO_MERGE_REASONS = (
+    "workgroup_off",
+    "no_merge_account",
+    "unread",
+    "closed",
+    "draft",
+    "fork",
+    "release_base",
+    "base_not_allowed",
+    "draft_hold",
+    "guard",
+    "review2",
+    "checks",
+    "migrations",
+    "not_mergeable",
+    "changes_requested",
+    "merge_criteria",
+    "protected_path",
+    "approvals",
+    "named_checks",
+    "quiet_time",
+    "refused",
+    "outdated",
+    "stopped",
+)
+"""The closed list of `enums/auto-merge-reasons.json` (ADR-695 section 10 point 7), in the order the hub checks them."""
+AUTO_MERGE_KEYS = frozenset({"setting", "conditions", "effective", "state", "reason", "refusals", "updated_at"})
+CONDITION_LIMITS = {"github_approvals": 10, "quiet_minutes": 1440}
+CHECKS_MAX = 20
+CHECK_NAME = re.compile(r"\S(?:.{0,198}\S)?")
+"""A check or status name of the conditions: 1-200 characters, no leading or trailing space."""
 
 Pull = tuple[str, int]
 """`(repo, number)` with the repository as given or as GitHub spells it."""
@@ -169,14 +202,71 @@ def _watch(value: object) -> dict[str, Any] | None:
     return dict(value)
 
 
+def _count(value: object, limit: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= limit
+
+
+def valid_conditions(value: object) -> bool:
+    """The extra conditions of a link (ADR-695 D1): null, or an object of `github_approvals` (0-10), `checks` (0-20
+    names) and `quiet_minutes` (0-1440), each optional."""
+    if value is None:
+        return True
+    if not isinstance(value, dict) or not set(value) <= {*CONDITION_LIMITS, "checks"}:
+        return False
+    checks = value.get("checks", [])
+    return (
+        all(_count(value[key], limit) for key, limit in CONDITION_LIMITS.items() if key in value)
+        and isinstance(checks, list)
+        and len(checks) <= CHECKS_MAX
+        and all(isinstance(name, str) and CHECK_NAME.fullmatch(name) for name in checks)
+    )
+
+
+def valid_auto_merge(value: object) -> bool:
+    """The link's `auto_merge` as the hub serves it (`pr_link_auto_merge` of contracts/api/objects.json): setting,
+    conditions, the hub's decision `effective`, `state`, `reason` of the closed list, `refusals` and `updated_at`."""
+    return (
+        isinstance(value, dict)
+        and set(value) == AUTO_MERGE_KEYS
+        and value["setting"] in AUTO_MERGE_SETTINGS
+        and valid_conditions(value["conditions"])
+        and isinstance(value["effective"], bool)
+        and value["state"] in AUTO_MERGE_STATES
+        and (value["reason"] is None or value["reason"] in AUTO_MERGE_REASONS)
+        and isinstance(value["refusals"], int)
+        and not isinstance(value["refusals"], bool)
+        and value["refusals"] >= 0
+        and (value["updated_at"] is None or isinstance(value["updated_at"], str))
+    )
+
+
+def auto_merge_line(value: dict[str, Any] | None) -> str | None:
+    """`Auto-merge: <state> - <reason>` of the hub's answer (the tool decides nothing, KONZEPT E-58): without a state
+    the setting and whether the hub has it in effect; null without an `auto_merge` (an older hub)."""
+    if value is None:
+        return None
+    if value["state"] is None:
+        effect = "in effect" if value["effective"] else "not in effect"
+        text = f"Auto-merge: {value['setting']} ({effect})"
+    else:
+        text = f"Auto-merge: {value['state']}"
+    if value["reason"] is not None:
+        text += f" - {value['reason']}"
+    if value["refusals"]:
+        text += f" (refusals: {value['refusals']})"
+    return text
+
+
 def open_row(
     org: str, wg: str, epoch: object, tag: object, row: dict[str, Any], *, ring: KeyRing
 ) -> dict[str, Any] | None:
     """The link item of a hub row of workgroup `wg` (module docstring), None when it does not verify."""
     task, origin, sealed = row.get("task_id"), _origin(row), row.get("sealed")
     outcome, outcome_at = row.get("outcome"), row.get("outcome_at")
+    merge = row.get("auto_merge")
     if (
-        not isinstance(epoch, int)
+        (merge is not None and not valid_auto_merge(merge))
+        or not isinstance(epoch, int)
         or isinstance(epoch, bool)
         or epoch < 1
         or not isinstance(tag, str)
@@ -206,6 +296,8 @@ def open_row(
         "number": None,
         "watch": _watch(row.get("watch")),
         "adopted": None,
+        "auto_merge": merge,
+        "auto_merge_line": auto_merge_line(merge),
     }
     key = ring.get((WG, wg, epoch))
     if key is None:

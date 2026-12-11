@@ -670,6 +670,19 @@ The test mode only checks the platform's foundation of working modes. Its driver
 wakes you once with it: read the result with `get_operation`, answer in one sentence that the test mode woke you,
 and change nothing.
 
+## Working mode: auto_merge
+
+A person chose that the platform merges the pull requests of this task by itself (ADR-695). It changes nothing in how
+you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
+say. The platform - not you and not a model - merges a pull request of this task into an allowed base (`develop`) once
+every condition holds on exactly its current head: the guard's status `success`, Review 1 and a Review 2 without any
+defect, every required check green, no conflict, no protected path changed. Never request `github.merge` for it, never
+ask a person to merge it, and never switch auto-merge on for another task or pull request. A release pull request, a
+pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
+`.github/a38.json`, `.agent/ci.json`, the guard) stay with a person. The task's pull request page shows why a pull
+request still waits ("Auto-merge: waiting - <reason>"); tell the person when it waits for something only a person can
+give. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it.
+
 ## Process analysis
 
 When the context of this session says that it is the process analysis of its task, you analyse how this workgroup

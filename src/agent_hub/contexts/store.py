@@ -127,6 +127,7 @@ import psycopg
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, DetailValue, append_audit
+from agent_hub.automerge import store as automerge
 from agent_hub.contexts import watch
 from agent_hub.crypto import context, runlog
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
@@ -805,9 +806,14 @@ def list_links(
         f"SELECT {_LINK_COLUMNS} FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s", (*params, limit + 1)
     ).fetchall()
     last = rows[limit - 1] if len(rows) > limit else None
-    found = watch.watches(connection, wg_id, [(row[0], row[1]) for row in rows[:limit]], now=now)
+    keys = [(row[0], row[1]) for row in rows[:limit]]
+    found = watch.watches(connection, wg_id, keys, now=now)
+    merges = automerge.views(connection, wg_id, keys)  # ADR-695 section 10 point 7
     return {
-        "items": [{**_link_row(row), "watch": found.get((row[0], row[1]))} for row in rows[:limit]],
+        "items": [
+            {**_link_row(row), "watch": found.get((row[0], row[1])), "auto_merge": merges[(row[0], row[1])]}
+            for row in rows[:limit]
+        ],
         "next_cursor": None if last is None else _cursor(last[6], last[0], last[1]),
     }
 

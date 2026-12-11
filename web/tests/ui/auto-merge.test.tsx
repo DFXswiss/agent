@@ -1,0 +1,281 @@
+// Auto-merge in jsdom (ADR-695 section 10): the line "Auto-merge: <state> – <reason>" of a linked pull request as the
+// hub decided it, the settings of a writer (on, off, as the task, the extra conditions), no control for a reader or an
+// ended link, every reason of the closed list in both languages, and the workgroup's switch with its merge account for
+// the organization's admins (read-only for everybody else).
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import de from '../../src/core/i18n/lazy/pulls.de.json';
+import en from '../../src/core/i18n/lazy/pulls.en.json';
+import { HubError } from '../../src/core/net/signedFetch';
+import { AUTO_MERGE_REASONS, AUTO_MERGE_SETTINGS, AUTO_MERGE_STATES } from '../../src/core/pulls/autoMerge';
+import { setLog } from '../../src/core/store/slices/orgs';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { routes } from '../../src/ui/screens/wg-settings/routes';
+import { PullsTab } from '../../src/ui/task-tabs/pulls/PullsTab';
+import { company, COMPANY, world as identityWorld } from '../core/github/identity-hub';
+import { idOf } from '../core/log/world';
+import { sealedRow } from '../core/pulls/rows';
+import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
+import { mount } from './chat-world';
+
+const TASK = '0190f000-0000-7000-8000-000000000001';
+const IDENTITY = '0190f000-0000-7000-8000-0000000000e1';
+const REF = { repo: 'Org/App', number: 7 };
+const MERGE = {
+  setting: 'on',
+  conditions: null,
+  effective: true,
+  state: 'waiting',
+  reason: 'checks',
+  refusals: 0,
+  updated_at: '2026-12-11T10:00:00.000Z',
+};
+
+function base(t: TaskWorld, wg = t.wg) {
+  const row = taskRow(t, { task_id: TASK, wg_id: wg }) as TaskRow;
+  putTasks(t.store, [row]);
+  t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  t.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+}
+
+async function tab(t: TaskWorld, links: unknown[], wg = t.wg) {
+  base(t, wg);
+  t.client.on(`GET /v1/workgroups/${wg}/pr-links`, () => ({ items: links, next_cursor: null }));
+  mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+  await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(links.length));
+}
+
+describe('the auto-merge of a linked pull request', () => {
+  it('shows the hub’s state and reason, and a writer sets it with conditions', async () => {
+    const t = await taskWorld();
+    const row = await sealedRow(t, { task: TASK, ref: REF });
+    await tab(t, [{ ...row, auto_merge: { ...MERGE, refusals: 2 } }]);
+    const line = screen.getByTestId('pulls.auto-merge');
+    expect(line).toHaveTextContent('Auto-merge: waiting – the checks are not green');
+    expect(screen.getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-state', 'waiting');
+    expect(screen.getByTestId('pulls.auto-merge.refusals')).toHaveTextContent('Refused attempts on this head: 2');
+    // the settings are closed until asked for
+    expect(screen.queryByTestId('pulls.auto-merge.form')).toBeNull();
+    fireEvent.click(screen.getByTestId('pulls.auto-merge.settings.toggle'));
+    const form = await screen.findByTestId('pulls.auto-merge.form');
+    expect(form).toHaveTextContent('never into staging or main');
+    expect(within(form).getByTestId('pulls.auto-merge.setting')).toHaveValue('on');
+    const route = `PUT /v1/workgroups/${t.wg}/pr-links/1/${row.tag}/auto-merge`;
+    t.client.on(route, (body) => {
+      const sent = body as { setting: string; conditions: unknown };
+      return { ...MERGE, setting: sent.setting, conditions: sent.conditions, effective: false, state: null };
+    });
+    fireEvent.change(within(form).getByTestId('pulls.auto-merge.approvals'), { target: { value: '11' } });
+    fireEvent.click(within(form).getByTestId('pulls.auto-merge.save'));
+    expect(await screen.findByTestId('pulls.auto-merge.invalid.approvals')).toHaveTextContent('0 to 10');
+    expect(t.client.of(route)).toHaveLength(0);
+    fireEvent.change(within(form).getByTestId('pulls.auto-merge.approvals'), { target: { value: '1' } });
+    fireEvent.change(within(form).getByTestId('pulls.auto-merge.checks'), { target: { value: 'x'.repeat(201) } });
+    fireEvent.click(within(form).getByTestId('pulls.auto-merge.save'));
+    expect(await screen.findByTestId('pulls.auto-merge.invalid.checks')).toBeVisible();
+    fireEvent.change(within(form).getByTestId('pulls.auto-merge.checks'), { target: { value: 'lint\nunit' } });
+    fireEvent.change(within(form).getByTestId('pulls.auto-merge.quiet'), { target: { value: '1441' } });
+    fireEvent.click(within(form).getByTestId('pulls.auto-merge.save'));
+    expect(await screen.findByTestId('pulls.auto-merge.invalid.quietMinutes')).toBeVisible();
+    fireEvent.change(within(form).getByTestId('pulls.auto-merge.quiet'), { target: { value: '30' } });
+    fireEvent.change(within(form).getByTestId('pulls.auto-merge.setting'), { target: { value: 'off' } });
+    fireEvent.click(within(form).getByTestId('pulls.auto-merge.save'));
+    expect(await screen.findByTestId('pulls.auto-merge.saved')).toBeVisible();
+    expect(t.client.of(route)[0]!.body).toEqual({
+      setting: 'off',
+      conditions: { github_approvals: 1, checks: ['lint', 'unit'], quiet_minutes: 30 },
+    });
+    // the line follows the hub's answer
+    await waitFor(() =>
+      expect(screen.getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: off – the checks are not green'),
+    );
+    // a refusal is shown in words
+    t.client.on(route, () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.click(within(form).getByTestId('pulls.auto-merge.save'));
+    const failed = await screen.findByTestId('pulls.auto-merge.failed');
+    expect(failed).toHaveAttribute('data-code', 'forbidden');
+    expect(failed.textContent).not.toContain('forbidden');
+  });
+
+  it('prefills the stored conditions and shows a link that only follows the task without a line', async () => {
+    const t = await taskWorld();
+    const set = await sealedRow(t, { task: TASK, ref: REF });
+    const plain = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
+    const conditions = { github_approvals: 2, checks: ['lint'], quiet_minutes: 15 };
+    const inherit = { ...MERGE, setting: 'inherit', effective: false, state: null, reason: 'workgroup_off' };
+    await tab(t, [
+      { ...set, auto_merge: { ...MERGE, state: null, reason: null, conditions } },
+      { ...plain, auto_merge: inherit },
+    ]);
+    const [first, second] = screen.getAllByTestId('pulls.item');
+    expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: on');
+    expect(within(second!).queryByTestId('pulls.auto-merge')).toBeNull();
+    fireEvent.click(within(first!).getByTestId('pulls.auto-merge.settings.toggle'));
+    expect(within(first!).getByTestId('pulls.auto-merge.approvals')).toHaveValue('2');
+    expect(within(first!).getByTestId('pulls.auto-merge.checks')).toHaveValue('lint');
+    expect(within(first!).getByTestId('pulls.auto-merge.quiet')).toHaveValue('15');
+    fireEvent.click(within(second!).getByTestId('pulls.auto-merge.settings.toggle'));
+    expect(within(second!).getByTestId('pulls.auto-merge.setting')).toHaveValue('inherit');
+  });
+
+  it('shows the state tones and offers no settings for an ended link, an older hub or a reader', async () => {
+    const t = await taskWorld();
+    const ended = await sealedRow(t, { task: TASK, ref: REF, outcome: 'merged' });
+    const older = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
+    const merged = { ...MERGE, state: 'merged', reason: null };
+    await tab(t, [{ ...ended, auto_merge: merged }, older]);
+    const [first, second] = screen.getAllByTestId('pulls.item');
+    expect(within(first!).getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-tone', 'good');
+    expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: merged automatically');
+    expect(within(first!).queryByTestId('pulls.auto-merge.settings')).toBeNull();
+    expect(within(second!).queryByTestId('pulls.auto-merge')).toBeNull();
+    // a hub before ADR-695 names no setting: the form starts as the task, without conditions
+    fireEvent.click(within(second!).getByTestId('pulls.auto-merge.settings.toggle'));
+    expect(within(second!).getByTestId('pulls.auto-merge.setting')).toHaveValue('inherit');
+    expect(within(second!).getByTestId('pulls.auto-merge.approvals')).toHaveValue('');
+  });
+
+  it('shows a reader the line without a control', async () => {
+    const t = await taskWorld({ member: true });
+    const one = await idOf('wg auto-merge read');
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+    await t.world.batch(t.ada, [{ type: 'grant', subject: t.me.id, wg: one, access: 'read' }]);
+    act(() => setLog(t.store, t.org, t.world.log!));
+    const row = await sealedRow(t, { task: TASK, ref: REF, linkedBy: t.ada.id, wg: one });
+    await tab(t, [{ ...row, auto_merge: { ...MERGE, state: 'stopped', reason: 'stopped', refusals: 3 } }], one);
+    expect(screen.getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-tone', 'bad');
+    expect(screen.getByTestId('pulls.auto-merge')).toHaveTextContent('stopped after three refused merges');
+    expect(screen.queryByTestId('pulls.auto-merge.settings')).toBeNull();
+  });
+
+  it('has a text for every reason, state and setting in both languages', () => {
+    const catalogs = [en, de] as Record<string, string>[];
+    for (const catalog of catalogs) {
+      for (const reason of AUTO_MERGE_REASONS) expect(catalog[`auto-merge.reason.${reason}`], reason).toBeTruthy();
+      for (const state of AUTO_MERGE_STATES) expect(catalog[`auto-merge.state.${state}`], state).toBeTruthy();
+      for (const setting of AUTO_MERGE_SETTINGS) {
+        expect(catalog[`auto-merge.setting.${setting}`], setting).toBeTruthy();
+        expect(catalog[`auto-merge.choice.${setting}`], setting).toBeTruthy();
+      }
+    }
+    expect(Object.keys(de).sort()).toEqual(Object.keys(en).sort());
+  });
+});
+
+function settingsPage(t: Parameters<typeof mount>[0]) {
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
+  t.client.on(`GET /v1/workgroups/${t.wg}/logs`, () => ({
+    released: false,
+    set_by: null,
+    set_at: null,
+    configured: true,
+    queries: [],
+    next_before: null,
+  }));
+  mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings`);
+}
+
+describe('the workgroup’s auto-merge switch', () => {
+  it('lets an admin switch it and choose the merge account', async () => {
+    const t = await taskWorld();
+    let release: Record<string, unknown> = { enabled: false, identity_id: null, set_by: null, set_at: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/auto-merge`, () => release);
+    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => {
+      release = { ...(body as object), set_by: t.me.id, set_at: '2026-12-11T10:00:00.000Z' };
+      return release;
+    });
+    settingsPage(t);
+    const state = await screen.findByTestId('wg-settings.auto-merge.state');
+    expect(state).toHaveTextContent('Auto-merge is off');
+    expect(screen.getByTestId('wg-settings.auto-merge')).toHaveTextContent('never merges into staging or main');
+    fireEvent.click(screen.getByTestId('wg-settings.auto-merge.toggle'));
+    await waitFor(() => expect(screen.getByTestId('wg-settings.auto-merge.state')).toHaveTextContent('is on since'));
+    expect(screen.getByTestId('wg-settings.auto-merge.state')).not.toHaveTextContent('2026-12-11T10:00:00.000Z');
+    expect(screen.getByTestId('wg-settings.auto-merge.no-account')).toBeVisible();
+    expect(t.client.of(`PUT /v1/workgroups/${t.wg}/auto-merge`)[0]!.body).toEqual({ enabled: true, identity_id: null });
+    // an account the hub names but does not offer here (another admin chose it meanwhile) stays shown; choosing none
+    // takes it away
+    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({
+      ...(body as object),
+      identity_id: IDENTITY,
+      set_by: t.me.id,
+      set_at: null,
+    }));
+    fireEvent.click(screen.getByTestId('wg-settings.auto-merge.toggle'));
+    await waitFor(() => expect(screen.getByTestId('wg-settings.auto-merge.state')).toHaveTextContent('is off'));
+    const select = screen.getByTestId('wg-settings.auto-merge.account');
+    expect(select).toHaveValue(IDENTITY);
+    expect(select).toHaveTextContent('not offered for this workgroup');
+    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({ ...(body as object), set_by: null, set_at: null }));
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(screen.getByTestId('wg-settings.auto-merge.account')).toHaveValue(''));
+    expect(t.client.of(`PUT /v1/workgroups/${t.wg}/auto-merge`).at(-1)!.body).toEqual({
+      enabled: false,
+      identity_id: null,
+    });
+    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.click(screen.getByTestId('wg-settings.auto-merge.toggle'));
+    expect((await screen.findByTestId('wg-settings.auto-merge.failed')).textContent).not.toContain('forbidden');
+  });
+
+  it('offers the company accounts the hub lists for the workgroup as merge account', async () => {
+    const { t, hub } = await identityWorld({});
+    company(hub, COMPANY);
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/auto-merge`, () => ({
+      enabled: true,
+      identity_id: null,
+      set_by: null,
+      set_at: null,
+    }));
+    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({ ...(body as object), set_by: null, set_at: null }));
+    settingsPage(t);
+    const select = await screen.findByTestId('wg-settings.auto-merge.account');
+    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(2));
+    fireEvent.change(select, { target: { value: COMPANY } });
+    await waitFor(() => expect(screen.getByTestId('wg-settings.auto-merge.account')).toHaveValue(COMPANY));
+    expect(t.client.of(`PUT /v1/workgroups/${t.wg}/auto-merge`)[0]!.body).toEqual({
+      enabled: true,
+      identity_id: COMPANY,
+    });
+    expect(screen.queryByTestId('wg-settings.auto-merge.no-account')).toBeNull();
+  });
+
+  it('shows a member the switch and the account without a control', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on(`GET /v1/workgroups/${t.wg}/auto-merge`, () => ({
+      enabled: true,
+      identity_id: IDENTITY,
+      set_by: t.ada.id,
+      set_at: null,
+    }));
+    settingsPage(t);
+    expect(await screen.findByTestId('wg-settings.auto-merge.state')).toHaveTextContent('Auto-merge is on since');
+    expect(screen.getByTestId('wg-settings.auto-merge.account.view')).toHaveTextContent('not offered');
+    expect(screen.queryByTestId('wg-settings.auto-merge.toggle')).toBeNull();
+    expect(screen.queryByTestId('wg-settings.auto-merge.account')).toBeNull();
+    expect(screen.queryByTestId('wg-settings.auto-merge.no-account')).toBeNull();
+  });
+
+  it('names no account when none is chosen, and says when the switch cannot be read', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on(`GET /v1/workgroups/${t.wg}/auto-merge`, () => ({
+      enabled: false,
+      identity_id: null,
+      set_by: null,
+      set_at: null,
+    }));
+    settingsPage(t);
+    expect(await screen.findByTestId('wg-settings.auto-merge.account.view')).toHaveTextContent('No merge account');
+    const s = await taskWorld();
+    s.client.on(`GET /v1/workgroups/${s.wg}/auto-merge`, () => ({ enabled: 'yes' }));
+    settingsPage(s);
+    expect((await screen.findAllByTestId('wg-settings.auto-merge.failed')).length).toBeGreaterThan(0);
+  });
+});
