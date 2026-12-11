@@ -77,8 +77,8 @@ What happened before this change:
   one prompt whose text keeps the order the messages were sent in: the user's own texts as they are, each with its
   reply line of ADR-706 §12 before it when it replies to a message (`inbound.with_reply`, counted by `forwarded.fits`),
   each forwarded message in its block (`inbound.group`). A run of the user's own texts without a forwarded message
-  stays one prompt per text, as before. A picture or file of the user's own (ADR-908) and a voice message are no
-  member of a group and end one.
+  stays one prompt per text, as before. A picture, file or voice message of the user's own (ADR-908, ADR-835) is
+  no member of a group and ends one; forwarded, each is a forwarded message like any other.
 - Once the orchestrator took the group's prompt (`accepted`, or the hub's `prompt_taken`), every message of the group
   gets the receipt 👀 of ADR-706 §12, the lead first (`inbound._receipts`): the user sees each one arrived.
 - The group's first message is its lead: the prompt's event ID is the lead's (`inbound.prompt_id`), and so are its
