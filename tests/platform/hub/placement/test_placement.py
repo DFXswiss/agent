@@ -369,6 +369,10 @@ def test_the_device_state_names_the_chosen_vm_and_never_forbids_a_new_vm(world: 
     assert sessions[0]["session_id"] == body["session"]["session_id"]
     assert sessions[0]["vm_id_pref"] == vm
     assert "vm_new_allowed" not in sessions[0]
+    # the operator's role revoked: the stored VM counts as no choice any more (rule E-78, `load.task_pin`)
+    fleet.platform.post({"type": "role_revoke", "subject": desk.scene.writer.id, "role": "operator"})
+    sessions = fleet.client(device).get("/v1/device/state").json()["sessions"]
+    assert "vm_id_pref" not in sessions[0]
 
 
 def org_assigned(desk: Desk, world: World) -> Actor:

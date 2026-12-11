@@ -203,7 +203,7 @@ score:
    not a candidate while a device that passed points 1-7 is not strained; when every such device is strained, all stay
    candidates. The order is unchanged.
 
-**A chosen device** (`placement`, a pinned task): it is taken while it is eligible on its own; its score is logged
+**A chosen device** (`placement`, a pinned task): it is taken while it is eligible among all candidates (strain counts against it while another device is not strained); its score is logged
 and decides nothing. With a chosen VM only that VM's room counts. Otherwise the decision is made among all candidates
 as without a choice (changed by rule E-78 point 6, pull request #960: a chosen device is a preference, never a bond).
 

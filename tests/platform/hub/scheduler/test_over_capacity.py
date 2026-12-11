@@ -162,7 +162,7 @@ def test_a_stale_score_keeps_the_idle_device_out() -> None:
 
 
 def test_a_chosen_device_keeps_its_rule() -> None:
-    """A device an operator chose is taken while it is eligible on its own: its score decides nothing."""
+    """A device an operator chose is taken while it is eligible among all candidates: its score decides nothing."""
     decision = chosen(device(SMALL, reported(), vm=True), preferred=SMALL)
     assert decision.device_id == SMALL
     assert decision.detail == f"score=99 new_vm=no pinned=yes candidates={SMALL}:99 not_eligible=-"

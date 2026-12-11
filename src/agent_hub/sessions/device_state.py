@@ -39,7 +39,8 @@
     `overflowed_sessions` whatever is offered or refused (`start_failures.overflowed_sessions`), and the runner
     restores none of their checkpoints, cached ones included.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
-  workgroup on this device; a subagent has none) and `task_closed: true` while its task is closed (the runner deletes
+  workgroup on this device and a platform operator's choice, `agent_hub.scheduler.load.task_pin`, rule E-78; a
+  subagent has none) and `task_closed: true` while its task is closed (the runner deletes
   the task's work VMs at once, ADR-080 section 5, and starts the wipe of the task from the device, ADR-776).
   `orchestrator_kept: true` on the main session of a hosted orchestrator's task (`hosted.keeps_on_suspend`, ADR-320
   section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM.
@@ -92,6 +93,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.models import access
 from agent_hub.operations import remote
+from agent_hub.scheduler import load
 from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
 
@@ -201,7 +203,8 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
     if row[18]:
         # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
         item["vm_dedicated"] = True
-    elif row[10] is not None:
+    elif row[10] is not None and load.task_pin(request.connection, row[1]) is not None:
+        # only an operator's stored choice counts (rule E-78 point 6, `load.task_pin`)
         item["vm_id_pref"] = row[10]
     if row[13]:
         item["task_closed"] = True
