@@ -47,7 +47,7 @@ def due(monitor: monitors.Monitor, now: datetime) -> bool:
     return (
         monitor.state in monitors.SHOULD_RUN
         and monitor.check_version is not None
-        and rules.due(monitor.last_started_at, monitor.interval_s, now)
+        and rules.due(monitor.last_started_at, monitor.interval_s, now, resumed_at=monitor.cap_since)
     )
 
 

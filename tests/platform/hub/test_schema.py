@@ -858,8 +858,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("driver_state", J),
         ("settings_sealed", J),
     ],
-    # the monitors of tasks with the mode monitor (ADR-940; hub migration 20261211161207_monitor, `asked_at` and
-    # `monitor_notice` 20261211195311_monitor_notice)
+    # the working mode monitor (ADR-940, migration 20261211161207_monitor): plaintext figures, digests and the sealed
+    # check versions and run results the hub never opens; `asked_at` and `monitor_notice`: 20261211195311_monitor_notice
     "monitor": [
         ("task_id", U),
         ("org_id", U),
@@ -929,7 +929,6 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("muted_until", TS),
         ("told_at", TS),
         ("told_wake", U),
-        ("told_before", TS),
     ],
     "monitor_wake": [
         ("id", U),
@@ -943,6 +942,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("delivered_at", TS),
         ("delivered_by", U),
         ("cancelled_at", TS),
+    ],
+    "monitor_tell": [
+        ("wake_id", U),
+        ("hit_id", U),
+        ("task_id", U),
+        ("before_at", TS),
+        ("before_wake", U),
+        ("told_at", TS),
     ],
     "monitor_notice": [
         ("id", U),
@@ -1541,11 +1548,14 @@ APPEND_ONLY = (
     "credit_entry",
     "charge",
     "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
+    # every version of a monitor's sealed check and every telling of a hit by a wake (ADR-940, migration
+    # 20261211161207_monitor)
+    "monitor_check",
+    "monitor_tell",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
-    "monitor_check": ("task_id", "version"),  # every version of a check (ADR-940)
     "hosted_orchestrator": ("user_id",),
     "hosted_orchestrator_task": ("task_id",),
     "request_nonce": ("key_id", "nonce"),
@@ -1572,6 +1582,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
+    "monitor_check": ("task_id", "version"),  # ADR-940, migration 20261211161207_monitor
+    "monitor_tell": ("wake_id", "hit_id"),  # ADR-940, migration 20261211161207_monitor
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
@@ -1619,15 +1631,16 @@ PLAINTEXT_ALLOWED = {
     ("operation", "result_event_id"),
     ("operation", "error_code"),
     ("operation_transition", "error_code"),
+    # the error code of a monitor's run, a code of the contract, never the check's output (ADR-940, migration
+    # 20261211161207_monitor)
+    ("monitor", "last_error_code"),
+    ("monitor_run", "error_code"),
+    ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
     # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
     # (ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub
     ("github_hook", "secret"),
-    # a monitor's error codes are closed codes of the run's contract; its result is sealed on the device (ADR-940)
-    ("monitor", "last_error_code"),
-    ("monitor_run", "error_code"),
-    ("monitor_run", "result_sealed"),
 }
 
 
@@ -1761,6 +1774,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0103_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
         ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
+        # one open hit per digest of a monitor (ADR-940, migration 20261211161207_monitor)
+        ("monitor_hit", "task_id, digest) WHERE (state = 'open'::text"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1889,6 +1904,15 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("log_query", "(started_at) WHERE (finished_at IS NULL)"),
         # 0103_task_move_marks (ADR-631): the open release marks per target, read for the bookings
         ("session", "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))"),
+        # the working mode monitor (ADR-940, migration 20261211161207_monitor): the list of a workgroup, the runs of a
+        # task and of a device, the hits of a task and the wakes of a task and those still to deliver
+        ("monitor", "(wg_id, updated_at DESC, task_id DESC)"),
+        ("monitor_run", "(task_id, ordered_at DESC, id DESC)"),
+        ("monitor_run", "(device_id, ordered_at) WHERE (state = 'ordered'::text)"),
+        ("monitor_run", "(task_id, ended_at DESC) WHERE (state = 'ok'::text)"),
+        ("monitor_hit", "(task_id, opened_at DESC, id DESC)"),
+        ("monitor_wake", "(task_id, ordered_at DESC, id DESC)"),
+        ("monitor_wake", "(task_id, ordered_at) WHERE ((delivered_at IS NULL) AND (cancelled_at IS NULL))"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -1967,6 +1991,11 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("task_mode", "state", ["on", "off"]),
         ("task_mode", "way", ["web", "tool", "sentence", "inherited"]),
         ("task_mode", "reason", ["person", "session", "chooser_left"]),
+        # the working mode monitor (ADR-940, migration 20261211161207_monitor)
+        ("monitor_run", "state", ["ordered", "ok", "error", "timeout"]),
+        ("monitor_hit", "severity", ["info", "warn", "critical"]),
+        ("monitor_hit", "state", ["open", "cleared"]),
+        ("monitor_wake", "kind", ["hits", "degraded"]),
         ("session_ping", "kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]),
         (
             "notification",
@@ -2130,10 +2159,6 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
-            "monitor",
-            "monitor_run",
-            "monitor_hit",
-            "monitor_wake",
             "monitor_notice",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
@@ -2141,19 +2166,14 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
-            # change (ADR-695; a link's rows go with the link), and the records of monitors (ADR-940, E-66): never
-            # removed
+            # change (ADR-695; a link's rows go with the link), and the notices of monitors to their owner's hosted
+            # orchestrator, delivered once (ADR-940 section 7, E-66): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in APPEND_ONLY or table in (
-            "market_price",
-            "access_decision",
-            "access_observation",
-            "monitor_check",
-        ):
+        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
             # the decisions of a session's model access (E-66; ADR-818 section 8, migration
-            # 20261210100509_access_decisions); so are a monitor's check versions (ADR-940, refused changes by trigger)
+            # 20261210100509_access_decisions)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
@@ -2164,10 +2184,21 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in ("task_pin", "session_access", "access_limit", "vault_item"):
+        elif table in (
+            "task_pin",
+            "session_access",
+            "access_limit",
+            "vault_item",
+            "monitor",
+            "monitor_run",
+            "monitor_hit",
+            "monitor_wake",
+        ):
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
-            # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items)
+            # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
+            # monitor, its runs, hits and wakes are kept when the mode goes off, its check versions and tellings are
+            # append-only (E-66; ADR-940, migration 20261211161207_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,

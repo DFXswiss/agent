@@ -38,6 +38,7 @@ from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
+from agent_hub.tasks.links import readable_task
 from agent_hub.tasks.service import task_for_write
 from agent_hub.workgroups.routes import path_id
 
@@ -130,16 +131,6 @@ async def _announce(context: HubContext, notices: list[Notification], effects: E
         await asyncio.to_thread(publish_rows, notices, context.pool)
 
 
-def _readable_task(connection: Any, user: UUID, task_id: UUID) -> TaskRow:
-    found = connection.execute(
-        "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (task_id,)
-    ).fetchone()
-    if found is None:
-        raise HubError("not_found")
-    rights.require(connection, user, rights.TASK_READ, wg_id=found[2])
-    return TaskRow(*found)
-
-
 def read(connection: Any, task: TaskRow, now: datetime) -> dict[str, Any]:
     """The task's monitor in the API form (module docstring); `404 not_found` for a task that never had the mode."""
     on = modes.is_on(connection, task.id, store.MODE)
@@ -154,7 +145,7 @@ async def get_task_monitor(context: Context, principal: CurrentPrincipal, task: 
     user, task_id, now = cast(UUID, principal.principal_id), path_id(task), context.clock()
 
     def work(connection: Any) -> dict[str, Any]:
-        return read(connection, _readable_task(connection, user, task_id), now)
+        return read(connection, readable_task(connection, user, task_id), now)
 
     def run() -> dict[str, Any]:
         with context.pool.connection() as connection:
@@ -222,12 +213,17 @@ async def device_monitor_run(
     device, task_id, run_id, now = device_id(principal), path_id(task), path_id(run), context.clock()
     report = checked(body)
 
-    def work(connection: Any) -> tuple[UUID | None, list[Notification]]:
+    def work(connection: Any) -> tuple[UUID | None, list[Notification], Effects]:
         row = _device_task(connection, context, device, task_id)
-        return store.report(connection, row, device=device, run_id=run_id, body=report, now=now)
+        wake, notices = store.report(connection, row, device=device, run_id=run_id, body=report, now=now)
+        effects = Effects()
+        serving = None if wake is None else store.wake_device(connection, task_id)
+        if serving is not None:
+            effects.hint(serving, "reconcile", {})
+        return wake, notices, effects
 
-    wake, notices = await _in_transaction(context, work)
-    await _announce(context, notices, Effects())
+    wake, notices, effects = await _in_transaction(context, work)
+    await _announce(context, notices, effects)
     return {"wake_id": None if wake is None else str(wake)}
 
 
