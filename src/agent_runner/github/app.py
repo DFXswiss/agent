@@ -299,7 +299,8 @@ READING: ContextVar[frozenset[str]] = ContextVar("github_app_reading", default=f
 
 def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
     """What the parameters add to read: `BRIEF` for a brief `github.get_pull_request`, `TEXT` for a pull request's
-    body (the comment gate reads `CONTRIBUTING.md`), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`),
+    body (the comment gate reads `CONTRIBUTING.md`), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`:
+    a review record or a local CI report, `comments.comment`),
     `ACTIONS_HEAD` for the commit of `github.get_job_logs`."""
     from agent_runner.github import text_rules  # noqa: PLC0415 - text_rules is a leaf, app is imported early
 
@@ -312,7 +313,7 @@ def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
     body = params.get("body")
     if op_type == "github.comment" and isinstance(body, str):
         found = text_rules.kind(body, a38_review=params.get("a38_review") is True)
-        return REVIEW if found == text_rules.REVIEW else frozenset()
+        return REVIEW if found in (text_rules.REVIEW, text_rules.REPORT) else frozenset()
     return frozenset()
 
 

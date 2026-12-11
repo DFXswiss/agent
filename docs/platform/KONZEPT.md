@@ -2648,6 +2648,47 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Was „passt“ und was das Minimum meint: Auslegung [A25](#a-25).
 - **Umsetzung:** offen – was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
+<a id="e-80"></a>
+
+### E-80 – Der DFX Agent setzt auf allen seinen Arbeiten den A38-Qualitätsstandard durch, in jedem Repository
+
+- **Datum:** 2026-12-11
+- **Regel:**
+  1. **Kein Text ausser A38-Form.** Der Hub lässt keinen Kommentar und keinen Pull-Request-Text zu, der nicht dem
+     vorgeschriebenen A38-Format entspricht ([docs/a38.md](../a38.md), [docs/a38-guard.md](../a38-guard.md)). Ein
+     Review-Datensatz (Marker `A38-REVIEW:v1` oder `a38_review: true`) wird nur gepostet, wenn der Parser des Guards
+     ihn zählen würde; ein Text, dessen Zeile mit einem Review-Titel beginnt (`First review…`, `Second review…`,
+     `Erster Review…`, `Zweiter Review…`), ohne Maschinenblock nie, mit dem Grund des Guards; ein lokaler
+     CI-Bericht (Marker `DFX-LOCAL-CI:v1`) nur, wenn die Berichtsprüfung des Guards ihn als Bericht des Autors annähme;
+     ein Pull-Request-Text und sein Titel tragen keinen A38-Marker und keinen Review-Titel; jeder andere Kommentar auch
+     nicht. Die Prüfung ist der Code des Guards selbst, keine zweite Fassung der Regeln.
+  2. **Unabhängig von der Übernahme.** Das gilt in jedem Ziel-Repository, ob es A38 übernommen hat (Guard,
+     `.github/a38.json`) oder nicht.
+  3. **Der ganze Standard, nicht nur die Texte.** Für jede Aufgabe der Organisation DFX setzt die Plattform den ganzen
+     A38-Standard durch: zuerst der Draft-Pull-Request, nie selbst „Ready“, ein eigener, erzeugter lokaler CI-Bericht
+     zum aktuellen Head, zwei Review-Datensätze (erster und zweiter Lauf) im genauen A38-Format mit dem echten Modell.
+  4. **Fail-closed.** Kann eine Prüfung nicht laufen (Parser fehlt, Basis nicht lesbar, kein A38-Manifest, aus dem die
+     Jobs folgen), wird abgelehnt, nie ungeprüft gepostet; es gibt keinen stillen Ausweg. Was sich ohne Manifest des
+     Repositorys nicht bestimmen lässt, wird nicht durch eine schwächere Fassung ersetzt.
+- **Wortlaut:** „agent hub darf keine comments oder pr beschreibungstexte zulassen die nicht dem vorgeschriebenen a38
+  format entsprechen“ – „ich erwarte dass der DFX Agent auf alle seine arbeiten A38 Qualitätsstandards durchsetzt. Das
+  ist eine Entscheidung für das gesamte DFX Workspace auf Agent.“
+- **Geltungsbereich:** die Organisation (der Workspace) DFX auf agent.dfx.swiss. Private Organisationen gehören nicht
+  dazu. Die Formprüfung von Punkt 1 gilt für jeden Text, der sich als A38-Review-Datensatz oder A38-Bericht ausgibt,
+  in jeder Organisation: ein Gerät hält keine eigene Liste von Organisationen ([E-76](#e-76)), und ein solcher Text ist
+  überall nur in A38-Form richtig. Punkt 3 braucht eine Einstellung der Organisation, die der Hub entscheidet und
+  mitschickt (offen).
+- **Bezug:** erweitert [ADR-382](adr/382-comment-gate.md) (Kommentar-Gate) und FIX-02 (`a38_review`);
+  [ADR-871](adr/871-agent-dfx-swiss-the-only-approval-authority.md) (die Plattform als einzige Freigabe-Instanz) ist der
+  Ort für Punkt 3. Steht in Spannung zu [E-76](#e-76) nur dort, wo eine Organisationsliste auf dem Gerät nötig wäre:
+  deshalb entscheidet der Hub den Geltungsbereich.
+- **Umsetzung:** teilweise – Punkt 1, 2 und 4 für Kommentare und Pull-Request-Texte (`agent_runner.github.text_rules`,
+  `text_gate`, `comments`, `a38`, `a38_report`). Offen: Punkt 3 (Einstellung „A38-Standard“ der Organisation im Hub,
+  Draft zuerst und nie selbst „Ready“ als Prüfung der Operationen, die Freigabe-Prüfung von ADR-871 für jedes
+  Repository der Organisation); die Jobs eines Repositorys ohne `.github/a38.json` (heute lehnt die Plattform dort
+  jeden Bericht ab, wie der Guard mit `not_configured`); das echte Modell im Feld `Model` widerspricht heute der Regel
+  „keine Anbieter- oder Modellnamen auf GitHub“ (ADR-657) – der Auftraggeber entscheidet.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und

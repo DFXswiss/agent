@@ -30,19 +30,21 @@ after a closed `<details>` belongs to the summary, as before. Before the first s
 before; a section before the summary is refused (`summary_missing`). A comment has no sections.
 
 **Kinds of text** (`kind`): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged
-by the guard's own parser when it is posted (`github.a38`); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by
-the existing parser of its machine block (`agent_cli.local_ci.parse_comment`) and, because the guard reads only that
-block, by the visible shape `agent a38 run` writes (`REPORT_RULE`); a text carrying both is refused with the guard's
-reason. Without the review marker, a text - also a local CI report - that has the shape of an A38 review comment
-(its titles, status line or lane lines) or that reports a review result (`_REPORTED`: a result - `no defects`,
-`3 findings`, `approved`, `keine Mängel` - that belongs to the review run(s) named right before it - `Review 1:`,
-`Review #2 (Model B) -`, `Review 1 result:`, `Review 1 and Review 2 found`, `Reviews 1 and 2:`, `Review 1/2:`, with a
-dash or an arrow as well -, also
-inside `<details>`; markers, titles and results inside code are quoted, not used) is refused with the
-guard's reason for a missing marker, and with the reason for both runs in one comment when it names both runs
-(`reports_review`); a result word elsewhere in a sentence is no review result. A pull request text never carries a
-review (`pull_shape`): the guard reads a review only from a comment of its own. Every other text follows the visible
-rule; the word "review" alone changes nothing.
+by the guard's own parser when it is posted (`github.a38`), in every repository, adopter of A38 or not (KONZEPT
+E-80); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by the existing parser of its machine block
+(`agent_cli.local_ci.parse_comment`) and, because the guard reads only that block, by the visible shape `agent a38 run`
+writes (`REPORT_RULE`), and when it is posted by the guard's report gate (`github.a38_report`); a text carrying both is
+refused with the guard's reason. Without the review marker, a text - also a local CI report - that has the shape of an
+A38 review comment (a line that starts with its title - `First review`, `Second review`, `Erster Review`, `Zweiter
+Review` -, whatever follows it, `titled`, KONZEPT E-80; its status line or lane lines) or that reports a review result
+(`_REPORTED`: a result - `no defects`, `3 findings`, `approved`, `keine Mängel` - that belongs to the review run(s)
+named right before it - `Review 1:`, `Review #2 (Model B) -`, `Review 1 result:`, `Review 1 and Review 2 found`,
+`Reviews 1 and 2:`, `Review 1/2:`, with a dash or an arrow as well -, also inside `<details>`; markers, titles and
+results inside code are quoted, not used) is refused with the guard's reason for a missing marker, and with the reason
+for both runs in one comment when it names both runs (`reports_review`); a result word elsewhere in a sentence is no
+review result. A pull request text and its title never carry a review or a local CI report (`pull_shape`: no marker,
+no review record's title, no report marker): the guard reads both only from a comment of their own. Every other text
+follows the visible rule; the word "review" alone changes nothing.
 """
 
 from __future__ import annotations
@@ -235,6 +237,19 @@ def repo_rule(contributing: str, source: str) -> Rule | None:
     if not en or de is None:
         return None
     return Rule(en=en, de=de, labels=True, source=source)
+
+
+_RECORD_TITLE = re.compile(r"^(?:(?:First|Second) review|(?:Erster|Zweiter) Review)\b")
+"""The start of a review record's title (`docs/a38.md`, "Review completion": `First review with <model>`, `Second
+review with ...`, `Erster Review mit ...`, `Zweiter Review mit ...`), whatever follows it on the line (KONZEPT E-80)."""
+
+
+def titled(body: str) -> bool:
+    """True when a line of `body` outside code (also inside `<details>`, without emphasis, heading marks and tags,
+    `<summary>First review ...`) starts with a review record's title (`_RECORD_TITLE`), whatever follows it: such a
+    text claims to be a review run. Without the machine block it is refused with the guard's reason (`_unmarked`);
+    with it, the guard's own parser judges it (`github.a38`)."""
+    return any(_RECORD_TITLE.match(_text(line)) for line in without_code(body, inline=False).splitlines())
 
 
 def kind(body: str, *, a38_review: bool) -> str:
@@ -661,9 +676,9 @@ def _unmarked(body: str) -> list[Broken]:
     docstring), empty otherwise."""
     runs = reports_review(body)
     shaped = any(_REVIEW_SHAPE.match(plain(line)) for line in without_code(body, inline=False).splitlines())
-    if not shaped and not runs:
+    if not shaped and not runs and not titled(body):
         return []
-    what = "has the shape of an A38 review comment" if shaped else "reports review results"
+    what = "reports review results" if runs and not shaped else "has the shape of an A38 review comment"
     both = f"; it names both review runs, and the guard says: {GUARD_BOTH_RUNS}" if len(runs) > 1 else ""
     return [
         Broken(
@@ -683,6 +698,15 @@ def pull_shape(body: str) -> list[Broken]:
                 "review_unmarked",
                 "A pull request text is no review comment and the guard reads a review only from a comment of its"
                 " own; post each review run as its own comment as docs/a38.md defines it, with a38_review: true.",
+            )
+        ]
+    code_free = without_code(body)
+    if BEGIN_MARK in code_free or END_MARK in code_free:
+        return [
+            Broken(
+                "local_ci_report_invalid",
+                "A pull request text is no local CI report and the guard reads the report only from a comment of the"
+                " author's own (KONZEPT E-80); post the generated report.md unchanged as its own comment.",
             )
         ]
     return _unmarked(body)

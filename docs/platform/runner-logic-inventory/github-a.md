@@ -4,6 +4,7 @@
 
 - `src/agent_runner/github/__init__.py` | none - empty file
 - `src/agent_runner/github/a38.py` | GA-01
+- `src/agent_runner/github/a38_report.py` | GA-01
 - `src/agent_runner/github/access.py` | GA-30, GA-29
 - `src/agent_runner/github/actions.py` | GA-02, GA-03
 - `src/agent_runner/github/app.py` | GA-04, GA-05
@@ -37,7 +38,7 @@
 ## Items
 
 ### GA-01  A38 gate before a review comment is posted
-- where: `src/agent_runner/github/a38.py` `check` (136), `poster_id` (122), `GuardApi` (58); `src/agent_runner/github/comments.py` `comment` (17)
+- where: `src/agent_runner/github/a38.py` `check` (136), `poster_id` (122), `GuardApi` (58); `src/agent_runner/github/a38_report.py` `check`, `reasons_sync` (the same gate for a local CI report, KONZEPT E-80); `src/agent_runner/github/comments.py` `comment` (17)
 - names: `agent_runner.github.a38:check`, `agent_runner.github.a38:poster_id`, `agent_runner.github.a38:GuardApi.paginate`, `agent_runner.github.a38:CALL_TIMEOUT_S`, `agent_runner.github.a38:MAX_PAGES`, `agent_runner.github.a38:NO_ACCOUNT`, `agent_runner.github.comments:comment`
 - kind: policy-check, admit, threshold
 - decides: whether a comment counts as an A38 review comment (`text_rules.kind`) and, if so, whether it may be posted at all, by running the guard parser shipped with this runner; it fails closed when the posting account cannot be read.

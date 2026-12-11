@@ -11,7 +11,8 @@ is refused at once (`summary_missing`). Then:
    local CI report then keep their own format check; an A38 review comment is posted only when the guard would count
    it (`github.a38`). Every other comment follows the team rule (`text_rules.TEAM`), without a GitHub request: a
    repository's `Visible summary:` line is its rule of the pull request text, not of comments.
-2. A pull request text: no review block and no review results (`text_rules.pull_shape`), then the visible rule its
+2. A pull request text: no review block, no review record's title, no local CI report marker and no review results
+   (`text_rules.pull_shape`, also for its title, pointer `/params/title`; KONZEPT E-80), then the visible rule its
    repository states: the `Visible summary:` line of its `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's
    own order) at the base branch of the pull request (`params.base` of a new one, `base.ref` of an existing one, the
    default branch when GitHub names none). A file without that line, or no file, leaves the team rule. Under either
@@ -138,6 +139,11 @@ async def binding_rule(request: PrecheckRequest) -> text_rules.Rule:
 
 async def judge(request: PrecheckRequest) -> None:
     """Raise the refusal of the text the operation writes (module docstring)."""
+    title = request.params.get("title")
+    if request.operation.type != COMMENT and isinstance(title, str):
+        broken = text_rules.pull_shape(title)
+        if broken:
+            raise CheckFailed("params_invalid", pointers=["/params/title"], message=text_rules.message(broken))
     body = text_rules.written(request.operation.type, request.params)
     if body is None:
         return

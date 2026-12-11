@@ -18,6 +18,7 @@ from .comment_texts import EN_DE_SUMMARY, FIRST_RUN, LONG_NOTE, ONE_SENTENCE, RO
 ROOT = Path(__file__).resolve().parents[4]
 REPO_RULE = Rule(en=4, de=4, labels=True, source="CONTRIBUTING.md of o/r at develop")
 HEAD = "b" * 40
+REPORT_MARKS = f"{BEGIN_MARK}\n```json\n{{}}\n```\n{END_MARK}"
 
 
 def codes(text: str, rule: Rule = TEAM) -> list[str]:
@@ -332,6 +333,13 @@ def test_report_and_review_in_one_comment_are_refused_with_the_guard_reason() ->
         "### First review with Model A",
         "**Second review with Model B 6**\nNo defects.",
         "**Lane `conformity-b`:**",
+        # KONZEPT E-80: a line that starts with a review record's title, whatever follows it on the line
+        "First review with Review session 01a26682 on head 2e9d149e: no defects (one defect on 355b50d4 fixed).",
+        "Second review with the new prompt is running.",
+        "Erster Review mit dem neuen Prompt läuft.",
+        "First review of the draft is next.\n<details>\nReview notes.\n</details>",
+        "Done.\n<details>\n<summary>First review on head abc</summary>\n\nNotes.\n</details>",
+        "Done.\n<details>\n\nZweiter Review: keine Mängel\n</details>",
     ],
 )
 def test_a_review_without_its_machine_block_is_refused_with_the_guard_reason(text: str) -> None:
@@ -389,9 +397,10 @@ def test_review_results_without_the_marker_are_refused_with_the_guard_reasons(te
     "text",
     [
         "The second review with the new prompt is running.",
-        "Second review with the new prompt is running.",
-        "Erster Review mit dem neuen Prompt läuft.",
-        "First review of the draft is next.\n<details>\nReview notes.\n</details>",
+        "The first review of the draft is next.\n<details>\nReview notes.\n</details>",
+        "A first reviewer is needed.",
+        "Firstly, review the plan.",
+        "The note `First review with Model A` is an example.",
         "Ready after the review.",
         "Fixed the 2 findings of the first review.",
         "Tests passed; the second review starts next.",
@@ -530,12 +539,30 @@ def test_the_text_an_operation_leaves_is_judged() -> None:
         "EN:\nReview 1 and Review 2 found no defects.",
         "EN:\nThe gate is done.\n<details>\nReview 2: no defects.\n</details>",
         "EN:\nThe gate is done.\n\n" + "<!-- A38-REVIEW:v1 -->\n```json\n{}\n```\n<!-- /A38-REVIEW:v1 -->",
+        # KONZEPT E-80: a review record's title, also as a pull request title
+        "EN:\nThe gate is done.\n<details>\n\nFirst review with Review session 01a2 on head abc: none.\n</details>",
+        "Zweiter Review mit Model B",
     ],
 )
 def test_a_pull_request_text_carries_no_review(text: str) -> None:
     broken = text_rules.pull_shape(text)
     assert [item.code for item in broken] == ["review_unmarked"]
     assert "post each review run as its own comment" in broken[0].text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "EN:\nThe gate is done.\n\n" + REPORT_MARKS,
+        "EN:\nThe gate is done.\n<details>\n\n<!-- /DFX-LOCAL-CI:v1 -->\n</details>",
+    ],
+)
+def test_a_pull_request_text_carries_no_local_ci_report(text: str) -> None:
+    # KONZEPT E-80: the guard reads the report only from a comment of the author
+    broken = text_rules.pull_shape(text)
+    assert [item.code for item in broken] == ["local_ci_report_invalid"]
+    assert "A pull request text is no local CI report" in broken[0].text
+    assert text_rules.pull_shape("EN:\nThe report block starts with `<!-- DFX-LOCAL-CI:v1 -->`.") == []
 
 
 def test_a_pull_request_text_may_mention_reviews() -> None:
