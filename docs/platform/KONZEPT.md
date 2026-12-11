@@ -2483,6 +2483,72 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [runner-logic-inventory.md](runner-logic-inventory.md); die Prüfung `tests/platform/test_runner_decisions.py` hält
   den Stand fest. Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
+<a id="e-77"></a>
+
+### E-77 – Arbeitsmanagement wie in Jira: wer Jira kennt, findet sich auf agent.dfx.swiss sofort zurecht
+
+- **Datum:** 2026-12-10
+- **Regel:** Wer Jira kennt, findet sich auf agent.dfx.swiss sofort zurecht: dieselben Konzepte, dieselben Orte,
+  dieselben Abläufe – und dazu ein Agent, der jedes Ticket ausführen kann. Verlangt sind vollständig: (1) ein
+  Statusboard mit Drag and Drop, dessen Spalten die Status des Workflows sind, mit Rang, Swimlanes, WIP-Grenzen und
+  Tastaturbedienung; das bestehende Board der Task-Übersicht (im Auftrag „situation board“) bleibt eine eigene
+  Ansicht; (2) eigene Status und
+  Workflows je Thema in drei Kategorien mit Übergängen, Bedingungen und Lösung; die drei bestehenden Status werden der
+  Standard-Workflow, bestehende Tasks gehen ohne Verlust über, der Zustand des Agenten bleibt vom Status getrennt und
+  beide sind sichtbar; (3) Vorgangstypen (Epic, Story, Task, Bug, Sub-Task) mit Hierarchie und lesbaren Schlüsseln je
+  Thema (`KEY-123`); (4) Backlog und Sprints mit Story Points, Scrum und Kanban; (5) eine Zeitachse mit Start- und
+  Fälligkeitsdatum und Abhängigkeiten; (6) eine Abfragesprache mit Vervollständigung, Berichte, Dashboards mit
+  Gadgets, Automatisierungsregeln ohne Code mit Protokoll jedes Laufs, Beobachter und Benachrichtigungen,
+  Zeiterfassung, Sammelbearbeitung, „Erstellen“ von überall und Tastenkürzel – alles auch mit dem Agentenwerkzeug und
+  über die API ([E-04](#e-04)). Das Aussehen ist sauber, modern und einheitlich im bestehenden Design, hell und
+  dunkel, bis zum Telefon; Marke, Name, Logo, Icons und Schrift von Atlassian werden nicht übernommen. Bestehende
+  Tasks, Ansichten und Importe funktionieren weiter; nichts wird gelöscht ([E-66](#e-66)). Neues kommt hinter
+  Schaltern in den versionierten Konfigurationsdateien: in develop an, in staging und Produktion aus.
+- **Herkunft und Bestätigung:** Die Regel stammt nicht aus einem Gespräch, sondern aus dem schriftlichen Auftrag des
+  Tasks „Jira-level work management on agent.dfx.swiss“ vom 2026-12-10, englisch verfasst und über den Agenten des
+  Auftraggebers erteilt. **Die Bestätigung dieses Eintrags durch den Auftraggeber ist angefragt und steht aus**
+  (offener Entscheid D-906-6 in [ADR-906](adr/906-work-management.md) Abschnitt 14); lehnt er ihn ab, wird der
+  Eintrag entfernt.
+- **Wortlaut:** Auszug aus dem Auftrag (englisch, in der Reihenfolge des Auftrags; jede Auslassung ist mit „[…]“
+  gekennzeichnet, siehe [Kürzungen](#d-kuerzungen)): „[…] New features ship behind feature switches in the versioned
+  config files: on in develop, off in staging and production (skill `entwicklungs-und-freigabeworkflow`). […]
+  Anyone who knows Jira must find their way around agent.dfx.swiss at once: the same
+  concepts, the same places, the same flows, with an agent that can execute any ticket as the extra. It must also
+  look good: a clean, modern, consistent design that fits the existing design system of the web client, works in
+  light and dark mode and on a phone. […] Build on that; do not duplicate it. […] 1. Status board with drag and drop.
+  A board whose columns are the workflow statuses of the topic […]; drag and drop between columns changes the status
+  (only allowed transitions), reorder within a column (rank), swimlanes (by assignee, epic, priority or none), WIP
+  limits per column, quick filters, keyboard support. The existing situation board stays available as its own view.
+  2. Custom statuses and workflows. Per topic (or shared): statuses in three categories (to do, in progress, done,
+  shown in their colours), transitions between them, optional transition conditions (e.g. assignee required) and the
+  resolution on done. The three existing statuses become the default workflow; existing tasks migrate without loss.
+  The agent's own state stays separate from the workflow status and both are visible. 3. Issue types and hierarchy.
+  Types Epic, Story, Task, Bug, Sub-task (types configurable per topic, with icons). […] Human-readable keys per
+  topic (e.g. `KEY-123`) shown everywhere and usable in search, links and chat. 4. Backlog and sprints. […] story
+  points (estimate field), a Scrum and a Kanban mode per board. 5. Timeline. A roadmap view of epics and tasks over
+  time (start and due date, both new standard fields), dependencies from the `blocks` links drawn as arrows […]
+  6. Everything else a Jira user expects: a query language like JQL with autocomplete […]; reports […]; dashboards
+  with gadgets […]; automation rules without code […], with an audit of each run; watchers and notifications for
+  changes, mentions and assignments; due date and time logging […]; bulk edit and a quick "create" from everywhere,
+  plus keyboard shortcuts as in Jira […]; CLI (`agent-platform`) and API parity for every new function. […] left
+  sidebar with the topic (project) and its views (Backlog, Board, Timeline, Reports, Settings) […] Do not
+  copy Atlassian's brand: no name "Jira", no Atlassian logo, icons or the Atlassian Sans font, no copied artwork.
+  […] Existing tasks, views and imports keep working; no data is deleted. […]“
+- **Bezug:** ergänzt [E-41](#e-41) (Tasks erfassen wie Tickets in Jira) und dessen Auslegung [A22](#a-22): der Status
+  eines Tasks bleibt todo, inProgress oder completed als Kategorie, darunter kommen eigene Status. Berührt
+  [§2 Punkt 6](#k-2-b6) („Eine separate Projektebene existiert nicht“) und [§12 Punkt 1](#k-12-b1) („Keine
+  Projektebene“): Der Auftrag verlangt eine Seitenleiste „with the topic (project) and its views“. Ob ein Thema in
+  Navigation und Wortlaut als Projekt gezeigt wird, ist der offene Entscheid D-906-1. Entscheidet der Auftraggeber
+  dafür, ersetzt diese Regel die beiden Aussagen für Navigation und Wortlaut, und dieser Absatz nennt sie dann als
+  ersetzt; Teil A bleibt Wortlaut ([Teil D](#teil-d--pflege) Nr. 4), und eine Ebene zwischen Workgroup und Task
+  entsteht in keinem Fall. Bis dahin gelten beide Aussagen unverändert. Gilt unter [E-58](#e-58) (der Hub rechnet),
+  [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (der Hub löscht nicht), [E-67](#e-67) (nichts doppelt)
+  und [E-70](#e-70) (ruhige Seiten): auch ein Board, ein Backlog und eine Zeitachse sind ruhige Seiten.
+- **Umsetzung:** offen – [ADR-906](adr/906-work-management.md) legt die Entscheide und die Grenzen der Pakete
+  WM-01 … WM-26 fest ([work-management-work-packages.md](work-management-work-packages.md)); jedes Paket schreibt
+  seine Spezifikation selbst. Offene Entscheide D-906-1 … D-906-11 in Abschnitt 14 von ADR-906; Stand unter
+  [Offene Abweichungen](#d-offen).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -2647,12 +2713,37 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
 - Die Zitate von [E-70](#e-70), [E-71](#e-71) und [E-73](#e-73) sind Auszüge aus längeren gesprochenen Anweisungen; jede Auslassung
   ist mit „[…]“ gekennzeichnet.
+- Das Zitat von [E-77](#e-77) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
+  Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags. Nicht wiedergegeben ist
+  die Auszeichnung des Auftrags (Überschriften, Fettdruck, Aufzählungszeichen). Ausgelassen sind, Teil für Teil:
+  der Titel und der Teil über die Rolle des beauftragten Agenten ganz; vom Teil „Repository and rules“ alles ausser
+  dem Satz zu den Schaltern (ausgelassen sind
+  Repository und Basis-Branch, die zu lesenden Dokumente und Anleitungen, die Aufzählung der Regeln des
+  Auftraggebers – der Hub löscht nicht, ruhige Seiten, vollständige Testabdeckung mit echtem PostgreSQL,
+  Migrationen, die CI-Startregel – und der Auftrag, ADRs und Spezifikationen zu schreiben); vom Teil „Goal“ der
+  Satz mit der Aufzählung dessen, was die Plattform heute schon hat; vom Teil „Scope“ in Punkt 1 die Bezeichnung
+  „(Jira board)“ und der Inhalt einer Karte, in Punkt 3 die Stufen der Hierarchie mit Elternwahl, Kinderliste,
+  Fortschritt, Epic-Farbe und Epic-Abzeichen, in Punkt 4 die Backlog-Ansicht, die Schritte eines Sprints und das
+  Board des aktiven Sprints, in Punkt 5 das Ziehen der Daten und die Zoomstufen, in Punkt 6 die Bestandteile der
+  Abfragesprache, ihre Verwendungsorte und ihr Platz neben den einfachen Filtern, die Namen der Berichte und
+  Gadgets, das Schema „trigger → condition → action“ mit den Beispielregeln, die Felder der Zeiterfassung und die
+  einzelnen Tastenkürzel; vom Teil „Design“ alles ausser dem Stück zur Seitenleiste und dem Satz zur Marke
+  (ausgelassen sind die Einleitung „Familiar to Jira users in layout and flow“, obere Leiste, Task-Seite, Lozenges,
+  Icons und Avatare; eigener Name, offenes Icon-Set und eigene Tokens und der Satz „The look must be close in
+  structure, not a clone of the trade dress.“; die Ansprüche an Abstände, Typografie, Dichte, flüssiges Drag and
+  Drop, Leerzustände, hellen und dunklen Modus, Telefon und Barrierefreiheit und der Satz „Follow `DESIGN.md` and
+  extend its tokens where needed.“; der Design-Abnahmeschritt mit Screenshots, den die Reviewer prüfen); der Teil
+  „Working rules for every package“ ganz; vom Teil „Acceptance“ alles ausser dem letzten Satz (ausgelassen sind der
+  erste Punkt – alle sechs Punkte umgesetzt, getestet, dokumentiert, in Web, CLI und API erreichbar und durch beide
+  Reviews – und der zweite – die Abläufe, die ein Jira-Nutzer ohne Erklärung kann, mit ihrem Nachweis durch
+  End-to-End-Tests und Screenshots); der Teil „Report“ ganz. Keine Auslassung verbirgt einen Namen, eine Adresse, ein Konto
+  oder eine Person: Was hier als ausgelassen genannt ist, fehlt, weil das Zitat ein Auszug ist.
 
 <a id="d-offen"></a>
 
 ### Offene Abweichungen
 
-Stand 2026-12-09. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen, oder
+Stand 2026-12-11. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen, oder
 ist eine erfasste Ausnahme mit ihrem Grund.
 
 | Regel / Stelle | Gebauter Stand heute | Schließt |
@@ -2684,4 +2775,5 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 | [E-70](#e-70) Ruhige Seiten | Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut. Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen. Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Task-Tabelle 7, Start 5,8, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); die Task-Tabelle beginnt unter 16 Zählern und 11 Auswahlfeldern; Zeiten stehen mit Millisekunden; Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln. Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer. Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen | Arbeitspakete WP-1 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md) (WP-1 nach dem Umbau der Task-Übersicht im Design „DFX Work“); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md)) |
 | [E-71](#e-71) Eine Auslastung je Gerät | Die Regel ist umgesetzt. Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session. Die Auslegungen der Umsetzung (unter anderem: der grössere der beiden Werte als Auslastung) stehen als offene Entscheidungen des Auftraggebers in [ADR-819](adr/819-one-load-score-per-device.md) | Folgeschritt, sobald jedes Gerät eine Auslastung meldet: die beiden Zähler entfallen aus Vertrag und Hub ([ADR-819](adr/819-one-load-score-per-device.md), Abschnitt 9, Schritt 2) |
 | [E-76](#e-76) Ein Gerät entscheidet nichts | Runner und Gast-Agent entscheiden heute noch an vielen Stellen selbst: Wahl und Rangfolge (VM, Konto, Golden, Grösse; das Modell auf dem vom Hub vorgegebenen Zugang), Zulassung nach eigener Regel, Ausweich- und Wiederholungsregeln, Zeitpläne, die Wahl des messenden Geräts und Fristen und Schwellen aus Konstanten und Einstellungen des Geräts (Liste mit Stelle, Urteil und Risiko in [runner-logic-inventory.md](runner-logic-inventory.md)) | Die Arbeitspakete in runner-logic-inventory.md ([ADR-820](adr/820-a-device-decides-nothing.md)); gebaut sind die Wahl des Abos durch den Hub ([E-73](#e-73), [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) und ein Lastwert je Gerät ([ADR-819](adr/819-one-load-score-per-device.md)) |
+| [E-77](#e-77) Arbeitsmanagement wie in Jira | Gebaut ist der Stand von [E-41](#e-41): erfasste Tasks mit drei festen Status, Dringlichkeit, Person, Thema, Labels, eigenen Feldern, Verknüpfungen, Liste, Tabelle, Board der Task-Übersicht, gespeicherten Ansichten, Verlauf und Import ([ADR-107](adr/107-captured-tasks.md), [ADR-108](adr/108-task-dashboard.md), [ADR-455](adr/455-jira-like-tickets.md)). Es fehlen: eigene Status und Workflows, Vorgangstypen, Hierarchie und Schlüssel, Rang und Statusboard, Sprints und Backlog, Start- und Fälligkeitsdatum mit Zeitachse, Abfragesprache, Berichte und Dashboards, Automatisierungsregeln, Beobachter, Zeiterfassung, Sammelbearbeitung, Tastenkürzel, der dunkle Modus. Festgelegt sind die Entscheide und die Grenzen der Pakete; gebaut und spezifiziert ist davon nichts | Pakete WM-01 … WM-26 in [work-management-work-packages.md](work-management-work-packages.md) ([ADR-906](adr/906-work-management.md)); vorher die Entscheide D-906-1 … D-906-11 des Auftraggebers (ADR-906 Abschnitt 14), je mit Empfehlung, nach der gebaut wird, solange er nichts anderes entscheidet; darunter D-906-6: die Bestätigung des Eintrags E-77 selbst, die angefragt ist |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

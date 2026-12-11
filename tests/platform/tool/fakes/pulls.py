@@ -18,7 +18,13 @@
 - `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}` (`wg:write`; the task in that
   workgroup, `400` at `/task_id`; the current epoch, `400 epoch_stale`): `201 {created: true, involvement}`.
 
-With `Index.older` both involvement routes answer `404` like a hub before ADR-650.
+- `GET /v1/me/pr-involvement?at=<wg>.<epoch>.<tag>` (ADR-930, repeated `at`, 1-200, `400` at `/at` otherwise):
+  `{places, tasks, unread}` - the answer of the workgroup route for every named tag a link or row names in a workgroup
+  the caller reads, each named task with its number, state, owner, person (`Index.agent_owners` makes an owner an
+  agent of a person) and its newest stored `task.meta` event, and the named workgroups the caller does not read.
+
+With `Index.older` all three involvement routes answer `404` like a hub before ADR-650, with `Index.older_who` only the
+last one (a hub before ADR-930).
 
 `device_link` seeds what a runner registers after `github.create_pull_request` (sealed under the workgroup's key with
 `origin = device:<session>`, or without `sealed` like an older runner).
@@ -55,6 +61,14 @@ class Index:
     releases: dict[str, Json] = field(default_factory=dict)
     """The auto-merge switch of a workgroup (ADR-695, `hub.auto_merge_release`): `{enabled, identity_id, set_by,
     set_at}`; absent: no row."""
+    older_who: bool = False
+    """A hub before ADR-930: `GET /v1/me/pr-involvement` answers `404 not_found`."""
+    agent_owners: dict[str, str] = field(default_factory=dict)
+    """Owners that are agents of a person (`hub.agent`): agent ID -> the person's user ID."""
+    who_calls: int = 0
+    """How often `GET /v1/me/pr-involvement` was asked."""
+    who_edit: Callable[[Json], Json] | None = None
+    """Changes the answer of `GET /v1/me/pr-involvement` (a hub that answers other forms)."""
 
 
 def index(hub: HubFake) -> Index:
@@ -360,3 +374,68 @@ def install_involvement(
     involved = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-involvement"
     hub.add_route("GET", involved + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", involvement)
     hub.add_route("POST", involved, ask)
+    install_who(hub, place, involvement)
+
+
+Handler = Callable[..., tuple[int, Any]]
+
+
+def install_who(hub: HubFake, place: Callable[[Request, str, bool], tuple[int, Json] | None], read: Handler) -> None:
+    """`GET /v1/me/pr-involvement` of ADR-930 (module docstring) over the workgroup route `read`."""
+    found = index(hub)
+
+    def titled(task: Json) -> Json | None:
+        """The task's newest `task.meta` event as stored."""
+        stored = [
+            item
+            for item in hub.events.get(task["wg_id"], [])
+            if item["event"]["header"]["kind"] == "task.meta" and item["event"]["header"]["task"] == task["task_id"]
+        ]
+        return stored[-1] if stored else None
+
+    def task_row(task: Json) -> Json:
+        owner = task["owner_id"]
+        agent = found.agent_owners.get(owner)
+        return {
+            "task_id": task["task_id"],
+            "org_id": task["org_id"],
+            "wg_id": task["wg_id"],
+            "number": task.get("number"),
+            "state": task["state"],
+            "owner_id": owner,
+            "owner_kind": "user" if agent is None else "agent",
+            "person_id": owner if agent is None else agent,
+            "title": titled(task),
+        }
+
+    def who(request: Request, body: Any) -> tuple[int, Any]:
+        found.who_calls += 1
+        if found.older or found.older_who:
+            return 404, {"error": "not_found"}
+        named = request.lists.get("at", [])
+        if not 1 <= len(named) <= 200 or set(request.query) != {"at"}:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/at"]}}
+        places: list[Json] = []
+        tasks: list[Json] = []
+        unread: list[str] = []
+        for value in dict.fromkeys(named):
+            wg, epoch, tag = value.split(".")
+            if place(request, wg, False) is not None:
+                unread.append(wg)
+                continue
+            # a test's hook of the workgroup route answers for its place here as well (always as a place)
+            hook = hub.hooks.get(("GET", f"/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}"))
+            reply = read(request, None, wg, epoch, tag) if hook is None else hook(None, request)
+            status, answer = cast(tuple[int, Any], reply)
+            if status != 200:
+                return status, answer
+            if hook is None and answer["link"] is None and not answer["involved"]:
+                continue
+            org = cast(str, hub.org_of_wg(wg))
+            places.append({"wg_id": wg, "org_id": org, "epoch": int(epoch), "tag": tag, "answer": answer})
+            listed = [str(t.get("task_id")) for t in answer.get("tasks", []) if isinstance(t, dict)]
+            tasks += [task_row(hub.tasks[t]["task"]) for t in listed if t in hub.tasks]
+        result: Json = {"places": places, "tasks": tasks, "unread": sorted(set(unread))}
+        return 200, result if found.who_edit is None else found.who_edit(result)
+
+    hub.add_route("GET", r"/v1/me/pr-involvement", who)

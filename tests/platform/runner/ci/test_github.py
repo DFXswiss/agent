@@ -272,6 +272,38 @@ def test_only_a_strict_review_1_comment_reaches_the_guard_s_check(monkeypatch: p
     assert ("GET", f"/repos/{REPO}/issues/7/comments") in double.journal
 
 
+@pytest.mark.parametrize("after", ["a markdown-only commit", "an empty commit"])
+def test_a_review_1_of_an_ancestor_never_releases_a_newer_head(monkeypatch: pytest.MonkeyPatch, after: str) -> None:
+    """ADR-902: a new commit voids Review 1. The guard's own check reports the pull request's current head and still
+    counts a defect-free Review 1 of an ancestor when only markdown changed after it, or nothing (an empty commit;
+    `a38_review._covering_review_heads`): for such a comment its verdict is a first run on the current head without a
+    reason - the verdict this test gives. The CI controller's hold is released only by a comment whose machine block
+    names exactly the head (live test on backend#6852: the Review 1 of `d1f7b7b` must not release `f8fd3154`); a Review
+    1 of exactly the head releases it."""
+    from agent_cli.a38_review import CommentCheck  # noqa: PLC0415
+    from agent_runner.ci import github as module  # noqa: PLC0415
+
+    ancestor, head = "d" * 40, "f" * 40
+    double = _github()
+    author = {"id": 77, "login": "octo-author"}
+    double.pull_details[(REPO, 7)] = {"user": author}
+    app = _app(double)
+    repository = config().repositories[0]
+    checked: list[str] = []
+
+    def check_comment(_api: Any, *, repo: str, number: int, body: str, poster_id: int, posted_at: str) -> CommentCheck:
+        checked.append(body)
+        return CommentCheck([], "first", head)  # the guard covers the ancestor after `after`
+
+    monkeypatch.setattr(module, "check_comment", check_comment)
+    double.comments[(REPO, 7)] = [_said(_review(ancestor), author)]
+    assert asyncio.run(app.first_review(repository, 7, head)) is False, after
+    assert checked == []  # the ancestor's comment never reaches the guard's check
+    double.comments[(REPO, 7)].append(_said(_review(head), author))
+    assert asyncio.run(app.first_review(repository, 7, head)) is True
+    assert checked == [_review(head)]
+
+
 def _review(head: str, *, second: bool = False, defects: Any = 0) -> str:
     """A review comment in the shape the A38 guard counts (no `REVIEW.md` at the base): the first or second run."""
     from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record  # noqa: PLC0415
