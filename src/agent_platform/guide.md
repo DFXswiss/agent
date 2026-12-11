@@ -596,6 +596,7 @@ way of working to a task (for example `a38`). None is ever on by itself; choose 
 ```sh
 agent-platform modes list                                         # the catalogue: one line per mode, what it needs
 agent-platform task create --wg <wg_id> --text - --mode <mode>  < prompt.txt   # choose modes with the task
+agent-platform task create --wg <wg_id> --text - --auto-merge  < prompt.txt    # short for --mode auto_merge (only when your user asks)
 agent-platform task mode on --task <task_id> --mode <mode>        # several --mode: in this order, needed ones first
 agent-platform task mode off --task <task_id> --mode <mode>       # off at once for new steps
 ```
@@ -697,7 +698,22 @@ agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
+agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
+agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 ```
+
+**Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
+once every condition holds on its current head (the A38 guard green, a second review without defects, the checks, no
+conflict, the merge criteria). It is never on by default and only a person switches it on: for a task with the working
+mode `auto_merge` (`task create --auto-merge`, short for `--mode auto_merge`), or for one pull request with `pr
+auto-merge ... on` (`off` stops it, `inherit` follows the task; the pull request wins). Nothing merges while the
+workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
+its admins). It never merges into `staging` or `main` - people merge the releases - and never a pull request that
+changes a protected path (the workflows, the guard and its configuration, the auto-merge driver): those stay with a
+person. `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
+`effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
+`review2`, `checks`, `release_base`, `protected_path`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting -
+checks`). Use it only when your user asks for it.
 
 The platform keeps no readable list of pull requests: each link is encrypted with the workgroup's key, and the tool
 opens it on this computer. `details: unavailable` is a link an older runner registered (its task is known, the pull

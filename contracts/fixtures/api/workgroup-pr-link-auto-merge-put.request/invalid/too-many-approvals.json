@@ -1,0 +1,6 @@
+{
+  "setting": "on",
+  "conditions": {
+    "github_approvals": 11
+  }
+}

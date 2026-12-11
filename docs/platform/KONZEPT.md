@@ -825,6 +825,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   der Pool des Betreibers bleibt ohne Besitzer – [ADR-754](adr/754-the-owner-of-an-organizations-shared-subscription.md).
   **Geschärft durch [E-73](#e-73)** (2026-12-08): Die Zahl „netto frei“ je Abo ist auch die Zahl, nach der der Hub
   das Abo einer Session wählt ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
+  **Geändert 2026-12-11** (der Owner zur Seite „Meine Abos“: „Die Diagramme sind ja das Spannende. Die müssen nach
+  oben. Die will ich sehen. Und irgendwelche Listen, die kannst du verstecken.“): Unter den Kennzahlen stehen die zwei
+  Diagramme („Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“) offen oben auf der Seite, darunter nur die (bis
+  zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
+  (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahme von C6 für diese Seite).
 
 <a id="e-31"></a>
 
@@ -1876,7 +1881,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-60 – Pull Requests mit Auto-Merge merged die Plattform selbst; Menschen mergen nur noch die Releases
 
 - **Datum:** 2026-12-05
-- **Regel (vorgeschlagen):** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen. Ein
+- **Regel:** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen. Ein
   Pull Request mit Auto-Merge wird von der Plattform selbst gemerged, sobald auf genau seinem aktuellen Head alle
   Bedingungen erfüllt sind ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §3). Es merged ein Treiber der
   Plattform, der formal prüft, kein Modell, das entscheidet. Gemerged wird nur in eine erlaubte Basis wie `develop`, nie
@@ -1894,16 +1899,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** weicht für Pull Requests mit Auto-Merge von DESIGN.md §2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6 und §25.18 ab („A human merges“,
   Abschnitt „Deviation from DESIGN.md“ von ADR-695); ändert für sie „Completion still requires human merge“ in
   `docs/pull-request-lifecycle.md`, die Regeln zum Merge durch einen Menschen in `docs/a38.md`, `docs/a38-guard.md`,
-  `docs/local-ci-v1.md`, `CONTRIBUTING.md`, `AGENTS.md` und `docs/central-operation.md` §15 (Liste in ADR-695 §8
-  Punkt 4) und „Merge stays human“ (Entscheid 7 von `decisions/KOR-72.md`) der Arbeitsweise `a38`
+  `docs/local-ci-v1.md`, `CONTRIBUTING.md` und `docs/central-operation.md` §15 (Liste in ADR-695 §8 Punkt 4; den Satz
+  in `AGENTS.md` hat der Owner am 2026-12-11 entfernt) und „Merge stays human“ (Entscheid 7 von `decisions/KOR-72.md`) der Arbeitsweise `a38`
   ([ADR-098](adr/098-working-modes.md) §5); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
   [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-59](#e-59); Konflikte behebt
   weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)). Die Release-Branches folgen dem Branch-Ablauf, den der
   Owner am selben Tag in einer Anweisung auf der Plattform angeordnet hat (Pull Requests nach `develop`, Releases per
   Release-Pull-Request `develop` → `staging` → `main`); er steht noch nicht in diesem Repository und ist hier Annahme
   des Konzepts, die der Owner mit dem Entscheid D6 von ADR-695 bestätigt.
-- **Umsetzung:** nicht beauftragt – Konzept [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) mit den
-  Entscheiden des Owners (§9).
+- **Annahme:** 2026-12-11. Der Owner: „wenn man einen task anlegt soll man optional mitgeben können self-merge“ – es
+  merged die Plattform, kein Modell und nicht die orchestrierende Session; auf die Frage, ob ADR-695 genau wie
+  vorgeschlagen gebaut wird: „Ja, wie vorgeschlagen“. Die Entscheide D1–D6 von ADR-695 §9 gelten wie vorgeschlagen
+  (D4: ein eigenes Merge-Konto der Organisation).
+- **Umsetzung:** beauftragt (2026-12-11) – [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §10: der Hub
+  entscheidet, das beobachtende Gerät liest die Fakten und führt den Merge aus ([E-76](#e-76)).
 
 <a id="e-61"></a>
 
@@ -2263,6 +2272,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ihrem Zielbild und ihrem Arbeitspaket (WP-1 … WP-8) in
   [calm-pages-work-packages.md](calm-pages-work-packages.md) und unter [Offene Abweichungen](#d-offen); die offenen
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
+  **Geändert 2026-12-11** für „Meine Abos“ (`/subscriptions`): die zwei Diagramme stehen offen oben, die Liste ist
+  zugeklappt – eine Ausnahme von C6 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
 
 <a id="e-71"></a>
 

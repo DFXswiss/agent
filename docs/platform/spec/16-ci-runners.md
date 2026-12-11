@@ -1661,7 +1661,10 @@ former pattern covers it); a newer runner and a newer hub refuse the rows of an 
 `agent_ci_github_errors_total{call}`, `agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (ADR-817: only checks whose
 Review 1 comment was found), `agent_ci_poll_age_seconds`, pickup and check duration
-sums. Labels are closed codes only.
+sums, and `agent_ci_build_info{commit}` (always 1: the commit of this repository the controller runs, from the
+`direct_url.json` pip wrote when `install --source <commit>` built its program environment, or `unknown`; the first log
+line of every start, `ci.started commit=<sha>`, names it too, so a stale controller on a device is seen). Labels are
+closed codes only, and that one commit SHA.
 
 Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.github` (installation tokens, open pull
 requests, contents, tarball with the codeload redirect, commit statuses, missing permissions, faults), the runner area

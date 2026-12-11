@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.auto_merge_setting.json",
+  "title": "audit detail pr.auto_merge_setting",
+  "description": "detail of audit rows with action pr.auto_merge_setting: a person set auto-merge of a pull-request link (ADR-695 section 10 point 1); the link's tag is target_id (target_kind pr_link), the task is task_id. The extra conditions are flat: the GitHub approvals, the number of named checks (never their names) and the quiet time. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "setting": {
+      "type": "string",
+      "enum": [
+        "on",
+        "off",
+        "inherit"
+      ]
+    },
+    "github_approvals": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10
+    },
+    "checks": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20
+    },
+    "quiet_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1440
+    }
+  },
+  "required": [
+    "epoch",
+    "setting",
+    "github_approvals",
+    "checks",
+    "quiet_minutes"
+  ],
+  "additionalProperties": false
+}

@@ -18,6 +18,8 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from agent_doubles.github import appjwt
 from agent_doubles.github.repos import SeedError, World
 
+from .conftest import TOKEN
+
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PUBLIC = KEY.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
@@ -483,10 +485,42 @@ def _workflow_commit(gh: Any, token: str, parent: str, path: str) -> str:
     return sha
 
 
+def test_a_tree_with_a_workflow_entry_needs_the_workflows_permission(
+    gh: Any, start_github: Callable[..., Any], seed: Any
+) -> None:
+    """GitHub refuses `POST /git/trees` with an entry below `.github/workflows/` to an App token without `workflows:
+    write` (`403 Resource not accessible by integration`, before any ref moves); a tree without such an entry, a user's
+    token and an App token with `workflows: write` are answered."""
+    token = token_of(gh)
+    head = gh.get(f"/repos/{REPO}/git/ref/heads/main", token=token)["object"]["sha"]
+    base = gh.get(f"/repos/{REPO}/git/commits/{head}", token=token)["tree"]["sha"]
+    workflow = {"path": ".github/workflows/ci.yml", "mode": "100644", "type": "blob", "content": "on: push\n"}
+    plain = {**workflow, "path": "docs/ci.yml"}
+    refused = gh.api("POST", f"/repos/{REPO}/git/trees", {"base_tree": base, "tree": [plain, workflow]}, token=token)
+    assert (refused.status, refused.json()["message"]) == (403, "Resource not accessible by integration")
+    assert gh.api("POST", f"/repos/{REPO}/git/trees", {"base_tree": base, "tree": [plain]}, token=token).status == 201
+    assert gh.api("POST", f"/repos/{REPO}/git/trees", {"base_tree": base, "tree": [workflow]}).status == 201  # a user
+    allowed = start_github(
+        {
+            **app_seed(seed()),
+            "installations": [
+                *seed()["installations"],
+                {"id": 41, "account": "octo-org", "app_id": APP_ID, "repositories": [REPO], "permissions": WORKFLOWS},
+            ],
+        }
+    )
+    granted = token_of(allowed, {"permissions": {"contents": "write", "workflows": "write"}})
+    made = allowed.api("POST", f"/repos/{REPO}/git/trees", {"base_tree": base, "tree": [workflow]}, token=granted)
+    assert made.status == 201
+
+
+WORKFLOWS = {"workflows": "write"}
+
+
 def test_a_workflow_change_needs_the_workflows_permission(gh: Any, start_github: Callable[..., Any], seed: Any) -> None:
     token = token_of(gh)
     head = gh.get(f"/repos/{REPO}/git/ref/heads/main", token=token)["object"]["sha"]
-    workflow = _workflow_commit(gh, token, head, ".github/workflows/ci.yml")
+    workflow = _workflow_commit(gh, TOKEN, head, ".github/workflows/ci.yml")  # a user writes the objects
     plain = _workflow_commit(gh, token, head, "docs/ci.yml")
     refused = gh.api("PATCH", f"/repos/{REPO}/git/refs/heads/main", {"sha": workflow}, token=token)
     assert refused.status == 403

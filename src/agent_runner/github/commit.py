@@ -87,8 +87,11 @@ is a company account as above - the author is the same record (`identity_forbidd
 `signing` is `"github"` and no key is looked for. The executor posts `POST /repos/{r}/git/commits` with the installation
 token and only `message` (with the trailers), `tree` and `parents` - **no** `author`, `committer` or `signature` - so
 GitHub makes `<slug>[bot]` author and committer and signs the commit; `github.push` passes GitHub's `verification` on. A
-commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is
-asked by the push that moves the branch to it (ADR-681 section 2), never by the commit.
+commit writes git objects (`contents: write`); GitHub refuses `POST /git/trees` with an entry below
+`.github/workflows/` to an App token without `workflows: write` (`403 Resource not accessible by integration`), so a
+commit of the App whose tree entries reach there (`app.touches_workflows`) is marked `workflows` in the pre-check's
+data, and the executor widens its token by `workflows: write` (`app.widened`, ADR-681 section 2); every other commit
+asks for no `workflows`. The push that moves the branch to it decides its own widening.
 
 Executor: every added or modified file is read from the snapshot and checked against its SHA. A UTF-8 text without a
 NUL byte goes inline into the tree (`content` instead of `sha`, decided per path, up to `INLINE_BYTES` per commit;
@@ -129,6 +132,7 @@ from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import (
     access,
+    app,
     artefacts,
     checkout,
     fork,
@@ -779,13 +783,23 @@ async def _check(request: PrecheckRequest, progress: merge_base.Progress) -> Pre
         ),
         "workspace_artefacts": list(merge_prep.tracked_artefacts(snap.files, tracked)),
     }
-    if routed is not None:
-        data["fork"] = routed
+    data |= _routing(github, routed, found.entries)
     if prep is not None:
         data |= {"merge_parent": prep.base_sha, "prep_id": prep.id, "upload": upload}
     # a merge commit never shares the slot of a single-parent commit with the same parent and tree (ADR-084 §4)
     tree_field = found.tree_sha if prep is None else f"{found.tree_sha}+{prep.base_sha}"
     return PrecheckResult(dedupe={"parent_sha": parent, "tree_sha": tree_field}, data=data)
+
+
+def _routing(
+    github: GitHubClient, routed: dict[str, Any] | None, entries: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """The data of where the commit goes (`fork`, HOT-33) and whether the executor's token of a company account's App
+    holds `workflows: write` (`workflows`: a tree entry below `.github/workflows/`, module docstring, ADR-681)."""
+    found: dict[str, Any] = {} if routed is None else {"fork": routed}
+    if github.company_app is not None and app.touches_workflows(str(entry["path"]) for entry in entries):
+        found["workflows"] = True
+    return found
 
 
 def inline_text(content: bytes) -> str | None:
@@ -989,6 +1003,14 @@ async def commit(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     return result
 
 
-execute = ops.executor(commit)
-"""The executor. It writes git objects only (`contents: write`); GitHub asks `workflows: write` for the move of a ref
-that brings a workflow change, which is `github.push`'s (ADR-681 section 2), never for a commit."""
+_execute = ops.executor(commit)
+
+
+async def execute(ctx: OperationContext) -> dict[str, Any]:
+    """The executor. It writes git objects (`contents: write`); a commit of a company account's App whose tree entries
+    reach below `.github/workflows/` (the pre-check's `workflows`) widens the token by `workflows: write`, which GitHub
+    asks for such a tree (ADR-681 section 2, `app.widened`); every other commit asks for no `workflows`."""
+    if ctx.data.get("workflows") is not True:
+        return await _execute(ctx)
+    with app.widened("workflows"):
+        return await _execute(ctx)

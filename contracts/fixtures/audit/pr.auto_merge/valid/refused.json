@@ -1,0 +1,7 @@
+{
+  "epoch": 1,
+  "event": "refused",
+  "attempt": "0193002d-0000-7000-8000-000000000070",
+  "reason": "refused",
+  "code": "rights_denied"
+}

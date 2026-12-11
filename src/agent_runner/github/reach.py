@@ -15,10 +15,16 @@ depends on what refused and on the kind of token (`client.token_kind`, from GitH
 - `403` naming that the organisation forbids "personal access token (classic)": `new_token` with a pre-filled
   fine-grained token for the owner (`fine_grained_url`);
 - `403` "Resource not accessible by ..." (the token lacks the right, typically at the first write): as a `404`;
-- `404` (or `403` "Resource not accessible by integration") with an installation token of a company account's GitHub
-  App (`client.company_app`, ADR-681 section 2), and a repository that App is not installed on when its token is
-  minted (`app.NotInstalled`, mapped by the pipeline): `install_app` with `<web>/apps/<company slug>/installations/new`
-  (`install_step`), the next step "install the App on the repository";
+- `404` with an installation token of a company account's GitHub App (`client.company_app`, ADR-681 section 2), and a
+  repository that App is not installed on when its token is minted (`app.NotInstalled`, mapped by the pipeline):
+  `install_app` with `<web>/apps/<company slug>/installations/new` (`install_step`), the next step "install the App on
+  the repository";
+- `403` "Resource not accessible by integration" with such a token is no missing installation - the token was minted
+  for the repository, so the installation reaches it - but a permission the token lacks: `permission_refusal` ends it
+  `upstream_error` (never held: no connection step brings a permission) with its own sentence, which names what the
+  token lacks of what the operation asked for when the installation does not grant it (`client.app_lacking`, the
+  next step for an owner of the account: grant it), else says that the operation needs a permission the platform did
+  not ask for (`PERMISSION_UNASKED`, a defect of the platform's `app.WANTED`, not of the installation);
 - `404` with a GitHub App token: `connect` when the OAuth App is set up (one device flow reaches every repository),
   else `install_app` (`<web>/apps/<slug>/installations/new`) when the App's URL name is set, else `new_token`
   (`classic_url`);
@@ -30,7 +36,8 @@ depends on what refused and on the kind of token (`client.token_kind`, from GitH
 
 An executor whose request GitHub refuses that way after the pre-checks passed (`ops.executor`, a `403` only: a `404`
 there is the missing issue or pull request of the type) ends `repo_not_accessible` with the same sentence - the
-operation is already registered, so it is not held, but the session and the person see the one step.
+operation is already registered, so it is not held, but the session and the person see the one step; a permission
+refusal of a company account's App ends `upstream_error` with the sentence of `permission_refusal` there as well.
 
 Every URL is built from the configured web URL and values the platform checked (`ops.REPO_RE`); nothing of GitHub's
 answer is passed on except a checked SSO URL. The message is a fixed English sentence ending with the step, so a
@@ -56,6 +63,8 @@ CLASSIC_FORBIDDEN = "personal access token (classic)"
 NOT_ACCESSIBLE_BY = "resource not accessible by"
 """GitHub's `403` when the token lacks the right for the request: "... by integration" (a GitHub App without the
 installation's permission) or "... by personal access token" (a token without the scope or permission)."""
+NOT_BY_INTEGRATION = "resource not accessible by integration"
+"""The `403` of a GitHub App token without a permission (`permission_refusal` for a company account's App)."""
 TOKEN_NAME = "agent"
 """The pre-filled name of a token is `agent <owner>` (GitHub wants a name per token that is unique for the user)."""
 TOKEN_DAYS = "90"
@@ -101,6 +110,33 @@ MESSAGES = {
 }
 
 
+PERMISSION_LACKING = (
+    "The GitHub App {slug} is installed for {owner}, but its installation does not grant {lacking}, which this"
+    " operation needs, so GitHub refused the request to {repo} (Resource not accessible by integration). Next step for"
+    " the owner of the task's GitHub identity: let an owner of {owner} grant the app {lacking} in the app's"
+    " installation settings and accept the changed permissions."
+)
+PERMISSION_UNASKED = (
+    "The GitHub App {slug} is installed for {owner}, but GitHub refused the request to {repo} for a permission its"
+    " token for this operation lacks (Resource not accessible by integration). The installation grants every"
+    " permission the platform asked for, so the platform asks too few for this operation: no step of the owner of the"
+    " task's GitHub identity changes that; report the operation to the platform's maintainers."
+)
+
+
+def permission_refusal(client: GitHubClient, repo: str, error: GitHubError) -> CheckFailed | None:
+    """`upstream_error` with the sentence of a permission a company account's App token lacks (module docstring) for a
+    `403` "Resource not accessible by integration" with such a token; None for any other refusal or token."""
+    if client.company_app is None or error.kind != "forbidden" or NOT_BY_INTEGRATION not in error.message.lower():
+        return None
+    owner = repo.split("/", 1)[0]
+    found = ", ".join(client.app_lacking)
+    text = (PERMISSION_LACKING if found else PERMISSION_UNASKED).format(
+        slug=client.company_app, owner=owner, repo=repo, lacking=found
+    )
+    return CheckFailed("upstream_error", message=text[:1024])
+
+
 def _token_name(owner: str) -> str:
     return f"{TOKEN_NAME} {owner}"[:40]
 
@@ -137,7 +173,8 @@ def _approval_url(client: GitHubClient) -> str:
 
 def install_step(web_url: str, slug: str, repo: str) -> dict[str, str]:
     """`install_app` for the GitHub App of a company account (ADR-681 section 2): the App `slug` is not installed on
-    `repo` (or its installation lacks the right), and installing it there is the next step."""
+    `repo` (or its installation does not reach it), and installing it there is the next step. A permission the
+    installation lacks is no such step (`permission_refusal`)."""
     return {"action": "install_app", "owner": repo.split("/", 1)[0], "url": f"{web_url}/apps/{slug}/installations/new"}
 
 
@@ -156,10 +193,13 @@ def _missing(client: GitHubClient, repo: str, owner: str) -> dict[str, str]:
 
 
 def next_step(client: GitHubClient, repo: str, error: GitHubError) -> dict[str, str] | None:
-    """The next step of an access refusal (module docstring), or None when `error` is not one."""
+    """The next step of an access refusal (module docstring), or None when `error` is not one - also for a permission
+    a company account's App token lacks, which no step of a connection brings (`permission_refusal`)."""
     owner = repo.split("/", 1)[0]
     web = client.web_url
     message = error.message.lower()
+    if client.company_app is not None and error.kind == "forbidden" and NOT_BY_INTEGRATION in message:
+        return None
     if error.kind == "forbidden" and error.sso:
         return {"action": "authorize_sso", "owner": owner, "url": error.sso_url or f"{web}/orgs/{owner}/sso"}
     if error.kind == "forbidden" and OAUTH_RESTRICTED in message:
@@ -209,7 +249,11 @@ async def check_write(client: GitHubClient, repo: str) -> None:
 
 
 def refusal(client: GitHubClient, repo: str, error: GitHubError) -> CheckFailed | None:
-    """`repo_not_accessible` with the next step for an access refusal, else None."""
+    """`repo_not_accessible` with the next step for an access refusal, `upstream_error` with its own sentence for a
+    permission a company account's App token lacks (`permission_refusal`), else None."""
+    lacking = permission_refusal(client, repo, error)
+    if lacking is not None:
+        return lacking
     step = next_step(client, repo, error)
     if step is None:
         return None

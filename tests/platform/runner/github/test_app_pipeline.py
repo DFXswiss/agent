@@ -289,11 +289,20 @@ def test_a_commit_of_the_app_with_another_author_or_unsigned_is_refused(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_change_of_a_workflow_asks_for_the_workflow_permission_at_the_push_only(
+WIDENED = {"repositories": ["hello"], "permissions": {**app.BRANCH, "workflows": "write"}}
+
+
+def widened_mints(github: GitHub) -> list[Any]:
+    """The App's access-token requests that ask for `workflows: write`."""
+    return [item for item in minted(github) if (item or {}).get("permissions", {}).get("workflows") == "write"]
+
+
+def test_a_commit_of_a_workflow_change_asks_for_the_workflow_permission(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """The commit of a workflow change writes git objects with `contents: write` alone (GitHub gates the move of the
-    ref, not the objects); only the push that moves the branch to it asks for `workflows: write` (ADR-681)."""
+    """GitHub refuses `POST /git/trees` with an entry below `.github/workflows/` to an App token without `workflows:
+    write`, so the commit of a workflow change asks for it (the pre-check marks it, the executor widens its token), and
+    so does the push that moves the branch to it (ADR-681)."""
     github = start_github(world=app_world({"workflows": "write"}))
 
     async def body(r: R10) -> None:
@@ -302,12 +311,13 @@ def test_a_change_of_a_workflow_asks_for_the_workflow_permission_at_the_push_onl
         sid = await kit.started()
         await kit.checkout(sid)
         kit.change(sid, ".github/workflows/ci.yml")
-        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": company})
+        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": company, "paths": [".github"]})
         assert op.state == "succeeded", op.answer
         assert op.result is not None
+        assert op.checked is not None
+        assert op.checked["data"]["workflows"] is True
+        assert widened_mints(github) == [WIDENED]  # the commit's token
         sha = op.result["commit_sha"]
-        asked = [item for item in minted(github) if "workflows" in (item or {}).get("permissions", {})]
-        assert not asked  # the commit never asks for `workflows`
         push_params = {"repo": REPO, "branch": "work", "commit_sha": sha, "github_identity": company}
         pushed = await r.run(sid, "github.push", push_params)
         assert pushed.state == "succeeded", pushed.answer
@@ -315,14 +325,37 @@ def test_a_change_of_a_workflow_asks_for_the_workflow_permission_at_the_push_onl
         assert pushed.checked["data"]["workflows"] is True
 
     run10(store_dsn, github, tmp_path, body)
-    bodies = [item for item in minted(github) if item is not None]
-    widened = [item for item in bodies if item["permissions"].get("workflows") == "write"]
-    assert widened == [{"repositories": ["hello"], "permissions": {**app.BRANCH, "workflows": "write"}}]  # the push
 
 
-def test_a_workflow_change_without_the_permission_is_refused_at_the_push(
+def test_a_commit_without_a_workflow_change_asks_for_no_workflows(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
+    """A commit whose tree entries stay outside `.github/workflows/` asks for no `workflows`, also when the
+    installation grants it."""
+    github = start_github(world=app_world({"workflows": "write"}))
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        await kit.checkout(sid)
+        kit.change(sid, ".github/ci.yml")  # next to the workflows, not below them
+        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": company})
+        assert op.state == "succeeded", op.answer
+        assert op.checked is not None
+        assert "workflows" not in op.checked["data"]
+
+    run10(store_dsn, github, tmp_path, body)
+    assert minted(github)
+    assert widened_mints(github) == []
+
+
+def test_a_workflow_commit_the_installation_lacks_workflows_for_names_the_permission(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The installation does not grant `workflows`: the token is minted without it and GitHub refuses the tree with
+    `403 Resource not accessible by integration`; the commit ends `upstream_error` naming `workflows: write`, never as
+    an App that is not installed."""
     github = start_github(world=app_world())
 
     async def body(r: R10) -> None:
@@ -332,14 +365,16 @@ def test_a_workflow_change_without_the_permission_is_refused_at_the_push(
         await kit.checkout(sid)
         kit.change(sid, ".github/workflows/ci.yml")
         op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": company})
-        assert op.state == "succeeded", op.answer
-        assert op.result is not None
-        sha = op.result["commit_sha"]
-        push_params = {"repo": REPO, "branch": "work", "commit_sha": sha, "github_identity": company}
-        pushed = await r.run(sid, "github.push", push_params)
-        assert (pushed.state, pushed.error_code) == ("failed", "upstream_error")
+        assert (op.state, op.error_code) == ("failed", "upstream_error"), op.answer
+        assert op.answer is not None
+        message = op.answer["error"]["message"]
+        named = {"slug": SLUG, "owner": "octo-org", "repo": REPO, "lacking": "workflows: write"}
+        assert message == reach.PERMISSION_LACKING.format(**named)
+        assert "not installed" not in message
 
     run10(store_dsn, github, tmp_path, body)
+    assert widened_mints(github) == []  # the installation lacks it: the token was minted without
+    assert f"POST /repos/{REPO}/git/trees" in github.paths()
 
 
 def test_a_persons_record_in_the_app_form_never_opens(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -489,13 +524,67 @@ def test_an_executor_ends_repo_not_accessible_when_the_app_is_not_installed(
     assert (failed.value.code, failed.value.message) == ("repo_not_accessible", reach.message(INSTALL, HIDDEN))
 
 
-def test_the_next_step_of_an_app_token_is_to_install_the_app() -> None:
+def test_a_missing_installation_and_a_missing_permission_of_an_app_token_have_their_own_sentences() -> None:
+    """A `404` of a company account's App token is a missing installation; its `403 Resource not accessible by
+    integration` is a missing permission, with its own sentence: what the token lacks when the installation does not
+    grant it, else that the platform asked too few - never the step to install the App."""
+
     async def main() -> None:
         async with mock_client(lambda _request: httpx.Response(500)) as client:
             client.company_app = SLUG
             assert reach.next_step(client, HIDDEN, GitHubError("not_found")) == INSTALL
             refusal = GitHubError("forbidden", message="Resource not accessible by integration")
-            assert reach.next_step(client, HIDDEN, refusal) == INSTALL
+            assert reach.next_step(client, HIDDEN, refusal) is None
+            unasked = reach.refusal(client, HIDDEN, refusal)
+            assert unasked is not None
+            assert (unasked.code, unasked.next_step) == ("upstream_error", None)
+            assert unasked.message == reach.PERMISSION_UNASKED.format(slug=SLUG, owner="octo-org", repo=HIDDEN)
+            client.app_lacking = ("actions: write", "workflows: write")
+            lacking = reach.refusal(client, HIDDEN, refusal)
+            assert lacking is not None
+            assert lacking.message is not None
+            assert "grant the app actions: write, workflows: write" in lacking.message
+            assert "install the app" not in lacking.message.lower()
+            assert "installations/new" not in lacking.message
+            ctx: Any = SimpleNamespace(params={"repo": HIDDEN})
+            failed = ops._refused(client, ctx, refusal)
+            assert failed is not None
+            assert (failed.code, failed.message, failed.retryable) == ("upstream_error", lacking.message, False)
+            # another 403 of the App's token is no permission refusal; neither is this 403 of another token
+            assert reach.permission_refusal(client, HIDDEN, GitHubError("forbidden", message="Forbidden")) is None
+            assert reach.permission_refusal(client, HIDDEN, GitHubError("not_found")) is None
+            client.company_app = None
+            assert reach.permission_refusal(client, HIDDEN, refusal) is None
+
+    asyncio.run(main())
+
+
+def test_a_grant_names_what_the_installation_lacks_of_the_scope(start_github: Any) -> None:
+    """`app.lacking`: a permission the installation does not grant, or grants lower, is named `name: level`; a
+    grant for a repository keeps it, one without a repository lacks nothing."""
+    assert app.lacking({"contents": "write", "workflows": "write", "metadata": "read"}, {"contents": "read"}) == (
+        "contents: write",
+        "metadata: read",
+        "workflows: write",
+    )
+    assert app.lacking({"contents": "read"}, {"contents": "write"}) == ()
+    assert app.touches_workflows(["README.md", ".github/workflows/ci.yml"])
+    assert not app.touches_workflows([".github/ci.yml", "docs/.github/workflows/ci.yml", ".github/workflows"])
+    github = start_github(world=app_world())
+    context = settings_of(github)
+    found = app.app_of(app_body())
+    assert found is not None
+    with app.widened("workflows"):
+        scope = app.scope_of(SimpleNamespace(type="github.commit", params={"repo": REPO}))
+
+    async def main() -> None:
+        async with ops.app_client(context, found, scope) as client:
+            assert client.app_lacking == ("workflows: write",)  # the installation does not grant it
+            assert "workflows" not in client.app_permissions
+        async with ops.app_client(context, found, scope) as kept:  # the kept token names it as well
+            assert kept.app_lacking == ("workflows: write",)
+        async with ops.app_client(context, found, app.Scope(None, None)) as alone:
+            assert alone.app_lacking == ()
 
     asyncio.run(main())
 
