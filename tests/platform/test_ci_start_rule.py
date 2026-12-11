@@ -56,6 +56,16 @@ CONTROL_PINS = {
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
+CONTROL_SCRIPTS = {
+    "scripts/release-ancestry.sh": "fb132af1dc9c9b83ee1089e2b758ff312e95c13421eebf35c1f2b557957041d7",
+}
+"""SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
+the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so
+a heavy command appended to it would pass. A changed or new script fails until the pin is updated here."""
+SCRIPT = re.compile(
+    r"(?<![\w./-])(?:\./)?((?:scripts|\.github|tools|ci|bin)/[\w./-]+\.(?:sh|bash|py|js|mjs|ts|rb|pl))\b"
+)
+"""A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "d7e4b8dfd8359a76fd244781d96248dff88b52f56bd1cd553e69bbff5c616024",
@@ -988,8 +998,34 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
     return found
 
 
-def violations(workflows: dict[str, dict[Any, Any]]) -> list[str]:
-    """Every breach of the rule in `workflows` (file name -> parsed workflow), as `<file>[/<job>]: <rule>`."""
+def read_script(path: str) -> bytes:
+    return (ROOT / path).read_bytes()
+
+
+def _script_breaches(name: str, data: dict[Any, Any], read: Any) -> list[str]:
+    """The repository scripts a control workflow runs - and the scripts they name, in turn - are pinned exactly
+    (`CONTROL_SCRIPTS`)."""
+    steps = [step for job in (data.get("jobs") or {}).values() for step in job.get("steps") or []]
+    runs = " ".join(str(step.get("run") or "") for step in steps)
+    todo, seen = set(SCRIPT.findall(runs)), set()
+    found: list[str] = []
+    while todo:
+        path = min(todo)
+        todo.discard(path)
+        seen.add(path)
+        if path not in CONTROL_SCRIPTS:
+            found.append(f"{name}: control job runs the unpinned script {path}")
+            continue
+        content = read(path)
+        if hashlib.sha256(content).hexdigest() != CONTROL_SCRIPTS[path]:
+            found.append(f"{name}: control script {path} changed (pin {hashlib.sha256(content).hexdigest()})")
+        todo |= set(SCRIPT.findall(content.decode(errors="replace"))) - seen
+    return found
+
+
+def violations(workflows: dict[str, dict[Any, Any]], read: Any = read_script) -> list[str]:
+    """Every breach of the rule in `workflows` (file name -> parsed workflow), as `<file>[/<job>]: <rule>`; `read`
+    reads a repository script (`CONTROL_SCRIPTS`)."""
     found: list[str] = []
     for target in sorted(CANCEL_TARGETS):
         if f"{CANCEL_PREFIX}{target}" not in workflows:
@@ -998,6 +1034,8 @@ def violations(workflows: dict[str, dict[Any, Any]]) -> list[str]:
         found.append(f"{GATE_FILE}: the gate is missing")
     for name, data in sorted(workflows.items()):
         found += _workflow_breaches(name, data)
+        if name in CONTROL:
+            found += _script_breaches(name, data, read)
         if name == GATE_FILE:
             found += _gate_breaches(data)
         if name.startswith(CANCEL_PREFIX):
@@ -2743,6 +2781,30 @@ def test_a_breach_is_found(case: str, name: str, change: Any, expected: str) -> 
     change(workflows[name])
     found = violations(workflows)
     assert any(expected in line and line.startswith(name) for line in found), (case, found)
+
+
+def test_a_changed_control_script_is_found() -> None:
+    """Review 2 of #895, finding 4: a heavy command appended to the script `platform-release-source.yml` runs from the
+    pull request's head fails the rule, so does a script that script names, and a script the pin does not know."""
+    workflows = committed()
+
+    def appended(path: str) -> bytes:
+        return read_script(path) + (b"\nmake platform-test\n" if path == "scripts/release-ancestry.sh" else b"")
+
+    changed = violations(workflows, appended)
+    assert any("control script scripts/release-ancestry.sh changed" in line for line in changed), changed
+    assert any(line.startswith("platform-release-source.yml") for line in changed)
+    assert any(line.startswith("auto-release-pr.yaml") for line in changed)
+
+    def naming(path: str) -> bytes:
+        extra = b"\nbash scripts/other-check.sh\n" if path == "scripts/release-ancestry.sh" else b""
+        return read_script(path) + extra
+
+    assert any("unpinned script scripts/other-check.sh" in line for line in violations(committed(), naming))
+    workflows = committed()
+    _step(workflows["a38-pr-event.yml"]["jobs"]["event"], {"run": "bash ./scripts/heavy.sh"})
+    unpinned = "a38-pr-event.yml: control job runs the unpinned script scripts/heavy.sh"
+    assert unpinned in violations(workflows)
 
 
 @pytest.mark.parametrize("name", sorted([GATE_FILE, *(f"{CANCEL_PREFIX}{target}" for target in CANCEL_TARGETS)]))

@@ -62,7 +62,9 @@ def _double(**permissions: str) -> CiGitHub:
         ("success", stamped(VERSION, "passed in 3m 2s"), ("completed", "success")),
         ("failure", stamped(VERSION, "failed in 1m"), ("completed", "failure")),
         ("error", stamped(VERSION, "superseded by a newer head"), ("completed", "cancelled")),
-        ("error", stamped(VERSION, "timed out"), ("completed", "failure")),
+        # every `error` is no result: `cancelled` (a check that timed out is posted `failure`, `STATUS_OF`)
+        ("error", stamped(VERSION, "error (runner_restarted)"), ("completed", "cancelled")),
+        ("error", stamped(VERSION, "cancelled (stopped)"), ("completed", "cancelled")),
     ],
 )
 def test_a_status_maps_to_the_phase_of_a_check_run(state: str, description: str, expected: Any) -> None:
@@ -233,9 +235,12 @@ def test_install_takes_the_reports_mode() -> None:
 
 def test_the_merge_gate_counts_the_apps_check_runs_by_their_digest() -> None:
     class Client:
-        async def items(self, path: str, *, key: str | None = None, max_pages: int = 100) -> list[Any]:
+        async def items(
+            self, path: str, *, key: str | None = None, max_pages: int = 100, query: dict[str, str] | None = None
+        ) -> list[Any]:
             assert path == f"/repos/{REPO}/commits/{SHA}/check-runs"
             assert key == "check_runs"
+            assert query == {"filter": "all"}  # every run of a name, not only the newest (Review 2 of #900)
             return [
                 {
                     "name": "agent/test",
