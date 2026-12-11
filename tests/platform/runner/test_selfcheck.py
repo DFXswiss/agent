@@ -458,6 +458,23 @@ def test_a_restart_the_metrics_watchdog_asks_for_is_stored_counted_and_bound(run
     assert set(check.COUNTED_REASONS) == {*check.REASONS, *check.ASKED_REASONS}
 
 
+def test_a_held_asked_restart_is_logged_once_per_reason_and_comes_when_the_hour_frees() -> None:
+    log = io.StringIO()
+    wall = [500.0]
+    found = check.SelfCheck(log, lambda: 0.0, lambda: wall[0], recent=[1.0, 2.0, 3.0])
+    assert [found.ask("metrics_stalled", 180.0) for _ in range(3)] == [False, False, False]
+    assert found.ask("metrics_stuck", 70.0) is False
+    lines = log.getvalue().splitlines()
+    assert lines == [
+        "runner.alert self_restart_held reason=metrics_stalled restarts_1h=3",
+        "runner.alert self_restart_held reason=metrics_stuck restarts_1h=3",
+    ]
+    wall[0] = 3601.5  # the first restart of the hour is an hour old: room again
+    assert found.ask("metrics_stalled", 240.0) is True
+    assert found.due == "metrics_stalled"
+    assert log.getvalue().splitlines()[-1] == "runner.alert self_restart reason=metrics_stalled failed_s=240"
+
+
 def test_the_check_is_built_once_also_when_another_task_built_it_meanwhile(monkeypatch: pytest.MonkeyPatch) -> None:
     context = Context()
     other = check.SelfCheck(context.log, lambda: 0.0, lambda: 0.0)

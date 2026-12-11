@@ -230,6 +230,8 @@ class SelfCheck:
         """Rounds in a row without such a refusal; `CLEAR_ROUNDS` of them end that series."""
         self.held = False
         """The restart of the current series was held back by the bound (logged once)."""
+        self.asked_held: set[str] = set()
+        """The asked reasons (`ask`) whose restart the bound held back, each logged once."""
         self.due: str | None = None
         self.due_at = 0.0
         """The wall time of the restart in `due`; it counts (`restarts`, `recent`) once it is stored (`recorded`)."""
@@ -276,8 +278,16 @@ class SelfCheck:
 
     def ask(self, reason: str, failed: float) -> bool:
         """A restart another task asks for (`ASKED_REASONS`), `failed` seconds after its trouble began: decided under
-        the same bound as the check's own; True when the daemon restarts (also when a restart was decided before)."""
+        the same bound as the check's own; True when the daemon restarts (also when a restart was decided before). A
+        restart the bound holds back logs `self_restart_held` once per reason: the asking task asks again with every
+        round that stalls, and the held state of the probes (`held`) ends with their clean rounds, not with its."""
         if self.due is None:
+            self.recent = [at for at in self.recent if self.wall() - at < HOUR_S]
+            if len(self.recent) >= RESTARTS_PER_HOUR:
+                if reason not in self.asked_held:
+                    self.asked_held.add(reason)
+                    self._line(f"runner.alert self_restart_held reason={reason} restarts_1h={len(self.recent)}")
+                return False
             self._decide(reason, failed)
         return self.due is not None
 
