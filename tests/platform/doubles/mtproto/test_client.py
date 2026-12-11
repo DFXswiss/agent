@@ -335,6 +335,71 @@ def test_telegrams_own_failures_reach_the_client_as_server_errors(world: World, 
     run(scenario())
 
 
+def _strict(world: World, session: str) -> TelegramClient:
+    """A client with the executor's options (one attempt, the last error raised as itself)."""
+    options = {**CLIENT_OPTIONS, "request_retries": 0, "raise_last_call_error": True}
+    return TelegramClient(StringSession(session), world.double.api_id, world.double.api_hash, **options)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (429, False, False, errors.InvalidBufferError),
+        (404, False, False, errors.InvalidBufferError),
+        (444, True, False, errors.InvalidBufferError),
+        (404, True, True, errors.AuthKeyNotFound),
+        (444, False, True, errors.InvalidBufferError),
+    ],
+)
+def test_transport_error_codes_reach_the_client_as_the_library_raises_them(
+    world: World, case: tuple[int, bool, bool, type[Exception]]
+) -> None:
+    """Telegram's transport error codes (Review 1 pass 2 of #991, E1): as 12 raw bytes Telethon raises
+    `InvalidBufferError` with the code, inside a packet -404 is `AuthKeyNotFound`; executed first with `after`."""
+    number, after, framed, raised = case
+    kept = ["code"] if after else []
+    world.double.transport_error("messages.sendMessage", number, after=after, framed=framed)
+
+    async def scenario() -> None:
+        client = _strict(world, world.double.session_string(world.account))
+        await client.connect()
+        with pytest.raises(raised) as caught:
+            await client.send_message("bob_example", "code", link_preview=False, parse_mode=None)
+        assert getattr(caught.value, "code", number) == number
+        await client.disconnect()
+
+    run(scenario())
+    assert [s["text"] for s in world.double.sent(world.account)] == kept
+    note = f"transport error -{number}" + (" after executing" if after else "")
+    assert world.double.records()[-1]["note"] == note
+
+
+def test_a_further_data_centre_takes_a_client_told_to_move(world: World) -> None:
+    """`add_dc` (Review 1 pass 2 of #991, E2): ``help.getConfig`` names the further data centre at the double's
+    address, so a sign-in told `PHONE_MIGRATE_4` moves there and asks again."""
+    world.double.add_dc(4)
+    world.double.fail("auth.sendCode", "PHONE_MIGRATE_4", 303)
+
+    class Moving(TelegramClient):  # type: ignore[misc]
+        _config = None  # Telethon keeps the configuration on the class: this test's own
+
+    async def scenario() -> str:
+        session = StringSession()
+        session.set_dc(world.double.dc_id, world.double.host, world.double.port)
+        options = {**CLIENT_OPTIONS, "request_retries": 1, "raise_last_call_error": True}
+        client = Moving(session, world.double.api_id, world.double.api_hash, **options)
+        await client.connect()
+        await client.send_code_request(PHONE)
+        await client.sign_in(phone=PHONE, code=CODE)
+        assert client.session.dc_id == 4
+        text = str(client.session.save())
+        await client.disconnect()
+        return text
+
+    assert StringSession(run(scenario())).dc_id == 4
+    assert world.double.journal().count("auth.sendCode") == 2
+
+
 def test_drop_after_on_a_ping(world: World) -> None:
     world.double.drop_after("ping")
 

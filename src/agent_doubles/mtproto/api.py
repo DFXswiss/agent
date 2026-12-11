@@ -146,6 +146,8 @@ class Store:
         self.dc_id = dc_id
         self.clock = clock
         self.address = ("127.0.0.1", 0)
+        self.other_dcs: list[int] = []
+        """Further data centres ``help.getConfig`` names, all at `address` (`MtprotoDouble.add_dc`)."""
         self.lock = threading.RLock()
         self.accounts: list[Account] = []
         self.keys: dict[bytes, AuthKey] = {}
@@ -341,7 +343,9 @@ class Store:
             "message_length_max": 4096,
             "webfile_dc_id": self.dc_id,
         }
-        option = {"_": "dcOption", "id": self.dc_id, "ip_address": host, "port": port}
+        options = [
+            {"_": "dcOption", "id": dc_id, "ip_address": host, "port": port} for dc_id in (self.dc_id, *self.other_dcs)
+        ]
         return encode(
             {
                 "_": "config",
@@ -349,7 +353,7 @@ class Store:
                 "expires": now + 3600,
                 "test_mode": False,
                 "this_dc": self.dc_id,
-                "dc_options": [option],
+                "dc_options": options,
                 "dc_txt_domain_name": "",
                 "me_url_prefix": "",
                 **numbers,

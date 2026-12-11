@@ -9,7 +9,8 @@ answered. Every request is unwrapped from ``invokeWithLayer``, ``invokeWithoutUp
 ``pong``.
 
 A malformed packet or message (bad checksum, sequence, msg_key, padding or TL) ends the connection. A drop (see
-`Faults`) ends it with a TCP reset, so the client sees a reset connection rather than an orderly close.
+`Faults`) ends it with a TCP reset, so the client sees a reset connection rather than an orderly close; a transport
+fault sends Telegram's transport error code (``-404``, ``-429``, ``-444``) first and then closes it.
 
 The journal (`agent_doubles.common.journal`) gets one record per request: ``method`` ``MTPROTO``, ``path`` the TL
 name of the innermost request (``#xxxxxxxx`` for an unknown constructor), ``status`` the error code (0 for an
@@ -61,22 +62,28 @@ class ProtocolError(ValueError):
 
 
 class Dropped(Exception):
-    """A fault hook drops the connection: with a reset, or with a clean close (`clean`, a FIN)."""
+    """A fault hook drops the connection: with a reset, or with a clean close (`clean`, a FIN); with `transport` the
+    transport error code is sent first (`Rule.framed`), then the connection is closed cleanly."""
 
-    def __init__(self, name: str, *, clean: bool = False) -> None:
+    def __init__(self, name: str, *, clean: bool = False, transport: int = 0, framed: bool = False) -> None:
         super().__init__(name)
-        self.clean = clean
+        self.clean = clean or bool(transport)
+        self.transport = transport
+        self.framed = framed
 
 
 @dataclass
 class Rule:
     method: str
-    action: str  # "fail", "drop" or "drop_after"
+    action: str  # "fail", "drop", "drop_after", "transport" or "transport_after"
     left: int
     code: int = 0
     message: str = ""
     clean: bool = False
     """For "drop" and "drop_after": close the connection cleanly (FIN) instead of resetting it."""
+    framed: bool = False
+    """For "transport" and "transport_after": the code as a packet of the transport (length, seq, the 4 bytes, crc)
+    instead of the 12 raw bytes ``-code`` three times, as Telegram has been seen to send them."""
 
 
 class Faults:
@@ -140,6 +147,8 @@ class MtprotoConnection(Connection):
             while (payload := self.read_packet()) is not None:
                 self.handle(payload)
         except Dropped as dropped:
+            if dropped.transport:
+                self.transport_error(dropped.transport, framed=dropped.framed)
             if dropped.clean:
                 self.finish()
             else:
@@ -183,6 +192,15 @@ class MtprotoConnection(Connection):
         head = struct.pack("<ii", len(payload) + 12, self._out_seq)
         self._out_seq += 1
         self.write(head + payload + struct.pack("<I", zlib.crc32(head + payload)))
+
+    def transport_error(self, code: int, *, framed: bool) -> None:
+        """Telegram's transport error `code` (404, 429, 444): ``-code`` as 4 bytes in a packet of the transport
+        (`framed`), or raw in place of length, sequence and payload."""
+        error = struct.pack("<i", -code)
+        if framed:
+            self.send_packet(error)
+        else:
+            self.write(error * 3)
 
     def _msg_id(self) -> int:
         now = time.time()
@@ -303,6 +321,9 @@ class MtprotoConnection(Connection):
             if rule is not None and rule.action == "drop":
                 entry.note = "closed" if rule.clean else "dropped"
                 raise Dropped(name, clean=rule.clean)
+            if rule is not None and rule.action == "transport":
+                entry.note = f"transport error -{rule.code}"
+                raise Dropped(name, transport=rule.code, framed=rule.framed)
             if rule is not None and rule.action == "fail":
                 raise RpcError(rule.code, rule.message)
             if name in PINGS:
@@ -312,6 +333,9 @@ class MtprotoConnection(Connection):
             else:
                 with self.store.lock:
                     reply = struct.pack("<Iq", RPC_RESULT, msg_id) + self.store.call(name, args, self._key)
+            if rule is not None and rule.action == "transport_after":  # executed, a transport error instead
+                entry.note = f"transport error -{rule.code} after executing"
+                raise Dropped(name, transport=rule.code, framed=rule.framed)
             if rule is not None:  # drop_after: executed, the answer is withheld
                 entry.note = "closed after executing" if rule.clean else "dropped after executing"
                 raise Dropped(name, clean=rule.clean)

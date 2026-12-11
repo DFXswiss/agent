@@ -21,14 +21,20 @@ does not know yet is looked up among the account's newest `MAX_DIALOGS` dialogs,
 **Reading** (`run_find`): the newest dialogs, or the newest messages of one chat (older than `before_id`, containing
 `query` - Telegram's own search), at most `limit` (1 to 50); a text longer than `MAX_TEXT` UTF-16 code units is cut and
 `truncated` says so, as it does when more chats or messages exist than were answered. Service messages and empty
-messages are left out. Any failure of the transport or a server error of Telegram is retryable: a read changes nothing.
+messages are left out. Any end of the transport, a server error of Telegram and a protocol failure are retryable (a
+read changes nothing), except the transport error codes -404 and -429 (`protocol`).
 
 **Sending** (`run_send`): one plain-text message, sent as it is (no formatting, no link preview), optionally as a reply.
 A failure before the request left the device - no connection, the session refused, the chat not found - says that
-nothing was sent (`before`, retryable only for the transport). Once the request left, every end of the transport (a
-reset, a clean close, `EOFError`/`asyncio.IncompleteReadError`, `OSError`, a time that ran out) and a server error of
-Telegram (500, `-503` timeout: it may have been carried out) say that it may have been sent and are never retried
-(`UNSURE`, `UNSURE_SERVER`); a refusal of Telegram (an `RPCError` of a 4xx class) means it was not sent.
+nothing was sent (`before`, retryable only for the transport; every exception of the client maps to one). Once the
+request left, every end of the transport (a reset, a clean close, `EOFError`/`asyncio.IncompleteReadError`, `OSError`,
+a time that ran out), a transport error code or protocol failure (`PROTOCOL_ERRORS`: -404, -429, -444, a bad packet),
+a server error of Telegram (500, `-503` timeout: it may have been carried out) and any other exception of the client
+say that it may have been sent and are never retried (`UNSURE`, `UNSURE_SERVER`); only a refusal of Telegram (an
+`RPCError` of a 4xx class) means it was not sent.
+
+**Transport error codes** (`protocol`): before anything could change, -404 (Telegram does not know the session's auth
+key, also as `AuthKeyNotFound`) is `rights_denied`, -429 `limit_exceeded`, every other one retryable.
 
 **Failures** (`failure`): Telegram's refusals by their class and name - a signed-out or revoked session
 (`rights_denied`, sign in again), a chat that may not be written or read (`rights_denied`), an unknown chat, user or
@@ -100,6 +106,20 @@ SERVER_ERRORS: tuple[type[Exception], ...] = (
     errors.InterdcCallRichErrorError,
 )
 """Telegram's own failures (500, `-503`): the request may or may not have been carried out."""
+PROTOCOL_ERRORS: tuple[type[Exception], ...] = (
+    BufferError,
+    errors.AuthKeyNotFound,
+    errors.InvalidChecksumError,
+    errors.SecurityError,
+    errors.TypeNotFoundError,
+    errors.BadMessageError,
+    errors.ReadCancelledError,
+)
+"""What the library raises for the transport and the protocol below Telegram's answers (Telethon 1.46.0,
+`errors/common.py`, `network/mtprotosender.py`, `network/connection/tcpfull.py`): a transport error code
+(`InvalidBufferError`, a `BufferError`: -404 an auth key Telegram does not know, -429 too many requests, -444 and
+others), the unknown auth key as `AuthKeyNotFound` (-404 inside a packet), a packet with a wrong checksum, a message
+that fails its checks or names an unknown type, Telegram's `bad_msg_notification` and a read the library cancelled."""
 
 SIGNED_OUT = (
     "Telegram does not accept the account's session any more (signed out, revoked or expired); nothing was read or"
@@ -119,9 +139,19 @@ MIGRATED = (
     "Telegram asks the account to move to another data centre, which the platform does not do for an account of the"
     " vault; nothing was read or sent. The owner signs in again with agent-platform vault telegram --id."
 )
+KEY_UNKNOWN = (
+    "Telegram does not know the account's session key (transport error 404: the session ended or Telegram lost it);"
+    " nothing was read or sent. If it happens again, the owner signs in again with agent-platform vault telegram --id."
+)
+TRANSPORT_FLOOD = (
+    "Telegram refused the connection for too many requests (transport error 429); nothing was read or sent. Wait a"
+    " minute before the next request."
+)
+PROTOCOL = "Telegram's connection failed with a transport or protocol error; nothing was read or sent. Try again later."
+CLIENT_FAILED = "The Telegram client failed ({name}); nothing was read or sent."
 UNSURE = (
-    "The connection to Telegram broke or ran out of time after the message left; it may have been sent. Read the chat"
-    " (telegram.find) before you send it again."
+    "The connection to Telegram broke, failed or ran out of time after the message left; it may have been sent. Read"
+    " the chat (telegram.find) before you send it again."
 )
 UNSURE_SERVER = (
     "Telegram failed internally after the message left; it may have been sent. Read the chat (telegram.find) before"
@@ -188,10 +218,18 @@ def executor_client(session: StringSession, api_id: int, api_hash: str) -> Teleg
     return own(session, api_id, api_hash, connection=CheckedConnection, **CLIENT_OPTIONS)
 
 
+SIGN_IN_OPTIONS: Mapping[str, Any] = {**CLIENT_OPTIONS, "request_retries": 1}
+"""The options of the sign-in client: the executor's, with one more attempt of a request - the library moves to the
+data centre Telegram names (`PHONE_MIGRATE_<dc>` for a number registered at another one, `USER_MIGRATE_<dc>` at the
+code or the password) and sends the request there again, which it does only within a request's attempts."""
+
+
 def new_client(session: StringSession, api_id: int, api_hash: str) -> TelegramClient:
-    """The agent tool's sign-in client on the owner's computer (`agent_platform.telegramlogin`): the same options, and
-    the moves between data centres a sign-in needs (a number registered at another data centre)."""
-    return TelegramClient(session, api_id, api_hash, **CLIENT_OPTIONS)
+    """The agent tool's sign-in client on the owner's computer (`agent_platform.telegramlogin`): `SIGN_IN_OPTIONS`, so
+    it follows the moves between data centres a sign-in needs, and a class of its own, so the data centres it reads
+    from Telegram's configuration are its own (the library keeps them on the class)."""
+    own = type("SignInClient", (TelegramClient,), {"_config": None, "_cdn_config": None})
+    return own(session, api_id, api_hash, **SIGN_IN_OPTIONS)
 
 
 def error_code(error: errors.RPCError) -> str:
@@ -219,28 +257,40 @@ def failure(error: Exception) -> CheckFailed:
     return CheckFailed(kind, message=text.format(code=code))
 
 
-def before(error: Exception) -> Failed:
-    """A failure before anything was asked of Telegram that could change something (module docstring)."""
-    if isinstance(error, PrivateAddress):
-        return Failed("rights_denied", telegramform.PRIVATE)
-    if isinstance(error, MigrationRefused):
-        return Failed("upstream_error", MIGRATED)
-    if isinstance(error, TRANSPORT_ERRORS):
-        return Failed("timeout", NOT_REACHED, retryable=True)
-    if isinstance(error, SERVER_ERRORS):
-        return Failed("upstream_error", SERVER_FAILED, retryable=True)
-    found = failure(error)
-    return Failed(found.code, str(found.message))
-
-
-MAPPED: tuple[type[Exception], ...] = (
-    PrivateAddress,
-    MigrationRefused,
-    errors.RPCError,
-    ValueError,
-    *TRANSPORT_ERRORS,
+BEFORE: tuple[tuple[type[Exception] | tuple[type[Exception], ...], str, str, bool], ...] = (
+    (PrivateAddress, "rights_denied", telegramform.PRIVATE, False),
+    (MigrationRefused, "upstream_error", MIGRATED, False),
+    (TRANSPORT_ERRORS, "timeout", NOT_REACHED, True),
+    (SERVER_ERRORS, "upstream_error", SERVER_FAILED, True),
 )
-"""The errors `before` maps (`SERVER_ERRORS` are `RPCError`s)."""
+"""`before`'s failures of the client's own refusals, the transport and Telegram's own failures: code, sentence and
+whether a retry may help."""
+
+
+def protocol(error: Exception) -> Failed:
+    """A failure of the transport or the protocol (`PROTOCOL_ERRORS`) before anything was asked of Telegram that could
+    change something: an unknown auth key (-404) asks for a new sign-in if it stays, too many requests (-429) for a
+    pause, anything else may pass with a new connection."""
+    code = error.code if isinstance(error, errors.InvalidBufferError) else None
+    if isinstance(error, errors.AuthKeyNotFound) or code == 404:
+        return Failed("rights_denied", KEY_UNKNOWN)
+    if code == 429:
+        return Failed("limit_exceeded", TRANSPORT_FLOOD)
+    return Failed("upstream_error", PROTOCOL, retryable=True)
+
+
+def before(error: Exception) -> Failed:
+    """A failure before anything was asked of Telegram that could change something (module docstring); every
+    exception of the client maps to one (`CLIENT_FAILED` for one the client was not known to raise)."""
+    if isinstance(error, PROTOCOL_ERRORS):
+        return protocol(error)
+    for kinds, code, text, retryable in BEFORE:
+        if isinstance(error, kinds):
+            return Failed(code, text, retryable=retryable)
+    if isinstance(error, (errors.RPCError, ValueError)):
+        found = failure(error)
+        return Failed(found.code, str(found.message))
+    return Failed("upstream_error", CLIENT_FAILED.format(name=type(error).__name__))
 
 
 @asynccontextmanager
@@ -253,7 +303,7 @@ async def connected(found: Account) -> AsyncIterator[TelegramClient]:
             async with asyncio.timeout(TIMEOUT_SECONDS):
                 await client.connect()
                 signed_in = await client.is_user_authorized()
-        except MAPPED as broken:
+        except Exception as broken:  # every exception of the client: `before`
             raise before(broken) from None
         if not signed_in:
             raise Failed("rights_denied", SIGNED_OUT)
@@ -384,7 +434,7 @@ async def run_find(found: Account, params: Mapping[str, Any]) -> dict[str, Any]:
             raise Failed("timeout", SLOW, retryable=True) from None  # a read: nothing changed
         except SERVER_ERRORS:
             raise Failed("upstream_error", READ_SERVER_FAILED, retryable=True) from None
-        except MAPPED as refused:
+        except Exception as refused:  # a refusal, the transport or protocol, or the client itself: `before`
             raise before(refused) from None
 
 
@@ -399,12 +449,13 @@ async def send(client: TelegramClient, entity: Any, text: str, reply_to: int | N
 
 async def run_send(found: Account, params: Mapping[str, Any]) -> dict[str, Any]:
     """`telegram.send` with the account (module docstring); `Failed` otherwise - after the request left, every end of
-    the transport and every server error says that the message may have been sent, never retried."""
+    the transport, every server error and every other exception of the client that is no refusal of Telegram says
+    that the message may have been sent, never retried."""
     async with connected(found) as client:
         try:
             async with asyncio.timeout(TIMEOUT_SECONDS):
                 entity = await resolve(client, str(params["chat"]))
-        except MAPPED as broken:
+        except Exception as broken:  # only read so far: `before`
             raise before(broken) from None
         try:
             async with asyncio.timeout(TIMEOUT_SECONDS):
@@ -415,3 +466,5 @@ async def run_send(found: Account, params: Mapping[str, Any]) -> dict[str, Any]:
             raise Failed("upstream_error", UNSURE_SERVER) from None
         except (PrivateAddress, MigrationRefused, errors.RPCError) as refused:  # refused before it was carried out
             raise before(refused) from None
+        except Exception:  # the transport or protocol (`PROTOCOL_ERRORS`) or the client after the request left
+            raise Failed("upstream_error", UNSURE) from None

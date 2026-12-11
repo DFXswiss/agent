@@ -7,7 +7,8 @@ with ``StringSession(double.session_string(account))``, a key that is already si
 
 The state lives in memory: accounts (`add_account`), their peers (`add_peer`) and messages (`add_message`), the
 messages sent through the API (`sent`) and the journal of requests (`journal`, method names only). The fault hooks
-`fail`, `drop`, `drop_after`, `refuse_connections` and `revoke` reproduce what the executor must survive.
+`fail`, `drop`, `drop_after`, `transport_error`, `refuse_connections` and `revoke` reproduce what the executor must
+survive; `add_dc` names a further data centre for a client told to move (``PHONE_MIGRATE_<dc>``).
 """
 
 from __future__ import annotations
@@ -199,6 +200,21 @@ class MtprotoDouble:
         """The next `times` requests `method` are executed, then the connection is reset without the answer; with
         `clean` it is closed cleanly instead (a FIN)."""
         self.faults.add(Rule(method, "drop_after", times, clean=clean))
+
+    def transport_error(
+        self, method: str, code: int, times: int = 1, *, after: bool = False, framed: bool = False
+    ) -> None:
+        """The next `times` requests `method` answer Telegram's transport error ``-code`` (404 an unknown auth key,
+        429 too many requests, 444 a refused connection) and the connection is closed - not executed, or executed
+        first with `after`. The code goes as 12 raw bytes, or with `framed` as the 4 bytes of a transport packet."""
+        action = "transport_after" if after else "transport"
+        self.faults.add(Rule(method, action, times, code, framed=framed))
+
+    def add_dc(self, dc_id: int) -> None:
+        """``help.getConfig`` also names data centre `dc_id`, at the double's own address: a client told to move
+        there (``PHONE_MIGRATE_<dc_id>``) reaches the double again."""
+        with self.store.lock:
+            self.store.other_dcs.append(dc_id)
 
     def refuse_connections(self, refuse: bool = True) -> None:
         """While on, every new TCP connection is reset at once."""

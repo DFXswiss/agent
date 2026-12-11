@@ -12,12 +12,13 @@ from typing import Any
 import pytest
 from telethon.client.telegrambaseclient import DEFAULT_DC_ID, DEFAULT_IPV4_IP, DEFAULT_PORT
 from telethon.crypto import rsa
+from telethon.sessions import StringSession
 
 from agent_doubles.mtproto.double import MtprotoDouble
 from agent_platform import telegramlogin
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
-from agent_runner.vaultuse import telegramform
+from agent_runner.vaultuse import telegram, telegramform
 
 from .conftest import Tool
 from .fakes.vault import state_of
@@ -138,6 +139,34 @@ def test_a_sign_in_refused_by_telegram_or_by_its_form_stores_nothing(
         DEFAULT_IPV4_IP,
         DEFAULT_PORT,
     )
+
+
+def test_a_number_of_another_data_centre_signs_in_at_its_home(
+    tool: Tool, hub: HubFake, account: User, double: MtprotoDouble
+) -> None:
+    """Review 1 pass 2 of #991 (E2): Telegram answers the code request for a number of another data centre with
+    `PHONE_MIGRATE_<dc>`; the sign-in moves there, asks again, signs in there (with the two-step password where the
+    account has one) and the stored session holds the new home data centre. The executor's client still never
+    moves."""
+    double.add_dc(4)
+    double.add_dc(5)
+    double.fail("auth.sendCode", "PHONE_MIGRATE_4", 303)
+    code, added = _sign_in(tool, double, "--name", "telegram", stdin=_lines(double, CODE))
+    assert code == 0, added
+    session = StringSession(opened(hub, account, added["item_id"])["fields"]["session"])
+    assert (session.dc_id, session.server_address, session.port) == (4, double.host, double.port)
+    assert double.journal().count("auth.sendCode") == 2
+    # a move with the two-step password after it: the code and the password are asked at the home data centre
+    double.fail("auth.sendCode", "PHONE_MIGRATE_5", 303)
+    code, added = _sign_in(
+        tool, double, "--name", "carol", stdin=_lines(double, "13579", PASSWORD, phone="+99966000002")
+    )
+    assert code == 0, added
+    assert StringSession(opened(hub, account, added["item_id"])["fields"]["session"]).dc_id == 5
+    assert "auth.checkPassword" in double.journal()
+    assert telegram.SIGN_IN_OPTIONS["request_retries"] == 1
+    assert telegram.CLIENT_OPTIONS["request_retries"] == 0
+    assert type(telegram.new_client(StringSession(), 1, "0" * 32))._config is None
 
 
 def test_a_concurrent_write_and_an_item_that_does_not_open(

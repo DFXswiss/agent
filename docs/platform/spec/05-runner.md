@@ -3722,10 +3722,16 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   telegram --id`), a chat the account may not read or write `rights_denied`, an unknown chat `not_found`, Telegram's
   flood wait `limit_exceeded` (its seconds named), a text Telegram refuses `params_invalid`, any other refusal
   `upstream_error` with Telegram's error code; no connection `timeout` (retryable: nothing left the device, for a
-  find also any end of the connection); for a send, every end of the transport after the request left - a reset, a
-  clean close (`EOFError`, `asyncio.IncompleteReadError`), a time that ran out - `timeout` without a retry ("it may
-  have been sent"), and Telegram's own failure (500, `-503`) `upstream_error` without a retry (it may have been carried
-  out; before the request left, and for a find, it is retryable), and a `telegram.send` found `executing` after a restart ends
+  find also any end of the connection); a transport error code of Telegram or a failure of the protocol below its
+  answers (`vaultuse.telegram.PROTOCOL_ERRORS`, Telethon's `InvalidBufferError`, `AuthKeyNotFound`, a bad checksum,
+  message or type, `bad_msg_notification`) before the request left, and for a find: -404 `rights_denied` (the session's
+  key unknown, sign in again if it stays), -429 `limit_exceeded`, any other `upstream_error` retryable; any other
+  exception of the client before the request left `upstream_error` without a retry (`CLIENT_FAILED`); for a send, every
+  end of the transport after the request left - a reset, a clean close (`EOFError`, `asyncio.IncompleteReadError`), a
+  time that ran out - `timeout` without a retry ("it may have been sent"), every transport error code, protocol failure
+  or other exception of the client that is no refusal of Telegram `upstream_error` without a retry (the same sentence),
+  and Telegram's own failure (500, `-503`) `upstream_error` without a retry (it may have been carried out; before the
+  request left, and for a find, it is retryable), and a `telegram.send` found `executing` after a restart ends
   `timeout` without a retry (`pipeline.INTERRUPTED_TEXTS`).
 - **Audit**: the outbox item `audit` `vault.telegram` (target the item) with `{operation_id, scope, action, count,
   result}` for every outcome after the item was opened - never a chat, a name, a username, a phone number or a text.

@@ -524,6 +524,147 @@ def test_every_end_of_the_transport_and_every_server_error_is_mapped_and_audited
     run(store_dsn, body)
 
 
+def test_every_transport_error_code_and_protocol_failure_is_mapped_by_its_phase(
+    store_dsn: str, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 pass 2 of #991 (E1): Telegram's transport error codes -404, -429 and -444 - as raw bytes
+    (`InvalidBufferError`) or inside a packet (-404: `AuthKeyNotFound`) - and any other exception of the client: after
+    a send left it may have been sent (never retried), before it nothing was read or sent; every outcome writes its
+    `vault.telegram` row. The expected sentence is named (`telegram.<NAME>`)."""
+    real_send, real_resolve, real_chats = telegram.send, telegram.resolve, telegram.find_chats
+
+    async def send_then_break(*args: Any) -> dict[str, Any]:
+        await real_send(*args)
+        raise RuntimeError("the client broke after the request left")
+
+    async def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the client broke")
+
+    def patch(name: str, replacement: Callable[..., Any]) -> Callable[[], None]:
+        return lambda: monkeypatch.setattr(telegram, name, replacement)
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        double, account = scene.double, scene.account
+        send = {"item": ITEM, "chat": "@bob_example", "text": "hi"}
+        news = {"item": ITEM, "chat": "@news_example"}
+        method = "messages.sendMessage"
+
+        def code(name: str, number: int, **how: bool) -> Callable[[], None]:
+            return lambda: double.transport_error(name, number, **how)
+
+        cases: list[tuple[str, Callable[[], None], Any, dict[str, Any], tuple[str, bool, str]]] = [
+            (
+                "-429 after it left",
+                code(method, 429, after=True),
+                telegram_send,
+                send,
+                ("upstream_error", False, "UNSURE"),
+            ),
+            (
+                "-404 after it left",
+                code(method, 404, after=True),
+                telegram_send,
+                send,
+                ("upstream_error", False, "UNSURE"),
+            ),
+            (
+                "-444 after it left",
+                code(method, 444, after=True),
+                telegram_send,
+                send,
+                ("upstream_error", False, "UNSURE"),
+            ),
+            (
+                "-404 in a packet after it left",
+                code(method, 404, after=True, framed=True),
+                telegram_send,
+                send,
+                ("upstream_error", False, "UNSURE"),
+            ),
+            (
+                "-444 in a packet after it left",
+                code(method, 444, after=True, framed=True),
+                telegram_send,
+                send,
+                ("upstream_error", False, "UNSURE"),
+            ),
+            (
+                "the client broke after it left",
+                patch("send", send_then_break),
+                telegram_send,
+                send,
+                ("upstream_error", False, "UNSURE"),
+            ),
+            (
+                "-429 before it left",
+                code("contacts.resolveUsername", 429),
+                telegram_send,
+                send,
+                ("limit_exceeded", False, "TRANSPORT_FLOOD"),
+            ),
+            (
+                "-404 before it left",
+                code("contacts.resolveUsername", 404),
+                telegram_send,
+                send,
+                ("rights_denied", False, "KEY_UNKNOWN"),
+            ),
+            (
+                "-444 before it left",
+                code("contacts.resolveUsername", 444),
+                telegram_send,
+                send,
+                ("upstream_error", True, "PROTOCOL"),
+            ),
+            (
+                "-404 in a packet while connecting",
+                code("users.getUsers", 404, framed=True),
+                telegram_send,
+                send,
+                ("rights_denied", False, "KEY_UNKNOWN"),
+            ),
+            (
+                "-429 while reading",
+                code("messages.getHistory", 429),
+                telegram_find,
+                news,
+                ("limit_exceeded", False, "TRANSPORT_FLOOD"),
+            ),
+            (
+                "-444 while reading",
+                code("messages.getHistory", 444),
+                telegram_find,
+                news,
+                ("upstream_error", True, "PROTOCOL"),
+            ),
+        ]
+        for label, setup, work, params, expected in cases:
+            setup()
+            serve_use(env.hub, [_answer(scene)])
+            with pytest.raises(OperationFailed) as caught:
+                await work(operation_context(env, op_env, params))
+            found, (kind, retryable, name) = caught.value, expected
+            assert (found.code, found.retryable, found.message) == (kind, retryable, getattr(telegram, name)), label
+            monkeypatch.setattr(telegram, "send", real_send)
+        # the client broke before the send left, and while reading: nothing was read or sent
+        broke = telegram.CLIENT_FAILED.format(name="RuntimeError")
+        for name, work, params in (("resolve", telegram_send, send), ("find_chats", telegram_find, {"item": ITEM})):
+            monkeypatch.setattr(telegram, name, broken)
+            serve_use(env.hub, [_answer(scene)])
+            with pytest.raises(OperationFailed) as caught:
+                await work(operation_context(env, op_env, params))
+            assert (caught.value.code, caught.value.retryable, caught.value.message) == ("upstream_error", False, broke)
+            monkeypatch.setattr(telegram, name, real_resolve if name == "resolve" else real_chats)
+        assert [entry["text"] for entry in double.sent(account)] == ["hi"] * 6  # the six that left
+        results = [row["detail"]["result"] for row in op_env.audits()]
+        assert results == [expected[0] for *_rest, expected in cases] + ["upstream_error"] * 2
+        notes = [record.get("note") for record in double.records()]
+        assert "transport error -429 after executing" in notes
+        assert "transport error -404" in notes
+
+    run(store_dsn, body)
+
+
 def test_every_connection_checks_its_address_and_no_client_shares_a_configuration(
     store_dsn: str, scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -11,11 +11,13 @@ account has one. This module does that sign-in on the owner's computer, never in
 `sign_in(context)` reads, one per line from stdin, the `api_id`, the `api_hash` and the phone number; it asks Telegram
 for a code (`send_code_request`), reads the code from the next line and signs in; when Telegram asks for the two-step
 password (`SessionPasswordNeededError`) it reads it from the next line. A prompt for each line goes to stderr; nothing
-it reads is printed, logged or put into an error. The client is the executor's
-(`agent_runner.vaultuse.telegram.new_client`, the same pinned library and options), against Telegram's default data
-centre (the library's) or the one `AGENT_PLATFORM_TELEGRAM_DC` names (`<dc>:<IPv4 address>:<port>`, for a test
-server). The answer is the item's three fields; the session text is the client's own StringSession form, which `vault`
-checks against the item's contract before it seals it.
+it reads is printed, logged or put into an error. The client is the sign-in client of the executor's code
+(`agent_runner.vaultuse.telegram.new_client`, the same pinned library; one more attempt per request, so it follows
+Telegram to the account's home data centre - `PHONE_MIGRATE_<dc>` at the code request, `USER_MIGRATE_<dc>` at the
+sign-in - and asks there again), against Telegram's default data centre (the library's) or the one
+`AGENT_PLATFORM_TELEGRAM_DC` names (`<dc>:<IPv4 address>:<port>`, for a test server). The answer is the item's three
+fields; the session text is the client's own StringSession form - with the home data centre the sign-in ended at -,
+which `vault` checks against the item's contract before it seals it.
 
 Failures (`PlatformError`): a line of the wrong form - `invalid_argument` with `reason` `api_id`, `api_hash`, `phone`,
 `code`, `password` or `dc`; Telegram's refusal - `telegram_refused` with `reason` `code` (a wrong or expired code),
