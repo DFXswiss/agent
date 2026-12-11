@@ -187,6 +187,12 @@ def test_every_write_that_puts_ci_on_an_issue_is_named(name: str) -> None:
         ("PATCH", "/repos/octo-org/hello/%69ssues/5", {"labels": [name]}),
         ("PATCH", "/repos/octo-org/hello/%2569ssues/5", {"labels": [name]}),
         ("PATCH", "/REPOS/octo-org/hello/ISSUES/5", {"labels": [name]}),
+        # a single label as a string, which GitHub takes as well
+        ("PUT", f"/repos/{REPO}/issues/5/labels", name),
+        ("POST", f"/repos/{REPO}/issues/5/labels", name),
+        ("POST", f"/repos/{REPO}/issues/5/labels", {"labels": name}),
+        ("PATCH", f"/repos/{REPO}/issues/5", {"labels": name}),
+        ("POST", f"/repos/{REPO}/issues", {"title": "T", "labels": name}),
         # the HTTP client removes dot segments before it sends the request
         ("POST", f"/repos/{REPO}/issues/5/x/../labels", [name]),
         ("POST", f"/repos/{REPO}/issues/5/./labels", [name]),
@@ -709,6 +715,8 @@ def test_the_double_answers_the_permission_of_an_account(github: Double) -> None
         ({"url": BY_ID, "method": "PATCH", "body": '{"labels":["ci"]}'}, True),
         ({"url": f"{ISSUE_URL}/x/../labels", "method": "POST", "body": '["ci"]'}, True),
         ({"url": GRAPHQL_URL, "method": "POST", "body": json.dumps(VARIABLES_MUTATION)}, True),
+        ({"url": f"{ISSUE_URL}/labels", "method": "PUT", "body": '"CI"'}, True),
+        ({"url": f"{ISSUE_URL}/labels", "method": "PUT", "body": '"bug"'}, False),
         ({"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '["CI"]'}, False),
         (
             {"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '{"labels":["CI"]}'},

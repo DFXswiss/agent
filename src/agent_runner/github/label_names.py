@@ -74,9 +74,15 @@ def has_ci(labels: object) -> bool:
     return any(is_ci(name) for name in names(labels))
 
 
+def _sent(labels: object) -> object:
+    """The labels a request sends: a single label given as a string (GitHub takes it) as a list of one."""
+    return [labels] if isinstance(labels, str) else labels
+
+
 def _labels_of(body: object) -> object:
-    """The labels of an add or replace request: `{"labels": [...]}`, or the plain list GitHub also takes."""
-    return body.get("labels") if isinstance(body, Mapping) else body
+    """The labels of an add or replace request: `{"labels": [...]}`, or the plain list or the single string GitHub also
+    takes."""
+    return _sent(body.get("labels") if isinstance(body, Mapping) else body)
 
 
 def adds_ci(method: str, path: str, body: object) -> bool:
@@ -88,7 +94,7 @@ def adds_ci(method: str, path: str, body: object) -> bool:
         text = json.dumps(body, default=str, ensure_ascii=False)
         return bool(_MUTATION.search(text) and _LABEL.search(text))
     if (verb == "POST" and _CREATE.fullmatch(path)) or (verb == "PATCH" and _EDIT.fullmatch(path)):
-        return isinstance(body, Mapping) and has_ci(body.get("labels"))
+        return isinstance(body, Mapping) and has_ci(_sent(body.get("labels")))
     if verb in ("POST", "PUT") and _ADD.fullmatch(path):
         return has_ci(_labels_of(body))
     renamed = isinstance(body, Mapping) and is_ci(body.get("new_name"))
