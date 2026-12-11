@@ -148,8 +148,10 @@ was due, so the idle session looked stuck and was pushed by hand. Changed:
   seconds, `retry_after` of `usage`, guest change `RETRY-AFTER`; counted for at most 8 days, `model.retry.LIMIT_WAIT_S`,
   the same bound as the hub's mark), and the first wait is that time, at least
   `BACKOFF_S[0]` = 10 s (60 s before) instead of a fixed minute; the later waits are unchanged and never shorter than
-  the provider's time either (`runner.turn_retry.not_before`, migration `20261210235037_retry_not_before`). The time
-  is kept in memory until the turn ends; after a daemon restart the continuation follows its own wait alone.
+  the provider's time either (`runner.turn_retry.not_before`, migration `20261210235037_retry_not_before`). Only the
+  turn's last refusal counts: a later answered request of the session (status below 400, no `Retry-After`) forgets
+  the noted wait (`model.retry.answered`); otherwise it is kept in memory until the turn ends. After a daemon
+  restart the continuation follows its own wait alone.
 - **The next subscription** (review 2 of #903) - a continuation that waits for a `Retry-After` longer than the hub's
   streak window (3 × `429` within 300 s) never lets such a streak come together, so the hub would mark the access
   used up only through its next quota reading (every 900 s) and the session would move to the next subscription

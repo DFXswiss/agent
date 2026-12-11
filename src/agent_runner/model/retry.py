@@ -8,7 +8,9 @@ idle until a person wrote again, although the instruction was not done.
   * `idle` with a retryable `stop_error` (`RETRYABLE`: `rate_limit`, `overloaded`, `server_error`) records the turn in
     `runner.turn_retry`: due `BACKOFF_S[attempts]` seconds later (the first 10 s since 2026-12-11, 60 s before), and
     never before the provider's `Retry-After` of the turn's refused request (`note`, from the guest's `usage` record
-    `retry_after`; kept in memory per daemon until the turn ends, stored as `not_before`). A session that already got
+    `retry_after`; only the turn's last refusal counts: a later answered request of the session - status below 400,
+    no `Retry-After` - forgets the noted wait, `answered`; otherwise it is kept in memory per daemon until the turn
+    ends, then stored as `not_before`). A session that already got
     `MAX_ATTEMPTS`
     continuations since its last normal turn end is left to the person (row removed, logged `retry_exhausted`) - except
     for `rate_limit`: a subscription's five-hour or weekly limit lasts hours or days, far longer than the backoff, so
@@ -152,9 +154,10 @@ def note(env: Any, session_id: str, wait: object, seq: int | None = None) -> Non
     `usage` record, `retry_after`; `model.usage`) on the access of the order `seq` the gateway held (None: none known):
     a continuation of the turn it ends is not due before that time after now - as long as the session stays on that
     access (`align`). The wait is the untrusted guest's word: it counts for at most `LIMIT_WAIT_S` (8 days, the
-    longest limit of a subscription; the hub bounds its mark the same, `agent_hub.models.limits.LONGEST_WAIT`). Kept
-    in memory per daemon until the turn's end (`observe`); a restart forgets it, and the continuation then follows its
-    own wait alone."""
+    longest limit of a subscription; the hub bounds its mark the same, `agent_hub.models.limits.LONGEST_WAIT`). Only
+    the turn's last refusal counts: a later answered request of the session (status below 400, no `Retry-After`)
+    forgets it (`answered`); otherwise it is kept in memory per daemon until the turn's end (`observe`). A restart
+    forgets it, and the continuation then follows its own wait alone."""
     if isinstance(wait, int) and not isinstance(wait, bool) and wait >= 0:
         _provider_waits(env)[session_id] = (env.wall() + min(wait, LIMIT_WAIT_S), seq)
 
