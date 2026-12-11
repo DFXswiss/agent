@@ -43,9 +43,10 @@ nanobot do): `/help` and `/status` alone (`command`; with `@<name>` only for the
 linked account are answered with a fixed text (`texts.HELP`; `_status`: the session's state as this device holds it)
 and never handed over; with more text, or for another bot, they are prompts like any other text. The text of a prompt
 that replies to a message carries the part quoted, or that message's text or caption, in one line before it
-(`with_reply`) - not of a forwarded message, which another person wrote. A prompt or voice message the orchestrator
-took (`accepted`) gets the receipt reaction on its message (`receipts.mark`), which the mirror takes off once the next
-answer reached the chat.
+(`with_reply`) - not of a forwarded message, which another person wrote; an own text of a group (ADR-911) keeps that
+line before it in the group's text. A prompt or voice message the orchestrator took (`accepted`, or the hub's
+`prompt_taken`) gets the receipt reaction on its message (`receipts.mark`), a group's prompt on every message of the
+group, the first one first (`_receipts`); the mirror takes them off once the next answer reached the chat.
 
 `handle(context, poll, bot, client, update)` - `SETTLED` when the update is settled (the poller confirms its offset),
 `LINKED` when it is settled and linked an account (the poller confirms it and ends the batch: the rest is judged at the
@@ -510,7 +511,7 @@ def classify(update: Mapping[str, Any], bot: Bot, members: Sequence[Mapping[str,
     others = [_message_of(member) for member in members]
     key = forwarded.nonce(bot.prompt_key, bot.bot_id, int(update["update_id"]))
     marks = tuple(found for found in (integer(other.get("message_id")) for other in others) if found)
-    composed = forwarded.compose([message, *others], key)
+    composed = forwarded.compose([message, *others], key, with_reply)  # an own text keeps its reply line
     return replace(verdict, text=composed, forwarded=True, member_messages=marks)
 
 
@@ -624,7 +625,7 @@ async def group(
         previous = lead
         for candidate in updates[start + 1 :]:
             if not _follows(bot, (first, order), previous, candidate) or not forwarded.fits(
-                [_message_of(update) for update in (lead, *members, candidate)]
+                [_message_of(update) for update in (lead, *members, candidate)], with_reply
             ):
                 break
             row = await store.update(conn, owner, int(candidate["update_id"]))

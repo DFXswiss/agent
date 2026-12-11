@@ -640,6 +640,39 @@ def test_a_forwarded_start_is_no_link(store_dsn: str, monkeypatch: pytest.Monkey
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_grouped_own_text_keeps_its_reply_line(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An own text that replies to the orchestrator keeps its `[Reply to the orchestrator: ...]` line in the group's
+    text (ADR-706 §12); an own text that replies to a forwarded message gets none (another person wrote it)."""
+    bot_message = {"message_id": 90, "from": {"id": BOT_ID, "is_bot": True, "first_name": "Bot"}, "text": "Done:\nX"}
+    forwarded_reply = {"message_id": 2, "forward_origin": USER_ORIGIN, "text": "the forwarded report"}
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        reply = message(1, "check this", extra={"reply_to_message": bot_message})
+        about = message(3, "is this true?", extra={"reply_to_message": forwarded_reply})
+        rig.bot.updates = [reply, forward(2), about]
+        assert await poll(rig) == 0.0
+        [(_session, text)] = delivery.env.handed
+        assert "]\n\n[Reply to the orchestrator: Done: X]\n\ncheck this\n\n<forwarded_message" in text
+        assert text.endswith(f'</forwarded_message id="{key(1)}">\n\nis this true?')
+        assert text.count("[Reply to") == 1
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_the_group_bound_counts_the_reply_line() -> None:
+    """`fits` measures the text `compose` makes, reply lines included: a reply line can be what tips a group over."""
+    quote = {"message_id": 90, "from": {"id": BOT_ID, "is_bot": True}, "text": "q" * 4000}
+    report = body_of(text="x" * 61500, forward_origin=HIDDEN_ORIGIN)
+    comment = body_of(text="ok", reply_to_message=quote)
+    assert forwarded.fits([report, comment])
+    assert not forwarded.fits([report, comment], inbound.with_reply)
+    assert "[Reply to the orchestrator: " + "q" * 4000 + "]\n\nok" in forwarded.compose(
+        [comment], key(1), inbound.with_reply
+    )
+
+
 # -- the text of a group (`telegram.forwarded`) ----------------------------------------------------------------------
 
 
@@ -719,11 +752,11 @@ def test_the_links_count_utf16_units_and_skip_what_does_not_fit() -> None:
 def test_an_own_message_keeps_its_text_and_links() -> None:
     link = {"type": "text_link", "offset": 0, "length": 4, "url": "https://example.com/t"}
     assert (
-        forwarded._own(body_of(text="task", entities=[link]))
+        forwarded._own(body_of(text="task", entities=[link]), None)
         == "task\nLinks in this text:\n- task: https://example.com/t"
     )
-    assert forwarded._own(body_of(caption="caption only")) == "caption only"
-    assert forwarded._own(body_of()) == "(no text)"
+    assert forwarded._own(body_of(caption="caption only"), None) == "caption only"
+    assert forwarded._own(body_of(), None) == "(no text)"
 
 
 def test_a_forwarded_text_cannot_close_its_block() -> None:

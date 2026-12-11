@@ -72,9 +72,12 @@ What happened before this change:
   messages, each with a higher update ID and sent at most `gap_s` (by their Telegram `date`) after the one before -
   form a group, when at least one of them is forwarded and their text fits one prompt
   (`forwarded.fits`, the agent tool's 65,536 characters; the rest starts the next group, nothing is cut). A group is
-  one prompt whose text keeps the order the messages were sent in: the user's own texts as they are, each forwarded
-  message in its block (`inbound.group`). A run of the user's own texts without a forwarded message stays one prompt
-  per text, as before.
+  one prompt whose text keeps the order the messages were sent in: the user's own texts as they are, each with its
+  reply line of ADR-706 §12 before it when it replies to a message (`inbound.with_reply`, counted by `forwarded.fits`),
+  each forwarded message in its block (`inbound.group`). A run of the user's own texts without a forwarded message
+  stays one prompt per text, as before.
+- Once the orchestrator took the group's prompt (`accepted`, or the hub's `prompt_taken`), every message of the group
+  gets the receipt 👀 of ADR-706 §12, the lead first (`inbound._receipts`): the user sees each one arrived.
 - The group's first message is its lead: the prompt's event ID is the lead's (`inbound.prompt_id`), and so are its
   holds, its passes and its fixed texts. The other messages (members) are marked `delivering` with the lead's event ID
   at the lead's first hand-over: from then on the group is frozen on this device - a later pass takes exactly those

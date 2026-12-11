@@ -30,9 +30,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
+
+Reply = Callable[[Mapping[str, Any], str], str]
+"""How an own message's text is rendered with the message it replies to (`inbound.with_reply`)."""
 
 PROMPT_CHARS = 65536
 """The agent tool's bound of a prompt's text (`agent_platform.tasks.PROMPT_MAX`; a test keeps the two equal): a group
@@ -81,24 +84,26 @@ def nonce(prompt_key: bytes, bot_id: int, update_id: int) -> str:
     return digest[:16]
 
 
-def compose(messages: Sequence[Mapping[str, Any]], key: str) -> str:
+def compose(messages: Sequence[Mapping[str, Any]], key: str, reply: Reply | None = None) -> str:
     """The prompt's text of one group (module docstring), at most `PROMPT_CHARS` characters (a longer one, which only a
-    single message of a malformed answer can make, is cut with `CUT`)."""
-    text = _joined(messages, key)
+    single message of a malformed answer can make, is cut with `CUT`); `reply` renders an own message's text with the
+    message it replies to (`inbound.with_reply`, ADR-706 section 12), so a grouped own text keeps its reply line."""
+    text = _joined(messages, key, reply)
     if len(text) <= PROMPT_CHARS:
         return text
     return text[: PROMPT_CHARS - len(CUT)] + CUT
 
 
-def fits(messages: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether the text of `messages` stays within `PROMPT_CHARS` without a cut (the ID has a fixed length)."""
-    return len(_joined(messages, "0" * 16)) <= PROMPT_CHARS
+def fits(messages: Sequence[Mapping[str, Any]], reply: Reply | None = None) -> bool:
+    """Whether the text of `messages` (with `reply` as in `compose`) stays within `PROMPT_CHARS` without a cut (the ID
+    has a fixed length)."""
+    return len(_joined(messages, "0" * 16, reply)) <= PROMPT_CHARS
 
 
-def _joined(messages: Sequence[Mapping[str, Any]], key: str) -> str:
+def _joined(messages: Sequence[Mapping[str, Any]], key: str, reply: Reply | None) -> str:
     forwards = sum(1 for message in messages if is_forward(message))
     parts = [_first_line(forwards, len(messages) - forwards)]
-    parts.extend(_block(message, key) if is_forward(message) else _own(message) for message in messages)
+    parts.extend(_block(message, key) if is_forward(message) else _own(message, reply) for message in messages)
     return "\n\n".join(parts)
 
 
@@ -115,10 +120,12 @@ def _first_line(forwards: int, own: int) -> str:
     )
 
 
-def _own(message: Mapping[str, Any]) -> str:
-    """A message the user wrote: its text and the links its text hides (`_links`)."""
+def _own(message: Mapping[str, Any], reply: Reply | None) -> str:
+    """A message the user wrote: its text and the links its text hides (`_links`), with the message it replies to
+    (`reply`) before them."""
     body, entities = _body(message)
-    return "\n".join(part for part in (body, _links(body, entities)) if part) or "(no text)"
+    text = "\n".join(part for part in (body, _links(body, entities)) if part) or "(no text)"
+    return text if reply is None else reply(message, text)
 
 
 def _block(message: Mapping[str, Any], key: str) -> str:

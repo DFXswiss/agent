@@ -501,13 +501,14 @@ inventory of pull request #907). This section takes over the parts that need no 
   messages marked until then are owed to come off, and every pass of the mirror takes off what is owed - also after a
   pass the bot's pause or a `429` ended, at the first pass after it. Best effort: a failure is logged by its kind and
   not repeated, a `401` of taking one off is `token_revoked` (it stays owed for the next token); the marks live in the
-  daemon's memory, so after a restart a mark that was not taken off stays on its message.
+  daemon's memory, so after a restart a mark that was not taken off stays on its message. A group's prompt of
+  ADR-911 §2 puts it on every message of the group, the first one first.
 - **Reply context** (nanobot's `_extract_reply_context`, OpenClaw's quoted context): a prompt that replies to a message
   carries the part the person quoted, else that message's text or caption, in one line `[Reply to …: …]` before its
   text (line breaks made spaces, cut at 4096 characters; `[Reply to the orchestrator: …]` for the bot's message,
   `[Reply to the bridge: …]` for one of the bridge's fixed texts, those of §6 and of this section). A reply to a forwarded message (`forward_origin`)
   carries no context: another person wrote it, and §1 keeps it out. So nothing of another person reaches the
-  orchestrator.
+  orchestrator outside the marked blocks of ADR-911. An own text in a group of ADR-911 §2 keeps its line before it.
 - The client's methods grow by `setMessageReaction` and `setMyCommands`; no hub contract, migration or record
   changes, and no added working permission (§8).
 

@@ -4358,7 +4358,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    owed to come off (`receipts.answered`), and every pass takes off what is owed (`receipts.clear_owed`, also after a
    pass the pause ended); best effort, the marks in the daemon's memory. A prompt that replies to a message carries the
    quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096
-   characters; nothing for a forwarded message).
+   characters; nothing for a forwarded message). A group's prompt (ADR-911 §2) keeps that line before each own text
+   of the group, and its receipt goes on every message of the group, the first one first (`inbound._receipts`), also
+   after the hub's `prompt_taken`.
 5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
    of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
    `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,
