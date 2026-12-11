@@ -694,7 +694,31 @@ def test_a_subagent_on_another_access_is_due_again_unless_its_order_waits(store_
 
 def test_which_orders_release_the_providers_time() -> None:
     assert retry._released(1, 2, None) is True
-    assert retry._released(None, 2, None) is True  # the order of the refusal was not known: the hub's newer one counts
+    assert retry._released(None, 2, None) is False  # the order of the refusal is not known: the wait holds
     assert retry._released(2, 2, None) is False  # the same order
+    assert retry._released(3, 2, None) is False  # an older order (an entry that lags behind)
     assert retry._released(1, None, None) is False  # no order
     assert retry._released(1, 2, 1.0) is False  # an order that waits
+
+
+@pytest.mark.parametrize(("observed", "listed_seq"), [(None, 1), (None, 2), (1, 1), (3, 2)])
+def test_an_unknown_the_same_or_an_older_order_keeps_the_providers_time(
+    store_dsn: str, observed: int | None, listed_seq: int
+) -> None:
+    """Review 1 of #903 at 330b9ae: a refusal whose order is not known (the gateway held none, e.g. after a daemon
+    restart) released the provider's wait for any order - also the one the session still runs on, so the turn was
+    continued after 10 s on the used-up access. Only a known, newer order without a wait releases it."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        retry.note(found.kit.session_env, sid, 7200, observed)
+        await failed(found, sid)
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_access = 'subscription' WHERE id = %s", (sid,))
+        session = await found.stored(sid)
+        hub_orders(found, listed(1, on_file("a", seq=listed_seq)))
+        assert await fallback.check(found.deliverer, session) is False
+        assert (await row(found, sid) or ())[2] == at(T0 + 7200)
+        assert "retry_released" not in found.log()
+
+    run(store_dsn, body)

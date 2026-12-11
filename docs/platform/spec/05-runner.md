@@ -2640,8 +2640,10 @@ what the runner does: it carries the order out and reports facts.
   `429`) is continued by the platform after 10 s, 180 s and 600 s - never before the provider's `Retry-After` of the
   refused request (the guest's `usage` record, `retry_after`; `runner.turn_retry.not_before`; kept in memory until
   the turn ends, so after a daemon restart only the own wait counts) while the session stays on the access of the
-  order the refusal came under (`not_before_seq`): a newer order without a wait - also a move to another access of
-  the same kind in place - releases it, and the continuation is due at its own time on the new access - at most three continuations until a turn
+  order the refusal came under (`not_before_seq`: the order the gateway holds, else the newest one the device state
+  lists): only a known, newer order without a wait - also a move to another access of the same kind in place -
+  releases it, and the continuation is due at its own time on the new access; the same, an older or an unknown order
+  keeps it - at most three continuations until a turn
   ends normally; a `rate_limit` then every 15 minutes (`limits.PROBE_S`, the time for a release the runner does not
   know) for up to 8 days, the longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last

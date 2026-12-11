@@ -198,9 +198,9 @@ async def align(
     """The time of a waiting continuation follows the session's access order `seq` (module docstring): its own
     backoff time, or `until` (Unix time of the end of the wait the order names) when that is later; with `until` None
     it is back at its backoff time, so an order that waits no more continues the turn at once. Never before the
-    provider's `not_before` while the session stays on the access it was observed on; a newer order without a wait
-    (the hub moved the session to another access, also in place) releases it (`_released`). A time that moves is
-    reported to the hub (`_report`)."""
+    provider's `not_before` while the session stays on the access it was observed on; only a known, newer order
+    without a wait (the hub moved the session to another access, also in place) releases it (`_released`). A time
+    that moves is reported to the hub (`_report`)."""
     cursor = await conn.execute(
         "SELECT stop_error, attempts, failed_at, not_before, due_at, not_before_seq FROM runner.turn_retry"
         " WHERE session_id = %s AND continued_at IS NULL FOR UPDATE",
@@ -229,10 +229,12 @@ async def align(
 
 
 def _released(observed_seq: int | None, seq: int | None, until: float | None) -> bool:
-    """The provider's time no longer holds: the session's order is a newer one than the order the refusal came under
-    and names no wait (the hub put the session on an access it counts as usable). An order of the same `seq`, an
-    unknown one, or one that waits keeps it."""
-    return seq is not None and until is None and observed_seq != seq
+    """The provider's time no longer holds: the session's order is newer than the order the refusal came under and
+    names no wait (the hub put the session on an access it counts as usable). Only a known, newer order releases it:
+    the same order, an older one (the desired state's entry may lag behind the order a start was given), an order
+    that waits, and a refusal whose order is not known (`observed_seq` None) keep it - a wait that cannot be bound to
+    an access is never given up for the access the session may still be on."""
+    return observed_seq is not None and seq is not None and until is None and seq > observed_seq
 
 
 def _due(failed_at: datetime, delay: float, not_before: datetime | None) -> datetime:

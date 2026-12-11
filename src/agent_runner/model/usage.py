@@ -131,6 +131,18 @@ def _provider_cost(body: Mapping[str, Any]) -> int:
     return round(cost * 1_000_000)
 
 
+def _order_of(env: Any, session_id: str) -> int | None:
+    """The `seq` of the access order a request of the session was sent under: the order its gateway holds, else - the
+    gateway holds none known to this daemon, e.g. after a restart until the next provisioning - the session's newest
+    order the device state lists; None when neither is known (the provider's wait is then never released early,
+    `model.retry._released`)."""
+    held = None if env.context is None else orders.memory(env.context).held.get(session_id)
+    if held is not None or not orders.obeys(env.desired):
+        return held
+    listed = orders.listed(env.desired).get(session_id)
+    return None if listed is None else listed.seq
+
+
 def usage_item(session: LocalSession, body: Mapping[str, Any], catalog: Any, last: tuple[int, int] | None) -> Any:
     """The outbox body of one `usage` record of `session` (module docstring); `last` = the session's latest context."""
     model, provider = body.get("model"), body.get("provider")
@@ -197,9 +209,7 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     await orders.observed(journal.env, conn, session.id, body, record.ts)
     # the provider's own time for a request it refused: the turn it ends is not continued before it while the session
     # stays on the access of the order the gateway holds (`model.retry`)
-    context = journal.env.context
-    held = None if context is None else orders.memory(context).held.get(session.id)
-    retry.note(journal.env, session.id, body.get("retry_after"), held)
+    retry.note(journal.env, session.id, body.get("retry_after"), _order_of(journal.env, session.id))
     if session.model_access == "subscription":
         context = journal.env.context
         stamp = access.provisions(context).stamps.get(session.id) if context is not None else None

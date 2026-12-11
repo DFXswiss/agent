@@ -163,8 +163,9 @@ was due, so the idle session looked stuck and was pushed by hand. Changed:
   `error_details` or `last_assistant_message` (the text above) - never the digits inside another token - so the
   continuation never depends on the class alone.
 - **The provider's time belongs to its access** (review 2 of #903) - the runner keeps the order the refused request
-  was sent under with `not_before` (`runner.turn_retry.not_before_seq`); a newer order without a wait (the hub
-  moved the session to another subscription, also in place for a main session) releases it, so the continuation
+  was sent under with `not_before` (`runner.turn_retry.not_before_seq`: the order the gateway holds, else the
+  newest one the device state lists); only a known, newer order without a wait (the hub moved the session to another
+  subscription, also in place for a main session) releases it - never the same, an older or an unknown order -, so the continuation
   is due at its own time on the new access and its new time goes to the hub (`model.retry.align`, called for
   subagents and for main sessions whose order the gateway takes in place).
 - **A platform prompt** that takes the turn on (the wake of a finished subagent) and ends on the rate limit again is

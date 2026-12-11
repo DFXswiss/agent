@@ -25,6 +25,7 @@ from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
 
 from ..sessions.kit import desired, session_id
+from .fallback_kit import listed, on_file, state
 from .kit import FLASH, OPUS, Env, Kit, api_key_body, model_env, model_kit, store_record, subscription_body
 
 Body = Callable[[Env], Awaitable[None]]
@@ -253,3 +254,19 @@ def test_the_providers_retry_after_reaches_the_continuation(store_dsn: str) -> N
         assert kept[sid][1] == 5  # the provider's time belongs to the access of that order
 
     run(store_dsn, body)
+
+
+def test_the_order_of_a_refusal_is_the_held_one_else_the_listed_one() -> None:
+    """Review 1 of #903 at 330b9ae: when the gateway holds no order known to this daemon (after a restart until the
+    next provisioning), the provider's wait is bound to the session's newest order the device state lists, so a later
+    order can still release it; without either it stays unbound (and is never released early)."""
+    sid = session_id(1)
+    obeying = state(listed(1, on_file("a", seq=7)))
+    env = SimpleNamespace(context=SimpleNamespace(), desired=obeying)
+    assert usage._order_of(env, sid) == 7
+    orders.memory(env.context).held[sid] = 5
+    assert usage._order_of(env, sid) == 5
+    assert usage._order_of(SimpleNamespace(context=None, desired=obeying), sid) == 7
+    assert usage._order_of(SimpleNamespace(context=None, desired=state(listed(1, None))), sid) is None
+    older = state(listed(1, on_file("a", seq=7)), subscriptions={"api": 5, "shared": [], "duplicates": []})
+    assert usage._order_of(SimpleNamespace(context=None, desired=older), sid) is None  # a hub that sends no orders
