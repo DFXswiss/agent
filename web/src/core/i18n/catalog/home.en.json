@@ -23,12 +23,5 @@
   "prompt.placeholder": "Describe the task or ask a question – every request becomes a task.",
   "send": "Send",
   "offline": "Offline",
-  "send.shortcut": "Ctrl/⌘ + Enter",
-  "device.label": "Device",
-  "device.auto": "Automatic",
-  "device.offline": "{name} (offline)",
-  "vm.label": "VM",
-  "vm.any": "Any VM",
-  "vm.sessions": "{vm} · {sessions} sessions",
-  "vm.sessions-of": "{vm} · {sessions} of {limit} sessions"
+  "send.shortcut": "Ctrl/⌘ + Enter"
 }

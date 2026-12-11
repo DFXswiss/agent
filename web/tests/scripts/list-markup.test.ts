@@ -245,12 +245,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'WindowedList (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
-  'src/ui/composer/DeviceChoice.tsx': {
-    count: 2,
-    reason:
-      'native <option>s of the devices assigned to one workgroup (administrative assignments, as GET ' +
-      '/v1/workgroups/{wg}) and of the live VMs of one device (bounded by its VM limit)',
-  },
   'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:

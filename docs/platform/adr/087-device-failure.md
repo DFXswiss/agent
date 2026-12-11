@@ -74,7 +74,8 @@ For every task whose newest main session is live on a failed device (interrupted
    **without the failed device**. When the failed device belongs to an organization (`device.kind = 'org'`), only
    other devices of **that organization** qualify: a session on own hardware moves only to the organization's further
    own devices, never to DFX devices. A session on a DFX device moves to any candidate. A task pinned to the failed
-   device has no candidate: it waits for that device (choosing "Automatic" moves it at the next sweep). The rule binds
+   device moves as well (changed by rule [E-78](../KONZEPT.md#e-78) point 6, pull request #960: a chosen device is a
+   preference, and when the work fails there the hub gives it to another device; before, such a task waited). The rule binds
    the hub's own move; a later follow-up is placed by the scheduler as any new session.
 2. `choose` of ADR-075 decides. **No placement** (only one device, others full or offline): nothing changes; the task
    stays `scheduling/device_failed` (active session) or `idle` (idle session: a follow-up waits for the device as

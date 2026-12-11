@@ -474,8 +474,16 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   that org until they update).
 
 ### 6. Choosing device and VM
-> Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a customer and a
-> customer's agent choose no device. What follows is what is built, an open deviation, and no permission.
+> **Changed by rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11), built with pull request
+> #960:** a customer and a customer's agent choose no device. Only a platform operator (platform role `operator`)
+> names a device for a single task (`POST /v1/tasks`, `PUT /v1/tasks/{task}/placement`; anyone else `403
+> placement_forbidden`; "automatic" stays open to every writer). A chosen device is a preference, never a bond: the
+> scheduler takes it while it is eligible on its own and otherwise chooses among all candidates
+> (`placement_offline` and `placement_full` are no longer given), a failover or a move of ADR-631 takes the task off
+> it like every other task, and a child of the task is placed without it. A workgroup has no default device: `PUT
+> /v1/workgroups/{wg}/placement` with a device is `403 placement_forbidden` for everyone, a default stored before is
+> never applied (`effective_placement` null, `default_stale` true while one is stored). The text below is the
+> decision of its day; where it says otherwise, this note holds.
 
 - `POST /v1/tasks` takes an optional `placement {device_id, vm_id?}` or `placement: "automatic"` (the scheduler
   chooses and the workgroup default does not apply); without one the workgroup's default applies

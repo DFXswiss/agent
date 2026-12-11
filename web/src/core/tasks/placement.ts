@@ -1,18 +1,16 @@
 // Choosing device and VM (06-web.md sections 4.1, 4.4, 7.3; 03-api.md sections 4.5, 4.6; ADR-075 sections 6, 7).
 //
 // - `loadWorkgroupDevices`: `GET /v1/workgroups/{wg}` – the devices assigned to the workgroup (directly or through
-//   the organization) with presence, capacity and the workgroup's live VMs, and the workgroup's default as new tasks
-//   get it (`effective_placement`, the composer's preselection): the hub decides whether a stored default still holds
-//   (KONZEPT E-58), this client never re-checks it. Display data only: the hub decides and checks every choice (`403
-//   placement_forbidden` for a device that is no candidate, `409 placement_invalid` for a device a platform operator
-//   closed for new sessions (ADR-075 addendum 11) or a VM that is no live VM of the workgroup on it); keys are never
-//   derived from it.
-// - `setWorkgroupPlacement`: `PUT /v1/workgroups/{wg}/placement` (writers; `null` = automatic), with the test
-//   workgroup's "a VM of its own per task" (`vm_per_task`, ADR-112) when given.
-// - `setTaskPlacement`: `PUT /v1/tasks/{task}/placement` – "Choose automatically" of a task that waits for its chosen
-//   device (`placement_full`, `placement_offline`); the answered task row enters the `tasks` slice.
-// - `AUTOMATIC_PLACEMENT`: the composer's "Automatic" in `POST /v1/tasks` (`placement: "automatic"`), so the workgroup
-//   default does not apply.
+//   the organization) with presence, capacity and the workgroup's live VMs, and `effective_placement`, which the hub
+//   serves as null since a workgroup has no default device (rule E-78; KONZEPT E-58: this client never re-checks it).
+//   Display data only: no client chooses a device (rules E-78 and E-79; only a platform operator places a single task,
+//   with the agent tool); keys are never derived from it.
+// - `setWorkgroupPlacement`: `PUT /v1/workgroups/{wg}/placement` (writers; `null` = automatic, the only value the hub
+//   accepts), with the test workgroup's "a VM of its own per task" (`vm_per_task`, ADR-112) when given.
+// - `setTaskPlacement`: `PUT /v1/tasks/{task}/placement` – "Choose automatically" of a task that still waits for a
+//   device chosen before rule E-78 (`placement_full`, `placement_offline`); the answered task row enters the `tasks`
+//   slice.
+// - `AUTOMATIC_PLACEMENT`: `placement: "automatic"` of `POST /v1/tasks`.
 // Which waiting task offers "Choose automatically" the hub says on the task row (`waiting_action`, contracts/changes/
 // ATTENTION-STATE.md); the client derives it from no reason.
 import { HubError } from '../net/signedFetch';

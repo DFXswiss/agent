@@ -339,7 +339,7 @@ def _placed(
 ) -> tuple[Any, Decision | None]:
     """The stored placement of a new task and the decision for its main session; a captured task has none
     (ADR-107)."""
-    pin = placement.for_new_task(connection, wg_id, requested)
+    pin = placement.for_new_task(connection, user, wg_id, requested)
     if captured:
         return pin, None
     return pin, load.decide(connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user)

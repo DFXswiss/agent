@@ -811,15 +811,9 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   (e.g. "Summarize the current state of …"), "GitHub pull request: …" (if GitHub is not connected the chip first
   offers "Connect GitHub", §8.1), "Explain this repository: …", "Write a short plan for …".
 - Free-text prompt field (multi-line; send with button; `Ctrl/⌘+Enter` on desktop).
-- **Device choice** (ADR-075 §6): a compact selector "Device: Automatic" listing the devices assigned to the chosen
-  workgroup and, per device, "Any VM" and its live VMs with their sessions ("vm-1a2b3c4d · 3 of 16 sessions");
-  preselected with the workgroup's default as the hub applies it (`effective_placement` of `GET /v1/workgroups/{wg}`;
-  the client never checks a stored default itself, KONZEPT E-58). A device the person chose goes into
-  `POST /v1/tasks` as `placement`; "Automatic" as `placement: "automatic"`, so a workgroup default does not apply (one
-  request). A preselected default device the person left untouched sends no `placement`: the hub applies its default
-  itself, also one on a device closed for new sessions since, which waits as offline (ADR-075 addendum 11) instead of
-  the `409 placement_invalid` of a new choice. The stored default device picked explicitly goes into `placement` and
-  is kept as well: on a closed device the task waits as offline instead of the `409`.
+- **No device choice** (rules E-78 and E-79, ADR-075 §6 as changed): a customer orders compute, never a device. The
+  composer shows no device or VM and sends no `placement`; the platform chooses. Only a platform operator places a
+  single task by hand, with the agent tool.
 - **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
@@ -2051,16 +2045,16 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   workgroups created later. To run them it receives the keys of every workgroup: whoever controls the device can read
   their tasks, chats and whiteboards and the access data of their members. To keep a workgroup off the device, assign
   it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch; not for a platform device that joined by itself, which would join again: for it "Unpair" alone, ADR-471).
-- **Default device of a workgroup** (`PUT /v1/workgroups/{wg}/placement`, writers): "Automatic" or a device and
-  optionally a VM; shown in the workgroup list as the hub's `effective_placement` (a default whose device is no
-  longer a candidate reads "Automatic", one whose VM is gone the device alone).
+- **Where the tasks of a workgroup run** (`PUT /v1/workgroups/{wg}/placement`, writers): always "Automatic" (rule
+  E-78: a workgroup has no default device); the dialog offers only the test workgroup's "a VM of its own per task"
+  (ADR-112), and saving sends no device, which clears a default stored before.
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
 - Rename (admin, `device.profile`).
 - **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
   host name). Wherever a hub list names the device – this list (the one card of a device, ADR-760; the monitoring pages name
-  no device), the "Device" choice of the composer and the default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  no device) – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known. An admin's client writes the proposal once as the label of every device without one
   when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person

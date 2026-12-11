@@ -1,8 +1,9 @@
 // Workgroups (06-web.md section 7.2, route `/o/:org/workgroups`, right org:member, edit: admin): names (decrypted
 // `wg.profile`), my access, devices, archived flag. Admins create a workgroup (one batch: `wg_create`, grants for the
 // chosen members, assignments of chosen devices, WK_1 for every reader, `wg.profile`), rename it and archive it (never
-// the default workgroup), and rename the organization (its default workgroup follows, `core/org/orgname.ts`). Writers of a workgroup set its default device (and VM) for new tasks, shown in its row
-// (`PUT /v1/workgroups/{wg}/placement`, 06-web.md section 7.3, ADR-075 section 6). Controls the user's verified rights
+// the default workgroup), and rename the organization (its default workgroup follows, `core/org/orgname.ts`). A workgroup has no default device (rules
+// E-78 and E-79): its row shows "Automatic", and writers mark it a test workgroup (`PUT /v1/workgroups/{wg}/placement`
+// with no device, 06-web.md section 7.3, ADR-112). Controls the user's verified rights
 // do not allow are not rendered (section 1.2). The rows are a `WindowedList` (ADR-086 section 1: at most `MAX_ROWS`
 // rendered), built once per log change; the members and devices of the create dialog are searchable pickers that
 // render a bounded number of choices (`lists/Picker.tsx`). A VM of the workgroup that its device reports outdated
@@ -11,11 +12,11 @@
 // administration rights).
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { actionErrorCode } from '../../../core/org/batch';
-import { type Placement, setWorkgroupPlacement, type WorkgroupDevices } from '../../../core/tasks/placement';
+import { setWorkgroupPlacement, type WorkgroupDevices } from '../../../core/tasks/placement';
 import { type OutdatedVm, outdatedVms, requestVmSwitch, shortId } from '../../../core/tasks/vmswitch';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { useNow } from '../../countdown/useNow';
-import { PlacementSelect, useWorkgroupDevices } from '../../composer/DeviceChoice';
+import { useWorkgroupDevices } from '../../composer/DeviceChoice';
 import { Dialog } from '../members/Dialog';
 import { Link, useParams } from 'react-router-dom';
 import { uuid7 } from '../../../core/encoding/ids';
@@ -298,29 +299,26 @@ function OrgRenameDialog({
   );
 }
 
-/** The default device of a workgroup: "Automatic" or a device and optionally a VM. */
+/** Where the tasks of a workgroup run: always a device the platform chooses (rules E-78 and E-79, no default device;
+ * saving clears one stored before), and whether every task gets a fresh VM of its own (ADR-112). */
 function PlacementDialog(props: {
-  readonly org: string;
   readonly row: WorkgroupRow;
   readonly onSaved: () => void;
   readonly onClose: () => void;
 }) {
-  const { org, row, onSaved, onClose } = props;
+  const { row, onSaved, onClose } = props;
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const devices = useWorkgroupDevices(row.id);
-  const [picked, setPicked] = useState<{ value: Placement | null } | null>(null);
   const [perTask, setPerTask] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  // a picked "Automatic" (null) stands: only without a pick the hub's effective default is preselected
-  const value = picked !== null ? picked.value : (devices?.effective ?? null);
   const vmPerTask = perTask ?? devices?.vmPerTask ?? false;
   const save = async () => {
     setBusy(true);
     setCode(null);
     try {
-      await setWorkgroupPlacement(app.tasks, row.id, value, vmPerTask);
+      await setWorkgroupPlacement(app.tasks, row.id, null, vmPerTask);
       onSaved();
     } catch (failure) {
       setCode(actionErrorCode(failure));
@@ -330,18 +328,7 @@ function PlacementDialog(props: {
   return (
     <Dialog title={t('workgroups.placement.title')} testId="workgroups.placement" busy={busy} onClose={onClose}>
       <p className="text-sm text-gray-700">{t('workgroups.placement.note')}</p>
-      {devices === null ? (
-        <p data-testid="workgroups.placement.loading">{t('workgroups.placement.loading')}</p>
-      ) : (
-        <PlacementSelect
-          org={org}
-          devices={devices}
-          value={value}
-          onChange={(next) => setPicked({ value: next })}
-          testId="workgroups.placement"
-          disabled={busy}
-        />
-      )}
+      {devices === null && <p data-testid="workgroups.placement.loading">{t('workgroups.placement.loading')}</p>}
       {devices !== null && (
         <label className="flex items-start gap-2 text-sm">
           <input
@@ -380,19 +367,12 @@ function PlacementDialog(props: {
   );
 }
 
-/** The row's default device ("Default device: Automatic" or "… <device> · vm-…"), read from the hub. */
-function PlacementLine({ org, devices }: { readonly org: string; readonly devices: WorkgroupDevices }) {
+/** The row's placement ("Device: Automatic", a test workgroup marked), read from the hub. */
+function PlacementLine({ devices }: { readonly devices: WorkgroupDevices }) {
   const { t } = useI18n();
-  const name = useDeviceNames([org]);
-  const placement = devices.effective;
-  const hint = devices.devices.find((item) => item.device_id === placement?.device_id)?.name_hint;
-  const text =
-    placement === null
-      ? t('workgroups.placement.auto')
-      : [name(placement.device_id, hint), ...(placement.vm_id === null ? [] : [placement.vm_id])].join(' · ');
   return (
-    <span data-testid="workgroups.item.placement" data-device={placement?.device_id ?? ''}>
-      {t('workgroups.placement.line', { device: text })}
+    <span data-testid="workgroups.item.placement">
+      {t('workgroups.placement.line', { device: t('workgroups.placement.auto') })}
       {devices.vmPerTask && (
         <span data-testid="workgroups.item.vm_per_task">{` · ${t('workgroups.placement.vm_per_task')}`}</span>
       )}
@@ -492,9 +472,9 @@ function VmSwitchList(props: {
   );
 }
 
-/** The facts of a row the viewer can read: access, devices, default device and the outdated VMs (one hub read). */
+/** The facts of a row the viewer can read: access, devices, placement and the outdated VMs (one hub read). */
 function AccessFacts({ item }: { readonly item: WorkgroupEntry }) {
-  const { org, row, version, requested, onOpen } = item;
+  const { row, version, requested, onOpen } = item;
   const devices = useWorkgroupDevices(row.id, version);
   return (
     <>
@@ -502,7 +482,7 @@ function AccessFacts({ item }: { readonly item: WorkgroupEntry }) {
         {devices !== null && (
           <>
             {' · '}
-            <PlacementLine org={org} devices={devices} />
+            <PlacementLine devices={devices} />
           </>
         )}
       </Facts>
@@ -710,7 +690,6 @@ export function WorkgroupsScreen() {
       )}
       {open?.kind === 'placement' && (
         <PlacementDialog
-          org={org}
           row={open.row}
           onSaved={() => {
             setVersion((n) => n + 1);

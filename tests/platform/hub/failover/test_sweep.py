@@ -288,13 +288,13 @@ def test_a_full_device_takes_nothing(two: Desk) -> None:
     assert two.task(task)["state_reason"] == "device_failed"
 
 
-def test_a_task_pinned_to_the_failed_device_waits_until_automatic(two: Desk) -> None:
+def test_a_task_pinned_to_the_failed_device_moves_as_well(two: Desk) -> None:
+    """Rule E-78 point 6: a device chosen by hand binds nothing; the hub gives the work to another device."""
     task, _lost = working(two)
     two.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", two.scene.device.id, task)
     fail(two, two.scene.device)
-    assert sweep(two) == 0
-    two.execute("UPDATE hub.task SET placement_device_id = NULL WHERE id = %s", task)
     assert sweep(two) == 1
+    assert mains(two, task)[1][3] == two.scene.other_device.id
 
 
 def test_running_test_runs_of_the_lost_session_are_cancelled(two: Desk, fleet: Fleet) -> None:

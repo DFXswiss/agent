@@ -202,19 +202,19 @@ def test_a_choice_of_device_sends_the_record_again(situation: Situation, publish
     with a later `updated_at`; a task without a record sends nothing."""
     scene, wg = situation.scene, situation.desk.wg
     task = situation.insert_task(wg, scene.writer.id, state="idle")
-    situation.insert_record(task, wg, scene.writer.id, ("blocked", "device_failed"), situation.hub.clock())
+    recorded = situation.hub.clock()
+    situation.insert_record(task, wg, scene.writer.id, ("blocked", "device_failed"), recorded)
     browser = scene.writer.browser
-    situation.hub.clock.advance(1)
-    response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": scene.device.id, "vm_id": None})
-    assert response.status_code == 200, response.text
-    pinned = attention_frames(published)[-1][1]
-    assert (pinned["task_id"], pinned["next_action"]) == (task, "automatic")
+    # a device only a platform operator chooses (rule E-78); a choice stored before it, released by the writer
+    situation.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", scene.device.id, task)
+    refused = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": scene.device.id, "vm_id": None})
+    assert refused.status_code == 403
     situation.hub.clock.advance(1)
     released = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert released.status_code == 200, released.text
     free = attention_frames(published)[-1][1]
-    assert free["next_action"] is None
-    assert parse_time(free["updated_at"]) > parse_time(pinned["updated_at"])
+    assert (free["task_id"], free["next_action"]) == (task, None)
+    assert parse_time(free["updated_at"]) > recorded
     sent = len(attention_frames(published))
     effects = Effects()
     with situation.hub.pool.connection() as connection, connection.transaction():

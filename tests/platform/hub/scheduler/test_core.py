@@ -106,8 +106,8 @@ def dev(
     )
 
 
-def pick(candidates: list[Candidate], *, pinned: bool = False) -> Decision:
-    return choose(candidates, now=NOW, pinned=pinned)
+def pick(candidates: list[Candidate], *, preferred: str | None = None) -> Decision:
+    return choose(candidates, now=NOW, preferred=preferred)
 
 
 # --- the score ---
@@ -274,75 +274,81 @@ def test_the_first_failed_point_is_named_in_the_order_of_the_points() -> None:
         assert reason == word
 
 
-# (name, candidates, pinned, expected waiting reason)
-WAITING: list[tuple[str, list[Candidate], bool, str]] = [
-    ("no devices at all", [], False, "device_offline"),
-    ("only offline devices", [dev(A, online=False), dev(B, online=False, vm="running")], False, "device_offline"),
-    ("an online device without room", [dev(A, free=0), dev(B, online=False, free=8)], False, "capacity_exhausted"),
-    ("the only device refused the workgroup", [dev(A, refused=True, vm="running")], False, "capacity_exhausted"),
-    ("the credit is used up", [dev(A, unpaid=True), dev(B, online=False)], False, "credit_exhausted"),
-    ("the credit is used up and nothing is measured", [dev(A, unpaid=True, load=None)], False, "credit_exhausted"),
+# (name, candidates, the chosen device, expected waiting reason)
+WAITING: list[tuple[str, list[Candidate], str | None, str]] = [
+    ("no devices at all", [], None, "device_offline"),
+    ("only offline devices", [dev(A, online=False), dev(B, online=False, vm="running")], None, "device_offline"),
+    ("an online device without room", [dev(A, free=0), dev(B, online=False, free=8)], None, "capacity_exhausted"),
+    ("the only device refused the workgroup", [dev(A, refused=True, vm="running")], None, "capacity_exhausted"),
+    ("the credit is used up", [dev(A, unpaid=True), dev(B, online=False)], None, "credit_exhausted"),
+    ("the credit is used up and nothing is measured", [dev(A, unpaid=True, load=None)], None, "credit_exhausted"),
     # ADR-819 section 6: online, with the keys and paid, and none of them has a fresh score
-    ("no device ever reported a score", [dev(A, load=None), dev(B, load=None)], False, "load_unknown"),
-    ("every score is stale", [dev(A, age=31), dev(B, age=600, vm="running")], False, "load_unknown"),
+    ("no device ever reported a score", [dev(A, load=None), dev(B, load=None)], None, "load_unknown"),
+    ("every score is stale", [dev(A, age=31), dev(B, age=600, vm="running")], None, "load_unknown"),
     (
         "a stale score, an unmeasured and an offline device",
         [dev(A, age=31), dev(B, load=None), dev(C, online=False)],
-        False,
+        None,
         "load_unknown",
     ),
     (
         "an unmeasured device beside one without the keys",
         [dev(A, load=None), dev(B, keys=False)],
-        False,
+        None,
         "load_unknown",
     ),
     # one fresh score is enough to know the load: the reason is then the room
-    ("a stale device beside a fresh full one", [dev(A, age=31), dev(B, free=0)], False, "capacity_exhausted"),
-    ("keys missing on the only device with room", [dev(A, keys=False, free=4), dev(B, free=0)], False, "keys_pending"),
-    ("keys missing on the only device", [dev(A, keys=False, load=None)], False, "keys_pending"),
-    ("keys missing and no room anywhere", [dev(A, keys=False, free=0)], False, "capacity_exhausted"),
+    ("a stale device beside a fresh full one", [dev(A, age=31), dev(B, free=0)], None, "capacity_exhausted"),
+    ("keys missing on the only device with room", [dev(A, keys=False, free=4), dev(B, free=0)], None, "keys_pending"),
+    ("keys missing on the only device", [dev(A, keys=False, load=None)], None, "keys_pending"),
+    ("keys missing and no room anywhere", [dev(A, keys=False, free=0)], None, "capacity_exhausted"),
     (
         "pending sessions use the room first",
         [dev(A, per_vm=3, free=0, vms=(Vm("vm-1", "running", 1),), pending=2)],
-        False,
+        None,
         "capacity_exhausted",
     ),
     (
         "a stopped VM without room",
         [dev(A, per_vm=1, free=0, vms=(Vm("vm-1", "stopped", 1),))],
-        False,
+        None,
         "capacity_exhausted",
     ),
     (
         "the booting VM of a pending session",
         [dev(A, per_vm=2, free=0, vms=(Vm("vm-1", "running", 2),))],
-        False,
+        None,
         "capacity_exhausted",
     ),
-    # a chosen device is the only candidate and must be eligible like any other
-    ("chosen: gone", [], True, "placement_offline"),
-    ("chosen: offline", [dev(A, online=False, vm="running")], True, "placement_offline"),
-    ("chosen: unpaid", [dev(A, unpaid=True)], True, "credit_exhausted"),
-    ("chosen: without the keys", [dev(A, keys=False, vm="running")], True, "keys_pending"),
-    ("chosen: never reported a score", [dev(A, load=None, vm="running")], True, "load_unknown"),
-    ("chosen: a stale score", [dev(A, age=31, vm="running")], True, "load_unknown"),
-    ("chosen: no room", [dev(A, free=0)], True, "placement_full"),
-    ("chosen: refused the workgroup since its last report", [dev(A, refused=True)], True, "placement_full"),
+    # a chosen device is a preference (rule E-78): when it is no candidate or cannot take the session, the reason is
+    # the one of all candidates, never `placement_offline` or `placement_full`
+    ("chosen: gone", [], A, "device_offline"),
+    ("chosen: offline", [dev(A, online=False, vm="running")], A, "device_offline"),
+    ("chosen: unpaid", [dev(A, unpaid=True)], A, "credit_exhausted"),
+    ("chosen: without the keys", [dev(A, keys=False, vm="running")], A, "keys_pending"),
+    ("chosen: never reported a score", [dev(A, load=None, vm="running")], A, "load_unknown"),
+    ("chosen: a stale score", [dev(A, age=31, vm="running")], A, "load_unknown"),
+    ("chosen: no room", [dev(A, free=0)], A, "capacity_exhausted"),
+    ("chosen: refused the workgroup since its last report", [dev(A, refused=True)], A, "capacity_exhausted"),
+    ("chosen: offline beside a full device", [dev(A, online=False), dev(B, free=0)], A, "capacity_exhausted"),
 ]
 
 
-@pytest.mark.parametrize(("name", "candidates", "pinned", "reason"), WAITING, ids=[row[0] for row in WAITING])
+@pytest.mark.parametrize(("name", "candidates", "preferred", "reason"), WAITING, ids=[row[0] for row in WAITING])
 def test_no_eligible_device_the_session_waits(
-    name: str, candidates: list[Candidate], pinned: bool, reason: str
+    name: str, candidates: list[Candidate], preferred: str | None, reason: str
 ) -> None:
-    decision = pick(candidates, pinned=pinned)
+    decision = pick(candidates, preferred=preferred)
     assert decision == NoPlacement(reason), name
     assert isinstance(decision, NoPlacement)
-    # every candidate is named with the first point it failed on
-    assert decision.detail.count(":") == len(candidates)
-    assert decision.detail.startswith("not_eligible=")
-    assert {pick(list(permutation), pinned=pinned) for permutation in itertools.permutations(candidates)} == {decision}
+    # a chosen candidate that was left is named first with the point it failed on, then every candidate
+    chosen = [item for item in candidates if item.device_id == preferred]
+    left = f"preferred={preferred}:{judge(chosen, NOW, strain=True).not_eligible[0][1]} " if chosen else ""
+    assert decision.detail.startswith(f"{left}not_eligible=")
+    assert decision.detail.removeprefix(left).count(":") == len(candidates)
+    assert {pick(list(permutation), preferred=preferred) for permutation in itertools.permutations(candidates)} == {
+        decision
+    }
 
 
 def test_the_waiting_log_names_the_devices_without_a_measurement() -> None:
@@ -352,26 +358,45 @@ def test_the_waiting_log_names_the_devices_without_a_measurement() -> None:
     assert pick([]).detail == "not_eligible=-"
 
 
-def test_a_chosen_device_is_the_only_candidate_and_its_score_decides_nothing() -> None:
-    """ADR-819 section 5: a full score does not keep a session off the device a person chose."""
-    decision = pick([dev(A, load=100)], pinned=True)
+def test_a_chosen_device_is_taken_while_eligible_and_its_score_decides_nothing() -> None:
+    """ADR-819 section 5: a full score does not keep a session off the device an operator chose, also beside a device
+    with a lower score."""
+    decision = pick([dev(A, load=100), dev(B, load=1)], preferred=A)
     assert decision == Placement(A, 8000)
     assert isinstance(decision, Placement)
     assert decision.detail == f"score=100 new_vm=yes pinned=yes candidates={A}:100 not_eligible=-"
 
 
+def test_a_chosen_device_that_cannot_take_the_session_is_left_for_another() -> None:
+    """Rule E-78 point 6: the hub gives the work to another device when the chosen one cannot take it."""
+    decision = pick([dev(A, online=False), dev(B, load=40), dev(C, load=60)], preferred=A)
+    assert decision == Placement(B, 8000)
+    assert isinstance(decision, Placement)
+    assert decision.detail == (
+        f"score=40 new_vm=yes pinned=no preferred={A}:offline candidates={B}:40,{C}:60 not_eligible={A}:offline"
+    )
+    # a chosen device that is no candidate at all: the choice as without one, nothing named
+    assert pick([dev(B, load=40)], preferred=A) == pick([dev(B, load=40)])
+    assert "preferred=" not in pick([dev(B, load=40)], preferred=A).detail
+
+
 V1, V2, V3 = "vm-0000000a", "vm-0000000b", "vm-0000000c"
 
 
-def test_a_chosen_vm_counts_alone() -> None:
+def test_a_chosen_vm_counts_alone_and_a_full_one_is_left() -> None:
     vms = (Vm(V1, "running", 2), Vm(V2, "running", 0))
-    assert pick([dev(A, per_vm=2, vms=vms, pinned_vm=V2)], pinned=True) == Placement(A, 2500)
-    assert pick([dev(A, per_vm=2, vms=vms, pinned_vm=V1)], pinned=True) == NoPlacement("placement_full")
-    # a chosen VM never gets a new VM, also not for pending sessions beyond its room
-    assert pick([dev(A, per_vm=2, vms=vms, pinned_vm=V1, pending=3)], pinned=True) == NoPlacement("placement_full")
-    assert pick([dev(A, online=False, vm="running", pinned_vm=V1)], pinned=True) == NoPlacement("placement_offline")
-    assert pick([dev(A, vm="running", keys=False, pinned_vm=V1)], pinned=True) == NoPlacement("keys_pending")
-    assert pick([dev(A, vm="running", load=None, pinned_vm=V1)], pinned=True) == NoPlacement("load_unknown")
+    assert pick([dev(A, per_vm=2, vms=vms, pinned_vm=V2)], preferred=A) == Placement(A, 2500)
+    # the chosen VM is full: the device is judged without it and takes a new VM (no free slot: another device)
+    full = pick([dev(A, per_vm=2, vms=vms, pinned_vm=V1, pending=3)], preferred=A)
+    assert isinstance(full, Placement)
+    assert full.device_id == A
+    assert f"preferred={A}:full" in full.detail
+    assert pick([dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 2),), pinned_vm=V1)], preferred=A) == NoPlacement(
+        "capacity_exhausted"
+    )
+    assert pick([dev(A, online=False, vm="running", pinned_vm=V1)], preferred=A) == NoPlacement("device_offline")
+    assert pick([dev(A, vm="running", keys=False, pinned_vm=V1)], preferred=A) == NoPlacement("keys_pending")
+    assert pick([dev(A, vm="running", load=None, pinned_vm=V1)], preferred=A) == NoPlacement("load_unknown")
 
 
 # --- the room of a device (ADR-075 section 3): a yes or a no, and the countdown estimate ---

@@ -73,8 +73,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 session = cast(SessionRow, lock_session(connection, session_id))
                 if task.state == "closed" or session.device_id is not None or session.state != "requested":
                     continue
-                pick, pinned = load.pinned(load.with_owner(connection, found, task.owner_id), pins[str(task_id)])
-                decision = choose(pick, now=now, pinned=pinned) if pick else load.without_device(connection, wg)
+                pick, preferred = load.pinned(load.with_owner(connection, found, task.owner_id), pins[str(task_id)])
+                decision = choose(pick, now=now, preferred=preferred) if pick else load.without_device(connection, wg)
                 if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
                     continue
                 place(connection, task, session_id, decision, now, actor=HUB, effects=effects)

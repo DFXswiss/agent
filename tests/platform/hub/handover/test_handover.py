@@ -912,7 +912,8 @@ def test_the_room_hint_takes_the_inputs_of_the_handover(scene: Scene) -> None:
         scene.desk.scene.writer.id,
         scene.now(),
     )
-    assert "handover_room" not in scene.state(scene.short)  # the workgroup's tasks are placed on S itself
+    # a default device stored before rule E-78 is never applied: the workgroup's tasks still go elsewhere
+    assert scene.state(scene.short)["handover_room"] is True
 
 
 def test_the_room_request_answers_like_the_handover_and_writes_nothing(scene: Scene) -> None:
@@ -934,7 +935,7 @@ def test_the_room_request_answers_like_the_handover_and_writes_nothing(scene: Sc
     assert room(device=scene.room).status_code == 403  # the session runs on S
     assert room(session_id=new_id()).status_code == 404
     scene.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", scene.short.id, task)
-    assert room().json() == {"room": False}  # the task is placed on S: the handover would refuse it as well
+    assert room().json() == {"room": True}  # a task placed on S by hand is handed over too (rule E-78 point 6)
     scene.desk.execute("UPDATE hub.task SET placement_device_id = NULL WHERE id = %s", task)
     scene.desk.execute("DELETE FROM hub.device_vm_queue WHERE device_id = %s", scene.short.id)
     assert room().json() == {"room": False}  # not short
@@ -951,12 +952,11 @@ def test_the_room_request_answers_like_the_handover_and_writes_nothing(scene: Sc
     assert scene.check(session, sealed)[1]["target"] == scene.room.id
 
 
-def test_where_hint_and_decision_disagree_the_handover_is_refused(scene: Scene) -> None:
-    """A single task placed on S itself: the workgroup's hint says room, the decision for that task does not. The
-    runner backs off after the refusal (`agent_runner.ci.area.DEFER_S`)."""
+def test_a_task_placed_on_the_short_device_by_hand_is_handed_over_as_well(scene: Scene) -> None:
+    """Rule E-78 point 6: a device an operator chose for the task binds none of its work; its test run goes to the
+    device with room like every other."""
     task, session = scene.session()
     scene.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", scene.short.id, task)
     assert scene.state(scene.short)["handover_room"] is True
     sealed = scene.copy(task, session)
-    assert scene.check(session, sealed)[1] == {"target": None, "replayed": False}
-    assert scene.released(sealed.object_id)  # the copy is released at once (kept, E-66)
+    assert scene.check(session, sealed)[1]["target"] == scene.room.id

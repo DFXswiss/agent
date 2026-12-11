@@ -175,8 +175,8 @@ def test_a_single_strained_device_still_takes_the_session() -> None:
 
 
 def test_a_chosen_strained_device_keeps_its_rule() -> None:
-    """A device a person chose is the only candidate: its strain decides nothing."""
-    decision = choose([device(MINI, mini(), 99, vm=True)], now=NOW, pinned=True)
+    """A device an operator chose is judged on its own: its strain decides nothing."""
+    decision = choose([device(MINI, mini(), 99, vm=True)], now=NOW, preferred=MINI)
     assert isinstance(decision, Placement)
     assert decision.device_id == MINI
 

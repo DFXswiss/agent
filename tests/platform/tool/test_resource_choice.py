@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 
-from agent_hub.scheduler.load import Pin
 from agent_platform.batch import build_batch
 from agent_platform.diagnose import FAILED, REASONS, WAITING
 from agent_runner.crypto import invite as invite_format
@@ -250,30 +249,37 @@ def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
     device = uuid7()
     empty = tool.run("wg", "placement", "--wg", wg)[1]
     assert (empty["placement"], empty["effective_placement"], empty["default_stale"]) == (None, None, False)
-    chosen = tool.run("wg", "placement", "--wg", wg, "--device", device, "--vm", "vm-0000000a")[1]
-    assert chosen["placement"] == chosen["effective_placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
-    assert tool.run("wg", "placement", "--wg", wg)[1]["placement"] == {"device_id": device, "vm_id": "vm-0000000a"}
-    assert tool.run("wg", "placement", "--wg", wg, "--auto")[1]["placement"] is None
-    # ADR-112: a test workgroup - alone the switch keeps the default device, with --device both go along
+    # rule E-78: a default device stored before is shown, never applied, and `--auto` clears it
+    hub.placements[wg] = {"device_id": device, "vm_id": "vm-0000000a"}
+    old = tool.run("wg", "placement", "--wg", wg)[1]
+    assert (old["placement"], old["effective_placement"], old["default_stale"]) == (
+        {"device_id": device, "vm_id": "vm-0000000a"},
+        None,
+        True,
+    )
+    cleared = tool.run("wg", "placement", "--wg", wg, "--auto")[1]
+    assert (cleared["placement"], cleared["default_stale"]) == (None, False)
+    # ADR-112: a test workgroup; the switch names no device
     marked = tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]
     assert (marked["placement"], marked["vm_per_task"]) == (None, True)
-    both = tool.run("wg", "placement", "--wg", wg, "--device", device, "--vm-per-task", "off")[1]
-    assert (both["placement"], both["vm_per_task"]) == ({"device_id": device, "vm_id": None}, False)
-    kept = tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]
-    assert (kept["placement"], kept["vm_per_task"]) == ({"device_id": device, "vm_id": None}, True)
+    off = tool.run("wg", "placement", "--wg", wg, "--auto", "--vm-per-task", "off")[1]
+    assert (off["placement"], off["vm_per_task"]) == (None, False)
+    tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")
     assert tool.run("wg", "placement", "--wg", wg)[1]["vm_per_task"] is True
     assert hub.vm_per_task == {wg}
+    puts = [r for r in hub.requests if (r.method, r.path) == ("PUT", f"/v1/workgroups/{wg}/placement")]
+    assert len(puts) == 4
+    assert all(json.loads(r.raw)["device_id"] is None for r in puts)
+    assert tool.run("wg", "placement", "--wg", "x")[1]["error"] == "invalid_argument"
+    # the options that chose a default device are gone
     for argv in (
-        ("wg", "placement", "--wg", "x"),
-        ("wg", "placement", "--wg", wg, "--device", "x"),
+        ("wg", "placement", "--wg", wg, "--device", device),
         ("wg", "placement", "--wg", wg, "--vm", "vm-0000000a"),
-        ("wg", "placement", "--wg", wg, "--device", device, "--vm", "vm-1"),
-        ("wg", "placement", "--wg", wg, "--device", device, "--auto"),
-        ("wg", "placement", "--wg", wg, "--auto", "--vm", "vm-0000000a"),
     ):
-        assert tool.run(*argv)[1]["error"] == "invalid_argument", argv
+        assert tool.run(*argv)[0] != 0, argv
     hub.hooks[("GET", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (200, {"placement": "x"})
     assert tool.run("wg", "placement", "--wg", wg)[1]["reason"] == "response_invalid"
+    hub.hooks[("PUT", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (200, {"placement": "x"})
     assert tool.run("wg", "placement", "--wg", wg, "--vm-per-task", "on")[1]["reason"] == "response_invalid"
     hub.hooks[("GET", f"/v1/workgroups/{wg}/placement")] = lambda b, r: (
         200,
@@ -284,19 +290,14 @@ def test_wg_placement(tool: Tool, hub: HubFake, account: User) -> None:
 
 def test_wg_placement_prints_the_shared_fixture(tool: Tool, hub: HubFake, account: User) -> None:
     """KONZEPT E-58 (`contracts/fixtures/api/workgroup-get.response/valid/derived.json`, which the hub tests produce and
-    the web client renders): a stored default whose VM is gone prints the hub's `effective_placement` - the device
-    alone - and `default_stale`; the tool decides neither."""
+    the web client renders): a stored default prints as the hub serves it - never applied (`effective_placement`
+    null) and stale; the tool decides neither."""
     fixture = json.loads(DERIVED.read_text())
     wg = hub.orgs[private_org(hub, account)].log.state.default_wg
-    stored = fixture["placement"]
-    tool.run("wg", "placement", "--wg", wg, "--device", stored["device_id"], "--vm", stored["vm_id"])
-    hub.effective_placements[wg] = Pin(fixture["effective_placement"]["device_id"])
+    hub.placements[wg] = fixture["placement"]
     shown = tool.run("wg", "placement", "--wg", wg)[1]
     keys = ("placement", "effective_placement", "default_stale")
     assert {key: shown[key] for key in keys} == {key: fixture[key] for key in keys}
-    hub.effective_placements[wg] = None  # its device is no longer a candidate: automatic
-    gone = tool.run("wg", "placement", "--wg", wg)[1]
-    assert (gone["effective_placement"], gone["default_stale"]) == (None, True)
 
 
 def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: User) -> None:
@@ -317,7 +318,7 @@ def test_task_create_with_placement_and_show(tool: Tool, hub: HubFake, account: 
         return json.loads([r for r in hub.requests if (r.method, r.path) == ("POST", "/v1/tasks")][-1].raw)
 
     assert "placement" not in sent()
-    # --auto names "automatic" (the composer's "Automatic", KONZEPT E-58): the workgroup default does not apply
+    # --auto names "automatic" (KONZEPT E-58); --device is a platform operator's preference (the hub checks the role)
     automatic = tool.run("task", "create", "--wg", wg, "--text", "Hi", "--auto")[1]
     assert automatic["placement"] == "automatic"
     assert sent()["placement"] == "automatic"
