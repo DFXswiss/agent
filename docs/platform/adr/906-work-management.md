@@ -45,11 +45,13 @@ The rules every section keeps:
   `native/` and the hub routes they read): every value a page shows comes from the hub's answer; the client computes no figure,
   total, count or state of its own and reloads what it shows with the data. So every number and state of the pages
   of this ADR is a field of a hub answer – a count, a sum, a limit that is passed, a day that is overdue, the size
-  of a paged list (`total`, "Bounds" below) –, and the size of a list the hub answers whole is that answer's
-  number of rows, as the base's overview takes it (`total={items.length}`,
-  `web/src/ui/screens/subscriptions/SubscriptionsScreen.tsx`). The rule keeps the encryption design and asks that
-  a case which only a change of what is stored sealed could fix is named for the owner: those cases – numbers the
-  client forms over opened sealed values, each by a mechanism the base has – are the open decision D-906-11.
+  of a paged list (`total`, "Bounds" below), the number of a part of a list (its live, hidden, archived or
+  planned entries) –, every sort of tasks by a hub value is the hub's (the task list's `order`), and the size of
+  a list the hub answers whole is that answer's number of rows, as the base's overview takes it
+  (`total={items.length}`, `web/src/ui/screens/subscriptions/SubscriptionsScreen.tsx`). The rule keeps the
+  encryption design and asks that a case which only a change of what is stored sealed could fix is named for the
+  owner: those cases – the numbers a client forms and the sorts it makes over opened sealed values, and nothing
+  over a value the hub holds – are the open decision D-906-11.
 - **The hub does not delete** ([E-66](../KONZEPT.md#e-66)): a status, workflow, type, board, column, sprint, rule,
   watcher or work log is archived, ended or voided by a time column and stays stored and readable in the history; no
   route of this ADR removes a row. Every table of this ADR has exactly one of the places of 02-data-model.md §2.10 in
@@ -176,17 +178,30 @@ they stand here and not in the row because they are computed on reading and a fr
 parent's row.) It is answered beside the row in `GET /v1/tasks/{task}` and, as `readers: [task_reader]`, in the
 answers of the task list, the board view and its column pages, the backlog and the timeline –
 and never in a frame. **A frame makes the reader a client holds stale, and a client shows no stale reader:** when a
-frame arrives for a task a client shows – on its page or as a row or card of a list – or for a child of a parent it
-shows, the client reads that task's `task_reader` again, with `GET /v1/tasks/{task}`, before it shows a per-reader
-figure of that task again (the children's progress and sums, the overdue mark, "watching"); until the answer is
-there the figure is shown as loading, never as the value read before, and a failed read is shown as failed. The
-reads are bounded to one per task in two seconds: a frame inside that time is followed by one read at its end.
-Beside that a page reloads its readers with every read of its list. The object and the answer
+frame arrives for a task a page shows – on the task page or as a row or card of a list – or for a child of a parent
+it shows, the page reads its readers again before it shows a per-reader figure of that task again (the children's
+progress and sums, the overdue mark, "watching"); until the answer is there the figure of that task is shown as
+loading, never as the value read before, and a failed read is shown as failed. **The re-read is bounded per page,
+not per task, by the base's throttle:** it runs through `throttled` of `web/src/core/attention/load.ts` with its
+window `SUMMARY_MS` (one second) – the helper behind `refreshSummary`, the refresh of the attention counters: a
+call inside the window is answered by one load at its end (section 12, "Reused"; no second window is added). So a burst of frames – a bulk edit, a sprint
+completion, a spread of ranks, the job of a workflow change – costs a page one read per window, whatever the
+number of tasks it shows: a list, a board, a backlog and a timeline repeat their own list read, which answers
+`readers`; only the task page reads `GET /v1/tasks/{task}`. A page also reads its list, and with it its readers,
+again on every round of the live channel (`useLiveReload`, `web/src/ui/hooks/useLiveReload.ts`: after a
+reconnect or a resync, when frames were not replayed). No frame arrives when the reader's day turns: `overdue` on
+a page left open past midnight stays as it was read until the page's next read, which is accepted. The object and the answer
 fields come with the first package (the switch and the extension points, WM-01), empty but for `task_id` and filled
 through a discovered extension point; each part is added by the package of its data, so none waits for another:
 `children {total, todo, inProgress, completed}` with the hierarchy (WM-03), its two point sums with the points
 (WM-07), `overdue` with the dates (WM-09), `watching` with the watchers (WM-16a), `time_children` with the time
-(WM-16b). **There is no children
+(WM-16b). **A parameter of the reader belongs to the mechanism, not to a route:** as WM-01 built it
+(`agent_hub/tasks/reader.py`, pull request #914), a field is a function `field(connection, user, tasks)` and
+cannot read a request parameter. WM-09 extends the extension point for `overdue`: the reader's request options –
+the query parameter `tz` – are declared once, as one dependency of `agent_hub/tasks/reader.py`, become a required
+argument of `reader.readers()` and are passed to every field function. A route answers `reader` or `readers`
+only through `reader.readers()`, so every such route takes `tz`, whichever package built it and whenever it was
+merged, and no package of a route owns the parameter. **There is no children
 route:** the children of a task are the task list of its workgroup with the filter `parent` (one request, because
 a tree lives in one workgroup), and their progress is this object.
 
@@ -536,14 +551,23 @@ resolution.
     - **Transitions** to or from an archived status are archived with it. A category is never left without a live
       status, because its default status cannot be archived (item 2).
 16. **Reading the configuration of a topic.** What the hub holds about a topic is read with one route: `GET
-    /v1/orgs/{org}/topics/work` (org member) answers `{topics: [topic_work]}` for every topic that has a row – paged as the other lists of 03-api.md §4.18: an opaque `cursor`
-    and `limit` (default 50, at most 200), the answer names `next_cursor`, null on the last page, and `total`;
-    with `?workflow=<id>` only the topics that use that workflow, whose `total` is the number "projects that
-    use it" on the workflow's page –, and
-    `GET /v1/orgs/{org}/topics/{topic}/work` one of them (a topic without any row: the defaults), with `topic_work`
-    `{topic_id, workflow_id | null, change_pending, keys {started} }` – the workflow in use (null: the default
-    workflow), whether a change of it is still being worked off, and whether the topic's keys were started (section
-    2; the field is added by the package of the keys). The last number given is not answered: it is the number of
+    /v1/orgs/{org}/topics/work` (org member) answers `{topics: [topic_work]}` for **every topic of the
+    organization** – the hub knows them: a topic is the `ref` of a `topic.profile` event of the org scope, the hub
+    accepts a `topic_id` only when such a `ref` exists, and a topic is never removed (ADR-107 §3; `topic_known`
+    of `src/agent_hub/tasks/fields.py`); a topic without a stored configuration answers the defaults –, by
+    `topic_id` descending (a UUIDv7, so the newest project first, the order of a list by the base's rule), paged
+    as the other lists of 03-api.md §4.18: an opaque `cursor`
+    and `limit` (default 50, at most 200), the answer names `next_cursor`, null on the last page, and `total`,
+    the number of the organization's topics; with `?workflow=<id>` only the topics that use that workflow, whose
+    `total` is the number "projects that use it" on the workflow's page –, and
+    `GET /v1/orgs/{org}/topics/{topic}/work` one of them, with `topic_work`
+    `{topic_id, workflow_id | null, change_pending, keys {started}, open_tasks}` – the workflow in use (null: the default
+    workflow), whether a change of it is still being worked off, whether the topic's keys were started (section
+    2; the field is added by the package of the keys), and `open_tasks`, the number of tasks of the topic in no
+    `completed` status that the caller reads, counted as the counts route counts (0 when the caller reads none).
+    **This list is the one source of the projects pages** (section 10): their number is its `total`, their rows
+    are its rows with `open_tasks`, so a project without a task the caller reads is listed like every other. The
+    last number given is not answered: it is the number of
     tasks of the topic over every workgroup (Context, rule 3, the exception of running numbers). The read of one
     task's transitions (item 6) answers, for a topic with the built-in workflow, the moves to the two other
     categories with `transition_id` and `to_status_id` null and no `blocked_by`. The project settings, the dialog
@@ -612,7 +636,9 @@ profile (section 7, Bounds). The stored bounds of the hub (statuses, transitions
 that names every stored object within its own.
 
 **Routes and commands.** `GET /v1/orgs/{org}/workflows` and `GET /v1/orgs/{org}/workflows/{workflow}` (org member);
-the routes above. **Archived objects in the reads – one rule for every list of this ADR:** a list answers the live
+the routes above. The read of one workflow names `live_statuses` and `live_transitions`, the hub's numbers of its
+live statuses and transitions, which its page shows – the answer holds the archived ones as well, and no client
+counts a part of a list. **Archived objects in the reads – one rule for every list of this ADR:** a list answers the live
 objects, and with `?archived=true` the archived ones as well, each with its `archived_at` (the workflows, the
 resolutions, the own issue types, the boards of a topic, the rules; the sprints of a board by `?state=`); the
 read of one workflow answers its archived statuses and transitions with `archived_at`, so that the full-list
@@ -827,7 +853,9 @@ parent (the existing scope `task`, item 3, "the children of a task, in tasks"; W
 scope is added here.
 
 **Routes and commands.** `GET /v1/orgs/{org}/issue-types`, `PUT /v1/orgs/{org}/issue-types/{type}`, `POST
-…/issue-types/{type}/archive|unarchive` (org admin); `GET|PUT /v1/orgs/{org}/topics/{topic}/types`; the routes above.
+…/issue-types/{type}/archive|unarchive` (org admin); `GET|PUT /v1/orgs/{org}/topics/{topic}/types` (the read answers, beside the list, `offered` and
+`hidden`: the hub's numbers of the types the topic offers and of those it hides, the summary of the project's
+types page); the routes above.
 Whether a topic's keys were started is read with the topic's configuration (`keys` of
 `topic_work`, section 1 item 16). An archived own type stays on the tasks that hold it and is offered no more, as a
 hidden one; archiving refuses nothing. Commands (agent-parity.md, "Routes and commands"): `type …`, `topic types`,
@@ -894,7 +922,9 @@ columns and no order a person sets.
    at most 2 000 characters; at most two are `pinned`, item 8a; the sizes: section 1, Bounds).
 4. **The default board is computed.** A topic without a board row has one board all the same: `GET
    /v1/orgs/{org}/topics/{topic}/boards` answers it with `board_id` null – mode `kanban`, one column per live status
-   of the topic's workflow in its order, named after the status, no limits. Saving its configuration creates the row
+   of the topic's workflow in its order, named after the status, no limits. The answer of that list names `live` and
+   `archived`, the hub's numbers of the topic's live and archived stored boards, which the project's boards page
+   and its settings show. Saving its configuration creates the row
    (`PUT /v1/orgs/{org}/boards/{board}` with a client-chosen UUIDv7, org admin, `expected_version`). **A new board
    names its topic:** the body's `topic_id` is required when the board does not exist (`400 request_invalid`
    `/topic_id` without it) and never changes afterwards (another `topic_id` for a stored board is `400`; a board for
@@ -945,7 +975,9 @@ columns and no order a person sets.
    its own. The board view answers the first ten (`lanes`) and their number (`lanes_total`); the full list is `GET
    /v1/orgs/{org}/boards/{board}/lanes` `?where=&cursor=&limit=` (org member; with WM-07 also `?sprint=`, as the
    view) → `{lanes: [{key, count}], next_cursor, total}`, paged in the one form of 03-api.md §4.18. One order for
-   both: by `count` descending, then by `key`, the lane without a value last. The view cannot carry the full
+   both: by `count` descending, then by `key`, the lane without a value last. (Paging in an order by a count – here
+   and for the groups of the counts route, section 6 item 4 – can skip or repeat an entry whose count changes
+   between two pages, as the base's list by latest activity can; the next read shows it right.) The view cannot carry the full
    list, which is why the lanes have a list route of their own (section 12). The epic of a card is its row's `epic_id`
    (section 2 item 5, the one source of a task's epic), found through the card's own parents, which are in the
    card's workgroup (section 2 item 3); the key of a lane is that ID: every lane a reader sees is an
@@ -1086,7 +1118,8 @@ refuse:* a second, hidden workflow rule per board.
    `time` | `count`): the points, the remaining time estimate of section 9 in seconds (the rule of section 7 item
    1), or the number of tasks. A figure is never points under another name.
 5. **The backlog** of a board is computed by the hub: `GET /v1/orgs/{org}/boards/{board}/backlog` answers `{unit,
-   sprints: [{sprint, count, estimate, completed_estimate, cards}], backlog: {count, estimate, cards}}` – the active and the future
+   sprints: [{sprint, count, estimate, completed_estimate, cards}], sprints_planned, backlog: {count, estimate, cards}}`
+   (`sprints_planned`: the number of the board's future sprints, the figure of the page's summary) – the active and the future
    sprints in their order and, as the backlog, the tasks of the topic that are in no `completed` status and in no
    sprint or in a closed or archived one, without epics and sub-tasks, each list with its first ten rows by rank, over the
    workgroups the caller reads; `GET …/backlog/tasks?sprint=<id>|none&cursor=` pages one list. Dragging a row between
@@ -1165,7 +1198,7 @@ board and the reports unambiguous.
 
 **Contracts.** `api/task-fields-put.request.json`, `api/tasks-create.request.json` (section 10 item 4), `task_row` (`start_date`,
 `due_date`); `task_reader` (`overdue`) and the parameter `tz` in the request contract of every route that answers
-`reader` or `readers`; `api/workgroup-tasks.request.json` (`due_before`, `due_after`, `order=due`); `api/topic-timeline.*`;
+`reader` or `readers`; `api/workgroup-tasks.request.json` (`due_before`, `due_after`, `order=due`, `order=start`); `api/topic-timeline.*`;
 `audit/task.fields.json`; `changes/WM-09.md`.
 
 **Bounds.** A window of at most 731 days; pages of `LIST_MAX` rows; at most 1 000 links per answer.
@@ -1250,7 +1283,7 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
      agent tool already have, ADR-108);
    - `GET /v1/orgs/{org}/tasks/counts` (`src/agent_hub/tasks/routes.py:368`, contract `orgs-tasks-counts.*`) gains
      `where` and `group_by` (one of `status`, `statusCategory`, `type`, `priority`, `assignee`, `sprint`, `project`,
-     `parent`); with `group_by` the answer gains `groups: [{key, count}]` beside `by_status`, `by_urgency` and
+     `parent`, `epic`); with `group_by` the answer gains `groups: [{key, count}]` beside `by_status`, `by_urgency` and
      `total`, all over the same rows. **The groups are a paged list:** the base's answer of this route holds only
      counters of closed code lists (`by_status`, `by_urgency`, the situations) and so needs no paging, but a group
      per parent, assignee, sprint or project has no bound. With `group_by` the route therefore takes `cursor` and
@@ -1259,7 +1292,7 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
      (the number of counted tasks in the groups after this page; 0 on the last page); `by_status`, `by_urgency`
      and `total` are over all rows on every page. A group is a property of a query field in its field file: the query core
      brings the groups of the columns a task has today (`statusCategory`, `priority`, `assignee`, `project`), and
-     the package of a later column registers its group with its field (`status`, `type`, `parent`, `sprint`); a
+     the package of a later column registers its group with its field (`status`, `type`, `parent`, `epic` – the group by the row's `epic_id` –, `sprint`); a
      group that is not registered is `400 request_invalid` (`/group_by`);
    - the device route of the session tool, `GET /v1/device/workgroups/{wg}/tasks`, gains **nothing** (item 6a).
 
@@ -1289,9 +1322,25 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    the documents it names nor its pull request (#898) record the base's search as an allowed case or as one to
    remove, and the rule asks that a case only a change of what is stored sealed could fix is named for the owner
    – so the client rest and every other number a client forms over sealed values in this design are the open
-   decision D-906-11, and until it is decided they stay as the base has them. `ORDER BY` whose first field is
-   an order of the list route (`updated`, `created`, `priority`, `rank`, `due`) is the hub's order; every other
-   order sorts the loaded rows and offers "load all", as the table does (ADR-455 §5).
+   decision D-906-11, and until it is decided they stay as the base has them. **`ORDER BY` a hub field is the hub's
+   order.** The hub fields `ORDER BY` allows are exactly ten, and each maps to a value of the task list's
+   existing parameter `order`: `created` → `created`, `updated` → `activity`, `priority` → `urgency` (the three
+   values the route has today, `src/agent_hub/tasks/read.py`), and the new values `rank` (WM-05), `due` and
+   `start` (WM-09), `points` (WM-07), `status` (WM-02: by category – to do, in progress, completed –, then by
+   the `position` of the status in its workflow, a default status first), and `originalEstimate` → `estimate`
+   and `remainingEstimate` → `remaining` (WM-16b). `ASC` and `DESC` are the route's new
+   parameter `direction` (`asc` | `desc`, WM-10; absent: the order's own direction – descending for the base's
+   three, `points`, `estimate` and `remaining`, ascending for `rank`, `due`, `start` and `status`); a task
+   without the value (no due date, no start date, no points, no estimate) stands last in both directions; the
+   cursor follows the order. Every sort of tasks
+   by a hub value – the query, a table column, a full list of tasks – is this parameter; no client sorts loaded
+   rows by a hub value. `ORDER BY` whose first field is a sealed field (`title`, `label`, `repo`, `githubOrg`,
+   `cf["<name>"]`) sorts the scanned rows in the client and offers "load all", as the table does (ADR-455 §5) –
+   a sealed-only case of D-906-11; any other field in `ORDER BY` is the parser's `op_invalid` at its position.
+   The index of each order is in the database table of its package (work-management-work-packages.md §4):
+   `task_wg_rank`, `task_due`, `task_start`, `task_points`; `created` reads the base's `task_wg`; `activity`,
+   `urgency`, `status`, `estimate` and `remaining` sort the rows of one workgroup without an index of their own,
+   as the base's `order=activity` and `order=urgency` do today.
 6. **Where it is used.** The task overview (`/o/:org/tasks`) gets one switch "Filters | Query" above its filter bar:
    the query field with completion (fields, operators, values of the field at the cursor, functions) and inline errors; the simple filters
    translate to a query one way ("Show as query"). A query is kept in a **saved filter**: org-scope kind
@@ -1334,7 +1383,7 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    task – its parent of level epic, for a sub-task its parent's parent –, the same value as the board's epic
    lane (section 3 item 6, E-58). The hub answers it as `epic_id` of the `task_row` (section 2 item 5: the same
    for every reader, derived when the row is answered, the one source for the board lane, the timeline and this
-   group), added by the package of the hierarchy (WM-03); WM-25 groups the table by it and derives no epic itself. The count in a group's header stays what the base's grouped table shows for every group – the loaded rows of the group, completed by "load all" (ADR-455 §5a) –, one of the cases of the open decision D-906-11. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
+   group), added by the package of the hierarchy (WM-03); WM-25 groups the table by it and derives no epic itself. **The count in a group's header is the hub's for a group by a hub value.** On the base the grouped table forms every group in the client and counts its loaded rows, also for the groups by a hub value – topic, status, urgency, person (ADR-455 §5a); neither the owner rule, its pull request nor `frontend-logic-inventory.md` records that as open. WM-25 takes the count of a group by a hub value from the counts route's `group_by` under the table's hub filters – for the four new groups (`type`, `sprint`, `epic`, `status`) and for the base's four, which it touches with them (topic → `project`, status → `statusCategory`, urgency → `priority`, person → `assignee`). Only a group by a sealed value – a label, a custom field – is counted by the client over the loaded rows, completed by "load all", and so is every group while a filter or search over a sealed value is active, because the hub cannot count the rows such a filter leaves: the sealed-only case of the open decision D-906-11. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
    Agent tool (agent-parity.md, "Routes and commands"): `task search`, `task filter
    save|list|show|rename|share|delete`. **A task ID inside `where`** (`parent = <id>`, `childrenOf(<id>)`,
    `linkedTasks(<id>)`) that names a task the caller cannot read is treated exactly like an unknown ID: the
@@ -1680,7 +1729,9 @@ a sealed profile needs no table.
    closed contract (section 11). The two session rows keep their contracts (`reason`, `model_access`,
    `model_id`): they name the rule as their actor and no run; the run is on the `task.close` row of the same
    transaction.
-7. **Every run is recorded.** `automation_run` [AO] (`id`, `rule_id`, `rule_version`, `org_id`, `task_id`, `trigger`,
+7. **Every run is recorded.** `automation_run` [AO] (`id`, `rule_id`, `rule_version`, `org_id`, `topic_id` – the topic
+   of the run's rule, NULL for a rule of the organization, set at the insert, so that the list with `?topic=` reads
+   one range of its index –, `task_id`, `trigger`,
    `event_id`, `at`, `result` `done` | `no_match` | `not_permitted` | `failed` | `loop_stopped` | `throttled`,
    `error_code`, `actions` – per action its code, its outcome and the IDs it set: a status, a user, a sprint, never
    a task; the task of a run is its `task_id` alone –, `depth`, `cause_run_id`). `GET
@@ -1860,7 +1911,7 @@ no burndown by time.
    ```
    Tasks                                   (category `work`)
      ├─ All tasks                          /o/:org/tasks                       (unchanged; gains the query, saved filters)
-     ├─ Projects                           /o/:org/p                           the ten topics with the most open tasks
+     ├─ Projects                           /o/:org/p                           the ten newest topics, each with its open tasks
      │    ├─ every project                  /o/:org/p/all
      │    └─ one project                    /o/:org/p/:topic                    → its first view (see below)
      │         ├─ Board                     /o/:org/p/:topic/board              (?board=; one column: …/board/:column;
@@ -1964,7 +2015,7 @@ no burndown by time.
    (C3, C4):** the children show ten rows (by rank) with their progress and "Show all {n}" into the task overview
    filtered by this parent (`/o/:org/tasks?parent=<task>`), the one place of that list – no second list page and no
    `?show=` view; the watchers show their count and the first ten with "Show all {n}" to the sub-page
-   `/o/:org/t/:task/watchers`; the time-tracking block shows the three figures and "Work logs ({n})" to the
+   `/o/:org/t/:task/watchers`; the time-tracking block shows the three figures and "Work logs" to the
    sub-page `/o/:org/t/:task/worklogs`, where the logs are listed with "Log work", "Edit" and "Remove" – both
    sub-pages built by the package of watchers and time (WM-17). The other tabs are unchanged, and the
    tab "History" stays the one place of the task's changes – the Details tab shows no activity list, only the link
@@ -2060,14 +2111,22 @@ no burndown by time.
     workflow's statuses and transitions, of the resolutions, of a topic's types, boards and sprints), and a list
     by creation time would not show it. **The lists without a hub route take the client's order under
     the same base rule:** the dashboards and the saved filters are sealed events and are listed newest first by
-    the hub time of the object's first event, then its ID descending; the projects of `/o/:org/p/all` come from
-    the counts route with `group_by=project` and stand in the order of its `groups` (`count` descending, then
-    `key`), read page by page as the list is scrolled; the lanes of `…/board/lanes` stand in the hub order of
-    the lanes route (`count` descending, then `key`, the lane without a value last; section 3 item 6). **No route gains an `order` parameter in this design; the one exception is the task list of a
-    workgroup, whose existing `order` gains the values `rank` and `due`** (03-api.md §4.18). Every further sort, and the search over sealed names, runs in the client
-    over the rows it has loaded, and the page offers "load all" with the count (ADR-086, ADR-455 §5), as the
-    task table does today; which further sorts a page offers is its package's choice under this rule, among
-    values the loaded rows hold. The statuses and the transitions of a workflow come whole with the
+    the hub time of the object's first event, then its ID descending. The projects of `/o/:org/p` and
+    `/o/:org/p/all` are the hub's list of the topics' configuration in its order (`topic_id` descending: the
+    newest project first; section 1 item 16); the lanes of `…/board/lanes` stand in the hub order of
+    the lanes route (`count` descending, then `key`, the lane without a value last; section 3 item 6). A paged
+    full list shows the pages it has loaded, and "Load more" loads the next one (06-web.md §12.4: no automatic
+    infinite scroll, never all pages in a loop). **The one hub sort is the task list's existing `order`:** it
+    gains the values `rank`, `due`, `start`, `points`, `status`, `estimate` and `remaining` and the parameter `direction` (section 6 item
+    5; 03-api.md §4.18), and every sort of tasks by a hub value – a query's `ORDER BY`, a column of the table, a
+    full list of tasks – is a request with it; no client sorts loaded rows by a hub value, and no other route
+    gains an `order` parameter. **A sort or a search by a sealed value runs in the client:** by a title, a label
+    or a custom field over the tasks the bounded scan has read, and by the sealed name of an object over the
+    rows of a configuration list – over the whole list where the route answers it whole, else over the loaded
+    rows with "load all" and their count (ADR-086, ADR-455 §5), as the task table does today. These are
+    sealed-only cases of the open decision D-906-11. The full lists of configuration objects offer the hub order
+    of their route and, as their only further sort, the sort by name; none sorts by a hub value in the client.
+    The statuses and the transitions of a workflow come whole with the
     read of that workflow, live and archived together and bounded at 100 and 400 stored objects (section 1,
     Bounds); the resolutions page reads the organization's list with `?archived=true` in one request with
     `limit=100` – at most 100 are stored, and the limit of a page goes up to 200 (03-api.md §4.18) –, never page
@@ -2078,19 +2137,19 @@ no burndown by time.
     | Page | Opens with (C14) | Lists on the landing page (C2, C3) | Full list (C4) |
     |---|---|---|---|
     | Board | to do, in progress, completed (the hub's `by_category`), and on a scrum board the sprint health – completed of total in the board's unit and days left (`summary.sprint`; this is the one place of sprint health) | each column its first ten cards by rank and "Show all {n}"; with swimlanes the page lists the lanes instead – the view's first ten in the hub order, each a disclosure with its name and count, all closed when the page opens (C2 is measured with nothing expanded; `?lane=` opens one, C6), and "Show all {n}" with the hub's `lanes_total` to `…/board/lanes`; on a phone one column at a time, chosen in a segmented control with counts | `…/board/:column` |
-    | Backlog | tasks and their estimate (the board's unit) in the backlog, in the next sprint, sprints planned | the active sprint as one line – its name and the link "Open board", where its health stands –; the next sprint and the backlog with ten rows each; further sprints as disclosures | `…/backlog/all?sprint=` |
-    | Timeline | epics open, due in the window, late dependencies | ten epics by rank; per epic a closed disclosure with its first ten children by rank and "Show all {n}" | `…/timeline/all` (epics); the children of an epic: the task overview filtered by that parent |
+    | Backlog | tasks and their estimate (the board's unit) in the backlog (`backlog.count`, `backlog.estimate`), in the next sprint (`count` and `estimate` of the first future sprint of the answer), sprints planned (`sprints_planned`, the hub's number of the board's future sprints) | the active sprint as one line – its name and the link "Open board", where its health stands –; the next sprint and the backlog with ten rows each; further sprints as disclosures | `…/backlog/all?sprint=` |
+    | Timeline | epics open, due in the window, late dependencies (`summary.epics_open`, `due_in_window`, `late_links`) | ten epics by rank and "Show all {n}" (the timeline's `total`); per epic a closed disclosure with its first ten children by rank and "Show all {n}" (`readers[].children.total`) | `…/timeline/all` (epics); the children of an epic: the task overview filtered by that parent |
     | Reports | one key figure per report – five: burndown, burnup, velocity, cumulative flow, created against resolved –, each the link to its report | no list; a chart opens on the report's own sub-page, which a person opens on purpose | `…/reports/:report` (the chart with its data table behind a disclosure; a table of more than ten rows shows ten and "Show all {n}" in place, C6) |
-    | Projects, Dashboards, Workflows, Issue types, Automation (rules), runs of rules | their counts – the `total` of the hub's list for workflows, issue types, rules and runs; the number of opened sealed profiles for projects and dashboards, which the hub cannot list (D-906-11) | ten rows | `…/all` (the runs: `…/runs/all`) |
-    | One workflow (`/o/:org/workflows/:workflow`) | statuses, transitions (the rows of the workflow's read, answered whole), projects that use it (the `total` of `GET …/topics/work?workflow=<id>`) | two lists: its first ten statuses in the hub order (category – to do, in progress, completed –, then `position`) and its first ten transitions by `position`, each with "Show all {n}" | `…/:workflow/statuses` (up to 30 live, grouped by category, with add, rename, order, archive and – behind the filter "Archived" – restore; at most 100 stored, live and archived together) and `…/:workflow/transitions` (up to 200 live as a table with search and filters by from and to status, with add, conditions, archive and – behind the filter "Archived" – restore; at most 400 stored, live and archived together) |
+    | Projects, Dashboards, Workflows, Issue types, Automation (rules), runs of rules | their counts – the `total` of the hub's list for projects (the list of the topics' configuration), workflows, issue types, rules and runs; for dashboards the number of opened `dashboard.profile` events that are not deleted, which the hub cannot count because `deleted` is sealed (D-906-11) | ten rows – the first ten of the hub's list in its order, a project's row with its `open_tasks` – and "Show all {n}" with the same number | `…/all` (the runs: `…/runs/all`) |
+    | One workflow (`/o/:org/workflows/:workflow`) | statuses, transitions (`live_statuses` and `live_transitions` of the workflow's read, the hub's numbers of its live objects), projects that use it (the `total` of `GET …/topics/work?workflow=<id>`) | two lists: its first ten statuses in the hub order (category – to do, in progress, completed –, then `position`) and its first ten transitions by `position`, each with "Show all {n}" (the same two numbers) | `…/:workflow/statuses` (up to 30 live, grouped by category, with add, rename, order, archive and – behind the filter "Archived" – restore; at most 100 stored, live and archived together) and `…/:workflow/transitions` (up to 200 live as a table with search and filters by from and to status, with add, conditions, archive and – behind the filter "Archived" – restore; at most 400 stored, live and archived together) |
     | Resolutions (`/o/:org/workflows/resolutions`) | – (a full-list sub-page of Workflows) | – | itself: at most 20 live rows by `position` and "Done"; the archived ones behind the filter "Archived" (at most 100 stored, live and archived together) |
-    | Project settings (`…/settings`) – one version, here, in 06-web.md §5.7 and in the package | – (the page is its own summary) | no list: six lines, each a value and a link – the key (the prefix; the line opens the dialog "Key of this project", where an admin starts the keys and sets or renames the prefix – the old prefix stays among the former keys), the workflow in use (to its page; a pending change), the types offered (their number; to `…/settings/types`), the boards (their number; to `…/settings/boards`), the rules of the project (their number; to `…/settings/automation`), the fields of the topic (to the existing dialog) | – |
-    | Boards of a project (`…/settings/boards`) | boards, archived boards | the live boards, at most ten by their bound, each a row to its settings, and "Create board"; the computed default board is the one row while none is stored | `…/settings/boards/all`: every board, the archived ones behind the filter "Archived" with "Restore" |
-    | Types offered (`…/settings/types`) | types offered, types hidden | the first ten types in their order with "Show all {n}" | `…/settings/types/all` (up to 105: the five built-in and the organization's own, at most 100 stored, live and archived together; with order and hide) |
-    | One board's settings (`…/settings/boards/:board`; the board is in the path) | mode, columns, statuses in no column, quick filters | two lists that cannot exceed ten rows by their bounds: the live columns (at most ten per board, each row naming its statuses, edited in the row's dialog) and the quick filters (at most ten); "Archive board" | none needed: both lists are bounded at ten, and an archived column is not listed because archiving a column is final (section 3 item 4; a board stores at most 50 columns, live and archived together) |
+    | Project settings (`…/settings`) – one version, here, in 06-web.md §5.7 and in the package | – (the page is its own summary) | no list: six lines, each a value and a link – the key (the prefix; the line opens the dialog "Key of this project", where an admin starts the keys and sets or renames the prefix – the old prefix stays among the former keys), the workflow in use (to its page; a pending change), the types offered (their number: `offered` of the read of the topic's types; to `…/settings/types`), the boards (their number: `live` of the read of the topic's boards; to `…/settings/boards`), the rules of the project (their number: the `total` of the rules list with `?topic=`; to `…/settings/automation`), the fields of the topic (to the existing dialog) | – |
+    | Boards of a project (`…/settings/boards`) | boards, archived boards (`live` and `archived` of the read of the topic's boards) | the live boards, at most ten by their bound, each a row to its settings, and "Create board"; the computed default board is the one row while none is stored | `…/settings/boards/all`: every board, the archived ones behind the filter "Archived" with "Restore" |
+    | Types offered (`…/settings/types`) | types offered, types hidden (`offered` and `hidden` of the read of the topic's types) | the first ten types in their order with "Show all {n}" (the number of rows of the list, which the route answers whole) | `…/settings/types/all` (up to 105: the five built-in and the organization's own, at most 100 stored, live and archived together; with order and hide) |
+    | One board's settings (`…/settings/boards/:board`; the board is in the path) | mode, statuses in no column (the board's `mode`; the entries of `unmapped_status_ids`, a list answered whole) | two lists that cannot exceed ten rows by their bounds: the live columns (at most ten per board, each row naming its statuses, edited in the row's dialog) and the quick filters (at most ten); "Archive board" | none needed: both lists are bounded at ten, and an archived column is not listed because archiving a column is final (section 3 item 4; a board stores at most 50 columns, live and archived together) |
     | Sprints of a board (`…/backlog/sprints`) | – (a full-list sub-page of the backlog) | – | itself: every sprint of the board – future, active, closed, archived – with the filter by state and "Restore" on an archived one |
-    | Task page: children, watchers, work logs | the task's own fields | ten children, ten watchers; the logs as a count | the task overview filtered by the parent; `/o/:org/t/:task/watchers`; `/o/:org/t/:task/worklogs` |
-    | Board: one column, the lanes (`…/board/:column`, `…/board/lanes`) | – (full-list sub-pages) | – | themselves, windowed: the column by rank from the column route, the lanes in the hub order from the lanes route, each read page by page |
+    | Task page: children, watchers, work logs | the task's own fields | ten children and "Show all {n}" (`reader.children.total`), ten watchers and "Show all {n}" (`task_row.watchers`); the logs as a link without a number | the task overview filtered by the parent; `/o/:org/t/:task/watchers`; `/o/:org/t/:task/worklogs` |
+    | Board: one column, the lanes (`…/board/:column`, `…/board/lanes`) | – (full-list sub-pages) | – | themselves, windowed: the column by rank from the column route, the lanes in the hub order from the lanes route, each paged, the next page with "Load more" (06-web.md §12.4) |
     | One dashboard | its figure gadgets, at most six, each a value of the hub (section 7 item 3) | its panel gadgets, at most ten rows of one line, each a disclosure closed when the page opens; an opened `filter_results` panel shows ten rows and "Show all {n}" | the task overview with the panel's filter; a report's own page |
 
     Measured with nothing expanded (C2), a board is its summary, its filter bar and ten cards per column (a card is
@@ -2358,6 +2417,7 @@ is named with its function or route, which is what a later reader looks for:
 | the extension points of the first package (WM-01, pull request #914; not on `develop` at the commit named above, so named without lines) | the route declaration `feature=`, the `TaskField` registry (`<area>/task_fields.py`), `agent_hub/tasks/reader.py` (`task_reader`), the web route handle `WORK_ROUTE` and `NavEntry.hidden`, `agent_platform/work.py` (`work_management_off`) | every later package declares its routes, fields, reader parts, web routes and navigation entries through them and adds no second mechanism (section 11, "The extension points as built by WM-01") |
 | the task row of a list and the card of the situation board | `web/src/ui/screens/tasks/TaskItem.tsx:301` (`TaskItem`), `:323` (`BoardCard`), `:355` (`TaskBoardCard`) | the row of the backlog, the timeline and every full list is `TaskItem`, the card of the status board is `TaskBoardCard`, each extended by the parts a ticket shows (key, type icon, priority, avatar, labels, epic badge, points, lozenge, progress); no second row and no second card |
 | the windowed list | `web/src/ui/lists/WindowedList.tsx:169` | every full list and every column sub-page |
+| the throttle of a re-read after frames and the reload on a round of the live channel | `web/src/core/attention/load.ts:171` (`function throttled`, with `SUMMARY_MS` of line 47: at most one load per window and key, a call inside the window answered by one load at its end; used by `refreshSummary`, line 188), `web/src/ui/hooks/useLiveReload.ts:9` (`useLiveReload`) | the re-read of a page's readers after frames of tasks it shows runs through this helper with this window – WM-06 exports it from its module and adds no second throttle – and a page reads its list and readers again on every round through `useLiveReload` (Context, "Per-reader figures") |
 | calm building blocks | `web/src/ui/calm/Overview.tsx:52`, `FullListPage.tsx:109`, `FilterBar.tsx:80`, `Disclosure.tsx:94`, `StateLabel.tsx:15`, `TimeLabel.tsx:37`, `NameWithId.tsx:26`, `ResponsiveTable.tsx:66`, `ActionGroup.tsx:47` | every new page; the lozenge extends `StateLabel` |
 | the capture form | `web/src/ui/screens/tasks/CaptureForm.tsx:38` | "Create" from everywhere |
 | task page parts | `web/src/ui/screens/task/TaskFields.tsx:85`, `TaskCustomFields.tsx:282`, `TaskLinks.tsx:341` | the detail column and the content column |
@@ -2376,7 +2436,7 @@ is named with its function or route, which is what a later reader looks for:
 | `GET /v1/orgs/{org}/boards/{board}/view`, `…/columns/{column}/cards`, `…/backlog`, `…/backlog/tasks`, `GET /v1/orgs/{org}/topics/{topic}/timeline` | `GET /v1/workgroups/{wg}/tasks`, `src/agent_hub/tasks/routes.py:295` | the list pages the tasks of one workgroup in one order; these answer, for one topic over the readable workgroups, columns, sprints or epics with their counts, limits, sums, spans and first ten rows, which a client could only compute itself from every page of every workgroup (E-58) |
 | `GET /v1/orgs/{org}/boards/{board}/lanes` | `GET /v1/orgs/{org}/tasks/counts` with `group_by`, `src/agent_hub/tasks/routes.py:368` | the counts route groups the tasks a `where` selects; the lanes are the groups of the cards of one board – the statuses its columns map, its sprint choice, its completed window –, which no `where` of a client states, in the order and with the keys of the board view |
 | `GET /v1/orgs/{org}/resolutions` and its `PUT`, archive and unarchive | the statuses of a workflow (`PUT …/workflows/{workflow}`) | a status belongs to one workflow; a resolution is one list of the organization that every workflow offers, so it has its own small routes |
-| `GET /v1/orgs/{org}/topics/work`, `GET /v1/orgs/{org}/topics/{topic}/work` | `GET /v1/scopes/{org}/events?kinds=topic.profile` (the only read of topics today) | the events answer sealed names of topics the hub cannot read; this answers what the hub itself holds about a topic in IDs and codes (workflow, pending change, keys started), which no event carries |
+| `GET /v1/orgs/{org}/topics/work`, `GET /v1/orgs/{org}/topics/{topic}/work` | `GET /v1/scopes/{org}/events?kinds=topic.profile` (the only read of topics today) | the events answer sealed names of topics the hub cannot read; this answers what the hub itself holds about a topic in IDs and codes (workflow, pending change, keys started), which no event carries, and – as the one source of the projects pages – the list of the organization's topics with the caller's number of open tasks of each, which a client could only count from every task list |
 | `task_reader` beside the rows | `task_row`, `contracts/api/objects.json` | the row is one object for every reader and is sent as a frame; the reader object holds what differs per caller and is never sent as a frame |
 | `PUT`, `DELETE /v1/tasks/{task}/watch` and the watcher routes | the pin of a task, `hub.task_pin` (ADR-715) | a pin orders the start tree for one person; a watcher is notified of changes |
 | `POST /v1/tasks/{task}/mentions` | `POST /v1/events` (the event that holds the text) | the event is sealed; this names to the hub, in IDs, whom the sealed text mentions |
@@ -2446,7 +2506,7 @@ of the board, the backlog and the timeline (decision note of WM-06).
 | D-906-8 | A tree – a parent, its children and their epic – lives in one workgroup (Context, rule 3; §2 item 3): a parent must be a task of the child's workgroup (a task's workgroup never changes, so a tree stays where it was made). The cost: an epic and all its stories and sub-tasks are planned in one workgroup; work of one epic that is done in several workgroups needs an epic per workgroup (a topic, a board, a sprint and the timeline still span workgroups, and an epic may hold stories of other topics). The alternative: trees across workgroups, with a view of every tree per reader (progress, sums and swimlanes over the children each reader reads) and recorded exceptions – the opaque ID of a parent or epic a reader cannot read, a refusal that tells of an unreadable open child or sub-task, a type change judged over unreadable children. Is one workgroup per tree accepted? | One workgroup per tree. It is what lets every reader of a task read its parent, epic and children, so that no figure differs per reader and nothing of a hierarchy reveals a task; the alternative was drafted and needed four recorded exceptions and a per-reader object for every tree. |
 | D-906-9 | A rule names no task, and no transition condition looks at the tasks that block a task (§8 items 3 and 4; §1 item 7): a rule's condition may not use `parent`, `epic`, `key`, `childrenOf()` or `linkedTasks()` (only `parent IS [NOT] EMPTY`), its action `set_field` cannot set a parent, a run records no task but its own, and the catalog of conditions has no `blockers_completed`. The cost: no rule "for the children of epic X" (a label or a sprint serves instead), no rule that moves a task under a parent, and a workflow cannot hold a task until its blockers are done (the timeline marks a late dependency). The alternative: allow them, with the parts of a rule that name a task answered only to members who read that task, and with a recorded exception for the refusal that tells of an open blocker in a workgroup the caller cannot read. Is this accepted? | As designed: every member reads the rules, so a rule must carry no trace of a task, and a link may lead into a workgroup the caller cannot read. Both can be added later without a change of stored data. |
 | D-906-10 | The hub's own close paths – `POST /v1/tasks/{task}/close`, a task booked as done by its agent (`task.complete`) or by the system when its pull requests ended – move a task to the default `completed` status (§1 item 10). In a topic with an own workflow: (a) they complete the task without the workflow's conditions (`resolution_required`, `assignee_required` and the others), as today, or (b) they are refused while a condition of the transition to the default `completed` status fails? | (a), as today and as designed: these paths exist (ADR-107, ADR-387) and follow facts that have happened; (b) would change the behaviour of every task with an agent in such a topic – a close could be refused and an agent could no longer book its task as done. |
-| D-906-11 | The owner rule of 2026-12-10 (CONTRIBUTING.md, "The frontend shows what the database holds") lets the client compute no figure, total, count or state of its own and asks that a case which only a change of what is stored sealed could fix is named for the owner. This design has four such cases, each a mechanism the base has and keeps: (1) a query with a client rest, the parent picker and the title search of the header filter opened sealed values (titles, descriptions, labels, custom fields, repositories) with the bounded scan and show its count "searched {n} tasks", as the task overview does on the base (06-web.md §5.1a, "Bounded search"; ADR-086), and a further sort of a full list runs over the loaded rows with "load all" and that count (ADR-455 §5); (2) the `pie` panel grouped by a sealed field counts the opened values of the scanned tasks (§7 item 3); (3) the grouped table counts a group over the loaded rows (ADR-455 §5a), also for its four new groups (§6 item 6); (4) the number of projects and the number of dashboards on their pages are the numbers of sealed profiles the client opened (`topic.profile`, `dashboard.profile`), of which the hub has no list. The hub cannot filter, group or count by a title, a label, a custom field or a sealed profile; only storing these values, or a key of them, in plaintext would let it. (a) Keep the four as designed; (b) show no number of the client: the scan without its count, no pie by a sealed field, no count on a group, no number of projects and dashboards; (c) store the values in plaintext so that the hub filters and counts. | (a): each number says how far the client searched or how many sealed objects it opened and never stands for a figure of the hub – a query with a client rest cannot be a figure gadget (§7 item 3) –, and the base shows the first of them today. (c) weakens the encryption design, which the rule itself excludes. Every other number and state of this design is a field of a hub answer (Context). |
+| D-906-11 | The owner rule of 2026-12-10 (CONTRIBUTING.md, "The frontend shows what the database holds") lets the client compute no figure, total, count or state of its own and asks that a case which only a change of what is stored sealed could fix is named for the owner. This design has five such cases; in each the value the client works on is sealed, so the hub can neither filter, sort, group nor count by it: (1) **the bounded scan** – a query with a client rest, the parent picker and the title search of the header filter opened sealed values (titles, descriptions, labels, custom fields, repositories) and show the count "searched {n} tasks", as the task overview does on the base (06-web.md §5.1a, "Bounded search"; ADR-086); a `filter_results` panel of such a filter shows the same line; (2) **a sort or a search by a sealed value** – tasks by a title, a label or a custom field over the scanned rows, and a configuration list by the sealed name of its objects: over the whole list where the route answers it whole, else over the loaded rows with "load all" and their count (ADR-455 §5); (3) **the `pie` panel grouped by a sealed field** (a label, a custom field), which counts the opened values of the scanned tasks (§7 item 3); (4) **the grouped table's count of a group by a label or a custom field**, and of every group while a filter or search over a sealed value is active, over the loaded rows (ADR-455 §5a; §6 item 6); (5) **the number of a person's dashboards**, on the dashboards page and against the bound of 50: a dashboard is a sealed event whose `deleted` mark is in its body (§7, Bounds). Not among them, because the hub holds the value and answers it: a sort of tasks by a hub field (the task list's `order`), the count of a group by a hub field (the counts route's `group_by`), the number and the list of projects (the list of the topics' configuration) and the number of a part of a list (live, hidden, archived, planned). Only storing a title, a label, a custom field, an object's name or a dashboard's `deleted` mark, or a key of it, in plaintext would let the hub do these five. (a) Keep the five as designed; (b) show no number of the client and offer no client sort: the scan without its count, no sort or search by a sealed value, no pie by a sealed field, no count on such a group, no number of dashboards; (c) store the values in plaintext so that the hub filters, sorts and counts. | (a): each number says how far the client searched or how many sealed objects it opened and never stands for a figure of the hub – a query with a client rest cannot be a figure gadget (§7 item 3) –, and the base has the first, the second and the fourth of them today. (c) weakens the encryption design, which the rule itself excludes. Every other number and state of this design is a field of a hub answer (Context; §10 item 11). |
 
 ## Consequences
 

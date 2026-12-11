@@ -1858,13 +1858,21 @@ writes "project". Every figure, order and permission on these pages is the hub's
 [E-58](../KONZEPT.md#e-58)); the client opens sealed names and formats. **The pages show what the database holds**
 (CONTRIBUTING.md, owner rule of 2026-12-10; ADR-906, Context): every number and state shown is a field of a hub
 answer – a count, a sum, "over the limit", "overdue", the size of a paged list (its `total`; of a list answered
-whole its number of rows) –, the client computes none and compares no date with its clock, and a page reads again
-what it shows when the data changes: its list with every reload, and the `task_reader` of a task on a frame of
-that task or of one of its children, before a per-reader figure of it (children progress, time sums, the overdue
-mark, "watching") is shown again – loading until the answer is there, never the value read before (the one
-re-read of `core/work/`, WM-06). The numbers a client forms itself over opened sealed values – the count of
-searched tasks of the bounded scan, a pie by a sealed field, the count of a group of the grouped table, the
-number of projects and of dashboards – are the base's mechanisms and the open decision D-906-11 of ADR-906 §13.
+whole its number of rows), the number of a part of a list (live, hidden, archived, planned: a field of the
+answer) –, the client computes none and compares no date with its clock, and a sort of tasks by a hub value is a
+request with the task list's `order`. A page reads again what it shows when the data changes: after a frame of a
+task it shows, or of a child of a parent it shows, it re-reads its readers before a per-reader figure of that task
+(children progress, time sums, the overdue mark, "watching") is shown again – loading until the answer is there,
+never the value read before. The re-read is one read per page and window of the client's existing throttle
+(`throttled` with `SUMMARY_MS`, one second, of `core/attention/load.ts`), whatever the number of tasks shown: the
+page's own list read for a list, a board, a backlog and a timeline, `GET /v1/tasks/{task}` only on the task page;
+a page also reads again on every round of the live channel (`useLiveReload`). `overdue` on a page left open past
+the reader's midnight stays as read until the page's next read (the one read helper of `core/work/`, WM-06;
+ADR-906, Context). A paged full list shows what it has loaded and loads the next page with "Load more" (§12.4).
+What a client forms itself over opened sealed values – the count of searched tasks of the bounded scan, a sort or
+a search by a sealed value, a pie by a sealed field, the count of a group by a label or a custom field, the
+number of a person's dashboards – are the five sealed-only cases of the open decision D-906-11 of ADR-906 §13;
+nothing else is counted or sorted in the client.
 
 **Routes.** `:topic` is the topic's ID; a key never stands in a path. Screens live in `ui/screens/work/`, shared
 parts in `ui/work/`, state in `core/work/`. Each route is the one place of its view and enters
@@ -1872,8 +1880,8 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 
 | Route | Screen | Right | Package |
 |---|---|---|---|
-| `/o/:org/p` | the projects of the organization: their number (the opened `topic.profile` events – the hub has no list of topics; D-906-11) and the ten with the most open tasks (the first page of the hub's counts with `group_by=project`) | org:member | WM-18 |
-| `/o/:org/p/all` | its full list with search, order and filters; the default order is the one of the counts route's `groups` (`count` descending, then `key`; 03-api.md §4.18), whose pages are read as the list is scrolled, never all in a loop (§12.4) | org:member | WM-18 |
+| `/o/:org/p` | the projects of the organization, from the hub's list of the topics' configuration (`GET /v1/orgs/{org}/topics/work`, read with `limit=10`; 03-api.md §4.18): their number (its `total`) and its first ten rows in the hub's order – the newest project first –, each with the hub's number of its open tasks the person reads (`open_tasks`); "Show all {n}" with the same `total` | org:member | WM-18 |
+| `/o/:org/p/all` | its full list, the same hub list paged: every project of the organization, also one without a task the person reads, in the hub's order (`topic_id` descending, the newest project first), each row with `open_tasks`; the next page with "Load more" (§12.4); the search and the sort by name run over the sealed names of the loaded rows (D-906-11) | org:member | WM-18 |
 | `/o/:org/p/:topic` | leads to the project's first existing view in the order Board, Backlog, Timeline, Reports, Settings; while no view page is built yet, to the task overview filtered by the topic (`/o/:org/tasks?topic=<id>`; the overview's filters are not in the address today – only `?view=` is –, so WM-18 adds the address parameter `topic` to it, as WM-08 adds `parent`) – never to a page that does not exist | org:member | WM-18 |
 | `/o/:org/p/:topic/board` (`?board=`, `?sprint=`, `?lane=`, `?qf=`) | the status board | org:member | WM-20 |
 | `/o/:org/p/:topic/board/:column` | one column in full | org:member | WM-20 |
@@ -1885,15 +1893,15 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/p/:topic/timeline/all` | every epic | org:member | WM-22 |
 | `/o/:org/p/:topic/reports` | one key figure per report, five: burndown, burnup, velocity, cumulative flow, created against resolved – each the link to its report | org:member | WM-13 |
 | `/o/:org/p/:topic/reports/:report` (`burndown`, `burnup`, `velocity`, `flow`, `created-resolved`) | one of the five reports with its chart; sprint health is no report: its one place is the summary of the board | org:member | WM-13 |
-| `/o/:org/p/:topic/settings` | six lines, each a value and a link (the one version of this page; ADR-906 §10 item 11): the key (the prefix and whether the keys were started; never a last number; the line opens the dialog "Key of this project", the one web place where an admin starts the keys and sets or renames the prefix – the old prefix stays among the former keys), the workflow in use and whether a change of it is pending (the hub's `GET /v1/orgs/{org}/topics/{topic}/work`; to the workflow's page), the types offered (to `…/settings/types`), the boards (to `…/settings/boards`), the rules of the project (to `…/settings/automation`; the line comes with WM-15's page), the fields of the topic (the existing dialog) | org:member (edit: admin) | WM-19 |
-| `/o/:org/p/:topic/settings/types`, `…/settings/types/all` | which of the organization's and the built-in types the project offers (the types themselves are edited at `/o/:org/issue-types`): summary (offered, hidden), the first ten in their order and "Show all {n}"; the full list with order and hide – at most 105 rows: the five built-in types and the organization's stored own types, at most 100 (ADR-906 §2, Bounds) | org:member (edit: admin) | WM-19 |
-| `/o/:org/p/:topic/settings/boards`, `…/settings/boards/all` | the boards of the project: summary (boards, archived), the live boards – at most ten by their bound, each a row to its settings – and "Create board"; while no board is stored, the computed default board is the one row and "Configure" creates it. The full list holds every board, the archived ones behind the filter "Archived" with "Restore" | org:member (edit: admin) | WM-19 |
-| `/o/:org/p/:topic/settings/boards/:board` | one board's configuration, the board named in the path: summary (mode, columns, statuses in no column, quick filters) and two lists bounded at ten – the live columns (at most ten per board; a row names its statuses and its limit and opens the column's dialog) and the quick filters (at most ten) –, so the page needs no sub-page; "Archive board". An archived column is not listed and cannot be restored: archiving a column is final, and a new column does the same; a board stores at most 50 columns, live and archived together, and the hub's `413 quota_exceeded` beyond is shown in the words of the error catalog. The query of a quick filter is at most 2 000 characters | org:member (edit: admin) | WM-19 |
-| `/o/:org/p/:topic/settings/automation`, `…/automation/all` | the rules of this project: ten, every rule; a link "{n} rules of the organization also apply" to `/o/:org/automation` | org:member (edit: admin) | WM-15 |
+| `/o/:org/p/:topic/settings` | six lines, each a value and a link (the one version of this page; ADR-906 §10 item 11): the key (the prefix and whether the keys were started; never a last number; the line opens the dialog "Key of this project", the one web place where an admin starts the keys and sets or renames the prefix – the old prefix stays among the former keys), the workflow in use and whether a change of it is pending (the hub's `GET /v1/orgs/{org}/topics/{topic}/work`; to the workflow's page), the types offered (their number: `offered` of the read of the topic's types; to `…/settings/types`), the boards (their number: `live` of the read of the topic's boards; to `…/settings/boards`), the rules of the project (their number: the `total` of the rules list with `?topic=`; to `…/settings/automation`; the line comes with WM-15's page), the fields of the topic (the existing dialog) | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings/types`, `…/settings/types/all` | which of the organization's and the built-in types the project offers (the types themselves are edited at `/o/:org/issue-types`): summary (offered, hidden: the hub's `offered` and `hidden` of the read), the first ten in their order and "Show all {n}" (the number of rows of the list, which the hub answers whole); the full list with order and hide – at most 105 rows: the five built-in types and the organization's stored own types, at most 100 (ADR-906 §2, Bounds) | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings/boards`, `…/settings/boards/all` | the boards of the project: summary (boards, archived: the hub's `live` and `archived` of the read of the topic's boards), the live boards – at most ten by their bound, each a row to its settings – and "Create board"; while no board is stored, the computed default board is the one row and "Configure" creates it. The full list holds every board, the archived ones behind the filter "Archived" with "Restore" | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings/boards/:board` | one board's configuration, the board named in the path: summary (the mode and the statuses in no column – the entries of the hub's `unmapped_status_ids`, a list answered whole) and two lists bounded at ten – the live columns (at most ten per board; a row names its statuses and its limit and opens the column's dialog) and the quick filters (at most ten) –, so the page needs no sub-page; "Archive board". An archived column is not listed and cannot be restored: archiving a column is final, and a new column does the same; a board stores at most 50 columns, live and archived together, and the hub's `413 quota_exceeded` beyond is shown in the words of the error catalog. The query of a quick filter is at most 2 000 characters | org:member (edit: admin) | WM-19 |
+| `/o/:org/p/:topic/settings/automation`, `…/automation/all` | the rules of this project: ten, every rule; a link "{n} rules of the organization also apply" (the `total` of the rules list with `?topic=none`) to `/o/:org/automation` | org:member (edit: admin) | WM-15 |
 | `/o/:org/p/:topic/settings/automation/runs`, `…/automation/runs/all` | the runs of this project's rules: the ten newest, the full list (search, order, filters by rule and result) | org:admin | WM-15 |
 | `/o/:org/dashboards`, `/o/:org/dashboards/all`, `/o/:org/dashboards/:dashboard` | dashboards and one dashboard with its gadgets; the dashboards are sealed events without a hub list route, so the client orders them by the base's rule (§12.4): newest first by the hub time of the object's first event, then its ID descending – as it does the saved filters; a gadget's own query is at most 2 000 characters, and a longer one is a saved filter the gadget names | org:member | WM-24 |
 | `/o/:org/workflows`, `/o/:org/workflows/all` | the workflows of the organization (category "Organization") | org:member (edit: admin) | WM-19 |
-| `/o/:org/workflows/:workflow` | one workflow as a calm page: summary (statuses, transitions, projects that use it), its first ten statuses in the hub order (category – to do, in progress, completed –, then `position`) and its first ten transitions by `position`, each list with "Show all {n}"; rename, archive, "Assign to project" | org:member (edit: admin) | WM-19 |
+| `/o/:org/workflows/:workflow` | one workflow as a calm page: summary (statuses and transitions: the hub's `live_statuses` and `live_transitions` of its read, also the `{n}` of the two "Show all"; projects that use it: the `total` of the topics' configuration list with `?workflow=`), its first ten statuses in the hub order (category – to do, in progress, completed –, then `position`) and its first ten transitions by `position`, each list with "Show all {n}"; rename, archive, "Assign to project" | org:member (edit: admin) | WM-19 |
 | `/o/:org/workflows/:workflow/statuses`, `…/:workflow/transitions` | the full lists and the editing, each with what C4 asks of a full list. Both lists come whole with the read of the workflow (`GET …/workflows/{workflow}`), live and archived objects together – at most 100 statuses and 400 transitions stored (ADR-906 §1, Bounds) –, so each sort runs over the whole list, and the archived ones stand behind the filter "Archived". The statuses with a search by name, the filter "Archived" and a sort – the hub order of the read (category, then `position`) as the default, and by name; reordering is offered in the default order only –; up to 30 live statuses grouped by category (add, rename, order, archive with "move tasks to", restore; a default status only renamed); up to 200 live transitions as a table with search, the filters from and to and a sort – the hub order of the read (`position`) as the default, and by name, from status and to status – (add, name, conditions, archive, restore behind the filter "Archived"; a restore while a live transition exists for the same two statuses is refused by the hub, `transition_exists`: "A transition between these statuses exists already", with the link to it) | org:member (edit: admin) | WM-19 |
 | `/o/:org/workflows/resolutions` | the resolutions of the organization, offered by every workflow, as a full list with a search by name, the filter "Archived" and a sort – the hub order of `GET …/resolutions` (`position`, the order every workflow offers them in) as the default, and by name; reordering is offered in the default order only –: add, rename, order, archive, restore (at most 20 live and at most 100 stored, live and archived together; the page reads the list with `?archived=true` in one request with `limit=100` – the list holds at most 100 rows and a page up to 200 –, never page after page in a loop (§12.4), so the sort runs over the whole list and the archived ones stand behind the filter "Archived"; the built-in "Done" is shown first and cannot be changed) | org:member (edit: admin) | WM-19 |
 | `/o/:org/t/:task/watchers` | the full list of the task's watchers (the task page shows the count and the first ten), with "Add watcher" | task:read (add: task:write) | WM-17 |
@@ -1911,7 +1919,7 @@ colours, by user ID); `KeyLink` (`KEY-123`, or `#42` without a key); `Progress`;
 pointer, touch and keyboard. **No second row and no second card:** the kit has no card of its own. The card of the
 status board is the existing `TaskBoardCard` and the row of the backlog, the timeline and the full lists is the
 existing `TaskItem` (`ui/screens/tasks/TaskItem.tsx`), each extended by the parts a ticket shows – key, type icon,
-priority icon, avatar, up to three labels and a count of the rest, epic badge in the epic's colour, points, status
+priority icon, avatar, up to three labels and a mark that there are more (no number), epic badge in the epic's colour, points, status
 lozenge, children progress (from the caller's `task_reader`) – beside the agent's status mark of §5.1a they show
 today; the situation board of §5.1a keeps showing its card as it is. A card's menu "Move to …" does everything a
 drag does.
@@ -1950,7 +1958,7 @@ points" with WM-21, "Set the due date" with WM-22, and until then the reason sta
 `completed` status asks for the resolution when the organization has resolutions beside "Done" –, assignee,
 reporter (the owner), type, priority, labels, project, sprint, epic or parent (a picker over the tasks of the same
 workgroup, by the task list with its plain filter `issue_type` and its title search – no `where`), start and due date, points, time tracking (original, remaining, logged
-as a bar; "Log work"; "Work logs ({n})" to the sub-page `/o/:org/t/:task/worklogs`), watchers
+as a bar; "Log work"; "Work logs" to the sub-page `/o/:org/t/:task/worklogs`), watchers
 ("Watch" / "Stop watching", the count and the first ten; "Show all {n}" to `/o/:org/t/:task/watchers`), then the blocks "Model", "Details" (workgroup, created
 by and when, last change, the links to the tabs Costs and Pull requests) and, behind a disclosure, "Consumption".
 Below `lg` the detail column is a compact block above the content. The agent's state (status mark, "Start agent", the
@@ -2010,7 +2018,8 @@ request of the fields route (`status_id` and `rank`) and a refusal returns the c
 fit (`data-scroll-ok="board columns"`); below `md` one column is shown at a time, chosen in a segmented control with
 the counts, and a card moves through "Move to …". Empty: "No tasks in this column".
 
-**Backlog (WM-21).** Summary: tasks and their estimate in the backlog and in the next sprint, sprints planned –
+**Backlog (WM-21).** Summary: tasks and their estimate in the backlog and in the next sprint (the hub's `count` and
+`estimate` of each), sprints planned (the hub's `sprints_planned`) –
 the estimate in the board's unit (points, time or tasks), as the hub's backlog answer names it. Then the
 active sprint as one line (its name and the link "Open board" – its health stands on the board, its one place); the next sprint with ten rows; further
 sprints as disclosures; the backlog with ten rows and "Show all {n}" to `…/backlog/all`. A row: key, type, title,
@@ -2095,7 +2104,7 @@ created with its agent in "In progress") and every task without a more specific 
 archived nor replaced by another. Further statuses are added, renamed, reordered and archived – an archive always
 asks "move tasks to", whether tasks hold the status or not, because the hub asks for it always –, and the
 transitions are a table (from, to, name, conditions). The resolutions are not part of a workflow: they are the
-organization's list at `/o/:org/workflows/resolutions`, linked from the Workflows page with their number.
+organization's list at `/o/:org/workflows/resolutions`, linked from the Workflows page with their number (the `total` of the resolutions list).
 "Assign to project" asks for the mapping of every non-default status of the project's old workflow, in use or
 not, and shows that each default status goes to the new default of its category – the dialog needs only the two
 workflows and never learns which statuses hold tasks the admin cannot read. **Restore** stands on the full-list page of each kind, behind the filter "Archived" (the table "Where each object
