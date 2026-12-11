@@ -1,0 +1,12 @@
+{
+  "policy": {
+    "wgs": [
+      "eng"
+    ],
+    "tasks": null,
+    "tools": [
+      "browser",
+      "web_request"
+    ]
+  }
+}

@@ -110,6 +110,7 @@ Assertions and applicators:
 - `items`
 - `minItems`
 - `maxItems`
+- `uniqueItems` (only `true`)
 - `minProperties`
 - `maxProperties`
 - `propertyNames`

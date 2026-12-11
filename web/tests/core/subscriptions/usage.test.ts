@@ -69,6 +69,29 @@ describe('parseUsage', () => {
     ]);
   });
 
+  it('keeps the total of an own and of a workspace subscription only (ADR-896)', () => {
+    const OTHER = '0190f000-0000-7000-8000-000000000509';
+    const found = parseUsage({
+      period: 'week',
+      subscriptions: [
+        entry({ workspace: false }),
+        entry({ subscription_id: OTHER, owner_id: ADA, own: false, workspace: true }),
+        // another owner's outside the workspace, and one of an older hub without `workspace`: no total
+        entry({ subscription_id: `${OTHER.slice(0, -1)}8`, owner_id: ADA, own: false, workspace: false }),
+        entry({ subscription_id: `${OTHER.slice(0, -1)}7`, owner_id: ADA, own: false }),
+        // an own one is never one of the workspace
+        entry({ subscription_id: `${OTHER.slice(0, -1)}6`, workspace: true }),
+      ],
+    }).subscriptions;
+    expect(found.map((item) => [item.own, item.workspace, item.total !== null])).toEqual([
+      [true, false, true],
+      [false, true, true],
+      [false, false, false],
+      [false, false, false],
+      [true, false, true],
+    ]);
+  });
+
   it('leaves out what is malformed and never shows anything twice', () => {
     const found = parseUsage({
       period: 'week',

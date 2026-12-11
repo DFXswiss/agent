@@ -6,6 +6,7 @@
       "owner_id": "0193000b-0000-7000-8000-00000000000b",
       "primary": false,
       "own": true,
+      "workspace": false,
       "since": "2026-11-26T10:00:00.000Z",
       "until": "2026-11-26T13:30:00.000Z",
       "measured": {
@@ -88,6 +89,7 @@
       "owner_id": "0193000d-0000-7000-8000-00000000000d",
       "primary": true,
       "own": false,
+      "workspace": false,
       "since": "2026-11-26T08:30:00.000Z",
       "until": "2026-11-26T13:30:00.000Z",
       "measured": null,

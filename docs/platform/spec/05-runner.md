@@ -3512,6 +3512,50 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   the bounds, the record and the audit `loki.read` are the hub's (03-api.md section 6.1). Nothing of the result is
   logged on the device.
 
+### 12.3b `web.request`: a web request with an agent vault item (ADR-904 stage S1b, ADR-101 decision 2)
+
+`web.request` (`agent_runner.vaultuse`), class `write`; the session names a vault item by its ID and never gets its
+secret. The device that executes it is the one rule E-62 names, and the hub checks that again at the use: for a session
+on a platform device the central executor that serves the workgroup (the hub routes the type to it like the other
+credential types, `central.store.needs_credential`, once a runner hands such operations over, ADR-538 step P4), never
+the runner device; for a session on a device of an organization that device (the recorded exception of ADR-538
+section 6). While no central executor serves the workgroup, the session's runner device asks and the hub refuses it the
+item (`403` without a reason): the operation fails `rights_denied` with that sentence and nothing is sent.
+- **Checks** (`vaultuse.web.check`, formal step 1): `url` https on a host name or IPv4 address, no user part, no
+  fragment; no `body` with `GET`/`HEAD`; no `Host`, framing, `Accept-Encoding` or hop-by-hop header and each header
+  name once; `params_invalid` with a pointer to every field concerned.
+- **The item** (`vaultuse.item`): `POST /v1/device/vault/items/{id}/use` `{session_id, tool: "web_request"}`; the hub's
+  `403` with `detail.reason` is `rights_denied` naming the reason and the owner's remedy, `403` without one the device
+  rule, `404` `not_found`, `429`/`5xx` or no hub `hub_unreachable` (retried), any other refusal `upstream_error`. An item
+  of another kind than `api_key` or `login` is `params_invalid` before anything is opened. The record opens only when
+  the answer and its header name the item, its collection and kind; the author is a writer of the collection (personal:
+  the owner or an active agent of the owner, never a device; workgroup: a user with write access; organization: an
+  admin - in a state of the verified log in which the collection's epoch was the record's); the signature verifies;
+  the device holds the collection's key of that epoch; the fields fit the kind - else `not_found`, never used.
+- **Placement and origin** (`vaultuse.web.prepare`): the item's owner fixes where the secret goes; the session may at
+  most choose with `place` among the places the owner named (`params_invalid` otherwise). `api_key`: in the header
+  of its `header` field with its `prefix` field (default `Bearer ` for `Authorization`), and/or in the query parameter
+  of its `query` field; an item naming neither goes in `Authorization: Bearer`. `login`: basic authentication. The
+  item's `url` must name the request's origin (scheme, host, port) - an item without `url` is never sent
+  (`rights_denied`) - and the secret's header or parameter must not be given by the session as well.
+- **The request** (`vaultuse.web.send`): every address of the host is public (`is_global`, no multicast; IPv4-mapped
+  addresses as IPv4; NAT64, 6to4 and IPv4-compatible addresses refused), else `rights_denied`; the connection goes to
+  the first checked address with the host as `Host` and TLS server name (certificate verified with the process's TLS
+  context, `httpshare.tls_context`), without an environment proxy and without following a redirect; one deadline of
+  `timeout_seconds` for everything; `Accept-Encoding: identity` and the body read as received, at most 1 MiB - an
+  answer in another `Content-Encoding` is `upstream_error`, never decompressed; records of the HTTP client's loggers
+  (httpx and httpcore) that hold a secret in flight are dropped. The answer's headers (at most 50, values at most
+  1024 characters) and body (UTF-8, within 200 KiB) are masked before they are cut: the secret as it is, URL-encoded,
+  Base64 (also `username:password`) and JSON-escaped becomes `[hidden]` (`masked` counts them); when the read stopped
+  at its bound, the last bytes that could hold the start of a secret are dropped first. Any HTTP status is a result;
+  no answer in time is `timeout`, a connection, TLS or name failure `upstream_error`, both retried only for `GET` and
+  `HEAD`; an answer in another encoding and an address the HTTP client refuses are `upstream_error` and never
+  retried (each retry would fail the same way and send the secret again). No failure message carries the address, a
+  header or the secret.
+- **Audit**: the hub writes `vault.use` for each use; after the item opened, each attempt writes `vault.web_request`
+  through the outbox (target the item: scope, method, host, status or null, bytes read, outcome) - never the secret,
+  a header, the path, the query or the body. Nothing of the item or the answer is logged on the device.
+
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
 `agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:
@@ -3989,10 +4033,11 @@ transcribes it offline; the transcript becomes the prompt. The owner's options (
 until the central executor runs the bridge, at the latest until P6, with its package step added to ADR-538; B - hold
 back polling, sending and linking until the central executor exists and ship only the parts without the token.
 
-**Client** (`agent_runner.telegram.client`): only five Bot API methods - `getMe`, `getUpdates` (long polling; never a
+**Client** (`agent_runner.telegram.client`): only six Bot API methods - `getMe`, `getUpdates` (long polling; never a
 webhook – the runner has no inbound port; it asks only for the update kinds `message` and `edited_message` - a
-`channel_post` would only be refused, and one that arrives anyway is), `sendMessage` (plain text, no parse mode, no link
-preview: `link_preview_options` `{"is_disabled": true}`), `deleteWebhook` (`drop_pending_updates` false: only to remove
+`channel_post` would only be refused, and one that arrives anyway is), `sendMessage` (plain text, or for the mirror
+`parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`), `sendChatAction` (`typing` only, item 4),
+`deleteWebhook` (`drop_pending_updates` false: only to remove
 a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835), `getFile` - and the
 download of a path `getFile` named (`GET <API>/file/bot<token>/<path>`, the path of plain segments only, read with a
 hard cap of `client.FILE_MAX_BYTES` = 20 MiB, Telegram's own download bound: a larger answer is `FileTooLarge`, its
@@ -4237,6 +4282,23 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    conversation is the only record: messages written while the bot was stopped (`token_revoked`, `mismatch`) and no
    row was created, and messages not yet sent when the main session moved to another device or was replaced by a
    newer one.
+   Formatting (ADR-706 §11, the owner's order of 2026-12-10): a message goes as Telegram HTML rendered from the
+   orchestrator's Markdown (`telegram.markup`, after OpenClaw and nanobot, MIT, their notices kept in the module): code
+   kept out first (fenced blocks with their language, inline code), tables as aligned text in `<pre>`, everything
+   escaped, then headings (bold), quotes (`<blockquote>`), links (only `http`, `https`, `tg`, `mailto`, `tel`; any
+   other keeps its label), bold, italic, strikethrough and list items (`•`, indentation kept). Its parts (`markup.parts`)
+   are cut like `split_text`, never inside a fenced code block (closed and opened again) or a tag (a part whose HTML is
+   over 4096 units is cut again, smaller), and depend on the text alone. A part whose HTML Telegram refuses with `400`
+   "can't parse entities" (`client.unparsable`) goes at once as written, without a parse mode (logged
+   `mirror_unparsable`); every other answer as in item 5. Link previews stay off.
+   Typing (ADR-706 §11): while the served session works on a turn (`prompt_delivering`, `working`), a pass that got
+   past its checks sends `sendChatAction` `typing` to every linked chat after its messages (at once after a pass that
+   delivered one: a message ends the indicator), and again when the next
+   pass would come after Telegram stopped showing it (`mirror.TYPING_SHOWN_S` = 5 s, a fact of the protocol: every
+   4 s at a pass every 2 s). It reads only the session's local state (no hub request), stops with the turn, with the
+   row not served or its record not confirmed and when the device stops serving the owner; the bot's pause sends none,
+   a `429` sets the pause, a `401` is `token_revoked`, any other failure is logged by its kind (`typing_failed`) and
+   the next renewal tries again.
 5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
    of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
    `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,

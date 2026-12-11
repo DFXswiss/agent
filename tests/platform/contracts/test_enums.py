@@ -146,6 +146,7 @@ SPEC_OUTBOX_AUDIT = (
     " runner.task_wiped"  # ADR-776: a closed task wiped from a runner device (contracts/changes/ADR-776.md)
     " cloudflare.pages"  # ADR-524 section 6 (contracts/changes/CFP-01.md)
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
+    " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -274,7 +275,8 @@ ATT01_AUDIT = "attachment.stored"
 ADR106_AUDIT = "vnc.connect vnc.close"
 # ADR-113 section 2 (contracts/changes/ADR-113.md): an admin set the workgroups of a company GitHub account.
 ADR113_AUDIT = "github.enablement"
-# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
+# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head (or, ADR-865, of the
+# image build of a branch head)
 CI01_AUDIT = "ci.job"
 # 03-api.md section 4.9 (contracts/changes/PWA-PUSH.md): a user stored or removed a push subscription; the reads come
 # from INDEX.json.
@@ -290,6 +292,10 @@ DEVICE_PAUSE_AUDIT = "device.pause device.resume"
 sessions or opened it again."""
 # ADR-776: a runner device wiped a closed task (or an attempt failed)
 TASK_WIPE_AUDIT = "runner.task_wiped"
+# ADR-904 stage S1a (contracts/changes/ADR-904.md): the agent vault of ADR-101
+ADR904_AUDIT = "vault.put vault.policy vault.revoke vault.use vault.web_request"
+"""ADR-904 stages S1a and S1b (contracts/changes/ADR-904.md): the agent vault of ADR-101 and its first use without
+seeing, the web request."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (

@@ -3,7 +3,8 @@
 // organizations under the hub filters of the list (`core/tasks/counts.ts`; over several shown organizations counted by
 // the hub, HOME-TOTALS). A click on a counter sets that filter, a
 // click on the chosen one clears it. They load again when a filter changes, when a row of the shown workgroups appears
-// or changes its state, status or urgency (a live row frame), and after a reconnect (KOR-11).
+// or changes its state, status or urgency (a live row frame), when an attention record changes (a task's situation),
+// and after a reconnect (KOR-11). A failed read shows the failure, never the figures of an earlier read.
 import { useEffect, useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import {
@@ -19,6 +20,7 @@ import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import type { StoreState } from '../../../core/store/store';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
 
@@ -34,6 +36,9 @@ export interface PickedWorkgroup {
 }
 
 const PENDING: Loaded = { counts: null, failed: false };
+
+/** How often the attention records changed (a page, a live `attention` frame): the counters follow it. */
+const selectAttentionChanges = (state: StoreState): number => state.attention.changes;
 
 /**
  * The counters of the shown `orgs` for the list key `filter`, as the hub counts them (`loadCounts`): of the chosen
@@ -55,6 +60,9 @@ export function useTaskCounts(
   const wgsKey = wgs.join(',');
   const select = useMemo(() => selectCountsSignature(wgsKey), [wgsKey]);
   const signature = useStore(select, app.store);
+  // a change of a task's situation that only its attention record carries (a question answered, a merge ready, a
+  // pause) moves it between the counters too: read them again then (owner rule 2026-12-10: nothing stays stale)
+  const attention = useStore(selectAttentionChanges, app.store);
   const [round, setRound] = useState(0);
   const [loaded, setLoaded] = useState<Loaded>({ counts: null, failed: false });
   useLiveReload(app.store, () => setRound((value) => value + 1));
@@ -70,14 +78,15 @@ export function useTaskCounts(
       (counts) => {
         if (current) setLoaded({ counts, failed: false });
       },
+      // a failed read shows its failure, never the figures of an earlier read as if they were current
       () => {
-        if (current) setLoaded((before) => ({ counts: before.counts, failed: true }));
+        if (current) setLoaded({ counts: null, failed: true });
       },
     );
     return () => {
       current = false;
     };
-  }, [app, key, excludedKey, pickedKey, filter, signature, round]);
+  }, [app, key, excludedKey, pickedKey, filter, signature, attention, round]);
   return countsPending(
     orgs,
     excluded,

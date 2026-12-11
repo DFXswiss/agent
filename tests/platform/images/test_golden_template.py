@@ -18,6 +18,7 @@ from agent_runner.vm.pool import OPERATOR_ROOT_PARAM, operator_root_params
 IMAGES = Path(__file__).resolve().parents[3] / "images"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 VERSION_KEYS = {
+    "buildkit_image",  # the builder of an image build in a CI VM (ADR-865, `agent_runner.ci.build`)
     "claude_code",
     "claude_code_tarball_url",
     "claude_code_tarball_sha256",

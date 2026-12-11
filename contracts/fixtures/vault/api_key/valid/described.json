@@ -1,0 +1,12 @@
+{
+  "name": "Example",
+  "purpose": "fixture",
+  "tags": [
+    "ci",
+    "web"
+  ],
+  "fields": {
+    "key": "FIXTURE-not-a-secret",
+    "header": "Authorization"
+  }
+}

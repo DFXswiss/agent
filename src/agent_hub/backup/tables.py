@@ -321,6 +321,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
     TableRule("personal_rules_use", "owner_id = ANY(%(users)s)"),  # ADR-478 section 3
+    # the agent vault (ADR-101, ADR-904 S1a): the items of the org's, its workgroups' and its users' collections
+    TableRule("vault_item", SCOPE_ROWS),
     # the bot of a user's hosted orchestrator and its status (metadata only; the token stays in the sealed record)
     TableRule("telegram_bot_use", "owner_id = ANY(%(users)s)"),
     # the browsers of the org's users that get push notifications (ADR-456)

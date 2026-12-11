@@ -452,8 +452,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   ("23,5 %" in German).
   The pages show every subscription of the user, measured centrally, showing everywhere what is
   LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again – the hub's
-  figures of `GET /v1/me/subscriptions/summary`, ADR-091 §3e; "Model access and quotas" uses the same rule in the
-  browser, `freePercent` of `core/credentials/quotas.ts`) – in three levels
+  figures of `GET /v1/me/subscriptions/summary`, ADR-091 §3e; "Model access and quotas" shows the hub's
+  `free_percent` of each token file the same way – nothing is computed in the browser, owner rule 2026-12-10) – in
+  three levels
   (ADR-091 §3, 2026-11-30: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann klick ich drauf
   und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"):
   1. per category (below) ONE line, and per provider inside a category with several: how many subscriptions ("10 subscriptions", "1 subscription"), "net 30% free" with a bar –
@@ -550,21 +551,29 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
   below the course of "net free", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
   from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
-  that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`: the tokens the overview "Who used how much"
-  counts, every use of the user's own subscriptions and the user's own use of other people's; the browser sums
-  nothing), an hour without use an empty slot. The hours are those of the viewer's clock (they begin at the minute of
+  that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`; the browser sums nothing), an hour without
+  use an empty slot. Since 2026-12-10 ([ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md), the
+  owner: "alle workspace mitglieder müssen alles aus diesem workspace sehen") the bar counts the total use of the
+  subscriptions the page lists – every use of the user's own ones and every use of the workspace's (another owner's
+  the user's sessions may use through the user's organizations) by the sessions of those organizations – and is split
+  into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
+  colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
+  of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)". The note above
+  the chart (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use). The
+  hours are those of the viewer's clock (they begin at the minute of
   the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
   and the hour of the change and the one after it name the zone's offset in their label. The chart of §9.1 in its bar
   form: named axes ("Hour (your time)", "Tokens per hour"), the tooltip with the hour (its start with the date, and its
-  end) and the exact value under the mouse, and on the keyboard – the chart takes the focus, the arrow keys, Page Up and
-  Page Down (a day), Home and End choose a bar, its tooltip shows and is read out (a live region) –, a sparkline of bars
-  on a phone and the data table with the hours and their exact values, newest first (at most 360 rows, §9.1: for 30 and
+  end) and the exact value of each line under the mouse, and on the keyboard – the chart takes the focus, the arrow
+  keys, Page Up and Page Down (a day), Home and End choose a bar, its tooltip shows and is read out (a live region) –, a
+  sparkline of stacked bars on a phone and the data table with the hours and the exact value of each line, newest
+  first (at most 360 rows, §9.1: for 30 and
   90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the
   keyboard). Loading, failure with reload and the empty state ("No data", for a range without any use) as the course
   shows them. Read when shown, when the range changes and every minute; only the user
   reads it. A person whose page lists no subscription (none of their own, none of another owner their sessions may
   use, no token file) has no course: the chart is shown alone, with the range switch of its own, and counts that
-  person's use of other people's subscriptions.
+  person's use of other people's subscriptions (`subscriptions.hours.note.own`).
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
@@ -619,7 +628,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
     ten fullest subscriptions somebody used, one row each: the name (an
     own one as in the list; a further one of another owner "Shared subscription", never its owner, its ID behind the
     copy control – ADR-703 §6, ADR-754 §9, also one the list does not hold –; another person's own one "Subscription
-    of <name>", marked "your use only"), the used share of the measured window as a bar ("no measurement of this
+    of <name>"; one of another owner outside the user's workspace marked "your use only" – a subscription of the
+    workspace, `workspace` of the hub, shows everybody of its organizations, ADR-896), the used share of the measured
+    window as a bar ("no measurement of this
     window" without a reading), the time to its reset and the three people who used most of it with their share of
     the tokens, the others as "+n" (oneself "you", an agent as "Agent of …"). On the landing page the people of a row
     take at most two lines, so ten rows stay within C2 with long names as well; a longer text is cut with an ellipsis
@@ -632,8 +643,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
     fullest, most tokens and name, and the filters use (in use, unused) and owner (my subscriptions, other
     people's: the hub's `own`).
   - **One subscription** `/subscriptions/usage/:subscription` (list `subscriptions.usage.people`): the span, the
-    measured use as a bar with the time of the reading and of the reset, that another person's subscription shows the
-    user's own use only, the total of an own subscription used by several people (tokens, the measured use as its
+    measured use as a bar with the time of the reading and of the reset, that another person's subscription outside
+    the workspace shows the user's own use only and that one of the workspace shows the use of every member of the
+    user's organizations (`subusage.workspace`, ADR-896), the total of an own or a workspace subscription used by
+    several people (tokens, the measured use as its
     share of the quota), and the people who used it, the largest share of the tokens first (search by name, order by
     share or name): person, tokens in total, the share of the tokens as a bar and "share of the quota (estimated)"
     (`≈ 30 %`, a dash without a measurement). Only on request, each behind its disclosure: the tokens by kind (input,
@@ -959,8 +972,10 @@ offer the organization and the workgroups of all of them. The closed "More filte
 counters of the hub's situations (HOT-53: `by_situation` and filter `situation`; a captured task that was never
 started has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
-hub over every organization of the user but the ones not listed – unverified, or not chosen by a saved view –,
-`exclude_org`, at most 100; while more are not listed, the listed workgroups by `wg` when at most 100, else the
+hub over every organization of the user but the ones a saved view did not choose (`exclude_org`, at most 100; whether
+this browser has verified an organization's log yet never changes a counter, owner rule 2026-12-10; the counters
+also follow a change of a task's attention record); while more are not listed, the listed workgroups by `wg` when at
+most 100, else the
 counters stay pending - dashes, no request, no error; of the workgroups a saved view
 chose one by its organization's route with `wg`, several by `GET /v1/me/tasks/counts` with `wg` repeated, at most
 100, more stay pending alike; HOME-TOTALS, rule E-58; under the hub filters of the list);
@@ -1392,7 +1407,8 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
 
 What the task has consumed, one presentation in three levels (§12.3b), read from `GET /v1/tasks/{task}/consumption`
 when the tab opens, when the task changes its state, every minute while it works (the figures grow), after a reconnect
-and with "Reload" (a failed re-read keeps the figures shown; a first read that fails is an alert):
+and with "Reload" (a failed read is an alert, also a re-read: the figures of an earlier read are not shown as current,
+owner rule 2026-12-10):
 
 - **Summary** (`consumption.summary`): first the USD equivalent at market prices (`consumption.equivalent`, ADR-477
   section 7) - the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per
@@ -1599,9 +1615,11 @@ Structure only: no prompt, answer, brief or tool call.
 The tree comes from one read (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per session; the
 titles come from the event reader as in the task lists). The order is the hub's: the tasks the user pinned first, then
 the latest activity. A pin (`PUT`/`DELETE /v1/tasks/{task}/pin`) is stored on the hub for the person (rule E-50) and
-holds in every browser; the top nodes follow the best placed task each holds, also below an orchestrator. Live: the
-`session` frames of the listed tasks join the tree at once (a new session, or a changed model of a shown one); a session of a task the read did not list that reached the
-browser after the read was sent (a task created since) reads the tree again at most once per window of the
+holds in every browser; the top nodes follow the best placed task each holds, also below an orchestrator. The page shows
+the read as it is, with the hub's figures of the head (`totals`, also over sessions a cut answer leaves out; owner rule
+2026-12-10: no live session is merged into the tree, nothing is counted in the browser). Live: a session the read does
+not show that reached the browser after the read was sent (a new session, also of a task created since) or a changed
+model of a shown one reads the tree again at most once per window of the
 monitoring overview after the last read (§9.1, `RELOAD_MS`, 15 seconds), also after a read that failed. The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level). The tree of one task is its tab "Sessions" (§5.3, the same view at the scope of the task); a task's title links
@@ -2261,8 +2279,9 @@ as before; while one is open the actions are away. German addresses the person a
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
   on "My subscriptions"), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, state, what is left
   of the binding window or "quota not readable", release or "used up until", last observed limit) and whether DFX
-  access over OpenRouter is available. Shares are what is left (`freePercent`), by the same rule as the hub's figures
-  of the page "My subscriptions" (ADR-091 §3 and §3e).
+  access over OpenRouter is available. Shares and the time named are the hub's (`free_percent`, `release_at` of each
+  token file, by the rule of the figures of the page "My subscriptions", ADR-091 §3 and §3e; owner rule 2026-12-10:
+  never computed on the browser's clock). The section reads again while it is open.
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
 - Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), step P2): the

@@ -1,15 +1,19 @@
-// U-WEB-ui-charts (SUB-HOURS): a bar chart – every point a bar from its time for `bars` seconds. The shared parts
-// (`bars.ts`: the time axis up to the end of the last bar, the bar the cursor stands in, the keys that move from bar to
-// bar, the rectangles of a sparkline), the uPlot chart as bars with named axes whose tooltip names the bar under the
+// U-WEB-ui-charts (SUB-HOURS, ADR-896): a bar chart – every point a bar from its time for `bars` seconds, several series
+// stacked. The shared parts (`bars.ts`: the time axis up to the end of the last bar, the bar the cursor stands in, the
+// keys that move from bar to bar, the rectangles of a sparkline, the stacking), the uPlot chart as bars with named axes
+// whose tooltip names the bar under the
 // cursor and that takes the focus – the arrow keys, Home and End choose a bar, its tooltip is read out, leaving hides it
 // – and the sparkline of a phone. uPlot itself is replaced here (drawn in the browser specs).
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
-import { BAR_PAGE, barIndex, barKey, barRange, sparkBars } from '../../src/ui/charts/bars';
+import { BAR_PAGE, barIndex, barKey, barRange, sparkBars, stacked } from '../../src/ui/charts/bars';
 import { Sparkline } from '../../src/ui/charts/Sparkline';
 import type { ChartProps } from '../../src/ui/charts/types';
-import UPlotChart, { pointIndex, xRange } from '../../src/ui/charts/UPlotChart';
+import UPlotChart, { aligned, barValue, pointIndex, xRange } from '../../src/ui/charts/UPlotChart';
+
+/** The legend value of a series as uPlot asks for it: the plot, the raw value, the series and the point. */
+type LegendValue = (plot: unknown, raw: number | null, series: number, index: number | null) => string;
 
 interface Series {
   label?: string;
@@ -128,6 +132,84 @@ describe('the parts of a bar chart', () => {
   it('draws the used bars of a sparkline as one path', () => {
     expect(sparkBars([10, 0, 5, null], 10, 120, 32)).toBe('M0.0 32 V0.0 H30.0 V32 Z M60.0 32 V16.0 H90.0 V32 Z');
     expect(sparkBars([], 1, 120, 32)).toBe('');
+  });
+
+  it('stacks several series: each top the sum of its value and those of the later series', () => {
+    // ADR-896: one part per line of the course, the first line on top, the whole bar the sum of all
+    expect(
+      stacked([
+        [3, 0, null, 1],
+        [2, 4, 1, null],
+        [1, 0, 0, 5],
+      ]),
+    ).toEqual([
+      [6, 4, 1, 6],
+      [3, 4, 1, 5],
+      [1, 0, 0, 5],
+    ]);
+    // one series keeps its values (a missing one counts 0); a series shorter than the others counts 0 after its end
+    expect(stacked([[1, null, 3]])).toEqual([[1, 0, 3]]);
+    expect(stacked([[1], [2, 2]])).toEqual([
+      [3, 2],
+      [2, 2],
+    ]);
+    expect(stacked([])).toEqual([]);
+  });
+});
+
+describe('the bars of several series', () => {
+  /** Three hours of two lines: the workspace's and the user's own use of other subscriptions. */
+  const TWO: ChartData = {
+    x: [0, 3600, 7200],
+    series: [
+      { metric: 'workspace:claude', values: [1000, 0, 30] },
+      { metric: 'other:claude', values: [250, 5, 7] },
+    ],
+  };
+  const two = () => props({ data: TWO, labels: ['DFX Workspace · Claude', 'Other subscriptions (your use) · Claude'] });
+
+  it('are stacked in uPlot, the legend and the tooltip with the value of each series', () => {
+    plots.length = 0;
+    render(<UPlotChart {...two()} />);
+    const [{ options, data, over, plot }] = plots as [(typeof plots)[number]];
+    // the tops of the stacked bars: the first series over the second, its top the sum of both
+    expect(data).toEqual([
+      [0, 3600, 7200],
+      [1250, 5, 37],
+      [250, 5, 7],
+    ]);
+    expect(aligned(two())).toEqual(data);
+    // each in the colour of its position, as the course draws its lines
+    expect(options.series.slice(1).map((series) => series.fill)).toEqual(['#1d4ed8', '#b45309']);
+    // the legend names the value of the series, not the top of its bar
+    const legend = options.series.slice(1).map((series) => (series as { value: LegendValue }).value);
+    expect(legend[0]!(plot, 1250, 1, 0)).toBe('1000 tokens');
+    expect(legend[1]!(plot, 250, 2, 0)).toBe('250 tokens');
+    expect(legend[0]!(plot, null, 1, null)).toBe('–');
+    expect(legend[1]!(plot, 5, 2, 99)).toBe('–');
+    act(() => (plot as { setCursor: (cursor: object) => void }).setCursor({ left: 300, top: 50 }));
+    const tooltip = over.querySelector('[role="tooltip"]') as HTMLDivElement;
+    expect(tooltip.textContent).toBe(
+      'hour 0\nDFX Workspace · Claude: 1000 tokens\nOther subscriptions (your use) · Claude: 250 tokens',
+    );
+    // the values of a chart of lines are not stacked
+    expect(aligned({ ...two(), bars: undefined })).toEqual([TWO.x, TWO.series[0]!.values, TWO.series[1]!.values]);
+    expect(barValue(two(), 1, 2)).toBe(7);
+    expect(barValue(two(), 2, 0)).toBeNull();
+  });
+
+  it('are stacked in the sparkline of a phone on the scale of the highest bar', () => {
+    render(<Sparkline {...two()} emptyLabel="–" />);
+    const bars = screen.getByTestId('monitoring.chart.sparkline').querySelectorAll('[data-part="bars"]');
+    expect([...bars].map((bar) => bar.getAttribute('fill'))).toEqual(['#1d4ed8', '#b45309']);
+    // 1250 tokens fill the box; the second series' part of it is the lower fifth
+    expect(bars[0]).toHaveAttribute('d', sparkBars([1250, 5, 37], 1250, 120, 32));
+    expect(bars[1]).toHaveAttribute('d', sparkBars([250, 5, 7], 1250, 120, 32));
+    expect(bars[0]!.getAttribute('d')).toMatch(/^M0\.0 32 V0\.0 H40\.0 V32 Z/);
+    // labelled with the newest value of each series, not with the tops
+    expect(screen.getByRole('img')).toHaveAccessibleName(
+      'DFX Workspace · Claude: 30 tokens · Other subscriptions (your use) · Claude: 7 tokens',
+    );
   });
 });
 

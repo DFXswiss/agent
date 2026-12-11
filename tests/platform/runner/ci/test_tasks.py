@@ -45,6 +45,9 @@ def test_settings(home: Path) -> None:
         {"socket": 5, "gid": 1},
         {"socket": "/x", "gid": 1, "spool": "relative"},
         {"socket": "/x", "gid": 1, "spool": 5},
+        {"socket": "/x", "gid": 1, "spool": "/x\u0000"},
+        {"socket": "/x", "gid": 1, "images": "relative"},
+        {"socket": "/x", "gid": 1, "images": 5},
         {"socket": "/x", "gid": 1, "merge_gate": "example-org/example-repo"},
         {"socket": "/x", "gid": 1, "merge_gate": ["no-slash"]},
     ):
@@ -61,6 +64,10 @@ def test_settings(home: Path) -> None:
     )
     assert tasks.gated(home, "example-org/EXAMPLE-repo")
     assert not tasks.gated(home, "example-org/other")
+    _write(home, {"socket": "/run/ci.sock", "gid": 20, "spool": "/var/spool", "images": "/var/images"})
+    assert tasks.settings(home) == tasks.AreaSettings(
+        Path("/run/ci.sock"), 20, Path("/var/spool"), (), Path("/var/images")
+    )
 
 
 def test_the_login_the_gate_counts_is_the_one_the_controller_named() -> None:
