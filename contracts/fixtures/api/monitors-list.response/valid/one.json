@@ -35,5 +35,14 @@
       "wakes_last_hour": 1,
       "cost_today_micro_usd": 1200
     }
-  ]
+  ],
+  "total": 1,
+  "by_state": {
+    "running": 1,
+    "degraded": 0,
+    "stale": 0,
+    "paused": 0,
+    "off": 0
+  },
+  "truncated": false
 }

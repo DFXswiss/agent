@@ -48,5 +48,10 @@
   "task.unnamed": "Open the task",
   "row.interval": "Interval {duration}",
   "row.last-run": "Last run",
-  "row.open-hits": "Open hits: {count}"
+  "row.open-hits": "Open hits: {count}",
+  "figure.total": "All",
+  "sort.newest": "Newest change first",
+  "sort.state": "By state",
+  "truncated": "Showing the {shown} most recently changed of {total} monitors.",
+  "chip": "Monitor: {state}"
 }

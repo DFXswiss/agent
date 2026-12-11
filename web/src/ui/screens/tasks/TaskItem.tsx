@@ -7,7 +7,8 @@
 // names `no_pr_at` for carries the badge "No PR" ("kein PR") once the row's clock reaches that time, with the time as
 // tooltip: ten minutes after its first change of a repository without a pull request (contracts/changes/DRAFT-PR.md).
 // The working modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098
-// section 3) – in the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each
+// section 3) – in the task lists and the situation view alike; a monitor's task then carries the chip with the state
+// word of the hub's `monitor_state` (`MonitorChip`, ADR-940 section 8). Below the title the ticket fields of ADR-107, each
 // with its name:
 // "Ticket: Begun" (the status, a person's bookkeeping, never a state of the agent), urgency, the person and the topic
 // when set (their names come in the item).
@@ -36,6 +37,7 @@ import { useAppEnv } from '../../shell/context';
 import { AnalysisBadge } from '../../analysis/AnalysisBadge';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { ModeChips } from '../../modes/ModeChips';
+import { MonitorChip } from '../../monitors/parts';
 import { knownPersonName } from '../../names/names';
 import { sameTitle, useOwner, useTitle } from './hooks';
 import { StatusBadge, UrgencyBadge } from './tickets';
@@ -201,6 +203,7 @@ function Columns({
       <TaskTitle title={title} overview={item.overview === true} />
       <AgentName row={row} ids={agentIds} className="text-sm text-gray-700" />
       <ModeChips row={row} testId="tasks.row.modes" />
+      <MonitorChip row={row} testId="tasks.row.monitor" />
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
         {!card && <StatusBadge row={row} testId="tasks.row.status" />}
         <UrgencyBadge row={row} testId="tasks.row.urgency" />

@@ -1,9 +1,11 @@
 // The web views of monitors (ADR-940 P4): the monitor block of the task page (left out for a task without a monitor,
-// the hub's values, pause and resume for writers, the failures), and the page "Monitors" with its first rows and the
-// full list with a filter by state. Every value shown is the hub's answer.
+// the hub's values, pause and resume for writers, the failures), the chip of a monitor's task in the task list, and the
+// page "Monitors" with the hub's figures and its first rows, and the full list with its search, order, filter by state
+// and the line of a cut list. Every value shown is the hub's answer.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
+import { type Monitor, MONITOR_STATES, rowMonitorState } from '../../src/core/monitors/monitors';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -14,6 +16,7 @@ import {
   selectTasks,
 } from '../../src/ui/screens/monitors/MonitorsScreen';
 import { routes } from '../../src/ui/screens/monitors/routes';
+import { TaskItem } from '../../src/ui/screens/tasks/TaskItem';
 import { TaskMonitor } from '../../src/ui/task-tabs/details/TaskMonitor';
 import { monitor } from '../core/monitors/fixture';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -163,6 +166,55 @@ describe('the monitor block of the task page', () => {
   });
 });
 
+/** The hub's answer of `GET /v1/monitors`: the listed monitors and the hub's figures (by default those of the list). */
+function listed(monitors: readonly Monitor[], figures: Record<string, unknown> = {}) {
+  const by_state = Object.fromEntries(
+    MONITOR_STATES.map((state) => [state, monitors.filter((item) => item.state === state).length]),
+  );
+  return { monitors, total: monitors.length, by_state, truncated: false, ...figures };
+}
+
+describe('the chip of a monitor in the task list', () => {
+  async function row(fields: Record<string, unknown>, locale: 'en' | 'de' = 'en') {
+    const t = await taskWorld();
+    const element = (
+      <TaskItem
+        item={{
+          org: t.org,
+          row: taskRow(t, fields) as TaskRow,
+          title: { status: 'verified', text: 'Watch payouts' },
+          owner: 'Ada',
+          workgroup: null,
+          now: Date.parse('2026-11-21T12:00:00.000Z'),
+          attention: undefined,
+        }}
+      />
+    );
+    mount(t, [{ path: '/', element }], '/', locale);
+    await waitFor(() => expect(screen.getByTestId('tasks.row.title')).toBeVisible());
+  }
+
+  it("shows the state word of the hub's monitor_state with its tone", async () => {
+    await row({ monitor_state: 'stale' });
+    const chip = screen.getByTestId('tasks.row.monitor.state');
+    expect(chip).toHaveTextContent('Monitor: Silent');
+    expect(chip).toHaveAttribute('data-tone', 'warn');
+    expect(chip).toHaveAttribute('data-state', 'stale');
+  });
+
+  it('speaks the language of the page', async () => {
+    await row({ monitor_state: 'degraded' }, 'de');
+    expect(screen.getByTestId('tasks.row.monitor.state')).toHaveTextContent('Monitor: Gestört');
+  });
+
+  it('is left out for a task without a monitor, from an older hub and for a value off the contract', async () => {
+    await row({});
+    expect(screen.queryByTestId('tasks.row.monitor')).toBeNull();
+    expect(rowMonitorState({ monitor_state: 'lost' })).toBeNull();
+    expect(rowMonitorState({ monitor_state: 'off' })).toBe('off');
+  });
+});
+
 describe('the page "Monitors"', () => {
   const many = (count: number) =>
     Array.from({ length: count }, (_, index) =>
@@ -185,8 +237,9 @@ describe('the page "Monitors"', () => {
     return { t, router };
   }
 
-  it('shows the first ten rows and leads to the full list', async () => {
-    const { router } = await page('/monitors', () => ({ monitors: many(12) }));
+  it("opens with the hub's six figures, shows the first ten rows and leads to the full list", async () => {
+    const by_state = { running: 200, degraded: 3, stale: 1, paused: 0, off: 46 };
+    const { router } = await page('/monitors', () => listed(many(12), { total: 250, by_state, truncated: true }));
     expect(screen.getByTestId('monitors.loading')).toBeInTheDocument();
     const rows = await screen.findAllByTestId('monitors.row.item');
     expect(rows).toHaveLength(10);
@@ -194,8 +247,72 @@ describe('the page "Monitors"', () => {
     expect(within(rows[0]!).getByTestId('monitors.task')).toHaveTextContent('Open the task');
     expect(within(rows[0]!).getByTestId('monitors.interval')).toHaveTextContent('Interval 3 min');
     expect(within(rows[0]!).getByTestId('monitors.open-hits')).toHaveTextContent('Open hits: 1');
+    // the figures are the hub's, not counts of the listed rows
+    const figures = within(screen.getByTestId('monitors.overview.figures'));
+    expect(figures.getByTestId('monitors.overview.figure.total')).toHaveTextContent('All250');
+    expect(figures.getByTestId('monitors.overview.figure.running')).toHaveTextContent('Running200');
+    expect(figures.getByTestId('monitors.overview.figure.degraded')).toHaveTextContent('Degraded3');
+    expect(figures.getByTestId('monitors.overview.figure.stale')).toHaveTextContent('Silent1');
+    expect(figures.getByTestId('monitors.overview.figure.paused')).toHaveTextContent('Paused0');
+    expect(figures.getByTestId('monitors.overview.figure.off')).toHaveTextContent('Off46');
+    expect(screen.getByTestId('monitors.overview.figure.degraded').querySelector('[data-tone]')).toHaveAttribute(
+      'data-tone',
+      'bad',
+    );
+    // a state without a monitor stands without a tone
+    expect(screen.getByTestId('monitors.overview.figure.paused').querySelector('[data-tone]')).toHaveAttribute(
+      'data-tone',
+      'neutral',
+    );
+    expect(screen.getByTestId('monitors.overview.show-all')).toHaveTextContent('Show all 250');
     fireEvent.click(screen.getByTestId('monitors.overview.show-all'));
     await waitFor(() => expect(router.state.location.pathname).toBe('/monitors/all'));
+    expect(await screen.findByTestId('monitors.truncated')).toHaveTextContent(
+      'Showing the 12 most recently changed of 250 monitors.',
+    );
+  });
+
+  it('refuses an answer without the figures of the hub', async () => {
+    await page('/monitors', () => ({ monitors: many(1) }));
+    expect(await screen.findByTestId('monitors.error')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it('searches the full list by title, number and state word, and orders it by state', async () => {
+    let world: TaskWorld | null = null;
+    await page(
+      '/monitors/all',
+      () => {
+        const { org, wg } = world!;
+        const at = { org_id: org, wg_id: wg };
+        return listed([
+          monitor(at),
+          monitor({ ...at, task_id: OTHER, state: 'paused', reason: 'person' }),
+          monitor({ ...at, task_id: GONE, state: 'degraded', reason: 'timeout' }),
+        ]);
+      },
+      (setup) => {
+        world = setup;
+        putTasks(setup.store, [
+          taskRow(setup, { number: 12 }) as TaskRow,
+          taskRow(setup, { task_id: OTHER, number: 13 }) as TaskRow,
+        ]);
+        putEvents(setup.store, setup.wg, [verified(setup, 'task.meta', { title: 'Watch payouts' })]);
+      },
+    );
+    await waitFor(() => expect(screen.getByTestId('monitors.all.count')).toHaveAttribute('data-count', '3'));
+    expect(screen.queryByTestId('monitors.truncated')).toBeNull();
+    expect(screen.getByRole('searchbox', { name: 'Search monitors' })).toBeInTheDocument();
+    const order = () => screen.getAllByTestId('monitors.state').map((node) => node.getAttribute('data-state'));
+    expect(order()).toEqual(['running', 'paused', 'degraded']);
+    fireEvent.change(screen.getByTestId('monitors.all.sort'), { target: { value: 'state' } });
+    await waitFor(() => expect(order()).toEqual(['running', 'degraded', 'paused']));
+    const search = screen.getByRole('searchbox', { name: 'Search monitors' });
+    fireEvent.change(search, { target: { value: 'payouts' } });
+    await waitFor(() => expect(screen.getByTestId('monitors.all.count')).toHaveAttribute('data-count', '1'));
+    fireEvent.change(search, { target: { value: '#13' } });
+    await waitFor(() => expect(order()).toEqual(['paused']));
+    fireEvent.change(search, { target: { value: 'degraded' } });
+    await waitFor(() => expect(order()).toEqual(['degraded']));
   });
 
   it('names every task by its title and number where the store holds them, and links it', async () => {
@@ -205,14 +322,12 @@ describe('the page "Monitors"', () => {
       () => {
         const { org, wg } = world!;
         const at = { org_id: org, wg_id: wg };
-        return {
-          monitors: [
-            monitor(at),
-            monitor({ ...at, task_id: OTHER, state: 'stale' }),
-            monitor({ ...at, task_id: GONE }),
-            monitor({ ...at, task_id: FAR }),
-          ],
-        };
+        return listed([
+          monitor(at),
+          monitor({ ...at, task_id: OTHER, state: 'stale' }),
+          monitor({ ...at, task_id: GONE }),
+          monitor({ ...at, task_id: FAR }),
+        ]);
       },
       (setup) => {
         world = setup;
@@ -240,7 +355,7 @@ describe('the page "Monitors"', () => {
   });
 
   it('says so when no task the user reads has a monitor', async () => {
-    await page('/monitors', () => ({ monitors: [] }));
+    await page('/monitors', () => listed([]));
     expect(await screen.findByTestId('monitors.empty')).toBeInTheDocument();
     expect(screen.queryByTestId('monitors.overview')).toBeNull();
   });
@@ -248,7 +363,7 @@ describe('the page "Monitors"', () => {
   it('shows a failed read with "Try again", and reads again', async () => {
     let fail = true;
     const { t } = await page('/monitors', () =>
-      fail ? Promise.reject(new HubError('unavailable', 503)) : { monitors: many(1) },
+      fail ? Promise.reject(new HubError('unavailable', 503)) : listed(many(1)),
     );
     expect(await screen.findByTestId('monitors.error')).toHaveAttribute('data-code', 'unavailable');
     fail = false;
@@ -259,9 +374,9 @@ describe('the page "Monitors"', () => {
   });
 
   it('lists every monitor on the full list and filters it by state', async () => {
-    await page('/monitors/all?state=paused', () => ({
-      monitors: [...many(3), monitor({ task_id: OTHER, state: 'paused', reason: 'wake_cap' })],
-    }));
+    await page('/monitors/all?state=paused', () =>
+      listed([...many(3), monitor({ task_id: OTHER, state: 'paused', reason: 'wake_cap' })]),
+    );
     await waitFor(() => expect(screen.getByTestId('monitors.all.count')).toHaveAttribute('data-count', '1'));
     expect(screen.getByTestId('monitors.state.reason')).toHaveTextContent('too many wake-ups within one hour');
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
@@ -273,7 +388,7 @@ describe('the page "Monitors"', () => {
     await page('/monitors/all', () => answer());
     expect(screen.getByTestId('monitors.loading')).toBeInTheDocument();
     await screen.findByTestId('monitors.error');
-    answer = () => ({ monitors: [] });
+    answer = () => listed([]);
     fireEvent.click(screen.getByTestId('monitors.reload'));
     expect(await screen.findByTestId('monitors.empty')).toBeInTheDocument();
   });
@@ -293,7 +408,7 @@ describe('the page "Monitors"', () => {
     await act(async () => {
       await router.navigate('/elsewhere');
     });
-    await act(async () => release({ monitors: many(1) }));
+    await act(async () => release(listed(many(1))));
     expect(screen.getByTestId('elsewhere')).toBeInTheDocument();
     expect(screen.queryByTestId('monitors.screen')).toBeNull();
   });

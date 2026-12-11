@@ -33,7 +33,7 @@
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" | `{change, user}` |
 // | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
 //   now" (no org, 2026-12-01) | `{blocker, subscription, cause}` |
-// | `monitor.alert` | "The monitor of task Y is degraded: …" / "… has had no successful run …" / "… was paused: too
+// | `monitor.alert` | "The monitor of task Y is degraded: …" / "… has reported no run for a while" / "… was paused: too
 //   many wake-ups …" / "… was paused: the daily cost cap …" / "… runs again" (ADR-940 section 7; without a known event:
 //   "The monitor of task Y reports") | `{event}` |
 //

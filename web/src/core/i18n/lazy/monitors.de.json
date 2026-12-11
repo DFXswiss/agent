@@ -39,7 +39,7 @@
   "all": "Alle Monitore",
   "title": "Monitore",
   "intro": "Die Monitore der Tasks, die du lesen darfst, die neueste Änderung zuerst.",
-  "empty": "Keine Task, die du lesen darfst, hat einen Monitor.",
+  "empty": "Kein Task, den du lesen darfst, hat einen Monitor.",
   "list.label": "Monitore",
   "all.title": "Alle Monitore",
   "all.search": "Monitore durchsuchen",
@@ -48,5 +48,10 @@
   "task.unnamed": "Task öffnen",
   "row.interval": "Intervall {duration}",
   "row.last-run": "Letzter Lauf",
-  "row.open-hits": "Offene Treffer: {count}"
+  "row.open-hits": "Offene Treffer: {count}",
+  "figure.total": "Alle",
+  "sort.newest": "Neueste Änderung zuerst",
+  "sort.state": "Nach Zustand",
+  "truncated": "Angezeigt werden die {shown} zuletzt geänderten von {total} Monitoren.",
+  "chip": "Monitor: {state}"
 }

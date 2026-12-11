@@ -120,6 +120,15 @@ TASK_FIELDS = (
     "assignee_id",
     "topic_id",
 )
+MONITOR_STATE_SQL = (
+    "SELECT CASE WHEN tm.task_id IS NOT NULL THEN coalesce(mo.state, 'running') WHEN mo.task_id IS NOT NULL THEN 'off'"
+    " END FROM (SELECT t.id AS id) x LEFT JOIN hub.monitor mo ON mo.task_id = x.id LEFT JOIN hub.task_mode tm"
+    " ON tm.task_id = x.id AND tm.mode = 'monitor' AND tm.state = 'on'"
+)
+"""SQL over a task `t`: the state of its monitor as `GET /v1/tasks/{task}/monitor` names it (ADR-940 section 8; one
+LEFT JOIN on `hub.monitor` and the mode in the row's own statement, never a read per row): the record's state while the
+mode `monitor` is on (`running` while the mode is on and no record is written yet, the defaults of
+`agent_hub.monitor.store.virtual`), `off` for a record whose mode is off, NULL for a task that never had the mode."""
 TASK_COLUMNS = (
     "t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, t.created_at, t.state_at, t.last_activity_at,"
     " t.closed_at,"
@@ -139,13 +148,15 @@ TASK_COLUMNS = (
     " (SELECT min(s.draft_missing_since) FROM hub.session s WHERE s.task_id = t.id AND t.state <> 'closed'"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed')),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
-    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL)"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL),"
+    f" ({MONITOR_STATE_SQL})"
 )
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
 the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
 completed (HOT-53; `completed_by` only when known), the "no PR" mark (contracts/changes/DRAFT-PR.md;
 `no_pr_at` only while a session reported a first change and the task has no linked pull request that is open or
-merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always)."""
+merged), the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always) and the state
+of the task's monitor (`MONITOR_STATE_SQL`; `monitor_state` only for a task that has a monitor)."""
 SESSION_FIELDS = (
     "session_id",
     "task_id",
@@ -272,7 +283,7 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found["last_change_at"] = as_json(max(state_at, activity))
     found.update(runtime(created, closed, state != CLOSED))
     found["actions"] = task_actions(state, found["analysis"], found["main_session_id"], found["agent_profile"])
-    device, vm, modes, completed_by, first_change, links, unended = row[len(TASK_FIELDS) :]
+    device, vm, modes, completed_by, first_change, links, unended, monitor = row[len(TASK_FIELDS) :]
     if device is not None:
         found["placement"] = {"device_id": str(device), "vm_id": vm}
     if modes is not None:
@@ -285,6 +296,8 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     if action is not None:
         found["waiting_action"] = action
     found["pr_links"], found["pr_open"] = links, unended
+    if monitor is not None:
+        found["monitor_state"] = monitor
     return found
 
 

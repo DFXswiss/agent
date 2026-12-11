@@ -4,7 +4,7 @@
 |---|---|
 | `GET /v1/tasks/{task}/monitor` | `task:read`: the task's monitor (`404` for a task that never had the mode) |
 | `PUT /v1/tasks/{task}/monitor` | `wg:write`: pause, resume, interval, bounds (`409 conflict` `monitor_off`) |
-| `GET /v1/monitors` | `user`: the monitors of the tasks the user reads, newest change first |
+| `GET /v1/monitors` | `user`: the monitors of the tasks the user reads, newest change first, with their figures |
 | `PUT /v1/device/tasks/{task}/monitor/runs/{run}` | `device:wg`: the report of a run ordered for the device |
 | `PUT /v1/device/tasks/{task}/monitor/wakes/{wake}` | `device:wg`: the wake was delivered to the session |
 
@@ -179,22 +179,47 @@ async def put_task_monitor(
     return {"monitor": record}
 
 
+LISTED_STATE = f"CASE WHEN tm.task_id IS NULL THEN '{store.OFF}' ELSE m.state END"
+"""SQL over a monitor `m` and the row `tm` of its mode while that is on: the state the API names (`off` while the mode
+is off), as `read` names it."""
+LISTED_FROM = (
+    "hub.monitor m JOIN hub.task t ON t.id = m.task_id LEFT JOIN hub.task_mode tm ON tm.task_id = m.task_id"
+    f" AND tm.mode = '{store.MODE}' AND tm.state = 'on' WHERE t.wg_id = ANY(%s)"
+)
+"""The monitors of the tasks of the workgroups given as the parameter."""
+
+
+def listed(connection: Any, user: UUID, now: datetime) -> dict[str, Any]:
+    """The answer of `GET /v1/monitors`: the newest `LIST_MAX` monitors of the tasks the user reads, the `total` of
+    those monitors, their number per state (`by_state`, the state as `read` names it) and `truncated` when the list
+    leaves some out - all from the database at request time, with one readability rule for the items and the figures
+    (`task:read` on the task's workgroup, asked once per workgroup)."""
+    wgs = connection.execute(
+        "SELECT DISTINCT t.wg_id FROM hub.monitor m JOIN hub.task t ON t.id = m.task_id ORDER BY t.wg_id"
+    ).fetchall()
+    readable = [wg for (wg,) in wgs if rights.can(connection, user, rights.TASK_READ, wg_id=wg)]
+    by_state = dict.fromkeys((store.RUNNING, store.DEGRADED, store.STALE, store.PAUSED, store.OFF), 0)
+    for state, count in connection.execute(
+        f"SELECT {LISTED_STATE}, count(*) FROM {LISTED_FROM} GROUP BY 1", (readable,)
+    ).fetchall():
+        by_state[state] += count
+    rows = connection.execute(
+        f"SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM {LISTED_FROM}"
+        " ORDER BY m.updated_at DESC, m.task_id DESC LIMIT %s",
+        (readable, LIST_MAX),
+    ).fetchall()
+    monitors = [read(connection, TaskRow(*found), now) for found in rows]
+    total = sum(by_state.values())
+    return {"monitors": monitors, "total": total, "by_state": by_state, "truncated": total > len(monitors)}
+
+
 @router.get("/v1/monitors", auth="browser", right="user", read_resource="monitors")
 async def list_monitors(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user, now = cast(UUID, principal.principal_id), context.clock()
 
     def run() -> dict[str, Any]:
         with context.pool.connection() as connection:
-            rows = connection.execute(
-                "SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM hub.monitor m JOIN hub.task t"
-                " ON t.id = m.task_id ORDER BY m.updated_at DESC, m.task_id DESC"
-            ).fetchall()
-            listed: list[dict[str, Any]] = []
-            for found in rows:
-                task = TaskRow(*found)
-                if len(listed) < LIST_MAX and rights.can(connection, user, rights.TASK_READ, wg_id=task.wg_id):
-                    listed.append(read(connection, task, now))
-            return {"monitors": listed}
+            return listed(connection, user, now)
 
     return await asyncio.to_thread(run)
 

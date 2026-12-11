@@ -228,7 +228,8 @@ run:
 | operation (`write`) | `monitor.configure {interval_s}` | the session | sets the interval (§3), never a brake |
 | route | `GET /v1/tasks/{task}/monitor` | `task:read` | state, reason, interval, bounds, last run, last success, last hit, open hits (digest, severity, opened_at), wakes in the last hour, cost of the day, check version |
 | route | `PUT /v1/tasks/{task}/monitor` | `wg:write` | `{paused?, interval_s?, wakes_per_hour?, daily_cost_cap_micro_usd?}`; audited `monitor.update` |
-| route | `GET /v1/monitors` | `user` | the monitors of the tasks the user may read, newest first, each with the fields of the task page's overview |
+| route | `GET /v1/monitors` | `user` | the monitors of the tasks the user may read, newest first (at most 100), each with the fields of the task page's overview; the hub's `total`, the counts per state (`by_state`) and `truncated` over all of them |
+| task row | `monitor_state` | `task:read` | the state of the task's monitor in every task row (task lists, task, frames), read in the row's statement with one LEFT JOIN on `hub.monitor` and the mode; absent for a task that never had the mode |
 | device route | `PUT /v1/device/tasks/{task}/monitor/runs/{run}` | `device:wg` | the report of a run (§3); answers the wake order if any; audited `monitor.run` |
 | device route | `PUT /v1/device/tasks/{task}/monitor/wakes/{wake}` | `device:wg` | the wake was delivered; audited `monitor.delivered` |
 | device route (P2) | `PUT /v1/device/tasks/{task}/monitor/check` | `device:wg` | the outcome of an executing `monitor.set_check` with the sealed version |
@@ -237,7 +238,9 @@ run:
 | device state | section `monitor` | – | runs to execute and wake orders (P1); orchestrator notices to deliver (P3) |
 
 The agent tool adds `task create --monitor [INTERVAL]`, `task pause|resume --task ID` and `monitor list|show --task ID`,
-with rows in `agent-parity.md`. The web shows the monitor's state, last run, last hit and open hits on the task page. The page "Monitors" is the full list on request ([ADR-796](796-calm-pages.md)).
+with rows in `agent-parity.md`. The web shows the monitor's state, last run, last hit and open hits on the task page, and the chip with the state word
+of `monitor_state` on a monitor's task in the task list. The page "Monitors" opens with the hub's figures and the
+newest ten rows; its full list is on request ([ADR-796](796-calm-pages.md)).
 
 ### 9. Records (hub migration of P1)
 
@@ -280,7 +283,7 @@ A session of a monitor:
 | P1 (this pull request) | ADR; the catalogue entry (test-only, `test: true`, until P2); hub migration; records; the hub's decisions (schedule, new/changed/cleared, wake orders, brakes, stale sweep, `monitor.alert`); the person routes, the run report and the wake delivery of §8; device state section `monitor`; contracts; harness brief; tests | – |
 | P2 | The four operations (contracts, classes, profiles) and their device routes; runner and guest: the run in the session VM (account `agent-monitor`, socket, bounds), sealing and opening, the report, the wake delivery with the hits as prompt, placing the main session for a run; the catalogue entry offered everywhere (`test: false`) | P1 |
 | P3 | Orchestrator: `hub.monitor_notice` and its delivery as platform prompts of the hosted orchestrator, `PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`, `task pause|resume`, `monitor list|show`, `task create --monitor`, the orchestrator guide's routing of monitor questions from Telegram | P1, P2 |
-| P4 | Web: the task page's monitor block, the chip in the task list, the page "Monitors", the text of `monitor.alert` | P1 |
+| P4 | Web: the task page's monitor block, the chip in the task list (the hub's task row field `monitor_state`), the page "Monitors" with the figures of `GET /v1/monitors` (`total`, `by_state`, `truncated`), the text of `monitor.alert` | P1 |
 
 Until P2 the mode is offered only on hubs configured for tests. A monitor there records its settings and shows
 `running` without a check version, and the hub orders no run.

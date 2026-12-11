@@ -73,6 +73,9 @@ export interface TaskRow {
    *  (contracts/changes/PR-LINKS.md); absent from an older hub. */
   readonly pr_links?: number;
   readonly pr_open?: number;
+  /** The state of the task's monitor as the hub names it (ADR-940 section 8; `core/monitors` `rowMonitorState`); absent
+   *  for a task that never had the mode monitor and from an older hub. */
+  readonly monitor_state?: string;
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */

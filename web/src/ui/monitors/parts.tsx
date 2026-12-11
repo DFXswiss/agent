@@ -1,7 +1,9 @@
-// The parts the monitor block of the task page and the page "Monitors" share (ADR-940 P4): the state in words with
-// its tone and the hub's reason, and a time of the hub or "never". Every value is the hub's (`core/monitors`).
+// The parts the monitor block of the task page, the page "Monitors" and the task list share (ADR-940 P4): the state in
+// words with its tone and the hub's reason, the chip of a monitor's task, and a time of the hub or "never". Every value
+// is the hub's (`core/monitors`).
 import '../../core/i18n/lazy/monitors';
-import type { Monitor, MonitorState } from '../../core/monitors/monitors';
+import { type Monitor, type MonitorState, rowMonitorState } from '../../core/monitors/monitors';
+import type { TaskRow } from '../../core/store/slices/tasks';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import type { Tone } from '../calm/tone';
@@ -32,6 +34,24 @@ export function MonitorStateLabel({ monitor, testId }: { readonly monitor: Monit
           {t(`monitors.reason.${monitor.reason}`)}
         </span>
       )}
+    </span>
+  );
+}
+
+/** The chip of a monitor's task in the task list: the state word of the hub's `monitor_state` with its tone (the
+ *  state label of `ui/calm`); nothing for a task without a monitor. */
+export function MonitorChip({ row, testId }: { readonly row: TaskRow; readonly testId: string }) {
+  const { t } = useI18n();
+  const state = rowMonitorState(row);
+  if (state === null) return null;
+  return (
+    <span className="self-start text-xs" data-testid={testId}>
+      <StateLabel
+        label={t('monitors.chip', { state: t(`monitors.state.${state}`) })}
+        tone={MONITOR_TONE[state]}
+        code={state}
+        testId={`${testId}.state`}
+      />
     </span>
   );
 }

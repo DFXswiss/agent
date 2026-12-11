@@ -1,6 +1,8 @@
 // The page "Monitors" (ADR-940 P4, section 8: "the page Monitors is the full list on request", calm pages ADR-796): the
 // monitors of the tasks the user reads (`GET /v1/monitors`, the newest change first, at most 100). The landing page
-// `/monitors` shows the first ten rows and "Show all" leads to the full list `/monitors/all` with a filter by state.
+// `/monitors` opens with the hub's six figures (`total` and the number per state, C14), the first ten rows and "Show
+// all {total}"; the full list `/monitors/all` has the search (task title or number, state word), the order (the hub's,
+// or by state), the filter by state and, when the hub's list leaves monitors out (`truncated`), the line that says so.
 // A row names the task as a link to the task page (the hub's `org_id` and `task_id`; its title and number where the
 // store holds them), the state in
 // words with the hub's reason, the interval, the last run and the number of open hits - the hub's values, nothing
@@ -11,19 +13,19 @@ import '../../../core/i18n/lazy/monitors';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import { loadMonitors, MONITOR_STATES, type Monitor } from '../../../core/monitors/monitors';
+import { loadMonitors, MONITOR_STATES, type Monitor, type MonitorList } from '../../../core/monitors/monitors';
 import { formatDuration } from '../../../core/monitoring/units';
 import type { Selector, StoreState } from '../../../core/store/store';
 import { selectTitle } from '../../../core/tasks/directory';
 import { sendErrorCode } from '../../../core/tasks/send';
 import type { FilterDef } from '../../calm/FilterBar';
-import { FullListPage } from '../../calm/FullListPage';
-import { Overview, OverviewList } from '../../calm/Overview';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { type Figure, Overview, OverviewList } from '../../calm/Overview';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
-import { MonitorStateLabel, MonitorTime } from '../../monitors/parts';
+import { MONITOR_TONE, MonitorStateLabel, MonitorTime } from '../../monitors/parts';
 import { useAppEnv } from '../../shell/context';
 
 export const MONITORS = '/monitors';
@@ -45,7 +47,7 @@ export interface MonitorItem {
 
 type Read =
   | { readonly status: 'loading' }
-  | { readonly status: 'ready'; readonly monitors: readonly Monitor[] }
+  | { readonly status: 'ready'; readonly list: MonitorList }
   | { readonly status: 'error'; readonly code: string };
 
 /** `GET /v1/monitors` when the page opens, after a reconnect and on `again` (module comment). */
@@ -62,7 +64,7 @@ export function useMonitors(): { readonly read: Read; readonly again: () => void
       if (live) setRead(value);
     };
     loadMonitors(app.tasks).then(
-      (monitors) => done({ status: 'ready', monitors }),
+      (list) => done({ status: 'ready', list }),
       (failure: unknown) => done({ status: 'error', code: sendErrorCode(failure) }),
     );
     return () => {
@@ -180,7 +182,7 @@ function Status({ read, again }: { readonly read: Read; readonly again: () => vo
       </div>
     );
   }
-  if (read.monitors.length > 0) return null;
+  if (read.list.monitors.length > 0) return null;
   return (
     <p className="text-sm text-gray-600" data-testid="monitors.empty">
       {t('monitors.empty')}
@@ -190,10 +192,46 @@ function Status({ read, again }: { readonly read: Read; readonly again: () => vo
 
 const NONE: readonly Monitor[] = [];
 
+/** The summary of the landing page: the hub's `total` and its number per state (six figures, ADR-796 C14). */
+function useFigures(list: MonitorList): readonly Figure[] {
+  const { t, locale } = useI18n();
+  return useMemo(
+    () => [
+      { id: 'total', label: t('monitors.figure.total'), value: formatNumber(list.total, locale) },
+      ...MONITOR_STATES.map((state) => ({
+        id: state,
+        label: t(`monitors.state.${state}`),
+        value: formatNumber(list.byState[state], locale),
+        // a broken or silent monitor stands out while there is one
+        ...(list.byState[state] > 0 && { tone: MONITOR_TONE[state] }),
+      })),
+    ],
+    [list, t, locale],
+  );
+}
+
+/** The figures and the first rows of the hub's list, with "Show all {total}". */
+function Landing({ list, items }: { readonly list: MonitorList; readonly items: readonly MonitorItem[] }) {
+  const { t } = useI18n();
+  const figures = useFigures(list);
+  return (
+    <Overview figures={figures} total={list.total} allTo={MONITORS_ALL} testId="monitors.overview">
+      <OverviewList<MonitorItem>
+        items={items}
+        getKey={itemKey}
+        Row={MonitorRow}
+        rowAttributes={itemAttributes}
+        label={t('monitors.list.label')}
+        testId="monitors.row"
+      />
+    </Overview>
+  );
+}
+
 export function MonitorsScreen() {
   const { t } = useI18n();
   const { read, again } = useMonitors();
-  const items = useItems(read.status === 'ready' ? read.monitors : NONE);
+  const items = useItems(read.status === 'ready' ? read.list.monitors : NONE);
   return (
     <main className={MAIN} data-testid="monitors.screen">
       <header className="flex flex-col gap-1">
@@ -201,18 +239,7 @@ export function MonitorsScreen() {
         <p className="text-sm text-gray-700">{t('monitors.intro')}</p>
       </header>
       <Status read={read} again={again} />
-      {items.length > 0 && (
-        <Overview total={items.length} allTo={MONITORS_ALL} testId="monitors.overview">
-          <OverviewList<MonitorItem>
-            items={items}
-            getKey={itemKey}
-            Row={MonitorRow}
-            rowAttributes={itemAttributes}
-            label={t('monitors.list.label')}
-            testId="monitors.row"
-          />
-        </Overview>
-      )}
+      {read.status === 'ready' && items.length > 0 && <Landing list={read.list} items={items} />}
     </main>
   );
 }
@@ -220,10 +247,27 @@ export function MonitorsScreen() {
 const matchesState = (item: MonitorItem, values: Readonly<Record<string, string>>): boolean =>
   values.state === '' || item.monitor.state === values.state;
 
+/** The line that says the hub's list leaves monitors out (`truncated`). */
+function CutNote({ list }: { readonly list: MonitorList }) {
+  const { t, locale } = useI18n();
+  return (
+    <p className="text-sm text-gray-700" role="note" data-testid="monitors.truncated">
+      {t('monitors.truncated', {
+        shown: formatNumber(list.monitors.length, locale),
+        total: formatNumber(list.total, locale),
+      })}
+    </p>
+  );
+}
+
+const STATE_RANK: Readonly<Record<string, number>> = Object.fromEntries(
+  MONITOR_STATES.map((state, rank) => [state, rank]),
+);
+
 export function MonitorsAllScreen() {
   const { t } = useI18n();
   const { read, again } = useMonitors();
-  const items = useItems(read.status === 'ready' ? read.monitors : NONE);
+  const items = useItems(read.status === 'ready' ? read.list.monitors : NONE);
   const filters = useMemo<readonly FilterDef[]>(
     () => [
       {
@@ -232,6 +276,28 @@ export function MonitorsAllScreen() {
         options: MONITOR_STATES.map((state) => ({ value: state, label: t(`monitors.state.${state}`) })),
       },
     ],
+    [t],
+  );
+  const sorts = useMemo<readonly SortDef<MonitorItem>[]>(
+    () => [
+      // the hub's order (the newest change first): the list is given in it and a stable sort keeps it
+      { id: 'newest', label: t('monitors.sort.newest'), compare: () => 0 },
+      {
+        id: 'state',
+        label: t('monitors.sort.state'),
+        compare: (a, b) => STATE_RANK[a.monitor.state]! - STATE_RANK[b.monitor.state]!,
+      },
+    ],
+    [t],
+  );
+  // the search finds a row by the task's title or number and by the state word it shows
+  const text = useCallback(
+    (item: MonitorItem): string =>
+      [
+        item.task.title ?? '',
+        item.task.number === null ? '' : t('monitors.task', { number: item.task.number }),
+        t(`monitors.state.${item.monitor.state}`),
+      ].join(' '),
     [t],
   );
   return (
@@ -243,8 +309,12 @@ export function MonitorsAllScreen() {
       getKey={itemKey}
       Row={MonitorRow}
       rowAttributes={itemAttributes}
+      text={text}
+      searchLabel={t('monitors.all.search')}
+      sorts={sorts}
       filters={filters}
       matches={matchesState}
+      {...(read.status === 'ready' && read.list.truncated && { intro: <CutNote list={read.list} /> })}
       ready={read.status === 'ready'}
       empty={<Status read={read} again={again} />}
       testId="monitors.all"

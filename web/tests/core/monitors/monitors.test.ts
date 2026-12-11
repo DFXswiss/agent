@@ -94,16 +94,47 @@ describe('the requests', () => {
     await expect(setMonitorPaused(context(client), TASK, true)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
-  it("lists the user's monitors in the hub's order and leaves out items off the contract", async () => {
+  it("lists the user's monitors in the hub's order with the hub's figures and leaves out items off the contract", async () => {
     const client = new FakeClient();
-    client.on('GET /v1/monitors', () => fixture('monitors-list.response/valid/one.json'));
-    expect(await loadMonitors(context(client))).toEqual(fixture('monitors-list.response/valid/one.json').monitors);
+    const one = fixture('monitors-list.response/valid/one.json');
+    client.on('GET /v1/monitors', () => one);
+    expect(await loadMonitors(context(client))).toEqual({
+      monitors: one.monitors,
+      total: 1,
+      byState: { running: 1, degraded: 0, stale: 0, paused: 0, off: 0 },
+      truncated: false,
+    });
     client.on('GET /v1/monitors', () => fixture('monitors-list.response/valid/none.json'));
-    expect(await loadMonitors(context(client))).toEqual([]);
+    expect((await loadMonitors(context(client))).monitors).toEqual([]);
     const other = monitor({ task_id: '0190f000-0000-7000-8000-00000000000d' });
-    client.on('GET /v1/monitors', () => ({ monitors: [monitor(), { state: 'x' }, other] }));
-    expect(await loadMonitors(context(client))).toEqual([monitor(), other]);
-    for (const answer of [null, { monitors: 'all' }]) {
+    const by_state = { running: 150, degraded: 1, stale: 2, paused: 3, off: 4 };
+    client.on('GET /v1/monitors', () => ({
+      monitors: [monitor(), { state: 'x' }, other],
+      total: 160,
+      by_state: { ...by_state, extra: 9 },
+      truncated: true,
+    }));
+    // the figures are the hub's: never counted from the items
+    expect(await loadMonitors(context(client))).toEqual({
+      monitors: [monitor(), other],
+      total: 160,
+      byState: by_state,
+      truncated: true,
+    });
+    const figures = {
+      total: 0,
+      by_state: fixture('monitors-list.response/valid/none.json').by_state,
+      truncated: false,
+    };
+    for (const answer of [
+      null,
+      { ...figures, monitors: 'all' },
+      { monitors: [] },
+      { ...figures, monitors: [], total: -1 },
+      { ...figures, monitors: [], truncated: 'no' },
+      { ...figures, monitors: [], by_state: null },
+      { ...figures, monitors: [], by_state: { ...by_state, stale: undefined } },
+    ]) {
       client.on('GET /v1/monitors', () => answer);
       await expect(loadMonitors(context(client))).rejects.toMatchObject({ code: 'unavailable' });
     }

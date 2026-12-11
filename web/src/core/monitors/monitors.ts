@@ -8,8 +8,9 @@
 // - `monitorOf(value)`: a `monitor` of the contract, else null.
 // - `loadTaskMonitor`: `GET /v1/tasks/{task}/monitor`; null for `404 not_found` (a task that never had the mode).
 // - `setMonitorPaused`: `PUT /v1/tasks/{task}/monitor {paused}` (writers of the workgroup); the monitor after it.
-// - `loadMonitors`: `GET /v1/monitors`, the monitors of the tasks the user reads, the newest change first (at most 100);
-//   items off the contract are left out.
+// - `loadMonitors`: `GET /v1/monitors`, the monitors of the tasks the user reads, the newest change first (at most 100),
+//   with the hub's `total`, its number per state and `truncated`; items off the contract are left out.
+// - `rowMonitorState(row)`: the state of a task's monitor the hub names in the task row (`monitor_state`), else null.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -148,9 +149,45 @@ export async function setMonitorPaused(context: RequestsContext, task: string, p
   return answered(await context.client.request('PUT', monitorPath(task), { body: { paused } }));
 }
 
-/** The monitors of the tasks the user reads, in the hub's order; items off the contract are left out. */
-export async function loadMonitors(context: RequestsContext): Promise<Monitor[]> {
+/** The answer of `GET /v1/monitors`: the listed monitors in the hub's order and the hub's figures over every monitor of
+ *  the tasks the user reads (`total`, the number per state, whether the list leaves some out). */
+export interface MonitorList {
+  readonly monitors: readonly Monitor[];
+  readonly total: number;
+  readonly byState: Readonly<Record<MonitorState, number>>;
+  readonly truncated: boolean;
+}
+
+/** The hub's numbers per state, every state a count; else null. */
+function byStateOf(value: unknown): Readonly<Record<MonitorState, number>> | null {
+  if (!isRecord(value) || !MONITOR_STATES.every((state) => isCount(value[state]))) return null;
+  return Object.fromEntries(MONITOR_STATES.map((state) => [state, value[state]])) as Record<MonitorState, number>;
+}
+
+/** The monitors of the tasks the user reads, in the hub's order, with the hub's figures; items off the contract are
+ *  left out, an answer without its figures is `unavailable`. */
+export async function loadMonitors(context: RequestsContext): Promise<MonitorList> {
   const answer = await context.client.request('GET', '/v1/monitors');
-  if (!isRecord(answer) || !Array.isArray(answer.monitors)) throw new HubError('unavailable', 200);
-  return answer.monitors.map(monitorOf).filter((item): item is Monitor => item !== null);
+  const byState = isRecord(answer) ? byStateOf(answer.by_state) : null;
+  if (
+    !isRecord(answer) ||
+    !Array.isArray(answer.monitors) ||
+    !isCount(answer.total) ||
+    typeof answer.truncated !== 'boolean' ||
+    byState === null
+  ) {
+    throw new HubError('unavailable', 200);
+  }
+  return {
+    monitors: answer.monitors.map(monitorOf).filter((item): item is Monitor => item !== null),
+    total: answer.total,
+    byState,
+    truncated: answer.truncated,
+  };
+}
+
+/** The state of the monitor of a task row (`task_row.monitor_state`, ADR-940 section 8): null for a task without a
+ *  monitor, for an older hub and for a value off the contract. */
+export function rowMonitorState(row: { readonly monitor_state?: unknown }): MonitorState | null {
+  return oneOf(MONITOR_STATES)(row.monitor_state) ? (row.monitor_state as MonitorState) : null;
 }
