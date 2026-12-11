@@ -79,7 +79,7 @@ package named turns the text itself, in its own pull request (invariant 14).
 | ADR-765, decision 2 | "The header holds the brand, the header items (credit, organization, bell, notices) and this entry, and no other link" | the header gains two actions, a search and "Create"; it still holds no navigation (section 10) | WM-18 |
 | The concept, [§2 point 6](../KONZEPT.md#k-2-b6) and [§12 point 1](../KONZEPT.md#k-12-b1); `01-requirements.md` R-2.10, R-12.2; `00-overview.md`, the glossary entry "Task"; `07-testing.md` E2E-08 | there is no project level | only if the owner decides D-906-1 for (a): a topic is shown as a project; the concept's part A keeps its wording and a rule of part B replaces the two statements | WM-18 for the requirements, the glossary and the tests |
 
-The table names the places a search of `docs/` on `develop` at `bfd65832` found for each statement; the package that
+The table names the places a search of `docs/` on `develop` at `0f1b51e5` found for each statement; the package that
 changes a statement searches again when it does (`REVIEW.md`, "A changed rule, an old text") and turns every place it
 finds. Records of their time – acceptance, decisions, status files, and status rows such as K-16 of
 `01-requirements.md` – are not rewritten.
@@ -831,7 +831,7 @@ one records the exception and its reason in its amendment of this ADR.
 
 ## 13. Reused and added
 
-**Reused.** Every place is that of `develop` at `bfd65832` (2026-12-11), named with its function, which is what a
+**Reused.** Every place is that of `develop` at `0f1b51e5` (2026-12-11), named with its function, which is what a
 later reader looks for when lines have moved.
 
 | Existing element | Place | Built on by |
@@ -849,7 +849,7 @@ later reader looks for when lines have moved.
 | the environment rule | `src/agent_runner/github/approval_policy.py:285` (`environment_of`) | its twin in the hub (§11) |
 | the route declaration with its read log | `src/agent_hub/http/routing.py:95` (`make_spec`), `:134` (`HubRouter`) | every new route; its feature (§11) |
 | the audit chain and its actor kinds | `src/agent_hub/audit/chain.py:54` (`ACTOR_KINDS`), `:56` (`AGENT_ACTORS`) | every change; a rule as an actor (§8); the report projections (§7) |
-| the storage classes of the deletion ban | `src/agent_hub/storage/history.py:180` (`HISTORY`), `:355` (`CLASSES`) | every new table (§12, invariant 5) |
+| the storage classes of the deletion ban | `src/agent_hub/storage/history.py:182` (`HISTORY`), `:359` (`CLASSES`) | every new table (§12, invariant 5) |
 | hub jobs | `src/agent_hub/jobs/runner.py:28` (`Job`) | the job that runs rules (WM-14, §8) and the one job that finds due days (WM-09, §9) |
 | content-free notifications | `src/agent_hub/notifications/rules.py` (`TASK_REPLY`, line 458, and the kinds beside it) | the new kinds (§9) |
 | the event size limit | `src/agent_hub/config.py:170` (`event_ct_bytes` of `LIMITS`) | invariant 9 |
