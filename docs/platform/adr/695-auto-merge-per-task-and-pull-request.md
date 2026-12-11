@@ -101,7 +101,9 @@ A condition that is not met is shown, never forced: the task page and the pull r
 The driver never merges a pull request that changes `.github/workflows/**`, `.github/pr-guard.json`,
 `.github/a38.json` (the jobs of the local CI report), `.agent/ci.json` (the platform's CI checks, read on the pull
 request's base branch, [spec 16](../spec/16-ci-runners.md) §18.1 step 3), the guard (`src/agent_cli/a38_guard.py`,
-`src/agent_cli/a38_review.py`), the auto-merge driver and its contracts, this ADR or `docs/pull-request-lifecycle.md`. The repository may add paths in `auto_merge.protected_paths` of the trusted file; the
+`src/agent_cli/a38_review.py`, `src/agent_cli/readme_only.py`, and the approval gate that judges A38 on the platform,
+`src/agent_runner/github/approval_gate.py`), the auto-merge driver and its contracts (the full built-in list is
+`PROTECTED_PATHS` of `src/agent_hub/automerge/store.py`), this ADR or `docs/pull-request-lifecycle.md`. The repository may add paths in `auto_merge.protected_paths` of the trusted file; the
 built-in list cannot be shortened. Such a pull request shows "auto-merge: protected path, a person merges it". Otherwise
 an agent could merge a change that switches its own gate off (decision D2).
 
@@ -140,7 +142,7 @@ content-free notice.
    - `docs/a38.md` (the sentences that keep "human merge" required, in the review gates, the evidence reuse and the
      enforce and observe modes), `docs/a38-guard.md` (step 8 "A human merges", auto-ready that "never bypasses …
      human merge", and the enforce and observe modes) and `docs/local-ci-v1.md` ("… review gates, and human merge");
-   - `CONTRIBUTING.md` (the rule "A human merges" and its review steps) and `AGENTS.md` (the merge rule);
+   - `CONTRIBUTING.md` (the rule "A human merges" and its review steps); `AGENTS.md` held a merge sentence too, which the owner removed on 2026-12-11;
    - `docs/central-operation.md` §15 ("Merging by a program. A human merges.", the explanation of DESIGN.md §25.18)
      and a row of the table in `docs/platform/PLATFORM-DESIGN.md` §5 for the DESIGN.md sections this ADR replaces
      (see "Deviation from DESIGN.md"; DESIGN.md itself stays unchanged);
