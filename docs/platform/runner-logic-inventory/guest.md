@@ -315,7 +315,7 @@
 - risk: low
 
 ### GU-14  Capacity bounds of the API process
-- where: `src/agent_guest/capacity.py` `connections` (52); `src/agent_guest/gateway.py` `Gateway.forward` (588); `src/agent_guest/server.py` `ApiHttpServer.process_request` (71); `src/agent_guest/hooks.py` `handle` (633); `src/agent_guest/routing.py` `parse_json` (186)
+- where: `src/agent_guest/capacity.py` `connections` (52); `src/agent_guest/gateway.py` `Gateway.forward` (588); `src/agent_guest/server.py` `ApiHttpServer.process_request` (71); `src/agent_guest/hooks.py` `handle` (617); `src/agent_guest/routing.py` `parse_json` (186)
 - names: `agent_guest.capacity:MIB_PER_CONNECTION`, `agent_guest.capacity:CONNECTION_FLOOR`, `agent_guest.capacity:connections`, `agent_guest.capacity:handlers`, `agent_guest.capacity:model_requests`, `agent_guest.gateway:MAX_MODEL_REQUESTS`, `agent_guest.server:MAX_CONNECTIONS`, `agent_guest.server:MAX_HANDLERS`, `agent_guest.server:HANDLER_TIMEOUT`, `agent_guest.hooks:WORKERS`, `agent_guest.routing:LARGE_PARSES`
 - kind: measure-decide, admit
 - decides: how many connections, handlers, model requests and large parses the process takes; beyond them a request gets `529` or the closed hook answer.
@@ -367,7 +367,7 @@
 - risk: low
 
 ### GU-18  Text typed into the pane is accepted as a turn without author
-- where: `src/agent_guest/prompts.py` `PromptRegistry.decide` (107-151); `src/agent_guest/control_routes/prompts.py` `check` (60)
+- where: `src/agent_guest/prompts.py` `PromptRegistry.decide` (123-167); `src/agent_guest/control_routes/prompts.py` `check` (60)
 - names: `agent_guest.prompts:PromptRegistry.decide`, `agent_guest.prompts:normalise`, `agent_guest.delivery:delivering`, `agent_guest.delivery:withdrawn`
 - kind: admit
 - decides: whether a submitted prompt starts a turn: a registered one with its author; any other text as a turn of no platform prompt (KONZEPT E-52); refused only while the guest itself types or for a just-failed prompt.
@@ -380,7 +380,7 @@
 - risk: low
 
 ### GU-19  Fail-closed hooks end the session
-- where: `src/agent_guest/hooks.py` `handle` (618), `_Answer.take` (573), `_hook_failed` (227), `_late` (686), `_again` (412); `src/agent_guest/control_routes/turns.py` `hook_failed` (109); `src/agent_guest/sessions.py` `SessionManager.fail_running` (1046)
+- where: `src/agent_guest/hooks.py` `handle` (617), `_Answer.take` (572), `_hook_failed` (227), `_late` (685), `_again` (411); `src/agent_guest/control_routes/turns.py` `hook_failed` (109); `src/agent_guest/sessions.py` `SessionManager.fail_running` (1118)
 - names: `agent_guest.hooks:DECISION_SECONDS`, `agent_guest.hooks:ANSWER_MARGIN_SECONDS`, `agent_guest.hooks:ROUTER_SECONDS`, `agent_guest.hooks:TURN_RETRY_SECONDS`, `agent_guest.hooks:TURN_RETRY_BUDGET_SECONDS`, `agent_guest.hooks:LATE_MARGIN_SECONDS`, `agent_guest.hooks:closed_answer`, `agent_guest.hooks:_hook_failed`, `agent_guest.control_routes.turns:hook_failed`, `agent_guest.sessions:SessionManager.fail_running`
 - kind: threshold, retry-policy, fallback
 - decides: that a hook decision not ready in 8 s is answered closed (deny / block), and that a decision hook whose state is unknown ends the session `failed` with `hook_unavailable`.
@@ -484,7 +484,7 @@
 - risk: low
 
 ### GU-27  The guest checks a runner request against what it sees
-- where: `src/agent_guest/contexts.py` `settle` (396), `has_turn` (315), `waits_for_input` (343); `src/agent_guest/control_routes/control.py` `end_turn` (112), `interrupt` (83), `suspend` (99)
+- where: `src/agent_guest/contexts.py` `settle` (401), `has_turn` (320), `waits_for_input` (348); `src/agent_guest/control_routes/control.py` `end_turn` (112), `interrupt` (83), `suspend` (99)
 - names: `agent_guest.contexts:SETTLE_SECONDS`, `agent_guest.contexts:SETTLE_MAX_SECONDS`, `agent_guest.contexts:settle`, `agent_guest.contexts:has_turn`, `agent_guest.contexts:waits_for_input`, `agent_guest.control_routes.control:END_TURN_QUIET_SECONDS`, `agent_guest.control_routes.control:BUSY_MARK`, `agent_guest.control_routes.control:INTERRUPT_GAP_SECONDS`, `agent_guest.control_routes.control:SUSPENDABLE`, `agent_guest.control_routes.control:end_turn`
 - kind: measure-decide, admit
 - decides: that an export waits for a quiet transcript and refuses one without a complete turn; that `end_turn` is carried out only when the conversation was quiet for 60 s and the pane shows an input box; that a second interrupt within 2 s sends no key; that `suspend` works only from `idle` or `prompt_delivering`.

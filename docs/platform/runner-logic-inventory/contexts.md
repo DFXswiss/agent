@@ -111,7 +111,7 @@
 - risk: low
 
 ### CT-03  Size limits of a checkpoint (workspace, transcript, entries)
-- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._export` (338), `_checkpoint` (241); `src/agent_runner/contexts/restore.py` `Restorer._limits` (712); `src/agent_runner/contexts/archive.py` `limits_for` (141)
+- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._export` (368), `_checkpoint` (251); `src/agent_runner/contexts/restore.py` `Restorer._limits` (712); `src/agent_runner/contexts/archive.py` `limits_for` (144)
 - names: `agent_runner.contexts.env:ContextEnv.workspace_bytes`, `agent_runner.contexts.env:ContextEnv.transcript_bytes`, `agent_runner.config:context_workspace_mib`, `agent_runner.config:context_transcript_mib`, `agent_runner.contexts.archive:MAX_ENTRIES`, `agent_runner.contexts.archive:limits_for`, `agent_runner.contexts.archive:archive_bytes`
 - kind: threshold, local-state, admit
 - decides: up to which size a workspace is saved (else `omitted_too_large`), up to which transcript size a session can be saved at all (else `impossible`), and which archive a restore accepts.
@@ -267,7 +267,7 @@
 - risk: high
 
 ### CT-15  Choosing the checkpoint to restore
-- where: `src/agent_runner/contexts/restore.py` `order_key` (300), `choose` (308), `Restorer.amend` (407-498), `candidates` (585); `src/agent_runner/contexts/store.py` `objects_of_task` (476)
+- where: `src/agent_runner/contexts/restore.py` `order_key` (300), `choose` (308), `Restorer.amend` (407-498), `candidates` (585); `src/agent_runner/contexts/store.py` `objects_of_task` (501)
 - names: `agent_runner.contexts.restore:order_key`, `agent_runner.contexts.restore:choose`, `agent_runner.contexts.restore:Restorer.candidates`, `agent_runner.contexts.restore:refused_object`, `agent_runner.contexts.restore:Candidate`
 - kind: choose, rank
 - decides: which checkpoint a session restores: it ranks its own cached objects (also ones the hub refused or never got) against the hub's `context` (own session, then source, then by session time), and after a hub `context_refused` may still pick a local-only object.
@@ -280,7 +280,7 @@
 - risk: high
 
 ### CT-16  Device-local memory of failed starts from a checkpoint
-- where: `src/agent_runner/contexts/store.py` `restore_failures` (393), `restore_refused` (403), `mark_restore_failed` (377); `src/agent_runner/contexts/restore.py` `Restorer.restore` (651), `observe` (913)
+- where: `src/agent_runner/contexts/store.py` `restore_failures` (394), `restore_refused` (404), `mark_restore_failed` (378); `src/agent_runner/contexts/restore.py` `Restorer.restore` (651), `observe` (913)
 - names: `agent_runner.contexts.store:RESTORE_FAILURES_MAX`, `agent_runner.contexts.store:START_FAILURES`, `agent_runner.contexts.store:restore_refused`, `agent_runner.contexts.store:mark_restore_failed`, `agent_runner.contexts.restore:observe`, `agent_runner.contexts.restore:FAILED_START_REASONS`
 - kind: local-state, admit, threshold
 - decides: that a checkpoint is skipped at the next start after a failed start from it and never used again after 2 such failures on this device.
