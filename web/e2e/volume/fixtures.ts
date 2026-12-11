@@ -7,6 +7,7 @@
 // the measurements (the gate measures the build as it is served); the CSP listener of the suite stays.
 import { type BrowserContext, type Page, test as base } from '@playwright/test';
 import { newHeader, sealCredential } from '../../src/core/crypto/credential';
+import { newHeader as newVaultHeader, sealItem } from '../../src/core/crypto/vault';
 import { unwrapKey } from '../../src/core/crypto/wrap';
 import { uuid7 } from '../../src/core/encoding/ids';
 import { bodyJson } from '../../src/core/encoding/json';
@@ -103,6 +104,62 @@ async function ownSubscriptions(user: PageUser, data: VolumeData): Promise<void>
   await director('POST', '/volume/subscriptions', { user_id: user.userId });
 }
 
+/** The body of the volume user's vault item number `index` (`contracts/vault/<kind>.json`): an API key, a login or a
+ *  secure note in turn, with a name, a purpose and a tag - values that are none. */
+export function vaultBody(index: number): { kind: string; body: Record<string, unknown> } {
+  const number = String(index + 1).padStart(2, '0');
+  const shared = { name: `Volume item ${number}`, purpose: `Item ${number} of the volume data set`, tags: ['volume'] };
+  const kinds = [
+    { kind: 'api_key', fields: { key: `volume-key-not-real-${number}`, url: 'https://api.example.com' } },
+    { kind: 'login', fields: { password: `volume-password-not-real-${number}`, username: 'volume' } },
+    { kind: 'secure_note', fields: { text: `Volume note ${number}` } },
+  ];
+  const { kind, fields } = kinds[index % kinds.length]!;
+  return { kind, body: { ...shared, fields } };
+}
+
+/**
+ * The volume user's personal vault items (`counts.vault_items` of the seed, ADR-904 S1e), written once per worker while
+ * the user is signed in. A personal item is sealed under its owner's credential key, which only the user's browser
+ * holds, so the test's own side writes them in the record format the agent tool and the web client share
+ * (`core/crypto/vault.ts`, 04-crypto.md section 4.4a, vectors `vault.json`): sealed under the user's newest own `CK`,
+ * signed by the user, `PUT /v1/vault/items/{id}` with `expected_version` 0 - the job of `addItem`
+ * (`core/vault/items.ts`), which needs the app's store and request client, as `ownSubscriptions` explains. Items the
+ * user has already are kept (a repeat adds only the missing ones).
+ */
+async function ownVaultItems(user: PageUser, data: VolumeData): Promise<void> {
+  const wanted = data.counts.vault_items;
+  if (wanted === undefined) throw new Error('the volume seed names no `vault_items` count');
+  const query = new URLSearchParams({ scope: 'cred', scope_id: user.userId, limit: '200' });
+  const listed = (await user.request('GET', `/v1/vault/items?${query.toString()}`)) as { items: unknown[] };
+  const wraps = (await user.request('GET', `/v1/wraps?scope=cred&scope_id=${user.userId}`)) as {
+    wraps: { scope: string; scope_id: string; epoch: number; recipient_id: string; wrap: string }[];
+  };
+  const own = wraps.wraps
+    .filter((wrap) => wrap.scope === 'cred' && wrap.scope_id === user.userId && wrap.recipient_id === user.userId)
+    .sort((a, b) => b.epoch - a.epoch)[0];
+  if (own === undefined) throw new Error('the volume user has no credential key');
+  const slot = { scope: 'cred', scope_id: user.userId, epoch: own.epoch, recipient: user.userId };
+  const key = await unwrapKey(user.identity.kem, slot, own.wrap);
+  const first = Date.now() - wanted;
+  for (let index = listed.items.length; index < wanted; index += 1) {
+    const id = uuid7(first + index);
+    const { kind, body } = vaultBody(index);
+    const header = newVaultHeader({
+      id,
+      scope: 'cred',
+      scope_id: user.userId,
+      kind,
+      version: 1,
+      epoch: own.epoch,
+      author: user.userId,
+      ts: formatTime(Date.now()),
+    });
+    const record = await sealItem(key, header, bodyJson(body), user.identity.sig.privateKey);
+    await user.request('PUT', `/v1/vault/items/${id}`, { record, expected_version: 0 });
+  }
+}
+
 export const test = base.extend<{ volume: VolumeUser }, { lane: string; volumeUser: VolumeUser }>({
   // every test of a volume project waits for its lane, also one without a signed-in user (`anonymous.spec.ts`)
   lane: [
@@ -141,6 +198,8 @@ export const test = base.extend<{ volume: VolumeUser }, { lane: string; volumeUs
       console.log(`KOR-35 ${info.project.name} first sign-in after the join: ${Date.now() - started} ms`);
       // the user's own subscriptions, while it is signed in and before any view is measured
       await ownSubscriptions(user, data);
+      // and its personal vault items (ADR-904 S1e)
+      await ownVaultItems(user, data);
       const throttle = async () => {
         // measurements only: the set-up above runs at full speed
         const rate = appliedThrottle(info);

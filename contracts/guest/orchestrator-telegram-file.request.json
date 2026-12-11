@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/orchestrator-telegram-file.request.json",
+  "title": "guest POST /v1/sessions/{id}/orchestrator/telegram/file request",
+  "description": "Request of POST /v1/sessions/{id}/orchestrator/telegram/file: a picture or a file the runner received over Telegram from the user's linked account, for the claimed hosted orchestrator of the session (ADR-908). The guest hands the file and its caption to the orchestrator's agent tool, which seals the file as a prompt attachment of the orchestrator's own workgroup (ADR-109) and sends it with a prompt of its own task whose text is a fixed first line and the caption. The file, its name and its caption are the user's content: untrusted, never logged or journaled. The answer is that of POST .../orchestrator/telegram (orchestrator-telegram-file.response.json).",
+  "type": "object",
+  "properties": {
+    "data": {
+      "type": "string",
+      "description": "the file's bytes as canonical base64url without padding (04-crypto.md section 1): at least 1 byte and at most 20 MiB (Telegram's download bound, 27962027 characters). As for a voice message the schema admits only the alphabet, and the route checks the canonical form before it decodes",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "minLength": 2,
+      "maxLength": 27962027
+    },
+    "name": {
+      "type": "string",
+      "description": "the file name the attachment takes (the sender's, or a fixed one such as photo.jpg); the tool checks it against the attachment contract (04-crypto.md section 4.14)",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "type": {
+      "type": "string",
+      "description": "the media type the attachment takes, in lower case without parameters",
+      "pattern": "^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$",
+      "maxLength": 127
+    },
+    "caption": {
+      "type": "string",
+      "description": "the text the person wrote with the file (empty for none); Telegram allows 1024 characters",
+      "maxLength": 4096
+    },
+    "album": {
+      "description": "Telegram's media_group_id when the file is one item of an album (several pictures or files sent together), else null: the prompt names it, so the orchestrator keeps the files of one album together",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "prompt_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the ID of the prompt event, as for a text (orchestrator-telegram.request.json, ADR-706)"
+    }
+  },
+  "required": [
+    "data",
+    "name",
+    "type",
+    "caption",
+    "album",
+    "prompt_id"
+  ],
+  "additionalProperties": false
+}

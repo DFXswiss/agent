@@ -46,5 +46,9 @@
       }
     }
   ],
-  "next_before": null
+  "next_before": null,
+  "counts": {
+    "items": 1,
+    "revoked": 0
+  }
 }

@@ -7,6 +7,7 @@ import { Secret } from '../crypto/secret';
 import { b64uDecode } from '../encoding/b64u';
 import { authorKey } from '../github/connection';
 import { rewrapOwnIdentities } from '../github/identities';
+import { resealPersonalVault } from '../vault/items';
 import {
   type AuthorKeys,
   deleteCredential,
@@ -355,6 +356,13 @@ export async function rotateCredentialKey(
     // Imported statically: this module and the identities share the lazy chunk, and an import inside one chunk has no
     // chunk whose integrity it could check (`src/core/assets/integrity.ts`).
     await rewrapOwnIdentities(context);
+  } catch {
+    // the rotation itself is done
+  }
+  try {
+    // the personal vault items follow too (ADR-904 S1e, `agent_platform.vault.reseal_personal`); a failure is left to
+    // the job `vault-reseal`. Imported statically for the same reason as the identities.
+    await resealPersonalVault(context);
   } catch {
     // the rotation itself is done
   }

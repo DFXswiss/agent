@@ -1,0 +1,7 @@
+{
+  "summary": "workvm_exec names SSH keys of the agent vault the owner released for the task (ssh_keys); the job gets an SSH agent connection (SSH_AUTH_SOCK) whose keys never enter the VM (ADR-904 stage S1d).",
+  "parts": [
+    "contracts/common.json#/$defs/vault_ssh_keys",
+    "contracts/mcp/objects.json"
+  ]
+}

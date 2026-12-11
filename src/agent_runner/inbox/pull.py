@@ -33,6 +33,7 @@ key, stopped org) is left out of the following rounds of the same pull, so it ne
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
@@ -46,6 +47,7 @@ from agent_runner.crypto.event import check_header, open_event
 from agent_runner.crypto.log.events import check_event
 from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.inbox.dispatch import Consumer, VerifiedEvent, consumers
+from agent_runner.logrepeat import Repeats
 from agent_runner.operations import records as operation_records
 from agent_runner.orgs import audit
 from agent_runner.orgs.book import OrgBook, book_for
@@ -132,6 +134,8 @@ class Inbox:
         self.seen: set[str] = set()
         self.started = 0
         """The number of pulls begun (`pull_all`)."""
+        self.repeats = Repeats(self.line, time.monotonic)
+        """The `key_waiting` line of a scope that waits, once per event and epoch (`logrepeat`)."""
         self.drained: dict[str, int] = {}
         """Per scope the number (`started`) of the newest pull that left it drained: the hub had no event of it left
         after the page (`more` false) and the scope was not blocked. Its keys are the scopes this daemon pulled to the
@@ -368,9 +372,12 @@ class Inbox:
             refreshed[0] = True
             await wraps.sync_wraps(run, lent=conn)  # on the inbox's connection, never a second one (review of HOT-42)
             key = await load_scope_key(conn, run.sync.storage_key, scope, item.scope_id, epoch)
+        waiting = ("key_waiting", item.scope_id)
         if key is None and run.book.device_id in log.epoch_holders(scope, item.scope_id, epoch):
-            self.line(f"key_waiting scope={item.scope_id} seq={item.scope_seq} epoch={epoch}")
+            # every pull meets the waiting scope again: logged once per event and epoch, then counted (`logrepeat`)
+            self.repeats.say(waiting, f"key_waiting scope={item.scope_id} seq={item.scope_seq} epoch={epoch}")
             raise _Held
+        self.repeats.end(waiting, f"key_waiting_ended scope={item.scope_id}")
         if key is None:
             self.line(f"key_missing scope={item.scope_id} seq={item.scope_seq} epoch={epoch}")
             return self._unopened(item, header, org=org, scope=scope)
