@@ -101,7 +101,11 @@ describe('parseUsage: the people across subscriptions', () => {
 
   it('reads a person without a measured window, above one full subscription and a total without consumption', () => {
     const found = parseUsage(
-      body('range', [], [overall(ME, { quota_percent: null, quota_share: null }), overall(ADA, { quota_percent: 250 })]),
+      body(
+        'range',
+        [],
+        [overall(ME, { quota_percent: null, quota_share: null }), overall(ADA, { quota_percent: 250 })],
+      ),
     );
     expect(found.people.map((p) => [p.quotaPercent, p.quotaShare])).toEqual([
       [null, null],

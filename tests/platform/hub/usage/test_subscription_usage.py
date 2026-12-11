@@ -463,6 +463,38 @@ def test_the_use_per_person_across_subscriptions(meter: Meter) -> None:
     ]
 
 
+def test_the_filter_keeps_the_sessions_with_the_figures_of_the_same_subscriptions(meter: Meter) -> None:
+    """With `session`, a person kept on one subscription and left out on another counts only the sessions of the
+    subscription the person is kept on, like the tokens; a subscription the filter drops adds no session."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    primary = _record(meter, writer, primary=True)
+    shared = _record(meter, reader, primary=False)
+    _use(meter, shared, reader, orgs=[meter.desk.org])
+    first, second = new_id(), new_id()
+    _row(meter, primary, writer, user=writer.id, session=first, tokens=300)
+    _row(meter, shared, reader, user=writer.id, session=second, tokens=100)
+    _row(meter, shared, reader, user=reader.id, session=first, tokens=100)
+    whole = _usage(writer, "period=week")
+    assert {p["user_id"]: (p["tokens"], p["sessions"]) for p in whole["people"]} == {
+        writer.id: (400, 2),
+        reader.id: (100, 1),
+    }
+    assert whole["people_total"]["sessions"] == 2
+    # the filter keeps the writer on the own subscription only and the reader on the shared one, where it leaves the
+    # writer out: the writer's session on the shared one does not count
+    narrowed = _usage(writer, f"period=week&session={first}")
+    found = {p["user_id"]: p for p in narrowed["people"]}
+    assert {user: (p["tokens"], p["sessions"]) for user, p in found.items()} == {
+        writer.id: (300, 1),
+        reader.id: (100, 1),
+    }
+    assert [s["subscription_id"] for s in found[writer.id]["subscriptions"]] == [primary]
+    assert (narrowed["people_total"]["sessions"], narrowed["people_total"]["people"]) == (1, 2)
+    # a session no subscription served: nobody
+    empty = _usage(writer, f"period=week&session={new_id()}")
+    assert (empty["people"], empty["people_total"]["sessions"]) == ([], 0)
+
+
 def test_people_of_without_use_and_without_consumption() -> None:
     """Nobody: no person, zero sums, no consumption; a measured window at 0 %: a share of 0, never a division by 0."""
     people, total = usage.people_of([], {})

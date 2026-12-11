@@ -46,7 +46,8 @@ workspace's in the order of `shared` (newest change first), then the others by o
 Per person across every subscription of the answer (`people` and `people_total`, `people_of`; the owner's decision of
 2026-12-11: "ich will wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es verbraucht hat
 ist absolutes detail"): each person listed in any entry once, with the sums of the entry rows' requests and token
-counts, `sessions` (the distinct sessions of the person on the rows the caller sees, whole span), `quota_percent` -
+counts, `sessions` (the distinct sessions of the person on the rows the caller sees of the entries the person is listed
+in, whole span), `quota_percent` -
 the person's consumption in percent of **one subscription's quota**: the sum of the person's `estimated_percent` over
 the subscriptions with a measured window, so 100 means one full window of one subscription (null when none of the
 person's subscriptions has a measured window, always for `range`) -, `quota_share` (the person's `quota_percent` over
@@ -318,9 +319,6 @@ def subscription_usage(
             "people": people,
         }
     detail = _by_session(connection, seen, narrow, caller=caller) if people else {}
-    if pairs is not None and people:
-        for user, session in connection.execute(PAIRS, seen).fetchall():
-            pairs.setdefault(str(user), set()).add(str(session))
     for person in people:
         rows = detail.get(person["user_id"], [])
         person["by_session"] = rows[:BY_SESSION_MAX]
@@ -328,6 +326,12 @@ def subscription_usage(
             person["by_session_truncated"] = True
     if narrow.on:
         people = [person for person in people if person["by_session"]]
+    if pairs is not None and people:
+        # only the people this entry keeps: their sessions go with the figures of the same rows
+        kept = {person["user_id"] for person in people}
+        for user, session in connection.execute(PAIRS, seen).fetchall():
+            if str(user) in kept:
+                pairs.setdefault(str(user), set()).add(str(session))
     return {
         "subscription_id": str(record),
         "owner_id": str(owner),

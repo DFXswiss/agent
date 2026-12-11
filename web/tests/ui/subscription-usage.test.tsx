@@ -670,6 +670,71 @@ describe('who used how much: the full list', () => {
   });
 });
 
+describe('who used how much: the rest of the people and the subscriptions', () => {
+  it('names the people of a subscription row beyond three as a count, and a further one by a sentence', async () => {
+    const t = await world();
+    const crowded = entry(t, {
+      people: [person(t.me.id, 4, 0.4, 1), person(ADA, 3, 0.3, 1), person(OWNER, 2, 0.2, 1), person(OTHER, 1, 0.1, 1)],
+    });
+    const pool = entry(t, { subscription_id: POOL, owner_id: OWNER, own: false, workspace: true });
+    onUsage(t, () => answer('five_hour', [crowded, pool]));
+    open(t, '/subscriptions/usage/all');
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const own = rows().find((row) => row.closest('li')!.dataset.key === SUB)!;
+    expect(within(own).getByTestId('subusage.row.people')).toHaveTextContent(/^you 40%, .+ 30%, .+ 20%, \+1$/);
+    const shared = rows().find((row) => row.closest('li')!.dataset.key === POOL)!;
+    expect(within(shared).getByTestId('subusage.row.link')).toHaveTextContent(/^Shared subscription$/);
+    expect(within(shared).getByRole('button', { name: 'Copy the ID of Shared subscription' })).toBeInTheDocument();
+  });
+
+  it('counts several unused subscriptions and leaves out a subscription of a person the answer does not list', async () => {
+    const t = await world();
+    const unused = (index: number) =>
+      entry(t, { subscription_id: sub(index), people: [], total: null, measured: null });
+    // the hub names a subscription whose entry is not in the answer (a malformed entry the client left out)
+    const me = overall(t.me.id, 30, 1, 12_000, [
+      [SUB, 12_000, 0.75, 30],
+      [sub(9), 5, 1, null],
+    ]);
+    onUsage(t, () => answer('five_hour', [entry(t), unused(1), unused(2)], [me]));
+    open(t);
+    await waitFor(() => expect(persons()).toHaveLength(1));
+    expect(screen.getByTestId('subusage.overview.remainder')).toHaveTextContent('Show 2 unused subscriptions');
+    fireEvent.click(screen.getByTestId('subusage.people.detail.toggle'));
+    expect(screen.getAllByTestId('subusage.people.sub')).toHaveLength(1);
+    expect(screen.getByTestId('subusage.people.sub.link')).toHaveTextContent(/^Team$/);
+  });
+
+  it('orders people of equal tokens on the full list by the hub, refuses an invalid span and waits for the subscriptions', async () => {
+    const t = await world();
+    const people = [
+      overall(user(1), 20, 0.5, 100, [[SUB, 100, 0.5, 20]]),
+      overall(user(2), 10, 0.25, 100, [[SUB, 100, 0.25, 10]]),
+      overall(user(3), 10, 0.25, 500, [[SUB, 500, 0.25, 10]]),
+    ];
+    onUsage(t, () => answer('five_hour', [entry(t)], people));
+    open(t, '/subscriptions/usage/people?sort=tokens');
+    await waitFor(() => expect(persons()).toHaveLength(3));
+    // the most tokens first; of equal tokens the hub's order
+    expect(users('subusage.people.rows')).toEqual([user(3), user(1), user(2)]);
+    cleanup();
+    open(t, '/subscriptions/usage/people?period=range&from=2025-01-01&to=2026-12-01');
+    expect(await screen.findByTestId('subusage.range-invalid')).toHaveTextContent('at most 92 days');
+    expect(screen.queryByTestId('subusage.people.person')).toBeNull();
+    expect(screen.queryByTestId('subusage.people.count')).toBeNull();
+    cleanup();
+    t.client.on('GET /v1/me/subscriptions', () => new Promise(() => undefined));
+    open(t, '/subscriptions/usage/people');
+    expect(await screen.findByTestId('subscriptions.loading')).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Usage of all people');
+    expect(screen.getByTestId('subscriptions.usage.up')).toHaveAttribute('href', '/subscriptions/usage');
+    cleanup();
+    setPhase(t.store, 'locked');
+    const { router } = open(t, '/subscriptions/usage/people');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+  });
+});
+
 describe('who used how much: one subscription', () => {
   const people = () => screen.getAllByTestId('subusage.person');
 

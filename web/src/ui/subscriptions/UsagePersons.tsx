@@ -52,15 +52,20 @@ export function personItems(
     order,
     name: names.person(person.userId),
     range,
-    subscriptions: person.subscriptions.map((use) => {
+    // a subscription the answer does not list (its entry was malformed and left out) cannot be named: not shown,
+    // never by its ID (ADR-073)
+    subscriptions: person.subscriptions.flatMap((use) => {
       const usage = byId.get(use.subscriptionId);
-      return {
-        id: use.subscriptionId,
-        name: usage === undefined ? use.subscriptionId : names.title(usage),
-        to: `/subscriptions/usage/${encodeURIComponent(use.subscriptionId)}${query}`,
-        tokenShare: use.tokenShare,
-        estimatedPercent: use.estimatedPercent,
-      };
+      if (usage === undefined) return [];
+      return [
+        {
+          id: use.subscriptionId,
+          name: names.title(usage),
+          to: `/subscriptions/usage/${encodeURIComponent(use.subscriptionId)}${query}`,
+          tokenShare: use.tokenShare,
+          estimatedPercent: use.estimatedPercent,
+        },
+      ];
     }),
   }));
 }
@@ -126,7 +131,7 @@ export function PersonOverallRow({ item }: RowProps<PersonOverallItem>) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="subusage.people.person">
       <span
-        className="min-w-0 basis-full font-medium [overflow-wrap:anywhere] md:basis-48 md:truncate"
+        className="min-w-0 basis-full font-medium [overflow-wrap:anywhere] md:shrink-0 md:basis-48 md:truncate"
         title={name}
         data-testid="subusage.people.name"
       >
@@ -145,10 +150,11 @@ export function PersonOverallRow({ item }: RowProps<PersonOverallItem>) {
           />
         )}
       </span>
-      <span className="shrink-0 font-semibold tabular-nums" data-testid="subusage.people.consumed">
+      {/* from `lg` the figures have fixed widths, so the bars of all rows start and end at the same place */}
+      <span className="shrink-0 font-semibold tabular-nums lg:w-60" data-testid="subusage.people.consumed">
         {consumed(t, locale, item)}
       </span>
-      <span className="shrink-0 text-sm tabular-nums text-gray-600" data-testid="subusage.people.secondary">
+      <span className="shrink-0 text-sm tabular-nums text-gray-600 lg:w-40" data-testid="subusage.people.secondary">
         {secondary}
       </span>
       <Disclosure

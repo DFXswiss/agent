@@ -95,8 +95,7 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
   const answer = usage.invalid ? null : usage.answer;
   const range = state.period === 'range';
   const items = useMemo(
-    () =>
-      answer === null ? NO_ITEMS : personItems(answer.people, answer.subscriptions, names, state.query, range),
+    () => (answer === null ? NO_ITEMS : personItems(answer.people, answer.subscriptions, names, state.query, range)),
     [answer, names, state.query, range],
   );
   const counts = usageCounts(answer?.subscriptions ?? []);
@@ -132,12 +131,7 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
         </p>
       )}
       {answer !== null && items.length > 0 && (
-        <Overview
-          figures={figures}
-          total={items.length}
-          allTo={people}
-          testId="subusage.overview"
-        >
+        <Overview figures={figures} total={items.length} allTo={people} testId="subusage.overview">
           <UnitNote range={range} />
           <OverviewList
             items={items}
