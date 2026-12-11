@@ -149,6 +149,13 @@ describe('My subscriptions: the landing page', () => {
     expect(screen.queryByTestId('subscriptions.list')).toBeNull();
     expect(screen.queryByTestId('subscriptions.acting')).toBeNull();
     expect(screen.getByTestId('subscriptions.overview.show-all')).toHaveAttribute('href', '/subscriptions/all');
+    // "Add subscription" stands on the row of the closed list, beside "Show all" (owner, 2026-12-11: the page keeps
+    // the calm height with three open rows that need an action), not on a line of its own
+    const more = screen.getByTestId('subscriptions.more');
+    expect(more).toContainElement(screen.getByTestId('subscriptions.add'));
+    expect(more).toContainElement(screen.getByTestId('subscriptions.overview.show-all'));
+    expect(screen.getByTestId('subscriptions.add').parentElement).toBe(more);
+    expect(screen.getAllByTestId('subscriptions.add')).toHaveLength(1);
     expect(address(router)).toBe('/subscriptions');
     // one click opens it, in the address
     fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));

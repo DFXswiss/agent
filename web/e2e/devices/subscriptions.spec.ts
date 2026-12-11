@@ -331,7 +331,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
     await expect(canvas).toBeVisible();
     await expect(canvas).toContainText('DFX Workspace · Claude · preview');
     const over = canvas.locator('.u-over');
-    // the charts stand below the list (ADR-796): the mouse reaches only what is in the window
+    // the charts stand above the list (owner, 2026-12-11), on a phone and a short window partly below the fold: the
+    // mouse reaches only what is in the window
     await over.scrollIntoViewIfNeeded();
     const box = (await over.boundingBox())!;
     const tooltip = history.getByTestId('monitoring.chart.tooltip');
@@ -362,7 +363,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
   await expect(history.getByTestId('subscriptions.preview.milestones')).toHaveCount(0);
   if (!phone) {
     const over = history.getByTestId('monitoring.chart.canvas').locator('.u-over');
-    // the charts stand below the list (ADR-796): the mouse reaches only what is in the window
+    // the charts stand above the list (owner, 2026-12-11), on a phone and a short window partly below the fold: the
+    // mouse reaches only what is in the window
     await over.scrollIntoViewIfNeeded();
     const box = (await over.boundingBox())!;
     await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
