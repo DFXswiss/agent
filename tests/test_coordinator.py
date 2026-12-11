@@ -6812,10 +6812,13 @@ def test_second_lanes_still_start_when_the_checklist_is_n_a(
     }
 
 
+@pytest.mark.parametrize("a38", [False, True])
 def test_parallel_key_file_lanes_record_usage_and_tools(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, a38: bool
 ) -> None:
-    from agent_cli.coordinator_lanes import phase_pr_gates
+    from dataclasses import replace
+
+    from agent_cli.coordinator_lanes import A38_QUALITY_RULES_PROMPT, phase_pr_gates
 
     store = Store(tmp_path)
     write_accounts(store.home)
@@ -6836,7 +6839,7 @@ def test_parallel_key_file_lanes_record_usage_and_tools(
     config_path.write_text(json.dumps(data))
     make_session(store, "worker-session", ["spine", "review-loop", "pr-review"])
     make_session(store, "review-session", ["pr-review"])
-    worker = make_worker(tmp_path)
+    worker = replace(make_worker(tmp_path), a38=a38)
     tid = "aa000001-0000-4000-8000-0000000000e2"
     task = _seed_posted_second_task(
         store,
@@ -6899,6 +6902,8 @@ def test_parallel_key_file_lanes_record_usage_and_tools(
         assert "diff excerpt" not in launched
         assert attached_dirs[str(agent["role"])] in launched
         assert len(launched) <= 20_000
+        # Only an A38 worker's lanes check the A38 pull request quality rules (docs/a38.md, Review completion).
+        assert (A38_QUALITY_RULES_PROMPT in launched) is a38
 
 
 def test_parallel_key_file_missing_key_records_reason(
