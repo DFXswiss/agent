@@ -2,7 +2,7 @@
 
 The guard of ADR-820 (`tests/platform/test_runner_decisions.py`) reached `develop` with #820 while five pull requests
 that add device code were merged next to it, before (#883, #886) or after it (#819, #384, #882), so the merges left 13
-device modules without a line in the module table and 21 names of the guard's scan in no allow-list. Each of these
+device modules without a line in the module table and 17 names of the guard's scan in no allow-list. Each of these
 modules was read completely at bfd6583, and each flagged name in its context. #883 (ADR-776 section 4) encrypts the guest
 session folders, the guest journal and the per-task volumes of work VMs under keys derived from the task key
 (`agent_guest/fscrypt.py`, `agent_guest/journalseal.py`, `sessions/sealed.py`, `taskwipe/folders.py`,
