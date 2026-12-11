@@ -60,6 +60,9 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
   const [release, setRelease] = useState<Release | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // stable per workgroup (`usePagedList`): it depends on `app`, never on `app.tasks`, a getter that answers a new object
+  // on every read - as a dependency it gave every render a new `read`, so the list re-read its first page without end
+  // and never showed a row
   const read = useCallback(
     async (before: string | null): Promise<ListPage<LogQuery>> => {
       const page = await loadLogs(app.tasks, wg, before);
@@ -68,7 +71,7 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
       }
       return { rows: [...page.queries], nextBefore: page.nextBefore, truncated: false };
     },
-    [app.tasks, wg],
+    [app, wg],
   );
   const list = usePagedList(read, queryKey, wg);
   const rows = list.rows ?? NO_ROWS;
