@@ -46,6 +46,8 @@ PULL = f"/repos/{REPO}/pulls/1"
 ISSUE = f"/repos/{REPO}/issues/2"
 ISSUE_URL = f"https://api.github.com/repos/{REPO}/issues/5"
 GRAPHQL_URL = "https://api.github.com/graphql"
+BY_ID = "https://api.github.com/repositories/1/issues/5"
+"""An issue of a repository named by its ID, as GitHub's redirects of a renamed repository name it."""
 SPELLINGS = ("ci", "CI", " Ci ", "\tcI\n")
 """The label `ci` as the owner named it: any case, with surrounding whitespace."""
 OTHERS = ("cic", "ci-light", "a ci", "c i", "bug", "CI ✓")
@@ -171,6 +173,16 @@ def test_every_write_that_puts_ci_on_an_issue_is_named(name: str) -> None:
         ("PATCH", f"/repos/{REPO}/labels/light", {"new_name": name}),
         ("PATCH", f"/api/v3/repos/{REPO}/issues/5", {"labels": [name]}),
         ("POST", f"/api/v1/repos/{REPO}/issues/5/labels", {"labels": [name]}),
+        # GitHub serves a repository under its ID too, and a server decodes escapes and merges slashes
+        ("POST", "/repositories/1/issues/5/labels", [name]),
+        ("PATCH", "/repositories/1/issues/5", {"labels": [name]}),
+        ("POST", "/repositories/1/issues", {"title": "T", "labels": [name]}),
+        ("PATCH", "/repositories/1/labels/light", {"new_name": name}),
+        ("PATCH", f"/repos/{REPO}//issues/5", {"labels": [name]}),
+        ("PATCH", "/repos/octo-org/hello/%69ssues/5", {"labels": [name]}),
+        ("PATCH", "/repos/octo-org/hello/%2569ssues/5", {"labels": [name]}),
+        ("PATCH", "/REPOS/octo-org/hello/ISSUES/5", {"labels": [name]}),
+        ("POST", "/GraphQL", {"query": "mutation { addLabelsToLabelable }"}),
     ]
     for method, path, body in writes:
         assert label_names.adds_ci(method, path, body), (method, path)
@@ -651,6 +663,13 @@ def test_the_double_answers_the_permission_of_an_account(github: Double) -> None
         ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":["bug"]}'}, False),
         ({"url": ISSUE_URL}, False),
         ({"url": "not a url"}, False),
+        ({"url": f"{BY_ID}/labels", "method": "POST", "body": '["ci"]'}, True),
+        ({"url": BY_ID, "method": "PATCH", "body": '{"labels":["ci"]}'}, True),
+        ({"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '["CI"]'}, False),
+        (
+            {"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '{"labels":["CI"]}'},
+            True,
+        ),
     ],
 )
 def test_the_facts_of_a_web_request(params: dict[str, Any], requested: bool) -> None:

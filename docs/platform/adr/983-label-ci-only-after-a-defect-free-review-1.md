@@ -72,7 +72,7 @@ seen.
 | `github.update_pull_request` with `labels` (`PATCH /repos/{r}/issues/{n}`) | the hub, on the facts of the pre-check (the pull request's labels and head, its comments, the posters' permissions) |
 | `github.update_issue` with `labels` (`PATCH /repos/{r}/issues/{n}`) | the hub, on the facts of the pre-check (the issue's labels): only a `ci` the issue carries already passes |
 | `github.create_issue` with `labels` (`POST /repos/{r}/issues`) | the contract (`params_github_create_issue` refuses `ci` in its pattern, as the guest checks it) and the hub (`requested` without a target to carry it) |
-| `web.request` with a vault item to a GitHub (or GitHub-shaped) API | the hub, on `requested` (method, path and body would put `ci` on an issue or pull request, `label_names.adds_ci_text`, every host, also a body that is no JSON); a web request never carries a Review 1 |
+| `web.request` with a vault item to a GitHub (or GitHub-shaped) API | the hub, on `requested` (method, path and body would put `ci` on an issue or pull request, `label_names.adds_ci_text`, every host, the repository named as `/repos/{owner}/{repo}` or `/repositories/{id}`, the path read as a server reads it - escapes decoded, slashes merged, without case - and also a body that is no JSON); a web request never carries a Review 1, so it never adds `ci`, also after a clean Review 1 (stricter than the rule; `github.update_pull_request` is the way then) |
 | `POST`/`PUT /repos/{r}/issues/{n}/labels`, `PATCH /repos/{r}/labels/{name}` with `new_name` `ci`, GraphQL mutations that name a label | no operation of the platform sends them; through `web.request` they count as `requested` |
 | `github.create_pull_request`, `github.comment` and every other type | they carry no labels |
 

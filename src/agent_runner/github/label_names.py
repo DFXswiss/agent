@@ -9,8 +9,10 @@ module only tells what a request is, so the runner can name it to the hub (`labe
 - `adds_ci(method, path, body)`: a write request that would put `ci` on an issue or pull request - `POST
   /repos/{r}/issues` or `PATCH /repos/{r}/issues/{n}` with `labels` naming `ci`, `POST`/`PUT
   /repos/{r}/issues/{n}/labels` naming `ci`, `PATCH /repos/{r}/labels/{name}` with `new_name` `ci` (a rename puts `ci`
-  on every issue that carries the label), and every GraphQL mutation that names a label (label IDs are opaque); the
-  paths may carry the prefix of a GitHub Enterprise or Gitea API (`/api/v3`, `/api/v1`). Removing a label is none.
+  on every issue that carries the label), and every GraphQL mutation that names a label (label IDs are opaque); a
+  repository may be named `/repos/{owner}/{repo}` or `/repositories/{id}` (GitHub serves both), the paths may carry the
+  prefix of a GitHub Enterprise or Gitea API (`/api/v3`, `/api/v1`), and they are compared without case, with percent
+  escapes decoded and runs of slashes as one (`normal_path`). Removing a label is none.
 - `adds_ci_text(method, path, text)`: the same for a body given as text (`web.request`): JSON is judged as JSON; a
   body that is no JSON counts as naming `ci` wherever the word `ci` stands in it, and as a GraphQL query by its text.
 """
@@ -20,16 +22,31 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from urllib.parse import unquote
 
 CI = "ci"
 
 _PREFIX = r"(?:/api/v[0-9]+)?"
-_REPO = _PREFIX + r"/repos/[^/]+/[^/]+"
-_CREATE = re.compile(_REPO + r"/issues/?")
-_EDIT = re.compile(_REPO + r"/issues/[0-9]+/?")
-_ADD = re.compile(_REPO + r"/issues/[0-9]+/labels/?")
-_RENAME = re.compile(_REPO + r"/labels/[^/]+/?")
-_GRAPHQL = re.compile(r"(?:/api)?(?:/v[0-9]+)?/graphql/?")
+_REPO = _PREFIX + r"(?:/repos/[^/]+/[^/]+|/repositories/[0-9]+)"
+_CREATE = re.compile(_REPO + r"/issues/?", re.IGNORECASE)
+_EDIT = re.compile(_REPO + r"/issues/[0-9]+/?", re.IGNORECASE)
+_ADD = re.compile(_REPO + r"/issues/[0-9]+/labels/?", re.IGNORECASE)
+_RENAME = re.compile(_REPO + r"/labels/[^/]+/?", re.IGNORECASE)
+_GRAPHQL = re.compile(r"(?:/api)?(?:/v[0-9]+)?/graphql/?", re.IGNORECASE)
+_SLASHES = re.compile(r"/{2,}")
+
+
+def normal_path(path: str) -> str:
+    """The path as a server reads it: percent escapes decoded (repeatedly, so a double escape does not hide a name)
+    and runs of slashes as one."""
+    for _ in range(3):
+        decoded = unquote(path)
+        if decoded == path:
+            break
+        path = decoded
+    return _SLASHES.sub("/", path)
+
+
 _MUTATION = re.compile(r"\bmutation\b")
 _LABEL = re.compile(r"label", re.IGNORECASE)
 _WORD = re.compile(r"(?<![A-Za-z0-9])ci(?![A-Za-z0-9])", re.IGNORECASE)
@@ -59,8 +76,8 @@ def _labels_of(body: object) -> object:
 
 def adds_ci(method: str, path: str, body: object) -> bool:
     """Whether a write request would put `ci` on an issue or pull request (module docstring); `path` is below the API
-    host, without a query."""
-    verb = method.upper()
+    host, without a query; it is read as a server reads it (`normal_path`)."""
+    verb, path = method.upper(), normal_path(path)
     if verb == "POST" and _GRAPHQL.fullmatch(path):
         query = body.get("query") if isinstance(body, Mapping) else None
         text = query if isinstance(query, str) else json.dumps(body, default=str)
