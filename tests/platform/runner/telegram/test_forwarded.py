@@ -21,7 +21,7 @@ from agent_platform import tasks
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import bot, bridge, forwarded, inbound, linking, store, texts
+from agent_runner.telegram import bot, bridge, forwarded, inbound, linking, receipts, store, texts
 from agent_runner.telegram.bot import Account, Bot
 
 from ..credentials.kit import ALICE
@@ -144,6 +144,7 @@ def test_a_forwarded_text_reaches_the_orchestrator_with_its_origin(
             )
         ]
         assert rig.bot.sent == []
+        assert rig.bot.reactions == [(CHAT, 1, receipts.EMOJI)]  # a forward alone gets its receipt too
         assert await updates(rig) == {1: (store.ACCEPTED, EVENT)}
         assert await offset(rig) == 2
 
@@ -234,6 +235,8 @@ def test_a_comment_and_several_forwards_become_one_instruction(store_dsn: str, m
         assert await updates(rig) == dict.fromkeys((1, 2, 3, 4), (store.ACCEPTED, EVENT))
         assert await offset(rig) == 5
         assert rig.bot.offsets == [0, 5]  # one acknowledgement after the group
+        # the orchestrator took every message of the group: each gets the receipt reaction, the lead first
+        assert rig.bot.reactions == [(CHAT, mid, receipts.EMOJI) for mid in (1, 2, 3, 4)]
         assert f"runner.telegram forwarded owner={ALICE} update_id=1 members=3 state=accepted\n" in (
             rig.context.log.getvalue()
         )

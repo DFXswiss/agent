@@ -93,6 +93,8 @@ OUTBOX_AUDIT_ACTIONS = (
     "runner.task_wiped",
     "cloudflare.pages",
     "session.skills",
+    "vault.web_request",
+    "session.context_fact",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -595,12 +597,13 @@ class DfxKeyUsageBody(Strict):
 
 class SessionWaitBody(Strict):
     """`session_wait` (KOR-50, ADR-081 sections 3 and 4): the model-quota wait of a session (null clears it); with
-    `cause: github_quota` the GitHub quota wait of its operations (HOT-52)."""
+    `cause: github_quota` the GitHub quota wait of its operations (HOT-52); with `cause: model_retry` when the platform
+    continues a turn a model error ended (FIX-02 amendment 2026-12-11)."""
 
     session_id: Uuid7
     wait_until: Time | None
     dfx_choice: bool
-    cause: Literal["model_quota", "github_quota"] = "model_quota"
+    cause: Literal["model_quota", "github_quota", "model_retry"] = "model_quota"
     at: Time
 
 
@@ -613,13 +616,17 @@ class AccessObservationBody(Strict):
     seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
     status: Literal["401", "403", "429", "402", "model_not_in_plan"]
     model: ModelId | None = None
+    retry_after: Annotated[int, Field(ge=0, le=999_999_999, strict=True)] | None = None
+    """The provider's `Retry-After` of a `429` in seconds (FIX-02 amendment 2026-12-11), and only of a `429`."""
     at: Time
 
     @model_validator(mode="after")
     def _model_of_a_refused_model(self) -> AccessObservationBody:
-        _absent_not_null(self, ("model",))
+        _absent_not_null(self, ("model", "retry_after"))
         if (self.model is not None) != (self.status == "model_not_in_plan"):
             raise ValueError("model names the model of a refused model, and only that")
+        if self.retry_after is not None and self.status != "429":
+            raise ValueError("retry_after is the provider's wait of a 429, and only of that")
         return self
 
 
@@ -949,6 +956,7 @@ class ContextFallback(Strict):
         "version_incompatible",
         "restore_failed",
         "model_family_changed",
+        "context_overflow",
     ]
 
 
@@ -1014,6 +1022,19 @@ class CloudflarePages(Strict):
     result: Literal["ok", "params_invalid", "not_found", "upstream_error", "timeout", "workvm_unavailable"]
 
 
+class VaultWebRequest(Strict):
+    """`vault.web_request` (ADR-904 stage S1b): a session made an HTTPS request with an agent vault item - the
+    item's scope, method, host, status, bytes read and outcome; never the secret, a header, the path or the body."""
+
+    operation_id: Uuid7
+    scope: Literal["cred", "wg", "org"]
+    method: Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
+    host: Annotated[str, StringConstraints(pattern=r"^[a-z0-9.-]{0,253}$")]
+    status: Annotated[int, Field(ge=100, le=999)] | None
+    bytes: Annotated[int, Field(ge=0, le=1_048_576)]
+    result: Literal["ok", "params_invalid", "rights_denied", "not_found", "upstream_error", "timeout"]
+
+
 class Continued(Strict):
     """`session.continued` (HOT-28): the runner continued an interrupted turn itself; the person of that turn."""
 
@@ -1045,6 +1066,16 @@ class PrMissing(Strict):
     without a pull request its guest knew; `since` is that change - never a repository, branch or path."""
 
     since: Time
+
+
+class ContextFact(Strict):
+    """`session.context_fact` (ADR-064 section 1a): a fact of the session's conversation the runner carries from its
+    guest - the provider refused a request as too long, a compaction started or finished, a turn failed or finished,
+    or (answered) the provider accepted a request of the agent's own loop again (a usage with context_answered) - and
+    the time of the guest's record, by which the hub orders them; never the message or the conversation."""
+
+    fact: Literal["overflow", "compaction_started", "compaction_finished", "turn_failed", "turn_finished", "answered"]
+    at: Time
 
 
 class TaskWiped(Strict):
@@ -1106,9 +1137,11 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "mail.read": MailRead,
     "dfx.read": DfxRead,
     "cloudflare.pages": CloudflarePages,
+    "vault.web_request": VaultWebRequest,
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
+    "session.context_fact": ContextFact,
     "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
@@ -1159,6 +1192,8 @@ class AuditBody(Strict):
         "runner.task_wiped",
         "cloudflare.pages",
         "session.skills",
+        "vault.web_request",
+        "session.context_fact",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

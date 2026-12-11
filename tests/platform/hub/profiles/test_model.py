@@ -25,6 +25,7 @@ FORBIDDEN_GROUPS = {
     "workspace": ["github.checkout", "github.commit", "github.push"],
     "work VM, browser, tests, scans": ["workvm.request", "browser.open", "test.run", "security.report"],
     "mail and dfx.debug": ["mail.find", "dfx.debug"],
+    "vault items": ["web.request"],
     "subagents": ["subagent.request", "subagent.instruct"],
     "questions as operations": ["human.question", "human.approval"],
     "task title": ["task.set_title"],
@@ -42,6 +43,14 @@ def test_the_orchestrator_allows_no_operation_type() -> None:
     assert not any(allows(orchestrator, name) for name in OPERATION_TYPES)
     # a child can never have more (ADR-094 section 1): every role is wider than the orchestrator
     assert not any(within(role, orchestrator) for name, role in BUILTIN.items() if name != model.ORCHESTRATOR)
+
+
+def test_a_web_request_with_a_vault_item_is_a_write() -> None:
+    """ADR-904 stage S1b: `web.request` may change things outside the platform (`POST`, `DELETE`), so it is of class
+    `write` - the development role has it, the read-only, review and merge roles do not."""
+    assert CLASSES["web.request"] == model.WRITE
+    assert "web.request" in BUILTIN["development"].operations
+    assert not any("web.request" in BUILTIN[name].operations for name in ("read_only", "review", "merge", "analysis"))
 
 
 def test_roles_are_derived_from_the_classes() -> None:

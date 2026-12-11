@@ -759,13 +759,16 @@ class GitHubClient:
             raise GitHubError("invalid_response", status=answer.status)
         return data, listed
 
-    async def items(self, path: str, *, key: str | None = None, max_pages: int = 100) -> list[Any]:
+    async def items(
+        self, path: str, *, key: str | None = None, max_pages: int = 100, query: Mapping[str, str] | None = None
+    ) -> list[Any]:
         """Every item of a paginated list (`per_page=100`, `Link: rel="next"`); `key` names the array inside an object
-        answer (e.g. `installations`). Only the path and query of a next link are used, below the configured API URL,
+        answer (e.g. `installations`), `query` adds parameters to the first request (a next link carries them on, e.g.
+        `filter=all` of the check runs). Only the path and query of a next link are used, below the configured API URL,
         so the token never leaves the configured host."""
         found: list[Any] = []
         url: str | None = None
-        params: Mapping[str, str | int] | None = {"per_page": PER_PAGE}
+        params: Mapping[str, str | int] | None = {**(query or {}), "per_page": PER_PAGE}
         for _ in range(max_pages):
             answer = await self.request("GET", path, params=params, url=url)
             page = answer.data.get(key) if key is not None and isinstance(answer.data, dict) else answer.data

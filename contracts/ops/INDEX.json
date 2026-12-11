@@ -289,6 +289,12 @@
       "params": "ops/loki.query.params.json",
       "result": "ops/loki.query.result.json",
       "dedupe": false
+    },
+    {
+      "type": "web.request",
+      "params": "ops/web.request.params.json",
+      "result": "ops/web.request.result.json",
+      "dedupe": false
     }
   ]
 }

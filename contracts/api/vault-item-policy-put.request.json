@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-policy-put.request.json",
+  "title": "PUT /v1/vault/items/{id}/policy request",
+  "description": "Replace the policy of an item the caller writes (ADR-101 decision 4; a personal item only to workgroups of its owner, E-72 point 1B).",
+  "type": "object",
+  "properties": {
+    "policy": {
+      "$ref": "objects.json#/$defs/vault_policy"
+    }
+  },
+  "required": [
+    "policy"
+  ],
+  "additionalProperties": false
+}

@@ -396,10 +396,12 @@ class Director:
     def heartbeat(self, device_id: str) -> None:
         """A heartbeat of the device as the hub's device socket stores it: the presence and, in the same transaction,
         the load measurement it carries (`agent_hub.stream.presence.record_load`: one row of the history and the
-        device's current score, ADR-819 section 3)."""
+        device's current score, ADR-819 section 3). A device the suite enrolled through the web (`POST
+        /devices/<id>/online` for a device `create_device` did not make) reports an idle one: `CPU_USE_PCT` and the
+        RAM use of all its VM places free."""
         moment = now()
         with self.lock:
-            cpu, memory = self.loads[device_id]
+            cpu, memory = self.loads.setdefault(device_id, (CPU_USE_PCT, memory_use_pct(SLOTS)))
         with self.pool.connection() as connection, connection.transaction():
             connection.execute(
                 "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"

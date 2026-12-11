@@ -79,7 +79,40 @@ LINK_FAILED = (
     "\n\n"
     "Die Verknüpfung ist fehlgeschlagen. Fordere im Web-Client einen neuen Code an und sende ihn noch einmal."
 )
+HELP = (
+    "Write or speak to your orchestrator here as in the web chat: it is the same conversation. Commands: /status shows"
+    " whether your orchestrator is working, /help shows this text. Linking and unlinking a chat, and starting your"
+    " orchestrator, happen in the web client."
+    "\n\n"
+    "Schreibe oder sprich hier mit deinem Orchestrator wie im Web-Chat: Es ist dasselbe Gespräch. Befehle: /status"
+    " zeigt, ob dein Orchestrator arbeitet, /help zeigt diesen Text. Einen Chat verknüpfen oder lösen und deinen"
+    " Orchestrator starten kannst du im Web-Client."
+)
+STATUS_WORKING = "Your orchestrator is working on a turn.\n\nDein Orchestrator arbeitet gerade."
+STATUS_WAITING = (
+    "Your orchestrator is running and waits for your message."
+    "\n\n"
+    "Dein Orchestrator läuft und wartet auf deine Nachricht."
+)
+STATUS_PAUSED = (
+    "Your orchestrator is paused. A message wakes it when it can be resumed; the web client shows why it is paused."
+    "\n\n"
+    "Dein Orchestrator ist pausiert. Eine Nachricht weckt ihn, sobald er fortgesetzt werden kann; der Web-Client zeigt,"
+    " warum er pausiert ist."
+)
+STATUS_STARTING = "Your orchestrator is starting.\n\nDein Orchestrator startet."
+COMMANDS = {
+    None: (("status", "Is my orchestrator working?"), ("help", "How this chat works")),
+    "de": (("status", "Arbeitet mein Orchestrator?"), ("help", "So funktioniert dieser Chat")),
+}
+"""The bot's command menu (`setMyCommands`): the default for every language, and German. A `/start` is not listed:
+it carries the link code from the web client."""
 ALL = (
+    HELP,
+    STATUS_WORKING,
+    STATUS_WAITING,
+    STATUS_PAUSED,
+    STATUS_STARTING,
     TEXT_ONLY,
     NOT_RUNNING,
     NOTICE,

@@ -27,6 +27,7 @@ export const ALLOWED_KEYWORDS = new Set([
   "items",
   "minItems",
   "maxItems",
+  "uniqueItems",
   "minProperties",
   "maxProperties",
   "propertyNames",

@@ -17,7 +17,9 @@ ADR-083 section 2). `interrupted_at` is set while the session's device has faile
 and once the session ended: an ended session is no longer interrupted), `failover_of` names, for a session the hub
 started on another device after a device failure, the lost session it continues (ADR-087 section 3); `recovery_of`,
 `recovery_cause` and `recovery_attempt` name, for the hub's automatic next attempt after a failure the platform is
-responsible for, the failed session, its failure reason and the number of the attempt (ADR-371). `agent_profile` is
+responsible for, the failed session, its failure reason and the number of the attempt (ADR-371), and
+`recovery_not_before` the time the attempt continues by itself while it still waits for that time unplaced (null once
+a device has it, and for every other session). `agent_profile` is
 the rights profile snapshot of a task (for its main sessions) or of a child started with a profile of its own
 (`{name, operations, reads}`, null without;
 ADR-094 section 1): a child without one works with what its parent has. The handles of ADR-095 section 1 (KOR-52): a
@@ -177,6 +179,7 @@ SESSION_FIELDS = (
     "recovery_of",
     "recovery_cause",
     "recovery_attempt",
+    "recovery_not_before",
     "binding",
 )
 SESSION_COLUMNS = (
@@ -186,7 +189,7 @@ SESSION_COLUMNS = (
     f" CASE WHEN state NOT IN ({', '.join(repr(state) for state in sorted(FINAL))})"
     " AND (interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at) THEN interrupted_at END,"
     f" failover_of, {failover_cut_sql('hub.session.failover_of')}, agent_profile, agent_path, recovery_of,"
-    " recovery_cause, recovery_attempt,"
+    " recovery_cause, recovery_attempt, CASE WHEN recovery_of IS NOT NULL AND device_id IS NULL THEN not_before END,"
     " CASE WHEN bound_family IS NOT NULL THEN jsonb_build_object('family', bound_family, 'model_id', bound_model_id)"
     " END"
 )

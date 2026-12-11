@@ -518,6 +518,17 @@
             "model_not_in_plan"
           ],
           "description": "HOT-26: present only when the provider refused the request with an error whose message says that the subscription does not cover the requested model (for example 'Usage credits are required for this model'); the runner then treats the access as refused for this model, not as used up"
+        },
+        "context_answered": {
+          "type": "boolean",
+          "const": true,
+          "description": "ADR-064 section 1a: present only on the session's first accepted request of the agent's own loop (it carries tools; outside the compaction window) since the guest's API process started and since the session's last guest.error context_overflow; the runner carries it as the fact answered (audit session.context_fact), by which the hub knows the conversation fit again"
+        },
+        "retry_after": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999,
+          "description": "FIX-02 amendment 2026-12-11 (guest change RETRY-AFTER): present only on an error answer (status 400 or more) whose provider sent a Retry-After of whole seconds, those seconds; the runner continues a turn a rate limit ended not before that time after the answer"
         }
       },
       "required": [
@@ -1143,7 +1154,8 @@
             "auth_failed",
             "auth_rate_limited",
             "turn_unconfirmed",
-            "tools_unavailable"
+            "tools_unavailable",
+            "context_overflow"
           ]
         }
       },

@@ -25,7 +25,14 @@ describe('recovery', () => {
   });
 
   it('reports the failed session, its reason and the number of the attempt', () => {
-    expect(recovery(entry(complete))).toEqual({ of: FAILED, cause: 'agent_start_failed', attempt: 2 });
+    expect(recovery(entry(complete))).toEqual({ of: FAILED, cause: 'agent_start_failed', attempt: 2, notBefore: null });
+  });
+
+  it('reports when a waiting attempt continues by itself, and nothing for a malformed time', () => {
+    const at = '2026-12-11T10:47:43.359Z';
+    expect(recovery(entry({ ...complete, recovery_not_before: at }))?.notBefore).toBe(Date.parse(at));
+    for (const value of [null, 7, '2026-12-11 10:47', 'soon'])
+      expect(recovery(entry({ ...complete, recovery_not_before: value }))?.notBefore).toBeNull();
   });
 
   it('ignores a malformed session ID, reason or number', () => {

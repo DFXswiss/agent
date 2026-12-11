@@ -2,10 +2,10 @@
 
 `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner user>`, `RunAtLoad`, `KeepAlive`,
 `ProcessType=Interactive` (no launchd throttling, HOT-61), `SoftResourceLimits.NumberOfFiles` (`files.plist_limit`,
-HOT-61), `EnvironmentVariables` (`AGENT_RUNNER_HOME`, `PATH` and the other non-default runner settings, see
-decisions/RUN-01.md) and logs in `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Install and uninstall run
-`launchctl bootout` / `bootstrap system` (root required). Under pytest the plist is written into the runner home
-and launchctl is never called (pattern of `agent_cli.daemon.install_and_start_service`).
+HOT-61), `EnvironmentVariables` (`AGENT_RUNNER_HOME`, `PATH`, the runner account's `HOME` and the other non-default
+runner settings, see decisions/RUN-01.md) and logs in `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Install and
+uninstall run `launchctl bootout` / `bootstrap system` (root required). Under pytest the plist is written into the
+runner home and launchctl is never called (pattern of `agent_cli.daemon.install_and_start_service`).
 """
 
 from __future__ import annotations
@@ -49,8 +49,15 @@ def runner_user(host: Host, requested: str | None) -> str:
 
 
 def plist_data(config: Config, host: Host, user: str) -> dict[str, Any]:
+    """The plist of the runner account `user` (`service_user_invalid` for an unknown account); its environment names
+    the account's `HOME`, so a command run with exactly this environment (`env -i`, as
+    `scripts/release/runner_update.py` runs the doctor) finds `~/.lima` as the daemon does."""
+    account = host.account(user)
+    if account is None:
+        raise RunnerError("service_user_invalid")
     env = environment(config)
     env["PATH"] = host.env.get("PATH") or DEFAULT_PATH
+    env["HOME"] = str(account.home)
     return {
         "Label": LABEL,
         "ProgramArguments": host.program(),

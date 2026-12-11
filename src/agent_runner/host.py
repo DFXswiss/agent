@@ -62,15 +62,17 @@ class Account:
     uid: int
     gid: int
     home: Path
+    shell: str | None = None
+    """The login shell; the account database always names one, a test double may not."""
 
 
 def lookup_account(name: str) -> Account | None:
-    """The OS account `name` (uid, primary gid, home directory), None when it does not exist."""
+    """The OS account `name` (uid, primary gid, home directory, login shell), None when it does not exist."""
     try:
         entry = pwd.getpwnam(name)
     except KeyError:
         return None
-    return Account(uid=entry.pw_uid, gid=entry.pw_gid, home=Path(entry.pw_dir))
+    return Account(uid=entry.pw_uid, gid=entry.pw_gid, home=Path(entry.pw_dir), shell=entry.pw_shell)
 
 
 def chown(path: Path, uid: int, gid: int) -> None:

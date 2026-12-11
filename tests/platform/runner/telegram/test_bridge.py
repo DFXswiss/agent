@@ -22,7 +22,7 @@ from agent_runner.requests import service
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubTransportError
 from agent_runner.telegram import bot, bridge, forms, inbound, linking, mirror, reconcile, store, tasks, texts
-from agent_runner.telegram.client import MAX_BODY_BYTES, UPDATE_LIMIT
+from agent_runner.telegram.client import MAX_BODY_BYTES, TEXT_MAX_UNITS, UPDATE_LIMIT
 
 from ..credentials.kit import ALICE, BOB, make_record
 from .support import (
@@ -164,7 +164,8 @@ def test_get_me_must_name_the_records_bot(store_dsn: str, monkeypatch: pytest.Mo
         assert await poll(rig, checked=checked) == 0.0
         assert checked == {ALICE: 2}
         assert await poll(rig, checked=checked) == 0.0  # checked once per record version
-        assert rig.bot.calls == ["getMe", "getMe", "getUpdates", "getUpdates"]
+        # the command menu once the hub took the status, once per record version (ADR-706 section 12)
+        assert rig.bot.calls == ["getMe", "getMe", "setMyCommands", "setMyCommands", "getUpdates", "getUpdates"]
         assert (await row(rig)).state == "ok"
 
     run(store_dsn, monkeypatch, body)
@@ -209,11 +210,15 @@ def test_an_answer_over_the_cap_is_read_one_update_at_a_time(store_dsn: str, mon
         rig.bot.updates = [_reply(1, "first", each), _reply(2, "second", each), _reply(3, "third", each)]
         assert await poll(rig) == 0.0
         assert "updates_too_large owner=" in rig.env.log()
-        assert [text for _session, text in delivery.env.handed] == ["first"]
+        # each prompt carries the replied-to text, cut at the bound of a Telegram text (ADR-706 section 12)
+        quoted = "[Reply to: " + "x" * TEXT_MAX_UNITS + "…]\n\n"
+        assert [text for _session, text in delivery.env.handed] == [quoted + "first"]
         assert rig.bot.limits[:2] == [UPDATE_LIMIT, 1]
         assert (await row(rig)).update_offset == 2
         assert await poll(rig) == 0.0  # two of them fit below the cap
-        assert [text for _session, text in delivery.env.handed] == ["first", "second", "third"]
+        assert [text for _session, text in delivery.env.handed] == [
+            quoted + word for word in ("first", "second", "third")
+        ]
         assert (await row(rig)).state == "ok"
 
     run(store_dsn, monkeypatch, body)
