@@ -1150,11 +1150,14 @@ becomes "All tasks" (WM-24). **Two statements of this section change with WM-25*
 package turns them): (1) "Activity, creation and urgency descending are hub orders; every other order sorts the
 loaded rows" – every sort by a hub value becomes a request with the task list's `order` and `direction` (the
 columns the table "The values of `order`" of 03-api.md §4.18 names; the key by `order=key` while one
-project is filtered, not sortable otherwise), and only a sort by a sealed value or name sorts the loaded rows; (2)
+project with started keys is filtered, not sortable otherwise), and only a sort by a sealed value or name sorts the loaded rows; (2)
 "The groups are formed in the browser over every loaded row and count all of them" – the count of a group by a hub
 value (topic, status, urgency, person and the new type, sprint, epic, status name) is the hub's, from the counts
 route this page already uses for its total (the organization's, or `GET /v1/me/tasks/counts` over several
-organizations or several chosen workgroups) with `group_by`, for any choice of organizations and workgroups; only a
+organizations or several chosen workgroups) with `group_by`, for any choice of organizations and workgroups – the first page of `groups` with `limit=200`
+read with the counters, and for a shown group that is not on it one counts request with that group's leaf in
+`where`, whose `total` is the count, made when the group's header is shown; a count shows as loading until its
+answer is there, and the group counts are read again whenever the page's counters are –; only a
 group by a label or a custom field, and every group while a filter over a sealed value is active, is counted
 over the loaded rows as today (D-906-11).
 

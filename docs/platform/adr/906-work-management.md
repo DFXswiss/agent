@@ -831,7 +831,7 @@ key such as `SEC-012` exists only as a unique text field of a topic, checked by 
 | key prefix and former prefixes | `topic.work`, sealed (org key) | members |
 
 **Contracts.** `api/task-fields-put.request.json` and `api/tasks-create.request.json` (optional `issue_type`,
-`type_id`, `parent_id`, `color`; the one list of what `POST /v1/tasks` gains is section 10 item 4); `api/workgroup-tasks.request.json` (the filter `parent`), `api/issue-types.*`, `api/issue-type-put.*`,
+`type_id`, `parent_id`, `color`; the one list of what `POST /v1/tasks` gains is section 10 item 4); `api/workgroup-tasks.request.json` (this section's plain filters and `order` values, as the two tables of 03-api.md §4.18 list them (the row of the task list and "The values of `order`")) with `api/workgroup-tasks.response.json` (`order_key` for `order=type`) and `common.json` (the `detail.reason` value `keys_not_started` of the refused `order=key`), `api/issue-types.*`, `api/issue-type-put.*`,
 `api/topic-types-put.*`, `api/topic-key.*`, `api/topic-keys-start.*`; `api/objects.json` (`task_row` gains
 `issue_type`, `type_id`, `parent_id`, `color`, `epic_id`, `key`; `task_reader` gains `children`; `topic_work` gains `keys`);
 `common.json` (`issue_type`, `issue_level`, `work_icon`); `events/type.profile.json`, `events/topic.work.json`; `enums/error-codes.json` (`hierarchy_invalid`);
@@ -1022,7 +1022,7 @@ columns and no order a person sets.
 **Contracts.** `api/task-rank.*`, `api/boards.*`, `api/board-put.*`, `api/board-archive.*`, `api/board-view.*`,
 `api/board-column-cards.*`, `api/board-lanes.*`; `api/objects.json` (`board` with `unmapped_status_ids`, `board_column`; a card is a
 `task_row`, the per-reader figures of the cards come as `readers`; `task_row` gains `rank`);
-`api/workgroup-tasks.request.json` gains `order=rank`; `api/task-fields-put.request.json` gains the write-only
+`api/workgroup-tasks.request.json` (this section's plain filters and `order` values, as the two tables of 03-api.md §4.18 list them (the row of the task list and "The values of `order`")); `api/task-fields-put.request.json` gains the write-only
 `rank`; `events/board.profile.json`; `audit/task.rank.json`, `audit/board.put.json`, `audit/board.archive.json`, `audit/board.unarchive.json`;
 `vectors/rank/midpoints.json` (midpoints, ends, the spread; in a sub-directory, section 11 "Contracts"); `changes/WM-05.md`.
 
@@ -1202,7 +1202,7 @@ board and the reports unambiguous.
 
 **Contracts.** `api/task-fields-put.request.json`, `api/tasks-create.request.json` (section 10 item 4), `task_row` (`start_date`,
 `due_date`); `task_reader` (`overdue`) and the parameter `tz` in the request contract of every route that answers
-`reader` or `readers`; `api/workgroup-tasks.request.json` (`due_before`, `due_after`, `order=due`, `order=start`); `api/topic-timeline.*`;
+`reader` or `readers`; `api/workgroup-tasks.request.json` (this section's plain filters and `order` values, as the two tables of 03-api.md §4.18 list them (the row of the task list and "The values of `order`")); `api/topic-timeline.*`;
 `audit/task.fields.json`; `changes/WM-09.md`.
 
 **Bounds.** A window of at most 731 days; pages of `LIST_MAX` rows; at most 1 000 links per answer.
@@ -1278,13 +1278,23 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    3d`, `created >= -7d`). So a shared view with `assignee = currentUser()` selects by each reader.
 4. **Names never reach the hub.** A value that is a name (a status, type, sprint, topic key, person, label, workgroup)
    is resolved by the client to its ID through the sealed profiles and the member directory; a name that matches
-   nothing or several things is the error `value_unknown` or `value_ambiguous` at its position. The request carries
+   nothing or several things is the error `value_unknown` or `value_ambiguous` at its position. **Several
+   organizations.** Where a request covers several organizations – the counts of `GET /v1/me/tasks/counts`, and
+   by the same rule the task lists of the overview across organizations – a name is resolved separately in each
+   covered organization, to that organization's IDs, and the leaf that is sent carries the IDs of all of them as
+   one `IN` list, within the bound of 100 values in a list (item 1; beyond it the parser's `too_long`). A name
+   is `value_ambiguous` only when it is ambiguous within one organization; a name unknown in one organization
+   matches nothing there; it is `value_unknown` only when it is unknown in every covered organization. The request carries
    the **resolved tree**, not the text, and it goes to **the routes that list and count tasks today** – no new
    route:
    - `GET /v1/workgroups/{wg}/tasks` (the filtered, paged list of a workgroup, ADR-107 §5) gains the filter `where`,
      combinable with its existing filters, orders and cursor. The clients list several workgroups as the task overview
      does today (one request per readable workgroup, merged by the order: the merge the task overview and the
-     agent tool already have, ADR-108);
+     agent tool already have, ADR-108 – it compares a field of the rows and then the task ID, `comesAfter` of
+     `web/src/core/tasks/filters.ts` and `sort_key` of `src/agent_platform/tickets.py`; the table "The values of
+     `order`" of 03-api.md §4.18 names that field for every order, and for `order=status` and `order=type`,
+     whose order no field of the row holds, each row of the answer carries `order_key`, the value the hub
+     ordered by);
    - `GET /v1/orgs/{org}/tasks/counts` (`src/agent_hub/tasks/routes.py:368`, contract `orgs-tasks-counts.*`) gains
      `where` and `group_by` (one of `status`, `statusCategory`, `type`, `priority`, `assignee`, `sprint`, `project`,
      `parent`, `epic`); with `group_by` the answer gains `groups: [{key, count}]` beside `by_status`, `by_urgency` and
@@ -1355,13 +1365,17 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    Every sortable column is one of three things:
    - *a hub order of the list* – the columns the table "The values of `order`" of 03-api.md §4.18 names: number, urgency, created, activity, status and the
      status name, type, points, start, due, estimate and remaining, and the key while the table is filtered to
-     one project (`order=key`: the number of the open key, which the hub holds in `task_key` and answers as
-     `task_row.key`);
+     one project whose keys are started (`order=key`: the number of the open key, which the hub holds in
+     `task_key` and answers as `task_row.key`; the web knows that the keys are started from `keys.started` of
+     the topic's configuration, and under started keys every task of the topic has an open key, section 2, so
+     the order leaves no task out);
    - *a sealed value or name, sorted in the client over the scanned rows (D-906-11, case 2):* by their sealed
      values the columns `title`, `github_org`, `github_repo`, `labels` and every custom field; by their sealed
      names the columns `assignee` (the person's name), `topic` (`topic.profile`), `workgroup` (its name), parent
      (the parent's title) and sprint (`sprint.profile`);
-   - *not sortable:* the key outside one project (a key's prefix is sealed and its number counts per project).
+   - *not sortable:* the key outside one project (a key's prefix is sealed and its number counts per project)
+     and in a project whose keys are not started (its tasks show `#<number>`; the hub refuses `order=key` for
+     such a topic with `400 request_invalid` at `/order` and `detail.reason: keys_not_started`).
 6. **Where it is used.** The task overview (`/o/:org/tasks`) gets one switch "Filters | Query" above its filter bar:
    the query field with completion (fields, operators, values of the field at the cursor, functions) and inline errors; the simple filters
    translate to a query one way ("Show as query"). A query is kept in a **saved filter**: org-scope kind
@@ -1404,7 +1418,7 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    task – its parent of level epic, for a sub-task its parent's parent –, the same value as the board's epic
    lane (section 3 item 6, E-58). The hub answers it as `epic_id` of the `task_row` (section 2 item 5: the same
    for every reader, derived when the row is answered, the one source for the board lane, the timeline and this
-   group), added by the package of the hierarchy (WM-03); WM-25 groups the table by it and derives no epic itself. **The count in a group's header is the hub's for a group by a hub value.** On the base the grouped table forms every group in the client and counts its loaded rows, also for the groups by a hub value – topic, status, urgency, person (ADR-455 §5a); neither the owner rule, its pull request nor `frontend-logic-inventory.md` records that as open. WM-25 takes the count of a group by a hub value from the counts route the page already uses for its total – the organization's route for one organization or one workgroup, `GET /v1/me/tasks/counts` for several organizations or several chosen workgroups, as `web/src/core/tasks/counts.ts` chooses today – with `group_by` under the table's hub filters, for any choice of organizations and workgroups; while that route's counters wait (`countsPending`: more workgroups or left-out organizations than one address carries), the group counts wait with them, and nothing the base table shows is removed. This holds for the four new groups (`type`, `sprint`, `epic`, `status`) and for the base's four, which it touches with them (topic → `project`, status → `statusCategory`, urgency → `priority`, person → `assignee`). Only a group by a sealed value – a label, a custom field – is counted by the client over the loaded rows, completed by "load all", and so is every group while a filter or search over a sealed value is active, because the hub cannot count the rows such a filter leaves: the sealed-only case of the open decision D-906-11. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
+   group), added by the package of the hierarchy (WM-03); WM-25 groups the table by it and derives no epic itself. **The count in a group's header is the hub's for a group by a hub value.** On the base the grouped table forms every group in the client and counts its loaded rows, also for the groups by a hub value – topic, status, urgency, person (ADR-455 §5a); neither the owner rule, its pull request nor `frontend-logic-inventory.md` records that as open. WM-25 takes the count of a group by a hub value from the counts route the page already uses for its total – the organization's route for one organization or one workgroup, `GET /v1/me/tasks/counts` for several organizations or several chosen workgroups, as `web/src/core/tasks/counts.ts` chooses today – with `group_by` under the table's hub filters, for any choice of organizations and workgroups; while that route's counters wait (`countsPending`: more workgroups or left-out organizations than one address carries), the group counts wait with them, and nothing the base table shows is removed. **How the table gets the count of every group it shows:** the groups of a counts route are paged by `count`, while the table forms its groups over the loaded rows; so with its counters the table reads the first page of `groups` with `limit=200`, the largest page, and no further page. A shown group that is not on that page gets its count from one request to the same counts route with that group's leaf added to `where` – `{field, =, key}`, and `IS EMPTY` for the group without a value; every group is a registered query field, so each has such a leaf – whose `total` is the count; the request is made when the group's header is shown. The base's counters have no throttle of their own: they are read again when the scope, the filter, the signature of the loaded rows, an attention record or the round of the live channel changes (`web/src/ui/screens/tasks/TaskCounters.tsx`, `selectCountsSignature` of `counts.ts`), and the group counts are read again on exactly these occasions. Until an answer is there a header shows its count as loading, and a failed read as failed. This holds for the four new groups (`type`, `sprint`, `epic`, `status`) and for the base's four, which it touches with them (topic → `project`, status → `statusCategory`, urgency → `priority`, person → `assignee`). Only a group by a sealed value – a label, a custom field – is counted by the client over the loaded rows, completed by "load all", and so is every group while a filter or search over a sealed value is active, because the hub cannot count the rows such a filter leaves: the sealed-only case of the open decision D-906-11. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
    Agent tool (agent-parity.md, "Routes and commands"): `task search`, `task filter
    save|list|show|rename|share|delete`. **A task ID inside `where`** (`parent = <id>`, `childrenOf(<id>)`,
    `linkedTasks(<id>)`) that names a task the caller cannot read is treated exactly like an unknown ID: the
@@ -1421,7 +1435,7 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    ADR-820 §3 leaves on a device – and it would give the runner a new use of the organization key, which ADR-538
    takes off the runner (its read tools move to the central executor, ADR-538 P7). So the device stays a carrier:
    `list_tasks` keeps its parameters, and the only additions to it are the hub's plain filters in IDs and codes
-   (`status_id`, `issue_type`, `parent`, `sprint`, `due_before`, `due_after`), which the runner passes to the hub
+   (the ones the row of the device route in 03-api.md §4.18 lists), which the runner passes to the hub
    unchanged and decides nothing about (a note for ADR-538 P7: when the read tools move to the central executor,
    `list_tasks` moves with exactly these pass-through filters and nothing of this ADR stays on a device). A query is run where the keys of a person are: by a person's browser, and by
    an agent with `agent-platform task search` – the agent of a person on their own computer, and the hosted
@@ -1437,6 +1451,8 @@ or count request and keeps of it no more than it keeps of the other filters of s
 only in the client and sealed in `filter.profile`, `board.profile` and `dashboard.profile`.
 
 **Contracts.** `query/grammar.ebnf`, `query/fields/`, `vectors/query/`; `api/workgroup-tasks.request.json`
+(`where` and `direction`, WM-10) with `api/workgroup-tasks.response.json` (`order_key` of a row, WM-02 for
+`order=status` and WM-03 for `order=type`)
 and `api/orgs-tasks-counts.request.json` (`where`; the counts also `group_by`), `api/orgs-tasks-counts.response.json`
 (`groups`), and the same in `api/me-tasks-counts.request.json` and `api/me-tasks-counts.response.json`; `api/device-workgroup-tasks.request.json` and the session tool `list_tasks` in `mcp/objects.json` gain
 only the plain filters of the packages that add the columns (item 6a), no `where` and no `query`; `common.json`
@@ -2423,7 +2439,7 @@ is named with its function or route, which is what a later reader looks for:
 | Element | Place | Reused for |
 |---|---|---|
 | `PUT /v1/tasks/{task}/fields` and its checks | `src/agent_hub/tasks/routes.py:242` (`put_fields`, the route), `src/agent_hub/tasks/fields.py:147` (`def put_fields`) and `:101` (`def update`) | every write of a hub field of a task: `status_id` with the transition checks, type, parent, colour, sprint, points, dates, estimates, the position `rank` of one task, a move to another topic; bulk edit, sprint planning and a drop on a board are requests of this route; there is no transition route, no sprint-tasks route and no bulk route |
-| the task list of a workgroup | `src/agent_hub/tasks/routes.py:295` (`def list_tasks`, `GET /v1/workgroups/{wg}/tasks`, contract `workgroup-tasks.request.json`) | the search of the query language (`where`), the new filters and the orders `rank` and `due`; no search route |
+| the task list of a workgroup | `src/agent_hub/tasks/routes.py:295` (`def list_tasks`, `GET /v1/workgroups/{wg}/tasks`, contract `workgroup-tasks.request.json`) | the search of the query language (`where`), the new plain filters and the new values of `order`, as the two tables of 03-api.md §4.18 list them (the row of the task list and "The values of `order`"); no search route |
 | task counts | `src/agent_hub/tasks/routes.py:368` (`task_counts`, `GET /v1/orgs/{org}/tasks/counts`, contract `orgs-tasks-counts.*`) and `:443` (`task_counts_across`, `GET /v1/me/tasks/counts`, contract `me-tasks-counts.*`) | the count of a query (`where`) and its groups (`group_by`); `by_status` stays the count per category; no count route |
 | task links | `src/agent_hub/tasks/routes.py:251` (`post_link`, the route), `src/agent_hub/tasks/links.py:104` (`def create`) | the dependencies of the timeline, `linkedTasks()` |
 | user settings | `src/agent_hub/me/routes.py:369` (`put_user_settings`, `PUT /v1/me/settings`, contract `me-settings-put.*`) | `theme`, `shortcuts`, `work_notifications` |
