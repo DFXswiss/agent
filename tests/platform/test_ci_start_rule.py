@@ -4733,11 +4733,17 @@ KONZEPT_ADR_902 = (
     "aktuellen Head nennt"
 )
 KONZEPT_LIMIT = (
-    "Grenze: eigene Änderungen eines Pull Requests an Workflow-Dateien wirken schon vor dem Review 1 (ein neuer oder "
-    "geänderter Workflow mit `pull_request`- oder `push`-Auslöser startet sofort, ein im Wettlauf gestarteter Lauf "
-    "nutzt die Workflow-Datei des neuen Heads); Änderungen an Workflow-Dateien brauchen deshalb das Review einer "
-    "Person."
+    "Zwei Grenzen: Erstens wirken eigene Änderungen eines Pull Requests an Workflow-Dateien schon vor dem Review 1 "
+    "(ein neuer oder geänderter Workflow mit `pull_request`- oder `push`-Auslöser startet sofort, ein im Wettlauf "
+    "gestarteter Lauf nutzt die Workflow-Datei des neuen Heads); Änderungen an Workflow-Dateien brauchen deshalb das "
+    "Review einer Person. Zweitens nutzen die `pull_request`-Läufe eines Pull Requests die Workflow-Dateien des "
+    "Merge-Commits, den GitHub für ihn berechnet hat; dieser kann eine Zeit lang nach dem Eintreffen der Regel auf "
+    "`develop` noch die alten Workflow-Dateien enthalten, sodass ein Ereignis des Pull Requests eines Branches, der "
+    "vor der Regel entstand, die alten Workflows starten kann, bis GitHub den Merge-Commit neu berechnet (ein neuer "
+    "Push auf den Branch oder `develop` übernommen); Abhilfe: `develop` einmal in einen solchen Branch übernehmen."
 )
+KONZEPT_ONE_LIMIT_WRONG = "Grenze: eigene Änderungen"
+"""E-59 named only the first limit before the follow-up of #902."""
 KONZEPT_SUPERSEDED = (
     "ersetzt ADR-823; ihre Startteile sind durch ADR-902 ersetzt, siehe unten",
     "nur noch für die aufwendigen Prüfungen (durch ADR-902 ersetzt)",
@@ -4793,6 +4799,7 @@ def test_konzept_e_59_states_adr_902_and_supersedes_the_start_parts_of_adr_889()
     e59 = konzept.split('<a id="e-59"></a>', 1)[1].split('<a id="e-60"></a>', 1)[0]
     for text in (KONZEPT_ADR_902, KONZEPT_LIMIT, *KONZEPT_SUPERSEDED):
         assert normal(text) in e59, text
+    assert KONZEPT_ONE_LIMIT_WRONG not in e59
 
 
 WHERE_RULE = (

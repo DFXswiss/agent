@@ -1856,10 +1856,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   review 1` die leichten Prüfungen (`platform-static`, `platform-pr-check`) für genau diesen Head, ein Entwurf nur mit
   dem Label `ci`; der CI-Controller hält jede Prüfung eines Heads, leichte wie aufwendige, bis zu dessen
   Review-1-Kommentar. Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
-  sofort ab. Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests. Grenze: eigene Änderungen eines Pull
-  Requests an Workflow-Dateien wirken schon vor dem Review 1 (ein neuer oder geänderter Workflow mit `pull_request`-
-  oder `push`-Auslöser startet sofort, ein im Wettlauf gestarteter Lauf nutzt die Workflow-Datei des neuen Heads);
-  Änderungen an Workflow-Dateien brauchen deshalb das Review einer Person.
+  sofort ab. Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests. Zwei Grenzen: Erstens wirken eigene
+  Änderungen eines Pull Requests an Workflow-Dateien schon vor dem Review 1 (ein neuer oder geänderter Workflow mit
+  `pull_request`- oder `push`-Auslöser startet sofort, ein im Wettlauf gestarteter Lauf nutzt die Workflow-Datei des
+  neuen Heads); Änderungen an Workflow-Dateien brauchen deshalb das Review einer Person. Zweitens nutzen die
+  `pull_request`-Läufe eines Pull Requests die Workflow-Dateien des Merge-Commits, den GitHub für ihn berechnet hat;
+  dieser kann eine Zeit lang nach dem Eintreffen der Regel auf `develop` noch die alten Workflow-Dateien enthalten,
+  sodass ein Ereignis des Pull Requests eines Branches, der vor der Regel entstand, die alten Workflows starten kann,
+  bis GitHub den Merge-Commit neu berechnet (ein neuer Push auf den Branch oder `develop` übernommen); Abhilfe:
+  `develop` einmal in einen solchen Branch übernehmen.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
