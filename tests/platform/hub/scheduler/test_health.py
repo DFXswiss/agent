@@ -5,7 +5,9 @@ to another device, and a device whose starts keep failing takes no new work whil
 from __future__ import annotations
 
 import ast
+import json
 import logging
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -15,6 +17,7 @@ from agent_hub.scheduler import health
 from agent_hub.scheduler.core import NoPlacement, Placement, choose
 from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import recovery
+from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.storage.textfile import render
 from tests.platform.hub.device.support import org_device_scene
@@ -295,6 +298,7 @@ def test_the_counted_code_is_what_the_runner_answers_for_a_failed_work_vm_start(
 
 RUNNER_PIPELINE = ROOT / "src" / "agent_runner" / "operations" / "pipeline.py"
 RUNNER_ERRORS = ROOT / "src" / "agent_runner" / "workvm" / "jobs.py"
+RUNNER_EXTENSIONS = ROOT / "src" / "agent_runner" / "operations" / "extensions.py"
 
 
 def _raised_codes(function: ast.AST, name: str) -> set[str]:
@@ -343,6 +347,59 @@ def test_an_unexpected_error_of_the_work_vm_executor_counts_too() -> None:
     errors = ast.parse(RUNNER_ERRORS.read_text(encoding="utf-8"))
     [error_class] = [node for node in ast.walk(errors) if isinstance(node, ast.ClassDef) and node.name == "WorkVmError"]
     assert "OperationFailed" not in {ast.unparse(base) for base in error_class.bases}
+
+
+def test_a_code_outside_the_closed_list_counts_too() -> None:
+    """The third source of the counted code, pinned to the runner's code: the pipeline answers a failed operation
+    with `known_code(failure.code)`, whose fallback for a code outside the closed list
+    (`contracts/enums/operation-error-codes.json`) is `health.WORKVM_START_FAILED`, and `unavailable` - the code the
+    work VM manager raises when a declared command's workspace cannot be read - is outside that list. Such a request
+    counts as a start failure of the device on purpose (module docstring of `agent_hub.scheduler.health`)."""
+    extensions = ast.parse(RUNNER_EXTENSIONS.read_text(encoding="utf-8"))
+    [known] = [node for node in ast.walk(extensions) if isinstance(node, ast.FunctionDef) and node.name == "known_code"]
+    [fallback] = [arg for arg in known.args.args if arg.arg == "fallback"]
+    defaults = dict(
+        zip([arg.arg for arg in known.args.args][-len(known.args.defaults) :], known.args.defaults, strict=True)
+    )
+    assert fallback.arg in defaults
+    default = defaults["fallback"]
+    assert isinstance(default, ast.Constant)
+    assert default.value == health.WORKVM_START_FAILED
+    pipeline = ast.parse(RUNNER_PIPELINE.read_text(encoding="utf-8"))
+    calls = [
+        node
+        for node in ast.walk(pipeline)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "known_code"
+        and [ast.unparse(arg) for arg in node.args] == ["failure.code"]
+    ]
+    assert calls, "the pipeline no longer maps the code of a failed operation with known_code"
+    assert all(len(call.args) == 1 and not call.keywords for call in calls)
+    codes = json.loads((ROOT / "contracts" / "enums" / "operation-error-codes.json").read_text(encoding="utf-8"))
+    listed = {entry if isinstance(entry, str) else entry["code"] for entry in codes["codes"]}
+    assert health.WORKVM_START_FAILED in listed
+    assert "unavailable" not in listed
+    manager = RUNNER_WORKVM.read_text(encoding="utf-8")
+    assert "OperationFailed(failed.error" in manager
+    assert '"unavailable"' in manager
+
+
+def test_the_written_textfile_carries_the_counts_of_the_rows(two: Desk, tmp_path: Path) -> None:
+    """`textfile.write`, the only producer of the series in production, reads the counts from the rows: a failed
+    start gives the device its line, and a removed device has none."""
+    _task, _first, device = failed_start(two)
+    line = f'agent_hub_device_start_failures{{device="{device}"}} 1'
+    with two.hub.pool.connection() as connection:
+        written = textfile.write(connection, tmp_path, two.hub.clock().timestamp())
+    assert line in written.read_text(encoding="utf-8").splitlines()
+    two.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", device)
+    with two.hub.pool.connection() as connection:
+        written = textfile.write(connection, tmp_path, two.hub.clock().timestamp())
+    assert not [
+        item
+        for item in written.read_text(encoding="utf-8").splitlines()
+        if item.startswith("agent_hub_device_start_failures{")
+    ]
 
 
 def test_a_failed_work_vm_start_counts_for_the_device_of_the_operation(two: Desk) -> None:
