@@ -134,9 +134,7 @@ def test_the_migration_gives_the_old_orchestrator_snapshots_the_read_only_lookup
     assert sorted((row[0], str(row[5]), row[3]["agent_profile"]["name"], row[3]) for row in kept) == sorted(
         (kind, str(key), old["name"], {"agent_profile": old}) for kind, key, old in expected_kept
     )
-    assert all(
-        (row[1], row[2], row[4]) == ("update", {"id": str(row[5])}, row[0]) for row in kept
-    )
+    assert all((row[1], row[2], row[4]) == ("update", {"id": str(row[5])}, row[0]) for row in kept)
     assert kept_definitions == [(["browser.open", "github.push"],)]  # the trigger of hub.agent_profile keeps it
     assert found_tasks == tasks
     assert found_sessions == sessions
