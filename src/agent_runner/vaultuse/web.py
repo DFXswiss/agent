@@ -14,7 +14,8 @@ names a header or parameter for it and may at most choose among the places the o
 - `api_key`: in the header its `header` field names, with its `prefix` field before the key (default: `Bearer ` for
   `Authorization`, nothing for any other header), and/or in the query parameter its `query` field names. An item that
   names neither goes in `Authorization: Bearer`. With both, `place` chooses (default `header`). The header must be a
-  token and prefix and key printable ASCII, the query parameter a token (`UNUSABLE_FIELD` otherwise).
+  token and prefix and key printable ASCII without a space at either end, the query parameter a token and the path
+  with the encoded key at most `MAX_PLACED_PATH` characters (`UNUSABLE_FIELD` otherwise, before anything is sent).
 - `login`: `basic` only (the default): HTTP basic authentication with the item's `username` (empty when it has none)
   and `password`.
 
@@ -85,10 +86,17 @@ MAX_ANSWER_HEADERS = 50
 HIDDEN = "[hidden]"
 TOKEN_RE = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}")
 """A header or query parameter name (an HTTP token)."""
-VALUE_RE = re.compile(r"[ -~]{0,1024}")
+VALUE_RE = re.compile(r"([!-~]([ -~]{0,1022}[!-~])?)?")
+"""A header value of the session: printable ASCII without a space at either end (the HTTP client refuses one only
+after the connection is open), or empty."""
 URL_RE = re.compile(r"https://[!-~]{1,2040}")
 HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))*")
-SECRET_HEADER_RE = re.compile(r"[ -~]{1,16384}")
+SECRET_HEADER_RE = re.compile(r"[!-~]([ -~]{0,16382}[!-~])?")
+"""The placed header value (prefix and key): printable ASCII without a space at either end, refused before anything is
+sent (`UNUSABLE_FIELD`) - the HTTP client would refuse it only after the connection, and log it."""
+MAX_PLACED_PATH = 8192
+"""The path with the query once the key is in it: a longer one (a long or non-ASCII key, encoded) is refused before
+anything is sent, below the HTTP client's own limit of a URL."""
 FORBIDDEN_HEADERS = frozenset(
     {
         "host",
@@ -125,6 +133,7 @@ UNUSABLE_FIELD = (
     " stores it again with agent-platform vault rotate."
 )
 ENCODED = "The address answered in an encoding it was not asked for; the answer was not read."
+INVALID = "The address with the secret in place is not a URL the platform can send; nothing was sent."
 DOUBLE = "The secret's {where} is also among headers or in the address; name it once."
 NO_ORIGIN = (
     "The vault item names no address (url) it may be sent to; nothing was sent. The owner adds the url with"
@@ -290,6 +299,8 @@ def prepare(params: Mapping[str, Any], item: Opened) -> Prepared:
             if any(found == name for found, _value in query):
                 raise _refused(DOUBLE.format(where="query parameter"))
             path += ("&" if "?" in path else "?") + f"{quote_plus(name)}={quote(key, safe='')}"
+            if len(path) > MAX_PLACED_PATH:
+                raise CheckFailed("not_found", message=UNUSABLE_FIELD)
         else:
             name = fields.get("header", DEFAULT_HEADER)
             prefix = fields.get("prefix", BEARER if name.lower() == "authorization" else "")
@@ -401,15 +412,27 @@ _IN_FLIGHT: Counter[str] = Counter()
 
 
 class _NoSecretRecords(logging.Filter):
-    """Drops the records of the `httpx` logger that hold a form of a secret in flight (httpx logs the request URL,
-    with its query, at INFO); every other record passes, and no logger's level changes (as `telegram.client`)."""
+    """Drops the records of the HTTP client's loggers that hold a form of a secret in flight (httpx logs the request
+    URL, with its query, at INFO; httpcore logs headers and refused values at DEBUG); every other record passes, and no
+    logger's level changes (as `telegram.client`). A logger's filter runs only for the records logged to that logger
+    itself, so it sits on each of them (`CLIENT_LOGGERS`)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         text = record.getMessage()
         return not any(form in text for form in list(_IN_FLIGHT))
 
 
-logging.getLogger("httpx").addFilter(_NoSecretRecords())
+CLIENT_LOGGERS = (
+    "httpx",
+    "httpcore",
+    "httpcore.connection",
+    "httpcore.http11",
+    "httpcore.http2",
+    "httpcore.proxy",
+)
+"""The loggers httpx and httpcore write to."""
+for _name in CLIENT_LOGGERS:
+    logging.getLogger(_name).addFilter(_NoSecretRecords())
 
 
 @contextmanager
@@ -473,6 +496,8 @@ async def send(prepared: Prepared) -> dict[str, Any]:
                     status = response.status_code
     except (TimeoutError, httpx.TimeoutException):
         raise Failed("timeout", SLOW) from None
+    except httpx.InvalidURL:  # not an `HTTPError`: the address with the key in place is no URL the client takes
+        raise Failed("upstream_error", INVALID) from None
     except httpx.HTTPError:
         raise Failed("upstream_error", UNREACHABLE) from None
     return answer(status, found, body, stopped=stopped, forms=forms)

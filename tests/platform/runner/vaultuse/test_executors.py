@@ -132,6 +132,23 @@ def test_an_item_that_does_not_fit_is_audited_and_never_sent(store_dsn: str, mon
     run(store_dsn, body)
 
 
+def test_a_key_too_long_for_the_query_is_audited_and_never_sent(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _address(monkeypatch, lambda _request: httpx.Response(200))
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        fields = {"key": "é" * 1400, "url": ORIGIN, "query": "k"}
+        serve_use(env.hub, [(200, use_answer(record(api_key_body(fields))))])
+        failed = await _fails(env, op_env, PARAMS)
+        assert (failed.code, failed.message, failed.retryable) == ("not_found", web.UNUSABLE_FIELD, False)
+        assert sent == []
+        detail = _audit(env, op_env)["detail"]
+        assert (detail["status"], detail["result"]) == (None, "not_found")
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize(("method", "retryable"), [("GET", True), ("HEAD", True), ("POST", False), ("DELETE", False)])
 def test_a_failure_without_an_answer_is_retried_only_when_repeating_changes_nothing(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, method: str, *, retryable: bool

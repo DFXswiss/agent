@@ -1085,7 +1085,8 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 > the epochs of the platform key above once the central family covers them, and refuses such a device the credential
 > reads and notices of this section. Since step P1 (built, §4.16a) the hub can route the device requests and
 > operations that need a credential (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
-> `github.pull_status`, the GitHub operations of §9, `mail.find`, `dfx.debug`) to a central executor, and from P2 and
+> `github.pull_status`, the GitHub operations of §9, `mail.find`, `dfx.debug`, and `web.request` of ADR-904 S1b) to a
+> central executor, and from P2 and
 > P4 those of sessions on platform devices go only there (devices of an organization: ADR-538 §6, D-538-1). The device request `telegram.link` belongs to
 > the Telegram bridge of ADR-706 and moves with it:
 >
@@ -1572,7 +1573,7 @@ child on that model, as a required one where the hub says so. Only a device whos
 runner announced the feature `model.access_order` gets the field: the parser of an older runner refuses unknown fields
 of this answer, and for such a runner the order is recorded as not applied.
 Central executors (ADR-538 §4, step P1, §4.16a): an accepted operation that needs a credential (`github.*`,
-`mail.find`, `dfx.debug`) of a session on a platform device goes to a central executor when the registering runner
+`mail.find`, `dfx.debug`, `web.request` of ADR-904 S1b) of a session on a platform device goes to a central executor when the registering runner
 announced `central.handover` and an online valid central executor that announced `central.operations` serves the
 session's workgroup (the one with the smallest ID). The row stores it (`executor_id`), the answer names it
 (`executor_id`, also on a repetition) and it gets the hint `reconcile`: it executes the operation and reports the

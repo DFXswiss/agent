@@ -4972,7 +4972,8 @@
           },
           "additionalProperties": {
             "type": "string",
-            "pattern": "^[ -~]{0,1024}$"
+            "description": "printable ASCII without a space at either end, or empty",
+            "pattern": "^([!-~]([ -~]{0,1022}[!-~])?)?$"
           }
         },
         "body": {

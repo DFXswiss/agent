@@ -105,6 +105,10 @@ def test_the_rules_between_the_fields() -> None:
         ({f"H{n}": "v" for n in range(web.MAX_HEADERS + 1)}, False),
         ({"Bad Name": "v"}, False),
         ({"A": "line\nbreak"}, False),
+        ({"A": "inner space"}, True),
+        ({"A": " leading"}, False),  # the HTTP client refuses it only after the connection
+        ({"A": "trailing "}, False),
+        ({"A": " "}, False),
         ({"A": "x" * (web.MAX_HEADER_VALUE + 1)}, False),
         ({"A": 5}, False),
         ([], False),
@@ -180,6 +184,26 @@ def test_a_login_goes_as_basic_authentication() -> None:
         ),
         (
             Opened("i", "wg", "api_key", {"key": KEY, "url": ORIGIN, "prefix": "a\tb"}),
+            {},
+            "not_found",
+            web.UNUSABLE_FIELD,
+        ),
+        # the placed value never begins or ends with a space (the client would refuse it after connecting, and log it)
+        (
+            Opened("i", "wg", "api_key", {"key": KEY + " ", "url": ORIGIN, "header": "X-Api-Key"}),
+            {},
+            "not_found",
+            web.UNUSABLE_FIELD,
+        ),
+        (
+            Opened("i", "wg", "api_key", {"key": KEY, "url": ORIGIN, "header": "X-Api-Key", "prefix": " Key "}),
+            {},
+            "not_found",
+            web.UNUSABLE_FIELD,
+        ),
+        # a key whose encoded form makes the address too long is refused before anything is sent
+        (
+            Opened("i", "wg", "api_key", {"key": "é" * 1400, "url": ORIGIN, "query": "k"}),
             {},
             "not_found",
             web.UNUSABLE_FIELD,
@@ -381,6 +405,30 @@ def test_no_record_of_the_client_logger_holds_a_secret_in_flight(
     with caplog.at_level(logging.INFO, logger="httpx"):
         logger.info("after the request: %s", KEY)  # nothing in flight: the filter drops nothing
     assert caplog.records[-1].getMessage() == f"after the request: {KEY}"
+
+
+def test_a_key_that_fits_the_bound_goes_in_the_query() -> None:
+    prepared = web.prepare(
+        _params(url=ORIGIN), Opened("i", "wg", "api_key", {"key": "é" * 1300, "url": ORIGIN, "query": "k"})
+    )
+    assert len(prepared.target.path) <= web.MAX_PLACED_PATH
+
+
+def test_an_address_the_client_refuses_is_an_upstream_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent = address(monkeypatch, lambda _request: httpx.Response(204))
+    prepared = web.Prepared(web.Target("api.example.com", 443, "/" + "a" * 70000), "GET", {}, b"", (KEY,))
+    with pytest.raises(web.Failed) as failed:
+        _send(prepared)
+    assert (failed.value.code, failed.value.message, sent) == ("upstream_error", web.INVALID, [])
+
+
+@pytest.mark.parametrize("name", web.CLIENT_LOGGERS)
+def test_every_logger_of_the_client_drops_a_secret_in_flight(name: str, caplog: pytest.LogCaptureFixture) -> None:
+    logger = logging.getLogger(name)
+    with caplog.at_level(logging.DEBUG, logger=name), web._in_flight(web.variants((KEY,))):
+        logger.debug("send_request_headers.started headers=[(b'X-Api-Key', b'%s ')]", KEY)
+        logger.debug("unrelated")
+    assert [record.getMessage() for record in caplog.records] == ["unrelated"]
 
 
 def test_a_secret_stays_in_flight_while_another_request_holds_it() -> None:

@@ -60,6 +60,7 @@
    "MAX_ANSWER_HEADERS": "answer",
    "MAX_HEADERS": "answer",
    "MAX_HEADER_VALUE": "size",
+   "MAX_PLACED_PATH": "size",
    "MAX_READ_BYTES": "size",
    "MAX_REQUEST_BODY": "size",
    "MAX_TIMEOUT": "time",
