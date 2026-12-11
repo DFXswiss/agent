@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-pr-watch-post.response.json",
   "title": "POST /v1/device/pr-watch response",
-  "description": "Body of a successful response to POST /v1/device/pr-watch (ADR-608): per item in the order asked whether the hub took it (found: false for a link the device does not watch) and, for a conflict, what became of its notice: told (the conflict was told), live (the newest main session lives and takes it), started (a new main session was started for it), or waits (it waits for the next main session; when another writer holds the task row, nothing is kept and the device reports the conflict again with its next tick). A closed task answers found: false; it is never reopened.",
+  "description": "Body of a successful response to POST /v1/device/pr-watch (ADR-608): per item in the order asked whether the hub took it (found: false for a link the device does not watch) and, for a conflict, what became of its notice: told (the conflict was told), live (the newest main session lives and takes it), started (a new main session was started for it), or waits (it waits for the next main session; when another writer holds the task row, nothing is kept and the device reports the conflict again with its next tick). A closed task answers found: false; it is never reopened. contracts/changes/ADR-695.md: an item that carried auto_merge is answered with the link's auto-merge state and the merge the hub orders now (auto_merge, only for a found item).",
   "type": "object",
   "properties": {
     "items": {
@@ -31,6 +31,9 @@
               "started",
               "waits"
             ]
+          },
+          "auto_merge": {
+            "$ref": "objects.json#/$defs/auto_merge_answer"
           }
         },
         "required": [

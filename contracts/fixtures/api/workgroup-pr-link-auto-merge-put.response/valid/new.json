@@ -1,0 +1,13 @@
+{
+  "setting": "inherit",
+  "conditions": {
+    "github_approvals": 0,
+    "checks": [],
+    "quiet_minutes": 0
+  },
+  "effective": false,
+  "state": null,
+  "reason": null,
+  "refusals": 0,
+  "updated_at": null
+}

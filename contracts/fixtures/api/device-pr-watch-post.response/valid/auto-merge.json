@@ -1,0 +1,41 @@
+{
+  "items": [
+    {
+      "wg_id": "0193002d-0000-7000-8000-000000000010",
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "found": true,
+      "auto_merge": {
+        "state": "merging",
+        "reason": null,
+        "attempt": {
+          "id": "0193002d-0000-7000-8000-000000000070",
+          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
+          "facts_key": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFQ"
+        }
+      }
+    },
+    {
+      "wg_id": "0193002d-0000-7000-8000-000000000010",
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "found": true,
+      "auto_merge": {
+        "state": "waiting",
+        "reason": "checks",
+        "attempt": null
+      }
+    },
+    {
+      "wg_id": "0193002d-0000-7000-8000-000000000010",
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "found": true,
+      "auto_merge": {
+        "state": "stopped",
+        "reason": "stopped",
+        "attempt": null
+      }
+    }
+  ]
+}

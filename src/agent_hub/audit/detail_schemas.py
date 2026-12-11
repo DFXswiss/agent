@@ -1705,6 +1705,83 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],
     },
+    "pr.auto_merge": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "event": [{"type": "string", "enum": ["ordered", "merged", "refused", "outdated", "stopped"]}],
+            "attempt": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "workgroup_off",
+                        "no_merge_account",
+                        "unread",
+                        "closed",
+                        "draft",
+                        "fork",
+                        "release_base",
+                        "base_not_allowed",
+                        "draft_hold",
+                        "guard",
+                        "review2",
+                        "checks",
+                        "migrations",
+                        "not_mergeable",
+                        "changes_requested",
+                        "merge_criteria",
+                        "protected_path",
+                        "approvals",
+                        "named_checks",
+                        "quiet_time",
+                        "refused",
+                        "outdated",
+                        "stopped",
+                    ],
+                },
+                {"type": "null"},
+            ],
+            "code": [
+                {
+                    "type": "string",
+                    "enum": ["rights_denied", "merge_outdated", "github_not_connected", "upstream_error", "timeout"],
+                },
+                {"type": "null"},
+            ],
+            "open": [{"type": "boolean"}],
+            "draft": [{"type": "boolean"}],
+            "fork": [{"type": "boolean"}],
+            "draft_hold": [{"type": "string", "enum": ["none", "held", "unavailable", "pending"]}],
+            "base_listed": [{"type": "boolean"}],
+            "base_release": [{"type": "boolean"}],
+            "base_default": [{"type": "boolean"}],
+            "base_excluded": [{"type": "boolean"}],
+            "base_release_rule": [{"type": "boolean"}],
+            "guard": [{"type": "string", "enum": ["success", "failure", "pending", "missing"]}],
+            "review2": [{"type": "string", "enum": ["clean", "defects", "missing", "waived"]}],
+            "checks": [{"type": "string", "enum": ["success", "failure", "pending", "none"]}],
+            "migrations": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "undeclared"]}],
+            "mergeable": [{"type": "boolean"}],
+            "changes_requested": [{"type": "boolean"}],
+            "criteria": [{"type": "boolean"}],
+            "protected": [{"type": "boolean"}],
+            "approvals": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "named_checks": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "none"]}],
+        },
+        "required": ["epoch", "event", "attempt", "reason", "code"],
+    },
+    "pr.auto_merge_setting": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "setting": [{"type": "string", "enum": ["on", "off", "inherit"]}],
+            "github_approvals": [{"type": "integer", "minimum": 0, "maximum": 10}],
+            "checks": [{"type": "integer", "minimum": 0, "maximum": 20}],
+            "quiet_minutes": [{"type": "integer", "minimum": 0, "maximum": 1440}],
+        },
+        "required": ["epoch", "setting", "github_approvals", "checks", "quiet_minutes"],
+    },
     "pr.linked": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -2085,6 +2162,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.whiteboards": {"properties": {}, "required": []},
     "read.workgroup.agent_profiles": {"properties": {}, "required": []},
     "read.workgroup.attachment.chunk": {"properties": {}, "required": []},
+    "read.workgroup.auto_merge": {"properties": {}, "required": []},
     "read.workgroup.charges": {"properties": {}, "required": []},
     "read.workgroup.device_candidates": {"properties": {}, "required": []},
     "read.workgroup": {"properties": {}, "required": []},
@@ -2911,6 +2989,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "recipients": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
         },
         "required": ["level", "recipients"],
+    },
+    "workgroup.auto_merge": {
+        "properties": {
+            "enabled": [{"type": "boolean"}],
+            "identity_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["enabled", "identity_id"],
     },
     "wrap.put": {
         "properties": {

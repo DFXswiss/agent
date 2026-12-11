@@ -1102,6 +1102,22 @@
       "group": "settings"
     },
     {
+      "action": "workgroup.auto_merge",
+      "group": "settings"
+    },
+    {
+      "action": "pr.auto_merge_setting",
+      "group": "pr"
+    },
+    {
+      "action": "pr.auto_merge",
+      "group": "pr"
+    },
+    {
+      "action": "read.workgroup.auto_merge",
+      "group": "read"
+    },
+    {
       "action": "github.primary",
       "group": "credential"
     },

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-auto-merge-put.request.json",
+  "title": "PUT /v1/workgroups/{wg}/auto-merge request",
+  "description": "Body of PUT /v1/workgroups/{wg}/auto-merge (03-api.md section 4.5, ADR-695 section 10 point 1): an admin of the organization switches auto-merge of the workgroup on or off and names the merge account (a company GitHub record of the organization enabled for the workgroup, ADR-681) or none.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "identity_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "enabled",
+    "identity_id"
+  ],
+  "additionalProperties": false
+}

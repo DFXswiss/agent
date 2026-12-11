@@ -1,0 +1,37 @@
+{
+  "items": [
+    {
+      "wg_id": "0193002d-0000-7000-8000-000000000010",
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "state": "clean",
+      "conflict_key": null,
+      "auto_merge": {
+        "facts": {
+          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
+          "facts_key": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFQ",
+          "open": true,
+          "draft": false,
+          "fork": false,
+          "draft_hold": "none",
+          "base_listed": true,
+          "base_release": false,
+          "base_default": false,
+          "base_excluded": false,
+          "base_release_rule": false,
+          "guard": "success",
+          "review2": "clean",
+          "checks": "success",
+          "migrations": "undeclared",
+          "mergeable": true,
+          "changes_requested": false,
+          "criteria": true,
+          "protected": false,
+          "approvals": 0,
+          "named_checks": "none"
+        },
+        "attempt": null
+      }
+    }
+  ]
+}
