@@ -1454,7 +1454,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    A heavy check is never queued by the
    controller itself - not by a Review 1 comment, a release rule, a label or ready for review - only by the **manual
    platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's
-   account (`user.type` `User`) with write access (GitHub's collaborator permission `admin` or `write`), given by a
+   account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order. The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that

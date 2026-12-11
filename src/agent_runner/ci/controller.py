@@ -496,10 +496,23 @@ class Head:
         never joins a check of the earlier one in the runner, and in front of each status description of the head."""
         return version_of(self.definition)
 
+    def unstarted(self) -> tuple[str, ...]:
+        """The light checks of the definition that have no run for the head: a draft without the label `ci` queues
+        none (ADR-889 rule 1), also while a manual command runs a heavy check on it."""
+        known = {run.check.name for run in self.runs}
+        return tuple(check.name for check in self.checks if not check.heavy and check.name not in known)
+
     def summary(self) -> tuple[str, str]:
-        """The aggregate status of the head's checks (`aggregate.aggregate`)."""
+        """The aggregate status of the head's checks (`aggregate.aggregate`). It stands for every light check of the
+        definition: while one has no run (`unstarted`), checks that all passed leave it `pending`, so `agent/ci`
+        `success` never covers a light check that did not run - the merge gate takes that `success` for every required
+        check (`merge.AGGREGATE`; post-merge Review 2 of #889)."""
         held = any(self.held(run) for run in self.runs)
-        return aggregate.aggregate([(run.check.name, run.state) for run in self.runs], held=held)
+        state, description = aggregate.aggregate([(run.check.name, run.state) for run in self.runs], held=held)
+        unstarted = self.unstarted()
+        if state == "success" and unstarted:
+            return "pending", aggregate.shorten(f"{description}; {len(unstarted)} light not started: {PAUSED}")
+        return state, description
 
 
 LEFTOVER_KEEP_S = 3600.0
@@ -1485,10 +1498,11 @@ class Controller:
         """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
         definition; a superseded head's open checks, and its aggregate while one was open, become `error` with `note`
         ("superseded by a newer head" or by a changed definition of the base). A superseded head whose checks had all
-        ended gets its final aggregate when GitHub had not taken it yet. Each of these statuses carries the head's
-        digest (`definition.stamped`)."""
+        ended gets its final aggregate when GitHub had not taken it yet; one whose light checks never ran (`unstarted`)
+        had no final aggregate, so it gets `error` with `note` as well. Each of these statuses carries the head's digest
+        (`definition.stamped`)."""
         repository = head.repository
-        superseded = reason == "superseded" and not head.done
+        superseded = reason == "superseded" and (not head.done or bool(head.unstarted()))
         last = ("error", note) if superseded else head.summary()
         for run in head.runs:
             if run.state in FINAL:

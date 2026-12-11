@@ -978,6 +978,53 @@ def test_a_command_on_a_draft_without_the_label_starts_only_what_it_names(tmp_pa
     assert _started(link) == [(7, SHA, "suite")]
 
 
+@pytest.mark.parametrize("statuses", ["aggregate", "both"])
+def test_an_aggregate_of_a_heavy_check_alone_never_lets_the_gate_merge(tmp_path: Path, statuses: str) -> None:
+    """Post-merge Review 2 of #889: on a draft without the label `ci` a command runs only `suite`, and it passes. The
+    merge gate takes `agent/ci` `success` for every required check, so `agent/ci` stays `pending` while the light
+    check `lint` has no run - also once the draft is marked ready, until the next poll queues `lint` - and the gate
+    refuses; it turns `success` once `lint` passed too."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path, repositories=[_repository(statuses)])
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "suite")]
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    version = control.heads[(REPO, 7)].version
+    assert _statuses(github, "agent/suite")[-1][0] == "success"
+    assert _aggregates(github)[-1] == ("pending", f"1 of 1 passed; 1 light not started: {PAUSED}")
+    assert _gate(github, version) == "they are pending"
+    github.open = [Pull(7, SHA, "develop")]  # marked ready: the gate still refuses until `lint` passed
+    assert _gate(github, version) == "they are pending"
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "suite"), (7, SHA, "lint")]
+    assert _gate(github, version) == "they are pending"
+    link.finish("ck-000000000002")
+    _tick(control, poll=False)
+    assert _aggregates(github)[-1] == ("success", "2 of 2 passed")
+    assert _gate(github, version) is None
+
+
+def test_a_superseded_head_whose_light_checks_never_ran_ends_its_aggregate(tmp_path: Path) -> None:
+    """A head whose ordered heavy check passed but whose light checks never ran has no final aggregate: when a newer
+    head supersedes it, its `agent/ci` ends `error` instead of staying `pending`."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    github.open = [Pull(7, NEW, "develop", draft=True)]
+    _tick(control)
+    old = [(state, text) for sha, context, state, text, _url in github.statuses if sha == SHA and context == "agent/ci"]
+    assert old[-1][0] == "error"
+    assert old[-1][1].endswith("superseded by a newer head")
+
+
 def test_a_newer_head_cancels_the_checks_of_the_older_one_at_once(tmp_path: Path) -> None:
     control, link, github, _clock, _logs, orders = _mixed(tmp_path)
     github.open = [Pull(7, SHA, "develop")]
@@ -1147,8 +1194,8 @@ def test_a_comment_of_the_wrong_shape_cannot_be_judged(shape: str) -> None:
 
 def test_the_app_reads_the_commands_and_the_write_access_of_their_authors() -> None:
     """`AppGitHub.orders`: one read of the newest comments of the repository, then GitHub's permission of each author
-    once; only `admin` and `write` count, an account that is no collaborator (404) does not, any other failure is
-    `GitHubUnavailable`."""
+    once; only `admin`, `maintain` and `write` count - the write access of the A38 guard's `collaborator_has_write` -,
+    an account that is no collaborator (404) does not, any other failure is `GitHubUnavailable`."""
     from .test_github import NOW, PEM, _github  # noqa: PLC0415
 
     double = _github()
@@ -1163,6 +1210,7 @@ def test_the_app_reads_the_commands_and_the_write_access_of_their_authors() -> N
             comment(2, "reader"),
             comment(3, "stranger"),
             comment(4, "admin"),
+            comment(11, "maintainer"),
             comment(5, "writer"),  # the permission is read once per author
             comment(6, "writer", "no command"),
         ]
@@ -1181,7 +1229,8 @@ def test_the_app_reads_the_commands_and_the_write_access_of_their_authors() -> N
                 return httpx.Response(404, json={"message": "Not Found"})
             if login == "broken":
                 return httpx.Response(403, json={"message": "Forbidden"})
-            return httpx.Response(200, json={"permission": {"writer": "write", "admin": "admin"}.get(login, "read")})
+            levels = {"writer": "write", "admin": "admin", "maintainer": "maintain"}
+            return httpx.Response(200, json={"permission": levels.get(login, "read")})
         status, headers, body = double.handle(
             request.method, path, dict(request.headers), request.url.query.decode(), request.content
         )
@@ -1197,10 +1246,11 @@ def test_the_app_reads_the_commands_and_the_write_access_of_their_authors() -> N
     assert [(order.comment_id, order.number, order.sha, order.names) for order in found.orders] == [
         (1, 7, SHA, ("suite",)),
         (4, 7, SHA, ("suite",)),
+        (11, 7, SHA, ("suite",)),
         (5, 7, SHA, ("suite",)),
     ]
     assert found.complete
-    assert asked == ["sort=created&direction=desc&per_page=100", "writer", "reader", "stranger", "admin"]
+    assert asked == ["sort=created&direction=desc&per_page=100", "writer", "reader", "stranger", "admin", "maintainer"]
     # a comment that cannot be judged fails only itself (Review 1 of #900 at b4030829)
     answer["comments"] = [
         {**comment(9, "writer"), "user": None},

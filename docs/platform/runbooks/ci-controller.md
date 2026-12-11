@@ -567,8 +567,8 @@ The first form starts every heavy check of the base's `.agent/ci.json` on that h
 another head starts nothing while that head is not the current one (`ci.order_dropped number=<n> reason=not_the_head`,
 logged once), but it is read again every poll and applies once that head is the head again (a push back, or a head
 pushed after the poll listed the pull requests); there is no bound other than the newest 100 comments. The account must be a person's
-(`user.type` `User`, never a bot or an app) with the collaborator permission `admin` or `write` (`maintain` answers
-`write`); other comments are ignored. The controller reads the newest 100 comments of each repository once per poll,
+(`user.type` `User`, never a bot or an app) with the collaborator permission `admin`, `maintain` or `write`; other
+comments are ignored. The controller reads the newest 100 comments of each repository once per poll,
 so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
 (push a new commit to run it again). A light check the command names runs also on a draft without the label `ci`, also
