@@ -1051,8 +1051,9 @@ class PrMissing(Strict):
 
 class ContextFact(Strict):
     """`session.context_fact` (ADR-064 section 1a): a fact of the session's conversation the runner carries from its
-    guest - the provider refused a request as too long, a compaction started or finished, a turn failed or finished -
-    and the time of the guest's record, by which the hub orders them; never the message or the conversation."""
+    guest - the provider refused a request as too long, a compaction started or finished, a turn failed or finished,
+    or (answered) the provider accepted a request of the agent's own loop again (a usage with context_answered) - and
+    the time of the guest's record, by which the hub orders them; never the message or the conversation."""
 
     fact: Literal["overflow", "compaction_started", "compaction_finished", "turn_failed", "turn_finished", "answered"]
     at: Time
