@@ -740,7 +740,9 @@ def test_the_testing_spec_states_the_current_ci_definitions(sentence: str) -> No
 
 
 def test_the_testing_spec_names_the_conflict_limit_of_a_release_pull_request() -> None:
-    """A release pull request runs its light checks on every commit only while GitHub reports no merge conflict."""
+    """The testing spec keeps no unqualified claim that a release pull request's own `pull_request` runs start on every
+    commit (they start only while GitHub reports no merge conflict); its light checks are its head's push runs
+    (ADR-957)."""
     text = _doc(TESTING_SPEC)
     assert [wrong for wrong in RELEASE_WRONG if wrong in text] == []
 
@@ -1348,7 +1350,9 @@ def test_the_guard_ignores_the_runs_of_the_gate_and_the_cancellers() -> None:
     lifecycle must not count them as the pull request's CI."""
     config = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     ignored = set(config["lifecycle"]["ignored_workflows"])
-    for name in [GATE_FILE, *sorted(CANCELLERS)]:
+    # the six cancellers of a branch created before ADR-957 still run on its heads until it takes develop
+    old = [f"ci-cancel-{target}" for target in sorted(CANCEL_TARGETS)]
+    for name in [GATE_FILE, *sorted(CANCELLERS), *old]:
         assert f".github/workflows/{name}" in ignored, name
 
 

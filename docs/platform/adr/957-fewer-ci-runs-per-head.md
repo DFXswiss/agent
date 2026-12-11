@@ -76,11 +76,15 @@ The measured 20 on #941 also hold the guard runs of the older head's cancelled p
   nothing here relies on a skip.
 - **Stricter for a pull request into `staging` or `main` that is no release pull request.** Before, the light workflows
   started a `pull_request` run for it whose job was skipped, which reported `check` as passed. Now such a pull request
-  has no `check` at all and stays blocked; `release source branch` fails it, unchanged.
-- **What the push run does not check.** A `pull_request` run checked GitHub's merge commit of head and base; the push run
-  checks the head. In the release path the base holds nothing the head lacks (`scripts/release-ancestry.sh` refuses it
-  into `main`; into `staging` only a reviewed repair adds such a commit), so both trees are the same, and the push run
-  of the base after the merge checks the merged tree again.
+  gets no light run of its own (its head carries a `check` only when that commit was once pushed as the tip of
+  `develop`, `staging` or `main`, and then a real one); `release source branch` fails it and blocks it, unchanged.
+
+One limit is decided, not avoided: **the merged tree of a release pull request is light-checked only after the merge.**
+A `pull_request` run checked GitHub's merge commit of head and base; the push run checks the head. In the release path
+the base holds nothing the head lacks (`scripts/release-ancestry.sh` refuses it into `main`; into `staging` only a
+reviewed repair adds such a commit), so both trees are the same. Only after such a repair of `staging` does the merged
+tree differ from the head, and then lint, types and the JSON check run on it with the push run of `staging` right after
+the merge, before the next release pull request `staging` -> `main` can pass.
 - **The cancel rule stays.** Each target keeps exactly its group, keyed as before, one per target: a heavy suite a
   person started is cancelled only by a newer commit or the close of its branch's pull request, or by a newer manual run
   of the same suite on that branch, never by the start of another suite or of a light check.
@@ -92,7 +96,9 @@ The measured 20 on #941 also hold the guard runs of the older head's cancelled p
 - The guard runs once per successful light push run of `develop` or `staging`, also while no release pull request is
   open; such a run finds no open pull request and ends in seconds (`_reconcile_workflow_run`).
 - A branch created before this change carries the six old cancellers until it takes `develop`; their groups are the
-  same, so they keep cancelling. The close of its pull request runs the canceller of the merge commit.
+  same, so they keep cancelling. The close of its pull request runs the canceller of the merge commit. Their six paths
+  stay in `ignored_workflows` of `.github/pr-guard.json` until no such branch is left, so a run of them on such a
+  branch's head never counts as its CI.
 - Verified on GitHub in the pull request of this ADR: the gate dispatched `platform-static` (run 48825246002) for its
   head, and the push of the next commit started one canceller run (48825388287), which cancelled that running
   `platform-static` run after 50 seconds: the job-level group of a job that calls a workflow cancels the workflow-level

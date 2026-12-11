@@ -12,7 +12,7 @@
 # head is the tip of develop or staging, whose push run checks exactly that commit, so the required check `check` of
 # that push run is the release pull request's (the lifecycle reads the runs of the head's commit, whatever their event,
 # and a check run belongs to the commit). A pull request into staging or main that is no release pull request gets no
-# run and so no `check` at all: it stays blocked, and `release source branch` fails it. A newer commit on a branch
+# run of its own (never a skipped `check`): `release source branch` fails it and blocks it. A newer commit on a branch
 # cancels a dispatched run at once (the job `platform-pr-check` of ci-cancel.yml, the same group). No label starts it.
 #
 # The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that adds
