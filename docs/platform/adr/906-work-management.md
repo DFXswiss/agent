@@ -593,7 +593,7 @@ resolution.
 of item 6), `api/resolutions.*`, `api/resolution-put.*`, `api/resolution-archive.*`; `api/objects.json`
 (`workflow`, `workflow_status`,
 `workflow_transition`, `resolution`; `task_row` gains `status_id`, `resolution_id`, `status_at`);
-`api/task-fields-put.request.json` (optional `status_id`, `resolution_id`); `common.json` (`workflow_condition`);
+`api/task-fields-put.request.json` (optional `status_id`, `resolution_id`); `api/workgroup-tasks.request.json` (this section's plain filters and `order` values, as the two tables of 03-api.md §4.18 list them (the row of the task list and "The values of `order`")) with `api/workgroup-tasks.response.json` (`order_key` for `order=status`); `common.json` (`workflow_condition`);
 `events/workflow.profile.json`, `events/resolution.profile.json`; `enums/error-codes.json`
 (`transition_not_allowed`, `condition_failed`);
 `audit/task.fields.json` (optional `status_id`, `from_status_id`, `transition_id`, `resolution_id`, `system`,
@@ -1149,7 +1149,7 @@ refuse:* a second, hidden workflow rule per board.
 **Contracts.** `api/sprints.*`, `api/sprint.*` (one sprint), `api/sprint-put.*`, `api/sprint-start.*`,
 `api/sprint-complete.*`,
 `api/sprint-archive.*`, `api/sprint-health.*` with the object `sprint_health`, `api/board-backlog.*`,
-`api/board-backlog-tasks.*`; `api/board-view.*` (`sprint`, the sprint and estimate summary); `task_row` and the fields request gain `sprint_id`, `points`; `task_reader.children`
+`api/board-backlog-tasks.*`; `api/board-view.*` (`sprint`, the sprint and estimate summary); `task_row` and the fields request gain `sprint_id`, `points`; `api/workgroup-tasks.request.json` (this section's plain filters and `order` values, as the two tables of 03-api.md §4.18 list them (the row of the task list and "The values of `order`")); `task_reader.children`
 gains `points_total`, `points_completed`;
 `events/sprint.profile.json`; `audit/sprint.create.json`, `audit/sprint.edit.json`,
 `audit/sprint.start.json`, `audit/sprint.complete.json`, `audit/sprint.archive.json`,
@@ -1269,7 +1269,13 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    `statusCategory`, `priority` (urgency), `assignee`, `reporter` (the task's owner), `sprint`, `parent`, `epic`,
    `resolution`, `points`, `created`, `updated` (last activity: the column `last_activity_at`, so by its one rule of the Context a sprint, rank or work-log change does not move it), `resolved` (closed), `statusChanged`, `start`, `due`,
    `originalEstimate`, `remainingEstimate`, `timeSpent`, `watcher`, `workgroup`, `agent` (the situation of ADR-108),
-   `rank` (order only). Evaluated by the **client** over opened sealed values: `text` (title and description), `title`,
+   `rank` (order only). **The values of `status`:** the name or the ID of a status and, besides, the three
+   category codes `todo`, `inProgress` and `completed`, each meaning *the default status of that category* – the
+   tasks whose `status_id` is null and whose category is that code, in any workflow, the built-in one included.
+   A code is a closed value of the field (its field file, WM-02, lists the three beside the kind `named`) and
+   wins over a status that bears the same word as its name, which a query names by its ID; `status IS EMPTY`
+   is the parser's `op_invalid`, because every task has a status. These are exactly the keys the hub answers
+   for `group_by=status` (the table "The groups of `group_by`" of 03-api.md §4.18). Evaluated by the **client** over opened sealed values: `text` (title and description), `title`,
    `description`, `label`, `repo`, `githubOrg` and every custom field `cf["<name>"]`.
 3. **Functions.** Resolved by the hub: `currentUser()`, `openSprints()`, `futureSprints()`, `closedSprints()`,
    `childrenOf(key)`, `linkedTasks(key [, kind])`, `watchedByMe()`. Resolved by the client into dates before the
@@ -1294,7 +1300,9 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
      `web/src/core/tasks/filters.ts` and `sort_key` of `src/agent_platform/tickets.py`; the table "The values of
      `order`" of 03-api.md §4.18 names that field for every order, and for `order=status` and `order=type`,
      whose order no field of the row holds, each row of the answer carries `order_key`, the value the hub
-     ordered by);
+     ordered by; every order breaks a tie by the task ID in the direction of the order and puts a task
+     without the value last in both directions, at the hub and in the merge alike – the one rule in the lead
+     of that table);
    - `GET /v1/orgs/{org}/tasks/counts` (`src/agent_hub/tasks/routes.py:368`, contract `orgs-tasks-counts.*`) gains
      `where` and `group_by` (one of `status`, `statusCategory`, `type`, `priority`, `assignee`, `sprint`, `project`,
      `parent`, `epic`); with `group_by` the answer gains `groups: [{key, count}]` beside `by_status`, `by_urgency` and
@@ -1303,7 +1311,8 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
      per parent, assignee, sprint or project has no bound. With `group_by` the route therefore takes `cursor` and
      `limit` in the one paging form of 03-api.md §4.18 and answers one page of `groups` – ordered by `count`
      descending, then by `key` – with `next_cursor`, `groups_total` (the number of all groups) and `groups_rest`
-     (the number of counted tasks in the groups after this page; 0 on the last page); `by_status`, `by_urgency`
+     (the number of counted tasks in the groups after this page; 0 on the last page); the `key` of a group and
+     the `where` leaf that selects exactly that group are stated together, per group, in the table "The groups of `group_by`" of 03-api.md §4.18; `by_status`, `by_urgency`
      and `total` are over all rows on every page. A group is a property of a query field in its field file: the query core
      brings the groups of the columns a task has today (`statusCategory`, `priority`, `assignee`, `project`), and
      the package of a later column registers its group with its field (`status`, `type`, `parent`, `epic` – the group by the row's `epic_id` –, `sprint`); a
@@ -1418,7 +1427,7 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    task – its parent of level epic, for a sub-task its parent's parent –, the same value as the board's epic
    lane (section 3 item 6, E-58). The hub answers it as `epic_id` of the `task_row` (section 2 item 5: the same
    for every reader, derived when the row is answered, the one source for the board lane, the timeline and this
-   group), added by the package of the hierarchy (WM-03); WM-25 groups the table by it and derives no epic itself. **The count in a group's header is the hub's for a group by a hub value.** On the base the grouped table forms every group in the client and counts its loaded rows, also for the groups by a hub value – topic, status, urgency, person (ADR-455 §5a); neither the owner rule, its pull request nor `frontend-logic-inventory.md` records that as open. WM-25 takes the count of a group by a hub value from the counts route the page already uses for its total – the organization's route for one organization or one workgroup, `GET /v1/me/tasks/counts` for several organizations or several chosen workgroups, as `web/src/core/tasks/counts.ts` chooses today – with `group_by` under the table's hub filters, for any choice of organizations and workgroups; while that route's counters wait (`countsPending`: more workgroups or left-out organizations than one address carries), the group counts wait with them, and nothing the base table shows is removed. **How the table gets the count of every group it shows:** the groups of a counts route are paged by `count`, while the table forms its groups over the loaded rows; so with its counters the table reads the first page of `groups` with `limit=200`, the largest page, and no further page. A shown group that is not on that page gets its count from one request to the same counts route with that group's leaf added to `where` – `{field, =, key}`, and `IS EMPTY` for the group without a value; every group is a registered query field, so each has such a leaf – whose `total` is the count; the request is made when the group's header is shown. The base's counters have no throttle of their own: they are read again when the scope, the filter, the signature of the loaded rows, an attention record or the round of the live channel changes (`web/src/ui/screens/tasks/TaskCounters.tsx`, `selectCountsSignature` of `counts.ts`), and the group counts are read again on exactly these occasions. Until an answer is there a header shows its count as loading, and a failed read as failed. This holds for the four new groups (`type`, `sprint`, `epic`, `status`) and for the base's four, which it touches with them (topic → `project`, status → `statusCategory`, urgency → `priority`, person → `assignee`). Only a group by a sealed value – a label, a custom field – is counted by the client over the loaded rows, completed by "load all", and so is every group while a filter or search over a sealed value is active, because the hub cannot count the rows such a filter leaves: the sealed-only case of the open decision D-906-11. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
+   group), added by the package of the hierarchy (WM-03); WM-25 groups the table by it and derives no epic itself. **The count in a group's header is the hub's for a group by a hub value.** On the base the grouped table forms every group in the client and counts its loaded rows, also for the groups by a hub value – topic, status, urgency, person (ADR-455 §5a); neither the owner rule, its pull request nor `frontend-logic-inventory.md` records that as open. WM-25 takes the count of a group by a hub value from the counts route the page already uses for its total – the organization's route for one organization or one workgroup, `GET /v1/me/tasks/counts` for several organizations or several chosen workgroups, as `web/src/core/tasks/counts.ts` chooses today – with `group_by` under the table's hub filters, for any choice of organizations and workgroups; while that route's counters wait (`countsPending`: more workgroups or left-out organizations than one address carries), the group counts wait with them, and nothing the base table shows is removed. **How the table gets the count of every group it shows:** the groups of a counts route are paged by `count`, while the table forms its groups over the loaded rows; so with its counters the table reads the first page of `groups` with `limit=200`, the largest page, and no further page. A shown group that is not on that page gets its count from one request to the same counts route with that group's leaf added to `where` – the leaf the table "The groups of `group_by`" of 03-api.md §4.18 names for the group's key, `{status, =, <key>}` with a status ID or a category code for a group by status among them – whose `total` is the count. **"Shown" and the bound:** a group is shown while its header (`GroupHeader`) is rendered in the window of the table or list – the sliding window the base renders, 06-web.md §5.1a and the shared `WindowedList`; a collapsed or scrolled-away part renders none. Per occasion on which the counters are read the table makes at most 20 such requests, for the headers in the window first; a header beyond that shows its count as loading and gets it when it stands in the window on a later occasion. The base's counters have no throttle of their own: they are read again when the scope, the filter, the signature of the loaded rows, an attention record or the round of the live channel changes (`web/src/ui/screens/tasks/TaskCounters.tsx`, `selectCountsSignature` of `counts.ts`), and the group counts are read again on exactly these occasions. Until an answer is there a header shows its count as loading, and a failed read as failed. This holds for the four new groups (`type`, `sprint`, `epic`, `status`) and for the base's four, which it touches with them (topic → `project`, status → `statusCategory`, urgency → `priority`, person → `assignee`). Only a group by a sealed value – a label, a custom field – is counted by the client over the loaded rows, completed by "load all", and so is every group while a filter or search over a sealed value is active, because the hub cannot count the rows such a filter leaves: the sealed-only case of the open decision D-906-11. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
    Agent tool (agent-parity.md, "Routes and commands"): `task search`, `task filter
    save|list|show|rename|share|delete`. **A task ID inside `where`** (`parent = <id>`, `childrenOf(<id>)`,
    `linkedTasks(<id>)`) that names a task the caller cannot read is treated exactly like an unknown ID: the
@@ -1469,7 +1478,7 @@ compiler.
 request); the hub refuses a tree beyond the bounds with `400 request_invalid`. **The statement timeout of 5 s** (`503
 unavailable` beyond, never a partial answer) holds for every request with `where` or `group_by` – the task list,
 the two counts routes, the board view and its column pages – and for the lanes request of a board (section 3 item 6),
-with or without `where`; the base's counts request without `where` and `group_by` is unchanged.
+with or without `where`; the base's counts request without `where` and `group_by` is unchanged. The grouped table makes at most 20 counts requests for single groups per occasion on which its counters are read (item 6).
 
 **Alternatives.** *The text parsed by the hub:* one parser, but names are sealed, so the hub could not resolve
 `status = "In Review"`. *New routes `POST …/tasks/search` and `POST …/tasks/count`:* a body has no length limit, but
@@ -1920,7 +1929,7 @@ is no write; the run table alone records it.
 **Contracts.** `api/task-watch.*`, `api/task-watchers.*`, `api/task-mentions.*`, `api/task-worklogs.*`,
 `api/task-worklog-post.*`, `api/task-worklog-void.*`; `api/me-settings-put.request.json` and
 `api/me-settings-put.response.json` (`work_notifications`); `task_row` (`watchers`, `time`) and `task_reader`
-(`watching`, `time_children`; Context, "Per-reader figures"); `events/task.worklog.json`; `common.json`
+(`watching`, `time_children`; Context, "Per-reader figures"); `events/task.worklog.json`; `api/workgroup-tasks.request.json` (this section's plain filters and `order` values, as the two tables of 03-api.md §4.18 list them (the row of the task list and "The values of `order`")); `common.json`
 (`notification_kind` additions, `watch_source`, `worklog_adjust`); audit `task.watch`, `task.unwatch`,
 `task.mention`, `task.worklog`, `task.worklog_void`; `changes/WM-16a.md` (watchers, notifications, mentions) and
 `changes/WM-16b.md` (time logging, estimates).
