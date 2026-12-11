@@ -26,11 +26,8 @@ async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]
     post_began = time.monotonic()
     # the verified model texts of an A38 review record pass the client's name rule for this one request (KONZEPT E-80)
     permitted = frozenset(a38_models.permitted_of(ctx.data)) if found == text_rules.REVIEW else frozenset()
-    token = vendor_names.PERMITTED.set(permitted)
-    try:
+    with vendor_names.permitting(permitted):
         answer = await client.request("POST", f"/repos/{repo}/issues/{number}/comments", body={"body": body})
-    finally:
-        vendor_names.PERMITTED.reset(token)
     data = ops.obj(answer.data)
     result: dict[str, Any] = {
         "comment_id": ops.integer(data.get("id")),

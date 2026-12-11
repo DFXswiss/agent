@@ -44,6 +44,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -218,35 +219,59 @@ def _names(text: str) -> Iterator[Finding]:
 PERMITTED: ContextVar[frozenset[str]] = ContextVar("vendor_names_permitted", default=frozenset())
 """The verified model texts of the A38 review record the running block posts (`github.a38_models`, KONZEPT E-80): the
 only exception of the rule, read by `outgoing` for the backstop of the GitHub client."""
-_RECORD_LINE = re.compile(
-    r"^[\s*_#>-]*(?:(?:First|Second) review with |(?:Erster|Zweiter) Review mit |(?:Provider|Model|Model number):)"
+
+
+@contextmanager
+def permitting(names: frozenset[str]) -> Iterator[None]:
+    """`PERMITTED` set to `names` for the block, and reset after it, also when it raises."""
+    token = PERMITTED.set(names)
+    try:
+        yield
+    finally:
+        PERMITTED.reset(token)
+
+
+RECORD_PREFIXES = (
+    "First review with ",
+    "Second review with ",
+    "Erster Review mit ",
+    "Zweiter Review mit ",
+    "Provider: ",
+    "Model: ",
+    "Model number: ",
 )
-"""A line of an A38 review record that names its model: a title or a lane's `Provider:`, `Model:`, `Model number:`."""
+"""The lines of an A38 review record that name its model: a title or a lane's `Provider:`, `Model:`, `Model number:`
+line, each exactly the prefix and one verified text (`masked`)."""
 _RECORD_FIELD = re.compile(r'"(?:provider|model|model_number)"\s*:\s*"([^"\\]*)"')
-"""A model field of the record's machine block."""
+"""A model field of the record's machine block; its whole value must be one verified text."""
 
 
 def masked(text: str, permitted: frozenset[str]) -> str:
-    """`text` with each `permitted` text blanked (same length, so lines and columns stay) where an A38 review record
-    names its model (KONZEPT E-80): in its title and lane lines (`_RECORD_LINE`) and as the value of a model field of
-    its machine block (`_RECORD_FIELD`, between the guard's markers). Everywhere else the rule holds unchanged."""
+    """`text` with each `permitted` text blanked by spaces (same length, so lines and columns stay) only where an A38
+    review record names its model (KONZEPT E-80): a line that is exactly a record line (`RECORD_PREFIXES` and one
+    verified text, nothing before or after it but blanks), and a model field of the machine block whose whole value is
+    one verified text (`_RECORD_FIELD`, between the guard's markers). A name glued to a verified text, a record-like
+    line with more text, and every other place keep the rule unchanged."""
     if not permitted:
         return text
+    exact = {prefix + name: prefix for prefix in RECORD_PREFIXES for name in permitted}
 
     def blank(match: re.Match[str]) -> str:
         value = match.group(1)
-        return match.group(0).replace(value, "x" * len(value)) if value in permitted else match.group(0)
+        return match.group(0).replace(value, " " * len(value)) if value in permitted else match.group(0)
 
     out: list[str] = []
     inside = False
     for line in text.split("\n"):
         inside = inside or REVIEW_BEGIN in line
         kept = line
+        stripped = line.strip()
         if inside:
             kept = _RECORD_FIELD.sub(blank, line)
-        elif _RECORD_LINE.match(line):
-            for name in sorted(permitted, key=len, reverse=True):
-                kept = kept.replace(name, "x" * len(name))
+        elif stripped in exact:
+            start = line.index(stripped) + len(exact[stripped])
+            size = len(stripped) - len(exact[stripped])
+            kept = line[:start] + " " * size + line[start + size :]
         inside = inside and REVIEW_END not in line
         out.append(kept)
     return "\n".join(out)

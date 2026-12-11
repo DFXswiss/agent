@@ -17,6 +17,7 @@ from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
 from agent_cli.local_ci import BEGIN_MARK, END_MARK
 from agent_runner.github import a38_models, text_gate, text_rules, vendor_names
 from agent_runner.github.executors import EXECUTORS
+from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.queries import device_api
 
@@ -24,6 +25,9 @@ from ..credentials.identity_kit import TASK
 from ..credentials.kit import Env
 from .test_a38 import HEAD, REPO, GitHub, context_for, with_github
 from .test_executors import precheck_request
+from .test_text_gate import REPO as GATE_REPO
+from .test_text_gate import GitHub as GateGitHub
+from .test_text_gate import with_github as with_gate_github
 
 OPUS = "claude-opus-5-5"
 FABLE = "claude-fable-5-2"
@@ -97,9 +101,9 @@ def test_a_record_with_the_model_its_session_ran_with_passes() -> None:
 @pytest.mark.parametrize(
     ("model", "ran", "expected"),
     [
-        (SESSION_MODEL, [OPUS], f"model number '{SESSION}' is no model a review subagent of this task ran with"),
-        (real(OPUS), [FABLE], "model number 'claude-opus-5-5' is no model a review subagent of this task ran with"),
-        (real(OPUS), [], "ran with (none)"),
+        (SESSION_MODEL, [OPUS], f"model number '{SESSION}' is no model a subagent session of this task ran with"),
+        (real(OPUS), [FABLE], "model number 'claude-opus-5-5' is no model a subagent session of this task ran with"),
+        (real(OPUS), [], "ran with (none recorded)"),
         ({**real(OPUS), "model": "Claude Opus 5"}, [OPUS], "model must be 'Claude Opus 5.5'"),
         ({**real(OPUS), "provider": "agent"}, [OPUS], "provider must be 'Anthropic'"),
         ({**real(OPUS), "model": f"Review session {SESSION}"}, [OPUS], "model must be 'Claude Opus 5.5'"),
@@ -129,7 +133,7 @@ def test_lanes_without_a_model_and_n_a_lanes() -> None:
     changed = body.split(REVIEW_BEGIN)[0] + f"{REVIEW_BEGIN}\n```json\n{json.dumps(payload)}\n```\n{REVIEW_END}"
     reasons, _ = a38_models.verdict(changed, [OPUS])
     assert reasons == [
-        f"lane conformity-a: model number 'None' is no model a review subagent of this task ran with ({OPUS})"
+        f"lane conformity-a: model number 'None' is no model a subagent session of this task ran with ({OPUS})"
     ]
     no_lanes = f'{REVIEW_BEGIN}\n```json\n{{"lanes": 3}}\n```\n{REVIEW_END}'
     assert a38_models.verdict(no_lanes, [OPUS]) == ([], [])
@@ -299,10 +303,58 @@ def test_only_the_record_lines_are_let_through() -> None:
     )
     assert vendor_names.masked(inside, PERMITTED).splitlines() == [
         REVIEW_BEGIN,
-        '"model":"xxxxxxxxxxxxxxx","model_number":"other"',
+        '"model":"               ","model_number":"other"',
         REVIEW_END,
         '"model":"Claude Opus 5.5"',
     ]
+    assert vendor_names.masked("  Provider: Anthropic  ", PERMITTED) == "  Provider:            "
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # a record-like line with more text, and names glued to a verified text (Review 1 of ebbbd6f0, D1)
+        "Provider: AnthropicOpenAI",
+        "First review with Claude Opus 5.5Gemini",
+        "Model number: claude-opus-5-5gpt-4o",
+        "Provider: Anthropic is who made the reviewer.",
+        "Model: Claude Opus 5.5 and Claude Fable 5.2",
+        "- Provider: Anthropic",
+    ],
+)
+def test_no_other_name_passes_with_a_verified_one(line: str) -> None:
+    text = record(real(OPUS)).replace("</details>", f"</details>\n{line}")
+    found = vendor_names.findings(text, PERMITTED)
+    assert found != []
+    assert {item.line for item in found} == {text.split("\n").index(line) + 1}
+    machine = record(real(OPUS)).replace('"model":"Claude Opus 5.5"', '"model":"Claude Opus 5.5Gemini"', 1)
+    assert vendor_names.findings(machine, PERMITTED) != []
+
+
+def test_the_permitted_texts_hold_only_for_their_block() -> None:
+    with vendor_names.permitting(PERMITTED):
+        assert vendor_names.PERMITTED.get() == PERMITTED
+    assert vendor_names.PERMITTED.get() == frozenset()
+    with pytest.raises(RuntimeError), vendor_names.permitting(PERMITTED):
+        raise RuntimeError("the request failed")
+    assert vendor_names.PERMITTED.get() == frozenset()
+
+
+def test_the_pre_check_hands_the_verified_texts_to_the_executor(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answering(monkeypatch, hub_answer((MAIN, 0, OPUS), (CHILD, 1, OPUS)))
+
+    async def body(env: Env) -> None:
+        params = {"repo": GATE_REPO, "number": 1, "body": record(real(OPUS)), "a38_review": True}
+        found = await PRECHECKS["github.comment"](precheck_request(env, "github.comment", params))
+        assert found.data[a38_models.DATA_KEY] == sorted(PERMITTED)
+        plain = await PRECHECKS["github.comment"](
+            precheck_request(env, "github.comment", {"repo": GATE_REPO, "number": 1, "body": "Done."})
+        )
+        assert a38_models.DATA_KEY not in plain.data
+
+    with_gate_github(store_dsn, GateGitHub(), body)
 
 
 def test_the_client_backstop_reads_the_permitted_texts() -> None:
@@ -344,9 +396,10 @@ def test_the_executor_posts_the_verified_record_and_nothing_else(store_dsn: str)
         assert unverified.value.code == "params_invalid"
         assert "vendor_names=ai_name" in str(unverified.value.message)
         # the permitted texts are for the review record only, and only for that one request
-        named = "Claude Opus 5.5 says hello."
-        with pytest.raises(OperationFailed):
-            await EXECUTORS["github.comment"](executor_context(env, comment(named), data))
+        for named in ("Claude Opus 5.5 says hello.", "Provider: Anthropic"):
+            with pytest.raises(OperationFailed) as other:
+                await EXECUTORS["github.comment"](executor_context(env, comment(named), data))
+            assert "vendor_names=ai_name" in str(other.value.message)
         assert vendor_names.PERMITTED.get() == frozenset()
         assert github.posted == [text]
 

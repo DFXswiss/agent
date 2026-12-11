@@ -468,9 +468,10 @@ the field, the line and the column: correct the text and send it again. The one 
 (KONZEPT E-80): it names the model the review session ran with, never a session ID. The titles read `First review with
 <model>` / `Erster Review mit <model>` (`Second review` / `Zweiter Review` for the second run), and every pass lane
 records `Provider: <provider>`, `Model: <model>` and `Model number: <model ID>` - for a review subagent started with
-`model_id` `claude-opus-5-5` that is `Anthropic`, `Claude Opus 5.5` and `claude-opus-5-5`. The platform checks the
-three against the model it recorded for a subagent session of your task and refuses the comment otherwise; the names
-pass only in the titles and the lane fields, nowhere else in the comment. The content of files in a commit is not
+`model_id` `claude-opus-5-5` that is `Anthropic`, `Claude Opus 5.5` and `claude-opus-5-5`. Start every review
+subagent with an explicit `model_id`: the platform checks the three against the model it recorded for a subagent
+session of your task, and a subagent without a recorded model counts for nothing. The names pass only on the exact
+title and lane lines and in the machine block, nowhere else in the comment. The content of files in a commit is not
 judged. When a word of that kind cannot be left out of a text (a path, a branch name), do not
 look for a way around the refusal: report the case to the person.
 

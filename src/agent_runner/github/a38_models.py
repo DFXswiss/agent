@@ -7,15 +7,17 @@ review comment (`text_rules.kind` `review`), `checked` reads the models of the s
 session's own task from the hub (`device_api.session_models`, the hub's `session_row.model_id`) and requires of every
 pass lane:
 
-- `model_number`: the `model_id` of one of those sessions (a review subagent of this task ran with it);
+- `model_number`: the `model_id` of one of those sessions (a subagent session of this task ran with it; the hub
+  records no role of a session, so the check cannot tell the review subagent from another subagent of the task - a
+  subagent started without `model_id` has no recorded model and counts for nothing);
 - `model`: that model's label in the packaged model catalog (`model.catalog.PACKAGED`, `models.<id>.label`);
 - `provider`: the provider of that model's family (`PROVIDERS`; a model of a family not listed there has none and is
   refused).
 
 A refusal is `params_invalid` with `MESSAGE` and every broken lane; a hub that cannot be asked is `upstream_error`;
 nothing is posted unchecked. The three verified texts of each lane are the only names of a vendor or model of AI the
-name rule (ADR-657, `vendor_names`) lets through, and only in the record's title, lane and machine-block lines
-(`vendor_names.Permitted`); the pre-check hands them to the executor in its data (`DATA_KEY`).
+name rule (ADR-657, `vendor_names`) lets through, and only in the record's exact title and lane lines and machine-block
+fields (`vendor_names.masked`, `PERMITTED`); the pre-check hands them to the executor in its data (`DATA_KEY`).
 """
 
 from __future__ import annotations
@@ -38,7 +40,8 @@ DATA_KEY = "a38_models"
 POINTER = "/params/body"
 MESSAGE = (
     "a38_models: every pass lane of a review record names the model its review session ran with (KONZEPT E-80):"
-    " Provider, Model and Model number of a review subagent of this task, never a session ID; "
+    " Provider, Model and Model number of a subagent session of this task, never a session ID; start the review"
+    " subagent with an explicit model_id, so the platform records its model; "
 )
 UNREADABLE = "a38_models: the models of this task's sessions could not be read at the platform, so nothing is posted."
 
@@ -86,8 +89,8 @@ def verdict(body: str, ran: Iterable[str]) -> tuple[list[str], list[str]]:
         number = lane.get("model_number")
         if not isinstance(number, str) or number not in known:
             reasons.append(
-                f"lane {name}: model number {str(number)[:80]!r} is no model a review subagent of this task ran with"
-                f" ({', '.join(known) or 'none'})"
+                f"lane {name}: model number {str(number)[:80]!r} is no model a subagent session of this task ran with"
+                f" ({', '.join(known) or 'none recorded'})"
             )
             continue
         want = expected(number)

@@ -101,9 +101,10 @@ The **kind** of a comment comes first:
   (`Review 1: no defects`, `Review 2 (Model B): no defects`, `Review 1 and Review 2 found no defects`, `Reviews 1 and
   2: no defects`, `Review 1/2: no defects`, `First review approved`), also inside `<details>`, not inside code. A result word elsewhere in the sentence ("Ready for the second
   review now that CI passed.") is no review result; a result stays one when the findings were fixed afterwards
-  ("Review 1: 2 findings, fixed in the next commit."). A title names the review session (`First review with
-  Review session <ID>`, ADR-657); an older comment's title names a model, which may contain dots (`First review with
-  Model A 5.5`). Either does not end like a sentence. Since [KONZEPT E-80](../KONZEPT.md#e-80) a line that starts with the guard's title
+  ("Review 1: 2 findings, fixed in the next commit."). A title names the model its review session ran with
+  ([KONZEPT E-80](../KONZEPT.md#e-80): `First review with <model label>`, which may contain dots); a comment of
+  2026-12-04 to 2026-12-11 names the review session (`First review with Review session <ID>`, ADR-657). Either does
+  not end like a sentence. Since [KONZEPT E-80](../KONZEPT.md#e-80) a line that starts with the guard's title
   prefix - `First review with`, `Second review with`, `Erster Review mit`, `Zweiter Review mit` - has that shape
   whatever follows it (`text_rules.titled`; the trigger was `First review with Review session <ID> on head <sha>: no
   defects (...)`, which ends like a sentence). Such a text is refused with the

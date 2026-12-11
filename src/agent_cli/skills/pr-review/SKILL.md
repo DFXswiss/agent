@@ -238,7 +238,7 @@ For an opener on the exception list, that absence does not fail Ready. The
 guard does not judge that name. The titles and the lanes name the model the
 review session ran with (provider, catalog label and model ID, for example
 `Anthropic`, `Claude Opus 5.5`, `claude-opus-5-5`), never a session ID;
-agent.dfx.swiss checks them against the model it recorded for the session
+agent.dfx.swiss checks them against the model it recorded for a subagent session of the task
 (KONZEPT E-80). Older comments that name a review session stay readable. Posted before the first run, the second
 comment still does not replace the first-run comment. If the only review comment is the second run, the result is
 `review completion comment missing`. The comment Ready reads is the first
