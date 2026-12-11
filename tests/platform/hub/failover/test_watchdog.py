@@ -312,29 +312,51 @@ def test_a_stalled_resume_after_a_finished_turn_takes_nothing_again(desk: Desk) 
     task, first = desk.started()
     desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", "suspended", "resuming")
     with desk.hub.pool.connection() as connection:
-        assert not recovery.open_turn(connection, UUID(first))
+        assert recovery.cut_by_platform(connection, UUID(first)) is None
     desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
     keep_online(desk)
     assert run(desk) == 1
     assert [row[1:3] for row in mains(desk, task)] == [("failed", "stalled")]
 
 
-def test_open_turn(desk: Desk) -> None:
+def test_a_prompt_during_the_hanging_resume_replaces_the_broken_off_instruction(desk: Desk) -> None:
+    """Review 1 pass 2: the person writes Y 60 s into the resume that hangs ("forget that, do Y"). The broken-off
+    turn's instruction is replaced, as after the platform's cut (addendum of 2026-12-04): the attempt takes only Y."""
+    task, first, _broken = resumed_again_while_working(desk)
+    desk.hub.clock.advance(60)
+    later = desk.prompt_event(desk.scene.writer, task)
+    assert desk.prompt(desk.scene.writer, task, later).json()["session_id"] == first
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
+    keep_online(desk)
+    assert run(desk) == 1
+    attempt = mains(desk, task)[1][0]
+    with desk.hub.pool.connection() as connection:
+        assert [p.event_id for p in prompts.routing(connection, [task])[attempt].pending] == [
+            str(later["header"]["id"])
+        ]
+    assert desk.rows("SELECT redeliver_event_id FROM hub.session WHERE id = %s", first) == [(None,)]
+
+
+def test_a_turn_left_without_idle_is_broken_off(desk: Desk) -> None:
+    """`cut_by_platform`: the transition right after the newest `working` is `resuming` or `suspended`, or `idle` with
+    a cut reason; a turn that runs, or that ended (`idle` without a cut reason), is not broken off."""
     _task, first = desk.started()
     with desk.hub.pool.connection() as connection:
-        assert not recovery.open_turn(connection, UUID(first))  # never worked
-    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "resuming")
+        assert recovery.cut_by_platform(connection, UUID(first)) is None  # never worked
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
     with desk.hub.pool.connection() as connection:
-        assert recovery.open_turn(connection, UUID(first))
-    desk.transition(first, "idle", "device_restart")  # the platform's cut: `cut_by_platform` decides, not this
+        assert recovery.cut_by_platform(connection, UUID(first)) is None  # it runs
+    for left in ("resuming", "suspended"):
+        desk.transition(first, left)
+        with desk.hub.pool.connection() as connection:
+            assert recovery.cut_by_platform(connection, UUID(first)) is not None
+        desk.walk(first, "working")
+    desk.transition(first, "idle", "device_restart")
     with desk.hub.pool.connection() as connection:
-        assert not recovery.open_turn(connection, UUID(first))
-    desk.walk(first, "working", "suspended", "resuming")  # a running turn paused (`working` -> `suspended`)
-    with desk.hub.pool.connection() as connection:
-        assert recovery.open_turn(connection, UUID(first))
+        assert recovery.cut_by_platform(connection, UUID(first)) is not None
     desk.walk(first, "working", "idle", "suspended", "resuming")
     with desk.hub.pool.connection() as connection:
-        assert not recovery.open_turn(connection, UUID(first))
+        assert recovery.cut_by_platform(connection, UUID(first)) is None
 
 
 def test_a_stop_that_does_not_end_is_ended(desk: Desk, published: MemoryPublisher) -> None:

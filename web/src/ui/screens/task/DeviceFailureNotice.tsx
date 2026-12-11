@@ -19,14 +19,17 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/resume';
 
+const WAIT_TICK_MS = 1000;
+
 export function DeviceFailureNotice({ row }: { readonly row: TaskRow }) {
   const { app } = useAppEnv();
   const { t, locale, error } = useI18n();
-  const now = useNow(false);
   const sessionId = row.main_session_id;
   const entry = useStore((state) => (sessionId === null ? null : (state.tasks.sessions[sessionId] ?? null)), app.store);
   const failure = deviceFailure(entry);
   const restarted = recovery(entry);
+  // a waiting attempt's note changes when its time passes: the clock runs (once a second) only while one is shown
+  const now = useNow(restarted?.notBefore != null, WAIT_TICK_MS);
   if (failure?.interruptedAt != null)
     return (
       <div
@@ -44,14 +47,17 @@ export function DeviceFailureNotice({ row }: { readonly row: TaskRow }) {
     );
   if (restarted !== null) {
     const vars = { cause: error(restarted.cause).title, attempt: String(restarted.attempt) };
-    // while the attempt waits for its time unplaced: when it continues by itself (the hub's `not_before`)
-    const text =
-      restarted.notBefore === null
-        ? t('resume.recovered', vars)
-        : t('resume.recovered.at', {
-            ...vars,
-            time: formatClock(restarted.notBefore, { locale, timeZone: localTimeZone(), now }),
-          });
+    // while the attempt waits for its time unplaced: when it continues by itself (the hub's `not_before`); once that
+    // time has passed and no device took it yet, that it continues as soon as a device has room (never a past time)
+    let text = t('resume.recovered', vars);
+    if (restarted.notBefore !== null)
+      text =
+        restarted.notBefore > now
+          ? t('resume.recovered.at', {
+              ...vars,
+              time: formatClock(restarted.notBefore, { locale, timeZone: localTimeZone(), now }),
+            })
+          : t('resume.recovered.soon', vars);
     return (
       <p className="text-xs text-gray-600" data-testid="task.recovery" data-from={restarted.of}>
         {text}

@@ -230,18 +230,20 @@ they did not matter here (the session was caused by a person's prompt, so its fa
 the same row would have run out after three faults of a long task even when each attempt had got on with the work.
 
 ### Decision
-- `recovery.planned` takes the last accepted prompt again whenever the session's newest turn never ended: no `idle`
-  after its newest `working` (`recovery.open_turn`) - it failed `working` as before, or later in `resuming` (the
-  finding) or `suspended` without the turn having ended. A turn the platform cut off keeps
-  the rule of the addendum of 2026-12-04 (a later prompt replaces it); a resume after a turn that ended (a wake
-  without a prompt) takes nothing, as before.
+- A session that left `working` for `resuming` or `suspended` without an `idle` broke its turn off like the
+  platform's cut of the addendum of 2026-12-04, and gets the same rule (`recovery.cut_by_platform`, `BROKEN_OFF`):
+  `recovery.planned` takes the last accepted prompt again when it fails later (in `resuming` as in the finding, or
+  `suspended`), unless a prompt reached the hub after that transition - a later prompt replaces the broken-off
+  instruction ("forget that, do Y" is never undone). A session that fails `working` repeats its instruction as
+  before; a resume after a turn that ended (a wake without a prompt) takes nothing, as before.
 - The row of attempts ends with a session that finished a turn and went on with the next (`working` followed by an
   `idle` that is no cut and a later `working`, `recovery.TURN_DONE_SQL`), as it ends with a session a person caused:
   a fault after real progress starts again at attempt 1 with the short wait. A turn that ended only to fail (the
   failed turn of a conversation that no longer fits) is no progress, and three attempts without progress still make
   the task stuck.
 - The attempt's session row names `recovery_not_before` while it waits unplaced; the web says when the task continues
-  by itself ("continues the task by itself at ...").
+  by itself ("continues the task by itself at ..."), and once that time has passed while no device took it yet, that
+  it continues as soon as a device has room.
 - The hub decides all of it ([KONZEPT E-71](../KONZEPT.md#e-71), a device decides nothing); the device reports
   transitions only.
 

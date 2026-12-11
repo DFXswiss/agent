@@ -19,5 +19,6 @@
   "moved.unnamed": "Auf ein Gerät mit Platz verschoben, weil das vorige Gerät keinen Platz hatte – der Arbeitsschritt, der auf eine Arbeits-VM wartete, wird dort wiederholt",
   "cut.here": "Der Arbeitsschritt, der auf eine Arbeits-VM wartete, wurde für einen Umzug auf ein Gerät mit Platz beendet – er wird auf diesem Gerät wiederholt, die Aufgabe ist nicht umgezogen",
   "recovered": "Die Plattform hat diese Sitzung selbst neu gestartet, nachdem die vorige gescheitert war ({cause}) – automatischer Versuch {attempt}",
-  "recovered.at": "Die vorige Sitzung ist gescheitert ({cause}); die Plattform setzt die Aufgabe um {time} selbst fort – automatischer Versuch {attempt}"
+  "recovered.at": "Die vorige Sitzung ist gescheitert ({cause}); die Plattform setzt die Aufgabe um {time} selbst fort – automatischer Versuch {attempt}",
+  "recovered.soon": "Die vorige Sitzung ist gescheitert ({cause}); die Plattform setzt die Aufgabe selbst fort, sobald ein Gerät Platz hat – automatischer Versuch {attempt}"
 }

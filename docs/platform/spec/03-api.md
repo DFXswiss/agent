@@ -793,8 +793,8 @@ stays.
   its time unplaced `session_row.recovery_not_before` (when it continues by itself), audit `session.recovered`. It
   takes the undelivered prompts and, for a running turn - also one the platform cut off (`idle` with `device_restart`
   or `vm_lost` right after the newest `working`) when no prompt reached the hub after the cut, ADR-371 addendum of
-  2026-12-04, and any turn with no `idle` after the session's newest `working` (for example a session that failed
-  `resuming` after its device resumed it again while the turn ran), ADR-371 addendum of 2026-12-11 -, first the last accepted prompt again (`failover_of`
+  2026-12-04, and likewise a turn the session left for `resuming` or `suspended` without an `idle` (its device
+  resumed it again while the turn ran), ADR-371 addendum of 2026-12-11 -, first the last accepted prompt again (`failover_of`
   the failed session, as §4.6.5). Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a
   prompt of a person ends the wait. After three attempts in a row since the last session a person caused or the last
   session that finished a turn and went on with the next (`working`, an `idle` that is no cut, a later `working`):

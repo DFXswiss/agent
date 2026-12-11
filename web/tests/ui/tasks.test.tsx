@@ -1288,7 +1288,7 @@ describe('task page', () => {
       recovery_of: '0190f000-0000-7000-8000-0000000000b1',
       recovery_cause: 'stalled',
       recovery_attempt: 1,
-      recovery_not_before: '2026-12-11T10:47:43.359Z',
+      recovery_not_before: new Date(Date.now() + 10 * 60_000).toISOString(),
     };
     putSession(t.store, sessionRow(t, { state: 'requested', ...recovered }) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
@@ -1297,6 +1297,23 @@ describe('task page', () => {
     expect(note).toHaveTextContent('itself at');
     expect(note).toHaveTextContent('automatic attempt 1');
     expect(note).not.toHaveTextContent('The platform started this session again');
+  });
+
+  it('never shows a time that has passed: a waiting attempt continues as soon as a device has room (ADR-371)', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'scheduling', state_reason: 'recovering' }) as TaskRow;
+    putTasks(t.store, [row]);
+    const recovered = {
+      recovery_of: '0190f000-0000-7000-8000-0000000000b1',
+      recovery_cause: 'stalled',
+      recovery_attempt: 2,
+      recovery_not_before: new Date(Date.now() - 60_000).toISOString(),
+    };
+    putSession(t.store, sessionRow(t, { state: 'requested', ...recovered }) as never, [], 0);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
+    const note = screen.getByTestId('task.recovery');
+    expect(note).toHaveTextContent('continues the task by itself as soon as a device has room – automatic attempt 2');
+    expect(note).not.toHaveTextContent('itself at');
   });
 
   it('shows the automatic attempt in German', async () => {
