@@ -1678,7 +1678,8 @@
    "DESCRIPTION_MAX": "external"
   },
   "src/agent_runner/ci/controller.py": {
-   "LEFTOVER_MAX": "answer"
+   "LEFTOVER_MAX": "answer",
+   "ORDERS_SEEN_MAX": "answer"
   },
   "src/agent_runner/ci/setup.py": {
    "STATE_MAX_S": "time"
@@ -1705,6 +1706,15 @@
   },
   "src/agent_runner/ci/publish.py": {
    "MANIFEST_MAX": "size"
+  },
+  "src/agent_runner/github/approval_gate.py": {
+   "SUMMARY_LIMIT": "size",
+   "MAX_FILES": "page",
+   "MAX_KEPT": "answer",
+   "MAX_REASONS": "answer"
+  },
+  "src/agent_runner/github/approval_policy.py": {
+   "MAX_ITEMS": "answer"
   }
  },
  "slices": {
@@ -1800,7 +1810,7 @@
    "f'No mailbox named {wanted} is released to this workgroup.{here} {REMEDY}'[:1024]": "size"
   },
   "src/agent_runner/github/merge_base.py": {
-   "FORK.format(number=number, fork=fork or DELETED_FORK, repo=repo, sha=sha)[:1024]": "size"
+   "text.format(number=number, fork=fork or DELETED_FORK)[:1024]": "size"
   },
   "src/agent_runner/operations/extensions.py": {
    "self.pointers[:32]": "answer"
@@ -1832,6 +1842,14 @@
   "src/agent_runner/ci/install.py": {
    "lines[-1][:200]": "size",
    "out.strip()[:200]": "size"
+  },
+  "src/agent_runner/github/approval_gate.py": {
+   "str(invalid)[:200]": "size",
+   "str(reason)[:300]": "size",
+   "str(error)[:200]": "size"
+  },
+  "src/agent_guest/journalseal.py": {
+   "key[:32]": "size"
   }
  },
  "sql": {},
@@ -2178,7 +2196,8 @@
    "/$defs/vm_upgrade_view/properties/without_state/maxItems": "answer",
    "/$defs/session_access_candidate/properties/free_percent/anyOf/0/maximum": "integer",
    "/$defs/session_access_candidate/properties/rank/anyOf/0/maximum": "integer",
-   "/$defs/session_access_decision/properties/candidates/maxItems": "answer"
+   "/$defs/session_access_decision/properties/candidates/maxItems": "answer",
+   "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -3005,6 +3024,9 @@
   },
   "contracts/audit/github_hook.create.json": {
    "/properties/rotated/maximum": "answer"
+  },
+  "contracts/api/device-loki-claim.request.json": {
+   "/properties/position/maximum": "integer"
   }
  }
 }

@@ -59,7 +59,9 @@ def test_the_declaration_of_this_repository_names_both_loaders() -> None:
     for entry in SERIES:
         assert (root / entry.dir).is_dir()
     # every file the runner's loader takes is a migration here too, numbered or with an ID (ADR-504 section 7 step 2)
-    assert all(mn.ANY_FILE_RE.fullmatch(f"{item.version:04d}_{item.name}.sql") for item in runner_migrate.load_migrations())
+    assert all(
+        mn.ANY_FILE_RE.fullmatch(f"{item.version:04d}_{item.name}.sql") for item in runner_migrate.load_migrations()
+    )
 
 
 @pytest.mark.parametrize(
