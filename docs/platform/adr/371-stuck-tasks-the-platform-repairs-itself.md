@@ -271,8 +271,8 @@ smallest ID, so mostly on the device it had just failed on.
   wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline
   replaces by `upstream_error` (each time: the device did not give the session its work VM) - not `workvm_unavailable`,
   its answer when it started nothing or kept a VM whose resume failed stopped because its volume was away or its
-  instance could not be confirmed gone; each session once) in the last 30 minutes takes no new session while another
-  eligible device has fewer than three (`03-api.md` §4.6.2 point 8); the hub's textfile reports the count per device and the
+  instance could not be confirmed gone; each session once) in the last 30 minutes is no candidate for a new session or a
+  target of ADR-631 while another eligible device has fewer than three (`03-api.md` §4.6.2 point 8); the hub's textfile reports the count per device and the
   alert `agent-hub-device-start-failing` names the device. It complements the runner's own
   `agent-runner-vm-start-failed`, which fires on any failed VM start of a device; the new count is what the scheduler
   excludes a device on.

@@ -44,7 +44,7 @@ that fails one point is no candidate, whatever its score:
    devices that are alike keep their order. The targets of ADR-631 (`agent_hub.capacity.room.eligible`: a move, a
    child, a handed run) judge without this point: their own room test (`agent_hub.capacity.room.has_room`) already
    asks for the RAM the start needs, and this point must not take a strained device with that room from them.
-8. **no repeated start failures while another device has none** (rule E-78 point 6; `agent_hub.scheduler.health`): a
+8. **no repeated start failures while another device has fewer** (rule E-78 point 6; `agent_hub.scheduler.health`): a
    device with at least `health.FAILING_THRESHOLD` start failures in the window (`Candidate.start_failures`) is no
    candidate while at least one device that passed the points above has fewer; when every such device fails, all stay
    eligible, so a workgroup with one device is never stopped by it. Judged with and without `strain`.

@@ -27,9 +27,10 @@ The hub counts what failed to *start* on a device - not what a session or a job 
    session was placed on - `agent_hub.scheduler.core.choose(avoid=...)` takes another eligible device and comes back
    to that one only when no other device is eligible.
 2. **A failing device takes no new work** (`failing`): a device with at least `FAILING_THRESHOLD` start failures in
-   the window is no candidate for a new session while another device is eligible
-   (`agent_hub.scheduler.core.judge`, reason `failing(<n>)`), and the hub's textfile reports the count per device
-   (`agent_hub_device_start_failures`), on which the alert rule `agent-hub-device-start-failing`
+   the window is no candidate for a placement - a new session, and the targets of ADR-631
+   (`agent_hub.capacity.room.eligible`: a move, a child, a handed run) - while a device that passed the points before
+   has fewer (`agent_hub.scheduler.core.judge`, reason `failing(<n>)`), and the hub's textfile reports the count per
+   device (`agent_hub_device_start_failures`), on which the alert rule `agent-hub-device-start-failing`
    (`deploy/monitoring/alerting/agent-platform.yaml`) fires. With fewer failures in the window it takes work again by
    itself; nothing is stored for it (KONZEPT E-66: the counts are read from the rows that are kept anyway).
 """
