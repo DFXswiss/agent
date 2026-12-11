@@ -119,7 +119,7 @@ dort genannten E2E-Szenarien liegen unter `e2e/platform/specs/`.
 | [§6 P7](../KONZEPT.md#k-6-b7) Terminalansicht read-only (Verbot aufgehoben durch [E-52](../KONZEPT.md#e-52)) | erledigt | R-6.11, R-6.12; ADR-016; E2E-12, -35 | – | – | – | – |
 | [§7 P1](../KONZEPT.md#k-7-b1) Gerät → VM → Session | erledigt | R-7.1; E2E-17 | – | – | – | – |
 | [§7 P2](../KONZEPT.md#k-7-b2) Metriken sichtbar und historisiert | erledigt | R-7.2, R-7.3; E2E-17, -47 | – | – | – | – |
-| [§7 P3](../KONZEPT.md#k-7-b3) Stack aus the private server repository | erledigt | R-7.4; ADR-018; `deploy/monitoring/` | – | – | – | – |
+| [§7 P3](../KONZEPT.md#k-7-b3) Stack aus dem privaten Server-Repository | erledigt | R-7.4; ADR-018; `deploy/monitoring/` | – | – | – | – |
 | [§7 P4](../KONZEPT.md#k-7-b4) getrennt, aber konsistent | teilweise | R-7.5; Runbook [monitoring-patch-handover.md](../runbooks/monitoring-patch-handover.md) | Patch für das Infrastruktur-Repository vorbereitet, nicht eingespielt (R-7.5, CUTOVER S10); das Einspielen ist im Repository nicht belegt | CUTOVER S10 | S | Betreiber |
 | [§7 P5](../KONZEPT.md#k-7-b5) Metriken in agent.dfx.swiss | erledigt | R-7.6; E2E-17 | – | – | – | – |
 | [§7 P6](../KONZEPT.md#k-7-b6) Engpasswarnung, Verteilung nach Kapazität | erledigt | R-7.7, R-7.8 (Grundversion); E2E-17, -38 | In Arbeit: eine Zulassung je Gerät ohne feste Obergrenzen, Reserve des Hosts (`ad5f2026-workvm-release`); CI im selben Pool: E-35 | `ad5f2026-workvm-release` | – | E-35 |
@@ -164,7 +164,7 @@ dort genannten E2E-Szenarien liegen unter `e2e/platform/specs/`.
 | [§13.7](../KONZEPT.md#k-13-7) PR-Tabellen später | erledigt (entschieden) | R-14.7; ADR-014 | – | – | – | – |
 | [§14 P1](../KONZEPT.md#k-14-b1) DFXswiss/agent | erledigt | R-15.2; [ADR-061](../adr/061-one-repository.md) | – | – | – | – |
 | [§14 P2](../KONZEPT.md#k-14-b2) DFXswiss/agent-core | erledigt (ersetzt durch E-22) | R-15.1; ADR-061 (Hub-Code liegt in `src/agent_hub/`) | Stilllegung des alten Hubs: E-32 Schritt 6, CUTOVER S12 | ADR-098 §9 | – | E-32 |
-| [§14 P3](../KONZEPT.md#k-14-b3) the private server repository | erledigt | R-15.3; ADR-018 | – | – | – | – |
+| [§14 P3](../KONZEPT.md#k-14-b3) Das private Server-Repository | erledigt | R-15.3; ADR-018 | – | – | – | – |
 
 ### 2.2 Teil A – Ideen 26–47
 

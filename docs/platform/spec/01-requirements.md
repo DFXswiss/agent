@@ -236,7 +236,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 |---|---|---|---|---|---|---|
 | R-15.1 | [§14](../KONZEPT.md#k-14) | `DFXswiss/agent-core` hosts hub, web, contracts and E2E. | Integration branch `ad5f2026-agent-platform`. ADR-001. | HUB, WEB, E2E | 00 §5.1, §6 | CON-04, E2E-32 |
 | R-15.2 | [§14](../KONZEPT.md#k-14) | `DFXswiss/agent` hosts runner, guest, doubles, images. | Same integration branch name. ADR-001. | RUN, GST, DBL | 00 §5.2 | CON-04, E2E-32 |
-| R-15.3 | [§14](../KONZEPT.md#k-14) | the private server repository monitoring stack is reused; changes only as prepared patches. | ADR-018. | MON | 08 | E2E-17 |
+| R-15.3 | [§14](../KONZEPT.md#k-14) | The monitoring stack of the private server repository is reused; changes only as prepared patches. | ADR-018. | MON | 08 | E2E-17 |
 
 ## R-16 Ideas 27–47, changed sentences and §16 (status)
 
