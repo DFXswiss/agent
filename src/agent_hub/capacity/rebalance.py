@@ -305,29 +305,34 @@ class AfterTurn:
     plan: room.Plan | None
     now: datetime
     queue: bool = False
-    """The flag was set by the queue rule of ADR-953 (`marks.QUEUE_FLAG_SQL`): the move goes whatever the gate says
-    and whether the device is short, it is recorded (`task.queue_wait`), and without a target the flag is cleared."""
+    """The flag was set by the queue rule of ADR-953 during this turn (`marks.QUEUE_FLAG_SQL`,
+    `QUEUE_FLAG_CURRENT_SQL`): the move goes whatever the gate says and whether the device is short, it is recorded
+    (`task.queue_wait`), and without a target the flag is cleared."""
 
 
 def prepare_after_turn(
     connection: Connection, session_id: UUID | str, now: datetime, *, gate: bool, online: int
 ) -> AfterTurn | None:
     """Without a lock, before an `idle` of a main session is applied: the room of its task when it carries
-    `move_after_turn` and the gate is on, or the queue rule of ADR-953 set the flag (whatever the gate says; module
-    docstring, "After a turn"); None otherwise."""
+    `move_after_turn` and the gate is on, or the queue rule of ADR-953 set the flag on this session during this very
+    turn (whatever the gate says; module docstring, "After a turn"); `AfterTurn` without a plan - the flag is cleared
+    and nothing moves - for a flag of the queue rule left from an earlier turn (`marks.QUEUE_FLAG_CURRENT_SQL`) or,
+    with the gate on, a device that is not short any more; None otherwise."""
     row = connection.execute(
-        f"SELECT s.device_id, {marks.QUEUE_FLAG_SQL}, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason"
-        " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s AND s.depth = 0"
-        " AND t.move_after_turn IS NOT NULL",
+        f"SELECT s.device_id, {marks.QUEUE_FLAG_SQL}, {marks.QUEUE_FLAG_CURRENT_SQL}, t.id, t.org_id, t.wg_id,"
+        " t.owner_id, t.state, t.state_reason FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+        " WHERE s.id = %s AND s.depth = 0 AND t.move_after_turn IS NOT NULL",
         (session_id,),
     ).fetchone()
     if row is None or not (gate or row[1]):
         return None
     queue = bool(row[1])
+    if queue and not row[2]:  # a leftover flag of the queue rule: never a move at a later turn's end
+        return AfterTurn(None, now)
     source = room.device(connection, row[0], now)
     if not queue and not room.is_short(source):
         return AfterTurn(None, now)
-    return AfterTurn(room.plan(connection, TaskRow(*row[2:]), source, now, online), now, queue)
+    return AfterTurn(room.plan(connection, TaskRow(*row[3:]), source, now, online), now, queue)
 
 
 def after_turn(

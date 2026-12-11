@@ -12,12 +12,14 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.capacity import marks, room, stuck
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import TaskRow
 from tests.platform.hub.capacity.test_moves import ROOM, SHORT, Moves
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World, new_id
@@ -226,6 +228,115 @@ def test_a_flag_the_gate_did_not_see_never_lifts_the_cooldown(moves: Moves) -> N
     )  # a flag of the general rule (no `held` row at or after it) still lifts the cooldown, as ADR-631 says
     with moves.gate(True):
         assert moves.run() == 1
+
+
+def held_outcomes(moves: Moves, task: str) -> list[tuple[str, int]]:
+    return [(detail["outcome"], detail["waited_s"]) for detail in waits(moves, task)]
+
+
+def later_turn(moves: Moves, session: str) -> None:
+    """Three hours later, with room and no waiting start, the session takes a new turn and ends it (through the
+    outbox, so the after-turn path runs)."""
+    moves.desk.hub.clock.advance(3 * 3600)
+    moves.desk.execute("DELETE FROM hub.device_vm_queue")
+    moves.desk.online(moves.short, SHORT)
+    moves.desk.online(moves.room, ROOM)
+    moves.desk.transition(session, "working")
+    moves.idle(session)
+
+
+def test_a_leftover_flag_of_the_rule_never_moves_at_a_later_turn_end(moves: Moves) -> None:
+    """Review 1 pass 2 of c594e630, D4: the turn the rule flagged ended without the after-turn path; at the end of a
+    later turn the flag is cleared, nothing moves and no made-up wait is recorded."""
+    task, session = uncuttable(moves)
+    moves.desk.transition(session, "idle")  # directly: no after-turn path
+    later_turn(moves, session)
+    assert (moves.mark(session).requested_at, flag(moves, task)) == (None, False)
+    assert held_outcomes(moves, task) == [("held", STUCK)]
+
+
+def mark_flag(moves: Moves, task: str, session: str) -> None:
+    """What the rule's step writes for a turn it cannot cut, at the hub's time now: the flag and its `held` row of
+    `session` at exactly that time (`stuck.consider`)."""
+    now = moves.now()
+    with moves.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", (now, task))
+        row = connection.execute(
+            "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (task,)
+        ).fetchone()
+        assert row is not None
+        stuck.record(
+            connection,
+            TaskRow(*row),
+            now,
+            device_id=moves.short.id,
+            waited_s=STUCK,
+            session_id=UUID(session),
+            outcome=stuck.HELD,
+            need_mib=None,
+            target=None,
+            force=True,
+        )
+
+
+def test_a_flag_set_at_the_very_start_of_its_turn_is_that_turns(moves: Moves) -> None:
+    """The flag at exactly the hub time of the turn's `working` belongs to that turn: its end moves the task."""
+    task, session = moves.task()
+    moves.desk.hub.clock.advance(60)
+    moves.desk.online(moves.short, SHORT)
+    moves.desk.online(moves.room, ROOM)  # fresh load scores after the minute
+    moves.desk.transition(session, "working")
+    mark_flag(moves, task, session)  # the same hub time as the `working`
+    moves.idle(session)
+    assert moves.mark(session).target == moves.room.id
+
+
+def test_a_marking_row_of_another_session_claims_no_flag(moves: Moves) -> None:
+    """A `held` row of another session of the task at the flag's time does not make the flag the rule's: with the
+    gate off the end of the turn moves nothing."""
+    task, session = moves.task(state="working")
+    mark_flag(moves, task, new_id())
+    moves.idle(session)
+    assert moves.mark(session).requested_at is None
+
+
+def test_the_race_of_a_flag_committed_after_the_end_of_its_turn(moves: Moves) -> None:
+    """D4: the end of the turn read the task before the rule committed its flag (the rule's step at the same moment);
+    the flag is then one of an earlier turn at the next turn's end: cleared, no move."""
+    task, session = moves.task(state="working")
+    moves.idle(session)  # the end of the turn: no flag yet
+    mark_flag(moves, task, session)
+    moves.desk.hub.clock.advance(60)
+    later_turn(moves, session)
+    assert (moves.mark(session).requested_at, flag(moves, task)) == (None, False)
+    assert held_outcomes(moves, task) == [("held", STUCK)]
+
+
+def test_a_flag_of_adr_631_is_not_claimed_by_a_later_held_row(moves: Moves) -> None:
+    """D4 secondary: a flag the general rule set before (gate on at that time), then a `held` row of the queue rule at
+    a later moment (a turn it cannot cut; `COALESCE` keeps the older flag, so the rule writes no marking row): with the
+    gate off the end of the turn moves nothing."""
+    task, session = moves.task(state="working")
+    moves.desk.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", moves.now(), task)
+    moves.desk.hub.clock.advance(5)
+    operation, _answer = moves.ops.decide(session, "github.comment")
+    moves.ops.finish(operation)
+    moves.queue(moves.short, task, waited=STUCK)
+    assert moves.run() == 0
+    assert held_outcomes(moves, task) == [("held", STUCK)]
+    moves.idle(session)
+    assert moves.mark(session).requested_at is None
+    assert flag(moves, task) is True  # a flag of ADR-631 stays for the gate, as before
+
+
+def test_the_moving_row_counts_only_the_flagged_turn(moves: Moves) -> None:
+    """D4: the wait recorded at the end of the flagged turn is the marking row's wait plus the time to that end."""
+    task, session = uncuttable(moves)
+    moves.desk.hub.clock.advance(120)
+    moves.desk.online(moves.short, SHORT)
+    moves.desk.online(moves.room, ROOM)
+    moves.idle(session)
+    assert held_outcomes(moves, task) == [("held", STUCK), ("moving", STUCK + 120)]
 
 
 def test_an_unanswered_request_is_not_asked_again_within_the_cooldown(moves: Moves) -> None:

@@ -130,11 +130,16 @@ job `capacity.rebalance` runs a rule of its own in every round, with the gate of
    check answers `busy` to a prompt or an operation that arrived meanwhile, and the rule asks again in a later round.
 4. **A turn that cannot be cut** (the hub's pre-filter refuses the cut, for example after a non-read operation of the
    turn): `rebalance._cut` sets `move_after_turn`, and the rule writes its `held` row with the flag (whatever the
-   dedupe), which marks the flag as the rule's (`marks.QUEUE_FLAG_SQL`: a `held` row at or after `move_after_turn`).
-   The end of the turn then asks for the release whatever the gate says and whether the device is short
-   (`rebalance.prepare_after_turn`/`after_turn` with `AfterTurn.queue`), records it as `moving` (so it is listed with
-   the gate off) and clears the flag; without a target with room it only clears the flag. Such a flag never lifts the
-   job's cooldown of ADR-631 (`rebalance._locked`), also when the gate is switched on later.
+   dedupe), which marks the flag as the rule's (`marks.QUEUE_FLAG_SQL`: a `held` row of this session at exactly the
+   flag's time - the same `now` as `_cut`'s `COALESCE`, so no later `held` row of another reason claims a flag of
+   ADR-631). Only the end of the turn the flag was set in (the flag at or after the hub time of the session's newest
+   `working`, `marks.QUEUE_FLAG_CURRENT_SQL`) asks for the release, whatever the gate says and whether the device is
+   short (`rebalance.prepare_after_turn`/`after_turn` with `AfterTurn.queue`), records it as `moving` with the wait of
+   that turn only (the marking row's wait plus the time to the turn's end) and clears the flag; without a target with
+   room it only clears the flag. A flag left from an earlier turn (that turn ended without the after-turn path, or
+   its end read the task before the rule committed the flag) is cleared at the next turn's end and moves nothing
+   (Review 1 pass 2 of c594e630). Such a flag never lifts the job's cooldown of ADR-631 (`rebalance._locked`), also
+   when the gate is switched on later.
 5. **An unanswered request** (a runner released before the hub, which reads release requests only with
    `capacity_move`): the mark expires after `RELEASE_TIMEOUT` plus `DELIVERY_WINDOW`, and the rule asks for that
    session no more within `MOVE_COOLDOWN` (`marks.UNANSWERED_QUEUE_SQL`, outcome `held`): one request, one history row

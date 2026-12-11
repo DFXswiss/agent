@@ -166,12 +166,15 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
 def after_turn_moving(
     connection: Connection, task: TaskRow, session: Any, now: datetime, *, need_mib: int, target: str
 ) -> None:
-    """The row `moving` of a release the end of a turn asks for a flag of this rule (`rebalance.after_turn`): the start
-    has waited since its newest `held` row the time since that row longer."""
+    """The row `moving` of a release the end of a turn asks for a flag of this rule (`rebalance.after_turn`): the wait
+    of the flagged turn only - the `held` row that marks the flag (this session, at the flag's time,
+    `marks.QUEUE_FLAG_SQL`) plus the time from it to the end of that turn (the flag is honoured only in its own turn,
+    `marks.QUEUE_FLAG_CURRENT_SQL`)."""
     row = connection.execute(
-        "SELECT (detail->>'waited_s')::bigint, at FROM hub.audit WHERE task_id = %s AND action = %s"
-        " AND detail->>'outcome' = %s ORDER BY seq DESC LIMIT 1",
-        (task.id, marks.QUEUE_WAIT, HELD),
+        "SELECT (a.detail->>'waited_s')::bigint, a.at FROM hub.audit a JOIN hub.task t ON t.id = a.task_id"
+        " WHERE a.task_id = %s AND a.session_id = %s AND a.action = %s AND a.detail->>'outcome' = %s"
+        " AND a.at = date_trunc('milliseconds', t.move_after_turn) ORDER BY a.seq DESC LIMIT 1",
+        (task.id, session.id, marks.QUEUE_WAIT, HELD),
     ).fetchone()
     held = cast(tuple[int, datetime], row)
     record(

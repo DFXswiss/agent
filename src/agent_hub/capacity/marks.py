@@ -214,13 +214,23 @@ QUEUE_MARK_SQL = (
 with `outcome` `moving` at the request): listed to the device also with the gate off."""
 QUEUE_FLAG_SQL = (
     "(t.move_after_turn IS NOT NULL AND EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = t.id"
-    " AND a.action = 'task.queue_wait' AND a.detail->>'outcome' = 'held'"
-    " AND a.at >= date_trunc('milliseconds', t.move_after_turn)))"
+    " AND a.session_id = s.id AND a.action = 'task.queue_wait' AND a.detail->>'outcome' = 'held'"
+    " AND a.at = date_trunc('milliseconds', t.move_after_turn)))"
 )
-"""SQL over `hub.task t`: `move_after_turn` was set by the queue rule of ADR-953 (a turn it could not cut; its audit
-row `task.queue_wait` `held` written with the flag, `agent_hub.capacity.stuck.consider`): the end of the turn moves
-the task also with the gate off (`rebalance.prepare_after_turn`), and the flag never lifts the job's cooldown
-(`rebalance._locked`)."""
+"""SQL over `hub.task t` and its main session `hub.session s`: `move_after_turn` was set by the queue rule of ADR-953
+on this session (a turn it could not cut): its audit row `task.queue_wait` `held` of the session was written in the
+same step at exactly the flag's time (`agent_hub.capacity.stuck.consider`, the same `now` as `rebalance._cut`'s
+`COALESCE`), so no later `held` row of another reason claims a flag of ADR-631. Such a flag never lifts the job's
+cooldown (`rebalance._locked`); the end of the turn it was set in moves the task also with the gate off
+(`QUEUE_FLAG_CURRENT_SQL`, `rebalance.prepare_after_turn`)."""
+QUEUE_FLAG_CURRENT_SQL = (
+    "(t.move_after_turn >= (SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id"
+    " AND x.state = 'working'))"
+)
+"""SQL over `hub.task t` and `hub.session s`: the flag was set during the session's newest turn (at or after the hub
+time of its newest `working`): a flag of the queue rule is honoured only at the end of that turn; one left from an
+earlier turn (the turn ended without the after-turn path, or the race where the end read the task before the rule
+committed the flag) is cleared there and moves nothing."""
 UNANSWERED_QUEUE_SQL = (
     "(s.release_requested_at > %(since)s AND s.release_closed_at IS NOT NULL AND s.release_outcome IS NULL"
     f" AND {QUEUE_MARK_SQL})"
