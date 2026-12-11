@@ -69,6 +69,7 @@ LOKI_PASSWORD = "AGENT_HUB_LOKI_PASSWORD"
 LOKI_ACCESS_CLIENT_ID = "AGENT_HUB_LOKI_ACCESS_CLIENT_ID"
 LOKI_ACCESS_CLIENT_SECRET = "AGENT_HUB_LOKI_ACCESS_CLIENT_SECRET"
 CAPACITY_MOVE = "AGENT_HUB_CAPACITY_MOVE"
+COMMIT = "AGENT_HUB_COMMIT"
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(
@@ -112,6 +113,7 @@ KNOWN_VARIABLES = frozenset(
         LOKI_ACCESS_CLIENT_ID,
         LOKI_ACCESS_CLIENT_SECRET,
         CAPACITY_MOVE,
+        COMMIT,
     }
 )
 RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING"})
@@ -161,6 +163,8 @@ DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS = 0
 """Seconds since a child's creation after which it is failed `runtime_exceeded` (ADR-088 section 2; 0 = no limit)."""
 MAX_SUBAGENT_SETTING = 1_000_000
 MAX_SUBAGENT_RUNTIME_SECONDS = 31_536_000
+UNKNOWN_COMMIT = "unknown"
+"""`GET /v1/health` `commit` when `AGENT_HUB_COMMIT` is unset or no full commit SHA (03-api.md section 4.1)."""
 
 # Limits of 03-api.md section 12 and section 1 that the hub enforces and `/v1/config` publishes.
 LIMITS: Mapping[str, int] = MappingProxyType(
@@ -212,6 +216,7 @@ _BUDGET_RE = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,6})?")
 _MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 _LABEL_TEXT_RE = re.compile(r"[ -~]{1,64}")
 _DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}")
 WITHHELD_REASONS = ("verified_organizations_only", "retired")
 DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_HOST_NAME = 253
@@ -380,6 +385,9 @@ class HubConfig:
     """The feature switches of this hub's environment, from the versioned file `agent_hub/features.json` and the
     host of `AGENT_HUB_PUBLIC_URL` (ADR-906 section 11, `agent_hub.features`); a configuration built without the file
     has every feature off."""
+    commit: str = UNKNOWN_COMMIT
+    """`AGENT_HUB_COMMIT`: the full SHA (40 lower-case hex) of the commit the hub image was built from, set in the image
+    from its build argument; `unknown` when unset or malformed (`parse_commit`). Reported by `GET /v1/health`."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -739,6 +747,16 @@ def _features(public: PublicOrigin, path: Path) -> feature_file.Switches:
         raise ConfigError(f"{path.name}: {error}") from None
 
 
+def parse_commit(value: str | None) -> str:
+    """`AGENT_HUB_COMMIT`: the commit the running hub image was built from, in lower case, or `unknown`.
+
+    Unlike the other settings it never stops the start: the commit only reports what runs, so an unset, empty, short,
+    long or non-hex value (also one with surrounding spaces) is reported as `unknown` - never as anything else."""
+    if value is None or _COMMIT_RE.fullmatch(value) is None:
+        return UNKNOWN_COMMIT
+    return value.lower()
+
+
 def load_config(environ: Mapping[str, str], *, features_path: Path = feature_file.PATH) -> HubConfig:
     """The configuration of the hub process from the environment; raises `ConfigError` on the first problem.
 
@@ -837,4 +855,5 @@ def load_config(environ: Mapping[str, str], *, features_path: Path = feature_fil
         capacity_move=_switch(environ, CAPACITY_MOVE),
         loki=_loki(environ),
         features=_features(public, features_path),
+        commit=parse_commit(environ.get(COMMIT)),
     )
