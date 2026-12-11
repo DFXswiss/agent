@@ -31,7 +31,8 @@ only.
    usable_by`): a further record of another owner whose use mirror names an organization the caller and the owner are
    both active members of, or the operator's pool while the platform log grants it. No second rule is added. A
    subscription that stops being usable for the caller - the owner withdraws the release (measure only), the caller or
-   the owner leaves the organization, the record is deleted - drops out of the next answer, and with it its owner.
+   the owner leaves the organization, the record is deleted (its metadata stays in `hub.row_history`, never the sealed
+   token, rule [E-66](../KONZEPT.md#e-66)) - drops out of the next answer, and with it its owner.
    Which subscriptions sessions are placed on and how a member releases one do not change (amended by
    [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): the placement follows the same rule since).
 2. **The hub names the owner by ID, never by name.** Each row of `shared` carries `owner_id`: the owner's user ID

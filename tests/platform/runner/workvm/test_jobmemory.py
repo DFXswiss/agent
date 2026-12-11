@@ -11,7 +11,7 @@ import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 
@@ -49,7 +49,13 @@ class Shell:
         self.calls: list[tuple[list[str], float, int]] = []
 
     async def __call__(
-        self, argv: Sequence[str], *, stdin: bytes | Path | None, timeout: float, limit: int, out: Path | None = None
+        self,
+        argv: Sequence[str],
+        *,
+        stdin: bytes | Path | None,
+        timeout: float,
+        limit: int,
+        out: Path | BinaryIO | None = None,
     ) -> ShellResult:
         assert stdin is None
         assert out is None

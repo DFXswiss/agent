@@ -135,6 +135,7 @@ async def operation_request(journal: Any, conn: AsyncConnection[Any], record: Jo
         org_id=session.org_id,
         vm_id=journal.vm.id,
         actor_id=await acting.stamp(conn, session),
+        actor_typed=await acting.typed_turn(conn, session.id),
         **fields,
     )
     if stored:

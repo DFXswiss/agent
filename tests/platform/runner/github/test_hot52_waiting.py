@@ -10,7 +10,7 @@ asked GitHub at the same moment as the waiting steps.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 import pytest
@@ -246,6 +246,15 @@ def test_the_keeper_waits_while_operations_wait_for_github(monkeypatch: pytest.M
     deliverer: Any = type("Deliverer", (), {"env": type("Env", (), {"context": context})()})()
     with pytest.raises(keeper.Skip) as skipped:
         asyncio.run(keeper.keep(deliverer, keeper.Candidate("s", REPO, 1)))
+    assert str(skipped.value) == "github_waiting"
+
+
+def test_a_keeper_round_skips_while_operations_wait_for_github(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`keeper.keep` asks nothing - not even the store - while the pipeline's operations wait for GitHub."""
+    monkeypatch.setattr(keeper, "_github_waiting", lambda _context: True)
+    deliverer: Any = type("Deliverer", (), {"env": type("Env", (), {"context": object()})()})()
+    with pytest.raises(keeper.Skip) as skipped:
+        asyncio.run(keeper.keep(deliverer, cast(Any, None)))
     assert str(skipped.value) == "github_waiting"
 
 

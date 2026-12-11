@@ -36,5 +36,9 @@
     }
   ],
   "more": 3,
-  "sessions_cut": false
+  "sessions_cut": false,
+  "totals": {
+    "sessions": 0,
+    "models": []
+  }
 }

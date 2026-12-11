@@ -1,8 +1,10 @@
-"""U-RUN-model (KOR-69, ADR-090 section 3, ADR-788): shared subscriptions of users in the operator pool. Entries
-`sub-<record>` come from `subscriptions.shared` of the desired state, are read from verified records and serve only the
-organizations their row names (the one rule of the hub's list) and their sealed `use` allows (`orgs`, or `pool` for an
-owner with the platform role `operator` and an organization the platform log grants); without a directory the pool
-holds them alone."""
+"""U-RUN-model (KOR-69, ADR-090 section 3, ADR-788; KONZEPT E-73, ADR-818 section 5): shared subscriptions of users
+in the operator pool. Entries `sub-<record>` come from `subscriptions.shared` of the desired state - only the records
+an access order of this device names and those its live sessions are bound to are opened -, are read from verified
+records and serve only the organizations their row names (the one rule of the hub's list) and their sealed `use`
+allows (`orgs`, or `pool` for an owner with the platform role `operator` and an organization the platform log
+grants); without a directory the pool holds them alone.
+The pool checks an entry and never chooses one: which subscription a session runs on is the hub's order."""
 
 from __future__ import annotations
 
@@ -19,8 +21,8 @@ import pytest
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.metrics.sampler import Sampler
-from agent_runner.model import access, exhaustion, gateways, limits, operator, provision
-from agent_runner.model.operator import BLOCKED, USABLE, Entry, Pool, Use
+from agent_runner.model import access, gateways, operator, provision
+from agent_runner.model.operator import USABLE, Entry, Pool, Use
 from agent_runner.quota import operator as quota_operator
 from agent_runner.sessions.records import time_text
 
@@ -77,9 +79,6 @@ def test_a_shared_entry_serves_only_what_its_sealed_use_allows(tmp_path: Path) -
     pool.platform = lambda: None
     assert pool.serves(ORG)
     assert not pool.serves(OTHER)
-    assert pool.choose(org_id=ORG) == "sub-a"
-    assert pool.choose() is None  # without an organization: token files only
-    assert pool.choose(org_id=OTHER) is None
     pool.scan()  # no directory: no files, the shared entries stay
     assert (pool.files, sorted(pool.entries())) == ({}, ["sub-a", "sub-p"])
     assert pool.state("sub-a") == USABLE
@@ -95,6 +94,9 @@ def test_a_shared_entry_serves_only_the_organizations_the_hub_releases_it_for() 
     add_shared(pool, "sub-a", orgs=(ORG, OTHER), released=(OTHER,))
     assert not pool.allowed("sub-a", ORG)  # the sealed use names ORG, the hub's list does not (the owner left it)
     assert pool.allowed("sub-a", OTHER)
+    # the two checks by themselves, as the runner's check of an ordered record asks them (`model.ordered.entry`)
+    assert (pool.lists("sub-a", ORG), pool.lists("sub-a", OTHER), pool.lists("sub-x", OTHER)) == (False, True, False)
+    assert (pool.seals("sub-a", ORG), pool.seals("sub-a", None), pool.seals("sub-x", ORG)) == (True, False, False)
     assert (pool.ended("sub-a", ORG), pool.ended("sub-a", OTHER), pool.ended("sub-a", None)) == (True, False, True)
     # the operator's pool: an organization the environment list alone grants is not named by the hub (case c)
     add_shared(pool, "sub-p", pool_flag=True, released=(ORG,))
@@ -118,7 +120,7 @@ def test_an_organization_of_the_environment_list_gets_the_token_files_only(tmp_p
     """ADR-788 section 2 c: an organization that may use the token files only by the environment list (no entry in the
     platform log) gets no shared subscription of the pool - the hub's list never shows it one, so the hub's row names
     only organizations the log grants (2026-12-01 had given it the shared ones as well). Once the log grants it, the
-    hub names it and the shared subscriptions of the pool serve it. `skipped` names why an entry is no choice."""
+    hub names it and the shared subscriptions of the pool serve it."""
     clock = Clock()
     directory = pool_dir(tmp_path)
     put(directory, "old-a", token(1))
@@ -131,49 +133,15 @@ def test_an_organization_of_the_environment_list_gets_the_token_files_only(tmp_p
     assert pool.allowed("old-a", ORG)  # the token files by the environment list, as before
     assert not pool.allowed("sub-p", ORG)
     assert not pool.allowed("sub-p", OTHER)
-    used_up = {"old-a"}
-    pool.exhausted = lambda name: name in used_up
-    pool.refuses = lambda name, model: name == "old-b" and model == "fable"
-    assert pool.choose(org_id=ORG, model="fable") is None
-    skipped = {"old-a": "exhausted", "old-b": "refuses_model", "sub-p": "not_allowed", "sub-o": "not_allowed"}
-    assert pool.skipped(ORG, "fable") == skipped
-    assert pool.skipped(None) == {"old-a": "exhausted", "sub-p": "not_allowed", "sub-o": "not_allowed"}
     # the log grants the organization: the hub names it, the shared subscription of the pool serves it
     pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {ORG: True}))
     add_shared(pool, "sub-p", pool_flag=True, released=(ORG,))
-    assert pool.choose(org_id=ORG, model="fable") == "sub-p"
+    assert pool.allowed("sub-p", ORG)
     # an entry of the log still wins over the list: revoked there, neither the files nor the shared pool serve it
     pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {ORG: False}))
     assert not pool.allowed("old-b", ORG)
     assert not pool.allowed("sub-p", ORG)
-    assert pool.choose(org_id=ORG) is None
-
-
-def test_a_refused_shared_entry_is_blocked_until_a_new_login(tmp_path: Path) -> None:
-    clock = Clock()
-    directory = pool_dir(tmp_path)
-    put(directory, "f", token(1))
-    pool = shared_pool(clock, directory)
-    pool.orgs = frozenset({ORG})
-    add_shared(pool, "sub-a", orgs=(ORG,))
-    pool.scan()
-    assert sorted(pool.entries()) == ["f", "sub-a"]
-    pool.delivered_at["s1"] = clock.now - 100
-    pool.observe("sub-a", 401, (0, 0, 1, 0), "s1")
-    assert pool.state("sub-a") == BLOCKED
-    assert pool.choose(org_id=ORG) == "f"
-    pool.scan()
-    assert pool.state("sub-a") == BLOCKED  # a scan keeps the block of an unchanged shared entry
-    add_shared(pool, "sub-a", version=2, orgs=(ORG,))
-    pool.scan()
-    assert pool.state("sub-a") == USABLE
-    pool.deferred["sub-a"] = clock.now + 10
-    pool.directory = None
-    pool.blocked["gone"] = (1, 1, 1, 1)
-    pool.scan()
-    assert ("gone" in pool.blocked, "sub-a" in pool.deferred, pool.files) == (False, True, {})
-    observed = pool.observe("missing", 401, None, "s2")
-    assert observed is False
+    assert not pool.serves(ORG)
 
 
 def test_the_shared_rows_of_the_desired_state_and_a_sealed_use_are_checked() -> None:
@@ -214,13 +182,31 @@ def run(dsn: str, body: Body) -> None:
     asyncio.run(main())
 
 
+def on_record(record: str) -> dict[str, Any]:
+    """An access order for the further subscription `record`, as the hub sends it."""
+    return {
+        "seq": 1,
+        "kind": "subscription",
+        "source": "shared",
+        "subscription_id": record,
+        "wait": None,
+        "cause": {"trigger": "start", "reason": None},
+    }
+
+
 def listing(
-    monkeypatch: pytest.MonkeyPatch, rows: list[tuple[str, str]], orgs: tuple[str, ...] | None = (ORG,)
+    monkeypatch: pytest.MonkeyPatch,
+    rows: list[tuple[str, str]],
+    orgs: tuple[str, ...] | None = (ORG,),
+    *,
+    ordered: bool = True,
 ) -> None:
-    """The desired state lists `rows`, each released for `orgs` (None: rows of a hub before ADR-788, without them)."""
+    """The desired state lists `rows`, each released for `orgs` (None: rows of a hub before ADR-788, without them),
+    and a session of this device is ordered onto each (`ordered` false: listed, but ordered for nobody)."""
     named = {} if orgs is None else {"orgs": list(orgs)}
     shared = [{"subscription_id": record, "owner_id": owner, **named} for record, owner in rows]
-    desired = {"subscriptions": {"api": 5, "shared": shared}}
+    sessions = [{"session_id": f"session-{n}", "access": on_record(record)} for n, (record, _owner) in enumerate(rows)]
+    desired = {"subscriptions": {"api": 6, "shared": shared}, "sessions": sessions if ordered else []}
     monkeypatch.setattr(
         gateways, "running_service", lambda _context: SimpleNamespace(env=SimpleNamespace(desired=desired))
     )
@@ -242,12 +228,9 @@ def test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions(
         assert pool.directory is None
         name = "sub-" + record
         assert sorted(pool.entries()) == [name]
-        picked = await operator.pick(context, ORG)
-        assert picked is not None
-        assert picked[0] == name
-        assert await operator.peek(context, ORG) == name
-        assert await operator.pick(context, OTHER) is None
-        assert await operator.peek(context, OTHER) is None
+        assert pool.current(name) == (VALID, (0, 0, 1, 0))
+        assert (pool.allowed(name, ORG), pool.allowed(name, OTHER)) == (True, False)
+        assert (pool.serves(ORG), pool.serves(OTHER)) == (True, False)
         before = pool.shared[name]
         await operator.refresh_shared(context, pool)
         assert pool.shared[name] is before  # the same version is not opened again
@@ -261,7 +244,6 @@ def test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions(
         monkeypatch.setattr(subscriptions, "verify", refused)
         await operator.refresh_shared(context, pool)
         assert pool.entries() == {}
-        assert await operator.pick(context, ORG) is None
         assert f"shared_unusable id={record} reason=invalid" in context.log.getvalue()
         monkeypatch.setattr(subscriptions, "verify", verify)
         await operator.refresh_shared(context, pool)
@@ -269,6 +251,13 @@ def test_without_a_directory_the_pool_is_made_for_listed_shared_subscriptions(
         # metrics and the operator's quota show token files only
         assert Sampler.operator(cast(Any, SimpleNamespace(context=context))) is None
         assert quota_operator.snapshot(context) is None
+        # listed, but no order of this device names it: the record is not opened and is no entry (ADR-818 section 5)
+        listing(monkeypatch, [(record, ALICE)], ordered=False)
+        await operator.refresh_shared(context, pool)
+        assert (pool.entries(), pool.uses, pool.released) == ({}, {}, {name: frozenset({ORG})})
+        listing(monkeypatch, [(record, ALICE)])
+        await operator.refresh_shared(context, pool)
+        assert sorted(pool.entries()) == [name]
         # no longer listed: no entry
         listing(monkeypatch, [])
         await operator.refresh_shared(context, pool)
@@ -296,14 +285,14 @@ def test_the_hubs_list_names_the_organizations_of_each_shared_subscription(
         listing(monkeypatch, [(record, ALICE)], orgs=(OTHER,))
         await operator.refresh_shared(context, pool)
         assert sorted(pool.entries()) == [name]
-        assert await operator.pick(context, ORG) is None
+        assert not pool.allowed(name, ORG)
         assert pool.ended(name, ORG)
         # listed by a hub before ADR-788 (no `orgs`): read, but no choice for a new session; a running one stays by its
         # sealed use and has no known end
         listing(monkeypatch, [(record, ALICE)], orgs=None)
         await operator.refresh_shared(context, pool)
         assert (sorted(pool.entries()), pool.released, pool.unknown) == ([name], {}, frozenset({name}))
-        assert await operator.pick(context, ORG) is None
+        assert not pool.allowed(name, ORG)
         assert not pool.ended(name, ORG)
         assert (pool.former(name, ORG), pool.former(name, OTHER)) == (True, False)
         # no longer listed: no entry
@@ -323,13 +312,13 @@ def test_the_hubs_list_names_the_organizations_of_each_shared_subscription(
 def test_a_binding_to_a_shared_subscription_is_seen_after_a_restart(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """After a restart a pool of shared subscriptions only is not built before its first choice; `bound` builds it
+    """After a restart a pool of shared subscriptions only is not built before its first use; `bound` builds it
     (`ensure`), so the binding of a session still running on it is seen (no own subscription is assumed)."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         context = env.context
         record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
-        sid = "01930005-0000-7000-8000-000000000001"
+        sid = SID
         async with env.pool.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.operator_binding (session_id, file_name) VALUES (%s, %s)", (sid, "sub-" + record)
@@ -383,35 +372,189 @@ def test_a_listed_record_that_cannot_serve_is_no_entry(store_dsn: str, monkeypat
     run(store_dsn, body)
 
 
-def test_a_bound_session_moves_when_its_use_no_longer_allows_its_organization(
-    monkeypatch: pytest.MonkeyPatch,
+SID = "01930005-0000-7000-8000-000000000001"
+
+
+def test_a_bound_session_whose_use_no_longer_allows_its_organization_is_never_moved_by_this_device(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """ADR-788 section 4 and ADR-818 section 1, through the real `refresh_shared`: the sealed use of the record a
+    session without an order is bound to no longer allows its organization, while the hub's list still names the
+    organization. No order names the record - the hub sends none, or none for this session -, so it is opened for
+    the binding: only the opened record shows the sealed use. The gateway never keeps that token (`ENDED`) - and this
+    device takes no other entry in its place, though another listed subscription would serve the organization: that
+    one is not even opened, and what the session runs on next is the hub's order. Red before: without an order no
+    record was opened, the pool knew no sealed use, and the session kept the token (`KEEP`)."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        other = hub.add(subscription_body(token=token(8), use={"pool": False, "orgs": [ORG]}), owner=BOB)
+        name = "sub-" + record
+        rows = [
+            {"subscription_id": listed, "owner_id": owner, "orgs": [ORG]}
+            for listed, owner in ((record, ALICE), (other, BOB))
+        ]
+        senv = SimpleNamespace(
+            context=context, catalog=None, desired=None, log=lambda text: context.log.write(text + "\n")
+        )
+        session = SimpleNamespace(id=SID, org_id=ORG, owner_id=ALICE, model_id=None, parent_id=None, depth=1)
+
+        async def target(api: int, *sessions: Any) -> Any:
+            desired = {"subscriptions": {"api": api, "shared": rows}, "sessions": list(sessions)}
+            service = SimpleNamespace(env=SimpleNamespace(desired=desired))
+            monkeypatch.setattr(gateways, "running_service", lambda _context: service)
+            return await gateways.bound_target(cast(Any, senv), cast(Any, session), name)
+
+        monkeypatch.setattr(access, "upstream_anthropic", lambda _context: "https://upstream.invalid")
+        monkeypatch.setattr(provision, "owner_credential", lambda **_kw: {"auth_value": "x"})
+        monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=senv))
+        senv.desired = {"subscriptions": {"api": 5, "shared": rows}, "sessions": []}
+        pool = operator.ensure(context)
+        assert pool is not None
+        await operator.bind(context, pool, SID, name)
+        # the sealed use allows the organization: the session stays on the entry, provisioned from its current token
+        stamp = access.Stamp("subscription", ALICE, operator=(name, (0, 0, 1, 0)))
+        assert await target(5) == (stamp, {"auth_value": "x"})
+        assert (sorted(pool.shared), pool.uses[name].orgs) == ([name], frozenset({ORG}))
+        # the owner seals another use: the new version of the record no longer allows the session's organization
+        hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [OTHER]}), owner=ALICE, version=2,
+                record_id=record)  # fmt: skip
+        await subscriptions.sync_owner(context, ALICE)
+        for api, sessions in ((5, ()), (6, ()), (6, ({"session_id": SID},))):
+            assert await target(api, *sessions) == gateways.ENDED
+        assert pool.uses[name].orgs == frozenset({OTHER})
+        assert context.log.getvalue().count(f"shared_release_ended session_id={SID} file={name}") == 3
+        # ... also while the pool still serves the organization otherwise (the operator's token files): the ended
+        # entry is taken away all the same, and no file is taken in its place
+        pool.orgs = frozenset({ORG})
+        assert (pool.serves(ORG), await target(5)) == (True, gateways.ENDED)
+        # no other entry was taken in its place: the session is bound as it was, and the listed subscription that
+        # would serve its organization was never fetched or opened
+        assert (pool.bindings, sorted(pool.shared), hub.asked.count(other)) == ({SID: name}, [name], 0)
+
+    run(store_dsn, body)
+
+
+def test_a_bound_session_whose_organization_no_entry_serves_any_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-788 section 4 for a session without an order (a hub that sends none, ADR-818 section 7) when nothing of the
+    pool serves its organization any more: an ended release takes the token away (`ENDED`); a list with a row the
+    runner cannot read leaves it unknown, so the gateway keeps what it holds (`KEEP`, told once); an organization that
+    may no longer use the operator's subscriptions loses the access (None). This device looks for no other entry."""
     pool = shared_pool()
     add_shared(pool, "sub-a", orgs=(OTHER,))
-    add_shared(pool, "sub-b", orgs=(ORG,))
-    bound: list[tuple[str, str]] = []
+    pool.files["f"] = Entry((1, 2, 3, 4), VALID, None)
+    lines: list[str] = []
+    pool.log = lines.append
 
     async def refreshed(_context: Any) -> Pool:
         return pool
 
-    async def bind(_context: Any, _pool: Pool, session_id: str, name: str) -> None:
-        bound.append((session_id, name))
-
     monkeypatch.setattr(operator, "refreshed", refreshed)
-    monkeypatch.setattr(operator, "bind", bind)
-    monkeypatch.setattr(access, "upstream_anthropic", lambda _context: "https://upstream.invalid")
-    monkeypatch.setattr(provision, "owner_credential", lambda **_kw: {"auth_value": "x"})
     context = SimpleNamespace(log=io.StringIO())
-    env = SimpleNamespace(context=context, catalog=None, log=lambda text: context.log.write(text + "\n"))
-    # no model of its own: no week of a required model counts (`gateways.required_week`)
-    session = SimpleNamespace(id="s1", org_id=ORG, owner_id=ALICE, model_id=None)
-    target = asyncio.run(gateways.operator_target(cast(Any, env), cast(Any, session), "sub-a"))
-    assert bound == [("s1", "sub-b")]
-    assert target is not None
-    assert "operator_file_switched session_id=s1 from=sub-a to=sub-b" in context.log.getvalue()
+    env = SimpleNamespace(context=context, catalog=None, desired=None, log=lambda text: context.log.write(text + "\n"))
+    session = SimpleNamespace(id="s1", org_id=ORG, owner_id=ALICE, model_id=None, parent_id=None, depth=1)
+
+    def target(name: str) -> Any:
+        return asyncio.run(gateways.bound_target(cast(Any, env), cast(Any, session), name))
+
+    assert not pool.serves(ORG)
+    # the only entry is sealed for another organization: the release of `sub-a` ended for this session
+    assert target("sub-a") == gateways.ENDED
+    assert "shared_release_ended session_id=s1 file=sub-a" in context.log.getvalue()
+    # the hub's list held a row the runner could not read and does not name the entry: unknown, the gateway keeps it
+    pool.released = {}
+    pool.partial = True
+    assert target("sub-a") == gateways.KEEP
+    assert target("sub-a") == gateways.KEEP
+    assert lines == ["runner.model shared_list_unreadable session_id=s1 file=sub-a"]
+    assert "sub-a" in pool.shared  # nothing was taken away, and nothing else was taken
+    # a token file whose organization may no longer use the operator's subscriptions: the access is revoked
+    assert target("f") is None
+    assert "operator_access_revoked session_id=s1" in context.log.getvalue()
 
 
-def test_a_token_file_may_not_use_the_shared_prefix_and_shared_tokens_are_read_for_their_quota(tmp_path: Path) -> None:
+def test_a_session_bound_to_a_further_subscription_keeps_what_it_holds_without_an_order(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-818 section 7: towards a hub that sends no orders (`subscriptions.api` below 6) and for a session whose
+    entry carries none, a session that already runs keeps what its gateway holds. A session bound to a further
+    subscription is the hard case: no order names its record. `refresh_shared` - the real one here - opens the
+    record for the binding, so the session is renewed from the same entry; and while the record cannot be opened
+    right now the entry leaves the pool, nothing else of the pool serves the organization, and the access looked
+    revoked. It is not: the hub's list still names the subscription for the session, and this device knows nothing
+    against it. The release that really ended still takes the token away (ADR-788 section 4)."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context = env.context
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        name = "sub-" + record
+        row = {"subscription_id": record, "owner_id": ALICE, "orgs": [ORG]}
+        entry = {"session_id": SID, "access": on_record(record)}
+        senv = SimpleNamespace(
+            context=context, catalog=None, desired=None, log=lambda text: context.log.write(text + "\n")
+        )
+        session = SimpleNamespace(id=SID, org_id=ORG, owner_id=ALICE, model_id=None, parent_id=None, depth=1)
+
+        async def target(desired: dict[str, Any]) -> Any:
+            service = SimpleNamespace(env=SimpleNamespace(desired=desired))
+            monkeypatch.setattr(gateways, "running_service", lambda _context: service)
+            return await gateways.bound_target(cast(Any, senv), cast(Any, session), name)
+
+        def state(api: int, *sessions: Any, shared: tuple[Any, ...] = (row,)) -> dict[str, Any]:
+            return {"subscriptions": {"api": api, "shared": list(shared)}, "sessions": list(sessions)}
+
+        monkeypatch.setattr(access, "upstream_anthropic", lambda _context: "https://upstream.invalid")
+        monkeypatch.setattr(provision, "owner_credential", lambda **_kw: {"auth_value": "x"})
+        # ordered onto it: the record is opened, and the session is provisioned from it
+        stamp = access.Stamp("subscription", ALICE, operator=(name, (0, 0, 1, 0)))
+        assert await target(state(6, entry)) == (stamp, {"auth_value": "x"})
+        pool = operator.pool_for(context)
+        assert pool is not None
+        assert sorted(pool.shared) == [name]
+        await operator.bind(context, pool, SID, name)
+        # a hub that sends no orders - whatever the entry carries - and a hub that sent none for this session: the
+        # record the session is bound to is opened all the same, and the session stays on the same entry
+        unordered = (state(5, entry), state(5), state(6), state(6, {"session_id": SID}))
+        for desired in unordered:
+            assert await target(desired) == (stamp, {"auth_value": "x"})
+            assert (sorted(pool.shared), sorted(pool.uses), pool.serves(ORG)) == ([name], [name], True)
+        # the record cannot be opened right now (its author does not verify): the entry leaves the pool, nothing of
+        # the pool serves the organization - and the gateway keeps what it holds, because the list still names it
+        verify = subscriptions.verify
+
+        async def refused(*_args: object) -> Any:
+            raise RecordRefused("author_not_writer")
+
+        monkeypatch.setattr(subscriptions, "verify", refused)
+        for desired in unordered:
+            assert await target(desired) == gateways.KEEP
+            assert (pool.shared, pool.uses, pool.serves(ORG)) == ({}, {}, False)
+        log = context.log.getvalue()
+        assert log.count(f"operator_entry_kept session_id={SID} file={name}") == 1  # told once, not per renewal
+        assert "operator_access_revoked" not in log
+        monkeypatch.setattr(subscriptions, "verify", verify)
+        # a row of a hub before ADR-788 (no `orgs`) releases nothing for a new session and has no known end: the
+        # session already running on it stays by its sealed use
+        former = state(5, shared=({"subscription_id": record, "owner_id": ALICE},))
+        assert await target(former) == (stamp, {"auth_value": "x"})
+        assert pool.unknown == frozenset({name})
+        # the list no longer releases it for the session's organization, or no longer names it: the release ended
+        assert await target(state(5, shared=({**row, "orgs": [OTHER]},))) == gateways.ENDED
+        assert await target(state(5, shared=())) == gateways.ENDED
+        assert f"shared_release_ended session_id={SID} file={name}" in context.log.getvalue()
+
+    run(store_dsn, body)
+
+
+def test_the_end_of_a_token_is_read_from_the_record_or_not_known() -> None:
+    assert operator._expiry("2026-12-01T00:00:00.000Z") == 1796083200.0
+    # a record without the field, or with a text that is no time: the end is not known, the entry is used as it is
+    assert operator._expiry(None) is None
+    assert operator._expiry("soon") is None
+
+
+def test_a_token_file_may_not_use_the_shared_prefix(tmp_path: Path) -> None:
     directory = pool_dir(tmp_path)
     put(directory, "sub-x", token(2))
     put(directory, "f", token(3))
@@ -419,9 +562,7 @@ def test_a_token_file_may_not_use_the_shared_prefix_and_shared_tokens_are_read_f
     add_shared(pool, "sub-a", orgs=(ORG,))
     pool.scan()
     assert sorted(pool.entries()) == ["f", "sub-a"]
-    context = SimpleNamespace(**{operator.ATTRIBUTE: pool})
-    token_of = asyncio.run(exhaustion.token_of(context, limits.operator_key("sub-a")))
-    assert token_of == VALID
+    assert sorted(pool.files) == ["f"]
 
 
 def test_a_full_login_serves_its_access_token_and_a_renewal_replaces_it(
@@ -440,9 +581,9 @@ def test_a_full_login_serves_its_access_token_and_a_renewal_replaces_it(
         pool = await operator.refreshed(context)
         assert pool is not None
         name = "sub-" + record
-        picked = await operator.pick(context, ORG)
+        picked = pool.current(name)
         assert picked is not None
-        assert picked[:2] == (name, VALID)
+        assert picked[0] == VALID
         assert refresh not in repr(pool.shared) + repr(picked)
         renewed = token(8)
         hub.add({**full, "token": renewed, "refresh_token": "next-refresh-0123456789"}, owner=ALICE, version=2,
@@ -484,22 +625,24 @@ def test_an_expired_token_is_never_handed_out_from_the_device_copy(
         assert pool.current(name) == (VALID, (0, 0, 1, 0))  # still valid: the copy is used, the hub not asked
         # the copy's token expired: the hub is asked, the session gets the renewed token
         pool.wall = lambda: now + 3600
-        picked = await operator.pick(context, ORG)
-        assert picked is not None
-        assert picked[:3] == (name, renewed, (0, 0, 2, 0))
+        await operator.refreshed(context)
+        assert pool.current(name) == (renewed, (0, 0, 2, 0))
         # the hub has nothing newer and that token expired as well: no entry, asked again only after FETCH_RETRY_S
         clock = Clock()
         clock.now = pool.clock() + operator.FETCH_RETRY_S  # past the fetch for the first expiry, whatever the uptime
         pool.clock = clock
         pool.wall = lambda: now + 7200
         asked = hub.asked.count(record)
-        assert await operator.pick(context, ORG) is None
+        await operator.refreshed(context)
+        assert name not in pool.entries()
         assert f"shared_unusable id={record} reason=expired" in context.log.getvalue()
         assert hub.asked.count(record) == asked + 1
-        assert await operator.pick(context, ORG) is None
+        await operator.refreshed(context)
+        assert name not in pool.entries()
         assert hub.asked.count(record) == asked + 1
         clock.now += operator.FETCH_RETRY_S
-        assert await operator.pick(context, ORG) is None
+        await operator.refreshed(context)
+        assert name not in pool.entries()
         assert hub.asked.count(record) == asked + 2
 
     run(store_dsn, body)
@@ -507,7 +650,7 @@ def test_an_expired_token_is_never_handed_out_from_the_device_copy(
 
 def test_an_expiry_that_is_no_time_is_no_expiry(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """A record whose `expires_at` is not a time of the contract has no known expiry: its token is served until the
-    provider refuses it (`test_a_refused_shared_token_asks_the_hub_for_the_renewed_record`)."""
+    provider refuses it."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         use = {"pool": False, "orgs": [ORG]}
@@ -523,30 +666,5 @@ def test_an_expiry_that_is_no_time_is_no_expiry(store_dsn: str, monkeypatch: pyt
         assert pool is not None
         name = "sub-" + record
         assert (pool.current(name), name in pool.expires) == ((VALID, (0, 0, 1, 0)), False)
-        picked = await operator.pick(env.context, ORG)
-        assert picked is not None
-        assert picked[:2] == (name, VALID)
-
-    run(store_dsn, body)
-
-
-def test_a_refused_shared_token_asks_the_hub_for_the_renewed_record(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """HOT-26: the provider revoked the token with a renewal elsewhere (`401` blocks the entry): the renewed record is
-    fetched, so the session's next provisioning carries it."""
-
-    async def body(env: Env, hub: SubscriptionHub) -> None:
-        context = env.context
-        use = {"pool": False, "orgs": [ORG]}
-        full = {**subscription_body(token=VALID, use=use), "kind": "oauth_login", "refresh_token": "r" * 32}
-        record = hub.add(full, owner=ALICE)
-        listing(monkeypatch, [(record, ALICE)])
-        pool = await operator.refreshed(context)
-        assert pool is not None
-        name = "sub-" + record
-        pool.blocked[name] = (0, 0, 1, 0)  # the provider refused the content the pool holds
-        hub.add({**full, "token": token(8)}, owner=ALICE, version=2, record_id=record)
-        assert await operator.pick(context, ORG) == (name, token(8), (0, 0, 2, 0))
 
     run(store_dsn, body)

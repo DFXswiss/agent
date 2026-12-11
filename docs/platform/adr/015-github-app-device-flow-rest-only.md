@@ -14,7 +14,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 ## Decision
 - A **GitHub App** with repository permissions contents (read/write), pull requests (read/write), issues (read/write), metadata (read); **device flow enabled**; **user-to-server token expiration disabled** in the App settings (refresh would require the client secret on every device).
-- Connect = device request `github.connect` to an eligible device; the runner runs the device flow with the public client ID, relays `user_code`/`verification_uri` to the user, polls, stores the token as `github` credential under the user's CK. Disconnect = hard delete of the record + cache purge + link to revoke the grant at GitHub.
+- Connect = device request `github.connect` to an eligible device; the runner runs the device flow with the public client ID, relays `user_code`/`verification_uri` to the user, polls, stores the token as `github` credential under the user's CK. Disconnect = delete of the record's live row + cache purge + link to revoke the grant at GitHub (since rule [E-66](../KONZEPT.md#e-66): the live row goes, its metadata stays in `hub.row_history`, the sealed token is never kept).
 - Execution on the runner host via **REST and Git Data API only**: tarball download for checkout, blobs/trees/commits for commit, ref update (fast-forward) for push. No `git` binary, so no hooks/filters of untrusted repositories run.
 - Released repositories = intersection of App installation selection and the workgroup `repositories` allow-list (an empty list restricts nothing: ADR-054); protected-branch patterns; PRs draft by default; formal rules in `03-api.md` §9.
 - Operations use the credential of the **task owner**.

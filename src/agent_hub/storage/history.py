@@ -1,0 +1,488 @@
+"""What the hub keeps of a row it deletes or overwrites (rule E-66: the hub does not delete).
+
+The live tables keep their rows, columns, indexes and readers. What the hub deletes or overwrites is copied by a
+database trigger into an append-only keep table before it is lost, so the rule holds for every writer: the current
+code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
+No API and no reader reads a keep table: a removed passkey, credential, agent or link stays unusable.
+
+- `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
+  `hub.keep_row()` writes one row of `hub.row_history` per deleted row (the whole old row without its secrets) and per
+  update that changed a watched column (only the changed watched columns, never a secret). `Kept` gives the trigger's
+  arguments.
+- `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the bulk tables. Every deleted row moves to its
+  typed twin `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as
+  they are and are moves now: a live table stays small for its readers, nothing is lost.
+- `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason.
+
+Every table of the schema `hub` is in exactly one of these three, or append-only (`hub.refuse_change()`); the
+catalog test (`tests/platform/hub/storage/test_history.py`) compares them with the migrated schema and the triggers,
+and the static guard there fails for a `DELETE FROM hub.<t>`, an `ON CONFLICT ... DO UPDATE` or a `SET <col> = NULL`
+of `src/agent_hub` whose table none of them covers.
+
+Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for none):
+
+0. the kinds of the selection (`row_history.sel_kind`), one per column of argument 1, the first with a value wins:
+   a kind (`org`, `wg`, `user`, `device`, `task`, `session`, `hub`), `=<column>` (the kind is that column's value;
+   `cred` counts as `owner`, `platform` as `hub`), `owner` (`org` when the ID is an org's, else `user`),
+   `credential` (the ID is a credential record's: its owner, also when a cascade of the record's delete removed it -
+   then the owner its own history row names, which the record's BEFORE DELETE trigger wrote), `agent` (a pairing's
+   agent: its user, else the session of an orchestrator pairing, live or from its kept delete row) or `invite` (an
+   invitation: its org; a platform invitation: `hub`). `hub` is only what a trigger names (a hub-wide table);
+1. the columns of the selected ID (`row_history.sel_id`; empty for `hub`), read from the old row: the old values
+   belong to the scope the row had; a row that had no owner yet takes the new row's (a confirmed pairing belongs to
+   its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
+   carry a network address or another org's IDs: KONZEPT part D, E-66 (f));
+2. the key columns (`row_history.row_key`);
+3. the excluded columns (secrets): never written;
+4. the watched columns: an update writes a row only when one of them changed (empty: every column);
+5. the digested columns: written as `<column>_sha256`, the hex SHA-256 of the UTF-8 text, instead of the value.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+
+SEL_KINDS = ("org", "wg", "user", "device", "task", "session", "hub", "none")
+"""The kinds a `row_history` row is selected by (export scope, `agent_hub.backup.tables`; `none`: no export)."""
+RESOLVED_KINDS = ("owner", "credential", "agent", "invite")
+"""Kinds the trigger resolves to one of `SEL_KINDS` (module docstring)."""
+
+
+@dataclass(frozen=True)
+class Kept:
+    """One trigger of `hub.keep_row()` on a table (module docstring)."""
+
+    sel: tuple[tuple[str, str], ...]
+    """(kind, column) in order; the first column with a value wins."""
+    keys: tuple[str, ...]
+    excluded: tuple[str, ...] = ()
+    watched: tuple[str, ...] = ()
+    digested: tuple[str, ...] = ()
+    events: str = "UPDATE OR DELETE"
+    timing: str = "AFTER"
+    """`BEFORE` only where a cascade child must find the row's history (`credential`); the row is changed alike."""
+    when: str = ""
+    """A trigger condition on `OLD` (empty: none)."""
+    suffix: str = "history"
+    """The trigger is named `<table>_<suffix>`."""
+
+    def arguments(self) -> tuple[str, ...]:
+        """The six trigger arguments (module docstring)."""
+        return (
+            ",".join(kind for kind, _ in self.sel),
+            ",".join(column for _, column in self.sel),
+            ",".join(self.keys),
+            ",".join(self.excluded),
+            ",".join(self.watched),
+            ",".join(self.digested),
+        )
+
+    def columns(self) -> frozenset[str]:
+        """Every column the arguments name (the catalog test checks that each exists)."""
+        named = {column for _, column in self.sel if column}
+        named |= {kind[1:] for kind, _ in self.sel if kind.startswith("=")}
+        return frozenset(named | set(self.keys) | set(self.excluded) | set(self.watched) | set(self.digested))
+
+    def covers_update(self) -> bool:
+        return "UPDATE" in self.events
+
+    def covers_delete(self) -> bool:
+        return "DELETE" in self.events
+
+
+def _user(column: str = "user_id") -> tuple[tuple[str, str], ...]:
+    return (("user", column),)
+
+
+ORG = (("org", "org_id"),)
+WG = (("wg", "wg_id"),)
+TASK = (("task", "task_id"),)
+DEVICE = (("device", "device_id"),)
+HUB = (("hub", ""),)
+
+AGENT_SECRETS = ("bundle_ct", "user_ct", "handover_ct", "handover_sig", "claim_hash", "nonce")
+AGENT_WATCHED = (
+    "user_id",
+    "kem_pub",
+    "sig_pub",
+    "state",
+    "label_ct",
+    "claim_misses",
+    "source",
+    "source_net",
+    "created_at",
+    "expires_at",
+    "confirmed_at",
+    "claimed_at",
+    "revoked_at",
+    "replaces",
+    "remote",
+    "own_identity",
+    "held_identity",
+    "gen",
+    "cert",
+    "session_id",
+    "revoked_reason",
+    "device_id",
+    "device_sig",
+)
+"""Every column of `agent` but its secrets and `last_used_at` (moved by every use)."""
+DEVICE_WATCHED = (
+    "kind",
+    "kem_pub",
+    "sig_pub",
+    "owner_org",
+    "state",
+    "certified_seq",
+    "agent_version",
+    "os",
+    "arch",
+    "capacity",
+    "features",
+    "offline_since",
+    "name_hint",
+    "placement_paused_at",
+    "placement_paused_by",
+    "placement_pause_reason",
+)
+"""Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at` (a copy of the
+newest row of the append-only `device_load`, written with it on every heartbeat: the history is that table)."""
+PLATFORM_LOG_COLUMNS = frozenset({"kem_pub", "sig_pub", "state", "certified_seq"})
+"""What the platform log decides of a platform device (`agent_hub.platform.projection`)."""
+SESSION_PLACEMENT = (
+    "device_id",
+    "vm_id",
+    "estimate_ms",
+    "placed_at",
+    "wait_until",
+    "wait_at",
+    "github_wait_until",
+    "github_wait_at",
+    "not_before",
+)
+SESSION_RELEASE = (
+    "release_requested_at",
+    "release_closed_at",
+    "release_target",
+    "release_cut",
+    "release_event_id",
+    "release_outcome",
+    "release_need_mib",
+)
+"""The newest release mark of a session (0103_task_move_marks); `session_release` [AO] holds every step of it, the
+history keeps what a new request or a clearing replaces on the row itself."""
+SESSION_OUTSIDE_CLAIM = ("outside_claimed_at", "outside_claim_position")
+"""The newest claim of a start outside the permitted model access (0108_outside_claims, loki/claims.py): a new claim
+replaces it and a later transition clears its position; the history keeps every value replaced or cleared."""
+
+HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
+    {
+        # --- readings and settings replaced by the newest ---
+        "quota_snapshot": (
+            Kept(_user("owner_id"), ("owner_id", "window"), watched=("used_percent", "resets_at", "severity")),
+        ),
+        "quota_unreadable": (Kept(_user("owner_id"), ("owner_id",)),),
+        "quota_limit": (Kept(_user("owner_id"), ("owner_id",), watched=("until", "readable")),),
+        "operator_quota": (Kept(DEVICE, ("device_id",), watched=("snapshot",)),),
+        "subscription_quota": (Kept(_user("owner_id"), ("credential_id",), watched=("windows", "unreadable")),),
+        "subscription_use": (Kept(_user("owner_id"), ("credential_id",)),),
+        "subscription_account": (Kept(_user("owner_id"), ("credential_id",), watched=("account_ref", "source")),),
+        "subscription_need": (Kept(_user("owner_id"), ("credential_id",), watched=("cause", "blocker", "device_id")),),
+        # tokens per person and slot: an update only adds to the counters, so it keeps only a changed attribution
+        "subscription_usage": (
+            Kept(_user("owner_id"), ("credential_id", "slot", "user_id", "session_id"), watched=("owner_id", "org_id")),
+        ),
+        "subscription_sample": (Kept(_user("owner_id"), ("credential_id", "bucket")),),
+        "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
+        "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
+        # a delete keeps the row itself since 0095_device_presence_kept; the trigger keeps what a connect replaces
+        "device_presence": (
+            Kept(
+                DEVICE,
+                ("device_id",),
+                watched=("hub_instance", "connected_at", "inbox_drained", "disconnected_at"),
+                events="UPDATE",
+            ),
+        ),
+        "charge_pending": (Kept(ORG, ("charge_id",)),),
+        "dfx_key_cost": (Kept(ORG, ("device_id", "session_id"), watched=("cost_micro_usd",)),),
+        "usage_counter": (
+            Kept(
+                (("session", "session_id"),),
+                ("session_id",),
+                watched=("cost_basis", "last_provider", "context_window_tokens", "context_used_tokens"),
+            ),
+        ),
+        # --- identities, access and records ---
+        "principal": (Kept((("=kind", "id"),), ("id",)),),
+        "user_identity": (Kept(_user(), ("user_id",)),),
+        "user_settings": (Kept(_user(), ("user_id",)),),
+        "identity_bundle": (Kept(_user(), ("user_id", "slot"), excluded=("ct",)),),
+        "passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "transports", "prf_seen", "removed_at")),),
+        "browser_session": (Kept(_user(), ("key_id",)),),
+        # a ceremony: its user, the user or session of the pairing it confirms, the org of its invitation
+        "ceremony": (
+            Kept(
+                (("user", "user_id"), ("agent", "pairing_id"), ("invite", "invite_id")),
+                ("id",),
+                excluded=("challenge", "hub_value"),
+            ),
+        ),
+        # a pairing: its user, else the session of an orchestrator pairing
+        "agent": (
+            Kept(
+                (("user", "user_id"), ("session", "session_id")),
+                ("id",),
+                excluded=AGENT_SECRETS,
+                watched=AGENT_WATCHED,
+            ),
+        ),
+        # a credential key epoch of a user or of an org's company records (`cred` scope of the owner's ID)
+        "scope_epoch": (Kept((("owner", "scope_id"),), ("scope", "scope_id", "epoch"), when="OLD.scope = 'cred'"),),
+        "key_wrap": (
+            Kept((("=scope", "scope_id"),), ("scope", "scope_id", "epoch", "recipient_id"), excluded=("wrap",)),
+        ),
+        "platform_cred_wrap": (Kept(_user(), ("user_id", "cred_epoch", "platform_epoch"), excluded=("wrap",)),),
+        "credential": (
+            # the personal rules are the user's own text and stay complete (sealed); every other kind is a secret.
+            # BEFORE: the history row exists before the cascade removes the record's children, which name their
+            # owner through it (`github_app`)
+            Kept(
+                (("owner", "owner_id"),),
+                ("id",),
+                when="OLD.kind = 'personal_rules'",
+                suffix="history_rules",
+                timing="BEFORE",
+            ),
+            Kept(
+                (("owner", "owner_id"),),
+                ("id",),
+                excluded=("ct",),
+                when="OLD.kind <> 'personal_rules'",
+                timing="BEFORE",
+            ),
+        ),
+        "credential_notice": (Kept((("owner", "owner_id"),), ("device_id", "owner_id", "kind")),),
+        # an org's notification belongs to the org, an account notification (no org) to its user
+        "notification": (Kept((("org", "org_id"), ("user", "recipient_id")), ("id",)),),
+        "push_subscription": (
+            Kept(
+                _user(),
+                ("id",),
+                excluded=("p256dh", "auth"),
+                watched=("user_id", "endpoint", "service", "lang"),
+                digested=("endpoint",),
+            ),
+        ),
+        "invite": (Kept((("=scope", "org_id"),), ("id",), excluded=("package_ct",)),),
+        "mailbox_use": (Kept(_user("owner_id"), ("credential_id",)),),
+        "personal_rules_use": (Kept(_user("owner_id"), ("credential_id",)),),
+        # a company GitHub App belongs to the owner of its record (the org, as GITHUB_APP_ROWS of the export)
+        "github_app": (Kept((("credential", "identity_id"),), ("identity_id",)),),
+        "github_default": (Kept((("=scope", "scope_id"),), ("scope", "scope_id")),),
+        "github_enablement": (Kept(WG, ("identity_id", "wg_id")),),
+        "agent_profile": (Kept(ORG, ("scope", "scope_id", "name")),),
+        "dfx_issuer": (Kept(DEVICE, ("device_id",)),),
+        "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
+        # --- devices, VMs, placement ---
+        "device": (
+            Kept((("device", "id"),), ("id",), watched=DEVICE_WATCHED, when="OLD.kind <> 'platform'"),
+            # a platform device's keys, state and certification are a projection of the platform log
+            # (platform/projection.py), which keeps them; a rebuild replays them without a history row
+            Kept(
+                (("device", "id"),),
+                ("id",),
+                watched=tuple(name for name in DEVICE_WATCHED if name not in PLATFORM_LOG_COLUMNS),
+                when="OLD.kind = 'platform'",
+                suffix="history_platform",
+            ),
+        ),
+        "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
+        "session": (
+            Kept((("session", "id"),), ("id",), watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM),
+        ),
+        # the current model access order of a session, replaced by its next order (ADR-818 section 5); the history
+        # keeps every order it replaced, with `cause` and `placed_at`, which the decision log does not hold
+        "session_access": (Kept((("session", "session_id"),), ("session_id",)),),
+        "wg_placement": (Kept(WG, ("wg_id",)),),
+        # the production-log release of a workgroup: a switch overwrites enabled, set_by and set_at (loki/release.py)
+        "logs_release": (Kept(WG, ("wg_id",)),),
+        "wg_vm_policy": (Kept(WG, ("wg_id",)),),
+        # --- tasks and pull requests ---
+        # a task is never deleted (its states are in task_transition, its field changes in the audit); the move marks
+        # of 0103_task_move_marks are replaced by the next move or cleared by a new request without an audit row
+        "task": (Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE"),),
+        "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
+        "task_link": (Kept(ORG, ("id",)),),
+        "hosted_orchestrator": (Kept(TASK, ("user_id",)),),
+        "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
+        "prompt_withdrawal": (Kept(TASK, ("event_id",)),),
+        "pr_link": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        "pr_link_watch": (
+            Kept(
+                WG,
+                ("wg_id", "epoch", "tag"),
+                watched=("state", "conflict_key", "conflict_since", "told_key", "told_at", "told_session_id"),
+            ),
+        ),
+        "pr_link_notice": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        "pr_involvement": (Kept(WG, ("id",)),),
+        # --- the community (hub-wide, ADR-069) ---
+        "community_member": (Kept(HUB, ("user_id",), watched=("muted_at", "muted_by")),),
+        "community_moderator": (Kept(HUB, ("user_id",)),),
+        "community_request": (Kept(HUB, ("user_id",), excluded=("wrap", "wrap_sig")),),
+    }
+)
+"""Pattern H: table -> its triggers of `hub.keep_row()` (module docstring)."""
+
+ARCHIVED: tuple[str, ...] = (
+    "context_object",
+    "context_chunk",
+    "attachment_object",
+    "attachment_chunk",
+    "outbox_receipt",
+    "metric_sample",
+    "metric_rollup",
+    "request_nonce",
+)
+"""Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring)."""
+
+KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
+"""The append-only keep tables themselves."""
+
+CLASSES = ("3a", "3b", "3c", "E-46", "projection", "seeded", "cursor", "additive", "kept")
+"""Why a table needs no copy: `3a` a secret, `3b` a privacy promise, `3c` derived at runtime (the reason says where
+the information is), `E-46` screen content, `projection` rebuilt from an append-only log, `seeded` a migration seeds
+it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row."""
+
+EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
+    {
+        "push_key": ("3a", "the hub's private push key (ADR-456)"),
+        "community_message": (
+            "3b",
+            "ADR-069 promises that a deletion erases the message: its content goes, its row with author, times and"
+            " who deleted it stays in place (owner's decision pending)",
+        ),
+        "browser_live": ("E-46", "the newest live frame of a watched browser (REVIEW.md, Text only)"),
+        "event_pruned": ("E-46", "the counts of the removed terminal and browser events; only grows"),
+        "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
+        "schema_version": ("3c", "written by `agent-hub migrate` only"),
+        "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
+        "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
+        "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
+        "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
+        "org_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
+        "wg": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
+        "wg_access": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
+        "wg_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
+        "support_release": ("projection", "rebuilt from membership_entry (support/store.py)"),
+        "support_person": ("projection", "rebuilt from platform_entry (support/projections.py)"),
+        "platform_role": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
+        "platform_policy": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
+        "whiteboard_entry": ("projection", "rebuilt from the whiteboard events (whiteboards/projection.py)"),
+        "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
+        "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
+        "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
+        "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),
+        "scope_head": ("cursor", "the newest seq of a scope"),
+        "device_stream": ("cursor", "a device's outbox position"),
+        "task_counter": ("cursor", "the next task number of an org"),
+        "usage_daily": ("additive", "an update only adds"),
+        "usage_model_counter": ("additive", "an update only adds"),
+        "reservation_counter": ("additive", "an update only adds"),
+        "metric_total": ("additive", "an update only folds new samples in"),
+        "charge_daily": ("additive", "an update only adds; every charge is in charge"),
+        "charge_person_daily": ("additive", "an update only adds; every charge is in charge"),
+        "credit_account": ("additive", "the balance; every booking is in credit_entry"),
+        "ui_health_daily": (
+            "additive",
+            "anonymous counters, an update only adds; the trigger ui_health_daily_kept refuses every delete",
+        ),
+        "operation": (
+            "kept",
+            "never deleted; its states are in operation_transition, executor_id is set once with the decision"
+            " (20261210111730_central_executor, operations/register.py)",
+        ),
+        "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
+        "device_request": ("kept", "never deleted; its state moves forward"),
+        "device_response": ("kept", "never deleted or changed"),
+        "device_enrollment": ("kept", "never deleted; certified_at is set once"),
+        "context_start_failure": ("kept", "never deleted"),
+        "community_epoch": ("kept", "never deleted or changed"),
+        "community_wrap": ("kept", "never deleted or changed"),
+        "community_reject": ("kept", "never deleted or changed"),
+        "platform_key": ("kept", "never deleted or changed"),
+        "platform_key_wrap": ("kept", "never deleted or changed"),
+        "support_access": ("kept", "never deleted or changed"),
+        "task_pin": ("kept", "never deleted; an unpin sets unpinned_at, pinning again adds a row (0096_task_pins)"),
+        "telegram_bot_use": (
+            "kept",
+            "never deleted; a removed or replaced bot keeps its row with removed_at, every change of the state, the"
+            " claim, the device or the counters is audited as telegram.status with the values it replaced"
+            " (0099_telegram_bot, telegram/store.py)",
+        ),
+        "github_hook": (
+            "kept",
+            "never deleted; retired_at is set by a retire or a rotation, both audited (github_hook.retire,"
+            " github_hook.create with rotated; 0100_github_webhooks)",
+        ),
+        "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
+        "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "child_prompt": (
+            "kept",
+            "never deleted; accepted_at or refusal is set once, the first answer wins (0104_child_prompts,"
+            " operations/remote.py); its operation and session are never deleted",
+        ),
+        "child_jobs": (
+            "kept",
+            "never deleted; a run is one row, ended_at is set once and a new run adds a row (0104_child_prompts,"
+            " operations/remote.py); its session is never deleted",
+        ),
+        "ci_handover": (
+            "kept",
+            "never deleted (ON DELETE RESTRICT); the state only moves forward (booked, running, ended or gone),"
+            " started_at, the outcome and the cancel are set once; every step of a device is audited (ci.handover,"
+            " ci.handover_reported, ci.handover_cancelled), a stale one ends as gone by handover.expire"
+            " (0105_handed_runs, handover/checks.py)",
+        ),
+        "central_certificate": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new certificate adds a row"
+            " (20261210111730_central_executor, central/store.py)",
+        ),
+        "job_memory": (
+            "kept",
+            "never deleted or changed: the writer may only read and insert, a repeated item of the same job changes"
+            " nothing (ON CONFLICT DO NOTHING) and no job prunes a row (20261210090918_cpu_health,"
+            " outbox/handlers_job_memory.py)",
+        ),
+        "log_query": (
+            "kept",
+            "never deleted; outcome, entries and finished_at are set once when the query ends, the attempt is also"
+            " in the audit (loki.read; 0106_production_logs, loki/service.py)",
+        ),
+        "access_decision": (
+            "kept",
+            "never deleted or changed: the writer may only read and insert, every decision of the hub on the model"
+            " access of a session adds a row (20261210100509_access_decisions, models/access.py)",
+        ),
+        "access_observation": (
+            "kept",
+            "never deleted or changed: the writer may only read and insert, every fact a runner reports about a model"
+            " access adds a row (20261210100510_access_limits, models/limits.py)",
+        ),
+        "access_limit": (
+            "kept",
+            "never deleted; ended_at is set once by a newer fact (a reading, a new login), a new limit adds a row"
+            " (20261210100510_access_limits, models/limits.py)",
+        ),
+    }
+)
+"""Tables without a copy: table -> (class, reason) (module docstring)."""
+
+
+def trigger_names() -> dict[str, tuple[str, ...]]:
+    """The names of the `hub.keep_row()` triggers per table."""
+    return {table: tuple(f"{table}_{kept.suffix}" for kept in found) for table, found in HISTORY.items()}

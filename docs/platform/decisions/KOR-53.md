@@ -37,6 +37,12 @@ five low findings; all worked into the ADR or answered below).
    workgroups to names and totals, and the dialog says before the start (and before adopting to the organization)
    who will be able to read it. A stricter mode was rejected: in the default workgroup an admin's analysis would see
    almost nothing (E-11).
+
+   Later change to decisions 6 and 9 ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md),
+   [KONZEPT E-72](../KONZEPT.md#e-72), owner decision 2C): the tools read only the session's own workgroup and the
+   organization level - a process analysis too; it reads no figures of other workgroups, and scope `org` analyses the
+   organization level from the task's workgroup. The boundary is the task's workgroup, no longer owner ∩ instructing
+   human.
 10. **Usage per session started in the period**, with the session's whole counters and charges – figures are not
     split at the period's edges; a provider-key share without a session belongs to no workgroup. `total` only on the
     first page, so paging does not re-aggregate.

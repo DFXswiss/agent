@@ -21,10 +21,9 @@ owner that is due:
 - **result**: `200` with a valid document -> `parsers.windows_snapshot` -> one outbox item `quota {owner_id, windows,
   fetched_at}` (none when the document reports no window); a malformed document, another status or a transport
   error is logged (status or error type only) and polled again after the interval.
-- **limits** (KOR-50, ADR-081 sections 2 and 6): every reading marks the owner's subscription used up, or releases
-  it, by the rule of a readable quota (`model.limits.apply`, also without any `429`); towards a hub whose device
-  state carries `model_fallback.api` each item carries the latest observed limit of this device (`limited: {at,
-  until, readable}`, `runner.access_limit`).
+- **no limits** (KONZEPT E-73, ADR-818 section 6): a reading marks nothing on this device and an item carries no
+  `limited` any more - the hub derives the state of the subscription from the windows it is sent and keeps the
+  limits itself (`hub.access_limit`).
 - **account** (HOT-39, ADR-081 section 8): towards a hub with `subscriptions.api >= 3` a `200` of the usage endpoint
   is followed by one read of the profile endpoint with the same token per record version (`quota.account`); the
   windows item then carries `account_ref`, so the hub recognises an own subscription whose account is already an
@@ -44,7 +43,6 @@ from typing import Any
 import httpx
 
 from agent_runner.credentials import cache
-from agent_runner.model import exhaustion, limits, policy
 from agent_runner.model.provision import owner_secret
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
@@ -54,7 +52,6 @@ from agent_runner.quota.reader import (
     MAX_RETRY_AFTER_S,
     RATE_LIMIT_MIN_S,
     ClientFactory,
-    Reading,
     backoff,
     default_client,
     retry_after,
@@ -87,6 +84,19 @@ class OwnerState:
     next_at: float = 0.0
     unavailable_version: int | None = None
     unavailable_until: float = 0.0
+    limited_until: float = 0.0
+    """The end of the wait the usage endpoint demanded after its last `429`."""
+    settled_at: float = float("-inf")
+    """The time of the last read the usage endpoint answered (a document or a refused token)."""
+
+    def hasten(self, now: float) -> bool:
+        """Make the next read due now (`quota.after_limit`: the read after a `429` of the access); False while the
+        wait after a `429` of the usage endpoint holds or the endpoint refused the token (not read again for 24 h
+        unless the record changes)."""
+        if self.unavailable_version is not None or now < self.limited_until:
+            return False
+        self.next_at = now
+        return True
 
 
 @dataclass
@@ -106,6 +116,17 @@ class SubscriptionPoller:
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
         self.context.log.flush()
+
+    def hasten(self, owner: str, now: float) -> bool:
+        """The owner's subscription is read in the next round (`quota.after_limit`); False when this device does
+        not poll the owner or a wait holds (`OwnerState.hasten`)."""
+        state = self.owners.get(owner)
+        return state is not None and state.hasten(now)
+
+    def settled(self, owner: str) -> float:
+        """The time of the owner's last read the usage endpoint answered, `-inf` without one."""
+        state = self.owners.get(owner)
+        return float("-inf") if state is None else state.settled_at
 
     async def eligible(self, desired: Mapping[str, Any] | None, now: float) -> list[tuple[str, int]]:
         """`(owner, cached record version)` of the owners this device polls now (module docstring)."""
@@ -221,13 +242,13 @@ class SubscriptionPoller:
         if status in (401, 403):
             state.unavailable_version = version
             state.unavailable_until = now + UNAVAILABLE_S
+            state.settled_at = now
             self.line(f"quota_unavailable owner={owner} status={status}")
-            await limits.apply(self.context, limits.own_key(owner), Reading(readable=False, fetched_at=now))
             item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
             await self.enqueue(await self.with_need(owner, version, item, now, refused=True))
             return
         if status == 429:
-            state.next_at = now + backoff(response, now)
+            state.next_at = state.limited_until = now + backoff(response, now)
             self.line(f"rate_limited owner={owner}")
             return
         if status != 200:
@@ -239,7 +260,7 @@ class SubscriptionPoller:
             detail = exc.field if isinstance(exc, UsageInvalid) else "json"
             self.line(f"usage_invalid owner={owner} field={detail}")
             return
-        await limits.apply(self.context, limits.own_key(owner), Reading(True, tuple(windows), now))
+        state.settled_at = now
         if not windows:
             self.line(f"no_windows owner={owner}")
             return
@@ -303,9 +324,6 @@ class SubscriptionPoller:
         sync = runtime(self.context)
         if sync is None:
             return False
-        limit = limits.limits_for(self.context).rows.get(limits.own_key(item["owner_id"]))
-        if limit is not None and policy.api(self.desired):
-            item = {**item, "limited": exhaustion.limited_body(limit)}
         async with store_session(self.context.pool) as conn, conn.transaction():
             await sync.enqueue(conn, "quota", item)
         sync.pusher.notify()

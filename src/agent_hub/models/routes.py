@@ -27,8 +27,9 @@ from agent_hub.auth.fields import Empty, ModelId, Strict
 from agent_hub.db.pool import transaction
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.models import choice
+from agent_hub.models import access, choice, occasions
 from agent_hub.models.quotas import org_quotas
+from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.sessions.effects import Effects
@@ -42,7 +43,7 @@ router = HubRouter()
 def consent(context: HubContext, user: UUID, task_id: UUID) -> tuple[dict[str, Any], Effects]:
     """`POST /v1/tasks/{task}/model-consent` (module docstring)."""
     now = context.clock()
-    effects = Effects()
+    effects, switches = Effects(), list[Notification]()
     with transaction(context.pool) as connection:
         task = task_for_write(connection, user, task_id)
         changed = connection.execute(
@@ -57,6 +58,17 @@ def consent(context: HubContext, user: UUID, task_id: UUID) -> tuple[dict[str, A
                 (task.id,),
             ):
                 effects.hint(device, "reconcile", {})
+            # the consent allows DFX access: the hub decides the access of the task's sessions again (ADR-818)
+            occasions.task(
+                connection,
+                task.id,
+                now,
+                trigger=access.CONSENT,
+                config=context.config,
+                effects=effects,
+                notices=switches,
+            )
+    publish_rows(switches, context.pool)
     return {"task_id": str(task.id), "model_consent": True}, effects
 
 
@@ -90,17 +102,32 @@ class ModelBody(Strict):
 
 
 def task_model(context: HubContext, user: UUID, task_id: UUID, model_id: str | None) -> Effects:
-    """`PUT /v1/tasks/{task}/model` (module docstring) in one transaction; the effects."""
+    """`PUT /v1/tasks/{task}/model` (module docstring) in one transaction; the effects. A changed model is an
+    occasion to decide the access of the task's sessions again (ADR-818 section 6): a required model is served only
+    by the accesses whose catalog allows it."""
+    now, switches = context.clock(), list[Notification]()
     with transaction(context.pool) as connection:
-        return choice.set_task_model(
+        effects = choice.set_task_model(
             connection,
             user,
             task_id,
             model_id,
-            now=context.clock(),
+            now=now,
             catalog=context.config.model_catalog,
             root_key=context.config.platform_root_key,
         )
+        if effects.frames:  # the model changed (an unchanged one announces nothing)
+            occasions.task(
+                connection,
+                task_id,
+                now,
+                trigger=access.MODEL,
+                config=context.config,
+                effects=effects,
+                notices=switches,
+            )
+    publish_rows(switches, context.pool)
+    return effects
 
 
 @router.put("/v1/tasks/{task}/model", auth="browser", right="task:write")

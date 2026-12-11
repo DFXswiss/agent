@@ -35,7 +35,7 @@ interface Account {
   readonly key: string;
   readonly source: 'record' | 'operator';
   readonly category: 'workspace' | 'view';
-  readonly verdict: 'verified' | 'unverifiable' | 'unloaded';
+  readonly verdict: 'verified' | 'unverifiable';
 }
 interface Shown {
   readonly sections: readonly {
@@ -76,11 +76,13 @@ const a = (n: number) => `0193002d-0000-7000-8000-0000000000a${n}`;
  *  organization (the token file "Seat-A" is that record), a4 "Look" measure only. */
 const PRIMARY = a(1);
 const SEAT_A = a(3);
+/** The record the hub verifies but the browser cannot load now: its figures are the hub's all the same. */
+const UNOPENED = a(6);
 const NAMES: Readonly<Record<string, string>> = { [a(1)]: 'Main', [a(2)]: 'Zeta', [a(3)]: 'seat-a', [a(4)]: 'Look' };
 
-/** The list and the records of the fixture's keys, as the browser finds them: a record the hub's answer names
- *  `unloaded` is refused now, one it names `unverifiable` is written by somebody who may not, one of "View only" is
- *  measured only, a3 is used by an organization; every other one serves the pool. */
+/** The list and the records of the fixture's keys, as the browser finds them: `UNOPENED` is refused now, one the hub
+ *  names `unverifiable` is written by somebody who may not, one of "View only" is measured only, a3 is used by an
+ *  organization; every other one serves the pool. */
 async function world(): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
@@ -107,7 +109,7 @@ async function world(): Promise<CredWorld> {
   const stranger = await actor('no writer');
   for (const found of RECORDS) {
     const route = `GET /v1/subscriptions/${found.key}`;
-    if (found.verdict === 'unloaded') {
+    if (found.key === UNOPENED) {
       t.client.on(route, () => {
         throw new HubError('forbidden', 403);
       });
@@ -195,18 +197,11 @@ describe('the page shows the figures of the hub as they are', () => {
     const fable = rendered();
     expect(fable).toEqual(expected(SHOWN.fable));
     expect(fable.accounts).toHaveLength(SHOWN.fable.accounts.length);
-    // the browser told the hub what it found: the record it could not load and the one that does not verify
+    // the browser never tells the hub what it could open or load (owner rule 2026-12-10): the figures are the
+    // database's, also of the record it could not load and of the one that does not open here
     const query = new URLSearchParams(t.client.of(SUMMARY).at(-1)!.target.split('?')[1]);
-    expect(query.get('unloaded')).toBe(
-      RECORDS.filter((found) => found.verdict === 'unloaded')
-        .map((found) => found.key)
-        .join(','),
-    );
-    expect(query.get('skip')).toBe(
-      RECORDS.filter((found) => found.verdict === 'unverifiable')
-        .map((found) => found.key)
-        .join(','),
-    );
+    expect(query.has('unloaded')).toBe(false);
+    expect(query.has('skip')).toBe(false);
     // the key of the name `seat-a` (as `name_key` of the hub): the token file "Seat-A" is that record
     expect(query.get('names')!.split(',')).toContain(`${SEAT_A}:${await nameKey('seat-a')}`);
   });
@@ -225,9 +220,9 @@ describe('the page shows the figures of the hub as they are', () => {
         .map((line) => line.dataset.key);
     };
     // the orders of `tests/platform/tool/test_subsummary.py`, "Fable" off
-    expect(order('name')).toEqual([a(1), a(5), a(6), a(3), 'operator:seat-b', a(2)]);
-    expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5), a(6)]);
-    expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5), a(6)]);
+    expect(order('name')).toEqual([a(1), a(5), a(3), 'operator:seat-b', a(2)]);
+    expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5)]);
+    expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5)]);
   });
 
   it('lists a subscription of another owner after the own ones for every choice, exactly as the tool does', async () => {
@@ -273,9 +268,9 @@ describe('the page shows the figures of the hub as they are', () => {
         .getAllByTestId('subscriptions.account')
         .map((line) => line.dataset.key);
     };
-    expect(order('name')).toEqual([a(1), a(5), a(6), a(3), 'operator:seat-b', a(2), other]);
-    expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5), a(6), other]);
-    expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5), a(6), other]);
+    expect(order('name')).toEqual([a(1), a(5), a(3), 'operator:seat-b', a(2), other]);
+    expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5), other]);
+    expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5), other]);
     expect(within(screen.getByTestId('subscriptions.shared')).getAllByTestId('subscriptions.account')).toHaveLength(1);
   });
 });

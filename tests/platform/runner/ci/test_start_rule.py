@@ -1,5 +1,6 @@
-"""The CI start rule in the CI controller (ADR-889): a draft without the label `ci` starts nothing; the label `ci` or a
-pull request that is no draft starts only the light checks; a heavy check never starts by itself - not after a Review 1
+"""The CI start rule in the CI controller (ADR-889, ADR-902): a draft without the label `ci` starts nothing; the label
+`ci` or a pull request that is no draft queues only the light checks, which start once the head's Review 1 comment
+exists; a heavy check never starts by itself - not after a Review 1
 comment, not on a release rule's head, not when the draft becomes ready - only on a person's manual command
 `/agent-ci run <head sha> [<check> ...]`, for exactly that head; a newer head cancels the checks of the older one at
 once."""
@@ -14,12 +15,13 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.ci.controller import PAUSED, Controller, light_allowed
+from agent_runner.ci.area import TIME
+from agent_runner.ci.controller import HELD, PAUSED, TICK_S, Controller, Orphan, light_allowed
 from agent_runner.ci.definition import parse
-from agent_runner.ci.github import COMMAND, AppGitHub, GitHubUnavailable, Order, Pull, order_of
+from agent_runner.ci.github import COMMAND, AppGitHub, Commands, GitHubUnavailable, Order, Pull, order_of
 
 from .kit import FIXED, PR_OWNER, REPO, SHA, config, config_data
-from .test_controller import NEW, FakeLink, _controller, _statuses, _tick
+from .test_controller import NEW, FakeLink, _controller, _statuses, _tick, tick_order  # noqa: F401 - fixture
 
 MIXED = json.dumps(
     {
@@ -40,8 +42,8 @@ def _mixed(tmp_path: Path, **changes: Any) -> tuple[Controller, Any, Any, list[f
     github.files["main"] = MIXED
     orders: list[Order] = []
 
-    async def commands(repository: Any) -> list[Order]:
-        return list(orders)
+    async def commands(repository: Any) -> Commands:
+        return Commands(tuple(orders))
 
     control.commands = commands
     return control, link, github, clock, logs, orders
@@ -223,8 +225,9 @@ def test_a_heavy_check_ordered_by_hand_still_waits_for_review_1(tmp_path: Path) 
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
     _tick(control)
     _tick(control)
-    assert _started(link) == [(7, SHA, "lint")]  # the light check is never held for Review 1
+    assert _started(link) == []  # ADR-902: the light check waits for Review 1 as well
     assert ("pending", "waiting for the defect-free Review 1 comment of this head") in _statuses(github, "agent/suite")
+    assert ("pending", HELD) in _statuses(github, "agent/lint")
     link.first = {SHA: True}
     _tick(control)
     assert _started(link) == [(7, SHA, "lint"), (7, SHA, "suite")]
@@ -287,14 +290,19 @@ def _aggregates(github: Any) -> list[tuple[str, str]]:
     return _statuses(github, "agent/ci")
 
 
+def _ledger(control: Controller) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(control.ledger.read_text(encoding="utf-8"))
+    return data
+
+
 @pytest.mark.parametrize("statuses", ["aggregate", "both"])
-def test_a_restart_brings_a_failed_heavy_check_back_into_the_aggregate(tmp_path: Path, statuses: str) -> None:
-    """A heavy check that ran and failed keeps blocking after a restart of the controller: the command of the current
-    head applies again, the runner joins the ended check under the same key, and `agent/ci` stays `failure` - never a
-    `success` of the light checks alone that the merge gate would accept."""
-    control, _link, github, _clock, _logs, orders = _mixed(tmp_path, repositories=[_repository(statuses)])
-    link = JoiningLink()
-    control.link = link
+@pytest.mark.usefixtures("tick_order")
+def test_a_restart_never_starts_a_heavy_check_that_ended_again(tmp_path: Path, statuses: str) -> None:
+    """The probe of Review 1 of #889: a runner that does not join (the check's key is forgotten after `KEEP_S`, or the
+    runner restarted), a command orders `suite`, it fails, the controller restarts while the command is still among
+    the newest comments: `suite` does not start twice, so a flaky failure never comes back `success`. Its red status
+    keeps blocking the merge; only a new comment starts it again."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path, repositories=[_repository(statuses)])
     github.open = [Pull(7, SHA, "develop")]
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
     _tick(control)
@@ -303,13 +311,555 @@ def test_a_restart_brings_a_failed_heavy_check_back_into_the_aggregate(tmp_path:
     link.finish(ids["lint"])
     link.finish(ids["suite"], "failed")
     _tick(control, poll=False)
-    assert _aggregates(github)[-1] == ("failure", "1 of 2 not passed: suite (failed)")
+    version = control.heads[(REPO, 7)].version
+    assert _ledger(control)["orders"] == [{"id": 1, "repo": REPO, "number": 7, "sha": SHA, "names": ["suite"]}]
     restarted = _restart(control)
     for _ in range(3):
         _tick(restarted)
-    assert not any(state == "success" for state, _text in _aggregates(github)[-3:])
-    assert _aggregates(github)[-1] == ("failure", "1 of 2 not passed: suite (failed)")
-    assert [run.check.name for run in restarted.heads[(REPO, 7)].runs] == ["lint", "suite"]
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 1
+    assert "suite" not in [run.check.name for run in restarted.heads[(REPO, 7)].runs]
+    assert [state for state, _text in _statuses(github, "agent/suite")][-1] == "failure"
+    assert "success" not in [state for state, _text in _statuses(github, "agent/suite")]
+    assert _gate(github, version) == "they are failure"
+    orders.append(Order(2, 7, SHA, ("suite",), WALL + 3600 + 1))  # a person orders it again: a new comment
+    _tick(restarted)
+    _tick(restarted)
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 2
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_a_command_not_applied_yet_survives_a_restart(tmp_path: Path) -> None:
+    """A command whose checks could not be added yet (the archive failed) stays pending in the ledger: the restarted
+    controller applies it once, though it skips the comment."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    _tick(control)
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)  # every check of the head ended: its archive is gone
+    github.fail["archive"] = ["server_error"]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)  # the followed head takes the command, its archive fails
+    assert control.pending == {(REPO, 7): (SHA, {"suite"})}
+    assert _ledger(control)["pending"] == [{"repo": REPO, "number": 7, "sha": SHA, "names": ["suite"]}]
+    restarted = _restart(control)
+    for _ in range(3):
+        _tick(restarted)
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 1
+    assert restarted.pending == {}
+    assert _ledger(restarted)["pending"] == []
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_a_heavy_check_running_on_an_unlabelled_draft_comes_back_after_a_restart(tmp_path: Path) -> None:
+    """A draft without the label `ci` whose heavy check runs while the controller restarts: the ledger names the check,
+    so the head is followed again and the check ends with its result instead of staying `pending` for ever. It is not
+    started again."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "suite")]
+    restarted = _restart(control)
+    _tick(restarted)
+    head = restarted.heads[(REPO, 7)]
+    assert [(run.check.name, run.state, run.check_id) for run in head.runs] == [("suite", "running", "ck-000000000001")]
+    assert restarted.orphans == []
+    link.finish("ck-000000000001", "failed")
+    _tick(restarted, poll=False)
+    assert _statuses(github, "agent/suite")[-1][0] == "failure"
+    assert _started(link) == [(7, SHA, "suite")]
+
+
+@pytest.mark.parametrize("draft", [True, False], ids=["unlabelled-draft", "no-draft"])
+@pytest.mark.usefixtures("tick_order")
+def test_a_held_heavy_check_queues_again_after_a_restart(tmp_path: Path, draft: bool) -> None:
+    """Review 2 of #889, finding 2.4: a heavy check that waited for Review 1 at the restart queues again (with the
+    head's archive) instead of staying `pending` for ever, and starts once the Review 1 comment exists - once."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    link.first = {SHA: False}
+    link.fits = {"standard": False}  # the light check of the pull request that is no draft stays queued as well
+    github.open = [Pull(7, SHA, "develop", draft=draft)]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert [entry["checks"]["suite"] for entry in _ledger(control)["heads"]] == [None]
+    restarted = _restart(control)
+    _tick(restarted)
+    head = restarted.heads[(REPO, 7)]
+    assert ("suite", "queued") in [(run.check.name, run.state) for run in head.runs]
+    assert head.archive is not None
+    assert _statuses(github, "agent/suite")[-1] == ("pending", HELD)
+    link.first = {SHA: True}
+    _tick(restarted)
+    _tick(restarted)
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 1
+
+
+def test_a_command_for_a_head_newer_than_the_poll_applies_once_the_head_is_listed(tmp_path: Path) -> None:
+    """Review 2 of #889, finding 2.2: a push and its command between the poll's two reads - the list of pull requests
+    still names the older head - is not lost: it starts nothing on the older head and applies once the new head is
+    listed."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    orders.append(Order(1, 7, NEW, ("suite",), WALL + 1))  # names the head the next list will show
+    _tick(control)
+    _tick(control)
+    assert logs.count("ci.order_dropped number=7 reason=not_the_head") == 1  # logged once, read again every poll
+    assert 1 not in control.seen
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    _tick(control)
+    assert (7, NEW, "suite") in _started(link)
+    assert (7, SHA, "suite") not in _started(link)
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_an_orphan_ended_with_the_setting_aggregate_ends_the_heavy_checks_own_status(tmp_path: Path) -> None:
+    """Review 2 of #889, finding 2.5: with `statuses` = `aggregate` a heavy check posts its own `agent/<name>`; when a
+    restart finds its head superseded, that status ends `error` as well instead of staying `pending`."""
+    control, _link, github, _clock, _logs, orders = _mixed(tmp_path, repositories=[_repository("aggregate")])
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert _statuses(github, "agent/suite")[-1] == ("pending", "running")
+    assert [entry["own"] for entry in _ledger(control)["heads"]] == [["suite"]]  # not the light check: no own status
+    restarted = _restart(control)
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(restarted)
+    old = [(context, state) for sha, context, state, _description, _url in github.statuses if sha == SHA]
+    assert old[-2:] == [("agent/suite", "error"), ("agent/ci", "error")]
+    assert ("agent/lint", "error") not in old
+
+
+def test_a_running_light_check_keeps_no_vm_when_its_pull_request_becomes_an_unlabelled_draft(tmp_path: Path) -> None:
+    """Review 2 of #889, finding 2.6: the light check of a labelled draft runs; the label is removed - it is stopped in
+    the runner and waits; the label set again starts it under a new key, so the runner does not join the stopped
+    check."""
+    control, link, github, _clock, logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "stopped"}]
+    assert "ci.check_paused number=7 check=lint check_id=ck-000000000001" in logs
+    assert _statuses(github, "agent/lint")[-1] == ("pending", PAUSED)
+    assert [(run.state, run.check_id, run.attempt) for run in control.heads[(REPO, 7)].runs] == [("queued", None, 1)]
+    _tick(control)
+    assert len(link.ops("cancel")) == 1
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint"), (7, SHA, "lint")]
+    assert link.ops("check")[-1]["key"].endswith("/lint#1")
+
+
+def test_a_light_check_a_command_names_runs_on_an_unlabelled_draft(tmp_path: Path) -> None:
+    """Review 2 of #889, finding 2.7: a command naming a light check on a draft without the label `ci` starts it - it
+    is not paused for ever - and it is not stopped while the pull request stays such a draft."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    orders.append(Order(1, 7, SHA, ("lint",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert PAUSED not in [text for _state, text in _statuses(github, "agent/lint")]
+    _tick(control)
+    assert link.ops("cancel") == []
+
+
+def test_a_command_starts_a_light_check_queued_and_paused_on_an_unlabelled_draft(tmp_path: Path) -> None:
+    """Post-merge Review 1 of #895, defect 1 (queued): `lint` is queued on a pull request that then becomes a draft
+    without the label `ci` (paused); `/agent-ci run <sha> lint` starts it."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    link.fits = {"standard": False}
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.fits = {}
+    _tick(control)
+    assert _started(link) == []
+    assert _statuses(github, "agent/lint")[-1] == ("pending", PAUSED)
+    orders.append(Order(1, 7, SHA, ("lint",), WALL + 1))
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert control.heads[(REPO, 7)].runs[0].ordered
+    _tick(control)
+    assert link.ops("cancel") == []  # ordered: not stopped while the pull request stays such a draft
+
+
+def test_a_command_starts_a_light_check_stopped_on_an_unlabelled_draft_again(tmp_path: Path) -> None:
+    """Post-merge Review 1 of #895, defect 1 (running): `lint` runs on a labelled draft, the label is removed and
+    `_pause` stops it; `/agent-ci run <sha> lint` starts it again under its new key."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    _tick(control)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "stopped"}]
+    orders.append(Order(1, 7, SHA, ("lint",), WALL + 1))
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint"), (7, SHA, "lint")]
+    assert link.ops("check")[-1]["key"].endswith("/lint#1")
+    link.finish("ck-000000000001", "cancelled", reason="stopped")
+    link.finish("ck-000000000002")
+    _tick(control)
+    assert _statuses(github, "agent/lint")[-1][0] == "success"
+    assert len(link.ops("cancel")) == 1
+
+
+@pytest.mark.parametrize("ledger", ["with-queued_at", "older-ledger"])
+@pytest.mark.usefixtures("tick_order")
+def test_a_head_resumed_on_an_unlabelled_draft_reports_a_valid_queued_at(tmp_path: Path, ledger: str) -> None:
+    """Review 2 of #895, finding 1: a head followed again after a restart only for its orphan (an unlabelled draft) got
+    no run of its own, so its reports had an empty `queued_at`, which the runner refuses (`area.TIME`; the fake link
+    refuses it the same way). It takes the ledger's time, or now for a ledger that has none."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    queued = control.heads[(REPO, 7)].queued_at
+    data = _ledger(control)
+    assert [entry["queued_at"] for entry in data["heads"]] == [queued]
+    if ledger == "older-ledger":
+        for entry in data["heads"]:
+            del entry["queued_at"]
+        control.ledger.write_text(json.dumps(data), encoding="utf-8")
+    reported = len(link.ops("report"))
+    restarted = _restart(control)
+    _tick(restarted)
+    after = [body["queued_at"] for body in link.ops("report")[reported:]]
+    assert after
+    assert all(TIME.fullmatch(value) for value in after)
+    if ledger == "with-queued_at":
+        assert set(after) == {queued}
+    assert not any(line.startswith("ci.report_refused") for line in logs)
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_a_ledger_without_orders_replays_no_command_after_the_deploy(tmp_path: Path) -> None:
+    """Review 2 of #895, finding 7: a ledger written before the handled commands were kept has no `orders`; the first
+    start after the deploy marks the commands of its first successful and complete read handled without applying
+    them, so `suite` does not start again. A new comment still applies."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    suite = next(f"ck-{i:012x}" for i, body in enumerate(link.ops("check"), 1) if body["check"]["name"] == "suite")
+    link.finish(suite, "failed")
+    _tick(control, poll=False)
+    data = _ledger(control)
+    del data["orders"], data["pending"]  # as a start before #895 wrote it
+    control.ledger.write_text(json.dumps(data), encoding="utf-8")
+    restarted = _restart(control)
+    for _ in range(3):
+        _tick(restarted)
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 1
+    assert "ci.orders_seeded commands=1" in logs
+    assert list(restarted.handled) == [1]
+    assert restarted.seeding == set()
+    orders.append(Order(2, 7, SHA, ("suite",), WALL + 3600 + 1))
+    _tick(restarted)
+    _tick(restarted)
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 2
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_the_seeding_survives_a_restart_before_its_first_read(tmp_path: Path) -> None:
+    """Review 2 of #900, D2: the first start after the deploy finds a ledger without `orders`, but its first read of
+    the commands fails; it writes the repository as still seeding. The next start reads the commands successfully and
+    completely and marks them handled without applying them: `suite`, which ran and failed before the deploy, does
+    not start again."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    suite = next(f"ck-{i:012x}" for i, body in enumerate(link.ops("check"), 1) if body["check"]["name"] == "suite")
+    link.finish(suite, "failed")
+    _tick(control, poll=False)
+    data = _ledger(control)
+    del data["orders"], data["pending"], data["seeding"]  # as a start before #895 wrote it
+    control.ledger.write_text(json.dumps(data), encoding="utf-8")
+    first = _restart(control)
+    reader = first.commands
+
+    async def failing(repository: Any) -> Commands:
+        raise GitHubUnavailable("server_error")
+
+    first.commands = failing
+    _tick(first)
+    assert first.seeding == {REPO}
+    assert _ledger(first)["seeding"] == [REPO]
+    second = _restart(first)
+    second.commands = reader
+    for _ in range(3):
+        _tick(second)
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 1
+    assert "ci.orders_seeded commands=1" in logs
+    assert _ledger(second)["seeding"] == []
+
+
+def test_the_ledger_leaves_out_seeding_that_does_not_fit(tmp_path: Path) -> None:
+    control, _link, _github, _clock, _logs, _orders = _mixed(tmp_path)
+    seeding = [REPO.upper(), "example-org/unknown", 3]
+    control.ledger.write_text(
+        json.dumps({"heads": [], "cancels": {}, "orders": [], "pending": [], "seeding": seeding}), encoding="utf-8"
+    )
+    asyncio.run(control.advance())
+    assert control.seeding == {REPO}
+    other, _link2, _github2, _clock2, _logs2, _orders2 = _mixed(tmp_path / "other")
+    other.ledger.write_text(json.dumps({"heads": [], "cancels": {}, "orders": [], "seeding": "x"}), encoding="utf-8")
+    asyncio.run(other.advance())
+    assert other.seeding == set()
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_seeding_keeps_the_bound_of_the_handled_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_runner.ci import controller as module  # noqa: PLC0415
+
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    monkeypatch.setattr(module, "ORDERS_SEEN_MAX", 2)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.extend(Order(ident, 7, SHA, ("suite",), WALL + 1) for ident in range(1, 4))
+    control.ledger.write_text(json.dumps({"heads": [], "cancels": {}}), encoding="utf-8")  # a ledger before #895
+    _tick(control)
+    assert "ci.orders_seeded commands=3" in logs
+    assert (list(control.seen), list(control.handled)) == ([2, 3], [2, 3])
+    assert "suite" not in [name for _number, _sha, name in _started(link)]
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_a_restart_does_not_attribute_a_draft_whose_light_checks_are_only_paused(tmp_path: Path) -> None:
+    """Review 2 of #895, finding 8: the ledger names only a paused light check of an unlabelled draft (queued, never
+    started, not ordered); after a restart the draft is not attributed and its archive is not fetched (ADR-889 rule 1);
+    the orphan stays in the ledger until the label later starts the check."""
+    control, link, github, _clock, logs, _orders = _mixed(tmp_path)
+    link.fits = {"standard": False}
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert [entry["checks"] for entry in _ledger(control)["heads"]] == [{"lint": None}]
+    pulls, archives = len(link.ops("pull")), len(github.archives)
+    restarted = _restart(control)
+    link.fits = {}
+    _tick(restarted)
+    _tick(restarted)
+    assert len(link.ops("pull")) == pulls
+    assert len(github.archives) == archives
+    assert [orphan.number for orphan in restarted.orphans] == [7]  # kept, not followed
+    assert restarted.heads == {}
+    assert not any(line.startswith("ci.orphan_ended") for line in logs)
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(restarted)
+    _tick(restarted)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert restarted.orphans == []
+
+
+@pytest.mark.parametrize("due", [False, True], ids=["tick-not-due", "tick-due-at-the-first-pull"])
+@pytest.mark.parametrize("way", ["label", "command"])
+@pytest.mark.usefixtures("tick_order")
+def test_a_stopped_light_check_restarts_under_its_new_key_after_a_restart(tmp_path: Path, way: str, due: bool) -> None:
+    """Review 1 of #900: `lint` runs on a labelled draft, the label is removed and `_pause` stops it (`attempts`
+    {lint: 1}); the controller restarts; the label set again (or a command naming `lint`) starts it under
+    `.../lint#1`, so the runner never joins the stopped check (its key is kept for `KEEP_S`). Review 1 pass 2 of #900:
+    also when the clock passed `TICK_S` before that poll, so the service's tick runs right after the first pull request
+    (`_between`), before the poll settles the orphans - `_grow` adopts the orphan before it creates the run."""
+    control, link, github, clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    _tick(control)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "stopped"}]
+    assert [entry["attempts"] for entry in _ledger(control)["heads"]] == [{"lint": 1}]
+    restarted = _restart(control)
+    _tick(restarted)
+    assert [orphan.attempts for orphan in restarted.orphans] == [(("lint", 1),)]
+    if way == "label":
+        github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    else:
+        orders.append(Order(1, 7, SHA, ("lint",), WALL + 3600 + 1))
+    if due:
+        clock[0] += TICK_S + 1
+    _tick(restarted)
+    _tick(restarted)
+    assert [body["key"].rsplit("/", 1)[1] for body in link.ops("check")] == ["lint", "lint#1"]
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_an_orphan_of_a_followed_head_under_the_same_definition_is_adopted_not_ended(tmp_path: Path) -> None:
+    """The orphan of a head this start already follows under the same definition (its acceptance took no orphan, for
+    example because the orphan arrived after it) stays until the head's next `_grow` takes it over: its started heavy
+    check is followed, not cancelled and not started again."""
+    control, link, github, _clock, logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    _tick(control)
+    head = control.heads[(REPO, 7)]
+    control.orphans = [Orphan(REPO, 7, SHA, head.version, (("suite", "ck-0000000000aa"),), ordered=("suite",))]
+    link.results["ck-0000000000aa"] = {"state": "running"}
+    _tick(control)
+    assert control.orphans == []
+    assert [(run.check.name, run.state, run.check_id) for run in head.runs if run.check.name == "suite"] == [
+        ("suite", "running", "ck-0000000000aa")
+    ]
+    assert link.ops("cancel") == []
+    assert "suite" not in [name for _number, _sha, name in _started(link)]
+    assert not any(line.startswith("ci.orphan_ended") for line in logs)
+
+
+def test_a_stopped_attempt_is_audited_and_waits_from_its_stop(tmp_path: Path) -> None:
+    """Review 2 of #895, observation 2: the attempt `_pause` stops is audited `ended` (`cancelled`, `stopped`) like
+    every check that ends, and the next attempt counts its wait from the stop."""
+    control, link, github, clock, _logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    _tick(control)
+    clock[0] += 50.0
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    ended = [audit["detail"] for audit in link.audits if audit["detail"]["stage"] == "ended"]
+    assert [(detail["result"], detail["reason"]) for detail in ended] == [("cancelled", "stopped")]
+    run = control.heads[(REPO, 7)].runs[0]
+    assert (run.state, run.reason, run.audited, run.queued_at) == ("queued", None, False, clock[0])
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    _tick(control)
+    link.finish("ck-000000000002")
+    _tick(control, poll=False)
+    ended = [audit["detail"] for audit in link.audits if audit["detail"]["stage"] == "ended"]
+    assert [detail["result"] for detail in ended] == ["cancelled", "passed"]
+
+
+def test_a_command_does_not_start_a_check_that_ended_again(tmp_path: Path) -> None:
+    """The command marks only open runs: a light check that passed on the head is not started twice."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    _tick(control)
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    orders.append(Order(1, 7, SHA, ("lint",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert not control.heads[(REPO, 7)].runs[0].ordered
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_a_restart_keeps_what_a_command_ordered_and_how_often_a_check_was_stopped(tmp_path: Path) -> None:
+    """The ledger keeps `ordered` and `attempts`: a light check a command ordered on an unlabelled draft stays ordered
+    after a restart, and a stopped light check starts after a restart under its new key."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    link.fits = {"standard": False}
+    github.open = [Pull(7, SHA, "develop", draft=True), Pull(8, SHA, "develop", draft=True, labels=("ci",))]
+    orders.append(Order(1, 7, SHA, ("lint",), WALL + 1))
+    _tick(control)
+    control.heads[(REPO, 8)].runs[0].attempt = 2  # stopped twice before
+    _tick(control)
+    entries = {entry["number"]: entry for entry in _ledger(control)["heads"]}
+    assert (entries[7]["ordered"], entries[8]["attempts"]) == (["lint"], {"lint": 2})
+    restarted = _restart(control)
+    _tick(restarted)
+    link.fits = {}
+    _tick(restarted)
+    keys = sorted((body["head"]["number"], body["key"].rsplit("/", 1)[1]) for body in link.ops("check"))
+    assert keys == [(7, "lint"), (8, "lint#2")]
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_a_handled_command_is_forgotten_once_the_read_no_longer_returns_it(tmp_path: Path) -> None:
+    """A handled command stays in the ledger while the read of the newest comments returns it - also when its head is
+    no longer the head - and a failed read forgets nothing; once a complete read no longer returns it, it is
+    forgotten."""
+    control, _link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert list(control.handled) == [1]
+    github.open = [Pull(7, NEW, "develop")]
+    _tick(control)
+    assert list(control.handled) == [1]  # its head may come back (a push back, a reopen)
+    reader = control.commands
+
+    async def failing(repository: Any) -> Commands:
+        raise GitHubUnavailable("server_error")
+
+    control.commands = failing
+    _tick(control)
+    assert list(control.handled) == [1]
+    control.commands = reader
+    orders.clear()  # the comment fell out of the newest 100
+    _tick(control)
+    assert control.handled == {}
+    assert _ledger(control)["orders"] == []
+    assert 1 in control.seen  # still not applied again in this start
+
+
+@pytest.mark.parametrize("way", ["closed-and-reopened", "pushed-over-and-back"])
+@pytest.mark.usefixtures("tick_order")
+def test_a_restart_never_replays_a_command_whose_head_comes_back(tmp_path: Path, way: str) -> None:
+    """Post-merge Review 1 of #895, defect 2: `suite` was ordered and failed; the pull request is closed (or its head
+    pushed over), the controller restarts, and the pull request is reopened with the same head (or the head pushed back)
+    while the comment is still among the newest 100: `suite` does not start a second time without a new comment."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    suite = next(f"ck-{i:012x}" for i, body in enumerate(link.ops("check"), 1) if body["check"]["name"] == "suite")
+    link.finish(suite, "failed")
+    _tick(control, poll=False)
+    github.open = [] if way == "closed-and-reopened" else [Pull(7, NEW, "develop")]
+    _tick(control)
+    restarted = _restart(control)
+    _tick(restarted)
+    github.open = [Pull(7, SHA, "develop")]
+    for _ in range(3):
+        _tick(restarted)
+    assert [name for _number, sha, name in _started(link) if sha == SHA].count("suite") == 1
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_the_ledger_leaves_out_commands_that_do_not_fit(tmp_path: Path) -> None:
+    control, _link, _github, _clock, _logs, _orders = _mixed(tmp_path)
+    good = {"id": 5, "repo": REPO.upper(), "number": 7, "sha": SHA, "names": ["suite"]}
+    orders = [
+        good,
+        "not an object",
+        {**good, "id": True},
+        {**good, "id": "6"},
+        {**good, "id": 6, "repo": "example-org/unknown"},
+        {**good, "id": 6, "repo": 3},
+        {**good, "id": 6, "number": True},
+        {**good, "id": 6, "number": 0},
+        {**good, "id": 6, "sha": "x"},
+        {**good, "id": 6, "names": "suite"},
+        {**good, "id": 6, "names": ["Bad Name"]},
+        {**good, "id": 6, "names": [3]},
+    ]
+    pending = [
+        {"repo": REPO, "number": 8, "sha": SHA, "names": ["*"]},
+        {"repo": REPO, "number": 9, "sha": SHA, "names": []},
+        {"repo": "example-org/unknown", "number": 9, "sha": SHA, "names": ["suite"]},
+        "not an object",
+    ]
+    text = json.dumps({"heads": [], "cancels": {}, "orders": orders, "pending": pending})
+    control.ledger.write_text(text, encoding="utf-8")
+    asyncio.run(control.advance())
+    assert control.handled == {5: (REPO, 7, SHA, ("suite",))}
+    assert control.seen == {5: None}
+    assert control.pending == {(REPO, 8): (SHA, {"*"})}
 
 
 def _gate(github: Any, version: str) -> str | None:
@@ -338,6 +888,7 @@ def _gate(github: Any, version: str) -> str | None:
 
 
 @pytest.mark.parametrize("statuses", ["aggregate", "both"])
+@pytest.mark.usefixtures("tick_order")
 def test_a_failed_heavy_check_keeps_blocking_after_a_restart_that_lost_its_command(
     tmp_path: Path, statuses: str
 ) -> None:
@@ -370,6 +921,7 @@ def test_a_failed_heavy_check_keeps_blocking_after_a_restart_that_lost_its_comma
     assert _statuses(github, "agent/suite")[-1][0] == "failure"
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_heavy_check_running_at_a_restart_comes_back_from_the_ledger_without_its_command(tmp_path: Path) -> None:
     """The restarted controller no longer reads the command, but the ledger names the heavy check the earlier start
     had started: it is followed again and ends with its result, so neither `agent/suite` nor `agent/ci` stays
@@ -395,6 +947,7 @@ def test_a_heavy_check_running_at_a_restart_comes_back_from_the_ledger_without_i
     assert _aggregates(github)[-1][0] == "failure"
 
 
+@pytest.mark.usefixtures("tick_order")
 def test_a_heavy_check_running_at_a_restart_gets_its_final_status(tmp_path: Path) -> None:
     """Per check: a heavy check that runs while the controller restarts is followed again and ends with its result,
     instead of staying `pending`."""
@@ -496,7 +1049,7 @@ def test_a_failed_read_of_the_commands_and_the_bound_of_the_handled_ones(
     control, link, github, _clock, logs, orders = _mixed(tmp_path)
     github.open = [Pull(7, SHA, "develop")]
 
-    async def failing(repository: Any) -> list[Order]:
+    async def failing(repository: Any) -> Commands:
         raise GitHubUnavailable("rate_limited")
 
     reader = control.commands
@@ -508,8 +1061,12 @@ def test_a_failed_read_of_the_commands_and_the_bound_of_the_handled_ones(
     monkeypatch.setattr(module, "ORDERS_SEEN_MAX", 2)
     orders.extend(Order(ident, 9, SHA, (), WALL + 1) for ident in range(1, 5))
     _tick(control)
-    assert list(control.seen) == [3, 4]  # the oldest handled commands are forgotten first
+    assert list(control.dropped) == [3, 4]  # the oldest commands for no current head are forgotten first
+    assert control.seen == {}  # none of them was applied
     assert link.ops("check")[-1]["check"]["name"] == "lint"
+    orders.extend(Order(ident, 7, SHA, ("suite",), WALL + 2) for ident in range(5, 8))
+    _tick(control)
+    assert list(control.handled) == [6, 7]  # those of a current head as well
 
 
 def test_an_unknown_kind_is_refused() -> None:
@@ -560,10 +1117,32 @@ def test_the_command_names_one_head_and_optional_checks() -> None:
     assert order_of(_comment(f"/agent-ci run {SHA[:12]}")) is None  # the full head SHA only
     assert order_of(_comment(f"text /agent-ci run {SHA}")) is None  # a line of its own
     assert COMMAND.search(f"/agent-ci run {SHA} Suite") is None
-    assert order_of("not an object") is None
-    assert order_of({**_comment(f"/agent-ci run {SHA}"), "created_at": "never"}) is None
-    assert order_of({**_comment(f"/agent-ci run {SHA}"), "id": True}) is None
-    assert order_of({**_comment(f"/agent-ci run {SHA}"), "issue_url": "https://example.test/pulls/x"}) is None
+    assert order_of({"body": "no command"}) is None  # a comment without the command needs no other field
+
+
+COMMAND_BODY = f"/agent-ci run {SHA}"
+WRONG_SHAPES: dict[str, object] = {
+    "no object": "not an object",
+    "no body": {**_comment(COMMAND_BODY), "body": None},
+    "time": {**_comment(COMMAND_BODY), "created_at": "never"},
+    "no time": {key: value for key, value in _comment(COMMAND_BODY).items() if key != "created_at"},
+    "boolean id": {**_comment(COMMAND_BODY), "id": True},
+    "no id": {key: value for key, value in _comment(COMMAND_BODY).items() if key != "id"},
+    "pull url": {**_comment(COMMAND_BODY), "issue_url": "https://example.test/pulls/x"},
+    "no url": {**_comment(COMMAND_BODY), "issue_url": None},
+    "no user": {**_comment(COMMAND_BODY), "user": None},
+    "no login": {**_comment(COMMAND_BODY), "user": {"type": "User", "id": 1}},
+    "no type": {**_comment(COMMAND_BODY), "user": {"login": "person", "id": 1}},
+    "bot without login": {**_comment(COMMAND_BODY), "user": {"type": "Bot", "id": 1}},
+}
+
+
+@pytest.mark.parametrize("shape", sorted(WRONG_SHAPES))
+def test_a_comment_of_the_wrong_shape_cannot_be_judged(shape: str) -> None:
+    """Review 2 of #900 at f6aa0dd7: a comment `order_of` cannot judge - it may be a command - raises instead of
+    reading as no command, so the read of the commands is incomplete (`Commands.unjudged`)."""
+    with pytest.raises(ValueError, match="comment"):
+        order_of(WRONG_SHAPES[shape])
 
 
 def test_the_app_reads_the_commands_and_the_write_access_of_their_authors() -> None:
@@ -615,14 +1194,154 @@ def test_the_app_reads_the_commands_and_the_write_access_of_their_authors() -> N
     app = AppGitHub(settings, lambda: PEM, transport=httpx.MockTransport(handler), wall=lambda: NOW, sleep=sleep)
     repository = settings.repositories[0]
     found = asyncio.run(app.orders(repository))
-    assert [(order.comment_id, order.number, order.sha, order.names) for order in found] == [
+    assert [(order.comment_id, order.number, order.sha, order.names) for order in found.orders] == [
         (1, 7, SHA, ("suite",)),
         (4, 7, SHA, ("suite",)),
         (5, 7, SHA, ("suite",)),
     ]
+    assert found.complete
     assert asked == ["sort=created&direction=desc&per_page=100", "writer", "reader", "stranger", "admin"]
+    # a comment that cannot be judged fails only itself (Review 1 of #900 at b4030829)
+    answer["comments"] = [
+        {**comment(9, "writer"), "user": None},
+        comment(8, "writer"),
+        "not an object",
+        {**comment(10, "writer"), "id": True},  # no numeric ID: named as None
+    ]
+    found = asyncio.run(app.orders(repository))
+    assert [order.comment_id for order in found.orders] == [8]
+    assert found.unjudged == (9, None, None)
+    assert not found.complete
     answer["comments"] = [comment(7, "broken")]
     with pytest.raises(GitHubUnavailable):
         asyncio.run(app.orders(repository))
     answer["comments"] = {"message": "not a list"}
-    assert asyncio.run(app.orders(repository)) == []
+    with pytest.raises(GitHubUnavailable):
+        asyncio.run(app.orders(repository))
+
+
+PERMISSIONS: dict[str, object] = {
+    "permission not an object": ["write"],
+    "permission without its field": {"message": "x"},
+    "permission not a text": {"permission": None},
+}
+
+
+@pytest.mark.parametrize("broken", ["comments not a list", "comment without its author", *PERMISSIONS])
+def test_an_answer_of_the_wrong_shape_forgets_and_seeds_nothing(tmp_path: Path, broken: str) -> None:
+    """Review 2 of #900 at 566c352a and f6aa0dd7: a 2xx answer of the comments that is no list, or an author's
+    permission that is no object with a `permission` text, is no read (`invalid_response`); a command comment without
+    its author's login makes the read incomplete (`ci.order_unjudged`, Review 1 of #900 at b4030829). Either way the
+    handled command stays in the ledger and the repository stays seeding, so no restart applies an old command
+    again."""
+    from .test_github import NOW, PEM, _github  # noqa: PLC0415
+
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert list(control.handled) == [1]
+    double = _github()
+    writer: dict[str, object] = {"login": "writer", "type": "User", "id": 1}
+    if broken == "comment without its author":
+        del writer["login"]
+    comments = [{**_comment(f"/agent-ci run {SHA} suite"), "id": 1, "user": writer}]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == f"/repos/{REPO}/issues/comments":
+            return httpx.Response(200, json={"message": "x"} if broken == "comments not a list" else comments)
+        if path.startswith(f"/repos/{REPO}/collaborators/"):
+            return httpx.Response(200, json=PERMISSIONS[broken])
+        status, headers, body = double.handle(
+            request.method, path, dict(request.headers), request.url.query.decode(), request.content
+        )
+        return httpx.Response(status, headers=headers, content=body)
+
+    async def sleep(_seconds: float) -> None:
+        return None
+
+    app = AppGitHub(config(), lambda: PEM, transport=httpx.MockTransport(handler), wall=lambda: NOW, sleep=sleep)
+    control.commands = app.orders
+    control.seeding = {REPO}
+    _tick(control)
+    assert list(control.handled) == [1]
+    assert control.seeding == {REPO}
+    assert _ledger(control)["seeding"] == [REPO]
+    if broken == "comment without its author":
+        assert "ci.order_unjudged comment=1" in logs
+    else:
+        assert "ci.github_failed call=orders error=invalid_response" in logs
+
+
+def _reading(control: Controller, read: list[Commands]) -> None:
+    """The controller's read of the commands answers `read[0]` (the test changes it between ticks)."""
+
+    async def commands(repository: Any) -> Commands:
+        return read[0]
+
+    control.commands = commands
+
+
+def test_a_comment_that_cannot_be_judged_stops_no_other_command_and_forgets_nothing(tmp_path: Path) -> None:
+    """Review 1 of #900 at b4030829: a comment the read cannot judge (GitHub's schema allows `user: null`) fails only
+    itself. A newer well-formed command still applies; the handled command the incomplete read no longer returns is
+    not forgotten; each such comment is logged once. Only a complete read forgets."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert list(control.handled) == [1]
+    read = [Commands((Order(3, 7, SHA, ("e2e",), WALL + 3),), unjudged=(2, None))]
+    _reading(control, read)
+    for _ in range(3):
+        _tick(control)
+    assert [name for _number, _sha, name in _started(link)] == ["lint", "suite", "e2e"]
+    assert sorted(control.handled) == [1, 3]  # 1 is not forgotten: the read was incomplete
+    assert logs.count("ci.order_unjudged comment=2") == 1
+    assert logs.count("ci.order_unjudged comment=unknown") == 1
+    read[0] = Commands((Order(3, 7, SHA, ("e2e",), WALL + 3),))
+    _tick(control)
+    assert list(control.handled) == [3]  # a complete read forgets what it no longer returns
+
+
+def test_the_unjudged_comments_keep_their_bound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """At most `ORDERS_SEEN_MAX` unjudged comments are remembered, oldest out first; a forgotten one is logged again."""
+    from agent_runner.ci import controller as module  # noqa: PLC0415
+
+    monkeypatch.setattr(module, "ORDERS_SEEN_MAX", 2)
+    control, _link, github, _clock, logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    read = [Commands(unjudged=(1, 2, 3))]
+    _reading(control, read)
+    _tick(control)
+    assert list(control.unjudged) == [2, 3]
+    _tick(control)
+    assert logs.count("ci.order_unjudged comment=1") == 2  # 1 had left the bound
+
+
+def test_a_seeding_repository_applies_nothing_from_an_incomplete_read_and_keeps_seeding(tmp_path: Path) -> None:
+    """Review 1 of #900 at b4030829: while a repository is seeding, a read with a comment it cannot judge applies no
+    command and ends no seeding (the unjudged comment may be an old command); the next complete read seeds."""
+    control, link, github, _clock, logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    control.seeding = {REPO}
+    read = [Commands((Order(3, 7, SHA, ("suite",), WALL + 3),), unjudged=(2,))]
+    _reading(control, read)
+    for _ in range(3):
+        _tick(control)
+    assert "suite" not in [name for _number, _sha, name in _started(link)]
+    assert control.seeding == {REPO}
+    assert _ledger(control)["seeding"] == [REPO]
+    assert control.handled == {}
+    assert not any(line.startswith("ci.orders_seeded") for line in logs)
+    assert logs.count("ci.order_unjudged comment=2") == 1
+    read[0] = Commands((Order(3, 7, SHA, ("suite",), WALL + 3),))
+    _tick(control)
+    _tick(control)
+    assert control.seeding == set()
+    assert list(control.handled) == [3]
+    assert "suite" not in [name for _number, _sha, name in _started(link)]

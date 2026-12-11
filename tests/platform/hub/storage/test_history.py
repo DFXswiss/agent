@@ -1,0 +1,687 @@
+"""U-HUB-storage (E-66): what the hub deletes or overwrites is kept (`agent_hub.storage.history`, migrations
+`20261210092540_row_history` and `20261210092541_removed_archives`).
+
+- the catalog: the triggers of `hub.keep_row()` equal `HISTORY`, every archive twin equals its live table, and every
+  table of the schema is in exactly one of `HISTORY`, `ARCHIVED`, `EXEMPT`, the append-only tables or the keep tables;
+- the static guard: every `DELETE FROM hub.<t>`, `ON CONFLICT ... DO UPDATE` and `SET <col> = NULL` of `src/agent_hub`
+  names a table that `HISTORY` (for that operation and column), `ARCHIVED` or `EXEMPT` covers;
+- the trigger itself on real rows: what an update and a delete keep, the selection kinds, secrets and digests;
+- the keep tables refuse every change, for the owner as well, and the writer may only read them.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import re
+import secrets
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+from psycopg import sql
+from psycopg.types.json import Jsonb
+
+from agent_hub.storage import history
+from agent_hub.storage.history import (
+    ARCHIVED,
+    CLASSES,
+    EXEMPT,
+    HISTORY,
+    KEEP_TABLES,
+    RESOLVED_KINDS,
+    SEL_KINDS,
+    Kept,
+)
+from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, uuid7
+
+ROOT = Path(__file__).resolve().parents[4]
+SOURCE = ROOT / "src" / "agent_hub"
+Connection = psycopg.Connection[Any]
+
+# --- the catalog ---------------------------------------------------------------------------------------------------
+
+
+def _tables(connection: Connection) -> set[str]:
+    rows = connection.execute(
+        "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " WHERE n.nspname = 'hub' AND c.relkind = 'r'"
+    ).fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def _triggers(connection: Connection, function: str) -> dict[tuple[str, str], tuple[int, tuple[str, ...], str]]:
+    rows = connection.execute(
+        "SELECT c.relname, t.tgname, t.tgtype, t.tgargs, t.tgnargs, pg_get_triggerdef(t.oid) FROM pg_trigger t"
+        " JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'hub' AND p.proname = %s",
+        (function,),
+    ).fetchall()
+    found = {}
+    for table, name, kind, raw, count, definition in rows:
+        arguments = tuple(part.decode() for part in bytes(raw).split(b"\0")[:count])
+        found[(str(table), str(name))] = (int(kind), arguments, str(definition))
+    return found
+
+
+def _columns(connection: Connection, table: str) -> list[tuple[str, str, bool]]:
+    rows = connection.execute(
+        "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull FROM pg_attribute a"
+        " WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum",
+        (f"hub.{table}",),
+    ).fetchall()
+    return [(str(name), str(kind), bool(notnull)) for name, kind, notnull in rows]
+
+
+def _events(kept: Kept) -> int:
+    # tgtype bits: 1 row, 2 before (absent: after), 8 delete, 16 update
+    before = 2 if kept.timing == "BEFORE" else 0
+    return 1 | before | (8 if kept.covers_delete() else 0) | (16 if kept.covers_update() else 0)
+
+
+def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
+    found = _triggers(owner, "keep_row")
+    expected = {(table, f"{table}_{kept.suffix}"): kept for table, triggers in HISTORY.items() for kept in triggers}
+    assert set(found) == set(expected)
+    for (table, name), kept in expected.items():
+        kind, arguments, definition = found[(table, name)]
+        assert kind == _events(kept), name
+        assert arguments == kept.arguments(), name
+        if kept.when:
+            literal = re.search(r"'[^']*'", kept.when)
+            assert literal is not None
+            assert f"WHEN ((old.{kept.when.split('.')[1].split(' ')[0]}" in definition, definition
+            assert literal.group(0) in definition, definition
+        else:
+            assert " WHEN " not in definition, definition
+        assert kept.columns() <= {column for column, _, _ in _columns(owner, table)}, table
+        for sel_kind, _ in kept.sel:
+            assert sel_kind.startswith("=") or sel_kind in {*RESOLVED_KINDS, *SEL_KINDS}, (table, sel_kind)
+            assert sel_kind != "none", table  # `none` is the trigger's own result, never a table's choice
+    # `hub` only where a table names it: the hub-wide tables
+    hub_wide = {table for table, found in HISTORY.items() for kept in found for kind, _ in kept.sel if kind == "hub"}
+    assert hub_wide == {"community_member", "community_moderator", "community_request"}
+    assert history.trigger_names()["credential"] == ("credential_history_rules", "credential_history")
+    # only the credential records run before the change (their cascade children name their owner through them)
+    assert {table for table, found in HISTORY.items() for kept in found if kept.timing != "AFTER"} == {"credential"}
+
+
+def test_every_table_is_kept_exempt_or_append_only(owner: Connection) -> None:
+    tables = _tables(owner)
+    append_only = {table for table, _ in _triggers(owner, "refuse_change")}
+    groups = [set(HISTORY), set(ARCHIVED), set(EXEMPT), append_only - set(KEEP_TABLES), set(KEEP_TABLES)]
+    assert set(KEEP_TABLES) <= append_only
+    assert set().union(*groups) == tables
+    assert sum(len(group) for group in groups) == len(tables)  # each table in exactly one
+    assert {kind for kind, _ in EXEMPT.values()} <= set(CLASSES)
+    assert all(reason for _, reason in EXEMPT.values())
+
+
+def test_every_archive_twins_its_live_table(owner: Connection) -> None:
+    removal = _triggers(owner, "context_object_removed")
+    assert set(removal) == {("context_object", "context_object_removed")}
+    for table in ARCHIVED:
+        live = _columns(owner, table)
+        archive = _columns(owner, f"{table}_removed")
+        assert archive[:2] == [("removed_seq", "bigint", True), ("removed_at", "timestamp with time zone", True)]
+        assert archive[2:] == [(name, kind, False) for name, kind, _ in live], table
+        kind, arguments, _ = _triggers(owner, f"{table}_removed")[(table, f"{table}_removed")]
+        assert (kind, arguments) == (1 | 8, ())  # after delete, for each row
+        constraints = owner.execute(
+            "SELECT contype FROM pg_constraint WHERE conrelid = %s::regclass ORDER BY contype",
+            (f"hub.{table}_removed",),
+        ).fetchall()
+        assert constraints == [("p",)], table  # the primary key only: no foreign key, no check
+        identity = owner.execute(
+            "SELECT attidentity FROM pg_attribute WHERE attrelid = %s::regclass AND attname = 'removed_seq'",
+            (f"hub.{table}_removed",),
+        ).fetchone()
+        assert identity == ("a",)
+    definers = owner.execute(
+        "SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'hub'"
+        " AND p.prosecdef AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp'] ORDER BY 1"
+    ).fetchall()
+    assert {row[0] for row in definers} >= {"keep_row", *(f"{table}_removed" for table in ARCHIVED)}
+
+
+# --- the static guard ----------------------------------------------------------------------------------------------
+
+DELETE = re.compile(r"\bDELETE\s+FROM\s+hub\.(\w+)", re.IGNORECASE)
+DYNAMIC_DELETE = re.compile(r"\bDELETE\s+FROM\s+hub\.\{", re.IGNORECASE)
+UPSERT = re.compile(
+    r"\bINSERT\s+INTO\s+hub\.(\w+)\b(?:(?!\bINSERT\s+INTO\b).)*?\bON\s+CONFLICT\b[^;]*?\bDO\s+UPDATE\b",
+    re.IGNORECASE | re.DOTALL,
+)
+UPDATE = re.compile(
+    r"\bUPDATE\s+hub\.(\w+)\b(?:\s+(?:AS\s+)?\w+)?\s+SET\b(.*?)(?=\bWHERE\b|\bRETURNING\b|\bFROM\b|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+NULLED = re.compile(r"(\w+)\s*=\s*NULL\b", re.IGNORECASE)
+NEVER_REMOVED = frozenset({"kept", "additive"})
+DYNAMIC = {
+    # the restore replaces the seeded rows of an empty database by exported ones (`TableRule.seeded`)
+    "backup/restore.py": "seeded tables only",
+}
+
+
+def _text(node: ast.AST) -> str | None:
+    """The SQL text of a string node: constants, f-strings (`{}` for a value) and `+` of strings."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(str(part.value) if isinstance(part, ast.Constant) else "{}" for part in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _text(node.left), _text(node.right)
+        return None if left is None and right is None else (left or "") + (right or "")
+    return None
+
+
+def scan(text: str) -> set[tuple[str, str, str]]:
+    """`(operation, table, column)` of every delete, upsert and SET NULL of one SQL text (column "" but for null)."""
+    found = {("delete", table, "") for table in DELETE.findall(text)}
+    found |= {("update", table, "") for table in UPSERT.findall(text)}
+    for match in UPDATE.finditer(text):
+        found |= {("null", match.group(1), column) for column in NULLED.findall(match.group(2))}
+    return found
+
+
+def covered(operation: str, table: str, column: str) -> bool:
+    """Whether `HISTORY`, `ARCHIVED` or `EXEMPT` keeps what the operation loses. A table the hub never deletes or
+    overwrites (`kept`) or only adds to (`additive`) takes no delete and no SET NULL: only its additive upserts."""
+    if table in EXEMPT and EXEMPT[table][0] in NEVER_REMOVED:
+        return operation == "update"
+    if table in ARCHIVED or table in EXEMPT:
+        return True
+    for kept in HISTORY.get(table, ()):
+        if operation == "delete" and kept.covers_delete():
+            return True
+        if operation == "update" and kept.covers_update():
+            return True
+        if operation == "null" and kept.covers_update():
+            return not kept.watched or column in kept.watched or column in kept.excluded
+    return False
+
+
+def sources() -> dict[str, set[tuple[str, str, str]]]:
+    found: dict[str, set[tuple[str, str, str]]] = {}
+    for path in sorted(SOURCE.rglob("*.py")):
+        name = path.relative_to(SOURCE).as_posix()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            text = _text(node)
+            if text is None:
+                continue
+            found.setdefault(name, set()).update(scan(text))
+            if DYNAMIC_DELETE.search(text):
+                found[name].add(("dynamic", "", ""))
+    return found
+
+
+def test_every_delete_and_overwrite_of_the_hub_is_kept() -> None:
+    missing = []
+    dynamic = set()
+    for name, operations in sources().items():
+        for operation, table, column in operations:
+            if operation == "dynamic":
+                dynamic.add(name)
+            elif not covered(operation, table, column):
+                missing.append((name, operation, table, column))
+    assert missing == []
+    assert dynamic == set(DYNAMIC)
+    # the scan finds the known places (a scan that finds nothing would pass as well)
+    found = {(table, operation) for operations in sources().values() for operation, table, _ in operations}
+    known = {("passkey", "delete"), ("quota_snapshot", "update"), ("invite", "null"), ("metric_sample", "delete")}
+    assert known <= found
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("DELETE FROM hub.agent WHERE id = %s", {("delete", "agent", "")}),
+        ("delete from hub.vm", {("delete", "vm", "")}),
+        (
+            "INSERT INTO hub.vm (id) VALUES (%s) ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state",
+            {("update", "vm", "")},
+        ),
+        ("INSERT INTO hub.vm (id) VALUES (%s) ON CONFLICT DO NOTHING", set()),
+        ("UPDATE hub.vm v SET upgrade = NULL, state = %s WHERE id = %s", {("null", "vm", "upgrade")}),
+        ("UPDATE hub.invite SET registered_user = NULL RETURNING id", {("null", "invite", "registered_user")}),
+        ("UPDATE hub.vm SET state = %s FROM hub.device d WHERE x = NULL", set()),
+    ],
+)
+def test_the_scan(text: str, expected: set[tuple[str, str, str]]) -> None:
+    assert scan(text) == expected
+
+
+def test_the_coverage_rule() -> None:
+    assert covered("delete", "metric_sample", "")  # archived
+    assert covered("delete", "request_nonce", "")  # archived (the replay window)
+    assert covered("delete", "push_key", "")  # exempt: a secret
+    # a table the hub never removes from takes no delete and no SET NULL, only its additive upsert
+    for table in ("usage_daily", "operation", "ui_health_daily"):
+        assert not covered("delete", table, ""), table
+        assert not covered("null", table, "x"), table
+        assert covered("update", table, ""), table
+    assert not covered("delete", "device_presence", "")  # update only: 0095 keeps its deletes
+    assert covered("update", "device_presence", "")
+    assert not covered("update", "ceremony_of_tests", "")  # unknown
+    assert covered("null", "agent", "user_ct")  # an excluded secret
+    assert covered("null", "pr_link_watch", "told_key")  # watched
+    assert not covered("null", "pr_link_watch", "polled_at")
+    assert covered("null", "vm", "upgrade")  # every column watched
+    assert not covered("delete", "nothing", "")
+    sample = ast.parse("x = 'DELETE FROM ' + 'hub.vm' + name\ny = f'DELETE FROM hub.{t}'\nz = 1 + 2")
+    texts = [_text(node.value) for node in sample.body if isinstance(node, ast.Assign)]
+    assert texts == ["DELETE FROM hub.vm", "DELETE FROM hub.{}", None]
+
+
+# --- the trigger on real rows --------------------------------------------------------------------------------------
+
+
+def _history(connection: Connection, table: str) -> list[tuple[str, dict[str, Any], dict[str, Any], str, UUID | None]]:
+    rows = connection.execute(
+        "SELECT op, row_key, old_values, sel_kind, sel_id FROM hub.row_history WHERE table_name = %s"
+        " ORDER BY changed_at, id",
+        (table,),
+    ).fetchall()
+    return [(str(op), key, values, str(kind), sel) for op, key, values, kind, sel in rows]
+
+
+def _principal(connection: Connection, kind: str = "user") -> UUID:
+    principal = uuid7()
+    connection.execute(
+        "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, %s, %s)", (principal, kind, FIXED_NOW)
+    )
+    return principal
+
+
+def _org(connection: Connection) -> UUID:
+    org, wg, founder = uuid7(), uuid7(), uuid7()
+    connection.execute(
+        "INSERT INTO hub.org (id, private, platform_access, default_wg, created_by, created_at, log_head_seq,"
+        " log_head_hash, rotation_pending) VALUES (%s, false, false, %s, %s, %s, 0, %s, '[]')",
+        (org, wg, founder, FIXED_NOW, "a" * 64),
+    )
+    return org
+
+
+def test_an_update_keeps_the_changed_watched_columns_and_a_delete_the_row(writer: Connection) -> None:
+    user = _principal(writer)
+    subscription = uuid7()
+    endpoint = "https://push.example/endpoint"
+    writer.execute(
+        "INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at, updated_at)"
+        " VALUES (%s, %s, %s, 'google', %s, %s, 'en', %s, %s)",
+        (subscription, user, endpoint, bytes(65), bytes(16), FIXED_NOW, FIXED_NOW),
+    )
+    writer.execute("UPDATE hub.push_subscription SET last_used_at = %s", (FIXED_NOW,))  # not watched
+    writer.execute("UPDATE hub.push_subscription SET auth = %s", (bytes([1] * 16),))  # a secret only
+    assert _history(writer, "push_subscription") == []
+    writer.execute("UPDATE hub.push_subscription SET lang = 'de', auth = %s", (bytes([2] * 16),))
+    writer.execute("DELETE FROM hub.push_subscription")
+    kept = _history(writer, "push_subscription")
+    assert [row[0] for row in kept] == ["update", "delete"]
+    assert kept[0][1:] == ({"id": str(subscription)}, {"lang": "en"}, "user", user)
+    deleted = kept[1][2]
+    assert deleted["endpoint_sha256"] == hashlib.sha256(endpoint.encode()).hexdigest()
+    assert {"endpoint", "p256dh", "auth"}.isdisjoint(deleted)
+    assert (deleted["lang"], deleted["service"], deleted["user_id"]) == ("de", "google", str(user))
+
+
+def test_the_selection_kinds(writer: Connection) -> None:
+    org = _org(writer)
+    user = _principal(writer)
+    device = _principal(writer, "device")
+    writer.execute("DELETE FROM hub.principal WHERE id = ANY(%s)", ([user, device],))
+    assert {(row[3], row[4]) for row in _history(writer, "principal")} == {("user", user), ("device", device)}
+    # key wraps: `=scope`, the credential key of a user counts as the user's
+    for scope, scope_id in (("cred", user), ("org", org)):
+        writer.execute(
+            "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+            " VALUES (%s, %s, 1, %s, %s, %s, %s, %s)",
+            (scope, scope_id, user, bytes(80), user, bytes(64), FIXED_NOW),
+        )
+    writer.execute("DELETE FROM hub.key_wrap")
+    wraps = _history(writer, "key_wrap")
+    assert sorted((row[3], row[4]) for row in wraps) == sorted([("user", user), ("org", org)])
+    assert all("wrap" not in row[2] and row[2]["sig"] for row in wraps)
+    # an invitation of the platform belongs to the whole hub
+    writer.execute(
+        "INSERT INTO hub.invite (id, scope, kind, created_at, expires_at, package_ct) VALUES"
+        " ('platform-invite', 'platform', 'user', %s, %s, %s)",
+        (FIXED_NOW, FIXED_NOW + timedelta(days=1), b"sealed"),
+    )
+    writer.execute("DELETE FROM hub.invite")
+    [invite] = _history(writer, "invite")
+    assert (invite[3], invite[4], "package_ct" in invite[2]) == ("hub", None, False)
+    # a VM of a workgroup by its workgroup, a pool VM by its device
+    wg = uuid7()
+    for vm, wg_id in (("vm-0000000a", wg), ("vm-0000000b", None)):
+        writer.execute(
+            "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at,"
+            " state_at) VALUES (%s, %s, %s, 'pool', 'g1', 2, 2048, 20, %s, %s)",
+            (vm, device, wg_id, FIXED_NOW, FIXED_NOW),
+        )
+    writer.execute("DELETE FROM hub.vm")
+    assert sorted((row[1]["id"], row[3], row[4]) for row in _history(writer, "vm")) == [
+        ("vm-0000000a", "wg", wg),
+        ("vm-0000000b", "device", device),
+    ]
+    # the community belongs to the whole hub
+    writer.execute("INSERT INTO hub.community_moderator (user_id, granted_at) VALUES (%s, %s)", (user, FIXED_NOW))
+    writer.execute("DELETE FROM hub.community_moderator")
+    assert [(row[3], row[4]) for row in _history(writer, "community_moderator")] == [("hub", None)]
+
+
+def _credential(connection: Connection, owner: UUID, kind: str, owner_kind: str) -> UUID:
+    record = uuid7()
+    connection.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, %s, %s)",
+        (record, owner, kind, b"sealed", bytes(64), FIXED_NOW, owner_kind, FIXED_NOW, owner_kind == "user"),
+    )
+    return record
+
+
+def test_a_credential_keeps_its_owner_and_only_the_personal_rules_keep_their_text(writer: Connection) -> None:
+    org = _org(writer)
+    user = _principal(writer)
+    company = _credential(writer, org, "github", "org")
+    secret = _credential(writer, user, "anthropic_api_key", "user")
+    rules = _credential(writer, user, "personal_rules", "user")
+    writer.execute("UPDATE hub.credential SET ct = %s, version = 2 WHERE id = %s", (b"new", secret))
+    writer.execute("DELETE FROM hub.credential")
+    kept = {(row[0], row[1]["id"]): row for row in _history(writer, "credential")}
+    assert kept[("update", str(secret))][2] == {"version": 1}
+    assert (kept[("delete", str(company))][3], kept[("delete", str(company))][4]) == ("org", org)
+    assert (kept[("delete", str(secret))][3], "ct" in kept[("delete", str(secret))][2]) == ("user", False)
+    assert kept[("delete", str(rules))][2]["ct"] == "\\x" + b"sealed".hex()
+
+
+def test_a_credential_key_of_an_org_is_selected_by_the_org(writer: Connection) -> None:
+    """D3: a `cred` scope names the owner of the records - a user, or an org with company records."""
+    org = _org(writer)
+    user = _principal(writer)
+    for owner in (org, user):
+        writer.execute(
+            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)",
+            (owner, FIXED_NOW),
+        )
+        writer.execute(
+            "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+            " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s)",
+            (owner, user, bytes(80), user, bytes(64), FIXED_NOW),
+        )
+    writer.execute("DELETE FROM hub.key_wrap")
+    writer.execute("DELETE FROM hub.scope_epoch")
+    for table in ("key_wrap", "scope_epoch"):
+        assert sorted((row[3], row[4]) for row in _history(writer, table)) == sorted([("org", org), ("user", user)])
+
+
+def test_an_update_is_kept_in_the_scope_the_row_had(writer: Connection) -> None:
+    """(a): the old values belong to the old scope - a VM that leaves its workgroup, a usage row of another owner."""
+    device = _principal(writer, "device")
+    wg = uuid7()
+    writer.execute(
+        "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at,"
+        " state_at) VALUES ('vm-0000000c', %s, %s, 'running', 'g1', 2, 2048, 20, %s, %s)",
+        (device, wg, FIXED_NOW, FIXED_NOW),
+    )
+    writer.execute("UPDATE hub.vm SET wg_id = NULL, state = 'pool'")
+    [(op, _key, old, kind, sel)] = _history(writer, "vm")
+    assert (op, old["wg_id"], kind, sel) == ("update", str(wg), "wg", wg)
+    first, second = _principal(writer), _principal(writer)
+    record = _credential(writer, first, "claude_subscription", "user")
+    writer.execute(
+        "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+        " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) VALUES (%s, %s, %s, %s, %s, %s, 1, 1,"
+        " 1, 0, 0)",
+        (record, first, first, uuid7(), uuid7(), FIXED_NOW),
+    )
+    writer.execute("UPDATE hub.subscription_usage SET requests = requests + 1")  # additive: nothing to keep
+    writer.execute("UPDATE hub.subscription_usage SET owner_id = %s", (second,))
+    [(op, _key, old, kind, sel)] = _history(writer, "subscription_usage")
+    assert (op, old, kind, sel) == ("update", {"owner_id": str(first)}, "user", first)
+
+
+def test_a_notification_of_an_org_is_selected_by_the_org(writer: Connection) -> None:
+    """D1: an org's notification belongs to that org (also for a user of several orgs), an account notification
+    (no org) to its user."""
+    org = _org(writer)
+    user = _principal(writer)
+    for org_id in (org, None):
+        writer.execute(
+            "INSERT INTO hub.notification (id, recipient_id, kind, org_id, created_at) VALUES (%s, %s, %s, %s, %s)",
+            (uuid7(), user, "agent.account_change" if org_id is None else "task.idle", org_id, FIXED_NOW),
+        )
+    writer.execute("DELETE FROM hub.notification")
+    assert sorted((row[3], row[4]) for row in _history(writer, "notification")) == sorted(
+        [("org", org), ("user", user)]
+    )
+
+
+def test_a_github_app_is_selected_by_the_org_of_its_record(writer: Connection) -> None:
+    """D2: the App of a company record belongs to the record's org - when the record still exists (a direct delete)
+    and when its delete removed the App by cascade (the record's history row, written before the cascade)."""
+    org = _org(writer)
+    admin = _principal(writer)
+    for app_id in (1, 2):
+        record = _credential(writer, org, "github", "org")
+        writer.execute(
+            "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, %s, 'app', %s, %s)",
+            (record, app_id, admin, FIXED_NOW),
+        )
+        if app_id == 1:
+            writer.execute("DELETE FROM hub.github_app WHERE identity_id = %s", (record,))
+        writer.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
+    kept = _history(writer, "github_app")
+    assert [(row[2]["app_id"], row[3], row[4]) for row in kept] == [(1, "org", org), (2, "org", org)]
+
+
+def test_a_github_app_of_an_unknown_record_is_exported_to_nobody(migrated_db: HubDatabase, writer: Connection) -> None:
+    """A record neither live nor in the history (removed with the triggers off) names no owner: `none`, which no
+    export selects."""
+    org = _org(writer)
+    record = _credential(writer, org, "github", "org")
+    writer.execute(
+        "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, 3, 'app', %s, %s)",
+        (record, _principal(writer), FIXED_NOW),
+    )
+    with migrated_db.admin() as admin:
+        admin.execute("SET session_replication_role = replica")  # neither the cascade nor the history fires
+        admin.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
+    writer.execute("DELETE FROM hub.github_app")
+    assert [(row[3], row[4]) for row in _history(writer, "github_app")] == [("none", None)]
+
+
+def test_a_github_app_of_a_users_record_is_the_users(writer: Connection) -> None:
+    """R4: the live record of a user names the user (`owner_kind` other than `org`)."""
+    user = _principal(writer)
+    record = _credential(writer, user, "github", "user")
+    writer.execute(
+        "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, 4, 'app', %s, %s)",
+        (record, user, FIXED_NOW),
+    )
+    writer.execute("DELETE FROM hub.github_app")
+    assert [(row[3], row[4]) for row in _history(writer, "github_app")] == [("user", user)]
+
+
+def test_a_change_of_a_secret_alone_applies_and_keeps_nothing(writer: Connection) -> None:
+    """R4: the BEFORE trigger of a credential returns the row when only its secret changed: the update applies."""
+    user = _principal(writer)
+    record = _credential(writer, user, "anthropic_api_key", "user")
+    assert writer.execute("UPDATE hub.credential SET ct = %s WHERE id = %s", (b"rotated", record)).rowcount == 1
+    assert writer.execute("SELECT ct FROM hub.credential WHERE id = %s", (record,)).fetchone() == (b"rotated",)
+    assert _history(writer, "credential") == []
+
+
+def test_a_row_without_an_owner_goes_into_no_export(writer: Connection) -> None:
+    """M2: a login ceremony without a user, pairing or invitation has no owner: kept as `none`, which no export
+    selects (it belongs to no org)."""
+    writer.execute(
+        "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at) VALUES (%s, 'login', %s, %s, %s)",
+        (uuid7(), bytes(32), FIXED_NOW, FIXED_NOW + timedelta(seconds=300)),
+    )
+    writer.execute("DELETE FROM hub.ceremony")
+    assert [(row[3], row[4]) for row in _history(writer, "ceremony")] == [("none", None)]
+
+
+def _pairing(connection: Connection, *, session: UUID | None = None, net: str | None = None) -> UUID:
+    """An open agent pairing (no user), of an orchestrator session when `session` is given."""
+    agent = uuid7()
+    connection.execute(
+        "INSERT INTO hub.agent (id, kem_pub, sig_pub, state, source, source_net, created_at, expires_at, remote,"
+        " own_identity, held_identity, session_id, device_id, device_sig) VALUES (%s, %s, %s, 'open', %s, %s, %s, %s,"
+        " false, false, false, %s, %s, %s)",
+        (
+            agent,
+            secrets.token_bytes(32),
+            secrets.token_bytes(32),
+            None if net is None else "browser",
+            net,
+            FIXED_NOW,
+            FIXED_NOW + timedelta(minutes=10),
+            session,
+            None if session is None else uuid7(),
+            None if session is None else bytes(64),
+        ),
+    )
+    return agent
+
+
+def test_pairings_are_kept_by_their_user_or_session_and_else_in_no_export(writer: Connection) -> None:
+    """M2: a confirmed pairing belongs to its new user (the old row has none); an orchestrator pairing to its session;
+    an anonymous pairing (with its network address) to no export."""
+    user = _principal(writer)
+    session = uuid7()
+    confirmed = _pairing(writer, net="203.0.113.7")
+    writer.execute(
+        "UPDATE hub.agent SET state = 'confirmed', user_id = %s, bundle_ct = %s, label_ct = %s, claim_hash = %s,"
+        " confirmed_at = %s, source = NULL, source_net = NULL WHERE id = %s",
+        (user, bytes(48), bytes(48), bytes(32), FIXED_NOW, confirmed),
+    )
+    orchestrator = _pairing(writer, session=session)
+    anonymous = _pairing(writer, net="198.51.100.9")
+    writer.execute("DELETE FROM hub.agent WHERE id = ANY(%s)", ([orchestrator, anonymous],))
+    kept = {row[1]["id"]: row for row in _history(writer, "agent")}
+    assert (kept[str(confirmed)][0], kept[str(confirmed)][3], kept[str(confirmed)][4]) == ("update", "user", user)
+    assert kept[str(confirmed)][2]["source_net"] == "203.0.113.7"
+    assert (kept[str(orchestrator)][3], kept[str(orchestrator)][4]) == ("session", session)
+    assert (kept[str(anonymous)][3], kept[str(anonymous)][4]) == ("none", None)
+
+
+def test_a_ceremony_is_kept_by_its_pairing_or_its_invitation(writer: Connection) -> None:
+    """M2: a ceremony before its user goes with the pairing it confirms (the agent's user, else its session - live or
+    from the agent's kept delete row) or with its invitation (an org's: the org; a platform invitation: the hub)."""
+    org, user, session = _org(writer), _principal(writer), uuid7()
+    paired = _pairing(writer)
+    writer.execute(
+        "UPDATE hub.agent SET state = 'confirmed', user_id = %s, bundle_ct = %s, label_ct = %s, claim_hash = %s,"
+        " confirmed_at = %s WHERE id = %s",
+        (user, bytes(48), bytes(48), bytes(32), FIXED_NOW, paired),
+    )
+    live, gone = _pairing(writer, session=session), _pairing(writer, session=session)
+    writer.execute("DELETE FROM hub.agent WHERE id = %s", (gone,))
+    for invite, scope, org_id in (("org-invite", "org", org), ("platform-invite", "platform", None)):
+        writer.execute(
+            "INSERT INTO hub.invite (id, scope, kind, org_id, created_at, expires_at) VALUES (%s, %s, 'user', %s, %s,"
+            " %s)",
+            (invite, scope, org_id, FIXED_NOW, FIXED_NOW + timedelta(days=1)),
+        )
+    ceremonies = {"paired": (paired, None), "live": (live, None), "gone": (gone, None), "org": (None, "org-invite")}
+    ceremonies["platform"] = (None, "platform-invite")
+    ids = {}
+    for name, (pairing, of_invite) in ceremonies.items():
+        ids[name] = uuid7()
+        writer.execute(
+            "INSERT INTO hub.ceremony (id, kind, challenge, pairing_id, invite_id, created_at, expires_at)"
+            " VALUES (%s, 'login', %s, %s, %s, %s, %s)",
+            (ids[name], bytes(32), pairing, of_invite, FIXED_NOW, FIXED_NOW + timedelta(seconds=300)),
+        )
+    writer.execute("DELETE FROM hub.ceremony")
+    kept = {row[1]["id"]: (row[3], row[4]) for row in _history(writer, "ceremony")}
+    assert kept[str(ids["paired"])] == ("user", user)
+    assert kept[str(ids["live"])] == ("session", session)
+    assert kept[str(ids["gone"])] == ("session", session)
+    assert kept[str(ids["org"])] == ("org", org)
+    assert kept[str(ids["platform"])] == ("hub", None)
+
+
+def test_the_rows_of_a_cascade_are_kept(writer: Connection) -> None:
+    user = _principal(writer)
+    record = _credential(writer, user, "claude_subscription", "user")
+    writer.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, true, %s, %s)",
+        (record, user, Jsonb([]), FIXED_NOW),
+    )
+    writer.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
+    assert [row[1] for row in _history(writer, "subscription_use")] == [{"credential_id": str(record)}]
+
+
+def test_presence_keeps_a_replaced_connection_and_its_delete_writes_back(writer: Connection) -> None:
+    device = _principal(writer, "device")
+    writer.execute(
+        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at) VALUES"
+        " (%s, 'a', %s, %s)",
+        (device, FIXED_NOW, FIXED_NOW),
+    )
+    writer.execute("UPDATE hub.device_presence SET last_heartbeat_at = last_heartbeat_at + interval '1 s'")
+    assert _history(writer, "device_presence") == []
+    writer.execute("UPDATE hub.device_presence SET hub_instance = 'b', connected_at = connected_at + interval '1 s'")
+    [replaced] = _history(writer, "device_presence")
+    assert replaced[2] == {"hub_instance": "a", "connected_at": "2026-11-21T12:00:00.123+00:00"}
+    # a delete (the previous hub code) is written back as ended by 0095_device_presence_kept: nothing to keep
+    writer.execute("DELETE FROM hub.device_presence")
+    row = writer.execute("SELECT hub_instance, disconnected_at IS NOT NULL FROM hub.device_presence").fetchall()
+    assert row == [("b", True)]
+    assert len(_history(writer, "device_presence")) == 1
+
+
+def test_ui_health_counters_are_never_deleted(writer: Connection) -> None:
+    writer.execute(
+        "INSERT INTO hub.ui_health_daily (day, version, view, reports, blocks, blocked_ms, max_bucket)"
+        " VALUES ('2026-01-01', '0.1.0', 'home', 1, 1, 1, 1)"
+    )
+    assert writer.execute("DELETE FROM hub.ui_health_daily").rowcount == 0
+    assert writer.execute("SELECT count(*) FROM hub.ui_health_daily").fetchone() == (1,)
+
+
+# --- the keep tables -----------------------------------------------------------------------------------------------
+
+
+def _keep_row(connection: Connection, table: str) -> None:
+    if table == "row_history":
+        connection.execute(
+            "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind) VALUES"
+            " ('t', 'delete', '{}', '{}', 'hub')"
+        )
+    else:
+        connection.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", table)))
+
+
+@pytest.mark.parametrize("table", KEEP_TABLES)
+def test_the_keep_tables_refuse_every_change(migrated_db: HubDatabase, owner: Connection, table: str) -> None:
+    name = sql.Identifier("hub", table)
+    _keep_row(owner, table)
+    changes = [
+        sql.SQL("UPDATE {} SET removed_at = removed_at" if table != "row_history" else "UPDATE {} SET op = op").format(
+            name
+        ),
+        sql.SQL("DELETE FROM {}").format(name),
+        sql.SQL("TRUNCATE {}").format(name),
+    ]
+    for statement in changes:
+        with pytest.raises(psycopg.errors.RaiseException, match="append-only rows are never changed or removed"):
+            owner.execute(statement)
+    with migrated_db.admin() as admin:
+        admin.execute("SET session_replication_role = replica")
+        for statement in changes:
+            with pytest.raises(psycopg.errors.RaiseException):
+                admin.execute(statement)
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
+        assert writer.execute(sql.SQL("SELECT count(*) FROM {}").format(name)).fetchone() == (1,)
+        for statement in [*changes, sql.SQL("INSERT INTO {} DEFAULT VALUES").format(name)]:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                writer.execute(statement)

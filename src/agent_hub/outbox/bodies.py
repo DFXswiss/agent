@@ -51,6 +51,8 @@ ITEM_KINDS = (
     "session_wait",
     "session_release",
     "child_prompt",
+    "access_observation",
+    "access_refused",
     "job_memory",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
@@ -151,6 +153,8 @@ ItemKind = Literal[
     "session_wait",
     "session_release",
     "child_prompt",
+    "access_observation",
+    "access_refused",
     "job_memory",
 ]
 Time = Annotated[
@@ -600,6 +604,50 @@ class SessionWaitBody(Strict):
     at: Time
 
 
+class AccessObservationBody(Strict):
+    """`access_observation` (ADR-818 section 6): the provider's answer to a request a session sent on the access of
+    its order `seq` - a refused credential (`401`, `403`), a limit (`429`), the limit of the per-device DFX key (`402`)
+    or a model the access does not cover (`model_not_in_plan`, then with `model`)."""
+
+    session_id: Uuid7
+    seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
+    status: Literal["401", "403", "429", "402", "model_not_in_plan"]
+    model: ModelId | None = None
+    at: Time
+
+    @model_validator(mode="after")
+    def _model_of_a_refused_model(self) -> AccessObservationBody:
+        _absent_not_null(self, ("model",))
+        if (self.model is not None) != (self.status == "model_not_in_plan"):
+            raise ValueError("model names the model of a refused model, and only that")
+        return self
+
+
+class AccessRefusedBody(Strict):
+    """`access_refused` (ADR-818 section 5): the runner's own check refused the access order `seq` of a session, so
+    it provisioned nothing for it. `reason`: `not_released` (the list of the device state does not release the
+    subscription for the session's organization), `sealed_use` (the sealed use of the record does not allow it),
+    `record_invalid` (the record does not verify), `token_expired`, `unreadable` (the record does not open on the
+    device, or the token file is not the runner's own or not readable), `missing` (no such record, file or key),
+    `order_invalid` (the order names nothing the runner can provision), `model_not_served` (the ordered access does
+    not serve the session's model) or `logs_read` (an order of DFX access for a task that has read production logs,
+    or whose claim the hub refused, ADR-775 section 3)."""
+
+    session_id: Uuid7
+    seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
+    reason: Literal[
+        "not_released",
+        "sealed_use",
+        "record_invalid",
+        "token_expired",
+        "unreadable",
+        "missing",
+        "order_invalid",
+        "model_not_served",
+        "logs_read",
+    ]
+
+
 class SessionReleaseBody(Strict):
     """`session_release` (ADR-631 sections 3 and 6): the device's answer to the release request of a main session."""
 
@@ -840,7 +888,7 @@ class HookDenied(Strict):
 
 
 class ReadCount(Strict):
-    """`contracts/audit/read.session.<tool>.json`: the workgroup read and the instructing human (ADR-089 section 4)."""
+    """`contracts/audit/read.session.<tool>.json`: the workgroup read and the person of the turn (ADR-089 section 4)."""
 
     result_count: Count
     read_wg_id: Uuid7 | None = None
@@ -976,8 +1024,9 @@ class Continued(Strict):
 
 
 class CiJob(Strict):
-    """`ci.job` (spec 16 section 18.1): one step of the platform's own checks of a pull request head; IDs and closed
-    codes only."""
+    """`ci.job` (spec 16 section 18.1): one step of the platform's own checks of a pull request head, or of the image
+    build of a branch head for a build rule (ADR-865 section 2, spec 16 section 18.8: event `push`, basis
+    `repository_task`, under the repository's fixed task); IDs and closed codes only."""
 
     stage: Literal["accepted", "refused", "ended"]
     event: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,64}$")]
@@ -1145,6 +1194,8 @@ BODIES: dict[str, type[Strict]] = {
     "session_wait": SessionWaitBody,
     "session_release": SessionReleaseBody,
     "child_prompt": ChildPromptBody,
+    "access_observation": AccessObservationBody,
+    "access_refused": AccessRefusedBody,
     "job_memory": JobMemoryBody,
 }
 

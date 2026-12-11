@@ -19,7 +19,7 @@ def get_task(call: ToolCall) -> Any:
 
 TOOL = Tool(
     name="get_task",
-    description="Return a task of this session's workgroup or of another workgroup you may read, with its sessions "
+    description="Return a task of this session's workgroup (a session reads no other workgroup), with its sessions "
     "and operations.",
     handler=get_task,
 )

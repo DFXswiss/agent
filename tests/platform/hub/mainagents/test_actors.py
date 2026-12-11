@@ -66,11 +66,19 @@ def test_the_steps_of_an_operation_are_its_sessions_agent(ops: Ops) -> None:
     denied = ops.request(main, "github.comment", local_check="rejected", error_code="params_invalid")
     assert ops.register(denied).json() == {"state": "rejected", "error_code": "params_invalid"}
     assert _actors(ops, "target_id = %s", denied["operation_id"])[0][1:3] == ("main_agent", main)
-    # H2a refuses a `triggered_by` outside the org: the agent acted on behalf of nobody (the detail keeps the report)
+    # a `triggered_by` outside the org decides nothing since ADR-636 (access follows the task, H2a no longer refuses
+    # it): the operation is accepted, the agent acts on behalf of nobody, and the detail keeps the report
     stranger = ops.scene.stranger.id
     forged = _register(ops, main, triggered_by=stranger)
-    assert _actors(ops, "target_id = %s", forged) == [("operation.denied", "main_agent", main, None, device, main)]
+    assert _actors(ops, "target_id = %s", forged) == [("operation.accepted", "main_agent", main, None, device, main)]
     assert ops.audit(forged)[0][4]["triggered_by"] == stranger
+    # ... also in every step the device reports later (`steps.on_behalf_of`), while the detail keeps the report
+    ops.finish(forged)
+    assert _actors(ops, "target_id = %s", forged) == [
+        (f"operation.{state}", "main_agent", main, None, device, main)
+        for state in ("accepted", "executing", "succeeded")
+    ]
+    assert {row[4]["triggered_by"] for row in ops.audit(forged)} == {stranger}
     # the start of a child: the requesting agent on behalf of the child's person; the task's refresh stays the device's
     child = _register(ops, main, SUBAGENT, triggered_by=reader.id)
     assert _actors(ops, "action = 'session.requested' AND session_id = %s", child) == [
@@ -87,6 +95,12 @@ def test_the_steps_of_an_operation_are_its_sessions_agent(ops: Ops) -> None:
     assert _actors(ops, "action = 'session.requested' AND session_id = %s", grandchild) == [
         ("session.requested", "subagent", child, None, device, grandchild)
     ]
+    # a child started with a `triggered_by` outside the org gets no person either (`steps.on_behalf_of`)
+    foreign_child = _register(ops, main, SUBAGENT, triggered_by=stranger)
+    assert _actors(ops, "action = 'session.requested' AND session_id = %s", foreign_child) == [
+        ("session.requested", "main_agent", main, None, device, foreign_child)
+    ]
+    assert ops.desk.rows("SELECT triggered_by FROM hub.session WHERE id = %s", foreign_child) == [(None,)]
 
 
 def test_outbox_audit_items_of_a_session_are_its_agents(ops: Ops) -> None:

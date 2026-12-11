@@ -24,7 +24,7 @@ from agent_runner.crypto.log.vectors import W1, LogBuilder, pid, sig_pk
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnreachable
 from agent_runner.inbox.pull import inbox_for
-from agent_runner.model import access
+from agent_runner.model import access, ordered
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.queries import refetch
@@ -36,7 +36,7 @@ from agent_runner.vm.lifecycle import Bond
 
 from ..credentials.kit import ck, github_body, make_record
 from ..reconcile.rig import Rig, World, seal, standard_world
-from .kit import CLAUDE, KEY, ORG, OWNER, TASK, WG, Kit, desired, kit, session_id
+from .kit import CLAUDE, KEY, ORG, OWNER, TASK, WG, Kit, deciding, desired, kit, session_id
 
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 SCHEMAS = SchemaSet(CONTRACTS)
@@ -345,9 +345,9 @@ def test_no_model_access_fails_with_model_access_unavailable(rig: Rig, options: 
 
 
 def unanswered_claims(monkeypatch: pytest.MonkeyPatch, times: int) -> list[str]:
-    """`access.resolve` raises `ClaimUnanswered` `times` times (the hub did not answer the claim of a start outside
+    """`ordered.resolve` raises `ClaimUnanswered` `times` times (the hub did not answer the claim of a start outside
     Anthropic, ADR-775 section 3), then resolves as usual; the sessions it was asked for."""
-    real = access.resolve
+    real = ordered.resolve
     asked: list[str] = []
 
     async def resolve(env: Any, wanted: Any) -> Any:
@@ -356,7 +356,7 @@ def unanswered_claims(monkeypatch: pytest.MonkeyPatch, times: int) -> list[str]:
             raise access.ClaimUnanswered
         return await real(env, wanted)
 
-    monkeypatch.setattr(access, "resolve", resolve)
+    monkeypatch.setattr(ordered, "resolve", resolve)
     monkeypatch.setattr(start_module, "CLAIM_PAUSE_S", 0.0)
     return asked
 
@@ -578,7 +578,7 @@ def test_the_session_context_takes_the_settings_of_the_desired_state(rig: Rig) -
     async def body(env: Any) -> None:
         found = await kit(env)
         limits = {"subagent_max_depth": 3, "subagent_max_running": 4, "subagent_max_total": 5}
-        found.session_env.desired = {"limits": {"api": 1, **limits, "subagent_max_runtime_seconds": 0}}
+        found.session_env.desired = deciding({"limits": {"api": 1, **limits, "subagent_max_runtime_seconds": 0}})
         assert (await Starter(found.session_env).start(desired())).started
         context = call(found, "create_session")["harness"]["context_markdown"]
         line = "depth 3, no limit of running subagents, 5 per task, no runtime limit"  # ADR-075 addendum 2
@@ -600,7 +600,10 @@ def test_the_context_names_the_owners_github_connection(rig: Rig) -> None:
         report = await starter.start(desired())
         assert report.started
         context = call(found, "create_session")["harness"]["context_markdown"]
-        assert context.splitlines()[-1] == "- GitHub of the task owner: connected as octo-user"
+        assert context.splitlines()[-1] == (
+            "- GitHub of the task owner: connected as octo-user; it acts only in the workgroups the owner released it"
+            " to"
+        )
         # a login that is not one, and a record that does not open: not connected
         async with session(env.pool) as conn:
             await _store(conn, OWNER, "github", 2, make_record({**github_body(), "login": "a b"}, version=2))
@@ -628,7 +631,9 @@ def test_without_github_the_context_tells_the_session_to_request_the_operation_a
         limits=(5, 50, 0, 0),
         github="x`\ny",
     )
-    assert named.splitlines()[-1] == "- GitHub of the task owner: connected as x' y"
+    assert named.splitlines()[-1] == (
+        "- GitHub of the task owner: connected as x' y; it acts only in the workgroups the owner released it to"
+    )
 
 
 def test_rights_and_default_flag_without_state() -> None:

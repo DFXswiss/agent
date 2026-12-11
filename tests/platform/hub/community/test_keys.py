@@ -13,6 +13,7 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.keys import x25519_public_raw
 from agent_hub.stream.publish import ALL, MemoryPublisher
 from tests.platform.hub.community.conftest import Community, Member, frames, unchecked
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 
 
@@ -112,6 +113,11 @@ def test_request_wrap_and_self_wrap(community: Community, published: MemoryPubli
         community, "SELECT target_kind, target_id FROM hub.audit WHERE action = 'community.key_wrap' ORDER BY seq"
     )
     assert targets == [("community_request", member.request_id), ("user", member.id)]
+    # rule E-66: the request the self-wrap removed is kept in row_history without the wrap; the member has none
+    removed = history(community.hub.pool, "community_request", "delete")
+    assert [(row[1], row[2]["id"], row[3]) for row in removed] == [({"user_id": member.id}, member.request_id, "hub")]
+    assert {"wrap", "wrap_sig"}.isdisjoint(removed[0][2])
+    assert member.state()["request"] is None
 
 
 def test_requests_are_leased_to_one_holder_and_never_offered_to_their_owner(community: Community) -> None:

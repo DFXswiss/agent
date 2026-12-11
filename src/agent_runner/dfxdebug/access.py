@@ -3,11 +3,10 @@
 The sign-in is a person's own access to production data, so it is used only where its owner switched it on - the
 shared check of a released credential (`credentials.released.open_released`):
 
-- the operation belongs to a task of the owner (`session.owner_id`, the task owner) and the person whose instruction
-  started the turn is that owner (`operation.actor_id`, `credentials.acting`: a shared session's other writers and a
-  turn of unknown origin use nobody's sign-in) - `rights_denied`. A continuation the platform writes itself for an
-  interrupted turn (HOT-28) acts for the person of the turn it continues, so a continuation of the owner's own turn
-  counts as the owner's instruction; one of another person's turn, or of a turn without a person, does not;
+- the operation belongs to a task of the owner (`session.owner_id`, the task owner) - `rights_denied` for a session
+  whose owner is not known. Who started the turn plays no part (KONZEPT E-72 point 3A, ADR-636): the agent acts as the
+  agent of its task, so a prompt of any writer of the task, a typed turn and a continuation of the platform use the
+  owner's released sign-in alike; the owner's release to the workgroup (below) is the owner's consent;
 - the owner holds a `dfx_debug` record that verifies and opens under the owner's `CK` on this device
   (`credentials.cache`) - `not_found` otherwise, with the remedy of the reason (E-05): no record (`MISSING`: store
   it), no `CK` of the record on this device (`KEY_MISSING`: the record exists, another device of the owner opens it),
@@ -28,17 +27,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_runner.credentials import released
+from agent_runner.credentials import acting, released
 from agent_runner.operations.extensions import CheckFailed
 
 KIND = "dfx_debug"
 PRINTABLE_RE = re.compile(r"[!-~]{1,4096}")
 API_URL_RE = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~-]{1,64}){0,8}")
 STORE = "agent-platform credentials set-dfx-debug"
-NOT_OWNER = (
-    "Only the task owner's own instructions may use the task owner's DFX debug sign-in. Ask the task owner to give"
-    " this instruction."
-)
 MISSING = (
     f"The task owner has no DFX debug sign-in on the platform. The owner stores it with {STORE} (signature on standard"
     " input) and releases it to this workgroup with --release."
@@ -57,7 +52,7 @@ UNUSABLE = (
     " on standard input)."
 )
 UNREACHABLE = "The platform could not read the DFX debug sign-in; try again."
-TEXTS = released.Texts(NOT_OWNER, MISSING, KEY_MISSING, UNUSABLE, NOT_RELEASED, UNREACHABLE)
+TEXTS = released.Texts(acting.OWNER_UNKNOWN, MISSING, KEY_MISSING, UNUSABLE, NOT_RELEASED, UNREACHABLE)
 
 
 @dataclass(frozen=True)

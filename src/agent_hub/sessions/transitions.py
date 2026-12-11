@@ -112,6 +112,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "device_short",
         "skills_unavailable",
         "model_not_allowed",
+        "access_order_missing",
     }
 )
 """A copy of `contracts/enums/session-failure-reasons.json` (a test compares them)."""

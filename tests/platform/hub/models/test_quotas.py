@@ -9,6 +9,7 @@ from typing import Any
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.models import quotas
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.kept import history
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -152,6 +153,19 @@ def test_the_operator_snapshot_comes_from_platform_devices_only(keys: Keys) -> N
     assert keys.status("operator_quota", older) == ("ok", None)  # an older snapshot changes nothing
     stored = keys.rows("SELECT snapshot FROM hub.operator_quota WHERE device_id = %s", keys.issuer.id)
     assert [entry["name"] for entry in stored[0][0]] == ["max-01"]
+    assert history(keys.hub.pool, "operator_quota") == []  # the older one changed nothing
+    # rule E-66: a newer snapshot replaces it; the replaced one is kept in row_history (by the device)
+    newer = {"at": keys.bill.meter.time(), "subscriptions": [_subscription("max-02", "usable")]}
+    assert keys.status("operator_quota", newer) == ("ok", None)
+    [(op, _key, old, kind, sel)] = history(keys.hub.pool, "operator_quota")
+    assert (op, [entry["name"] for entry in old["snapshot"]], kind, sel) == (
+        "update",
+        ["max-01"],
+        "device",
+        keys.issuer.id,
+    )
+    stored = keys.rows("SELECT snapshot FROM hub.operator_quota WHERE device_id = %s", keys.issuer.id)
+    assert [entry["name"] for entry in stored[0][0]] == ["max-02"]
     twice = {
         "at": keys.bill.meter.time(),
         "subscriptions": [_subscription("a", "usable"), _subscription("a", "ignored")],
@@ -181,6 +195,12 @@ def test_the_latest_limit_is_kept_and_released(keys: Keys) -> None:
     unreadable["limited"] = {"at": meter.time(), "until": None, "readable": False}
     assert meter.status("quota", unreadable, meter.low) == ("ok", None)
     assert keys.rows("SELECT until, readable FROM hub.quota_limit") == [(None, False)]
+    # rule E-66: each replaced limit is kept in row_history (by its owner): the release, then the unreadable one
+    kept = history(keys.hub.pool, "quota_limit")
+    assert [row[0] for row in kept] == ["update", "update"]
+    assert {(row[3], row[4]) for row in kept} == {("user", writer.id)}
+    assert set(kept[0][2]) == {"until"}
+    assert (set(kept[1][2]), kept[1][2]["readable"]) == ({"until", "readable"}, True)
 
 
 def test_the_quotas_of_an_org_without_anything(keys: Keys) -> None:
@@ -335,6 +355,14 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
     # every token file brings its state and release for the one count of the browser (ADR-091 section 3b)
     files = {entry["label"]: (entry["state"], entry["until"]) for entry in found["operator"]["subscriptions"]}
     assert files["max-01"] == ("exhausted", format_time(soon))
+    # what the page shows of each is the hub's (owner rule 2026-12-10): what is left of the fullest window and the time
+    # it names - an exhausted one's release, else the reset of its fullest window
+    entries = found["operator"]["subscriptions"]
+    shown = {entry["label"]: (entry["free_percent"], entry["release_at"]) for entry in entries}
+    assert shown["max-01"] == (None, format_time(soon))
+    assert shown["max-02"] == (45.0, None)
+    assert shown["max-05"] == (90.0, format_time(soon))
+    assert shown["max-07"] == (0.0, format_time(later))
     assert set(found) == {"own", "operator", "platform"}
     # a platform device that left the org is not counted
     keys.execute(

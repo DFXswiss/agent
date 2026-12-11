@@ -40,15 +40,15 @@ settled): its drafts are not read again.
    (`conflicted`): `mergeable` false or `mergeable_state` `dirty` is a conflict being resolved, every open pull
    request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories, or one
    GitHub refuses for good: `lasting`) is nothing to work on - all final and left alone. When GitHub cannot say
-   now - `mergeable` still unknown, no identity (also while the person of the last turn or the task owner, whose
-   identities the keeper uses, ADR-628, no longer writes in the workgroup), a passing refusal, the account's quota
-   below its reserve (`client.low()`, HOT-52) - the check is repeated in the next tick.
+   now - `mergeable` still unknown, no identity (also while the task owner, whose identities the check
+   uses like the keeper, `acting.writing_owner`, ADR-636, no longer writes in the workgroup), a passing refusal,
+   the account's quota below its reserve (`client.low()`, HOT-52) - the check is repeated in the next tick.
 
 **What happens**: every case is counted once (`Counts.found`, metric `agent_runner_device_target_moved_idle_total`,
 since the daemon started) and reported as outbox audit `runner.alert` `{alert: "target_moved_idle", value: <answers
 in a row>}` with the task and the session, which the people of the workgroup see in its audit; the log line
 `runner.github moved_target found` names the session. The session then gets the platform's answer `ANSWER` (sender
-line `speaker.PLATFORM_RULE`, stored with the person of its last turn, `credentials.acting.continuation`, cause
+line `speaker.PLATFORM_RULE`, attributed to the person of its last turn, `credentials.acting.continue_turn`, cause
 `branch`, one prompt ID per turn end, `answer_id`, so a repeated hand-over is the same prompt to the guest; a
 suspended session is resumed for it, as for the keeper's notice), under the deliverer's lock, only while no prompt of
 a person waits for it (that prompt starts the next turn anyway) and no credit or model pause holds it. A guest that
@@ -589,14 +589,12 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
     """`conflicted` with the identity the keeper uses for the session; `UNKNOWN` when it cannot be asked now."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
-        actor = await acting.still_acting(env.context, conn, session.id, await acting.turn_actor(conn, session.id))
-        # the keeper's identity is the task owner's (ADR-628): the owner must still write in the workgroup as well
-        owner_writes = await keeper.owner_writes(env.context, conn, session)
-    if actor is None or not owner_writes:
+        owner = await acting.writing_owner(env.context, conn, session)
+    if owner is None:
         return UNKNOWN, ""
     caller = quota.CALLER.set(("keeper", session.id))
     try:
-        operation, data, settings = await keeper._client_data(env, session, actor)
+        operation, data, settings = await keeper._client_data(env, session, owner)
         allowed = [item for item in items if settings.allows(item.repo)]
         async with contextlib.AsyncExitStack() as stack:
             opened: dict[str, GitHubClient] = {}
@@ -769,8 +767,7 @@ async def _answer(deliverer: Any, session: LocalSession, answer: str, text: str)
 async def _register(env: SessionEnv, row: Any, session_id: str, answer: str, text: str) -> bool:
     """The answer stored with the person of the last turn and registered with the guest (under the session's lock)."""
     async with env.transaction() as conn:
-        actor = await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
-        await acting.continuation(conn, session_id=session_id, prompt_id=answer, actor_id=actor, cause=CAUSE)
+        await acting.continue_turn(env.context, conn, session_id=session_id, prompt_id=answer, cause=CAUSE)
     try:
         async with await env.client(row) as guest:
             await speaker.register(

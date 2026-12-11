@@ -5,8 +5,8 @@
 // link to the task (whose tab "Sessions" is the tree of that one task, E-61) and the pin. The header names the time of
 // the data and the number of sessions, in total and per model. Structure only: no prompt, no answer, no tool call.
 //
-// Data: one read of the hub (`core/sessions/starts.ts`, `loadStarts`); live: the sessions the live channel brings for
-// the listed tasks join the tree at once, a session of a task the read did not list (a task created since) reads the
+// Data: one read of the hub (`core/sessions/starts.ts`, `loadStarts`), shown as it is with the hub's figures of the
+// head (owner rule 2026-12-10); live: a session the read does not show or a changed model (`changedSince`) reads the
 // tree again at most once per `RELOAD_MS` of the monitoring overview (one request, never one per session). A pin is
 // stored on the hub for the person (E-50) and the tree is read again. The rows go through `WindowedList`
 // (`starts.tree`), memoized on their content.
@@ -18,9 +18,8 @@ import { parseTime } from '../../../core/encoding/time';
 import { indentLevel, INDENT_LEVELS } from '../../../core/sessions/tree';
 import { RELOAD_MS } from '../../../core/store/slices/monitoring';
 import {
-  dataTime,
+  changedSince,
   flattenStarts,
-  liveSessions,
   loadStarts,
   type ModelFamily,
   modelFamily,
@@ -32,10 +31,8 @@ import {
   shortId,
   type StartRow,
   type Starts,
-  startTotals,
   startTree,
   TASKS_MAX,
-  unknownTask,
 } from '../../../core/sessions/starts';
 import { taskNumber } from '../../../core/agents/name';
 import type { Directory } from '../../../core/tasks/directory';
@@ -305,9 +302,9 @@ export function StartsScreen() {
     code: null,
   });
   const sessions = useStore((store) => store.tasks.sessions, app.store);
-  const live = useMemo(() => (starts === null ? [] : liveSessions(starts, sessions)), [starts, sessions]);
-  // a session of a task the read did not list (a task created since): read again
-  useReadAgain(starts !== null && unknownTask(starts, org, sessions), loadedAt, reload, app.tasks.now);
+  // a session the read does not show (started since, also in a task created since) or a changed model: read again –
+  // the page shows the hub's read, never a session of the live channel merged into it (owner rule 2026-12-10)
+  useReadAgain(starts !== null && changedSince(starts, org, sessions), loadedAt, reload, app.tasks.now);
   const rows = useMemo(() => (starts === null ? [] : starts.tasks.map((item) => item.task)), [starts]);
   useTitles(rows);
   const info = useRowInfo(rows);
@@ -324,7 +321,7 @@ export function StartsScreen() {
     },
     [app, reload],
   );
-  const tree = useMemo(() => (starts === null ? [] : flattenStarts(startTree(starts, live))), [starts, live]);
+  const tree = useMemo(() => (starts === null ? [] : flattenStarts(startTree(starts))), [starts]);
   const items = useMemo(() => {
     if (starts === null) return [];
     const listed = new Set(starts.tasks.map((item) => item.task.task_id));
@@ -353,7 +350,6 @@ export function StartsScreen() {
       };
     });
   }, [starts, tree, info, org, t, directory, pinning.task, onPin]);
-  const totals = useMemo(() => startTotals(tree), [tree]);
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4" data-testid="starts.screen">
       <h1 className="text-xl font-semibold">{t('starts.title')}</h1>
@@ -389,16 +385,16 @@ export function StartsScreen() {
           <section className="flex flex-col gap-2" aria-label={t('starts.models')} data-testid="starts.header">
             <p className="text-sm text-gray-700" data-testid="starts.as-of">
               {t('starts.as-of', {
-                time: formatEventTime(dataTime(starts, live), {
+                time: formatEventTime(parseTime(starts.generatedAt), {
                   locale,
                   timeZone: localTimeZone(),
                   now: app.tasks.now(),
                 }),
-                count: formatNumber(totals.sessions, locale),
+                count: formatNumber(starts.totals.sessions, locale),
               })}
             </p>
             <ul className="flex flex-wrap gap-3 text-sm" data-testid="starts.totals">
-              {totals.models.map((entry) => (
+              {starts.totals.models.map((entry) => (
                 <li
                   key={entry.model ?? ''}
                   className="flex items-center gap-2"

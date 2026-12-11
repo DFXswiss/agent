@@ -63,6 +63,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   DeviceList: 'src/ui/screens/devices/DevicesScreen.tsx',
   DeviceCard: 'src/ui/screens/devices/DevicesScreen.tsx',
   TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
+  GithubRelease: 'src/ui/settings/sections/github/index.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -232,6 +233,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
     'src/ui/screens/notifications/useOpen.ts',
+    // why a session runs on its subscription: the line names the chosen one and counts the others, whose list is
+    // "My subscriptions" (ADR-818 section 8)
+    'src/ui/screens/session/SessionAccess.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',

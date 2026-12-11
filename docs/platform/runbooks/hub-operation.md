@@ -14,8 +14,11 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
 - The hub holds no secret content (zero knowledge, ADR-003), except the query text and, in memory only, the result of
   a `loki.query` (ADR-775). Its own secrets are the signing seed `AGENT_HUB_SIGNING_KEY`, the database credentials
   and, when production logs are set up, the read login at the log store (`AGENT_HUB_LOKI_PASSWORD`, with
-  `AGENT_HUB_LOKI_URL` and `AGENT_HUB_LOKI_USER`); keep them in the service's environment, never in files of the
-  repository.
+  `AGENT_HUB_LOKI_URL` and `AGENT_HUB_LOKI_USER`) and, when the log store sits behind Cloudflare Access, its service
+  token (`AGENT_HUB_LOKI_ACCESS_CLIENT_ID` and `AGENT_HUB_LOKI_ACCESS_CLIENT_SECRET`, both or neither, ADR-775 §2);
+  keep them in the service's environment, never in files of the repository. The Loki password and the service token
+  have no vault copy: the password is generated on the hub's host, and Cloudflare shows the token's secret only when
+  it is created.
 - `TEST`-variables (`AGENT_HUB_TEST_*`) are for the test suites only.
 - **Update the hub before the runners.** A release may relax a limit the runners rely on; the hub of a release
   admits the runners of the release before it, not always the other way round. Example (ADR-048): runners that push

@@ -129,8 +129,9 @@ it. No test of this repository catches these mistakes. Each of these is a defect
 - **A continuation without its acting user.** A continuation the runner writes itself for a turn it interrupted (a
   credit or model pause) does not keep the acting user of the interrupted turn (`triggered_by` of `session.continued`,
   [03-api.md](docs/platform/spec/03-api.md); none when that turn had none, or when that person no longer writes in the
-  session's workgroup when the continuation is stored) for rights, credentials and audit alike. Its instruction still
-  comes from the platform, not from a person (#280, #312).
+  session's workgroup when the continuation is stored) for the audit; its access follows the task, never that person
+  ([KONZEPT E-72](docs/platform/KONZEPT.md#e-72), ADR-636). Its instruction still comes from the platform, not from a
+  person (#280, #312).
 - **A choice that ignores starts in flight.** A choice of a VM, subscription or start slot does not count the starts
   already in flight, or a released scope leaves its own start running (#278, #304, #441, #452, #461).
 - **Blocking work in the wrong place.** File, archive or network work, or a wait, runs on the runner's event loop or

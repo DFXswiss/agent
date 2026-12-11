@@ -1,6 +1,6 @@
-"""U-HUB-storage (checkpoints): the retention of closed tasks and the superseded checkpoints of the backlog; the delete
-repeats its condition, so an object that no longer meets it between the selection and the delete stays (HOT-37,
-ADR-111 section 1)."""
+"""U-HUB-storage (checkpoints): the retention of closed tasks; the delete repeats its condition, so an object that no
+longer meets it between the selection and the delete stays (HOT-37, ADR-111 section 1); a removed object and its chunks
+move to their archives (rule E-66, migration 20261210092541_removed_archives)."""
 
 from __future__ import annotations
 
@@ -16,37 +16,16 @@ from agent_hub.storage.counts import Pruned
 from tests.platform.hub.storage.support import Store
 
 
-def superseded(store: Store, keep: int = 1, batch: int = 100) -> set[UUID]:
-    with store.hub.pool.connection() as connection:
-        return set(contexts.find(connection, contexts.superseded(keep), batch))
-
-
 def closed(store: Store, days: int = 30) -> list[UUID]:
     with store.hub.pool.connection() as connection:
         return contexts.find(connection, contexts.closed(store.now() - timedelta(days=days)), 100)
 
 
-def test_the_superseded_checkpoints_of_the_backlog(store: Store) -> None:
-    task = store.task()
-    first = store.session(task, age=120)
-    second = store.session(task, age=60)
-    old_one, old_two = store.checkpoint(first), store.checkpoint(first)
-    newest = store.checkpoint(second)
-    uploading = store.checkpoint(second, state="uploading")
-    log = store.checkpoint(second, kind="log")
-    alone = store.checkpoint(store.session())
-    # the task keeps `keep` over its sessions, newest session first, within a session the newest object
-    assert superseded(store, keep=1) == {old_one, old_two}
-    assert superseded(store, keep=2) == {old_one}
-    assert superseded(store, keep=3) == set()
-    assert len(superseded(store, keep=1, batch=1)) == 1
-    assert {newest, uploading, log, alone}.isdisjoint(superseded(store, keep=1))
-    # a checkpoint pinned for a successor without its own stays (ADR-087 section 3)
-    successor = store.session(task)
-    store.execute("UPDATE hub.session SET restore_object = %s WHERE id = %s", old_two, successor)
-    assert superseded(store, keep=1) == {old_one}
-    store.checkpoint(successor)
-    assert superseded(store, keep=1) == {old_one, old_two, newest}
+def archived(store: Store) -> tuple[set[UUID], int]:
+    """The archived objects and the sealed bytes of the archived chunks."""
+    objects = {row[0] for row in store.rows("SELECT id FROM hub.context_object_removed")}
+    chunks = store.rows("SELECT COALESCE(sum(octet_length(ct)), 0) FROM hub.context_chunk_removed")
+    return objects, int(chunks[0][0])
 
 
 def test_delete_counts_objects_and_bytes(store: Store) -> None:
@@ -56,6 +35,8 @@ def test_delete_counts_objects_and_bytes(store: Store) -> None:
     assert contexts.delete(store.hub.pool, rule, objects) == Pruned(2, 40)
     assert contexts.delete(store.hub.pool, rule, objects) == Pruned()  # gone meanwhile: nothing to count
     assert store.count("context_chunk") == 0
+    # rule E-66: both objects and their chunks (by cascade) moved to the archives, with their sealed bytes
+    assert archived(store) == (set(objects), 40)
 
 
 def test_a_task_reopened_between_the_selection_and_the_delete_keeps_its_checkpoint(store: Store) -> None:
@@ -69,24 +50,7 @@ def test_a_task_reopened_between_the_selection_and_the_delete_keeps_its_checkpoi
     store.execute("UPDATE hub.task SET state = 'working', closed_at = NULL WHERE id = %s", task)  # a prompt reopens it
     assert contexts.delete(store.hub.pool, rule, found) == Pruned(1, 40)
     assert store.objects() == {kept}
-
-
-def test_a_checkpoint_pinned_or_no_longer_superseded_before_the_delete_stays(store: Store) -> None:
-    """Review HOT-37 no. 3: the superseded rule with `UNPINNED` is checked again in the delete."""
-    task = store.task()
-    session = store.session(task, age=60)
-    first, second, third, fourth = (store.checkpoint(session) for _ in range(4))
-    rule = contexts.superseded(2)
-    found = sorted(superseded(store, keep=2))
-    assert found == [first, second]
-    successor = store.session(task)
-    store.execute("UPDATE hub.session SET restore_object = %s WHERE id = %s", first, successor)  # pinned meanwhile
-    store.execute("DELETE FROM hub.context_object WHERE id = %s", fourth)  # `second` is within the newest 2 now
-    assert contexts.delete(store.hub.pool, rule, found) == Pruned()
-    assert store.objects() == {first, second, third}
-    store.execute("UPDATE hub.session SET restore_object = NULL WHERE id = %s", successor)
-    assert contexts.delete(store.hub.pool, rule, found) == Pruned(1, 40)  # unpinned: `first` goes
-    assert store.objects() == {second, third}
+    assert archived(store) == ({gone}, 40)
 
 
 def test_the_logs_of_a_closed_task_go_with_its_checkpoints(store: Store) -> None:
@@ -97,6 +61,7 @@ def test_the_logs_of_a_closed_task_go_with_its_checkpoints(store: Store) -> None
     assert closed(store) == [log]
     assert contexts.delete(store.hub.pool, contexts.closed(store.now() - timedelta(days=30)), [log]) == Pruned(1, 70)
     assert store.objects() == {open_log}
+    assert store.rows("SELECT kind, size FROM hub.context_object_removed") == [("log", 70)]
 
 
 def test_closed_tasks_lose_their_checkpoints_after_the_retention(
@@ -130,3 +95,6 @@ def test_closed_tasks_lose_their_checkpoints_after_the_retention(
     shorter = replace(context, config=replace(context.config, context_closed_days=1))
     assert jobs.context_retention(shorter) == Pruned(1, 40)
     assert store.objects() == kept - {recently}
+    # rule E-66: the job is a move - all three objects are in the archive, in the order they went
+    moved = store.rows("SELECT state, size FROM hub.context_object_removed ORDER BY removed_seq")
+    assert moved == [("complete", 7), ("uploading", 0), ("complete", 40)]

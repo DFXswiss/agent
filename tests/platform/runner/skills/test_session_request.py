@@ -110,9 +110,12 @@ def prepared(
         assert (vm, version) == ("vm-00000001", Change("ADR-433-skills"))
         return guest
 
-    async def load_set(_context: object, owner: str, source: Source, note: object = None) -> SkillSet:
+    async def load_set(
+        _context: object, owner: str, source: Source, *, scope: tuple[str, str], note: object = None
+    ) -> SkillSet:
         assert note == env.line
         assert (owner, source) == (local().owner_id, SOURCE)
+        assert scope == (local().org_id, local().wg_id)  # the release of the session's workgroup (KONZEPT E-72 1B)
         if isinstance(loaded, fetch.Failed):
             raise loaded
         return loaded

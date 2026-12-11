@@ -131,7 +131,8 @@ def test_install_reads_every_pin_from_versions_json() -> None:
     assert '$(version "tool_wheel_${wheel}_url")' in text
     assert '$(version "tool_wheel_${wheel}_sha256")' in text
     used |= {f"tool_wheel_{name}_{part}" for name in tool_wheels(text) for part in ("url", "sha256")}
-    assert used == set(versions) - {"ubuntu_image_url", "ubuntu_image_digest"}
+    # `buildkit_image` is the builder of an image build in a CI VM (ADR-865, `agent_runner.ci.build`), not provisioned
+    assert used == set(versions) - {"ubuntu_image_url", "ubuntu_image_digest", "buildkit_image"}
     for value in versions.values():
         assert value not in text
 

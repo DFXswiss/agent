@@ -62,7 +62,9 @@ HEADERS = {
     "X-GitHub-Api-Version": "2022-11-28",
     "User-Agent": "agent-platform",
 }
-DEVICE_FLOW_OPTIONS = ("token", "from_gh", "app", "device", "request")
+DEVICE_FLOW_OPTIONS = ("token", "from_gh", "app", "device", "request", "release_wg")
+"""Options of the own connection's device flow; `release_wg` too, since a company account is never released
+(ADR-636)."""
 
 
 def refused(reason: str) -> PlatformError:

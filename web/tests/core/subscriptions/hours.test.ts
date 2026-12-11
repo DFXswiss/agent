@@ -1,7 +1,8 @@
-// U-WEB-subscriptions (hours, SUB-HOURS): the token use per hour – the span the page reads for a range (from the start
-// of the hour that holds now minus the range up to now, in the hours of the viewer's zone), the answer of
-// `GET /v1/me/subscriptions/usage/hours` checked hour by hour, one bar per hour with the hub's sum (an hour without use
-// a bar of 0, no series when nothing was used), and the label of an hour on a night the clock changes.
+// U-WEB-subscriptions (hours, SUB-HOURS, ADR-896): the token use per hour – the span the page reads for a range (from
+// the start of the hour that holds now minus the range up to now, in the hours of the viewer's zone), the answer of
+// `GET /v1/me/subscriptions/usage/hours` checked hour by hour and line by line, one series per line of the course
+// "net free" (and the user's own use of other subscriptions) with the hub's sums (an hour without use a bar of 0, no
+// series when nothing was used), and the label of an hour on a night the clock changes.
 import { afterEach, describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { historyRange } from '../../../src/core/subscriptions/summary';
@@ -10,13 +11,15 @@ import {
   HOUR_MS,
   hourLabel,
   hoursChart,
+  hoursLineOf,
+  hoursLineParts,
   hourTime,
   hourStart,
   hoursTarget,
   hoursWindow,
   loadHours,
+  OTHER,
   parseHours,
-  TOKENS,
   zoneMinute,
   type ZoneOffset,
 } from '../../../src/core/subscriptions/hours';
@@ -84,27 +87,63 @@ describe('the answer of the hub', () => {
       { start: '2026-12-02T11:00:00.000Z', tokens: 37 },
       { start: '2026-12-02T12:00:00.000Z', tokens: 4 },
     ],
+    // in the order of `hours` as the hub sends them
+    lines: [
+      { category: 'workspace', provider: 'claude', tokens: [0, 1200, 30, 4] },
+      { category: 'view', provider: 'claude', tokens: [0, 0, 0, 0] },
+      { category: 'other', provider: 'claude', tokens: [0, 50, 7, 0] },
+    ],
   };
 
-  it('is read hour by hour, oldest first, and drawn as one bar per hour with the sum of the hub', async () => {
-    const hours = parseHours(answer);
-    expect(hours.map((hour) => [iso(hour.start), hour.tokens])).toEqual([
+  it('is read hour by hour, oldest first, and drawn as one series per line with the sums of the hub', async () => {
+    const found = parseHours(answer);
+    expect(found.hours.map((hour) => [iso(hour.start), hour.tokens])).toEqual([
       ['2026-12-02T09:00:00.000Z', 1250],
       ['2026-12-02T10:00:00.000Z', 0],
       ['2026-12-02T11:00:00.000Z', 37],
       ['2026-12-02T12:00:00.000Z', 4],
     ]);
-    const chart = hoursChart(hours);
-    // the hour without use is an empty slot of its own, not left out
+    // every line in the order of the hours, oldest first
+    expect(found.lines).toEqual([
+      { category: 'workspace', provider: 'claude', tokens: [1200, 0, 30, 4] },
+      { category: 'view', provider: 'claude', tokens: [0, 0, 0, 0] },
+      { category: 'other', provider: 'claude', tokens: [50, 0, 7, 0] },
+    ]);
+    const chart = hoursChart(found);
+    // the hour without use is an empty slot of its own, not left out; a line without use keeps its series (the legend
+    // stays that of the course)
     expect(chart).toEqual({
-      x: hours.map((hour) => hour.start / 1000),
-      series: [{ metric: TOKENS, values: [1250, 0, 37, 4] }],
+      x: found.hours.map((hour) => hour.start / 1000),
+      series: [
+        { metric: 'workspace:claude', values: [1200, 0, 30, 4] },
+        { metric: 'view:claude', values: [0, 0, 0, 0] },
+        { metric: 'other:claude', values: [50, 0, 7, 0] },
+      ],
     });
-    // the bars add up to the hub's hours: the browser sums nothing of its own
-    expect(chart.series[0]!.values.reduce((sum, value) => sum! + value!, 0)).toBe(1291);
+    // the series add up to the hub's hours: the browser sums nothing of its own
+    const sums = chart.x.map((_x, index) => chart.series.reduce((sum, series) => sum + series.values[index]!, 0));
+    expect(sums).toEqual(found.hours.map((hour) => hour.tokens));
     // nothing used in the span: no series, so the chart shows its empty state
-    expect(hoursChart(parseHours({ ...answer, hours: [{ start: answer.since, tokens: 0 }] })).series).toEqual([]);
-    expect(hoursChart([])).toEqual({ x: [], series: [] });
+    const unused = { ...answer, hours: [{ start: answer.since, tokens: 0 }], lines: [] };
+    expect(hoursChart(parseHours(unused)).series).toEqual([]);
+    const zero = { ...unused, lines: [{ category: 'workspace', provider: 'claude', tokens: [0] }] };
+    expect(hoursChart(parseHours(zero)).series).toEqual([]);
+    expect(hoursChart({ hours: [], lines: [] })).toEqual({ x: [], series: [] });
+    // with the lines of the course: its lines first in its order – one the hours do not hold without use – so each
+    // keeps the course's position and colour, the others after them
+    const course = ['view:claude', 'workspace:claude'];
+    expect(hoursChart({ ...found, lines: found.lines.slice(1) }, course).series).toEqual([
+      { metric: 'view:claude', values: [0, 0, 0, 0] },
+      { metric: 'workspace:claude', values: [0, 0, 0, 0] },
+      { metric: 'other:claude', values: [50, 0, 7, 0] },
+    ]);
+    expect(hoursChart(found, ['workspace:claude']).series.map((series) => series.metric)).toEqual([
+      'workspace:claude',
+      'view:claude',
+      'other:claude',
+    ]);
+    // nothing used: no series, whatever the course
+    expect(hoursChart(parseHours(unused), course).series).toEqual([]);
     const asked: string[] = [];
     const context = {
       client: {
@@ -115,7 +154,7 @@ describe('the answer of the hub', () => {
       },
     } as never;
     const loaded = await loadHours(context, historyRange('5h'), T, east(330));
-    expect(loaded).toEqual(hours);
+    expect(loaded).toEqual(found);
     expect(asked).toEqual([`GET ${hoursTarget({ since: at('2026-12-02T06:30:00.000Z'), until: T, minute: 30 })}`]);
     // the browser's zone by default
     process.env.TZ = 'UTC';
@@ -124,21 +163,42 @@ describe('the answer of the hub', () => {
   });
 
   it('is unavailable when it is malformed', () => {
+    const hour = { start: answer.since, tokens: 1 };
+    const line = (fields: Record<string, unknown>) => ({ hours: [hour], lines: [{ ...fields }] });
     const broken = [
       null,
       [],
-      { hours: null },
-      { hours: ['noise'] },
-      { hours: [{ start: 'noon', tokens: 1 }] },
-      { hours: [{ start: 7, tokens: 1 }] },
-      { hours: [{ start: answer.since, tokens: '1' }] },
-      { hours: [{ start: answer.since, tokens: -1 }] },
-      { hours: [{ start: answer.since, tokens: 1.5 }] },
-      { hours: [{ start: answer.since, tokens: 2 ** 60 }] },
+      { hours: null, lines: [] },
+      { hours: ['noise'], lines: [] },
+      { hours: [{ start: 'noon', tokens: 1 }], lines: [] },
+      { hours: [{ start: 7, tokens: 1 }], lines: [] },
+      { hours: [{ start: answer.since, tokens: '1' }], lines: [] },
+      { hours: [{ start: answer.since, tokens: -1 }], lines: [] },
+      { hours: [{ start: answer.since, tokens: 1.5 }], lines: [] },
+      { hours: [{ start: answer.since, tokens: 2 ** 60 }], lines: [] },
+      // the lines: none, not a list, a line of no known category, without a provider, with too few or too many
+      // values or a value that is no count
+      { hours: [hour] },
+      { hours: [hour], lines: 'noise' },
+      { hours: [hour], lines: ['noise'] },
+      line({ category: 'pool', provider: 'claude', tokens: [1] }),
+      line({ category: 'workspace', tokens: [1] }),
+      line({ category: 'workspace', provider: 'claude', tokens: 'noise' }),
+      line({ category: 'workspace', provider: 'claude', tokens: [] }),
+      line({ category: 'workspace', provider: 'claude', tokens: [1, 1] }),
+      line({ category: 'workspace', provider: 'claude', tokens: [-1] }),
+      line({ category: 'workspace', provider: 'claude', tokens: [0.5] }),
     ];
     for (const body of broken) {
       expect(() => parseHours(body), JSON.stringify(body)).toThrow(HubError);
     }
+  });
+
+  it('keys a line by its category and provider, as the course keys its lines', () => {
+    expect(hoursLineOf('workspace', 'claude')).toBe('workspace:claude');
+    expect(hoursLineOf(OTHER, 'claude')).toBe('other:claude');
+    expect(hoursLineParts('view:claude')).toEqual({ category: 'view', provider: 'claude' });
+    expect(hoursLineParts(hoursLineOf(OTHER, 'codex'))).toEqual({ category: OTHER, provider: 'codex' });
   });
 });
 
@@ -157,14 +217,15 @@ describe('the hours of a night the clock changes (Europe/Zurich)', () => {
       start: iso(since + index * HOUR_MS),
       tokens: index === 3 ? 0 : 100 + index, // 01:00–02:00 UTC (the second "02:00") without use
     }));
-    const found = parseHours({ hours });
+    const lines = [{ category: 'workspace', provider: 'claude', tokens: hours.map((hour) => hour.tokens) }];
+    const found = parseHours({ hours, lines });
     const chart = hoursChart(found);
     expect(chart.x).toHaveLength(25);
     expect(chart.series[0]!.values[3]).toBe(0);
     expect(chart.series[0]!.values.reduce((sum, value) => sum! + value!, 0)).toBe(
       hours.reduce((sum, hour) => sum + hour.tokens, 0),
     );
-    const labels = found.map((hour) => hourLabel(hour.start, time));
+    const labels = found.hours.map((hour) => hourLabel(hour.start, time));
     expect(labels.slice(0, 2)).toEqual(['25/10, 00:00–01:00', '25/10, 01:00–02:00']);
     // the hour in which the clock goes back and the one after it name their offsets
     expect(labels[2]).toBe('25/10, 02:00 CEST–02:00 CET');

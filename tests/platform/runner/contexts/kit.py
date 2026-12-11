@@ -156,6 +156,8 @@ class HubContexts:
     involved: dict[str, dict[str, Any]] = field(default_factory=dict)
     """`POST /v1/device/pr-involvement` (ADR-650) by operation: the first body is kept, a repeat with the same tag and
     role is replayed, another one `409 id_conflict` (`refuse["involve"]` refuses before that)."""
+    put_bodies: list[dict[str, Any]] = field(default_factory=list)
+    """Every body of `PUT /v1/device/contexts/{object}/chunks/{index}`, in order."""
 
     def install(self) -> HubContexts:
         original = self.hub.route
@@ -228,6 +230,7 @@ class HubContexts:
         object_id = parts[4]
         if len(parts) == 7 and parts[5] == "chunks" and method == "PUT":
             self.hub.check("api/device-context-chunk-put.request.json", body)
+            self.put_bodies.append(dict(body))
             refused = self._refused("put")
             if refused is not None:
                 return refused

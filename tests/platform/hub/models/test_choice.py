@@ -12,7 +12,7 @@ from typing import Any
 
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import choice, quotas
+from agent_hub.models import access, choice, limits, quotas
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
@@ -307,34 +307,40 @@ def test_the_dfx_subscriptions_and_dfx_access(keys: Keys) -> None:
     assert _access(_models(keys), "claude-sonnet-5")["operator"] == (False, "no_access", None)
 
 
-def test_a_deferred_file_counts_only_while_its_week_of_the_model_is_used_up() -> None:
-    """`_operator`: a task on a model waits on a deferred file whose week of that model's family is used up, as the
-    runner does (`agent_runner.model.operator.used_up`, `STARTABLE`); a deferred file offers nothing else."""
+def test_a_deferred_file_is_used_up_until_its_deferral_ends() -> None:
+    """`_operator`: a deferred file offers no choice for a new session, and a task on a model waits on it - until the
+    release of a window it has used up for the model, else until its deferral ends -, as the hub's decision orders it
+    (`access.pool`, ADR-818 section 3: a start whose candidates are all deferred waits)."""
     now = parse_time("2026-12-07T12:00:00.000Z")
     soon, later = format_time(now + timedelta(hours=1)), format_time(now + timedelta(days=2))
+    ends = format_time(now + timedelta(seconds=120))
 
-    def file(state: str, *windows: Json) -> Json:
-        return {"state": state, "windows": list(windows), "until": None}
+    def file(state: str, *windows: Json, until: str | None = None) -> Json:
+        return {"state": state, "windows": list(windows), "until": until}
 
     def operator(files: list[Json], model: str) -> tuple[bool, str | None, str | None]:
         found = choice._operator(files, model, now)
         assert found["kind"] == "operator"
         return found["available"], found["reason"], found["until"]
 
-    # the whole windows of a deferred file do not count: only the week of the model's family is a release
+    # the windows of a deferred file count as those of a usable one: the later release of the used-up ones
     opus_full = file("deferred", window("five_hour", 100, soon), window("weekly:Opus", 100, later))
     assert operator([opus_full], "claude-opus-4-8") == (False, "quota_used_up", later)
-    assert operator([opus_full], "claude-sonnet-5") == (False, "no_access", None)
+    assert operator([opus_full], "claude-sonnet-5") == (False, "quota_used_up", soon)
     assert operator([file("deferred", window("weekly:Opus", 100, None))], "claude-opus-4-8") == (
         False,
         "quota_used_up",
         None,
     )
-    assert operator([file("deferred", window("weekly:Opus", 40, later))], "claude-opus-4-8") == (
+    # nothing of it is used up: the end of the deferral, the hub's or its device's - without one the longest it lasts
+    free = window("weekly:Opus", 40, later)
+    assert operator([file("deferred", free, until=ends)], "claude-opus-4-8") == (False, "quota_used_up", ends)
+    assert operator([file("deferred", free)], "claude-opus-4-8") == (
         False,
-        "no_access",
-        None,
+        "quota_used_up",
+        format_time(now + limits.DEFER),
     )
+    assert access.deferral(file("deferred", until=ends), now) == parse_time(ends)
     # a usable file besides it offers the model; a blocked or ignored one offers nothing
     assert operator([opus_full, file("usable")], "claude-opus-4-8") == (True, None, None)
     assert operator([file("blocked"), file("ignored")], "claude-opus-4-8") == (False, "no_access", None)

@@ -14,7 +14,7 @@ import pytest
 from agent_runner.credentials import cache
 from agent_runner.github.client import GitHubOptions
 
-from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
+from ..credentials.kit import ALICE, RELEASED_WG, Env, github_body, kit_env, make_record
 from .conftest import REPO, GitHub, seed
 from .test_device_flow import connect, failed
 from .test_executors import execute, fails, with_env
@@ -136,6 +136,13 @@ def connected(dsn: str, github: GitHub, token: str) -> tuple[list[Any], Any, str
         if (ALICE, "github") in env.hub.records:
             async with cache.opened(env.context, ALICE, "github") as opened:
                 record = dict(opened)
+            # a new connection is released to no workgroup: no task acts with it yet (ADR-636)
+            assert "use" not in record
+            refused = await fails(env, "github.list_repositories", {}, data={"allowed": [REPO]})
+            assert refused.code == "github_not_connected"
+            # the owner releases it (`credentials release-github`): the next version names the workgroup
+            env.hub.records[(ALICE, "github")] = make_record({**record, "use": {"wgs": [RELEASED_WG]}}, version=2)
+            await cache.fetch(env.context, ALICE, "github")
             result = await execute(env, "github.list_repositories", {}, data={"allowed": [REPO]})
             found.append(result)
         found[:0] = [env.hub.bodies(request_id), record, env.log()]

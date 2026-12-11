@@ -1,8 +1,9 @@
 """The one request of `loki.query` at the log store (ADR-775 section 4).
 
 `GET {url}/loki/api/v1/query_range` with the query, `start` and `end` in nanoseconds, `limit`, `direction` and the
-optional `step`, signed in with HTTP Basic authentication of the hub's login (`config.LokiLogin`) -> `{status, data:
-{resultType, result}}`.
+optional `step`, signed in with HTTP Basic authentication of the hub's login (`config.LokiLogin`) and, when the login
+has a Cloudflare Access service token (`config.LokiAccess`), with `CF-Access-Client-Id` and `CF-Access-Client-Secret`
+-> `{status, data: {resultType, result}}`.
 
 There is no other request: the client knows this one path, and only `GET` (read only; a test keeps it so). Two
 steps:
@@ -69,6 +70,15 @@ async def _body(response: httpx.Response) -> bytes:
     return bytes(found)
 
 
+def _headers(login: LokiLogin) -> dict[str, str]:
+    """The request headers: `Accept`, and the Access service token when the login has one."""
+    headers = {"Accept": "application/json"}
+    if login.access is not None:
+        headers["CF-Access-Client-Id"] = login.access.client_id
+        headers["CF-Access-Client-Secret"] = login.access.client_secret
+    return headers
+
+
 async def fetch(login: LokiLogin, params: Mapping[str, str]) -> tuple[int, bytes]:
     """The status and the body of one query (module docstring)."""
     async with (
@@ -77,7 +87,7 @@ async def fetch(login: LokiLogin, params: Mapping[str, str]) -> tuple[int, bytes
             timeout=TIMEOUT_SECONDS,
             transport=transport,
             follow_redirects=False,
-            headers={"Accept": "application/json"},
+            headers=_headers(login),
             auth=httpx.BasicAuth(login.user, login.password),
         ) as client,
         client.stream("GET", f"{login.url}/{QUERY_RANGE}", params=dict(params)) as response,
