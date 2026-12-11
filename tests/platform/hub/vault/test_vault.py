@@ -165,6 +165,12 @@ def _use(desk: Desk, device: Actor, item: str, session: str, tool: str = "web_re
     return desk.client(device).post(f"/v1/device/vault/items/{item}/use", json={"session_id": session, "tool": tool})
 
 
+def _vm(actor: Actor, item: str, task: str | None, *, checked: bool = True, **body: Any) -> httpx.Response:
+    return actor.browser.put(
+        f"/v1/vault/items/{item}/vm", json={"task_id": task, **body}, extensions={"contract": checked}
+    )
+
+
 def test_a_workgroup_writer_stores_versions_and_its_readers_read_them(desk: Desk) -> None:
     writer, reader, wg = desk.scene.writer, desk.scene.reader, desk.scene.wg
     first = _record(writer, "wg", wg)
@@ -506,6 +512,114 @@ def test_a_session_on_a_platform_device_is_served_only_to_a_central_executor(
     assert _use(desk, third, shared, theirs).status_code == 200
     rows = desk.world.rows("SELECT result, device_id::text FROM hub.audit WHERE action = 'vault.use' ORDER BY seq")
     assert rows == [("ok", device.id)] * 2 + [("ok", third.id)]
+
+
+VM_REFUSED = (403, {"error": "forbidden", "detail": {"reason": "vm"}})
+
+
+def _support_writes(desk: Desk, own: _Own) -> None:
+    """An active write release of the workgroup to support (ADR-096): the support people become writers."""
+    desk.fleet.execute(
+        "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+        " VALUES (%s, %s, 'write', 0, now())",
+        own.wg,
+        own.draft.id,
+    )
+
+
+def test_an_item_reaches_the_vms_of_a_task_only_while_its_owner_released_it(desk: Desk) -> None:
+    """ADR-904 decision 3 (stage S1c): the tools of a work or test VM (`work_env`, `test_env`, `vm_file`) get an item
+    only while the owner of the task released it for exactly that task, at most 8 hours, in a workgroup where the owner
+    is the only writer - set and ended by the owner without a confirmation, checked again at each use, audited without
+    content."""
+    writer = desk.scene.writer
+    own = _own(desk)
+    personal = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
+    assert _policy(writer, personal, [own.wg]).status_code == 200
+    task, session = _placed(desk, own.wg, writer, own.device)
+    vm = VM_REFUSED
+    # off by default: no tool of a VM gets it, a web request does
+    for tool in ("work_env", "test_env", "vm_file"):
+        assert _refused(_use(desk, own.device, personal, session, tool)) == vm
+    assert _use(desk, own.device, personal, session).status_code == 200
+    assert writer.browser.get(f"/v1/vault/items/{personal}").json()["vm"] is None
+    # the owner releases it for the task for one hour: every tool of a VM gets it, for that task only
+    now = desk.hub.clock()
+    released = _vm(writer, personal, task, minutes=60)
+    assert released.status_code == 200, released.text
+    expected = {"task_id": task, "until": format_time(now + timedelta(minutes=60)), "set_by": writer.id}
+    assert released.json() == {"vm": expected}
+    assert writer.browser.get(f"/v1/vault/items/{personal}").json()["vm"] == expected
+    for tool in ("work_env", "test_env", "vm_file"):
+        assert _use(desk, own.device, personal, session, tool).status_code == 200
+    # a subagent of the task asks for the same task; another task of the owner does not get it
+    subagent = _serve(desk, task, own.device, parent=session)
+    assert _use(desk, own.device, personal, subagent, "vm_file").status_code == 200
+    other_task, other_session = _placed(desk, own.wg, writer, own.device)
+    assert _refused(_use(desk, own.device, personal, other_session, "work_env")) == vm
+    # a new release replaces the old one (one task per item); without minutes it lasts 8 hours
+    assert _vm(writer, personal, other_task).json()["vm"]["until"] == format_time(now + timedelta(hours=8))
+    assert _refused(_use(desk, own.device, personal, session, "work_env")) == vm
+    assert _use(desk, own.device, personal, other_session, "work_env").status_code == 200
+    # an ended release no longer serves
+    ended = desk.hub.clock() - timedelta(seconds=1)
+    desk.fleet.execute("UPDATE hub.vault_item SET vm_until = %s WHERE id = %s", ended, personal)
+    assert _refused(_use(desk, own.device, personal, other_session, "work_env")) == vm
+    # the owner ends it; a repeat is an idempotent no-op
+    assert _vm(writer, personal, None).json() == {"vm": None}
+    assert _vm(writer, personal, None).json() == {"vm": None}
+    assert _refused(_use(desk, own.device, personal, other_session, "test_env")) == vm
+    rows = desk.world.rows(
+        "SELECT actor_kind, task_id::text, detail FROM hub.audit WHERE action = 'vault.vm' ORDER BY seq"
+    )
+    assert rows == [
+        ("user", task, {"released": True, "minutes": 60}),
+        ("user", other_task, {"released": True, "minutes": 480}),
+        ("user", None, {"released": False, "minutes": None}),
+    ]
+    # the hub keeps what each change replaced (E-66)
+    changes = history(desk.hub.pool, "vault_item", "update")
+    kept = [old["vm_task_id"] for _op, _key, old, _kind, _sel in changes if "vm_task_id" in old]
+    assert kept == [None, task, other_task]
+    denied = desk.world.rows("SELECT detail FROM hub.audit WHERE action = 'vault.use' AND result = 'denied'")
+    assert {detail["reason"] for (detail,) in denied} == {"vm"}
+    assert {detail["tool"] for (detail,) in denied} == {"work_env", "test_env", "vm_file"}
+
+
+def test_a_release_into_the_vms_needs_the_owner_alone(desk: Desk) -> None:
+    """ADR-904 decisions 3 and 13: only the owner of the task releases an item it writes, only for a task of a
+    workgroup where it alone writes; a further writer ends the use in the VMs at once."""
+    scene = desk.scene
+    writer, reader = scene.writer, scene.reader
+    own = _own(desk)
+    personal = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
+    task, session = _placed(desk, own.wg, writer, own.device)
+    # a workgroup's item of the owner's private organization: released likewise; a write release to support makes
+    # another writer, which ends its use in the VMs at once
+    shared = _stored(writer, _record(writer, "wg", own.wg))
+    assert _vm(writer, shared, task).status_code == 200
+    assert _use(desk, own.device, shared, session, "work_env").status_code == 200
+    _support_writes(desk, own)
+    assert _refused(_use(desk, own.device, shared, session, "work_env")) == VM_REFUSED
+    assert _use(desk, own.device, shared, session).status_code == 200  # a web request is no VM
+    assert _refused(_vm(writer, shared, task)) == (403, {"error": "forbidden"})
+    desk.fleet.execute("DELETE FROM hub.support_release WHERE wg_id = %s", own.wg)
+    # refusals: a task of a team organization, a task of another owner, an unknown task, a reader of the collection, a
+    # revoked item, more than 8 hours, an unknown item
+    forbidden = (403, {"error": "forbidden"})
+    assert _refused(_vm(writer, personal, _task(desk, scene.wg, writer))) == forbidden
+    assert _refused(_vm(writer, personal, _task(desk, own.wg, reader))) == forbidden
+    assert _refused(_vm(writer, personal, uuid7())) == (404, {"error": "not_found"})
+    team = _stored(writer, _record(writer, "wg", scene.wg))
+    assert _refused(_vm(reader, team, _task(desk, scene.wg, reader))) == forbidden
+    assert _refused(_vm(reader, personal, task)) == (404, {"error": "not_found"})
+    assert _vm(writer, personal, task, minutes=481, checked=False).status_code == 400
+    assert _vm(writer, personal, task, minutes=0, checked=False).status_code == 400
+    assert _refused(_vm(writer, uuid7(), task)) == (404, {"error": "not_found"})
+    assert _vm(writer, "x", task, checked=False).status_code == 403
+    writer.browser.post(f"/v1/vault/items/{shared}/revoke", json={})
+    assert _refused(_vm(writer, shared, task)) == (409, {"error": "conflict", "detail": {"reason": "revoked"}})
+    assert _refused(_vm(writer, shared, None)) == (409, {"error": "conflict", "detail": {"reason": "revoked"}})
 
 
 def test_a_personal_item_serves_only_where_its_owner_is_the_only_writer(desk: Desk) -> None:

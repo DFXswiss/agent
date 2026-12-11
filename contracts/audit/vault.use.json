@@ -16,7 +16,8 @@
         "workgroup",
         "task",
         "tool",
-        "owner"
+        "owner",
+        "vm"
       ]
     }
   },

@@ -1649,6 +1649,9 @@
         },
         "size": {
           "$ref": "#/$defs/workvm_size"
+        },
+        "vault": {
+          "$ref": "../common.json#/$defs/vault_vm_items"
         }
       },
       "required": [

@@ -29,6 +29,14 @@ workgroup (`request_invalid`).
 
 **Revocation** (`revoke`): a mark, never a delete (E-66); from then on no device gets the record and no write is taken.
 
+**Release into the VMs** (`set_vm`, ADR-904 decision 3, stage S1c): an item reaches a work or test VM (`VM_TOOLS`) only
+while the owner of the task released it for exactly that task, at most `MAX_VM_MINUTES` (8 hours) from the release.
+Only a writer of the item's collection who owns the task releases it, and only for a task of a workgroup where the
+caller is the only writer (`owner_only`, ADR-904 decision 13: a writer could have the session print the value) -
+`403 forbidden` otherwise; an unknown task is `404 not_found`. One release per item: a new one replaces the old one,
+`task_id` null ends it. No confirmation step (E-11). Audited as `vault.vm` (the task, the minutes or the end), never
+content.
+
 **Use** (`use`, ADR-101 decision 2): a device asks for an item for one session and one tool (`device:session`). Which
 device may ask follows rule E-62 (ADR-538 sections 1 and 4, ADR-904 section 3): for a session on a platform device
 only a valid central executor (named in a valid central certificate, `central.store.is_executor`) assigned to the
@@ -39,10 +47,11 @@ organization (the recorded exception of ADR-538 section 6, D-538-1) only that de
 `session`). The item is asked for the session's task. The device gets the sealed record only when it holds the
 collection's key (personal: `credentials.eligibility.holds`; workgroup: assigned to it; organization: a device of it) -
 otherwise, like an unknown item, `404 not_found` - and `refusal` finds nothing: `revoked`, `expired`, `workgroup`,
-`task`, `tool` or `owner` (a personal item serves only its owner's tasks, and only while the task's workgroup is one
+`task`, `tool`, `owner` (a personal item serves only its owner's tasks, and only while the task's workgroup is one
 of the owner's private organization - private, created by the owner, no other user a member - in which the owner is
 the only member with write access and that has no active write release to support - checked again at each use,
-ADR-904 decision 13).
+ADR-904 decision 13) or `vm` (a tool of `VM_TOOLS` without a release of the item for the task that has not ended, set by
+the task's owner, while the task's workgroup is still one where the owner alone writes).
 Every use is audited as `vault.use` with the tool and, for a refusal, its reason - never content.
 """
 
@@ -50,7 +59,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -77,16 +86,21 @@ from agent_hub.wraps.rules import cred_epoch
 Connection = psycopg.Connection[Any]
 SCOPES = vault_format.SCOPES
 CRED, WG, ORG = SCOPES
-TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env")
-"""The tools that use an item without showing it (ADR-101 decision 2; `work_env` the amendment of ADR-904 question 3).
-None of them is built in stage S1a: their operations ask `use` once they are."""
-REASONS = ("revoked", "expired", "workgroup", "task", "tool", "owner")
+TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file")
+"""The tools that use an item without showing it (ADR-101 decision 2; `work_env` the amendment of ADR-904 question 3):
+`web_request` (S1b); `work_env` and `test_env` the masked environment of a work VM job and of a test run, `vm_file` the
+plain value as a file in either (S1c). Their operations ask `use` at each use."""
+VM_TOOLS = ("test_env", "work_env", "vm_file")
+"""The tools that put an item into a work or test VM: only with the owner's release for the task (`set_vm`)."""
+REASONS = ("revoked", "expired", "workgroup", "task", "tool", "owner", "vm")
 MAX_POLICY_WGS = 50
 MAX_POLICY_TASKS = 100
+MAX_VM_MINUTES = 480
+"""The longest release of an item into the VMs of a task: 8 hours (ADR-904 decision 3)."""
 COLUMNS = (
     "id, scope, scope_id, org_id, kind, version, epoch, header_text, ct, sig, expires_at, policy_wgs, policy_tasks,"
     " policy_tools, policy_set_at, policy_set_by, created_at, created_by, updated_at, updated_by, revoked_at,"
-    " revoked_by"
+    " revoked_by, vm_task_id, vm_until, vm_set_by"
 )
 
 
@@ -120,6 +134,22 @@ def _optional(values: object) -> tuple[str, ...] | None:
 
 
 @dataclass(frozen=True)
+class VmRelease:
+    """The owner's release of an item into the work and test VMs of one task until `until` (ADR-904 decision 3)."""
+
+    task_id: UUID
+    until: datetime
+    set_by: UUID
+
+    def json(self) -> dict[str, Any]:
+        return {"task_id": str(self.task_id), "until": format_time(self.until), "set_by": str(self.set_by)}
+
+    def serves(self, task: Task, now: datetime) -> bool:
+        """The release names the task, has not ended and was set by the task's owner."""
+        return self.task_id == task.id and self.until > now and self.set_by == task.owner_id
+
+
+@dataclass(frozen=True)
 class Item:
     """A stored item with its routing metadata."""
 
@@ -141,6 +171,7 @@ class Item:
     updated_by: UUID
     revoked_at: datetime | None
     revoked_by: UUID | None
+    vm: VmRelease | None = None
 
     def meta(self) -> dict[str, Any]:
         """The `vault_item` object of the contracts: the metadata and the sealed record."""
@@ -160,6 +191,7 @@ class Item:
             "updated_at": format_time(self.updated_at),
             "updated_by": str(self.updated_by),
             "revoked_at": _time(self.revoked_at),
+            "vm": None if self.vm is None else self.vm.json(),
             "record": record_json(self.header_text, self.ct, self.sig),
         }
 
@@ -188,6 +220,7 @@ def _item(row: Sequence[Any]) -> Item:
         updated_by=row[19],
         revoked_at=row[20],
         revoked_by=row[21],
+        vm=None if row[22] is None else VmRelease(row[22], row[23], row[24]),
     )
 
 
@@ -398,7 +431,8 @@ def _insert(
     policy = default_policy(found)
     connection.execute(
         f"INSERT INTO hub.vault_item ({COLUMNS}) VALUES"
-        " (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL)",
+        " (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " NULL, NULL, NULL, NULL, NULL)",
         (
             item_id,
             found.scope,
@@ -515,6 +549,56 @@ def revoke(connection: Connection, item: Item, actor: tuple[str, UUID], now: dat
     return now
 
 
+def task_of(connection: Connection, task_id: UUID) -> Task | None:
+    """The task with its organization, workgroup and owner, None for an unknown one."""
+    row = connection.execute("SELECT id, org_id, wg_id, owner_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
+    return None if row is None else Task(row[0], row[1], row[2], row[3])
+
+
+def set_vm(
+    connection: Connection, item: Item, task_id: UUID | None, *, minutes: int, user: UUID, now: datetime
+) -> VmRelease | None:
+    """Release the item (writable by `user`) into the work and test VMs of one task for `minutes`, or end its release
+    (`task_id` None); the release now (module docstring). A revoked item is `409 conflict` (`revoked`)."""
+    if item.revoked_at is not None:
+        raise HubError("conflict", detail={"reason": "revoked"})
+    actor = ("user", user)
+    if task_id is None:
+        if item.vm is None:
+            unchanged()
+            return None
+        connection.execute(
+            "UPDATE hub.vault_item SET vm_task_id = NULL, vm_until = NULL, vm_set_by = NULL, vm_set_at = %s"
+            " WHERE id = %s",
+            (now, item.id),
+        )
+        detail: dict[str, Any] = {"released": False, "minutes": None}
+        _audit(connection, "vault.vm", actor=actor, now=now, item=item.id, found=item.collection, detail=detail)
+        return None
+    task = task_of(connection, task_id)
+    if task is None:
+        raise HubError("not_found")
+    if task.owner_id != user or not owner_only(connection, task.wg_id, user):
+        raise HubError("forbidden")
+    release = VmRelease(task.id, now + timedelta(minutes=minutes), user)
+    connection.execute(
+        "UPDATE hub.vault_item SET vm_task_id = %s, vm_until = %s, vm_set_by = %s, vm_set_at = %s WHERE id = %s",
+        (release.task_id, release.until, release.set_by, now, item.id),
+    )
+    detail = {"released": True, "minutes": minutes}
+    _audit(
+        connection,
+        "vault.vm",
+        actor=actor,
+        now=now,
+        item=item.id,
+        found=item.collection,
+        detail=detail,
+        task_id=task.id,
+    )
+    return release
+
+
 # --- use ---
 
 
@@ -532,18 +616,22 @@ def refusal(connection: Connection, item: Item, task: Task, tool: str, now: date
     """Why the item may not be used for the task and tool (`REASONS`, the first that applies), None when it may. A
     personal item is checked again as at its release (`owner`): the task is its owner's, and the task's workgroup is
     one of the owner's private organization - private, created by the owner, no other user a member - in which the
-    owner is the only member with write access now (`owner_only`, ADR-904 decision 13)."""
+    owner is the only member with write access now (`owner_only`, ADR-904 decision 13). A tool of `VM_TOOLS` needs the
+    item's release for the task (`vm`, ADR-904 decision 3): it names the task, has not ended, was set by the task's
+    owner, and the task's workgroup is still one where the owner alone writes."""
     policy = item.policy
-    found = (
-        item.revoked_at is not None,
-        item.expires_at is not None and item.expires_at <= now,
-        str(task.wg_id) not in policy.wgs,
-        policy.tasks is not None and str(task.id) not in policy.tasks,
-        policy.tools is not None and tool not in policy.tools,
-        item.collection.scope == CRED
+    checks = (
+        lambda: item.revoked_at is not None,
+        lambda: item.expires_at is not None and item.expires_at <= now,
+        lambda: str(task.wg_id) not in policy.wgs,
+        lambda: policy.tasks is not None and str(task.id) not in policy.tasks,
+        lambda: policy.tools is not None and tool not in policy.tools,
+        lambda: item.collection.scope == CRED
         and (task.owner_id != item.collection.scope_id or not owner_only(connection, task.wg_id, task.owner_id)),
+        lambda: tool in VM_TOOLS
+        and (item.vm is None or not item.vm.serves(task, now) or not owner_only(connection, task.wg_id, task.owner_id)),
     )
-    return next((reason for reason, applies in zip(REASONS, found, strict=True) if applies), None)
+    return next((reason for reason, check in zip(REASONS, checks, strict=True) if check()), None)
 
 
 def session(connection: Connection, view: DeviceView, device: UUID, session_id: str, root_key: bytes) -> Task:

@@ -25,6 +25,7 @@
       "updated_at": "2026-12-10T12:00:00.000Z",
       "updated_by": "0193000a-0000-7000-8000-00000000000a",
       "revoked_at": null,
+      "vm": null,
       "record": {
         "header": {
           "v": 1,
