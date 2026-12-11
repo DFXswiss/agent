@@ -3153,7 +3153,8 @@ behind the others in the hub's order.
 
 **Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
 the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
-candidate; an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
+candidate, or one with an open attempt whose outcome the hub has not taken yet (also of an ended pull request or a closed
+task, ADR-695 §10 point 2); an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
 attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
 an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
 the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
