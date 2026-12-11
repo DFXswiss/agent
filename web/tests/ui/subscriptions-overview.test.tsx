@@ -390,7 +390,9 @@ describe('My subscriptions: the landing page', () => {
       answer(
         NOW,
         variant(NOW, subs, {
-          sections: [section('workspace', numbers.map((n) => part(id(n), null, 'unmeasured')), { counted: 5, usable: 0 })],
+          sections: [
+            section('workspace', numbers.map((n) => part(id(n), null, 'unmeasured')), { counted: 5, usable: 0 }),
+          ],
         }),
       ),
     );

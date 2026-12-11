@@ -273,9 +273,9 @@ function Figures({
 
 /** The subscriptions of the landing page below the charts (owner, 2026-12-11: "irgendwelche Listen, die kannst du
  *  verstecken"): only those that offer their owner a login or a check, at most three, in the open – so the action is
- *  not hunted for; the figure "Action needed" counts them all –, then the ten least free of the others behind one closed line "Show subscriptions (n)" ("Show the
- *  other subscriptions (n)" below the ones that need an action; `?list=1` opens it), and the way to the full list in
- *  sight. */
+ *  not hunted for; the figure "Action needed" counts them all –, then the ten least free of the others behind one
+ *  closed line "Show subscriptions (n)" ("Show the other subscriptions (n)" below the ones that need an action;
+ *  `?list=1` opens it), and the way to the full list in sight. */
 function Rows({
   state,
   variant,

@@ -440,8 +440,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   sehen. Und irgendwelche Listen, die kannst du verstecken." Below the charts, only when there are some, the
   subscriptions that offer their owner a login or a check (the rows with a button "Log in now" or "Check now",
   `rowAction`; the first three in the hub's order, under "Waiting for your login or check", so the page keeps the
-  height of C2 below its two open charts; further ones are in the closed list), so the action is not hunted for. Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other subscriptions (n)"
-  below the ones that need an action; each row is shown once), its open state in the address (`?list=1`); opened, at
+  height of C2 below its two open charts; further ones are in the closed list), so the action is not hunted for.
+  Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other subscriptions (n)" below
+  the ones that need an action; each row is shown once), its open state in the address (`?list=1`); opened, at
   most ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
   subscription by its owner or "Shared subscription", its ID behind the copy control), one word about its use
   ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
