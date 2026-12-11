@@ -255,8 +255,9 @@ GitHub then shows `https://github.com/organizations/<owner>/settings/apps?code=.
   sudo mode), the posted manifest is lost and GitHub does not show the creation form afterwards. After confirming,
   open (or submit) the form page again; the state stays valid within the hour, so the page needs no new
   `setup manifest`.
-- **App name:** the app is called "agent CI" by default. App names are unique on GitHub: when GitHub says the name is
-  taken, run the command again with `--name '<app name>'` (for example `--name 'Example agent CI'`; up to 34 letters,
+- **App name:** the app is called "DFX Agent" by default, the name of DFX's App 6080269 (slug `dfx-agent`, "DFX agent
+  CI" until 2026-12-10). App names are unique on GitHub: when GitHub says the name is taken (always, next to that
+  App), run the command again with `--name '<app name>'` (for example `--name 'Example agent CI'`; up to 34 letters,
   digits, spaces, `.`, `_` or `-`) and use the new form page. Step 4 prints the app's slug as GitHub chose it; the
   installation addresses and the configuration take that slug, not the name.
 

@@ -15,7 +15,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `report` | `owner`, `run`, `head`, `check`, `state`, `reason`, `check_id`, `queued_at` | an event `ci.check` |
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
-| `app` | `slug` | the app "agent CI" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
+| `app` | `slug` | the app "DFX Agent" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, size, timeout_seconds, max_bytes) | `check_id` |
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
@@ -473,7 +473,7 @@ class Area:
     """Reports of taken checks cancelled before they began, each held only until it ran (its done callback removes
     it)."""
     app_login: str | None = None
-    """`<slug>[bot]` of the app "agent CI" the controller named (`app`); None until it did."""
+    """`<slug>[bot]` of the app "DFX Agent" the controller named (`app`); None until it did."""
     pulls: Any = None
     """The pull requests other devices' sessions created (`ci.links.HubPulls`, spec 16 section 18.6); None: only this
     device's records count."""

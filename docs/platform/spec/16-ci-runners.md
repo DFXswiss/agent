@@ -253,7 +253,7 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
 | Component | Runs on | Task |
 |---|---|---|
 | CI controller `agent-ci` with the listener sidecar | Pool device, own service with its own macOS account next to `agent-runner` (**decided**, D-3 (b)) | One scale-set session per repository (D-9); long poll to GitHub, outbound only; attributes each job (§17.3); asks the runner for a VM per accepted job; requests the JIT configuration (§17.5) |
-| Key signer | Inside the controller's account (**decided**, D-4) | Holds the key of the app "agent CI"; signs app JWTs; the key never enters a VM or the hub |
+| Key signer | Inside the controller's account (**decided**, D-4) | Holds the key of the app "DFX Agent" (§17.9); signs app JWTs; the key never enters a VM or the hub |
 | VM manager | Pool device (runner area of `agent-runner`, reusing the work VM machinery) | Pool, APFS clone, slot account, pf anchor, start, handover, teardown, sweep (`13-work-vm.md` §6, §7) |
 | Admission | Pool device, one per device for all workload kinds | CPU, RAM, disk and macOS VM budget of the device (§6.6); no VM of any kind starts without it |
 | CI VM | Pool device | Linux (`ci-linux-arm64`) or macOS CI image; GitHub `run.sh` with the JIT configuration; one job |
@@ -1328,8 +1328,11 @@ the work VM tests. The sidecar has its own Go tests (`cd cmd/agent-ci-listener &
 macOS jobs (D-1 (b), after the spike), the signed pull deployment (D-1 (c)), cross-device lookup of pull requests
 (built in §18.6), separate CI image profile, gate U and the hardening of D-20, drain or takeover on upgrades (D-14).
 
-### 17.9 The app "agent CI" is created by agent.dfx.swiss (`agent-ci setup`)
-Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person creates the app by hand.
+### 17.9 The app "DFX Agent" is created by agent.dfx.swiss (`agent-ci setup`)
+Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person creates the app by hand. DFX's app is
+App 6080269, "DFX Agent" (slug `dfx-agent`, bot `dfx-agent[bot]`) since 2026-12-10, before that "DFX agent CI"
+(`dfx-agent-ci`); it is also the platform's one GitHub App of [ADR-871](../adr/871-agent-dfx-swiss-the-only-approval-authority.md)
+section 1. Up to that day the manifest's default name was "agent CI".
 `src/agent_runner/ci/setup.py`, command `agent-ci --config <file> setup`:
 
 1. **Create** in the organisation of the first repository through GitHub's app-manifest flow, in a session of the
@@ -1338,7 +1341,7 @@ Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person c
    the open main session of a task that the workgroup's verified `settings.workgroup` names in `fixed_tasks` and that
    the device runs, else `owner_not_fixed` - [ADR-670](../adr/670-fixed-task-in-the-workgroup-settings.md)): open
    `organizations/<org>/settings/apps/new`, post the manifest with a random `state`, confirm "Create GitHub App".
-   Manifest: name "agent CI" (or `--name`, §18.4), webhook off, no events, `public` only when several organisations install it, and only
+   Manifest: name "DFX Agent" (or `--name`, §18.4), webhook off, no events, `public` only when several organisations install it, and only
    the permission `organization_self_hosted_runners: write` – the right to register runners of the organisation,
    which is what an organisation scale set needs.
 2. **Convert**: GitHub redirects with a one-time code. The controller reads it from the browser's answer over the
@@ -1369,7 +1372,7 @@ setup` without a step):
    an HTML page that posts the manifest there. The operator opens it in a browser signed in as an owner of the
    organisation and confirms "Create GitHub App". When GitHub first asks the owner to "Confirm access" (sudo mode),
    the posted manifest is lost; after confirming, the owner opens the page again (the state stays valid for the
-   hour). `--name` names the app (default "agent CI", §18.4).
+   hour). `--name` names the app (default "DFX Agent", §18.4).
 2. `setup convert` reads GitHub's redirect URL (or its query `code=...&state=...`, or `<code> <state>`) from standard
    input, takes it only with the stored state of the last hour (`state_missing`, `state_expired`, `state_mismatch`),
    exchanges the code itself (`POST /app-manifests/{code}/conversions`), writes the private key straight into the key
@@ -1391,7 +1394,7 @@ remote control of the fixed task's browser session.
 requests; no workflow runs there. The platform checks, reports and deploys itself.
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P4): the
-> private key of the GitHub App "agent CI", the installation tokens and every GitHub call of this section (open pull
+> private key of the GitHub App "DFX Agent", the installation tokens and every GitHub call of this section (open pull
 > requests, definitions, head tarballs, statuses, release pull requests) move to the central executor; the controller
 > on the pool device runs the CI VMs with the jobs, definitions and archives it receives as data and reports the
 > results back. The key file `app.pem` leaves the pool device with the strip (P6). This section and §17 describe the
@@ -1713,7 +1716,7 @@ replaced (a run of another device never replaces one).
   `agent_ci_github_errors_total{call="release_compare"|"release_open"}` with the log line `ci.github_failed
   call=<call> error=<kind>` (`forbidden` while the app holds Pull requests: read only); an opened pull request is
   `ci.release_opened number=<n> commits=<k> task_id=<fixed task>` and `agent_ci_release_pulls_total{outcome="opened"}`.
-  **Author: the app "agent CI"** (its bot account), not the fixed task's session through `github.create_pull_request`:
+  **Author: the app "DFX Agent"** (its bot account `dfx-agent[bot]`), not the fixed task's session through `github.create_pull_request`:
   (1) the session would act with a person's or a company identity of the task owner (ADR-078), which put a human's
   name on an automated pull request and ties it to that account's rights - the old workflows used the Actions bot on
   purpose; (2) where that identity may only read the repository, `github.create_pull_request` opens the pull request
@@ -1775,7 +1778,7 @@ replaced (a run of another device never replaces one).
 | `push_attribution`, workflow-run reads, scheduled runs and `workflow_dispatch` under the fixed task | removed; a push needs no run, its pull request was checked |
 | Double `agent_doubles.ci.listener`, scale-set parts of `agent_doubles.ci.github` | removed; the double serves pulls, contents, tarball, codeload and statuses |
 
-### 18.4 Permissions of the app "agent CI"
+### 18.4 Permissions of the app "DFX Agent"
 Repository permissions: Pull requests: write (reading the open pull requests, their files and comments, §18.6, and,
 since 2026-12-06, opening the release pull requests of §18.2); Contents: read (head tarball, the commits and
 `REVIEW.md` the A38 guard's check reads, `.agent/ci.json`, the base's `.agent/migrations.json` and migration
@@ -1785,7 +1788,8 @@ approves the changed permissions of each installation (runbook ci-controller.md)
 before and only the opening fails (`forbidden`, §18.2). Metadata: read is granted to every app. No organisation permission, no Actions permission, no
 events, webhook off.
 
-Name: "agent CI" is the default name of the manifest; app names are unique on GitHub, so where it is taken,
+Name: "DFX Agent" is the default name of the manifest (DFX's App 6080269 holds it since 2026-12-10, §17.9); app
+names are unique on GitHub, so where it is taken,
 `agent-ci setup [manifest] --name <app name>` gives another one (up to 34 letters, digits, spaces, `.`, `_` or `-`;
 `name_invalid` otherwise), for example "Example agent CI". The app's slug - what its installation URLs and the
 configuration's `app.slug` name - is always taken from GitHub's conversion answer, never derived from the name. The
@@ -1996,7 +2000,7 @@ for Review 1; without a rule it is still not checked.
     its answer does not begin with the controller's usage (`usage: agent-ci `). Install itself runs as `python -m
     agent_runner.ci.controller`, so no console script is needed anywhere.
 - **App name**: install names no app; the app is made afterwards by `agent-ci setup manifest` (§17.9), whose
-  `--name <app name>` replaces the default name "agent CI" where GitHub already knows it (§18.4). Install keeps the
+  `--name <app name>` replaces the default name "DFX Agent" where GitHub already knows it (§18.4). Install keeps the
   configuration's `app` entries, the slug among them, which comes from GitHub's conversion answer.
 - **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: the program with `--config <file> --textfile-dir
   <dir>` as the controller's account (for a program environment `<env>/bin/python -m agent_runner.ci.controller`),
