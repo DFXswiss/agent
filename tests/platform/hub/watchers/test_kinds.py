@@ -141,12 +141,12 @@ def test_a_later_package_adds_its_kind_through_the_mechanism(board: Board) -> No
             return sorted(str(found.recipient_id) for found in rows)
 
     assert send("task.due", actor=None) == []  # a kind nobody registered is never written
+    assert reader.browser.put("/v1/me/settings", json=SETTINGS).status_code == 200
     kinds.configure({**KINDS, "task.due": NotificationKind("due", _due)})
     assert preferences.keys(switches) == ["assigned", "changed", "due", "mentioned", "status"]
     assert preferences.keys(SWITCHED_OFF) == []
-    # the reader switched the kind off (stored as the settings route stores it; the route's audit row takes the key
-    # once the package of the kind adds it to the detail contract `audit/settings.put.json`)
-    assert reader.browser.put("/v1/me/settings", json=SETTINGS).status_code == 200
+    # the reader switched the kind off (stored as the settings route stores it; the contracts of the settings and
+    # of the route's audit row take the key once the package of the kind adds its property to them)
     with hub.pool.connection() as connection, connection.transaction():
         assert preferences.store(connection, UUID(reader.id), {"due": False}) == {"due": False}
         assert preferences.store(connection, UUID(reader.id), {"due": False}) == {}

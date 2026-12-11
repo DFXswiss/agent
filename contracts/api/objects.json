@@ -138,7 +138,7 @@
         },
         "work_notifications": {
           "type": "object",
-          "description": "the person's notification preferences per kind of work management (ADR-906 section 9; contracts/changes/WM-16a.md): one key per preference of the hub's notification kinds, true unless the person switched it off. Answered only while the feature work_management is on; absent from an older hub. A later package adds the key of its kind",
+          "description": "the person's notification preferences per kind of work management (ADR-906 section 9; contracts/changes/WM-16a.md): one key per preference of the hub's notification kinds, true unless the person switched it off. Answered only while the feature work_management is on; absent from an older hub. Closed: a later package adds the property of its kind's key",
           "properties": {
             "assigned": {
               "type": "boolean",
@@ -157,19 +157,13 @@
               "description": "task.mentioned"
             }
           },
-          "propertyNames": {
-            "pattern": "^[a-z][a-z0-9_]{0,31}$"
-          },
-          "additionalProperties": {
-            "type": "boolean"
-          },
           "required": [
             "assigned",
             "status",
             "changed",
             "mentioned"
           ],
-          "maxProperties": 64
+          "additionalProperties": false
         }
       },
       "required": [

@@ -28,14 +28,22 @@
     "work_notifications": {
       "type": "object",
       "description": "WM-16a (ADR-906 section 9): optional; the named preference keys are set, the others stay. A key the hub does not know, and the field itself while the feature work_management is off, is 400 request_invalid at /work_notifications",
-      "propertyNames": {
-        "pattern": "^[a-z][a-z0-9_]{0,31}$"
-      },
-      "additionalProperties": {
-        "type": "boolean"
+      "properties": {
+        "assigned": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "mentioned": {
+          "type": "boolean"
+        }
       },
       "minProperties": 1,
-      "maxProperties": 64
+      "additionalProperties": false
     }
   },
   "required": [

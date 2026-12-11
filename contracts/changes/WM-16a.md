@@ -39,14 +39,15 @@ Producer: the hub; consumers: the web client (work package WM-17) and the agent 
     `task-get.response/valid/reader.json` and `workgroup-tasks.response/valid/readers.json` carry it,
     `task-get.response/invalid/reader-watching-text.json`;
   - `settings` gains the optional `work_notifications`: one boolean per preference key of the hub's notification
-    kinds (`assigned`, `status`, `changed`, `mentioned`; open for the keys of later kinds). Fixtures of
+    kinds (`assigned`, `status`, `changed`, `mentioned`; closed – a later package adds the property of its key). Fixtures of
     `me-settings-put.response`: `valid/work-notifications.json`, `invalid/work-notifications-without-status.json`,
     `invalid/work-notifications-text.json`;
   - `notification_kind` gains `task.assigned`, `task.status`, `task.changed`, `task.mentioned`;
   - `notification_ref` gains the form `<by>:<what>` of these kinds, and `notification_detail` their three objects
     `{by}`, `{by, fields}` and `{by, event}` (`by` null when no person made the change). Fixture
     `notifications-list.response/valid/work-management.json`.
-- `api/me-settings-put.request.json`: optional `work_notifications` (1 to 64 keys, each a boolean). Fixtures:
+- `api/me-settings-put.request.json`: optional `work_notifications` (at least one of the four keys, each a boolean;
+  closed). Fixtures:
   `valid/work-notifications.json`, `invalid/work-notifications-empty.json`, `invalid/work-notifications-text.json`,
   `invalid/work-notifications-key-out-of-form.json`.
 - `common.json`: new `watch_source` (`manual`, `creator`, `assignee`, `mention`, `rule`); the description of the
