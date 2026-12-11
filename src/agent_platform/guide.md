@@ -972,6 +972,28 @@ while its owner has access to that workgroup. `mailbox list` names a hub mirror 
 sealed one (`mirror`); the sealed one decides. `mailbox check` and `mail.find` below sign in on a platform device;
 rule E-62 (ADR-538) moves them to the central executor of the platform, never a runner device.
 
+**Agent vault** (ADR-101, ADR-904 stage S1a)
+
+```sh
+agent-platform vault list                                        # your personal collection; --wg <wg_id> / --org <org_id>
+printf '%s' "$FIELDS_JSON" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>
+printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id>    # new values; name and purpose stay
+agent-platform vault policy --id <item_id> --wg <wg_id> --tool web_request # who may use it; what is not given stays
+agent-platform vault revoke --id <item_id>                       # at once: no session or device uses it again
+```
+
+The vault keeps secrets that sessions use without seeing them: an item is sealed on this computer under the key of
+its collection - your personal one (only you read it), a workgroup's (its members) or an organization's - and the hub
+sees only ciphertext, kind, version, expiry, policy and revocation. The fields come as one JSON object on stdin, for
+example `{"key": "..."}` for `api_key` or `{"username": "...", "password": "..."}` for `login`; no command prints
+them. A personal item is used only by your own tasks in workgroups you release it to (`policy --wg`), and only in
+workgroups of your private organization - private, created by you, no other user a member - in which you are the
+only member with write access and that has no write release to support (ADR-904 decision 13): the hub refuses a
+workgroup of a team organization, and any other member of the organization ends the use. `credentials rotate`
+seals your personal items again under the newest key - after its own rotation, and also when nothing is owed, for
+items another client's rotation (the browser) left under an older key (`vault_resealed`, also 0). Stage S1a stores and governs
+items; the tools that use them (web requests, test and work VM environments, SSH) come in later stages.
+
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The
 device reads the mailbox (inbox and spam, read only, nothing is marked read) and answers the newest matching mails

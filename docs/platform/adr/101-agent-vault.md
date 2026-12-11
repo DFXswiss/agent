@@ -64,6 +64,66 @@ for people and stays internal; agent.dfx.swiss gets its own vault, separate in d
   become the first item kinds when this is built.
 - Every tool that uses an item is a platform operation with a class (ADR-094) and runs on the execution device.
 
+## Stage 1 as built (S1a, ADR-904)
+
+ADR-904 (hosted session with the owner's full capabilities, rule E-74, decided 2026-12-10) commissions this vault for
+its stage S1 and changes decision 1 with its decision 2: besides the collections of an organization or workgroup there
+are **personal collections**, sealed under the owner's credential key `CK` like the owner's credential records, which
+only the owner can open. Stage S1a builds the foundation; nothing of it uses an item yet.
+
+- **Items and collections (decision 1).** A vault item record (`04-crypto.md` §4.4a, `agent_hub.crypto.vault` with
+  its runner copy): the credential record's form with `scope`/`scope_id` - `cred` and the owner (personal), `wg` or
+  `org` and that scope - sealed under the collection's current key epoch (`CK`, `WK`, `OK`) and signed by its author.
+  A reader accepts as author of a personal item the owner or the owner's own agents, never a device (04-crypto.md
+  §4.4a); of a workgroup's or organization's item a writer of it in the state of the verified log in which the
+  collection's epoch was the record's epoch, so an item stays readable after its author lost the right or a new
+  pairing replaced the agent that wrote it.
+  Kinds: `login`, `api_key` (an API key or token), `mailbox`, `ssh_key`, `totp`, `certificate`, `secure_note`; the
+  body `{name, purpose?, tags?, fields}` (`contracts/vault/<kind>.json`). The hub keeps the row in `hub.vault_item`
+  (hub migration `20261210225037_vault_items`): the record as sent and only the routing metadata (collection, kind,
+  version, epoch, expiry, policy, revocation; ADR-003). Who reads and writes is who holds the key: the owner for a
+  personal collection, readers and writers of a workgroup, members and admins of an organization (`agent_hub.vault`).
+- **Who may use what (decision 4).** Per item a policy: the workgroups whose tasks may use it, the tasks (or every
+  task of those workgroups) and the tools (or every tool of `browser`, `mail`, `web_request`, `ssh`, `totp`,
+  `test_env`, `work_env`). A workgroup's item is usable in its workgroup by default, every other item nowhere until
+  its policy names workgroups. A personal item is released only to workgroups of the owner's private organization
+  (private, created by the owner, no other user a member: `agents.hosted.in_private_org`, the check of the hosted
+  orchestrator) in which the owner is the only member with write access and that has no active write release to support (ADR-096, which makes
+  the support people writers), never to a workgroup of a team organization, and serves only the
+  owner's own tasks there - the release of a personal capability of rule E-72 point 1B as ADR-904 decision 13 decides
+  it (`agent_hub.vault.store.owner_only`, `403 forbidden` at the release).
+  The hub decides every use (`POST /v1/device/vault/items/{id}/use`, rule E-71, right `device:session`). Which device
+  asks follows rule E-62 (the Target line above, ADR-538 §4, ADR-904 section 3): for a session on a platform device
+  only a valid central executor (named in a valid central certificate, `central.store.is_executor`) assigned to the
+  session's workgroup - the shape of `tasks.completion._central_session` -, never the runner device the session runs
+  on (`403 forbidden`); for a session on a device of an organization, the recorded exception of ADR-538 §6 until open
+  decision D-538-1, only that device (`contexts.store.own_session`). The session must not have ended, and the item
+  is asked for the session's task; the device gets the sealed record only when it holds the collection's key
+  (otherwise the item is not found) and nothing refuses it (`revoked`, `expired`, `workgroup`, `task`, `tool`,
+  `owner`), with the reason visible. For a personal item the hub checks decision 13 again at each use (`owner`): any
+  other member of the organization added after the release, a further writer of the workgroup or a write release to
+  support ends its use there. Working modes are not part of the policy (ADR-904 decision 11 (a): no new mode).
+- **Audit and revocation (decision 6).** `vault.put`, `vault.policy`, `vault.revoke` and `vault.use` (with the tool,
+  the task, the session and, for a refusal, its reason) carry no content. A revocation is a mark that takes effect at once for
+  every device, which asks the hub at each use; the hub never deletes an item (rule E-66), and every change keeps the
+  old values without the ciphertext in `row_history`.
+- **People (decision 5), agent tool part.** `agent-platform vault list|add|rotate|revoke|policy` (11-agent-access.md
+  §8.4): fields only from stdin, never printed; `list` opens and checks every item and shows name, purpose, tags and
+  metadata. No step asks for a confirmation; every confirmation of ADR-904 stays an optional setting of the owner
+  (rule E-11). After a rotation of the owner's `CK` the agent tool seals every personal item again under the new
+  epoch (`credentials rotate`, `vault.reseal_personal`, `vault_resealed`); the hub takes it as `version + 1`. A
+  personal item a replaced agent of the owner wrote is re-signed by the actor in the same step, also under the
+  newest epoch (ADR-082 §9.14, "never orphan"); `vault list` names it `author_not_writer` with the repair.
+
+Not built in S1a (later pull requests of ADR-904 stage S1): the use without seeing (web requests, browser sign-in,
+mailbox, one-time codes), the masked environment of test and work VMs and the per-item plain value (decisions 2 and 3,
+ADR-904 question 3), SSH forwarding (brought forward from stage 2), the vault view of the web client with its test
+vectors of the record (decision 5), notifications on unusual use (decision 6), requests for items by agents. Open:
+the web client's rotation of `CK` (job 5, `jobs/credential-rewrap.ts`) does not yet seal the personal vault items
+again - it has no vault record code before that view; until it does, the agent tool's next `credentials rotate` -
+also when nothing is owed and no agent was replaced (`credkey._rotate`, `vault_resealed`, also 0) - or its next
+rotation re-seals what the browser's rotation left under the older epoch.
+
 ## Alternatives considered
 - **Use the operator's staff vault.** Rejected by the owner: it is internal to the operator; agent needs its own.
 - **Secrets as files in work VMs.** Rejected: a VM image, a log or a compromised session would expose them (E-37).

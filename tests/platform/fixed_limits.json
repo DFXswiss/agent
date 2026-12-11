@@ -441,6 +441,16 @@
   "src/agent_hub/crypto/signed.py": {
    "max_ct": "size"
   },
+  "src/agent_hub/crypto/vault.py": {
+   "MAX_CT_BYTES": "size"
+  },
+  "src/agent_hub/vault/routes.py": {
+   "MAX_SAFE_INTEGER": "integer"
+  },
+  "src/agent_hub/vault/store.py": {
+   "MAX_POLICY_TASKS": "answer",
+   "MAX_POLICY_WGS": "answer"
+  },
   "src/agent_hub/device/enroll.py": {
    "MAX_COUNT": "integer"
   },
@@ -827,6 +837,9 @@
    "MAX_EPOCH": "integer"
   },
   "src/agent_runner/crypto/credential.py": {
+   "MAX_CT_BYTES": "size"
+  },
+  "src/agent_runner/crypto/vault.py": {
    "MAX_CT_BYTES": "size"
   },
   "src/agent_runner/crypto/encoding.py": {
@@ -2176,6 +2189,9 @@
    "/$defs/vm_upgrade_view/properties/holds/maxItems": "answer",
    "/$defs/vm_upgrade_view/properties/sessions/maxItems": "answer",
    "/$defs/vm_upgrade_view/properties/without_state/maxItems": "answer",
+   "/$defs/vault_policy/properties/tasks/anyOf/0/maxItems": "answer",
+   "/$defs/vault_policy/properties/tools/anyOf/0/maxItems": "answer",
+   "/$defs/vault_policy/properties/wgs/maxItems": "answer",
    "/$defs/session_access_candidate/properties/free_percent/anyOf/0/maximum": "integer",
    "/$defs/session_access_candidate/properties/rank/anyOf/0/maximum": "integer",
    "/$defs/session_access_decision/properties/candidates/maxItems": "answer"
@@ -2437,6 +2453,35 @@
   },
   "contracts/audit/task.mode_on.json": {
    "/properties/version/maximum": "integer"
+  },
+  "contracts/audit/vault.policy.json": {
+   "/properties/tasks/anyOf/0/maximum": "answer",
+   "/properties/wgs/maximum": "answer"
+  },
+  "contracts/vault/api_key.json": {
+   "/properties/tags/maxItems": "answer"
+  },
+  "contracts/vault/certificate.json": {
+   "/properties/tags/maxItems": "answer"
+  },
+  "contracts/vault/login.json": {
+   "/properties/tags/maxItems": "answer"
+  },
+  "contracts/vault/mailbox.json": {
+   "/properties/fields/properties/imap_port/maximum": "integer",
+   "/properties/fields/properties/smtp_port/maximum": "integer",
+   "/properties/tags/maxItems": "answer"
+  },
+  "contracts/vault/secure_note.json": {
+   "/properties/tags/maxItems": "answer"
+  },
+  "contracts/vault/ssh_key.json": {
+   "/properties/tags/maxItems": "answer"
+  },
+  "contracts/vault/totp.json": {
+   "/properties/fields/properties/digits/maximum": "integer",
+   "/properties/fields/properties/period/maximum": "time",
+   "/properties/tags/maxItems": "answer"
   },
   "contracts/audit/agent.identity.json": {
    "/properties/gen/maximum": "integer"

@@ -1,0 +1,11 @@
+{
+  "name": "Example",
+  "fields": {
+    "key": "FIXTURE-not-a-secret",
+    "header": "Authorization"
+  },
+  "tags": [
+    "ops",
+    "ops"
+  ]
+}

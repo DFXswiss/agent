@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-vault-item-use.response.json",
+  "title": "POST /v1/device/vault/items/{id}/use response",
+  "description": "The item's collection, kind, version and sealed record.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "scope": {
+      "$ref": "../common.json#/$defs/vault_scope"
+    },
+    "scope_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "kind": {
+      "$ref": "../common.json#/$defs/vault_kind"
+    },
+    "version": {
+      "$ref": "../common.json#/$defs/positive"
+    },
+    "record": {
+      "$ref": "../common.json#/$defs/vault_record"
+    }
+  },
+  "required": [
+    "id",
+    "scope",
+    "scope_id",
+    "kind",
+    "version",
+    "record"
+  ],
+  "additionalProperties": false
+}

@@ -136,7 +136,8 @@ def test_every_replaced_agent_handled_is_kept() -> None:
 def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User) -> None:
     seal(hub, account, "anthropic_api_key", API_KEY)
     seal(hub, account, "mailbox", MAILBOX)
-    assert tool.run("credentials", "rotate")[1] == {"ok": True, "status": "not_owed", "lost_devices": []}
+    not_owed = {"ok": True, "status": "not_owed", "lost_devices": [], "vault_resealed": 0}
+    assert tool.run("credentials", "rotate")[1] == not_owed
     code, rotated = tool.run("credentials", "rotate", "--force")
     assert code == 0, rotated
     assert (rotated["status"], rotated["epoch"], rotated["records"], rotated["recipients"]) == ("rotated", 2, 2, 1)
@@ -350,6 +351,7 @@ def test_a_refused_org_log_makes_the_check_wait(
         "reason": "org_log_unavailable",
         "orgs": [target],
         "lost_devices": [],
+        "vault_resealed": 0,
     }
     assert tool.run("credentials", "rotate", "--force")[1]["hub_error"] == code
     assert (account.id, "mailbox") in hub.credentials

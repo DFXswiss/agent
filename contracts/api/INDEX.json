@@ -4734,6 +4734,118 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-631"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vault/items",
+      "name": "vault-items-list",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/vault-items-list.request.json",
+      "response": "api/vault-items-list.response.json",
+      "read_resource": "vault.items",
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/vault/items/{id}",
+      "name": "vault-item-get",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/vault-item-get.request.json",
+      "response": "api/vault-item-get.response.json",
+      "read_resource": "vault.item",
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/vault/items/{id}",
+      "name": "vault-item-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/vault-item-put.request.json",
+      "response": "api/vault-item-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/vault/items/{id}/policy",
+      "name": "vault-item-policy-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/vault-item-policy-put.request.json",
+      "response": "api/vault-item-policy-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/vault/items/{id}/revoke",
+      "name": "vault-item-revoke",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/vault-item-revoke.request.json",
+      "response": "api/vault-item-revoke.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/vault/items/{id}/use",
+      "name": "device-vault-item-use",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-vault-item-use.request.json",
+      "response": "api/device-vault-item-use.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
     }
   ]
 }

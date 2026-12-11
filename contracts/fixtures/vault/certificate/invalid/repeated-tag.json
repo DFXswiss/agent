@@ -1,0 +1,10 @@
+{
+  "name": "Example",
+  "fields": {
+    "certificate": "FIXTURE-not-a-certificate"
+  },
+  "tags": [
+    "ops",
+    "ops"
+  ]
+}
