@@ -1565,10 +1565,14 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    one status on `agent/ci` - `pending` while a check is held for Review 1 ("waiting for the defect-free Review 1
    comment of this head"), queued or running ("1 of 3 running, 1 queued, 1 passed"); `failure` (a check `failed` or
    `timed_out`) or `error` (else) as soon as one check ended other than `passed`, naming those checks, also while
-   others still run; `success` only when the head has checks and every one `passed` (fail-closed: a state the
+   others still run; `pending` "N light not started" while a light check of the definition has no run on the head
+   (`Head.unstarted`: a draft without the label `ci` on which a command ran only a heavy check, until the next poll
+   after it becomes ready), even when every check that ran passed; `success` only when the head has checks, every
+   one that ran `passed` and every light check of the definition has a run that passed (fail-closed: a state the
    aggregate does not know counts as not passed); `error` "superseded by a newer head" when a new head supersedes it
-   while a check was open; a superseded head whose checks had all ended gets its final aggregate when GitHub had not
-   taken it yet. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
+   while a check was open, or when its checks had all ended but a light check never ran (its aggregate was still
+   `pending`); any other superseded head whose checks had all ended gets its final aggregate when GitHub had not taken
+   it yet, so a `failure` or `error` of its ended checks stays its last word. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
    that head comes back and is checked anew, when GitHub refuses it for good - `not_found`, `unprocessable`, `gone` -,
    after 1 h, and the oldest beyond 200 waiting), so it does not stay `pending`. Its link is the head's page, as for
    every status of a check. A check may not be named `ci` (`definition.RESERVED`). The

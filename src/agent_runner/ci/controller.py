@@ -173,9 +173,13 @@ Which of these statuses reach GitHub is the repository's setting `statuses` (`re
 statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
 (`aggregate`; a heavy check gets its `agent/<name>` here as well, step 2a), or both (`both`, the default of the
 transition). The aggregate is `pending` while a check waits for
-Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than `passed` (naming it), `success`
-only when every check passed, and `error` "superseded by a newer head" when its head is superseded while a check was
-open (a superseded head whose checks had ended gets its final aggregate if GitHub had not taken it). That last word of
+Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than `passed` (naming it), `pending`
+"N light not started" while a light check of the definition has no run (`Head.unstarted`: a draft without the label
+`ci` on which a command ran only a heavy check, until the next poll after it becomes ready), `success` only once every
+check that ran passed and every light check of the definition has a run that passed (`Head.summary`), and `error`
+"superseded by a newer head" when its head is superseded while a check was open or while its checks had ended but a
+light check never ran (`_end_head`); any other superseded head whose checks had ended gets its final aggregate if
+GitHub had not taken it, so a `failure` or `error` of its ended checks stays its last word. That last word of
 a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not stay `pending`: at
 most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for good (`PERMANENT`: the
 commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
