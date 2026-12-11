@@ -2288,34 +2288,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ablehnung des Runners nach CPU- und Speichergrenzen sind entfernt. Offen bleibt der zweite Schritt der Umstellung
   ([Offene Abweichungen](#d-offen)).
 
-### E-71 – Ein Gerät entscheidet nichts: es tut nur, was der Hub vorgibt
-
-- **Datum:** 2026-12-08
-- **Regel:** Ein Gerät der Plattform – der Runner auf seinem Rechner und der Gast-Agent in jeder seiner VMs – enthält
-  keine Logik ausser der Ausführung dessen, was der Hub ihm vorgibt. Jede Wahl (VM, Abo, Modell, Konto, Gerät, Golden,
-  Grösse), jede Rangfolge, Schätzung, Ausweichregel, Wiederholungsregel, Zulassung oder Ablehnung nach eigener Regel,
-  Zeitplanung, Wahl eines Geräts für eine gemeinsame Arbeit und jede Frist oder Schwelle, die eine Vorgabe und keine
-  Physik ist, trifft die Plattform zentral und schickt dem Gerät das Ergebnis; das Gerät misst und meldet, führt aus und
-  meldet zurück. Auf dem Gerät bleibt nur, was physisch nur das Gerät kann: sein Hypervisor, seine Hardware, seine
-  Prozesse, die Mechanik der Verbindung zum Hub, die Prüfung, die das Gerät vor einem unehrlichen Hub schützt (Zero
-  Trust), und eine letzte Sperre, die eine physisch unmögliche Ausführung laut ablehnt und meldet. Kann das Gerät eine
-  Vorgabe nicht ausführen, scheitert es sichtbar; es weicht nie still auf eine eigene Regel aus. „Zentral“ heisst der
-  Hub; wo die Entscheidung Inhalte braucht, die der Hub nicht lesen darf, der zentrale Ausführungsdienst von
-  [E-62](#e-62). Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum
-  Review-Befund, und `tests/platform/test_runner_decisions.py` schlägt bei jedem neuen Namen auf dem Gerät an, der
-  die Form einer Entscheidung hat (ein Netz, kein Beweis: den Rest findet der Review).
-- **Wortlaut:** „Stell bitte auch sicher, dass nicht andere Logik-Sachen, die ganz klar zum Hub gehören, auf dem lokalen
-  Gerät sind. Bitte alles gründlich prüfen und sicherstellen, dass alles, was grundsätzlich zentral gehört, auch zentral
-  abläuft. Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu
-  tun, was der Hub ihnen vorgibt.“
-- **Bezug:** erweitert [E-62](#e-62) (ein Runner ist nur Hardware: dort Zugangsdaten und Inhalte) um jede Entscheidung;
-  steht für die Geräte, was [E-58](#e-58) für die Clients ist (fachliche Berechnungen gehören in den Hub). Ergänzt
-  [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 (Rolle des Runner-Geräts) durch
-  [ADR-820](adr/820-a-device-decides-nothing.md).
-- **Umsetzung:** offen – [ADR-820](adr/820-a-device-decides-nothing.md); Bestandsaufnahme und Arbeitspakete in
-  [runner-logic-inventory.md](runner-logic-inventory.md); die Prüfung `tests/platform/test_runner_decisions.py` hält
-  den Stand fest. Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
-
 <a id="e-72"></a>
 
 ### E-72 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
@@ -2387,7 +2359,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (alles zentral): Nicht nur die Zugangsdaten, auch die Entscheidung über ihre Verwendung liegt zentral. Schärft
   [E-31](#e-31) (Abos zentral) und [E-30](#e-30) (die Kontingente der Abos): Die Zahl, die Menschen auf „Meine Abos“
   sehen, ist die Zahl, nach der gewählt wird. Folgt [E-58](#e-58) (Berechnungen gehören in den Hub). Ist der erste
-  gebaute Teil von [E-71](#e-71) (ein Gerät entscheidet nichts, [ADR-820](adr/820-a-device-decides-nothing.md)): die
+  gebaute Teil von [E-76](#e-76) (ein Gerät entscheidet nichts, [ADR-820](adr/820-a-device-decides-nothing.md)): die
   Wahl des Abos. Die Reihenfolge zwischen den Arten von Zugängen (eigenes Abo, eigener API-Schlüssel, Abos der
   Organisation, DFX-Zugang) und die Regeln der Zustimmung bleiben; der Hub bleibt blind ([§5](#k-5)) und entscheidet
   nur auf Metadaten.
@@ -2452,6 +2424,38 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (`agent_hub.subscriptions.usage`, `hours`; Seite „Wer hat wie viel genutzt“, Diagramm auf „Meine Abos“,
   `agent-platform subscriptions usage` und `hours`). Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
   und zählen nicht mit.
+
+<a id="e-76"></a>
+
+### E-76 – Ein Gerät entscheidet nichts: es tut nur, was der Hub vorgibt
+
+- **Datum:** 2026-12-08
+- **Nummer:** bis zum 2026-12-11 als zweite E-71 geführt (die Nummer war doppelt vergeben; E-71 behält die Regel
+  „Eine Auslastung je Gerät“, ADR-819).
+- **Regel:** Ein Gerät der Plattform – der Runner auf seinem Rechner und der Gast-Agent in jeder seiner VMs – enthält
+  keine Logik ausser der Ausführung dessen, was der Hub ihm vorgibt. Jede Wahl (VM, Abo, Modell, Konto, Gerät, Golden,
+  Grösse), jede Rangfolge, Schätzung, Ausweichregel, Wiederholungsregel, Zulassung oder Ablehnung nach eigener Regel,
+  Zeitplanung, Wahl eines Geräts für eine gemeinsame Arbeit und jede Frist oder Schwelle, die eine Vorgabe und keine
+  Physik ist, trifft die Plattform zentral und schickt dem Gerät das Ergebnis; das Gerät misst und meldet, führt aus und
+  meldet zurück. Auf dem Gerät bleibt nur, was physisch nur das Gerät kann: sein Hypervisor, seine Hardware, seine
+  Prozesse, die Mechanik der Verbindung zum Hub, die Prüfung, die das Gerät vor einem unehrlichen Hub schützt (Zero
+  Trust), und eine letzte Sperre, die eine physisch unmögliche Ausführung laut ablehnt und meldet. Kann das Gerät eine
+  Vorgabe nicht ausführen, scheitert es sichtbar; es weicht nie still auf eine eigene Regel aus. „Zentral“ heisst der
+  Hub; wo die Entscheidung Inhalte braucht, die der Hub nicht lesen darf, der zentrale Ausführungsdienst von
+  [E-62](#e-62). Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum
+  Review-Befund, und `tests/platform/test_runner_decisions.py` schlägt bei jedem neuen Namen auf dem Gerät an, der
+  die Form einer Entscheidung hat (ein Netz, kein Beweis: den Rest findet der Review).
+- **Wortlaut:** „Stell bitte auch sicher, dass nicht andere Logik-Sachen, die ganz klar zum Hub gehören, auf dem lokalen
+  Gerät sind. Bitte alles gründlich prüfen und sicherstellen, dass alles, was grundsätzlich zentral gehört, auch zentral
+  abläuft. Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu
+  tun, was der Hub ihnen vorgibt.“
+- **Bezug:** erweitert [E-62](#e-62) (ein Runner ist nur Hardware: dort Zugangsdaten und Inhalte) um jede Entscheidung;
+  steht für die Geräte, was [E-58](#e-58) für die Clients ist (fachliche Berechnungen gehören in den Hub). Ergänzt
+  [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 (Rolle des Runner-Geräts) durch
+  [ADR-820](adr/820-a-device-decides-nothing.md).
+- **Umsetzung:** offen – [ADR-820](adr/820-a-device-decides-nothing.md); Bestandsaufnahme und Arbeitspakete in
+  [runner-logic-inventory.md](runner-logic-inventory.md); die Prüfung `tests/platform/test_runner_decisions.py` hält
+  den Stand fest. Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -2652,5 +2656,5 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 | [E-66](#e-66) Der Hub löscht nicht – bewusst nicht geänderte Stellen (Stand 2026-12-08; alle übrigen Stellen der Liste vom 2026-12-07 sind umgesetzt, [ADR-111](adr/111-bounded-hub-storage.md) §7) | **(a) Geheimes Material:** Challenge und `hub_value` einer Zeremonie (die Zeremonie-Zeile bleibt ohne sie; der Export nimmt die Zeremonien der Benutzer der Organisation mit 32 Null-Bytes als Challenge, einem Null-Platzhalter statt eines gesetzten `hub_value` und `expires_at` höchstens zur Exportzeit mit, so dass eine wiederhergestellte Zeremonie nie abschliesst; Zeremonien ohne Benutzer gehen mit dem Benutzer oder der Session ihres Pairings oder mit der Organisation ihrer Einladung, die einer Plattform-Einladung in jeden Export, alle übrigen in keinen, siehe (f)); privater Schlüssel von `push_key`; versiegeltes Schlüsselmaterial in erhaltenen Zeilen (Identitäts-Bundles, Agenten-Bundles, Schlüssel-Wraps, Einladungspakete, DFX-Schlüsselumschläge, Wraps von Community-Beitrittsanfragen, Plattform-Wraps von `CK`, Inhalte von Zugangsdaten ausser persönlichen Regeln, Push-Schlüssel; der Push-Endpunkt bleibt nur als `endpoint_sha256`) und das Zurücksetzen abgelaufener Agenten-Übergaben – die Metadaten bleiben, das Geheimnis nicht. **(b) Datenschutzversprechen:** Inhalt gelöschter Community-Nachrichten – [ADR-069](adr/069-community-chat.md) verspricht, dass eine Löschung ihn tilgt; Metadaten bleiben, Inhalt nicht. **(c) Widerspruch zu [E-46](#e-46) und REVIEW.md „Text only“:** Live-Bilder des Browsers (`browser_live`) und Zwischenbilder im Speicher, abgewiesene `session.terminal`-Ereignisse, das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse (`hub.prune_terminal`, `hub.prune_browser`, `agent-hub storage-cleanup --phase terminal` und `browser`). **(d) Zur Laufzeit abgeleitet, Information anderswo gespeichert:** die Projektionen (`orgs/projection.py` mit `org.platform_access_grant`, `platform/projections.py`, `whiteboards/projection.py`, Support-Freigaben und `support_person`; neu aufgebaut aus den Logs `membership_entry`, `platform_entry`, `event` und `audit`, die nur wachsen), ebenso Schlüssel, Zustand und `certified_seq` eines Plattform-Geräts (das Plattform-Log hält sie; die übrigen Spalten des Geräts sind erhalten); von Migrationen vorbelegte Zeilen (`metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`); der Restore (schreibt nur in eine leere Datenbank; sein einziges `DELETE` entfernt vorbelegte Zeilen; aus mehreren Exportdateien übernimmt er je Zeile nur die neueste Fassung, die älteren Fassungen kommen im Export als `row_history` mit); Leases der Browser-Beobachtung (Audit `read.stream.browser`); `schema_version` (Kopf des Exports); Cursor (`metric_rollup_cursor`, `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `prompt_steps_by_time`); additive Zähler (`usage_model_counter`, `usage_daily`, `reservation_counter`, `charge_daily`, `charge_person_daily`, `metric_total`; die Buchungen stehen in `charge` und `credit_entry`); `credit_account`; `platform_policy`; `dedupe_slot` (die Operation behält `dedupe_epoch`/`dedupe_tag` und `operation_transition`); `task_attention`. **(e) Frühere Migrationen:** die einmaligen Datenänderungen von 0022, 0054, 0065, 0076, 0089, 0092 und `0102_github_delivery_sealed` (entfernt Klartextspalten, die 04-crypto.md §7 dem Hub nicht erlaubt) bleiben, wie sie sind; künftige Migrationen folgen E-66. **(f) Exportausnahme:** Zeilen ohne jeden Bezug zu einem Eigentümer in Tabellen mit Personendaten oder Daten anderer Organisationen – offene Agenten-Pairings ohne Benutzer und Session, Zeremonien ohne Benutzer, Pairing und Einladung, ihre Zeilen in `row_history` (`sel_kind` `none`) und die Anfrage-Nonces eines solchen Schlüssels (`owner_kind` `none`) – bleiben erhalten, gehen aber in keinen Export: sie gehören zu keiner Organisation, tragen eine Netzadresse oder IDs einer anderen Organisation und bleiben nur in der Datenbank des Hubs; ebenso geht `device_presence.inbox_drained` in keinen Export (live als NULL, in den Zeilen von `row_history` ohne den Schlüssel): die Spalte nennt Arbeitsgruppen anderer Organisationen, die ein Plattform-Gerät bedient, wird nur gelesen, solange das Gerät verbunden ist, und jedes Verbinden setzt sie zurück (reine Laufzeitbuchhaltung, im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien). **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember; mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht), die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller, sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte | (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout |
 | [E-70](#e-70) Ruhige Seiten | Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut. Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen. Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Task-Tabelle 7, Start 5,8, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); die Task-Tabelle beginnt unter 16 Zählern und 11 Auswahlfeldern; Zeiten stehen mit Millisekunden; Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln. Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer. Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen | Arbeitspakete WP-1 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md) (WP-1 nach dem Umbau der Task-Übersicht im Design „DFX Work“); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md)) |
 | [E-71](#e-71) Eine Auslastung je Gerät | Die Regel ist umgesetzt. Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session. Die Auslegungen der Umsetzung (unter anderem: der grössere der beiden Werte als Auslastung) stehen als offene Entscheidungen des Auftraggebers in [ADR-819](adr/819-one-load-score-per-device.md) | Folgeschritt, sobald jedes Gerät eine Auslastung meldet: die beiden Zähler entfallen aus Vertrag und Hub ([ADR-819](adr/819-one-load-score-per-device.md), Abschnitt 9, Schritt 2) |
-| [E-71](#e-71) Ein Gerät entscheidet nichts | Runner und Gast-Agent entscheiden heute noch an vielen Stellen selbst: Wahl und Rangfolge (VM, Konto, Golden, Grösse; das Modell auf dem vom Hub vorgegebenen Zugang), Zulassung nach eigener Regel, Ausweich- und Wiederholungsregeln, Zeitpläne, die Wahl des messenden Geräts und Fristen und Schwellen aus Konstanten und Einstellungen des Geräts (Liste mit Stelle, Urteil und Risiko in [runner-logic-inventory.md](runner-logic-inventory.md)) | Die Arbeitspakete in runner-logic-inventory.md ([ADR-820](adr/820-a-device-decides-nothing.md)); gebaut sind die Wahl des Abos durch den Hub ([E-73](#e-73), [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) und ein Lastwert je Gerät ([ADR-819](adr/819-one-load-score-per-device.md)) |
+| [E-76](#e-76) Ein Gerät entscheidet nichts | Runner und Gast-Agent entscheiden heute noch an vielen Stellen selbst: Wahl und Rangfolge (VM, Konto, Golden, Grösse; das Modell auf dem vom Hub vorgegebenen Zugang), Zulassung nach eigener Regel, Ausweich- und Wiederholungsregeln, Zeitpläne, die Wahl des messenden Geräts und Fristen und Schwellen aus Konstanten und Einstellungen des Geräts (Liste mit Stelle, Urteil und Risiko in [runner-logic-inventory.md](runner-logic-inventory.md)) | Die Arbeitspakete in runner-logic-inventory.md ([ADR-820](adr/820-a-device-decides-nothing.md)); gebaut sind die Wahl des Abos durch den Hub ([E-73](#e-73), [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) und ein Lastwert je Gerät ([ADR-819](adr/819-one-load-score-per-device.md)) |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

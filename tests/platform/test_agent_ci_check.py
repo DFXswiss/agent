@@ -8,8 +8,10 @@ same change, and `.agent/ci.json` is parsed by the controller's own `definition.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import sys
+import textwrap
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
@@ -113,8 +115,30 @@ def workflow(name: str) -> dict[Any, Any]:
     return data
 
 
+def gate_prefixes(name: str) -> tuple[str, ...] | None:
+    """The path prefixes for which the gate `ci-after-review-1.yml` dispatches the light workflow `name` (its `LIGHT`
+    table, the paths that workflow's pull_request trigger had until ADR-902)."""
+    steps = [step for job in workflow("ci-after-review-1.yml")["jobs"].values() for step in job.get("steps", [])]
+    scripts = [step["run"] for step in steps if "\nLIGHT = {" in "\n" + str(step.get("run", ""))]
+    assert len(scripts) == 1
+    tree = ast.parse(textwrap.dedent(scripts[0]))
+    tables = [
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign) and [ast.unparse(target) for target in node.targets] == ["LIGHT"]
+    ]
+    assert len(tables) == 1
+    light: dict[str, tuple[str, ...] | None] = ast.literal_eval(tables[0])
+    return light[name]
+
+
 def test_the_path_filters_are_those_of_the_workflows() -> None:
-    assert list(ci.STATIC_PATHS) == workflow("platform-static.yml")[True]["pull_request"]["paths"]
+    # platform-static.yml runs on pull requests only after Review 1 (ADR-902): the gate dispatches it for the prefixes
+    # of its table, a directory as `dir/`, which GitHub's `paths` wrote `dir/**`
+    prefixes = gate_prefixes("platform-static.yml")
+    assert prefixes is not None
+    assert list(ci.STATIC_PATHS) == [prefix + "**" if prefix.endswith("/") else prefix for prefix in prefixes]
+    assert "paths" not in workflow("platform-static.yml")[True]["pull_request"]
     # platform-web.yml runs only by hand since ADR-889; the check `web` keeps the paths it had on pull requests
     assert workflow("platform-web.yml")[True] == {"workflow_dispatch": None}
     assert ci.WEB_PATHS == (

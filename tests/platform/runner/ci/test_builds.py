@@ -18,6 +18,7 @@ import pytest
 from agent_runner.ci.area import TARGET
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
+    LEDGER,
     BuildRule,
     BuildRun,
     Controller,
@@ -179,7 +180,8 @@ def test_a_new_head_is_built_published_and_its_channel_tag_moved(tmp_path: Path)
     assert setup.statuses()[-1] == (SHA, "success", f"published {IMAGE}:{SHA[:12]} and :beta")
     assert github.statuses[-1][4] == f"https://agent.test/tasks/{FIXED_TASK}"  # the fixed task
     assert list(setup.images.iterdir()) == []  # the archive is deleted
-    assert list(setup.spool.iterdir()) == []  # and the head's archive
+    # and the head's archive; only the controller's ledger of open heads stays in the spool (`LEDGER`)
+    assert [path.name for path in setup.spool.iterdir()] == [LEDGER]
     audits = link.audits
     target = build_target(control.audit_key, REPO.lower(), "develop", SHA)
     assert TARGET.fullmatch(target)
