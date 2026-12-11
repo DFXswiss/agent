@@ -1855,7 +1855,16 @@ navigation entry, the headings and the buttons take it from one set of catalog k
 "Thema / Topic" – the client's term today – until the owner decides D-906-1, and "Projekt / Project" after a decision
 for it; the addresses say `p` and the code says `topic`, so the decision changes catalog entries only. This section
 writes "project". Every figure, order and permission on these pages is the hub's answer (rule
-[E-58](../KONZEPT.md#e-58)); the client opens sealed names and formats.
+[E-58](../KONZEPT.md#e-58)); the client opens sealed names and formats. **The pages show what the database holds**
+(CONTRIBUTING.md, owner rule of 2026-12-10; ADR-906, Context): every number and state shown is a field of a hub
+answer – a count, a sum, "over the limit", "overdue", the size of a paged list (its `total`; of a list answered
+whole its number of rows) –, the client computes none and compares no date with its clock, and a page reads again
+what it shows when the data changes: its list with every reload, and the `task_reader` of a task on a frame of
+that task or of one of its children, before a per-reader figure of it (children progress, time sums, the overdue
+mark, "watching") is shown again – loading until the answer is there, never the value read before (the one
+re-read of `core/work/`, WM-06). The numbers a client forms itself over opened sealed values – the count of
+searched tasks of the bounded scan, a pie by a sealed field, the count of a group of the grouped table, the
+number of projects and of dashboards – are the base's mechanisms and the open decision D-906-11 of ADR-906 §13.
 
 **Routes.** `:topic` is the topic's ID; a key never stands in a path. Screens live in `ui/screens/work/`, shared
 parts in `ui/work/`, state in `core/work/`. Each route is the one place of its view and enters
@@ -1863,12 +1872,12 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 
 | Route | Screen | Right | Package |
 |---|---|---|---|
-| `/o/:org/p` | the projects of the organization: their number and the ten with the most open tasks (the hub's counts with `group_by=project`) | org:member | WM-18 |
-| `/o/:org/p/all` | its full list with search, order and filters; the default order is the one of the counts route's `groups` (`count` descending, then `key`; 03-api.md §4.18) | org:member | WM-18 |
+| `/o/:org/p` | the projects of the organization: their number (the opened `topic.profile` events – the hub has no list of topics; D-906-11) and the ten with the most open tasks (the first page of the hub's counts with `group_by=project`) | org:member | WM-18 |
+| `/o/:org/p/all` | its full list with search, order and filters; the default order is the one of the counts route's `groups` (`count` descending, then `key`; 03-api.md §4.18), whose pages are read as the list is scrolled, never all in a loop (§12.4) | org:member | WM-18 |
 | `/o/:org/p/:topic` | leads to the project's first existing view in the order Board, Backlog, Timeline, Reports, Settings; while no view page is built yet, to the task overview filtered by the topic (`/o/:org/tasks?topic=<id>`; the overview's filters are not in the address today – only `?view=` is –, so WM-18 adds the address parameter `topic` to it, as WM-08 adds `parent`) – never to a page that does not exist | org:member | WM-18 |
 | `/o/:org/p/:topic/board` (`?board=`, `?sprint=`, `?lane=`, `?qf=`) | the status board | org:member | WM-20 |
 | `/o/:org/p/:topic/board/:column` | one column in full | org:member | WM-20 |
-| `/o/:org/p/:topic/board/lanes` | every swimlane with its count, each a link to the board with `?lane=` | org:member | WM-20 |
+| `/o/:org/p/:topic/board/lanes` | every swimlane with its count, each a link to the board with `?lane=`: the paged list of the hub's lanes route in its order (`count` descending, then `key`, the lane without a value last; 03-api.md §4.18) | org:member | WM-20 |
 | `/o/:org/p/:topic/backlog` | sprints and backlog | org:member | WM-21 |
 | `/o/:org/p/:topic/backlog/all` (`?sprint=`) | one of its lists in full | org:member | WM-21 |
 | `/o/:org/p/:topic/backlog/sprints` (`?board=`) | every sprint of the board – future, active, closed, archived – with the filter by state; "Restore" on an archived one | org:member | WM-21 |
@@ -1886,7 +1895,7 @@ parts in `ui/work/`, state in `core/work/`. Each route is the one place of its v
 | `/o/:org/workflows`, `/o/:org/workflows/all` | the workflows of the organization (category "Organization") | org:member (edit: admin) | WM-19 |
 | `/o/:org/workflows/:workflow` | one workflow as a calm page: summary (statuses, transitions, projects that use it), its first ten statuses in the hub order (category – to do, in progress, completed –, then `position`) and its first ten transitions by `position`, each list with "Show all {n}"; rename, archive, "Assign to project" | org:member (edit: admin) | WM-19 |
 | `/o/:org/workflows/:workflow/statuses`, `…/:workflow/transitions` | the full lists and the editing, each with what C4 asks of a full list. Both lists come whole with the read of the workflow (`GET …/workflows/{workflow}`), live and archived objects together – at most 100 statuses and 400 transitions stored (ADR-906 §1, Bounds) –, so each sort runs over the whole list, and the archived ones stand behind the filter "Archived". The statuses with a search by name, the filter "Archived" and a sort – the hub order of the read (category, then `position`) as the default, and by name; reordering is offered in the default order only –; up to 30 live statuses grouped by category (add, rename, order, archive with "move tasks to", restore; a default status only renamed); up to 200 live transitions as a table with search, the filters from and to and a sort – the hub order of the read (`position`) as the default, and by name, from status and to status – (add, name, conditions, archive, restore behind the filter "Archived"; a restore while a live transition exists for the same two statuses is refused by the hub, `transition_exists`: "A transition between these statuses exists already", with the link to it) | org:member (edit: admin) | WM-19 |
-| `/o/:org/workflows/resolutions` | the resolutions of the organization, offered by every workflow, as a full list with a search by name, the filter "Archived" and a sort – the hub order of `GET …/resolutions` (`position`, the order every workflow offers them in) as the default, and by name; reordering is offered in the default order only –: add, rename, order, archive, restore (at most 20 live and at most 100 stored, live and archived together; the page reads every page of the list with `?archived=true`, so the sort runs over the whole list and the archived ones stand behind the filter "Archived"; the built-in "Done" is shown first and cannot be changed) | org:member (edit: admin) | WM-19 |
+| `/o/:org/workflows/resolutions` | the resolutions of the organization, offered by every workflow, as a full list with a search by name, the filter "Archived" and a sort – the hub order of `GET …/resolutions` (`position`, the order every workflow offers them in) as the default, and by name; reordering is offered in the default order only –: add, rename, order, archive, restore (at most 20 live and at most 100 stored, live and archived together; the page reads the list with `?archived=true` in one request with `limit=100` – the list holds at most 100 rows and a page up to 200 –, never page after page in a loop (§12.4), so the sort runs over the whole list and the archived ones stand behind the filter "Archived"; the built-in "Done" is shown first and cannot be changed) | org:member (edit: admin) | WM-19 |
 | `/o/:org/t/:task/watchers` | the full list of the task's watchers (the task page shows the count and the first ten), with "Add watcher" | task:read (add: task:write) | WM-17 |
 | `/o/:org/t/:task/worklogs` | the work logs of the task: who, when, how long, the note; "Log work", "Edit" and "Remove" for one's own log and for an admin | task:read (write: task:write) | WM-17 |
 | `/o/:org/issue-types`, `/o/:org/issue-types/all` | the organization's own issue types: create, name, level, icon, colour, archive, and restore on the full list behind the filter "Archived" (category "Organization") | org:member (edit: admin) | WM-19 |
@@ -1910,7 +1919,8 @@ drag does.
 **Attention states (ADR-906 §1 item 15).** What names a status that no longer exists is shown, never applied
 silently: a board whose answer names `unmapped_status_ids` shows "{n} statuses are in no column – their tasks are
 not on this board" with the link to its settings (`…/settings/boards/:board`); a quick filter, saved filter or gadget whose query does not
-resolve (`value_archived`, `value_unknown`) shows its chip or row in the attention tone with the sentence and filters
+resolve (`value_archived`, `value_unknown`) – or whose resolved `where` is longer than the 6 000 characters a
+request carries (`too_long`, ADR-906 §6 item 4) – shows its chip or row in the attention tone with the sentence and filters
 nothing; a rule the hub disabled because its status went is listed as "needs attention" with the reason.
 
 **The project in the navigation (WM-18).** §12.1. The page bar of a project names it by its sealed name and key; a
@@ -1984,9 +1994,10 @@ by as the hub names it (points, time or tasks; never points under another label)
 days left of the sprint –, each a value of the hub's board view. A swimlane by epic shows only epics the person
 reads: the epic of a card is in the card's workgroup. Then the columns of that view, each with its name,
 count, limit and at most ten cards by rank and "Show all {n}" to `…/board/:column`. A column over its limit carries
-the mark "Over the limit ({count} of {max})". With swimlanes the page lists the lanes instead: at most ten, each a
-`Disclosure` with its name and count, all closed when the page opens (`?lane=` opens one), "Show all {n}" to
-`…/board/lanes`. **Filters (C5, ADR-906 §3 item 8a):** at most three visible controls – the search, the sprint
+the mark "Over the limit ({count} of {max})" – the hub's `over_limit`, `count` and `wip_max`, not a comparison of
+the client. With swimlanes the page lists the lanes instead: the first ten of the hub's view in its order, each a
+`Disclosure` with its name and the hub's count, all closed when the page opens (`?lane=` opens one), "Show all
+{n}" with the hub's `lanes_total` to `…/board/lanes`. **Filters (C5, ADR-906 §3 item 8a):** at most three visible controls – the search, the sprint
 choice on a scrum board, and the quick filters the board's configuration pins as toggles (one on a scrum board, two
 on a kanban board; where a scrum board's profile pins two, the first in its order is the toggle and the second
 stands behind "More filters" – C5 wins); every other quick filter and the filters by assignee, type, epic and label are behind "More
@@ -2020,14 +2031,18 @@ children by rank with "Show all {n}" into the task overview filtered by that epi
 `…/timeline/all`. Zoom week | month |
 quarter; "Earlier", "Today", "Later" page the window; the window never scrolls sideways. A `blocks` link between two
 shown rows is an arrow, in the overdue tone when the hub marks it late. A bar is moved and resized by pointer or
-keyboard and writes `start_date` and `due_date`; a row without dates offers "Set dates". The mark "Overdue" on an open task compares the hub's `due_date` with the
-reader's local day in the client – presentation of one hub value against the clock, entered by WM-22 in the
-inventory of client-side calculations (E-58); no count, order or filter depends on it. Below `md` the timeline is a
+keyboard and writes `start_date` and `due_date`; a row without dates offers "Set dates". The mark "Overdue" is the
+hub's `overdue` of the task's reader (`readers[].overdue`; in the detail column of the task page `reader.overdue`):
+the client names its time zone in `tz` with the read and shows the field; it compares no date with its clock
+(ADR-906 §5 item 1; WM-09 at the hub, WM-22 here). Below `md` the timeline is a
 list of the rows with their dates and a bar scaled to the window.
 
 **Reports (WM-13).** The five reports are burndown, burnup, velocity, cumulative flow and created against resolved
 – the same list as ADR-906 §7 item 2 and the agent tool. `…/reports` shows one figure per report with its label
-(for example "Burndown: 12 of 30 points left"), each the link to `…/reports/:report` and no second presentation of
+(for example "Burndown: 12 of 30 points left"), each a field of that report's answer shown as answered –
+`remaining` of `scope` for the burndown, `completed` of `scope` for the burnup, `average` for the velocity, `open`
+for the cumulative flow, `totals.net` for created against resolved (ADR-906 §7 item 2); the client derives none
+from a series –, each the link to `…/reports/:report` and no second presentation of
 it, where the chart (the shared chart of `ui/charts/`), its data table behind a disclosure (ten rows and "Show
 all {n}" in place) and the choice of sprint or range stand. **Sprint health is no report:** its one place is the
 summary of the board (`summary.sprint`); the backlog's line of the active sprint links there, and a dashboard
@@ -2038,7 +2053,11 @@ remaining estimate, which logged work lowers.
 
 **Query (WM-11).** The task overview of §5.1a gets "Filters | Query". The query field completes fields, operators,
 values of the field at the cursor and functions, marks an error at its position with a sentence, and shows whether
-the result is exact (the hub's count) or searched ("searched {n} tasks", "Search further"). "Show as query" turns
+the result is exact (the hub's count) or searched ("searched {n} tasks", "Search further" – the bounded search of
+§5.1a as it is, for a query with a client rest; that count is the client's, one of the cases of D-906-11). A query
+within its bounds whose resolved `where` passes 6 000 characters is not sent: the field shows the parser's
+`too_long` as its inline error on the whole query, with the sentence that the query names too many values and must
+be shortened. "Show as query" turns
 the simple filters into a query; "Save filter" keeps it (`filter.profile`), listed in the views menu under "Filters".
 The text stands in the fragment (`#query=`), never in the path or the query string.
 
@@ -2046,11 +2065,13 @@ The text stands in the fragment (`#query=`), never in the path or the query stri
 gadgets**, at most six, as the summary (C14) – each one value the hub delivers with its label and a link to its
 place: the count of a saved filter or query that has no client rest ("Assigned to me" is a preset; the link leads
 to the task overview with it), the days left of a sprint and its completed of total (values of the hub's sprint
-health; the link leads to the sprint's board, the place of sprint health), created minus resolved (the link leads
-to that report). Below stand its **panel gadgets**, at most ten rows (C3),
+health; the link leads to the sprint's board, the place of sprint health), created minus resolved (the hub's
+`totals.net`; the link leads to that report). Below stand its **panel gadgets**, at most ten rows (C3),
 each one line with its title and a `Disclosure` that is closed when the page opens (C6; `?open=<gadget>` opens it):
-filter results (ten rows and "Show all {n}" into the task overview with that filter), a pie by a field with its
-legend, sprint health (the overview level of the board's summary, with "Open board") and the chart of one of the five
+filter results (ten rows and "Show all {n}" into the task overview with that filter, `n` the hub's count), a pie
+by a field with its legend (the first ten groups of the hub's count route, its `groups_rest` as the slice "Other"
+and `groups_total` as the number of groups; by a sealed field – a label, a custom field – the client counts the
+opened values with the bounded scan and says how many tasks it searched, D-906-11), sprint health (the overview level of the board's summary, with "Open board") and the chart of one of the five
 reports, created against resolved among them (with the link to its report) – four kinds of panel. **Every panel shows something whose
 one place is elsewhere** – the task overview with that filter for filter results and the pie, the report's page for
 a chart, the board's summary for sprint health – and is designed as the overview level of that place with the link
