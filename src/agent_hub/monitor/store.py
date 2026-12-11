@@ -1,5 +1,5 @@
 """The records of monitors and their writers (ADR-940 sections 3, 4, 6, 7 and 9; hub migration
-`20261211141500_monitor`).
+`20261211141501_monitor`).
 
 - **The monitor row** (`hub.monitor`) is written the first time a person changes the monitor (`ensure`, from
   `PUT /v1/tasks/{task}/monitor`) or the session publishes its check (the device route of `monitor.set_check`,
