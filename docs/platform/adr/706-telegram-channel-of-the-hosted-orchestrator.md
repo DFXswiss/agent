@@ -251,10 +251,13 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   the pairing, the device wrote no row and refused the handover as not its own. The device now writes the row also
   when the registration's outcome is unknown (05-runner §17.1 step 3); it never restores a row from the hub's word,
   as the hub is untrusted and its device view carries no proof that the device registered the pairing. (3) A main
-  session waiting in its terminal (started without a prompt, no prompt open for it, KONZEPT E-56) cannot get an
+  session waiting in its terminal (started without a prompt, none on its way to it, KONZEPT E-56) cannot get an
   orchestrator before a prompt of the web client makes it run, so it gets at once the fixed text that it waits for
-  its first message in the web client; one whose first prompt is on its way is held with its reason. `/status`
-  answers each of these texts the same way. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
+  its first message in the web client; one whose first prompt is on its way (open in the device's queue, or stored
+  for its task and not routed yet) is held with its reason. `/status` answers the same texts where it judges the same
+  state - a main session waiting in its terminal, and a paused or running session without an orchestrator row or
+  with one whose keys are only registered (§12); for a handed-over orchestrator it reads the device's state without
+  asking the hub. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
   claimed, running orchestrator session; each one is logged with its outcome (`handed_over`, `handover_refused` with
   the guest's checked codes). An ended orchestrator gets the fixed "not running" text instead:
   the bridge never restarts it and never pairs an agent. The guest runs `agent-platform telegram-prompt --session` as

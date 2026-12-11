@@ -22,11 +22,12 @@ import pytest
 
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.orchestrator import store as orchestrator_store
+from agent_runner.prompts.deliver import HOLD_S as PROMPT_HOLD_S
 from agent_runner.sync.backoff import Backoff
 from agent_runner.telegram import bridge, inbound, store, texts
 
 from ..credentials.kit import ALICE
-from .support import CHAT, EVENT, MAIN, Rig, connection, guest, message, pairing_of, refusal, run
+from .support import CHAT, EVENT, MAIN, ORG, TASK, WG, Rig, connection, guest, message, pairing_of, refusal, run
 
 OTHER_PAIRING = "01a1ee56-5e00-7359-8ec3-2c90dd7ae999"
 """A pairing of the session at the hub that is not the one this device registered."""
@@ -327,9 +328,62 @@ def test_a_row_written_while_the_hub_was_asked_is_read_again(
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_newer_registration_written_while_the_hub_was_asked_is_read_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The row names an older registration and the hub the newer one that was written while it was asked: the row is
+    read again, so the newer pairing `open` is "waits for approval", never "another pairing than the row's"."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, row="registered")
+        guest(rig, monkeypatch)
+        rig.hub.orchestrator_views[MAIN] = connection(pairing=OTHER_PAIRING, state="open")
+        original = inbound._connection
+
+        async def registering(context: Any, session_id: str) -> tuple[str, str | None]:
+            answer = await original(context, session_id)
+            async with rig.env.pool.connection() as conn:
+                await orchestrator_store.register(conn, MAIN, OTHER_PAIRING, WHEN)
+            return answer
+
+        monkeypatch.setattr(inbound, "_connection", registering)
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.NOT_APPROVED)]
+        assert "pairing_mismatch" not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_guest_that_does_not_know_the_session_does_not_ask_the_hub(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`not_found` (the session is not, or not yet, this VM's orchestrator) is kept as before without asking the hub,
+    even while the hub's view names nothing: only a `state_conflict` without a cause is an unclaimed orchestrator."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, row="handed_over")
+        delivery = guest(rig, monkeypatch)
+        delivery.env.failures = [GuestRefused("orchestrator", 404, "not_found")]
+        rig.hub.orchestrator_views[MAIN] = connection()
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == []
+        assert ("GET", f"/v1/device/sessions/{MAIN}/orchestrator") not in rig.hub.routed
+
+    run(store_dsn, monkeypatch, body)
+
+
 @pytest.mark.parametrize(
     "pairing",
-    [{"state": "open"}, {"pairing_id": 7, "state": "open"}, {"state": ["open"]}, {"state": "closed"}, "open"],
+    [
+        {"state": "open"},
+        {"pairing_id": 7, "state": "open"},
+        {"state": ["open"]},
+        {"state": "closed"},
+        {"pairing_id": OTHER_PAIRING, "state": "closed"},
+        "open",
+    ],
 )
 def test_a_live_pairing_the_runner_cannot_read_keeps_the_text(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, pairing: Any
@@ -374,21 +428,75 @@ def test_a_session_waiting_in_its_terminal_answers_at_once(store_dsn: str, monke
     run(store_dsn, monkeypatch, body)
 
 
-def test_a_session_whose_first_prompt_is_on_its_way_keeps_the_text(
+async def stored_prompt(rig: Rig, *, seconds_ago: int) -> None:
+    """A prompt of the orchestrator's task stored `seconds_ago` without a delivery row (its routing on its way)."""
+    await rig.rows(
+        "INSERT INTO runner.prompt_event (event_id, org_id, wg_id, task_id, scope_seq, author_sig, sealed, received_at)"
+        " VALUES (%s, %s, %s, %s, 1, 'sig', '{}'::jsonb, now() - make_interval(secs => %s)) RETURNING 1",
+        EVENT,
+        ORG,
+        WG,
+        TASK,
+        seconds_ago,
+    )
+
+
+def test_a_first_prompt_stored_long_ago_and_never_routed_is_no_prompt_on_its_way(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A session in `prompt_delivering` with an open prompt of the runner's queue (its first prompt is being delivered):
-    a short step of its start, so the text is kept with the reason `first_prompt_delivering` in the log, and `/status`
-    says it is starting."""
+    """A prompt of the task stored longer than `deliver.HOLD_S` ago without a routing is no prompt on its way (the
+    platform's notices and a wake stop giving way to it after that time as well): the text gets the first-message
+    text at once."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, state=inbound.TERMINAL)
-        await rig.rows(
-            "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'registered')"
-            " RETURNING 1",
-            EVENT,
-            MAIN,
-        )
+        await stored_prompt(rig, seconds_ago=int(PROMPT_HOLD_S) + 60)
+        guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.FIRST_MESSAGE)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_waiting_session_with_an_orchestrator_row_is_not_told_to_write_first(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A session in `prompt_delivering` that has a `runner.orchestrator` row is not one waiting in its terminal for its
+    first message (an orchestrator is only ever connected to a running session): it is kept as a start, never answered
+    with the first-message text."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, row="handed_over", state=inbound.TERMINAL)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == []
+        assert delivery.env.handed == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize("way", ["open", "unrouted"])
+def test_a_session_whose_first_prompt_is_on_its_way_keeps_the_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    """A session in `prompt_delivering` whose first prompt is on its way - open in the runner's queue (being
+    delivered), or stored for its task within `deliver.HOLD_S` and not routed yet (its hint or the next reconcile
+    routes it): a short step of its start, so the text is kept with the reason `first_prompt_delivering` in the log,
+    and `/status` says it is starting."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, state=inbound.TERMINAL)
+        if way == "open":
+            await rig.rows(
+                "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'registered')"
+                " RETURNING 1",
+                EVENT,
+                MAIN,
+            )
+        else:
+            await stored_prompt(rig, seconds_ago=1)
         delivery = guest(rig, monkeypatch)
         rig.bot.updates = [message(1, "/status")]
         assert await poll(rig) == 0.0

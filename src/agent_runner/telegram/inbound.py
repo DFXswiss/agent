@@ -62,10 +62,11 @@ offers it again):
   `open` (only the owner's browser approves it). A running one whose connection runs (keys on their way, the row's
   pairing `confirmed` with its handover to come), or whose answer did not come, is kept with a `held ... reason=` line;
   the row's pairing `active` goes on to the hand-over. A session waiting in its terminal (`prompt_delivering` without
-  an open prompt of the runner's queue, KONZEPT E-56) gets `texts.FIRST_MESSAGE` at once: its orchestrator cannot be
-  connected before a prompt of the web client makes it run (`_first_prompt`); one whose first prompt is on its way is
-  kept with its reason. Each such text is logged once settled (`not_connected`, `not_approved`, `first_message` with
-  `reason=`). Paused
+  a prompt on its way, KONZEPT E-56) gets `texts.FIRST_MESSAGE` at once: its orchestrator cannot be connected before a
+  prompt of the web client makes it run (`_first_prompt`); one whose first prompt is on its way - open in the runner's
+  queue, or stored for its task within `deliver.HOLD_S` and not routed yet (`_prompt_open`) - is kept with its
+  reason. Each such text is logged once settled (`not_connected`, `not_approved`, `first_message` with `reason=`).
+  Paused
   (`deliver.RESUMABLE`): resumed by the existing path (`prompts.resume` under the
   delivery's lock, as `prompts.deliver` resumes; read again under that lock, resumed only while still resumable and not
   `pause.deferred`, not during its backoff after a `retry`, and a `resuming` session only while the resumer counts a
@@ -173,6 +174,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs.db import session
 from agent_runner.prompts import queue
+from agent_runner.prompts.deliver import HOLD_S as PROMPT_HOLD_S
 from agent_runner.prompts.deliver import RESUMABLE, Deliverer, deliverer_for
 from agent_runner.prompts.resume import RETRY, vm_running
 from agent_runner.sessions import records
@@ -823,7 +825,7 @@ async def _not_ready(
     resumed); a pairing the hub names `active` for the row goes on to the hand-over. A paused session
     (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept meanwhile."""
     if current.state == TERMINAL and pairing is None:
-        return await _first_prompt(item)
+        return await _first_prompt(item, current)
     if (pairing is None or pairing.state == REGISTERED) and current.state in RESUMABLE | RUNNING:
         judged, pairing = await _judged(item, current, pairing)
         if judged is not None:
@@ -938,19 +940,23 @@ def _judge(word: str, live: str | None, row: orchestrator_store.Pairing | None) 
     return (texts.NOT_APPROVED, OPEN) if word == OPEN else (None, word)
 
 
-async def _prompt_open(item: _Item) -> bool:
-    """Whether a prompt of the runner's queue is open for the session (`queue.OPEN`: its first prompt on its way)."""
+async def _prompt_open(item: _Item, current: records.LocalSession) -> bool:
+    """Whether a first prompt is on its way to the session: a prompt of the runner's queue open for it (`queue.OPEN`),
+    or one of its task stored within `deliver.HOLD_S` whose routing is still on its way (`queue.unrouted_recent`, as a
+    wake and the platform's notices give way to it)."""
     async with session(item.context.pool) as conn:
-        return item.poll.session_id in await queue.sessions_with_open_rows(conn)
+        if item.poll.session_id in await queue.sessions_with_open_rows(conn):
+            return True
+        return await queue.unrouted_recent(conn, current.task_id, PROMPT_HOLD_S)
 
 
-async def _first_prompt(item: _Item) -> bool:
+async def _first_prompt(item: _Item, current: records.LocalSession) -> bool:
     """A session in `TERMINAL` without a row: kept while its first prompt is on its way (`FIRST_PROMPT`, a short step of
-    its start, logged); without an open prompt it waits in its terminal (`NO_PROMPT`, KONZEPT E-56) - its orchestrator
-    cannot be connected before it runs (`orchestrator.work.fit`, the hub's `not_running`), nothing makes it run but a
-    prompt of the web client, and no Telegram text can become one: `texts.FIRST_MESSAGE` at once instead of "not
-    delivered" after `MAX_HOLDS` silent passes."""
-    if await _prompt_open(item):
+    its start, logged; `_prompt_open`); without one it waits in its terminal (`NO_PROMPT`, KONZEPT E-56) - its
+    orchestrator cannot be connected before it runs (`orchestrator.work.fit`, the hub's `not_running`), nothing makes it
+    run but a prompt of the web client, and no Telegram text can become one: `texts.FIRST_MESSAGE` at once instead of
+    "not delivered" after `MAX_HOLDS` silent passes."""
+    if await _prompt_open(item, current):
         _hold_line(item, FIRST_PROMPT)
         return await _hold(item)
     return await _unconnected(item, texts.FIRST_MESSAGE, NO_PROMPT)
@@ -1383,7 +1389,7 @@ async def _status(item: _Item) -> str:
     """The text of `/status`: the state of the orchestrator's session as this device holds it - not
     running (ended, unknown here, or its orchestrator revoked), working on a turn, waiting for a message, paused (a
     message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or starting. As a
-    text to it would be answered: a session waiting in its terminal without an open prompt is `texts.FIRST_MESSAGE`
+    text to it would be answered: a session waiting in its terminal without a prompt on its way is `texts.FIRST_MESSAGE`
     (`_first_prompt`), and a paused or running session without a `runner.orchestrator` row, or with a `registered`
     one, whose orchestrator the hub's word says waiting cannot connect (`_hub_word`, the only hub request of
     `/status`) gets that text (`texts.NOT_CONNECTED`, `texts.NOT_APPROVED`)."""
@@ -1408,10 +1414,10 @@ async def _status_unconnected(
     item: _Item, current: records.LocalSession, pairing: orchestrator_store.Pairing | None
 ) -> str | None:
     """The text `/status` shares with a text to the session (`_status`): `texts.FIRST_MESSAGE` for a session waiting in
-    its terminal without an open prompt, the text of the hub's word for a paused or running one whose orchestrator is
-    not handed over here (`_hub_word`); else None."""
+    its terminal without a prompt on its way (`_prompt_open`), the text of the hub's word for a paused or running one
+    whose orchestrator is not handed over here (`_hub_word`); else None."""
     if current.state == TERMINAL and pairing is None:
-        return None if await _prompt_open(item) else texts.FIRST_MESSAGE
+        return None if await _prompt_open(item, current) else texts.FIRST_MESSAGE
     if (pairing is None or pairing.state == REGISTERED) and current.state in RESUMABLE | RUNNING:
         text, _reason, _row = await _hub_word(item, pairing)
         return text

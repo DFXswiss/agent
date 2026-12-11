@@ -4395,11 +4395,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      hub named a live pairing that is not the row read before, the row is read again first: a registration whose answer
      came meanwhile writes it only then. Each such text is logged once settled (`not_connected`, `not_approved`,
      `first_message`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
-     as its owed text, without that line). A session waiting in its terminal (`prompt_delivering` without an open prompt of
-     the runner's queue, KONZEPT E-56: it started without a prompt) → `texts.FIRST_MESSAGE` at once (reason
+     as its owed text, without that line). A session waiting in its terminal (`prompt_delivering` without a prompt on
+     its way, KONZEPT E-56: it started without a prompt) → `texts.FIRST_MESSAGE` at once (reason
      `waiting_in_terminal`; `/status` the same): its orchestrator cannot be connected before it runs (§17.1, the hub's
-     `not_running`) and only a prompt of the web client makes it run; one whose first prompt is open is `held` with the
-     reason `first_prompt_delivering`;
+     `not_running`) and only a prompt of the web client makes it run; one whose first prompt is on its way - open in the
+     runner's queue, or stored for its task within `deliver.HOLD_S` and not routed yet (`queue.unrouted_recent`, as a
+     wake gives way to it) - is `held` with the reason `first_prompt_delivering`;
      starting or resuming (after a resume that went through, until its agent is ready), no running VM, or a guest
      without the change `ADR-706` (an older golden, no Telegram route; `guest_features.Change("ADR-706")`) → `held`;
      every hand-over is logged with its outcome (`handed_over ... event_id=`, `handover_refused ... error= cause=`, the
@@ -4491,7 +4492,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    command menu (`setMyCommands`: `/status`, `/help`, the default and German) once per record version and start of
    the owner's bridge (`bridge._command_menu`; a failure logged, a `429` the pause, a `401` `token_revoked`). A linked
    account's `/help` or `/status` alone (`inbound.command`) is answered with a fixed text and never handed over;
-   `/status` reads the session's local state; a session waiting in its terminal without an open prompt answers the
+   `/status` reads the session's local state; a session waiting in its terminal without a prompt on its way answers the
    first-message text, and only for a paused or running session without a `runner.orchestrator` row, or with a
    `registered` one, it asks the hub once (`inbound._hub_word`) and answers the text a message would get where waiting
    cannot connect the orchestrator (not connected, waits for approval; §17.8 item 3, ADR-706 §4). A prompt, a voice message or a picture or file (ADR-908; each message of

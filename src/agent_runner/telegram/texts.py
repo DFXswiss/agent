@@ -97,9 +97,9 @@ FIRST_MESSAGE = (
     ' Nachricht nicht weitergegeben. Schreibe ihm dort einmal, öffne dann die Seite "Orchestrator", um ihn zu'
     " verbinden, und sende deine Nachricht hier noch einmal."
 )
-"""The orchestrator's main session started without a prompt and waits in its terminal (`prompt_delivering` without an
-open prompt, KONZEPT E-56): its orchestrator cannot be connected before it runs, and only a prompt of the web client
-makes it run (`inbound._first_prompt`)."""
+"""The orchestrator's main session started without a prompt and waits in its terminal (`prompt_delivering` without a
+prompt on its way, KONZEPT E-56): its orchestrator cannot be connected before it runs, and only a prompt of the web
+client makes it run (`inbound._first_prompt`)."""
 NOTICE = (
     "This chat is linked to your orchestrator. Telegram bot chats are not end-to-end encrypted: do not send"
     " confidential content here."
