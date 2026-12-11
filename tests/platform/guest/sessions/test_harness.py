@@ -114,6 +114,15 @@ def test_the_main_session_of_the_hosted_orchestrator_is_told_to_orchestrate_only
     assert "A new directive of the user becomes a task at once" in harness.ORCHESTRATOR_BRIEF
     assert "implementation decisions yourself" in harness.ORCHESTRATOR_BRIEF
     assert "for business decisions" in harness.ORCHESTRATOR_BRIEF
+    # the owner's directive of 2026-12-11 (ADR-989): obvious choices are decided, recorded and reported, never asked
+    assert "You choose the professional, obvious option yourself and act at once" in harness.ORCHESTRATOR_BRIEF
+    assert "restart a task the user asked for that failed" in harness.ORCHESTRATOR_BRIEF
+    assert "record each with its reason in the task and tell the user briefly" in harness.ORCHESTRATOR_BRIEF
+    assert "one question at a time with your recommendation" in harness.ORCHESTRATOR_BRIEF
+    assert "that do not follow from the user's instructions and whose options differ materially" in (
+        harness.ORCHESTRATOR_BRIEF
+    )
+    assert "no merge into main or production without the user" in harness.ORCHESTRATOR_BRIEF
     child = harness.render(RULES, facts(profile_name="orchestrator", parent_session_id=PARENT, depth=1), CONTEXT)
     assert "## Hosted orchestrator" not in child
     assert harness.fact_lines(facts(profile_name="orchestrator"), CONTEXT) == harness.fact_lines(facts(), CONTEXT)

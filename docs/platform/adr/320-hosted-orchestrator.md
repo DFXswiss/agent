@@ -256,6 +256,11 @@ the harness brief), not of [KONZEPT.md](../KONZEPT.md):
 
 Both stay inside section 3: the orchestrator implements by capturing and instructing tasks, never by doing the work.
 
+Point 2 is amended by [ADR-989](989-orchestrator-decides-obvious-choices-itself.md) (the owner's directive of
+2026-12-11): an obvious or professional choice, or one that follows from the owner's instructions, is decided and acted
+on at once, recorded and reported, never asked; only a real business decision with materially different consequences
+is asked, one question at a time with a recommendation.
+
 ### 4. Hosted and lasting: a pause and a VM switch keep it
 "No context checkpoint" (ADR-082 §6.6) concerns the **workgroup key**: a checkpoint sealed under `WK` would show the
 orchestrator's reads of all the user's organizations to every reader of that workgroup. It stays: the orchestrator
