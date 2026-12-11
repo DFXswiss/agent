@@ -121,7 +121,7 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 ### 7. Monitoring
 - <a id="k-7-b1"></a>Vollständiges Ressourcenmonitoring auf den Ebenen **physisches Gerät → Lima-VM → KI-Session**.
 - <a id="k-7-b2"></a>CPU, RAM, Speicher, Netzwerk, Laufzeit, Erreichbarkeit, Zustand und freie Kapazität müssen sichtbar und historisiert sein.
-- <a id="k-7-b3"></a>Vorhandenen Monitoring-Stack aus dem privaten Server-Repository von DFX wiederverwenden, insbesondere **Grafana** und die bereits bewährten Komponenten.
+- <a id="k-7-b3"></a>Vorhandenen Monitoring-Stack aus **[dem privaten Server-Repository von DFX]** wiederverwenden, insbesondere **Grafana** und die bereits bewährten Komponenten. *(Name des Repositorys neutral umschrieben, siehe [Teil D](#d-kuerzungen).)*
 - <a id="k-7-b4"></a>Monitoring-Systeme dürfen getrennt betrieben werden, sollen aber technologisch konsistent sein.
 - <a id="k-7-b5"></a>Relevante Metriken werden auch in `agent.dfx.swiss` angezeigt.
 - <a id="k-7-b6"></a>Optionale spätere Erweiterungen: Engpasswarnungen und kapazitätsbasierte Task-Verteilung.
@@ -194,7 +194,7 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 ### 14. Repositories
 - <a id="k-14-b1"></a>https://github.com/DFXswiss/agent
 - <a id="k-14-b2"></a>https://github.com/DFXswiss/agent-core
-- <a id="k-14-b3"></a>das private Server-Repository von DFX (Monitoring-Stack)
+- <a id="k-14-b3"></a>**[das private Server-Repository von DFX (Monitoring-Stack)]** *(Link auf das Repository neutral umschrieben, siehe [Teil D](#d-kuerzungen).)*
 
 ---
 Diese Datei dokumentiert die im Gespräch festgelegten Anforderungen. Technische Empfehlungen und offene Punkte sind als solche gekennzeichnet; es handelt sich noch nicht um eine verifizierte Implementierungsspezifikation.
