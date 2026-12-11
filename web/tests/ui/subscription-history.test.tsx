@@ -277,8 +277,15 @@ describe('the course of "net free"', () => {
     expect(rows[2]).toHaveTextContent(/· now54%$/);
     // now: the figure the list shows, both the hub's
     expect(screen.getByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/54%$/);
+    // the milestones are folded behind their line (owner, 2026-12-11, ADR-796 section 8); a click opens them
     const milestones = within(section_).getByTestId('subscriptions.preview.milestones');
-    expect(milestones).toHaveTextContent('When free again – without further use');
+    expect(milestones).toHaveAttribute('data-open', 'false');
+    const fold = within(milestones).getByTestId('subscriptions.preview.milestones.toggle');
+    expect(fold).toHaveTextContent('When free again – without further use');
+    expect(fold).toHaveAttribute('aria-expanded', 'false');
+    expect(within(milestones).queryByTestId('subscriptions.preview.line')).toBeNull();
+    fireEvent.click(fold);
+    expect(milestones).toHaveAttribute('data-open', 'true');
     const line = within(milestones).getByTestId('subscriptions.preview.line');
     expect(line).toHaveAttribute('data-line', 'workspace:claude');
     expect(within(milestones).getByRole('table', { name: 'DFX Workspace · Claude' })).toBe(line);
@@ -337,6 +344,7 @@ describe('the course of "net free"', () => {
     expect(query.get('step')).toBe(String(step));
     expect(query.get('ahead')).toBe(String(seconds));
     // the milestones keep the next 7 days (the hub's `preview`), whatever the range: both marks in 3 hours
+    fireEvent.click(within(section_).getByTestId('subscriptions.preview.milestones.toggle'));
     const marks = within(section_).getAllByTestId('subscriptions.preview.mark');
     expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 hr\)$/);
   });
@@ -406,6 +414,7 @@ describe('the course of "net free"', () => {
         <PreviewMilestones preview={found} labels={['Nur Ansicht · Claude']} now={NOW} />
       </I18nProvider>,
     );
+    fireEvent.click(screen.getByTestId('subscriptions.preview.milestones.toggle'));
     const marks = screen.getAllByTestId('subscriptions.preview.mark');
     // from the page's clock, 10 minutes after the start of the preview
     // percentages follow the locale: German sets a space before the sign

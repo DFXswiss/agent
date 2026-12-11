@@ -186,7 +186,7 @@ result and the log.
 
 ## 7. Task commits pushed unsigned
 
-Observed: DFXswiss/backend #6391-#6394, DFXswiss/app #1703 and DFXswiss/packages #270 carry commits with
+Observed: four pull requests of a private product repository, DFXswiss/app #1703 and DFXswiss/packages #270 carry commits with
 `verification.verified == false`; DFXswiss/app #1706 is verified. `github.commit` signed only when the record the
 operation acts with holds a signing key (`signing_key`, created at connection time with `POST /user/ssh_signing_keys`).
 The acting identity is usually the person's own primary record, connected without a key; the key lives on another
