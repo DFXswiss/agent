@@ -130,6 +130,10 @@ describe('My subscriptions: the landing page', () => {
     const { router } = mount(t, PAGES, '/subscriptions');
     const figures = await screen.findByTestId('subscriptions.overview.figures');
     expect(figures.children).toHaveLength(6);
+    // "Fable" stands in the head of the page, on the row of "Who used how much" (owner, 2026-12-11)
+    const usage = screen.getByTestId('subscriptions.usage.link');
+    expect(screen.getByTestId('subscriptions.fable').closest('header')).toBe(usage.closest('header'));
+    expect(usage.parentElement).toContainElement(screen.getByTestId('subscriptions.fable'));
     // the charts open at once, without a click and without a parameter (owner, 2026-12-11)
     const charts = screen.getByTestId('subscriptions.charts');
     expect(screen.getByRole('region', { name: 'Net free over time and token use per hour' })).toBe(charts);
@@ -318,7 +322,8 @@ describe('My subscriptions: the landing page', () => {
       ),
     );
     const { router } = mount(t, PAGES, '/subscriptions');
-    // the ones that offer a login or a check stand in the open, below the charts, each once; the others closed
+    // the ones that ask their owner for a login or a check (the figure "Action needed") stand in the open, below the
+    // charts, each once; the others closed
     const acting = await screen.findByTestId('subscriptions.acting');
     expect(within(acting).getByRole('heading', { level: 2 })).toHaveTextContent('Waiting for your login or check');
     expect(within(acting).getByRole('list', { name: 'Waiting for your login or check' })).toBe(
