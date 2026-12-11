@@ -11,8 +11,9 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
   an outdated VM while a VM of the newest golden can be had, also when its parent works there (`vm.lifecycle`, ADR-075
   addendum 9). An `idle` main session works no more than a suspended one (HOT-38): once nothing else keeps the VM,
   the switch pauses it first (`Retire.pause`, the prompts area: the guest's `suspend` like after the session's idle
-  time, never for a session with an open prompt, the main orchestrator's session or a session a person's terminal
-  is attached to, ADR-544) and judges again - the paused
+  time, never for a session with an open prompt, the main orchestrator's session - except the hosted orchestrator's
+  one the hub marks `orchestrator_kept` whose state is kept, 05-runner.md section 17.7 - or a session a person's
+  terminal is attached to, ADR-544) and judges again - the paused
   session's checkpoint is taken at the stop of step 3 (`flush_vm`). A session that cannot be paused holds the VM
   as `session_active`; a working session is never touched. A `suspended` child whose parent rests (`suspended`,
   ending or ended, or idle on this VM and paused first) can only run again when its parent resumes and instructs it

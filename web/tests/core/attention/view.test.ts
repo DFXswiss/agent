@@ -68,6 +68,14 @@ describe('reasons and actions', () => {
     expect(reasonText('working', { reason: 'github_wait', wait_until: null }, options).key).toBe(
       'attention.reason.github_wait',
     );
+    // FIX-02 amendment 2026-12-11: the platform continues a turn a model rate limit ended by itself at that time
+    expect(reasonText('working', { reason: 'model_retry', wait_until: until }, options)).toEqual({
+      key: 'attention.reason.model_retry.at',
+      params: { time: '14:05' },
+    });
+    expect(reasonText('working', { reason: 'model_retry', wait_until: null }, options).key).toBe(
+      'attention.reason.model_retry',
+    );
     // without a time, without the field, another reason, or a timed reason in the wrong category
     expect(reasonText('blocked', { reason: 'quota_wait', wait_until: null }, options)).toEqual({
       key: 'attention.reason.quota_wait',

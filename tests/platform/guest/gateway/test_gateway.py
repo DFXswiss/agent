@@ -25,7 +25,7 @@ from agent_guest import gateway as gateway_module
 from agent_guest import routing
 from agent_guest.apisock import ApiClient
 from agent_guest.control import ControlContext
-from agent_guest.gateway import gateway_for, refusal_of
+from agent_guest.gateway import gateway_for, provider_wait, refusal_of
 from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID, SESSION_TOKEN, ControlClient, make_session
 from tests.platform.guest.gateway.conftest import (
@@ -454,6 +454,57 @@ def test_a_model_the_subscription_does_not_cover_is_journaled_as_such(
     first, second = wait_for_usage(context, 2)
     assert (first["status"], first["refusal"]) == (429, "model_not_in_plan")
     assert (second["status"], "refusal" in second) == (429, False)
+
+
+def test_the_providers_retry_after_of_an_error_is_journaled(
+    start_double: StartDouble, provision: Provision, api: Api, context: ControlContext
+) -> None:
+    """FIX-02 amendment 2026-12-11: a provider's `Retry-After` of whole seconds goes with the `usage` record of an
+    error answer, so the runner continues a turn a rate limit ended not before that time; a date or no header adds
+    nothing, and the header reaches Claude Code unchanged."""
+    limited = "This request would exceed your account's rate limit. Please try again later."
+    started = start_double(
+        "subscription",
+        {
+            "id": "seconds",
+            "error": {"status": 429, "type": "rate_limit_error", "message": limited, "headers": {"Retry-After": "37"}},
+        },
+        {
+            "id": "date",
+            "error": {
+                "status": 429,
+                "type": "rate_limit_error",
+                "message": limited,
+                "headers": {"Retry-After": "Fri, 11 Dec 2026 10:00:00 GMT"},
+            },
+        },
+        {"id": "none", "error": {"status": 529, "type": "overloaded_error", "message": "Overloaded"}},
+    )
+    provision("subscription", started.url)
+    first = api.request("POST", MESSAGES, messages(OPUS))
+    assert (first.status, first.headers["retry-after"]) == (429, "37")
+    assert api.request("POST", MESSAGES, messages(OPUS)).status == 429
+    assert api.request("POST", MESSAGES, messages(OPUS)).status == 529
+    usages = wait_for_usage(context, 3)
+    assert [(usage["status"], usage.get("retry_after")) for usage in usages] == [(429, 37), (429, None), (529, None)]
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [
+        ("37", 37),
+        (" 0 ", 0),
+        ("999999999", 999999999),
+        ("1000000000", None),
+        ("1.5", None),
+        ("-1", None),
+        ("", None),
+        (None, None),
+        ("Fri, 11 Dec 2026 10:00:00 GMT", None),
+    ],
+)
+def test_only_whole_seconds_are_a_provider_wait(value: str | None, seconds: int | None) -> None:
+    assert provider_wait(value) == seconds
 
 
 def test_only_an_error_answer_naming_the_plan_is_a_model_refusal() -> None:

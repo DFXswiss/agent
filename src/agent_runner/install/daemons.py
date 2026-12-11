@@ -34,7 +34,8 @@ _UNLOADED = ("no such process", "could not find service", "not loaded", "not fou
 def runner_plist(system: System, owner: Owner, env: Mapping[str, str]) -> dict[str, Any]:
     """The runner's daemon runs unthrottled (`ProcessType` `Interactive`, HOT-61) with enough open files
     (`files.plist_limit`; the hard limit stays launchd's unlimited one); the maintenance daemon keeps launchd's
-    default limits."""
+    default limits. Its environment names the owner's `HOME`, so a command run with exactly this environment (`env -i`)
+    finds `~/.lima` as the daemon does."""
     layout = system.layout
     log = Layout.runner_home(owner.home) / "log"
     return {
@@ -45,7 +46,7 @@ def runner_plist(system: System, owner: Owner, env: Mapping[str, str]) -> dict[s
         "KeepAlive": True,
         "ProcessType": RUNNER_PROCESS_TYPE,
         "SoftResourceLimits": {"NumberOfFiles": files.plist_limit()},
-        "EnvironmentVariables": {"PATH": layout.runner_path(), **dict(env)},
+        "EnvironmentVariables": {"PATH": layout.runner_path(), "HOME": str(owner.home), **dict(env)},
         "StandardOutPath": str(log / "runner.out.log"),
         "StandardErrorPath": str(log / "runner.err.log"),
     }

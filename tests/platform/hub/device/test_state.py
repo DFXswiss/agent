@@ -29,7 +29,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "billing": {"api": 2, "active": False, "orgs": {}},  # 2: reservations of every device (ADR-477 section 7)
     "github_defaults": [],
     "github_enablement": [],
-    "model_fallback": {"api": 3},  # KOR-50, 3: session_wait cause (HOT-52); dfx_keys only for the issuer, dfx_key_held
+    # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02); dfx_keys only for the issuer, dfx_key_held
+    "model_fallback": {"api": 4},
     # only for org devices
     "prompt_queue": {"via_agent": [], "withdrawn": []},
     "failover_seconds": 300,  # ADR-087

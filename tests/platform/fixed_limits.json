@@ -2702,6 +2702,7 @@
    "/$defs/body_session_file/oneOf/2/properties/paths/maxItems": "answer",
    "/$defs/body_session_hook/properties/rule/maximum": "integer",
    "/$defs/body_session_hook_summary/properties/tools/maxProperties": "answer",
+   "/$defs/body_usage/properties/retry_after/maximum": "time",
    "/$defs/body_usage/properties/status/maximum": "integer"
   },
   "contracts/guest/objects.json": {
@@ -2937,6 +2938,7 @@
    "/$defs/workvm_need/properties/sources/maxItems": "answer"
   },
   "contracts/outbox/objects.json": {
+   "/$defs/body_access_observation/oneOf/1/properties/retry_after/maximum": "time",
    "/$defs/body_audit/oneOf/0/properties/detail/properties/rule/maximum": "integer",
    "/$defs/body_audit/oneOf/23/properties/detail/properties/value/anyOf/0/maximum": "integer",
    "/$defs/body_audit/oneOf/28/properties/detail/properties/count/maximum": "page",

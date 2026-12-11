@@ -107,7 +107,8 @@ D-538-1). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/sh
    (`--profile org` on an org device). The command writes `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with
    `UserName=<runner account>` (from `--user`, else `SUDO_USER`), `RunAtLoad`, `KeepAlive`, `EnvironmentVariables`
    (`AGENT_RUNNER_HOME` – without the setting the default below the runner account's home; it must be the home used
-   for `enroll`, else the daemon runs unenrolled –, `PATH` and every runner
+   for `enroll`, else the daemon runs unenrolled –, `PATH`, `HOME` (the runner account's home, so `limactl` run with
+   exactly this environment finds `~/.lima`) and every runner
    setting that differs from its default – launchd has no other configuration source; no secret is among them) and
    runs `launchctl bootout`/`bootstrap system`. The `PATH` given here is the daemon's `PATH`: it must contain Lima,
    the PostgreSQL binaries (and, on the legacy path, Claude Code, §1). The platform profile also installs the `login`

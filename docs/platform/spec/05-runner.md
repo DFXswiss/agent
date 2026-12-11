@@ -17,7 +17,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   optional extra `agent-runner[login]` adds Playwright for Python (§11.3). macOS arm64 only (KONZEPT §3).
 - Runs as an unprivileged dedicated OS user that owns the Lima instances (`$LIMA_HOME` default of that user).
 - Service: system LaunchDaemon `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner
-  user>`, `RunAtLoad`, `KeepAlive`, `ProcessType=Interactive`, `EnvironmentVariables {AGENT_RUNNER_HOME, PATH}`,
+  user>`, `RunAtLoad`, `KeepAlive`, `ProcessType=Interactive`, `EnvironmentVariables {AGENT_RUNNER_HOME, PATH, HOME}`
+  (`HOME`: the runner account's home, so a command run with exactly this environment, `env -i`, finds `~/.lima`),
   logs to `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Chosen over a LaunchAgent because execution devices are
   headless servers without a GUI login. `agent-runner service install|uninstall` writes/removes the plist and
   runs `launchctl bootout`/`bootstrap system` (requires `sudo`); under pytest the plist is written into the test
@@ -918,7 +919,8 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
 A live workgroup VM (`running` or `stopped`, not made for one task, §3.10) whose golden is not the newest `ready` one
 is *outdated*. An `idle` main session works no more than a suspended one (HOT-38): once nothing else holds the VM,
 the switch pauses it first (retire hook `pause`, the prompts area: the guest's `suspend` as after
-`SESSION_IDLE_SECONDS`; never a session with an open prompt, the main orchestrator's session or a session a person's
+`SESSION_IDLE_SECONDS`; never a session with an open prompt, the main orchestrator's session - except the hosted
+orchestrator's main session the hub marks `orchestrator_kept` whose state is kept (§17.7) - or a session a person's
 terminal is attached to, ADR-544) and judges again; one
 that cannot be paused holds the VM as `session_active`. It **may
 move** when every session on it that is not `stopped`/`failed` is a main session in `suspended` whose newest context
@@ -929,7 +931,8 @@ has nothing to save (HOT-24): it never worked (no prompt accepted for it on this
 its newest request found no complete turn and it never had a checkpoint (`nothing`: guest `state_conflict`, archive
 `context_incomplete`).
 Otherwise it is *held*; each cause is reported with `since` (persisted, `runner.golden_switch_hold`):
-`session_active` (a session that is not paused, also the main orchestrator, which is never suspended; at the last
+`session_active` (a session that is not paused, also the main orchestrator, which is never suspended - except the
+hosted orchestrator's main session of §17.7, which the switch pauses once its state is kept; at the last
 check before the stop also a paused session whose agent unit still runs, or without `session_id` a VM whose agent
 units cannot be read, step 3 below), `subagent` (a
 child on the VM that has not ended: it has its own workspace and no checkpoint; it ends with its turn,
@@ -2405,7 +2408,9 @@ What stays on the runner is execution, its own check, measurement and reporting:
   status of the gateway's `usage` records feeds no pool: `401`, `403`, `429`, `402` and a model not in the plan go
   to the hub as `access_observation` (§10.1), and the hub blocks, defers and marks the access used up
   (`hub.access_limit`: the 60 s grace after a provisioning, one session against at most one subscription per 10 min,
-  the deferral of 300 s for new placements only; ADR-818 §6). The runner moves no session to another file; the
+  the deferral of 300 s for new placements only; ADR-818 §6). A `429` carries the provider's `Retry-After` of the
+  record (`retry_after`) to a hub with `model_fallback.api` 4: a wait longer than the hub's streak window marks the
+  access used up until it ends, so the next continuation runs on the next access at once (FIX-02, 2026-12-11). The runner moves no session to another file; the
   session's next order does.
 - No credential (it is memory only in `agent-guest-api`; a restart loses it): journal `guest.error
   credential_missing` and hold the request without a model slot, polling every 0.2 s, until the runner provisions
@@ -2427,7 +2432,10 @@ What stays on the runner is execution, its own check, measurement and reporting:
   also while the rest is read on, and its `usage` record is taken also when the session stopped meanwhile. An
   error
   answer of the provider whose message says the subscription does not cover the requested model ("Usage credits are
-  required for this model", "not included in your plan", …) adds `refusal: "model_not_in_plan"` (HOT-26, §10.7).
+  required for this model", "not included in your plan", …) adds `refusal: "model_not_in_plan"` (HOT-26, §10.7). An
+  error answer with a provider's `Retry-After` of whole seconds adds them as `retry_after` (FIX-02 amendment
+  2026-12-11, guest change `RETRY-AFTER`): the continuation of the turn it ends is not due before that time
+  (`model.retry`, the section on model rate limits below).
 - OpenRouter provider allow-list (catalog `providers_allowed`, empty = any): a `provider` outside the list is
   recorded as audit `model.provider_outside_allowlist` (metadata) and counted; the request is not blocked
   (provider is only known after the response starts).
@@ -2579,7 +2587,8 @@ what the runner does: it carries the order out and reports facts.
   new subagent session fails with `model_quota_exhausted`; an order without an access fails the session with the
   hub's reason (`model_access_unavailable`). The hub wrote the wait of the session with its order
   (`hub.session.wait_until`, `dfx_choice`, `wait_at`); the runner sends no `session_wait` for a model wait (the item
-  stays for the wait on GitHub quota, cause `github_quota`).
+  stays for the wait on GitHub quota, cause `github_quota`, and for the continuation after a model error, cause
+  `model_retry`, below).
 - **Running sessions** (reconcile step `model_fallback`, after `billing`, on every desired state and every 5 s; one
   run at a time per daemon – a run that starts while another is still working waits for it, so two runs never pause
   or resume the same session concurrently). The occasion to act is the session's access order:
@@ -2627,7 +2636,16 @@ what the runner does: it carries the order out and reports facts.
   `model_access_unavailable`.
 - **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a session (main session or subagent) whose
   turn Claude Code ended with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle`
-  `stop_error`) is continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn
+  `stop_error`; since 2026-12-11 also a class that is missing or `unknown` while the hook's error text names an HTTP
+  `429`) is continued by the platform after 10 s, 180 s and 600 s - never before the provider's `Retry-After` of the
+  refused request (counted for at most 8 days, `LIMIT_WAIT_S`, the bound of the hub's mark as well) (the guest's `usage` record, `retry_after`; `runner.turn_retry.not_before`; only the turn's last refusal counts:
+  a later answered request of the session - status below 400, no `Retry-After` - forgets the noted wait
+  (`retry.answered`), otherwise it is kept in memory until the turn ends, so after a daemon restart only the own wait
+  counts) while the session stays on the access of the
+  order the refusal came under (`not_before_seq`: the order the gateway holds, else the newest one the device state
+  lists): only a known, newer order without a wait - also a move to another access of the same kind in place -
+  releases it, and the continuation is due at its own time on the new access; the same, an older or an unknown order
+  keeps it - at most three continuations until a turn
   ends normally; a `rate_limit` then every 15 minutes (`limits.PROBE_S`, the time for a release the runner does not
   know) for up to 8 days, the longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
@@ -2636,7 +2654,12 @@ what the runner does: it carries the order out and reports facts.
   an ended session drops it; while a credit or model pause holds the session it stays due. A model pause counts the
   idle session as interrupted, so it continues the turn with its own sentence when the pause ends (and marks the
   retry handed over, so the turn is not continued twice; the same after a renewal sentence); after a credit pause the
-  retry continues the session itself. The retry itself reports nothing to the hub. A subagent's turn ended this way
+  retry continues the session itself. Towards a hub with `model_fallback.api` 4 the retry reports its time as the
+  item `session_wait` with the cause `model_retry` and `null` once nothing is due any more (continued, handed over,
+  dropped, given up), so the task shows `working/model_retry` ("continues by itself at 14:05") instead of an idle
+  session that seems to need a person; that report holds no prompt (FIX-02, later change 2026-12-11). A prompt of a
+  person or of the platform (the wake of a finished subagent) that the guest accepts first drops the continuation:
+  it starts a turn anyway, and when that turn ends on a model error again, it is continued in its turn. A subagent's turn ended this way
   stays its instruction's turn (no `agent_exited`, no ping; the continuation bounds nothing); instead of the subagent
   being stopped, its continuation waits while its order waits - not before the hub's `until`, and at its own backoff
   time again once the order waits no more (`retry.align` at every run of the step) -, and when the platform gives up
@@ -3837,7 +3860,8 @@ An own Mac becomes an org device through one signed, versioned package (`agent_r
 | Updates | `install/update.py` | Feed read at most hourly, verified with the installed version's keys; installed when no session works, inside 02:00–05:00 or after 7 days of waiting; store kept as an APFS clone; kept only when the runner reports a new hub connection within 10 min, else the way back; two failures mark a version bad. |
 | Agent way | `install/admin.py`, `agent_platform/ownmac.py` | One `osascript … with administrator privileges` with a constant root script (package copied, digest checked on the copy, request and owner moved into the spool, `installer`). |
 
-Settings of an own device's runner (plist `EnvironmentVariables`): `HOME=~/.local/share/dfx-agent-runner`, the
+Settings of an own device's runner (plist `EnvironmentVariables`): `AGENT_RUNNER_HOME=~/.local/share/dfx-agent-runner`,
+`HOME=<the owner's home>` (so `limactl` run with exactly this environment finds `~/.lima`), the
 manifest's `HUB_URL` and `PLATFORM_ROOT_KEY`, no `MEMORY_RESERVE_MIB` (§1.3.1) and no pool setting (the warm pool is 1
 like on every device, §3.2), `GOLDEN_TEMPLATE` of the
 payload, `LOGIN_AUTOMATION=off`, `VM_PREFIX=dfx-` (`TEST_MODE=1` only for a test build whose hub is loopback HTTP).
@@ -4010,8 +4034,11 @@ deleted (retire hook `orchestrator.state`), it reads the state (`.../orchestrato
 `nonce ‖ AES-256-GCM(CK_epoch, canonical({pairing_id, files}))` under the task owner's newest credential key it holds,
 AAD `P‖"orchestrator-state\0"‖canonical({"epoch","owner","pairing","session"})`; without a `CK` nothing is kept
 (`cred_key_missing`). The row never leaves the device. The retire hook vouches for a paused orchestrator session whose
-state is kept for the pairing it holds, so the golden switch moves it although it has no context checkpoint; once the
-session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
+state is kept for the pairing it holds, so the golden switch moves it although it has no context checkpoint. Before the
+move the golden switch pauses such a session itself (`Deliverer.pause`: an idle main session the hub marks
+`orchestrator_kept` in the desired state, `hosted.keeps_on_suspend`, whose state is kept here), the one exception to §17.6's rule that an orchestrator session is never suspended:
+without it the VM of the hosted orchestrator stayed on the old golden after a runner release (2026-12-10, its old guest
+without the route `orchestrator/telegram`). Once the session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
 session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another
 device does not carry the state (the user's next click on "Orchestrator" sets it up again in the background).
 

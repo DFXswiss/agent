@@ -288,3 +288,23 @@ def test_an_operation_waiting_for_the_github_quota() -> None:
     assert derive.derive(_inputs("scheduling", main_id=None, github_wait_until=until)).reason != "github_wait"
     assert derive.GITHUB_WAIT[1] in derive.CATEGORIES[derive.GITHUB_WAIT[0]][1]
     assert derive.overview_of(*derive.GITHUB_WAIT) == derive.OVERVIEW_WORKING
+
+
+def test_a_continuation_after_a_model_error_is_in_progress_with_its_time() -> None:
+    """Rule 3d (FIX-02 amendment 2026-12-11): the platform continues a turn a model error ended by itself."""
+    until = datetime(2026, 12, 11, 10, 0, 37, tzinfo=UTC)
+    retry = Attention("working", "model_retry", None, None, until)
+    assert derive.derive(_inputs("idle", main_state="idle", retry_until=until)) == retry
+    assert derive.derive(_inputs("working", main_state="working", retry_until=until)) == retry
+    # a quota wait, a question of the last turn and a GitHub wait come first
+    model = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+    assert derive.derive(_inputs("idle", main_state="idle", main_wait_until=model, retry_until=until)).reason == (
+        "quota_wait"
+    )
+    assert derive.derive(_inputs("idle", main_state="idle", github_wait_until=model, retry_until=until)).reason == (
+        "github_wait"
+    )
+    assert derive.derive(_inputs("closed", retry_until=until)) == Attention("done", "closed")
+    assert derive.derive(_inputs("scheduling", main_id=None, retry_until=until)).reason != "model_retry"
+    assert derive.MODEL_RETRY[1] in derive.CATEGORIES[derive.MODEL_RETRY[0]][1]
+    assert derive.overview_of(*derive.MODEL_RETRY) == derive.OVERVIEW_WORKING
