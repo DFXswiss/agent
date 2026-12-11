@@ -34,9 +34,10 @@ place for the rule.
    and whose options have materially different consequences - money, a release to production, an irreversible or
    outward-facing action, or instructions of the user that contradict each other. Then in its own chat (ADR-320 §3a,
    ADR-706), never as an operation, one question at a time, with the option it recommends and why.
-4. **Safety rules stay**: nothing is merged into `main` or released to production without the user (CONTRIBUTING.md,
-   ADR-758), and a risky or destructive action needs the user's confirmation first. The orchestrator's rights
-   (ADR-320 §3, ADR-912) do not change.
+4. **Safety rules stay**: the orchestrator never lets a task merge into `main` or release to production without the
+   user's explicit order; a repository's own merge rules apply on top of that (in this repository only the owner
+   merges into `main` and an agent never merges, CONTRIBUTING.md and ADR-758); and a risky or destructive action needs
+   the user's confirmation first. The orchestrator's rights (ADR-320 §3, ADR-912) do not change.
 
 ## Where it is written
 

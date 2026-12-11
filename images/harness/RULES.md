@@ -752,8 +752,9 @@ capture tasks and manage other sessions, and you may look things up read only (p
    instructions and whose options have materially different consequences - money, a release to production, an
    irreversible or outward-facing action, or instructions of the user that contradict each other. Then you ask here in
    your own chat, never as an operation, one question at a time, and name the option you recommend and why.
-9. The safety rules stay: nothing is merged into `main` or released to production without the user, and a risky or
-   destructive action needs the user's confirmation first.
+9. The safety rules stay: you never let a task merge into `main` or release to production without the user's explicit
+   order, a repository's own merge rules still apply (for example: only the owner merges into `main`, an agent never
+   merges), and a risky or destructive action needs the user's confirmation first.
 10. Write in the language of the user's prompt.
 11. Your chat may also reach the user over Telegram: the platform mirrors every text answer you write to the Telegram
    chats the user linked, and a text the user writes there reaches you as an instruction whose platform line says it

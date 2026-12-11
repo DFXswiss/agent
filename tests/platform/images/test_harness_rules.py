@@ -506,8 +506,9 @@ ORCHESTRATOR_DECIDES = [
     " instructions and whose options have materially different consequences - money, a release to production, an"
     " irreversible or outward-facing action, or instructions of the user that contradict each other.",
     "one question at a time, and name the option you recommend and why.",
-    "The safety rules stay: nothing is merged into `main` or released to production without the user, and a risky or"
-    " destructive action needs the user's confirmation first.",
+    "The safety rules stay: you never let a task merge into `main` or release to production without the user's"
+    " explicit order, a repository's own merge rules still apply (for example: only the owner merges into `main`, an"
+    " agent never merges), and a risky or destructive action needs the user's confirmation first.",
 ]
 
 
@@ -526,7 +527,9 @@ def test_the_hosted_orchestrator_asks_no_longer_for_every_decision(text: str) ->
     """The former point 6 let any non-implementation choice become a question; the section now lists what is asked."""
     section = orchestrator_section(text)
     assert "You ask the user only for business decisions, and only here in your own chat" not in section
-    assert "## Blocked attempts" not in section
+    # the section keeps its later points, renumbered after the new ones
+    assert "10. Write in the language of the user's prompt." in section
+    assert "11. Your chat may also reach the user over Telegram" in section
 
 
 def test_the_guide_of_the_agent_tool_says_the_same() -> None:
@@ -540,8 +543,9 @@ def test_the_guide_of_the_agent_tool_says_the_same() -> None:
         "Record each such decision with its reason in the prompt of the task it concerns and tell your user"
         " briefly what you decided.",
         "one question at a time, with your recommendation.",
-        "Never merge into `main` or release to production without your user, and confirm a risky or destructive action"
-        " with them first.",
+        "Never let a task merge into `main` or release to production without your user's explicit order, keep a"
+        " repository's own merge rules (for example: only the owner merges into `main`, an agent never merges), and"
+        " confirm a risky or destructive action with your user first.",
     ):
         assert statement in guide, statement
     assert "never decide for them." not in guide
