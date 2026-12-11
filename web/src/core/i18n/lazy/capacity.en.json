@@ -16,7 +16,7 @@
   "why.open": "Why “{badge}”",
   "why.title": "What is short",
   "why.close": "Close",
-  "why.rule": "The hub names what is short of the room for a new VM: less than 10 % of the device's memory for VMs really free (measured); all VM places promised – the memory is free, but the VMs were promised so much that less than 10 % is left for new ones; or VMs in the device's queue (work and CI VMs) that will take the free memory. The load of the device is a figure of its own: new sessions go to the device with the lowest load.",
+  "why.rule": "The hub names what is short of the room for a new VM: less than 10 % of the device's memory for VMs really free (measured); all VM places promised – the memory is free, but the VMs were promised so much that less than 10 % is left for new ones; or VMs in the device's queue (work and CI VMs) that will take the free memory. The load of the device is a figure of its own: new sessions go to the device with the lowest load. A device with VMs in its queue, without a free VM place or short of memory takes no new session while another device has room for its work.",
   "why.ended": "The warning has ended: nothing is short any more.",
   "why.memory.short": "Memory: {free} of {total} GiB really free (measured), less than 10 % ({threshold} GiB) – low.",
   "why.memory.ok": "Memory: {free} of {total} GiB really free (measured), at least 10 % ({threshold} GiB) – not low.",

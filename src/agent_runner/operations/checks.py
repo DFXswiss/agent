@@ -233,6 +233,31 @@ def _vm_dir(value: object) -> bool:
     return isinstance(value, str) and len(value) <= 1024 and sync.valid_path(value) and not sync.is_git(value)
 
 
+VAULT_ITEMS_MAX = 16
+"""`contracts/common.json#/$defs/vault_vm_items` `maxItems` (ADR-904 stage S1c)."""
+_VAULT_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+VAULT_FORMS = ("env", "file")
+
+
+def _vault_items(value: object) -> bool:
+    """`test.run` `vault` (`contracts/common.json#/$defs/vault_vm_items`, ADR-904 stage S1c): 1 to 16 `{item, name,
+    as?}`, `item` a UUIDv7, `name` a variable name, `as` `env` (the default) or `file`. Distinct names are a rule of the
+    run's precheck (`vaultuse.vm.check`); the hub decides the use."""
+    return (
+        isinstance(value, list)
+        and 1 <= len(value) <= VAULT_ITEMS_MAX
+        and all(
+            isinstance(entry, dict)
+            and {"item", "name"} <= set(entry) <= {"item", "name", "as"}
+            and UUID(entry["item"])
+            and isinstance(entry["name"], str)
+            and _VAULT_NAME_RE.fullmatch(entry["name"]) is not None
+            and entry.get("as", "env") in VAULT_FORMS
+            for entry in value
+        )
+    )
+
+
 @dataclass(frozen=True)
 class TypeRules:
     fields: Mapping[str, Rule]
@@ -482,6 +507,8 @@ TYPES: Mapping[str, TypeRules] = {
             "cwd": lambda value: isinstance(value, str) and _CWD_RE.fullmatch(value) is not None,
             "timeout_seconds": _range(1, 86400),
             "size": _one_of("standard", "large", "xlarge"),
+            # vault items of the run (ADR-904 stage S1c, `vaultuse.vm`)
+            "vault": _vault_items,
         },
         ("kind", "command"),
     ),

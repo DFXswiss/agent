@@ -1267,7 +1267,8 @@
    "MAX_NUMBER": "integer",
    "MAX_PAGE": "time",
    "MAX_PER_PAGE": "time",
-   "MAX_POINTERS": "answer"
+   "MAX_POINTERS": "answer",
+   "VAULT_ITEMS_MAX": "size"
   },
   "src/agent_runner/operations/journal.py": {
    "MAX_DEPTH": "structure"
