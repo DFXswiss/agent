@@ -138,6 +138,8 @@ task without a topic, uses the built-in default workflow.
 | a task's status, its resolution, the time of its last status change | the task's row at the hub | the hub |
 | the names of workflows, statuses, transitions and resolutions | sealed events of the organization | members of the organization |
 
+A reader without the organization key sees a status by its category (invariant 16).
+
 **Compatible.** The status code of a task keeps its three values and its meaning; it is what an older client, the
 import, a saved view, the existing counters and a previous hub release read and write. Writing a status code means
 "move to the default status of that category" and, under the default workflow, is exactly today's behaviour. A
@@ -183,7 +185,8 @@ their routes, commands and options, tests.
   named; in a sealed text the reader's client turns a key into a link and the text stays unchanged. The web client
   has no one place that names a task today – the title and `#<number>` are rendered where they are needed –, so one
   shared part names a task, its key before its title and as a link, and replaces every such rendering; the agent
-  tool answers the key beside the handle in every object it answers for a task.
+  tool answers the key beside the handle in every object it answers for a task. What a reader without the
+  organization key sees instead of a key is invariant 16.
 - **Existing key lists.** A topic that already numbers its tasks with a unique text field (ADR-455 §2, for example
   `SEC-012`) can adopt those numbers once, when its keys are started; the text field itself stays what it is.
 
@@ -785,6 +788,19 @@ one records the exception and its reason in its amendment of this ADR.
     one exception: inside the part of a query the client evaluates, the client makes every day-dependent comparison,
     a function of the reader's day and a time value compared with a day alike, for the same time zone it sends to the
     hub (section 6; D-906-11, case 1).
+16. **A reader who cannot open the organization's sealed events sees no name sealed for the organization.** Today
+    that is a support person, who reads the workgroup scope only and never holds the organization key
+    ([ADR-096](096-support-release.md) §2, ADR-636 point 3). Nothing is released to such a reader for work
+    management: what a support release gives is not extended, and no prefix or name is copied into an event sealed
+    for the workgroup or into a hub column. What such a reader sees instead is the same in every client and
+    package: a task is named by its handle `#<number>`, exactly as in a topic without keys, and a key written in a
+    text stays plain text; a status is shown by its category; a built-in type by its built-in name and an own type
+    by the built-in label of its level; every other name sealed for the organization – of a workflow, a transition,
+    a resolution, a board and its columns, a sprint, a saved filter, a dashboard, a rule – by a neutral built-in
+    label. Names sealed for the workgroup stay readable as today. Such a reader configures nothing, and the support
+    pages get no page of work management: this covers only where an existing support page names a task or shows its
+    fields. *Why:* the organization key carries every name of the organization (ADR-096 §2), and a hub that held a
+    name in clear would break zero knowledge.
     *Why:* a day is a figure like any other (invariant 7), and a job has no reader whose day it could take.
 
 ## 13. Reused and added
