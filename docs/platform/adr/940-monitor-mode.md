@@ -174,7 +174,8 @@ run:
 - **Pause and resume by a person** (`paused`, reason `person`): `PUT /v1/tasks/{task}/monitor {paused}` and
   `agent-platform task pause|resume --task ID`. A paused monitor orders no run and no wake. Open hits stay open. A
   person's pause of a monitor a cap paused takes over (reason `person`), so the new UTC day does not resume it. Resume
-  ends every pause, orders the next run at once and starts the wake cap's window afresh.
+  ends every pause, orders the next run at once and starts the wake cap's window afresh; when the cost of the day
+  reached the daily cost cap, the cap counts afresh from the resume, so the next sweep does not pause it again.
 - Switching the mode off or closing the task ends the monitor (`off`, §1). A closed task is never placed again for a
   run.
 
@@ -245,8 +246,8 @@ with rows in `agent-parity.md`. The web shows the monitor's state, last run, las
   Every run is kept (E-66). The size is bounded by the interval (at most 1440 rows per monitor and day, a few hundred
   bytes each without hits).
 - `hub.monitor_hit (id, task_id, digest, fingerprint, severity, state open|cleared, opened_run, changed_run,
-  cleared_run, opened_at, changed_at, cleared_at, acked, muted_until, told_at)`. A cleared hit keeps its row. A new
-  opening is a new row.
+  cleared_run, opened_at, changed_at, cleared_at, acked, muted_until, told_at, told_wake, told_before)`. A cleared
+  hit keeps its row. A new opening is a new row.
 - `hub.monitor_wake (id, task_id, run_id, kind hits|degraded, new_hits, changed_hits, cleared_hits, ordered_at,
   delivered_at, delivered_by, cancelled_at)`; P3 adds `hub.monitor_notice (id, task_id, owner_id, event, ordered_at,
   delivered_at)`.

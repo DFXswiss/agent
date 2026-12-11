@@ -10,7 +10,8 @@
   writes at most one notice (`monitor.alert`) for the task's owner: `degraded`, `stale`, `wake_cap`, `cost_cap`, and
   `recovered` when a successful run ends `degraded` or `stale`. A person's pause and resume send none. A person's
   pause replaces a pause of a cap (reason `person`), so the new UTC day does not resume it; a person's resume ends
-  every pause, orders the next run at once and starts the wake cap's window afresh (`cap_since`).
+  every pause, orders the next run at once, starts the wake cap's window afresh (`cap_since`) and, when the cost of
+  the day reached the daily cost cap, counts that cap afresh from the resume (`cost_base_micro_usd`).
 - **Runs** (`sweep`, `report`): the sweep orders a run of every monitor that should run (`running`, `degraded`,
   `stale`), whose check has a version, whose task has a live main session on a device and no run ordered, once its
   interval passed; an ordered run that was not reported within its time limit and `REPORT_GRACE_S` ends `timeout`
@@ -29,8 +30,8 @@
 - **Mode off or task closed**: a report is stored but classifies, degrades and wakes nothing; the job ends the runs
   still ordered (`error`, `monitor_off`) and cancels the undelivered wakes of such tasks (`end_orphans`).
 - **The daily cost cap**: the cost of the task's sessions since the start of the UTC day (the task's total minus the
-  total taken at the day's first look, `cost_base_micro_usd`) pauses a monitor at its cap (`cost_cap`); a new UTC day
-  resumes a monitor that only the cap paused.
+  total taken at the day's first look, `cost_base_micro_usd`, or at a person's resume at the cap) pauses a monitor at
+  its cap (`cost_cap`); a new UTC day resumes a monitor that only the cap paused.
 - **Stale** (the monitor of the monitors): a monitor that should run (`running`, `degraded`) whose runs were not
   reported at all within `rules.stale_after` of its interval (counted from the last report, else from the time it
   entered its state) becomes `stale`. A check that keeps failing is reported and is therefore never stale.
@@ -338,6 +339,12 @@ def update(
         current, notices = set_state(connection, task, current, PAUSED, PERSON, actor=actor, now=now, paused_by=user)
         changed["paused"] = True
     elif paused is False and current.state == PAUSED:
+        total = task_cost(connection, task.id)
+        if cost_today(current, total, now) >= current.daily_cost_cap_micro_usd:
+            connection.execute(
+                "UPDATE hub.monitor SET cost_day = %s, cost_base_micro_usd = %s WHERE task_id = %s",
+                (now.astimezone(UTC).date(), total, task.id),
+            )
         current, notices = set_state(connection, task, current, RUNNING, None, actor=actor, now=now)
         connection.execute(
             "UPDATE hub.monitor SET last_started_at = %s, cap_since = %s WHERE task_id = %s",
@@ -417,7 +424,7 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     wake, notices = _lose_overdue(connection, task, now)
     swept.notices += notices
     if wake is not None:
-        swept.devices += [device for device in [_wake_device(connection, task_id)] if device is not None]
+        swept.devices += [device for device in [wake_device(connection, task_id)] if device is not None]
     swept.notices += _stale(connection, task, now)
     ordered = _order_due(connection, task, now)
     if ordered is not None:
@@ -425,7 +432,8 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     return swept
 
 
-def _wake_device(connection: Connection, task_id: UUID) -> UUID | None:
+def wake_device(connection: Connection, task_id: UUID) -> UUID | None:
+    """The device that serves the task's live main session, which delivers its wakes (none without one)."""
     live = live_main_session(connection, task_id)
     return None if live is None else live[1]
 
@@ -681,7 +689,7 @@ def delivered(connection: Connection, task: TaskRow, wake_id: UUID, device: UUID
     found = connection.execute(
         "SELECT task_id, delivered_at, cancelled_at FROM hub.monitor_wake WHERE id = %s FOR UPDATE", (wake_id,)
     ).fetchone()
-    if found is None or found[0] != task.id or found[2] is not None or _wake_device(connection, task.id) != device:
+    if found is None or found[0] != task.id or found[2] is not None or wake_device(connection, task.id) != device:
         raise HubError("not_found")
     if found[1] is not None:
         unchanged()

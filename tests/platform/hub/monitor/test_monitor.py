@@ -230,10 +230,13 @@ def test_a_run_reported_ok_with_hits_wakes_the_session(ops: Ops, published: Memo
     ]
     assert _section(ops, ops.scene.other_device)["runs"] == []
     hits = [_hit("buy-1", "critical"), _hit("note", "info")]
+    published.clear()
     answered = _report(ops, task, run, hits=hits)
     assert answered.status_code == 200, answered.text
     wake = answered.json()["wake_id"]
     assert wake is not None
+    # the device that serves the main session is told of the wake
+    assert [str(item.audience.id) for item in published.items() if item.frame == "reconcile"] == [ops.scene.device.id]
     assert _report(ops, task, run, hits=hits).json() == {"wake_id": wake}  # a repeat changes nothing
     [entry] = _section(ops)["wakes"]
     assert entry == {
@@ -389,6 +392,37 @@ def test_the_daily_cost_cap(ops: Ops) -> None:
         monitor = store.load(connection, store_uuid(task))
         assert monitor is not None
         assert store.cost_today(monitor, 175, day + timedelta(days=1)) == 25
+
+
+def test_a_resume_after_the_cost_cap_counts_the_cap_from_the_resume(ops: Ops) -> None:
+    day = _now(ops)  # the person's resume runs on the hub's clock (noon, so the minutes below stay in its day)
+    task, session = _on(ops)
+    _checked(ops, task)
+    assert _put(ops, task, {"daily_cost_cap_micro_usd": 100}).status_code == 200
+    ops.desk.execute(
+        "INSERT INTO hub.usage_counter (session_id, cost_micro_usd, cost_basis, updated_at)"
+        " VALUES (%s, 50, 'provider', now()) ON CONFLICT (session_id) DO UPDATE SET cost_micro_usd = 50",
+        session,
+    )
+    ops.desk.execute("UPDATE hub.monitor SET state_at = %s, last_ok_at = %s WHERE task_id = %s", day, day, task)
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)  # no run before the resume
+    _sweep(ops, day)  # the day's base is taken
+    ops.desk.execute("UPDATE hub.usage_counter SET cost_micro_usd = 150 WHERE session_id = %s", session)
+    _sweep(ops, day + timedelta(minutes=1))
+    assert _state(ops, task) == ("paused", "cost_cap")
+    ops.desk.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", session)
+    _at(ops, day + timedelta(minutes=2))
+    resumed = _put(ops, task, {"paused": False})
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["monitor"]["cost_today_micro_usd"] == 0
+    run = _run(ops, task, day + timedelta(minutes=3))  # the next sweep orders a run and does not pause it again
+    assert _state(ops, task) == ("running", None)
+    assert _alerts(ops, task) == ["cost_cap"]
+    assert _report(ops, task, run).json() == {"wake_id": None}
+    ops.desk.execute("UPDATE hub.usage_counter SET cost_micro_usd = 250 WHERE session_id = %s", session)
+    _sweep(ops, day + timedelta(minutes=4))  # the cap counted from the resume is reached again
+    assert _state(ops, task) == ("paused", "cost_cap")
+    assert _alerts(ops, task) == ["cost_cap", "cost_cap"]
 
 
 def store_uuid(task: str) -> uuid.UUID:
