@@ -9,16 +9,16 @@ module only tells what a request is, so the runner can name it to the hub (`labe
   `sends_ci(labels)`: the labels a request sends may name `ci` - also a single string, and a label object given by its
   ID or without a name, which counts as `ci` (fail closed);
 - `adds_ci(method, path, body)`: a write request that would put `ci` on an issue or pull request - `POST
-  /repos/{r}/issues` or `PATCH /repos/{r}/issues/{n}` with `labels` naming `ci`, `POST`/`PUT
-  /repos/{r}/issues/{n}/labels` naming `ci`, `PATCH /repos/{r}/labels/{name}` with `new_name` `ci` (a rename puts `ci`
-  on every issue that carries the label), and every GraphQL mutation whose body - query or variables - names a label
-  (label IDs are opaque); a
-  repository may be named `/repos/{owner}/{repo}` or `/repositories/{id}` (GitHub serves both), the paths may carry the
-  prefix of a GitHub Enterprise or Gitea API (`/api/v3`, `/api/v1`), and they are compared without case, with percent
-  escapes decoded, runs of slashes as one and dot segments removed, as the request reaches the server
-  (`normal_path`). Removing a label is none.
+  /repos/{r}/issues`, or `PATCH` or `POST /repos/{r}/issues/{n}` (GitHub routes both), with `labels` naming `ci`,
+  `POST`/`PUT /repos/{r}/issues/{n}/labels` naming `ci`, `PATCH` or `POST /repos/{r}/labels/{name}` with `new_name`
+  `ci` (a rename puts `ci` on every issue that carries the label), and every GraphQL mutation whose body - query or
+  variables - names a label (label IDs are opaque). A repository may be named `/repos/{owner}/{repo}` or
+  `/repositories/{id}` (GitHub serves both); an issue number is any segment (GitHub also resolves `5abc`, `5.json` or
+  `+5` to issue 5); the paths may carry the prefix of a GitHub Enterprise or Gitea API (`/api/v3`, `/api/v1`), and they
+  are compared without case, with percent escapes decoded, runs of slashes as one and dot segments removed, as the
+  request reaches the server (`normal_path`). Removing a label is none.
 - `adds_ci_text(method, path, text)`: the same for a body given as text (`web.request`): JSON is judged as JSON; a
-  body that is no JSON counts as naming `ci` wherever the word `ci` stands in it, and as a GraphQL query by its text.
+  body that is no JSON counts as naming `ci` on every label-write path (fail closed).
 """
 
 from __future__ import annotations
@@ -32,10 +32,10 @@ from urllib.parse import unquote
 CI = "ci"
 
 _PREFIX = r"(?:/api/v[0-9]+)?"
-_REPO = _PREFIX + r"(?:/repos/[^/]+/[^/]+|/repositories/[0-9]+)"
+_REPO = _PREFIX + r"(?:/repos/[^/]+/[^/]+|/repositories/[^/]+)"
 _CREATE = re.compile(_REPO + r"/issues/?", re.IGNORECASE)
-_EDIT = re.compile(_REPO + r"/issues/[0-9]+/?", re.IGNORECASE)
-_ADD = re.compile(_REPO + r"/issues/[0-9]+/labels/?", re.IGNORECASE)
+_EDIT = re.compile(_REPO + r"/issues/[^/]+/?", re.IGNORECASE)
+_ADD = re.compile(_REPO + r"/issues/[^/]+/labels/?", re.IGNORECASE)
 _RENAME = re.compile(_REPO + r"/labels/[^/]+/?", re.IGNORECASE)
 _GRAPHQL = re.compile(r"(?:/api)?(?:/v[0-9]+)?/graphql/?", re.IGNORECASE)
 _SLASHES = re.compile(r"/{2,}")
@@ -56,7 +56,6 @@ def normal_path(path: str) -> str:
 
 _MUTATION = re.compile(r"\bmutation\b")
 _LABEL = re.compile(r"label", re.IGNORECASE)
-_WORD = re.compile(r"(?<![A-Za-z0-9])ci(?![A-Za-z0-9])", re.IGNORECASE)
 
 
 def is_ci(name: object) -> bool:
@@ -110,12 +109,17 @@ def adds_ci(method: str, path: str, body: object) -> bool:
         # the whole body - query, variables and every operation of a batch - since label IDs may come as variables
         text = json.dumps(body, default=str, ensure_ascii=False)
         return bool(_MUTATION.search(text) and _LABEL.search(text))
-    if (verb == "POST" and _CREATE.fullmatch(path)) or (verb == "PATCH" and _EDIT.fullmatch(path)):
+    edits = verb in ("PATCH", "POST")
+    if (verb == "POST" and _CREATE.fullmatch(path)) or (edits and _EDIT.fullmatch(path)):
         return isinstance(body, Mapping) and sends_ci(body.get("labels"))
     if verb in ("POST", "PUT") and _ADD.fullmatch(path):
         return sends_ci(_labels_of(body))
     renamed = isinstance(body, Mapping) and is_ci(body.get("new_name"))
-    return verb == "PATCH" and bool(_RENAME.fullmatch(path)) and renamed
+    return edits and bool(_RENAME.fullmatch(path)) and renamed
+
+
+UNREADABLE: dict[str, object] = {"labels": [CI], "new_name": CI, "query": "mutation { label }"}
+"""What a body that is no JSON counts as: every label write of `adds_ci` (fail closed)."""
 
 
 def adds_ci_text(method: str, path: str, text: str) -> bool:
@@ -123,5 +127,5 @@ def adds_ci_text(method: str, path: str, text: str) -> bool:
     try:
         body: object = json.loads(text) if text else None
     except ValueError:
-        body = {"labels": [CI], "new_name": CI, "query": text} if _WORD.search(text) else {"query": text}
+        body = UNREADABLE
     return adds_ci(method, path, body)

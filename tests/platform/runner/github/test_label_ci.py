@@ -193,6 +193,14 @@ def test_every_write_that_puts_ci_on_an_issue_is_named(name: str) -> None:
         ("POST", f"/repos/{REPO}/issues/5/labels", {"labels": name}),
         ("PATCH", f"/repos/{REPO}/issues/5", {"labels": name}),
         ("POST", f"/repos/{REPO}/issues", {"title": "T", "labels": name}),
+        # GitHub routes POST like PATCH on an issue and a label, and resolves a number with a suffix or a sign
+        ("POST", f"/repos/{REPO}/issues/5", {"labels": [name]}),
+        ("POST", f"/repos/{REPO}/labels/light", {"new_name": name}),
+        ("PATCH", f"/repos/{REPO}/issues/5abc", {"labels": [name]}),
+        ("PATCH", f"/repos/{REPO}/issues/5.json", {"labels": [name]}),
+        ("PATCH", f"/repos/{REPO}/issues/+5", {"labels": [name]}),
+        ("POST", f"/repos/{REPO}/issues/5abc/labels", [name]),
+        ("PATCH", "/repositories/1abc/issues/5", {"labels": [name]}),
         # a label given by its ID tells nothing of its name: it counts as ci
         ("PATCH", f"/repos/{REPO}/issues/5", {"labels": [{"id": 123}]}),
         ("POST", f"/repos/{REPO}/issues", {"title": "T", "labels": [{"name": "bug", "id": 1}]}),
@@ -276,14 +284,22 @@ def test_every_graphql_mutation_that_names_a_label_is_named() -> None:
     assert label_names.adds_ci("POST", "/graphql", created)
 
 
-def test_a_text_body_is_judged_as_json_or_by_the_word_ci() -> None:
+def test_a_text_body_is_judged_as_json_or_counts_on_every_label_write() -> None:
     path = f"/repos/{REPO}/issues/5"
     assert label_names.adds_ci_text("PATCH", path, json.dumps({"labels": [" Ci "]}))
     assert not label_names.adds_ci_text("PATCH", path, json.dumps({"labels": ["bug"]}))
-    assert label_names.adds_ci_text("PATCH", path, "labels=CI")  # no JSON: counts as naming ci
-    assert not label_names.adds_ci_text("PATCH", path, "labels=cicd")
+    # a body that is no JSON counts as naming ci on every label-write path (fail closed)
+    for method, target in (
+        ("PATCH", path),
+        ("POST", path),
+        ("POST", f"/repos/{REPO}/issues"),
+        ("PUT", f"{path}/labels"),
+        ("PATCH", f"/repos/{REPO}/labels/light"),
+        ("POST", "/graphql"),
+    ):
+        assert label_names.adds_ci_text(method, target, "labels=cicd"), (method, target)
+    assert not label_names.adds_ci_text("POST", f"{path}/comments", "labels=CI")
     assert not label_names.adds_ci_text("PATCH", path, "")
-    assert label_names.adds_ci_text("POST", "/graphql", "mutation { addLabelsToLabelable }")
 
 
 # --- the pre-checks against a mocked GitHub -------------------------------------------------------------------------
@@ -723,6 +739,9 @@ def test_the_double_answers_the_permission_of_an_account(github: Double) -> None
         ({"url": f"{ISSUE_URL}/labels", "method": "PUT", "body": '"CI"'}, True),
         ({"url": f"{ISSUE_URL}/labels", "method": "PUT", "body": '"bug"'}, False),
         ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":[{"id":123}]}'}, True),
+        ({"url": ISSUE_URL, "method": "POST", "body": '{"labels":["ci"]}'}, True),
+        ({"url": f"{ISSUE_URL}abc", "method": "PATCH", "body": '{"labels":["ci"]}'}, True),
+        ({"url": ISSUE_URL, "method": "PATCH", "body": "labels=ci"}, True),
         ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":[{"name":"bug"}]}'}, False),
         ({"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '["CI"]'}, False),
         (
