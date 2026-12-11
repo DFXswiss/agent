@@ -1,6 +1,10 @@
 # ADR-695: Auto-merge per task and per pull request; people merge only the releases
 
-Status: Proposed (2026-12-07; concept only – nothing is built until the owner takes the decisions of §9)
+Status: Accepted (2026-12-11; the owner took the decisions of §9 as proposed, built as §10 says)
+
+The owner, 2026-12-11: "wenn man einen task anlegt soll man optional mitgeben können self-merge" – the platform, not a
+model or the orchestrating session, merges. Asked whether to build this ADR exactly as proposed: "Ja, wie
+vorgeschlagen".
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -103,6 +107,7 @@ an agent could merge a change that switches its own gate off (decision D2).
 
 ### 5. Who merges
 
+(Built as §10 says: the hub decides and the watching device carries the merge out; no driver of the runner decides.)
 A driver of the runner (`src/agent_runner/modes/drivers.py`) runs for a task with the mode and for a pull request set
 `on`. It wakes on the guard's status, on check events and on pushes (the CI controller already reads them); no model
 polls, and the session is not woken to merge. It requests `github.merge` with method `merge` (a merge commit, A2) under
@@ -153,14 +158,75 @@ content-free notice.
 
 ## 9. Decisions of the owner
 
-| # | Question | Proposal |
-|---|---|---|
-| D1 | May a task or a pull request define extra conditions (a person's approval, named checks, a quiet time)? | yes, optional; the conditions of §3 are the default |
-| D2 | Do the protected paths of §4 always stay with a person? | yes |
-| D3 | May a pull request from a fork be merged automatically? | no |
-| D4 | Who merges: a separate merge account of the organization, or the task owner's identity? | a separate merge account, so that author, reviewer and merger stay apart |
-| D5 | Build only after the owner accepted this ADR? | yes |
-| D6 | Is the branch flow of the Context (pull requests to `develop`, releases `develop` → `staging` → `main` merged by people) the premise of auto-merge? | yes |
+The owner answered on 2026-12-11 "Ja, wie vorgeschlagen": every decision is taken as proposed.
+
+| # | Question | Proposal | Owner's answer (2026-12-11) |
+|---|---|---|---|
+| D1 | May a task or a pull request define extra conditions (a person's approval, named checks, a quiet time)? | yes, optional; the conditions of §3 are the default | yes, as proposed |
+| D2 | Do the protected paths of §4 always stay with a person? | yes | yes |
+| D3 | May a pull request from a fork be merged automatically? | no | no |
+| D4 | Who merges: a separate merge account of the organization, or the task owner's identity? | a separate merge account, so that author, reviewer and merger stay apart | a separate merge account of the organization |
+| D5 | Build only after the owner accepted this ADR? | yes | yes: accepted, build now |
+| D6 | Is the branch flow of the Context (pull requests to `develop`, releases `develop` → `staging` → `main` merged by people) the premise of auto-merge? | yes | yes |
+
+## 10. How it is built
+
+[ADR-820](820-a-device-decides-nothing.md) (rule E-76, accepted one day after this concept was written) forbids a new
+decision on a device. §5 placed the driver in the runner; it is built instead as a decision of the **hub** that the
+watching device carries out, on the central watch of linked pull requests
+([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md), `GET`/`POST /v1/device/pr-watch`), so no
+device chooses, admits or schedules anything for auto-merge, and no working-mode driver of the runner is added.
+
+1. **Settings (hub records).** The mode `auto_merge` is an entry of the catalogue (`contracts/modes/auto_merge.json`;
+   `task create --mode auto_merge`, short `--auto-merge`, and the mode choice of the web's task form). The setting of a
+   pull request is `hub.pr_link_auto_merge` per link (`on`, `off`, `inherit`; the extra conditions of D1:
+   `github_approvals` 0-10, `checks` up to 20 check or status names, `quiet_minutes` 0-1440), set by a person with
+   `wg:write` (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`; the agent tool's `pr auto-merge`; the web's
+   pull request view). The workgroup switch is `hub.auto_merge_release` (`enabled`, false without a row) together with
+   the merge account of D4 (`identity_id`: the record of a company account of the organization, ADR-681), set by an
+   admin of the organization (`GET`/`PUT /v1/workgroups/{wg}/auto-merge`). The records are never deleted (E-66); every
+   change is audited (`pr.auto_merge_setting`, `workgroup.auto_merge`).
+2. **Candidates (hub).** A link is a candidate when its setting is `on`, or `inherit` while the mode is on for its task;
+   the switch of the workgroup is on and names a merge account; its task is open; and the hub has not stopped it (§7).
+   Only then does the assignment item of the watch carry `auto_merge`: the built-in protected paths of §4, the names of
+   the release branches (`staging`, `main`), the extra checks to read and an `attempt` the hub orders (below). A link
+   that is no candidate gets no field, and the device reads nothing more than today.
+3. **Facts (device, measured).** For an item with `auto_merge` the watching device reads the pull request's facts on
+   its current head and reports them with the item (`auto_merge.facts`): open, draft, fork; the human draft hold as
+   lifecycle reconciliation reads it; whether the base is listed in `auto_merge.bases` of the trusted
+   `.github/pr-guard.json` on the default branch (default `["develop"]`), whether it is a release branch the hub named,
+   the default branch, a base of `a38.exclude`, or a base of a release rule; the state of the A38 guard's status on the
+   head; the newest counted second-run comment of the head (`clean` with defects 0, `defects`, `missing`, or
+   `waived` for an opener in `one_review_authors` without a second run); the state of the head's and the merge
+   commit's checks as Ready reads them and of `agent/migrations`; `mergeable` with `mergeable_state` `clean`; a still
+   current `CHANGES_REQUESTED`; whether the workgroup's merge criteria and separate duties of ADR-094 hold for the merge
+   account; whether a changed path matches the hub's protected paths or the repository's `auto_merge.protected_paths`;
+   the GitHub approvals of the head, the state of the named checks and the time of the head's commit. Every fact is a
+   flag, a count, a state word or a time - no name, path or text of the repository reaches the hub - and the head and
+   the facts reach it only as opaque keys (`head_key`, `facts_key`, like the conflict key of ADR-608). A fact that
+   cannot be read is reported as its failing value, never as a pass.
+4. **Decision (hub).** The hub checks the conditions of §3 on the facts in their order (`agent_hub.automerge.
+   conditions`) and keeps the first one that is missing as the link's state (`hub.auto_merge_state`): `waiting` with
+   its reason, or - when none is missing and the hub has not yet ordered a merge of the same `facts_key` - `merging`
+   with a new `attempt`, which the answer of the report hands to the device at once.
+5. **Merge (device, carried out).** The device carries out an `attempt` only when it reads, right before the merge
+   call, the same head and the same `facts_key` the hub decided on; otherwise it reports the attempt `outdated` and the
+   hub decides again on the new facts. The merge is the merge call of `github.merge` (`PUT …/pulls/{n}/merge` with
+   `sha` = the head, method `merge`, GitHub's `405` and `409` passed on as there) with the merge account of the
+   workgroup. No session merges and no model is asked, so the merger is never the author or a reviewer of the head
+   (ADR-094 §6).
+6. **Outcome (hub).** The next report carries the attempt's outcome (`merged`, `refused` with the code, `outdated`).
+   `merged` ends the link's auto-merge (`merged`); a refusal counts against the head (`refusals`) and the hub orders
+   again only on new facts, never in a loop; after three refusals of the same head the state is `stopped` and the task
+   owner sees it on the task. Each order and outcome is audited `pr.auto_merge` with the facts the hub decided on, and
+   counted in `agent_auto_merge_total{result}`.
+7. **Shown.** `GET /v1/workgroups/{wg}/pr-links`, the single link and `pr show` carry `auto_merge` (setting,
+   whether it is in effect, state, reason, refusals, time); the web shows "Auto-merge: waiting - <reason>" on the
+   task's pull request and the workgroup's switch on its settings page. The reasons are fixed words (`release_base`,
+   `protected_path`, `fork`, `draft`, `guard`, `review2`, `checks`, …) that the clients translate.
+
+Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
+owner must do to switch it on is in `docs/platform/runbooks/auto-merge.md`.
 
 ## Consequences
 
@@ -194,5 +260,6 @@ and §25.18 ("Autonomous merge. A human merges."). A person still merges the rel
 As for the earlier deviations of the platform ([ADR-001](001-platform-packages-and-coexistence.md),
 [ADR-002](002-hub-as-coordinator.md)), DESIGN.md stays unchanged on `develop`: the deviation is recorded in this ADR
 and, once the owner accepts it with decisions D5 and D6, as a row of the table in `docs/platform/PLATFORM-DESIGN.md`
-§5 ("§2 Merge, §16, §19, §19.1, §19.5, §19.6, §19.7, §20 Autonomous merge, §21.1, §21.5, §21.6, §25.18 | ADR-695"). Until then those sections and the
-rules of §8 point 4 stand unchanged.
+§5 ("§2 Merge, §16, §19, §19.1, §19.5, §19.6, §19.7, §20 Autonomous merge, §21.1, §21.5, §21.6, §25.18 | ADR-695"). The
+owner accepted it on 2026-12-11 (§9); the row is in `docs/platform/PLATFORM-DESIGN.md` §5, and the rules of §8 point 4
+now name auto-merge.

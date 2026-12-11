@@ -1876,7 +1876,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-60 – Pull Requests mit Auto-Merge merged die Plattform selbst; Menschen mergen nur noch die Releases
 
 - **Datum:** 2026-12-05
-- **Regel (vorgeschlagen):** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen. Ein
+- **Regel:** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen. Ein
   Pull Request mit Auto-Merge wird von der Plattform selbst gemerged, sobald auf genau seinem aktuellen Head alle
   Bedingungen erfüllt sind ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §3). Es merged ein Treiber der
   Plattform, der formal prüft, kein Modell, das entscheidet. Gemerged wird nur in eine erlaubte Basis wie `develop`, nie
@@ -1902,8 +1902,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Owner am selben Tag in einer Anweisung auf der Plattform angeordnet hat (Pull Requests nach `develop`, Releases per
   Release-Pull-Request `develop` → `staging` → `main`); er steht noch nicht in diesem Repository und ist hier Annahme
   des Konzepts, die der Owner mit dem Entscheid D6 von ADR-695 bestätigt.
-- **Umsetzung:** nicht beauftragt – Konzept [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) mit den
-  Entscheiden des Owners (§9).
+- **Annahme:** 2026-12-11. Der Owner: „wenn man einen task anlegt soll man optional mitgeben können self-merge“ – es
+  merged die Plattform, kein Modell und nicht die orchestrierende Session; auf die Frage, ob ADR-695 genau wie
+  vorgeschlagen gebaut wird: „Ja, wie vorgeschlagen“. Die Entscheide D1–D6 von ADR-695 §9 gelten wie vorgeschlagen
+  (D4: ein eigenes Merge-Konto der Organisation).
+- **Umsetzung:** beauftragt (2026-12-11) – [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §10: der Hub
+  entscheidet, das beobachtende Gerät liest die Fakten und führt den Merge aus ([E-76](#e-76)).
 
 <a id="e-61"></a>
 
