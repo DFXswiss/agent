@@ -137,12 +137,10 @@ def browsers_of(context: Any, workvms: WorkVms) -> Browsers:
         settings=BrowserSettings(idle_seconds=config.browser_idle_seconds, search_url=config.browser_search_url),
     )
     link = HubLink(context)
-
-    async def spawn(vm: WorkVm, argv: Sequence[str]) -> Any:
-        return await spawn_process(workvms.deps.shell_for(vm), argv)
-
     browsers.live = LiveStreams(
-        browsers, Link(post=link.post, key=link.key, spawn=spawn), max_kbps=config.browser_live_max_kbps
+        browsers,
+        Link(post=link.post, key=link.key, spawn=workvms.deps.spawn),
+        max_kbps=config.browser_live_max_kbps,
     )
     setattr(context, BROWSERS_ATTRIBUTE, browsers)
     return browsers
@@ -742,6 +740,15 @@ def workvms_for(context: Any) -> WorkVms | None:
         async with service.env.transaction() as conn:
             await service.env.outbox.enqueue(conn, "job_memory", body)
 
+    async def audit(row: Mapping[str, Any]) -> None:
+        """One runner audit row through the outbox (`vault.ssh`, ADR-904 stage S1d)."""
+        async with service.env.transaction() as conn:
+            await service.env.outbox.enqueue(conn, "audit", dict(row))
+
+    async def spawn(vm: WorkVm, argv: Sequence[str]) -> Any:
+        """A long-lived process in the VM (the relay of a job's SSH agent socket, ADR-904 stage S1d)."""
+        return await spawn_process(shell_for(vm), argv)
+
     boundary = Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context))
     volume_check = VolumeCheck(config.workvm_slots_self, log=_logger(context), alert=VolumeAlarm(context))
     deps = Deps(
@@ -779,6 +786,8 @@ def workvms_for(context: Any) -> WorkVms | None:
         slow_start=SlowStartAlarm(context),
         moves=moves_of(context),
         device_name=DeviceName(context),
+        spawn=spawn,
+        audit=audit,
     )
     return install(context, WorkVms(deps))
 

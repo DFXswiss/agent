@@ -30,20 +30,32 @@ export function useReleasable(): ReadonlyMap<string, string> {
 /** How a workgroup with its organization is named, in the caller's texts. */
 export type WorkgroupFormat = (workgroup: string, org: string) => string;
 
-/** A workgroup with its organization by their names (the start of the ID until the names are read). */
+/** The words a caller shows for a workgroup or organization whose name is not known. */
+export interface UnknownNames {
+  readonly workgroup: string;
+  readonly org: string;
+}
+
+/** A workgroup with its organization by their names (the start of the ID until the names are read, or the caller's
+ *  `unknown` words: an ID is never on a calm page, ADR-796 C9). */
 export function WorkgroupLabel({
   org,
   wg,
   format,
+  unknown,
 }: {
   readonly org: string | undefined;
   readonly wg: string;
   readonly format: WorkgroupFormat;
+  readonly unknown?: UnknownNames;
 }) {
   const { app } = useAppEnv();
   const known = org ?? '';
   const verified = useStore((state) => orgEntry(state.orgs, known).log !== null, app.store);
   const directory = useDirectory(known, verified);
+  // the caller's words for a name not known (also of a workgroup outside the user's organizations), never the ID
+  if (unknown !== undefined)
+    return <>{format(directory.workgroups.get(wg) ?? unknown.workgroup, directory.orgName ?? unknown.org)}</>;
   // a workgroup outside the user's organizations (left, or not read yet): only the start of its ID
   if (org === undefined) return <>{wg.slice(0, 8)}</>;
   return <>{format(directory.workgroups.get(wg) ?? wg.slice(0, 8), directory.orgName ?? org.slice(0, 8))}</>;

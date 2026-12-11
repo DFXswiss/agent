@@ -52,6 +52,11 @@ restart would not free it (HOT-59). At most `RESTARTS_PER_HOUR` restarts within 
 restarts: the host's clock is monotonic and does not survive the process): one more logs `runner.alert
 self_restart_held reason= restarts_1h=` once per series instead, so a cause that comes back at once never restarts the
 daemon in a loop.
+
+The watchdog of the `metrics` task asks for its restarts here as well (`ask`, reasons `ASKED_REASONS`: a sampling
+round that does not end after its cancel, or three stalled rounds in a row, 2026-12-11): they are logged, stored,
+counted and bound by `RESTARTS_PER_HOUR` like the check's own, so a hang that comes back in the new process never
+restarts the daemon in a loop either.
 """
 
 from __future__ import annotations
@@ -84,6 +89,11 @@ OWN_SHARE = 0.9
 LIMIT_COMMAND = ("/usr/sbin/sysctl", "-n", "kern.num_taskthreads")
 REASONS = ("threads", "threads_in_system", "open_files", "open_files_in_system", "processes", "memory")
 RESTART_REASONS = ("threads", "open_files", "memory")
+ASKED_REASONS = ("metrics_stalled", "metrics_stuck")
+"""Restarts another task of the daemon asks for (`ask`): the watchdog of the `metrics` task (`metrics.tasks`), whose
+round hung in a way only a new process clears. They take the same bound and record as the check's own."""
+COUNTED_REASONS = (*REASONS, *ASKED_REASONS)
+"""Every reason of `agent_runner_device_self_restarts_total`."""
 RESTART_MEMORY_BYTES = 4 * 1024**3
 """Memory of the process above which a round counts as refused for `memory` (module docstring): ten times a fresh
 daemon (about 400 MiB), twice the alert `agent-runner-memory-high`."""
@@ -208,7 +218,7 @@ class SelfCheck:
         """Memory of the process above which a round counts as `memory` (`RESTART_MEMORY_BYTES`)."""
         self.failures = dict.fromkeys(REASONS, 0)
         """Refused probes per reason since the daemon started (`agent_runner_device_self_check_failures_total`)."""
-        self.restarts = {reason: (restarts or {}).get(reason, 0) for reason in REASONS}
+        self.restarts = {reason: (restarts or {}).get(reason, 0) for reason in COUNTED_REASONS}
         """Restarts per reason of every daemon of this device (`agent_runner_device_self_restarts_total`)."""
         self.recent = list(recent)
         """Wall times of the restarts within the last hour (the bound `RESTARTS_PER_HOUR`)."""
@@ -220,6 +230,8 @@ class SelfCheck:
         """Rounds in a row without such a refusal; `CLEAR_ROUNDS` of them end that series."""
         self.held = False
         """The restart of the current series was held back by the bound (logged once)."""
+        self.asked_held: set[str] = set()
+        """The asked reasons (`ask`) whose restart the bound held back, each logged once."""
         self.due: str | None = None
         self.due_at = 0.0
         """The wall time of the restart in `due`; it counts (`restarts`, `recent`) once it is stored (`recorded`)."""
@@ -263,6 +275,22 @@ class SelfCheck:
             if self.own_clear >= CLEAR_ROUNDS:
                 self.own_since, self.held = None, False
         return reason
+
+    def ask(self, reason: str, failed: float) -> bool:
+        """A restart another task asks for (`ASKED_REASONS`), `failed` seconds after its trouble began: decided under
+        the same bound as the check's own; True when the daemon restarts (also when a restart was decided before). A
+        restart the bound holds back logs `self_restart_held` once per reason: the asking task asks again every interval
+        until the restart comes (`metrics.tasks` pauses meanwhile and never asks for a second episode in the same
+        daemon), and the held state of the probes (`held`) ends with their clean rounds, not with its."""
+        if self.due is None:
+            self.recent = [at for at in self.recent if self.wall() - at < HOUR_S]
+            if len(self.recent) >= RESTARTS_PER_HOUR:
+                if reason not in self.asked_held:
+                    self.asked_held.add(reason)
+                    self._line(f"runner.alert self_restart_held reason={reason} restarts_1h={len(self.recent)}")
+                return False
+            self._decide(reason, failed)
+        return self.due is not None
 
     def _decide(self, reason: str, failed: float) -> None:
         """Restart for `reason` unless the bound of restarts within an hour holds it back."""

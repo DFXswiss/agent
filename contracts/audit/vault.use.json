@@ -18,7 +18,8 @@
         "tool",
         "owner",
         "vm",
-        "kind"
+        "kind",
+        "confirm"
       ]
     }
   },

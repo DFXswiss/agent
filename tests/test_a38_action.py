@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Reviewed guard revision installed by this repository; moving the pin is a
 # reviewed change that updates this.
-GUARD_ACTION_SHA = "3528240c62d72e8f50f8ec5ddda0c4d213f0f04a"
+GUARD_ACTION_SHA = "4893350b5f6317a3f04a7a2607b44e03187acc10"
 GUARD_ACTION_USES = f"DFXswiss/agent/.github/actions/a38-guard@{GUARD_ACTION_SHA}"
 
 
@@ -175,6 +175,8 @@ def test_repository_guard_workflow_matches_the_example_on_the_default_token() ->
     )["with"]
     assert guard_with["token"] == "${{ secrets.GITHUB_TOKEN }}"
     assert guard_with["token"] == example_guard_with["token"]
+    # ADR-552: the pinned revision requires the attribution patterns; bound like the example.
+    assert guard_with["attribution_patterns"] == example_guard_with["attribution_patterns"]
     # Without an App there is no slug to name; a stray one would make the
     # guard look for an App identity the token does not have.
     assert "actor_app_slug" not in guard_with

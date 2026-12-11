@@ -257,6 +257,23 @@ def test_rotate_replaces_the_fields_and_keeps_the_rest(tool: Tool, hub: HubFake,
     assert tool.run("vault", "rotate", "--id", uuid7(), stdin="{}")[1]["error"] == "hub_refused"
 
 
+def test_rotate_merge_replaces_only_the_fields_on_stdin(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-904 S1e: `--merge` is the rotation of the web view, where a field left empty keeps its stored value."""
+    item = add(tool, "--tag", "t")[1]["item_id"]
+    renewed = {"key": "VAULTCANARY-merged"}
+    code, rotated = tool.run("vault", "rotate", "--id", item, "--merge", stdin=json.dumps(renewed))
+    assert (code, out(rotated)) == (0, {"item_id": item, "version": 2})
+    assert opened(hub, account, item) == {
+        "name": "tracker",
+        "tags": ["t"],
+        "fields": {"key": "VAULTCANARY-merged", "header": "Authorization"},
+    }
+    assert "VAULTCANARY" not in json.dumps(rotated)
+    # stdin that is no object is refused like a body that does not fit
+    assert tool.run("vault", "rotate", "--id", item, "--merge", stdin="[]")[1]["reason"] == "item"
+    assert tool.run("vault", "rotate", "--id", item, "--merge", stdin=json.dumps({"seed": "x"}))[1]["reason"] == "item"
+
+
 def test_revoke_and_policy(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> None:
     wg = default_wg(hub, account)
     item = add(tool)[1]["item_id"]
@@ -317,15 +334,16 @@ def test_vm_releases_an_item_into_the_vms_of_one_task_and_ends_it(tool: Tool, hu
     assert tool.run("vault", "list")[1]["items"][0]["vm"]["task_id"] == task
     assert out(tool.run("vault", "vm", "--id", item, "--off")[1]) == {"item_id": item, "vm": None}
     assert state_of(hub).vm_puts == [
-        {"task_id": task, "minutes": 90},
-        {"task_id": task, "minutes": 480},
+        {"task_id": task, "minutes": 90, "confirm": False},
+        {"task_id": task, "minutes": 480, "confirm": False},
         {"task_id": None},
     ]
     assert tool.run("vault", "list")[1]["items"][0]["vm"] is None
-    # a task and --off together, neither, minutes outside 1 to 480: refused before the hub is asked
+    # a task and --off together, neither, --confirm with --off, minutes outside 1 to 480: refused before the hub asks
     for argv, reason in (
         (("--task", task, "--off"), "vm"),
         ((), "vm"),
+        (("--off", "--confirm"), "vm"),
         (("--task", task, "--minutes", "0"), "minutes"),
         (("--task", task, "--minutes", "481"), "minutes"),
     ):
@@ -334,6 +352,34 @@ def test_vm_releases_an_item_into_the_vms_of_one_task_and_ends_it(tool: Tool, hu
     assert len(state_of(hub).vm_puts) == 3
     # an unknown item is the hub's refusal
     refused = tool.run("vault", "vm", "--id", uuid7(), "--task", task)[1]
+    assert (refused["error"], refused.get("hub_error")) == ("hub_refused", "not_found")
+
+
+def test_the_owner_asks_for_a_confirmation_per_session_and_gives_it(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-904 decision 9 (stage S1d): `vault vm --confirm` switches on the owner's confirmation per session of SSH
+    forwarding (never on by itself, E-11) and `vault confirm` gives it for one session; an SSH key item may name the
+    hosts it signs in to (`hosts`, known_hosts lines), never shown."""
+    values = {"private_key": "a stand-in for a key text", "hosts": "h.example.com ssh-ed25519 AAAA"}
+    code, added = add(tool, kind="ssh_key", name="deploy", stdin=json.dumps(values))
+    assert code == 0, added
+    item, task, session = added["item_id"], uuid7(), uuid7()
+    released = tool.run("vault", "vm", "--id", item, "--task", task, "--confirm")[1]
+    assert (released["vm"]["confirm"], released["vm"]["sessions"]) == (True, [])
+    assert state_of(hub).vm_puts[-1] == {"task_id": task, "minutes": 480, "confirm": True}
+    code, confirmed = tool.run("vault", "confirm", "--id", item, "--session", session)
+    assert code == 0
+    assert out(confirmed) == {"item_id": item, "vm": {**released["vm"], "sessions": [session]}}
+    assert state_of(hub).confirms == [(item, session)]
+    listed = tool.run("vault", "list")[1]
+    assert listed["items"][0]["vm"]["sessions"] == [session]
+    assert "a stand-in for a key text" not in json.dumps(listed)
+    # an ID that is no ID is refused before the hub is asked; an item without a release is the hub's refusal
+    refused = tool.run("vault", "confirm", "--id", item, "--session", "x")[1]
+    assert refused["error"] == "invalid_argument"
+    assert tool.run("vault", "vm", "--id", item, "--off")[1]["vm"] is None
+    refused = tool.run("vault", "confirm", "--id", item, "--session", session)[1]
+    assert (refused["error"], refused.get("hub_error")) == ("hub_refused", "conflict")
+    refused = tool.run("vault", "confirm", "--id", uuid7(), "--session", session)[1]
     assert (refused["error"], refused.get("hub_error")) == ("hub_refused", "not_found")
 
 

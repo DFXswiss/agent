@@ -257,7 +257,7 @@ refusal instead of after 6 hours were proposed and are left out: both would dele
 existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-offen)).
 
 1. **Retention of closed tasks: unchanged.** `AGENT_HUB_CONTEXT_CLOSED_DAYS` keeps its default of 30 days (section 1).
-2. **A refused checkpoint stays on its device.** `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` bounds one checkpoint (32 MiB
+2. **A refused checkpoint stays on its device** (an open deviation from [E-78](../KONZEPT.md#e-78), no permission). `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` bounds one checkpoint (32 MiB
    since the addendum of 2026-12-08 below; 500 MiB was proposed here first). A chunk that declares the object's `size`
    above it is refused at the first chunk, before anything of the object is stored (addendum "a refused checkpoint
    stores nothing" below; a runner declares it to a hub whose device state names `contexts`). A chunk without `size`

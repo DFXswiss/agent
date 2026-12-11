@@ -19,6 +19,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.events import paging
+from agent_hub.vault import store
 from tests.platform.hub.credentials.support import CANARY, Desk, Json
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, OrgDraft
@@ -238,6 +239,36 @@ def test_the_items_of_a_collection_are_listed_page_by_page(desk: Desk) -> None:
     foreign = paging.encode_cursor(desk.hub.clock(), "not-an-id")
     response = writer.browser.get("/v1/vault/items", params={**query, "before": foreign})
     assert _refused(response) == (400, {"error": "request_invalid", "detail": {"pointers": ["/before"]}})
+
+
+def test_the_hub_counts_the_items_of_a_collection_on_every_page(desk: Desk) -> None:
+    """ADR-904 stage S1e: the list names the figures the web shows - every item of the collection and the revoked ones
+    - counted by the hub over the whole collection, the same on every page, so the client counts nothing."""
+    writer, reader, wg = desk.scene.writer, desk.scene.reader, desk.scene.wg
+    query = {"scope": "wg", "scope_id": wg}
+
+    def page(user: Any, params: dict[str, str]) -> Any:
+        response = user.browser.get("/v1/vault/items", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert page(writer, query)["counts"] == {"items": 0, "revoked": 0}
+    ids = [_stored(writer, _record(writer, "wg", wg)) for _ in range(3)]
+    assert writer.browser.post(f"/v1/vault/items/{ids[0]}/revoke", json={}).status_code == 200
+    # a new version is still one item
+    _stored(writer, _record(writer, "wg", wg, item_id=ids[1], version=2))
+    first = page(writer, {**query, "limit": "2"})
+    second = page(writer, {**query, "limit": "2", "before": first["next_before"]})
+    assert first["counts"] == second["counts"] == {"items": 3, "revoked": 1}
+    assert (len(first["items"]), len(second["items"])) == (2, 1)
+    # a reader of the workgroup sees the same figures; another collection counts its own items only
+    assert page(reader, query)["counts"] == {"items": 3, "revoked": 1}
+    _stored(writer, _record(writer, "cred", writer.id))
+    assert page(writer, {"scope": "cred", "scope_id": writer.id})["counts"] == {"items": 1, "revoked": 0}
+    assert page(reader, {"scope": "cred", "scope_id": reader.id})["counts"] == {"items": 0, "revoked": 0}
+    # a personal collection's figures are its owner's only (ADR-101 decision 13): another user learns nothing
+    other = reader.browser.get("/v1/vault/items", params={"scope": "cred", "scope_id": writer.id})
+    assert _refused(other) == (404, {"error": "not_found"})
 
 
 def test_a_personal_collection_is_only_its_owners(desk: Desk) -> None:
@@ -547,7 +578,8 @@ def test_an_item_reaches_the_vms_of_a_task_only_while_its_owner_released_it(desk
     now = desk.hub.clock()
     released = _vm(writer, personal, task, minutes=60)
     assert released.status_code == 200, released.text
-    expected = {"task_id": task, "until": format_time(now + timedelta(minutes=60)), "set_by": writer.id}
+    until = format_time(now + timedelta(minutes=60))
+    expected = {"task_id": task, "until": until, "set_by": writer.id, "confirm": False, "sessions": []}
     assert released.json() == {"vm": expected}
     assert writer.browser.get(f"/v1/vault/items/{personal}").json()["vm"] == expected
     for tool in ("work_env", "test_env", "vm_file"):
@@ -573,9 +605,9 @@ def test_an_item_reaches_the_vms_of_a_task_only_while_its_owner_released_it(desk
         "SELECT actor_kind, task_id::text, detail FROM hub.audit WHERE action = 'vault.vm' ORDER BY seq"
     )
     assert rows == [
-        ("user", task, {"released": True, "minutes": 60}),
-        ("user", other_task, {"released": True, "minutes": 480}),
-        ("user", None, {"released": False, "minutes": None}),
+        ("user", task, {"released": True, "minutes": 60, "confirm": False}),
+        ("user", other_task, {"released": True, "minutes": 480, "confirm": False}),
+        ("user", None, {"released": False, "minutes": None, "confirm": None}),
     ]
     # the hub keeps what each change replaced (E-66)
     changes = history(desk.hub.pool, "vault_item", "update")
@@ -763,3 +795,135 @@ def test_a_personal_item_serves_only_where_its_owner_is_the_only_writer(desk: De
     desk.fleet.execute("UPDATE hub.vault_item SET policy_wgs = %s::jsonb WHERE id = %s", json.dumps([third]), theirs)
     refused = _use(desk, own.device, theirs, _placed(desk, third, reader, own.device)[1])
     assert _refused(refused) == owner
+
+
+def _confirm(actor: Actor, item: str, session: str, *, checked: bool = True) -> httpx.Response:
+    return actor.browser.put(f"/v1/vault/items/{item}/vm/sessions/{session}", json={}, extensions={"contract": checked})
+
+
+@dataclass(frozen=True)
+class _Ssh:
+    """An SSH key and an API key of the scene's writer, usable in its private organization, and a session there."""
+
+    own: _Own
+    key: str
+    token: str
+    task: str
+    session: str
+
+
+def _ssh(desk: Desk) -> _Ssh:
+    writer = desk.scene.writer
+    own = _own(desk)
+    key = _stored(writer, _record(writer, "cred", writer.id, kind="ssh_key"))
+    token = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
+    for item in (key, token):
+        assert _policy(writer, item, [own.wg]).status_code == 200
+    task, session = _placed(desk, own.wg, writer, own.device)
+    return _Ssh(own, key, token, task, session)
+
+
+CONFIRM = (403, {"error": "forbidden", "detail": {"reason": "confirm"}})
+
+
+def test_an_ssh_key_is_forwarded_only_under_the_release_and_the_owners_optional_confirmation(desk: Desk) -> None:
+    """ADR-904 decision 9 (stage S1d): the tool `ssh` takes only an `ssh_key` item (an SSH key goes to no other tool of
+    a VM), only under the owner's release of S1c, and - when the owner switched it on with the release, never by
+    default - only for a session the owner confirmed."""
+    writer = desk.scene.writer
+    scene = _ssh(desk)
+    own, key, token, task, session = scene.own, scene.key, scene.token, scene.task, scene.session
+    # without a release: refused like every tool of a VM
+    assert _refused(_use(desk, own.device, key, session, "ssh")) == VM_REFUSED
+    # released without confirmation (the default): the SSH key is forwarded; an API key is no SSH key and an SSH key is
+    # never placed as a value
+    for item in (key, token):
+        assert _vm(writer, item, task, minutes=60).json()["vm"]["confirm"] is False
+    answer = _use(desk, own.device, key, session, "ssh").json()
+    # the device carries out how long the decision holds (Review 2 of #921): the hub says it in each answer
+    assert (answer["session_vm_only"], answer["valid_seconds"]) == (False, store.SSH_VALID_SECONDS)
+    kind = (403, {"error": "forbidden", "detail": {"reason": "kind"}})
+    assert _refused(_use(desk, own.device, token, session, "ssh")) == kind
+    assert _refused(_use(desk, own.device, key, session, "work_env")) == kind
+    # with the owner's confirmation per session: refused until the owner confirms the session, for that session only
+    released = _vm(writer, key, task, minutes=60, confirm=True)
+    assert released.status_code == 200, released.text
+    assert released.json()["vm"]["confirm"] is True
+    confirm = CONFIRM
+    assert _refused(_use(desk, own.device, key, session, "ssh")) == confirm
+    confirmed = _confirm(writer, key, session)
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["vm"]["sessions"] == [session]
+    assert _confirm(writer, key, session).json()["vm"]["sessions"] == [session]  # a repeat changes nothing
+    assert writer.browser.get(f"/v1/vault/items/{key}").json()["vm"]["sessions"] == [session]
+    # the answer of a confirmed release says that the key serves only a VM of the session alone (the device carries
+    # it out); a release without confirmation and another tool do not
+    assert _use(desk, own.device, key, session, "ssh").json()["session_vm_only"] is True
+    assert {"session_vm_only", "valid_seconds"}.isdisjoint(_use(desk, own.device, key, session).json())
+    assert _use(desk, own.device, token, session, "web_request").status_code == 200
+    subagent = _serve(desk, task, own.device, parent=session)
+    assert _refused(_use(desk, own.device, key, subagent, "ssh")) == confirm
+    # the confirmation concerns SSH only: a web request of the same item is not asked for it
+    assert _use(desk, own.device, key, subagent).status_code == 200
+    # the release keeps the newest confirmations only
+    sessions = [subagent] + [_serve(desk, task, own.device, parent=session) for _ in range(15)]
+    for each in sessions:
+        assert _confirm(writer, key, each).status_code == 200
+    kept = writer.browser.get(f"/v1/vault/items/{key}").json()["vm"]["sessions"]
+    assert kept == sessions
+    assert session not in kept
+    assert _refused(_use(desk, own.device, key, session, "ssh")) == confirm
+    assert _use(desk, own.device, key, subagent, "ssh").status_code == 200
+    rows = desk.world.rows(
+        "SELECT task_id::text, session_id::text, detail FROM hub.audit WHERE action = 'vault.confirm' ORDER BY seq"
+    )
+    assert rows[0] == (task, session, {"sessions": 1, "confirm": True})
+    assert len(rows) == 1 + len(sessions)
+    assert rows[-1][2] == {"sessions": 16, "confirm": True}
+    denied = desk.world.rows("SELECT detail FROM hub.audit WHERE action = 'vault.use' AND result = 'denied'")
+    assert {(detail["tool"], detail["reason"]) for (detail,) in denied} == {
+        ("ssh", "vm"),
+        ("ssh", "kind"),
+        ("work_env", "kind"),
+        ("ssh", "confirm"),
+    }
+
+
+def test_a_confirmation_needs_the_owners_running_release_and_a_session_of_its_task(desk: Desk) -> None:
+    """ADR-904 decision 9 (stage S1d): only the owner who set a release that has not ended confirms a session, only a
+    running session of the released task; a new release starts without confirmations, its end clears the switch."""
+    writer = desk.scene.writer
+    scene = _ssh(desk)
+    own, key, task, session = scene.own, scene.key, scene.task, scene.session
+    assert _vm(writer, key, task, confirm=True).status_code == 200
+    assert _confirm(writer, key, session).status_code == 200
+    # refusals: a session of another task, an unknown or ended one, an invalid ID, an item without a release or with
+    # an ended one, a release another user set, a revoked item, a reader of the collection
+    missing = (404, {"error": "not_found"})
+    other_session = _placed(desk, own.wg, writer, own.device)[1]
+    assert _refused(_confirm(writer, key, other_session)) == missing
+    assert _refused(_confirm(writer, key, uuid7())) == missing
+    assert _refused(_confirm(writer, key, _serve(desk, task, own.device, state="stopped"))) == missing
+    assert _confirm(writer, key, "x", checked=False).status_code == 404
+    assert _refused(_confirm(desk.scene.reader, key, session)) == missing
+    no_release = (409, {"error": "conflict", "detail": {"reason": "vm"}})
+    plain = _stored(writer, _record(writer, "cred", writer.id, kind="ssh_key"))
+    assert _refused(_confirm(writer, plain, session)) == no_release
+    assert _vm(writer, plain, task, confirm=True).status_code == 200
+    desk.fleet.execute("UPDATE hub.vault_item SET vm_set_by = %s WHERE id = %s", desk.scene.reader.id, plain)
+    assert _refused(_confirm(writer, plain, session)) == (403, {"error": "forbidden"})
+    ended = desk.hub.clock() - timedelta(seconds=1)
+    desk.fleet.execute("UPDATE hub.vault_item SET vm_until = %s WHERE id = %s", ended, plain)
+    assert _refused(_confirm(writer, plain, session)) == no_release
+    # a new release starts without confirmations; its end clears the switch
+    renewed = _vm(writer, key, task, confirm=True).json()["vm"]
+    assert (renewed["confirm"], renewed["sessions"]) == (True, [])
+    assert _refused(_use(desk, own.device, key, session, "ssh")) == CONFIRM
+    assert _vm(writer, key, None).json() == {"vm": None}
+    assert desk.world.rows("SELECT vm_confirm, vm_sessions FROM hub.vault_item WHERE id = %s", key) == [(False, [])]
+    writer.browser.post(f"/v1/vault/items/{key}/revoke", json={})
+    revoked = (409, {"error": "conflict", "detail": {"reason": "revoked"}})
+    assert _refused(_confirm(writer, key, session)) == revoked
+    # the switch is audited with the release, never content
+    switched = desk.world.rows("SELECT detail FROM hub.audit WHERE action = 'vault.vm' ORDER BY seq")
+    assert [detail["confirm"] for (detail,) in switched] == [True, True, True, None]
