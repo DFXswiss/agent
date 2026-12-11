@@ -478,3 +478,49 @@ def test_a_lifecycle_with_conditional_workflows_and_their_checks_is_kept() -> No
 def test_each_refusal_of_the_config_names_its_reason(text: str, message: str) -> None:
     with pytest.raises(PrGuardConfigError, match=re.escape(message)):
         load_pr_guard_config(text)
+
+
+def test_omitted_auto_merge_is_not_normalized() -> None:
+    assert "auto_merge" not in load_pr_guard_config(json.dumps(BASE))
+
+
+@pytest.mark.parametrize(
+    "auto_merge",
+    [
+        {},
+        {"bases": ["develop"]},
+        {"protected_paths": ["deploy/**", "*.pem"]},
+        {"bases": ["develop", "release/next"], "protected_paths": []},
+        {"bases": [], "protected_paths": ["x" * 255]},
+        {"protected_paths": [f"p{n}/**" for n in range(64)]},
+    ],
+)
+def test_auto_merge_is_accepted_and_normalized(auto_merge: dict) -> None:
+    """ADR-695 of the platform: a repository may add `auto_merge` without breaking the guard."""
+    config = load_pr_guard_config(json.dumps({**BASE, "auto_merge": auto_merge}))
+    assert config["auto_merge"] == auto_merge
+    assert config["a38"] == BASE["a38"]
+
+
+@pytest.mark.parametrize(
+    ("auto_merge", "message"),
+    [
+        ([], "auto_merge must be an object"),
+        ("develop", "auto_merge must be an object"),
+        ({"bases": ["develop"], "merge": True}, "auto_merge has unknown keys: merge"),
+        ({"bases": "develop"}, "auto_merge.bases must be an array"),
+        ({"bases": ["dev*"]}, "auto_merge.bases[0] must be a bounded branch name"),
+        ({"bases": ["develop", "develop"]}, "auto_merge.bases contains duplicate branch 'develop'"),
+        ({"bases": [""]}, "auto_merge.bases[0] must be a non-empty string"),
+        ({"protected_paths": "deploy/**"}, "auto_merge.protected_paths must be an array of at most 64 patterns"),
+        ({"protected_paths": ["x"] * 65}, "auto_merge.protected_paths must be an array of at most 64 patterns"),
+        ({"protected_paths": [""]}, "must contain glob patterns of 1-255 printable characters"),
+        ({"protected_paths": ["x" * 256]}, "must contain glob patterns of 1-255 printable characters"),
+        ({"protected_paths": ["a\nb"]}, "must contain glob patterns of 1-255 printable characters"),
+        ({"protected_paths": [7]}, "must contain glob patterns of 1-255 printable characters"),
+        ({"protected_paths": ["a/**", "a/**"]}, "auto_merge.protected_paths contains a duplicate pattern"),
+    ],
+)
+def test_auto_merge_out_of_form_fails_closed(auto_merge: object, message: str) -> None:
+    with pytest.raises(PrGuardConfigError, match=re.escape(message)):
+        load_pr_guard_config(json.dumps({**BASE, "auto_merge": auto_merge}))

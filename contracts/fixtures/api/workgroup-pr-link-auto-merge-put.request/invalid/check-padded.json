@@ -1,0 +1,8 @@
+{
+  "setting": "on",
+  "conditions": {
+    "checks": [
+      " e2e"
+    ]
+  }
+}

@@ -331,7 +331,10 @@ async def rerun(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     try:
         await github.request("POST", f"/repos/{repo}/actions/runs/{run_id}/{action}", body={})
     except GitHubError as error:
-        if error.kind not in ("forbidden", "unprocessable", "conflict") or reach.next_step(github, repo, error):
+        # an access refusal (its next step) or a permission a company account's App lacks (its own sentence) is
+        # the executor's (`ops._refused`, `reach.refusal`)
+        passed_on = reach.refusal(github, repo, error) is not None
+        if error.kind not in ("forbidden", "unprocessable", "conflict") or passed_on:
             raise
         raise OperationFailed("rights_denied", message=REFUSED) from None
     return result

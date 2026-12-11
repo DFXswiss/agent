@@ -1,0 +1,28 @@
+{
+  "description": "Closed list of the reasons of auto-merge (ADR-695 section 10, contracts/changes/ADR-695.md): the conditions in the order the hub checks them (agent_hub.automerge.conditions; the first one missing is the link's reason while it waits), then the outcomes of an attempt (refused, outdated) and stopped after three refusals of one head. The clients translate them; they compute none.",
+  "reasons": [
+    "workgroup_off",
+    "no_merge_account",
+    "unread",
+    "closed",
+    "draft",
+    "fork",
+    "release_base",
+    "base_not_allowed",
+    "draft_hold",
+    "guard",
+    "review2",
+    "checks",
+    "migrations",
+    "not_mergeable",
+    "changes_requested",
+    "merge_criteria",
+    "protected_path",
+    "approvals",
+    "named_checks",
+    "quiet_time",
+    "refused",
+    "outdated",
+    "stopped"
+  ]
+}
