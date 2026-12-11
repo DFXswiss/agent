@@ -1066,6 +1066,7 @@ GATE = (
     "src/agent_cli/a38_review.py",
     "src/agent_cli/pr_guard_config.py",
     "src/agent_cli/pr_lifecycle.py",
+    "src/agent_cli/readme_only.py",
     "src/agent_hub/automerge/store.py",
     "src/agent_hub/automerge/conditions.py",
     "src/agent_hub/contexts/watch.py",
@@ -1074,6 +1075,7 @@ GATE = (
     "src/agent_runner/github/watch.py",
     "src/agent_runner/github/approval_policy.py",
     "src/agent_runner/github/approval-policy.json",
+    "src/agent_runner/github/approval_gate.py",
     "src/agent_runner/github/merge.py",
     "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/reviews/criteria.py",
@@ -1115,6 +1117,19 @@ def test_the_built_in_protected_paths_cover_the_whole_gate() -> None:
     assert found is not None
     assert found.protected_paths == PROTECTED_PATHS
     assert not automerge.matches(["src/agent_hub/contexts/tasks.py", "contracts/api/workgroup.json"], PROTECTED_PATHS)
+
+
+@pytest.mark.parametrize(
+    "path", ["src/agent_runner/github/approval_gate.py", "src/agent_cli/readme_only.py", "src/app.py"]
+)
+def test_a_change_to_a_judge_of_the_gate_is_protected(path: str) -> None:
+    """The A38 judge of `agent/approval` (`approval_gate`) and the guard's reader of `markdown_only` (`readme_only`)
+    are part of the gate: a pull request that changes either is protected with the hub's list."""
+    from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the hub's list, read as the device gets it
+
+    order = replace(ORDER, protected_paths=PROTECTED_PATHS)
+    facts = facts_read(FakeClient(routes(files=[{"filename": path}])), order).facts
+    assert facts["protected"] is (path != "src/app.py")
 
 
 @pytest.mark.parametrize(
