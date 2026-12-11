@@ -497,8 +497,8 @@ capturing a task and managing other sessions it does as its person does in the w
 | task-mode-off | allowed (`task mode off`, `set_task_mode`) | a field of a task it manages; the hub lets every session agent switch off (ADR-098 §3) |
 | task-mode-on | allowed for the modes its own task passes on (`way: inherited`); any other `403 mode_needs_instruction` | ADR-098 §3: a session and its agent switch a mode on only with the quote of the person's instruction (operation `task.mode`), which the profile `orchestrator` does not have; written exception in ADR-320 §3 (provisional, the orchestrator points the person to the web), decision open in KONZEPT part D (E-49) |
 | monitors-list, monitor-view | allowed (`monitor list`, `monitor show`) | reads; ADR-940 §7: a status question needs no wake |
-| monitor-pause | allowed (`task pause`, `task resume`) | ADR-940 §7: an orchestration write like stopping a session (`PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`) |
-| monitor-create | allowed (`task create --monitor`) as task-modes-choose: the mode `monitor` only where its own task passes it on, any other `403 mode_needs_instruction` | as task-mode-on above |
+| monitor-pause | allowed (`task pause`, `task resume`); only `paused`, the interval and the bounds `403 forbidden` `paused_only` | ADR-940 §7: an orchestration write like stopping a session (`PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`); §6: the interval and the bounds are a setting of persons |
+| monitor-create | allowed (`task create --monitor`) as task-modes-choose: the mode `monitor` only where its own task passes it on, any other `403 mode_needs_instruction`; an INTERVAL is refused (`403 forbidden` `paused_only`) | as task-mode-on above |
 | every other action (organizations, members, workgroups, devices, whiteboards, credentials, billing, GitHub, tests, community, task-fields after the capture, task-agent-profile, the generic `api`) | refused (`not_in_session`, hub `403 forbidden`) | ADR-320 §3 |
 
 ## Without a person

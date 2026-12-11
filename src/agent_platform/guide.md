@@ -643,7 +643,8 @@ a monitor is routed with these commands, never with a new task:
 - a question or an instruction to it ("why did 147851 hang?", "also watch X", "mute that", "acknowledge the hit"):
   `task prompt --task <task_id>` with your user's words; the monitor's session answers, and mutes or acknowledges a
   hit itself (only it can name a hit);
-- pause or resume: `task pause --task <task_id>`, `task resume --task <task_id>`.
+- pause or resume: `task pause --task <task_id>`, `task resume --task <task_id>`; that is all you change of a monitor -
+  its interval and bounds are no setting of yours (`paused_only`).
 
 The monitor's answer comes back as its next turn: read it with `task show --task <task_id>` (or `task wait`) and pass it
 on in your own chat, which reaches your user's Telegram as well.

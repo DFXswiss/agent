@@ -6,8 +6,9 @@ The runner's copy of the hub's rule (`agent_hub.agents.scope.ORCHESTRATION_WRITE
 (`/v1/agent/...`) and exactly these writes: create a task, prompt a task, withdraw a waiting prompt, close a task, stop
 or interrupt a session, switch a working mode of a task on or off (the hub then judges it as for every session agent,
 ADR-098 section 3), and - since ADR-908 - upload and commit a prompt's attachment (a Telegram picture or file, or one
-passed on with `--attach`), pause or resume a monitor (ADR-940 section 7). Any other relayed request of such a session
-is refused before it reaches the hub.
+passed on with `--attach`), pause or resume a monitor (ADR-940 section 7; the relay forwards the route, and the hub
+admits only `paused` from the orchestrator's agent, `403 forbidden` `paused_only` for the interval or a bound). Any
+other relayed request of such a session is refused before it reaches the hub.
 """
 
 from __future__ import annotations

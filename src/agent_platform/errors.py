@@ -465,6 +465,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The task's mode `monitor` is off, so its monitor takes no change: switch the mode on again with `task mode on "
         "--task <task_id> --mode monitor`, or leave it off."
     ),
+    ("hub_refused", "paused_only"): (
+        "The hosted orchestrator only pauses and resumes a monitor (`task pause --task <task_id>` / `task resume "
+        "--task <task_id>`); the interval and the bounds are no setting of the orchestrator (ADR-940 section 6). "
+        "Nothing was changed."
+    ),
     ("invalid_argument", "interval_invalid"): (
         "The interval of a monitor is seconds, or a number with s, m or h (for example 300, 90s, 5m, 1h), from 60 "
         "seconds to 24 hours. Nothing was sent; run the command again with such an interval."

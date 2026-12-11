@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-monitor-put.request.json",
   "title": "PUT /v1/tasks/{task}/monitor request",
-  "description": "A writer of the workgroup changes the task's monitor (ADR-940 sections 3 and 6): paused true pauses it (reason person), false resumes it and orders the next run at once (at the daily cost cap the cap counts afresh from the resume); interval_s, wakes_per_hour and daily_cost_cap_micro_usd set the interval and the brakes' bounds. At least one field (400 request_invalid for none); 409 conflict with reason monitor_off while the mode is off.",
+  "description": "A writer of the workgroup changes the task's monitor (ADR-940 sections 3 and 6): paused true pauses it (reason person), false resumes it and orders the next run at once (at the daily cost cap the cap counts afresh from the resume); interval_s, wakes_per_hour and daily_cost_cap_micro_usd set the interval and the brakes' bounds. At least one field (400 request_invalid for none); 409 conflict with reason monitor_off while the mode is off. The hosted orchestrator's agent sends only paused (ADR-940 section 7): any other field is 403 forbidden with reason paused_only.",
   "type": "object",
   "properties": {
     "paused": {

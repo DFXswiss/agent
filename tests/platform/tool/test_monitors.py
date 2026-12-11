@@ -273,6 +273,24 @@ def test_create_a_monitor_whose_interval_is_refused_names_the_task(tool: Tool, h
     )
 
 
+def test_an_orchestrators_interval_is_refused_with_its_next_step(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hosted orchestrator's agent sets only `paused` (ADR-940 section 7): the hub refuses the interval. Its
+    `monitor.json` has `passes_on` false, so it never creates a monitor; the refusal still reads as a next step."""
+    wg = default_wg(hub, account)
+    only = {"error": "forbidden", "detail": {"reason": "paused_only"}}
+    hub.add_route("PUT", MONITOR_ROUTE, lambda request, body, task: (403, only))
+    code, document = tool.run("task", "create", "--wg", wg, "--text", "Watch", "--monitor", "1h")
+    assert code == 1
+    task = created_bodies(hub)[-1]["task_id"]
+    assert (document["error"], document["hub_error"], document["reason"], document["task_id"]) == (
+        "hub_refused",
+        "forbidden",
+        "paused_only",
+        task,
+    )
+    assert document["next"] == errors.NEXT_FOR_REASON[("hub_refused", "paused_only")]
+
+
 def test_create_a_monitor_again_with_its_id(tool: Tool, hub: HubFake, account: User) -> None:
     """A repetition with `--id` after a lost answer creates no second task and still sets the interval."""
     seen = monitor_routes(hub)

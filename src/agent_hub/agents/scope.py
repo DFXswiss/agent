@@ -33,6 +33,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from agent_hub.auth.keys import Principal
+
 ACTIVE = "active"
 CONFIRMED = "confirmed"
 CLAIM = ("POST", "/v1/agent/claim")
@@ -78,12 +80,20 @@ the files the user sent it (a Telegram file) or that a prompt it can read carrie
 (`agent_platform.relay.PATH_OPTIONS` refuses `--file` in session mode). The objects count toward the organisation's
 attachment bytes like every other upload.
 Pausing and resuming a monitor (`PUT /v1/tasks/{task}/monitor`, ADR-940 section 7) is an orchestration write like
-stopping a session; the route checks the user's `wg:write` as for every agent. The gate admits the route, not a body:
-the same route also takes the interval and the bounds, which its person sets in the web as well (E-49), while the
-orchestrator's tool sends only `paused` (`task pause|resume`).
+stopping a session; the route checks the user's `wg:write` as for every agent. The gate admits the route; the route
+admits only `paused` from the hosted orchestrator's agent (`orchestrator_agent`): the interval and the bounds of the
+same route are a setting of persons (ADR-940 section 6), so any of them is `403 forbidden` with the reason
+`paused_only` (`agent_hub.monitor.routes.admitted`).
 Its reads (`GET`) stay open: reading a task's state and messages needs the logs, keys and rows of its user; the client
 end of a VNC tunnel is closed by its handler to every agent with its own identity (`agent_hub.vnc.routes`). The
 agent's own routes (class `agent`) stay open as for every agent."""
+
+
+def orchestrator_agent(principal: Principal) -> bool:
+    """Whether `principal` is the hosted orchestrator's agent: an agent the resolver marked `orchestrator`
+    (`agent_hub.agents.keys.resolve_agent`). The gate (`agent_hub.http.pipeline.check_auth`) and a route that narrows
+    its body for that agent ask the same."""
+    return principal.kind == "agent" and principal.attributes.get("orchestrator") is True
 
 
 def orchestration_allowed(method: str, path: str, auth: str) -> bool:
