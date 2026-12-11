@@ -363,7 +363,11 @@ function Charts({
   const { t } = useTexts();
   return (
     // each chart carries its own title (`Chart`): the section is named, not headed twice
-    <section className="flex min-w-0 flex-col gap-4" aria-label={t('subscriptions.charts')} data-testid="subscriptions.charts">
+    <section
+      className="flex min-w-0 flex-col gap-4"
+      aria-label={t('subscriptions.charts')}
+      data-testid="subscriptions.charts"
+    >
       <FreeChart
         variant={variant}
         range={historyRange(rangeId)}
@@ -402,7 +406,11 @@ export function SubscriptionsScreen() {
           </p>
           {/* the page lists no subscription (no course): the token use per hour of other people's subscriptions, with
               the range switch of its own (SUB-HOURS), open like the charts of a page with subscriptions */}
-          <section className="flex min-w-0 flex-col" aria-label={t('subscriptions.hours.title')} data-testid="subscriptions.charts">
+          <section
+            className="flex min-w-0 flex-col"
+            aria-label={t('subscriptions.hours.title')}
+            data-testid="subscriptions.charts"
+          >
             <HoursChart range={historyRange(rangeId)} onRange={setRangeId} />
           </section>
         </>

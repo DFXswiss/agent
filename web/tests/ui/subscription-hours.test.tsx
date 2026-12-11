@@ -98,7 +98,8 @@ async function world(): Promise<CredWorld> {
 }
 
 /** The landing page: its charts are open at the top (owner, 2026-12-11), no parameter needed. */
-const page = (t: CredWorld) => mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+const page = (t: CredWorld) =>
+  mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
