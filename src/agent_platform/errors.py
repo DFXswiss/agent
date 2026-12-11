@@ -128,6 +128,10 @@ NEXT: dict[str, str] = {
         'connect` (token on stdin) or in the web (settings "Telegram").'
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
+    "sign_in_failed": (
+        "The sign-in at the mailbox's provider did not finish (`reason`); nothing was stored. Run `agent-platform "
+        "mailbox signin` again."
+    ),
     "state_damaged": ("The state directory has a wrong mode, owner or a symlink; fix it or remove it and pair again."),
     "internal": "An unexpected error happened; run the command again.",
     "mac_unsupported": (
@@ -222,6 +226,37 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("install_failed", "handler_foreign_app"): (
         'Another program already lies at the handler\'s place (`path`): it is not the "DFX Agent Link" of this tool, '
         "so it is left alone. Move it away, then run `agent-platform window install` again."
+    ),
+    ("invalid_argument", "provider_sign_in"): (
+        "This mailbox signs in at its provider (no IMAP password), and the check signs in with a password: a "
+        "session's `mail.find` checks it. Sign in again with `agent-platform mailbox signin --id <mailbox_id>` when it "
+        "is refused."
+    ),
+    ("invalid_argument", "sign_in_options"): (
+        "`mailbox signin` needs your client's ID (`--client-id`, the client you registered at the provider) and the "
+        "provider's addresses: `--provider microsoft|google`, or `--authorize-url`, `--token-url` (https) and "
+        "`--scope`; a new mailbox also `--name`, `--email` and, without `--provider`, `--imap-host`. With `--id` the "
+        "stored client and addresses are used."
+    ),
+    ("sign_in_failed", "timeout"): (
+        "No sign-in arrived from the browser in time. Run `agent-platform mailbox signin` again on the computer whose "
+        "browser signs in (or forward the printed port with `ssh -L`)."
+    ),
+    ("sign_in_failed", "denied"): (
+        "The provider did not grant the sign-in (declined, or the client is not allowed for this account); check the "
+        "client's registration at the provider, then run `agent-platform mailbox signin` again."
+    ),
+    ("sign_in_failed", "state"): "The browser returned a sign-in of another attempt; run `mailbox signin` again.",
+    ("sign_in_failed", "no_refresh_token"): (
+        "The provider issued no refresh token: the scope must ask for offline access (for example `offline_access`, or "
+        "the provider's own parameter, which `--provider` sets); run `agent-platform mailbox signin` again."
+    ),
+    ("sign_in_failed", "token_refused"): (
+        "The provider refused to exchange the sign-in (client ID, secret or redirect not accepted); check the client's "
+        "registration (a loopback redirect `http://127.0.0.1`), then run `agent-platform mailbox signin` again."
+    ),
+    ("sign_in_failed", "unreachable"): (
+        "The provider's token address could not be reached; check the network and `--token-url`, then sign in again."
     ),
     ("invalid_argument", "link_invalid"): (
         'The handler takes only the links of the button "tmux starten", exactly '

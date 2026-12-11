@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-mailbox-put.request.json",
+  "title": "PUT /v1/device/mailboxes/{id} request",
+  "description": "The next version of a user's mailbox record written by the device that executes the mail.find operation operation_id, which used the record's provider sign-in and got a rotated refresh token (ADR-904 stage S2c). The hub decides the write: the operation is an open mail.find this device executes, of a workgroup the record's release mirror names, and the device is eligible for the owner's CK.",
+  "type": "object",
+  "properties": {
+    "owner_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "record": {
+      "$ref": "../common.json#/$defs/credential_record"
+    },
+    "expected_version": {
+      "$ref": "../common.json#/$defs/positive"
+    },
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "owner_id",
+    "record",
+    "expected_version",
+    "operation_id"
+  ],
+  "additionalProperties": false
+}

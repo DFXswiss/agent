@@ -53,8 +53,8 @@ IMAP_USER_RE = re.compile(r"[ -~]{1,256}")
 SCOPE_RE = re.compile(r"[a-z0-9:_-]{1,64}")
 NAME_RE = re.compile(r"[ -;=?-~]{1,255}")
 MAILBOX_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
-MAILBOX_FIELDS = frozenset({"imap_host", "imap_port", "imap_user", "imap_password", "email"})
-MAILBOX_OPTIONAL = frozenset({"name", "purpose", "use"})
+MAILBOX_FIELDS = frozenset({"imap_host", "imap_port", "imap_user", "email"})
+MAILBOX_OPTIONAL = frozenset({"name", "purpose", "use", "imap_password", "oauth"})
 MAX_PURPOSE = 500
 MAX_RELEASES = 50
 SEED_RE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
@@ -173,17 +173,47 @@ def valid_release(value: object) -> bool:
     )
 
 
+TOKEN_URL_RE = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[!-~]{0,1024})?")
+OAUTH_TEXT_RE = re.compile(r"[!-~]{1,512}")
+OAUTH_SCOPE_RE = re.compile(r"[!-~]([ -~]{0,1022}[!-~])?")
+OAUTH_FIELDS = frozenset({"token_url", "client_id", "refresh_token"})
+OAUTH_OPTIONAL = frozenset({"client_secret", "scope", "authorize_url"})
+
+
+def valid_oauth(value: object) -> bool:
+    """`oauth` of a mailbox body: the provider's own sign-in (`contracts/credentials/mailbox.json`, ADR-904 S2c)."""
+    return (
+        isinstance(value, dict)
+        and OAUTH_FIELDS <= set(value) <= OAUTH_FIELDS | OAUTH_OPTIONAL
+        and _text(value["token_url"], TOKEN_URL_RE)
+        and _text(value["client_id"], OAUTH_TEXT_RE)
+        and _text(value["refresh_token"], PRINTABLE_RE)
+        and ("client_secret" not in value or _text(value["client_secret"], OAUTH_TEXT_RE))
+        and ("scope" not in value or _text(value["scope"], OAUTH_SCOPE_RE))
+        and ("authorize_url" not in value or _text(value["authorize_url"], TOKEN_URL_RE))
+    )
+
+
+def _sign_in(body: dict[str, Any]) -> bool:
+    """Exactly one of `imap_password` and `oauth`, in its form."""
+    if ("imap_password" in body) == ("oauth" in body):
+        return False
+    if "oauth" in body:
+        return valid_oauth(body["oauth"])
+    password = body["imap_password"]
+    return isinstance(password, str) and 1 <= len(password) <= 1024
+
+
 def valid_mailbox(body: dict[str, Any]) -> bool:
-    """A body of `contracts/credentials/mailbox.json`; `name`, `purpose` and `use` are optional (ADR-099 section 2)."""
-    password = body.get("imap_password")
+    """A body of `contracts/credentials/mailbox.json`; `name`, `purpose` and `use` are optional (ADR-099 section 2), and
+    the sign-in is an IMAP password or the provider's own (`oauth`, ADR-904 stage S2c)."""
     purpose = body.get("purpose", "-")
     return (
         MAILBOX_FIELDS <= set(body) <= MAILBOX_FIELDS | MAILBOX_OPTIONAL
         and _text(body["imap_host"], HOST_RE)
         and _count(body["imap_port"], 1, 65535)
         and _text(body["imap_user"], IMAP_USER_RE)
-        and isinstance(password, str)
-        and 1 <= len(password) <= 1024
+        and _sign_in(body)
         and is_email(body["email"])
         and ("name" not in body or _text(body["name"], MAILBOX_NAME_RE))
         and isinstance(purpose, str)

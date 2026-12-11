@@ -15,6 +15,8 @@ further ones never do. Every record of the owner is read, written and deleted by
   explicit access again at every read, ADR-099 section 3).
 - `released_to(connection, device, wg)`: the records whose mirror names the workgroup and whose owner's `CK` the device
   holds (`GET /v1/device/mailboxes`), newest change first, at most `MAX_RELEASED`.
+- `device_write_allowed(...)`: whether a device may store the next version of a mailbox whose provider sign-in it used
+  for an open `mail.find` (`PUT /v1/device/mailboxes/{id}`, ADR-904 stage S2c).
 """
 
 from __future__ import annotations
@@ -104,6 +106,32 @@ RELEASED = (
     " FROM hub.mailbox_use u JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'mailbox'"
     " WHERE u.wgs ? %s ORDER BY c.updated_at DESC, c.id DESC"
 )
+
+
+OPEN_FIND = (
+    "SELECT wg_id FROM hub.operation WHERE id = %s AND type = 'mail.find' AND state IN ('accepted', 'executing')"
+    " AND (executor_id = %s OR (executor_id IS NULL AND device_id = %s))"
+)
+
+
+def device_write_allowed(connection: Connection, record_id: UUID, owner: UUID, device: UUID, operation: UUID) -> bool:
+    """`PUT /v1/device/mailboxes/{id}` (ADR-904 stage S2c, rule E-76): the hub decides whether the device may store
+    the next version of a mailbox record after its provider sign-in rotated the refresh token. Allowed only when the
+    record is a mailbox of `owner`, the operation is an open `mail.find` (accepted or executing) that this device
+    executes - as the central executor the hub routed it to, or as the session's device when nothing was routed - and
+    the record's release mirror names the operation's workgroup (the only mailboxes the operation could read). The
+    eligibility of the device for the owner's `CK` and the record's epoch and version are checked by the caller and by
+    `records.put_identity`."""
+    found = load_identity(connection, record_id, MAILBOX)
+    if found is None or found.owner.id != owner:
+        return False
+    row = connection.execute(OPEN_FIND, (operation, device, device)).fetchone()
+    if row is None:
+        return False
+    use = connection.execute(
+        "SELECT 1 FROM hub.mailbox_use WHERE credential_id = %s AND wgs ? %s", (record_id, str(row[0]))
+    ).fetchone()
+    return use is not None
 
 
 def released_to(connection: Connection, device: UUID, wg: UUID) -> list[dict[str, Any]]:

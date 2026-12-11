@@ -3358,7 +3358,8 @@
                     "ok",
                     "not_found",
                     "upstream_error",
-                    "timeout"
+                    "timeout",
+                    "rights_denied"
                   ]
                 }
               },

@@ -1,0 +1,208 @@
+"""The owner's one-time sign-in of a mailbox at its provider (ADR-904 stage S2c; 11-agent-access.md section 8.4).
+
+A mailbox whose provider allows only its own sign-in (no IMAP password) is signed in once by its owner, in the owner's
+browser, with a client the owner registered at the provider: `agent-platform mailbox signin`. The platform has no
+client of its own at any provider and keeps no client secret; the owner's client ID (and secret, where the provider
+requires one for a desktop client) come with the command and are sealed into the mailbox record with the refresh token.
+
+`authorize(...)` runs the OAuth 2.0 authorization-code flow with PKCE (RFC 7636, `S256`) through a loopback redirect
+(RFC 8252 section 7.3):
+
+1. a listener on `127.0.0.1` with a free port; the redirect address is `http://127.0.0.1:<port>/callback`;
+2. the provider's authorization address with `response_type=code`, the client ID, the redirect, the scope, a random
+   `state`, the code challenge and the provider's extra parameters is opened in the browser (`pairing.open_browser`,
+   `AGENT_PLATFORM_BROWSER`) and printed to stderr for a browser on another computer (forward the port, `ssh -L`);
+3. the first request to the callback ends the wait: an `error` (the owner declined) is `sign_in_failed` `denied`, a
+   `state` that differs is `sign_in_failed` `state`, no callback within `SIGN_IN_TIMEOUT_S` is `sign_in_failed`
+   `timeout`; the page tells the owner to return to the terminal;
+4. the code is exchanged at the token address (`grant_type=authorization_code` with the code verifier and the client
+   secret when there is one, within `TOKEN_TIMEOUT_S`): an answer without a refresh token is `sign_in_failed`
+   `no_refresh_token` (the provider needs the scope for offline access, `PROVIDERS`), a refusal `token_refused`, no
+   answer `unreachable`.
+
+The refresh token is returned to the caller only; the access token of the exchange is dropped (the central executor
+gets its own at every use). Nothing of the exchange is printed or logged. `PROVIDERS` holds the public endpoints of
+two providers from their documentation (`--provider`); any other provider takes `--authorize-url`, `--token-url` and
+`--scope` instead.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import secrets
+import sys
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+import httpx
+
+from agent_platform.errors import PlatformError
+from agent_platform.pairing import open_browser
+
+SIGN_IN_TIMEOUT_S = 300.0
+TOKEN_TIMEOUT_S = 30.0
+POLL_S = 0.5
+CALLBACK = "/callback"
+DONE_PAGE = b"<!doctype html><title>Signed in</title><p>The sign-in is done. Return to the terminal.</p>"
+FAILED_PAGE = b"<!doctype html><title>Not signed in</title><p>The sign-in did not finish. Return to the terminal.</p>"
+
+Browse = Callable[[Mapping[str, str], str, str], None]
+
+
+@dataclass(frozen=True)
+class Provider:
+    """The public endpoints, IMAP host and scope of a provider (from its documentation)."""
+
+    authorize_url: str
+    token_url: str
+    imap_host: str
+    scope: str
+    extra: Mapping[str, str] = field(default_factory=dict)
+
+
+PROVIDERS: dict[str, Provider] = {
+    "microsoft": Provider(
+        "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+        "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+        "outlook.office365.com",
+        "https://outlook.office.com/IMAP.AccessAsUser.All offline_access",
+    ),
+    "google": Provider(
+        "https://accounts.google.com/o/oauth2/v2/auth",
+        "https://oauth2.googleapis.com/token",
+        "imap.gmail.com",
+        "https://mail.google.com/",
+        {"access_type": "offline", "prompt": "consent"},
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Client:
+    """The owner's client at the provider and where to sign in."""
+
+    authorize_url: str
+    token_url: str
+    client_id: str
+    scope: str
+    client_secret: str | None = field(default=None, repr=False)
+    extra: Mapping[str, str] = field(default_factory=dict)
+
+
+def pkce() -> tuple[str, str]:
+    """A code verifier (43 to 128 characters of the unreserved set) and its `S256` challenge."""
+    verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    return verifier, challenge
+
+
+def _handler(found: dict[str, str]) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            """Nothing of the callback is logged (it carries the code)."""
+
+        def do_GET(self) -> None:
+            parts = urlsplit(self.path)
+            if parts.path != CALLBACK or found:
+                self.send_response(404)
+                self.send_header("content-length", "0")
+                self.end_headers()
+                return
+            found.update(parse_qsl(parts.query))
+            page = DONE_PAGE if "code" in found else FAILED_PAGE
+            self.send_response(200)
+            self.send_header("content-type", "text/html; charset=utf-8")
+            self.send_header("content-length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+
+    return Handler
+
+
+def _callback(client: Client, environ: Mapping[str, str], browse: Browse, timeout: float) -> tuple[str, str, str]:
+    """Steps 1 to 3 of the module docstring: `(code, redirect_uri, verifier)`."""
+    found: dict[str, str] = {}
+    server = HTTPServer(("127.0.0.1", 0), _handler(found))
+    server.timeout = POLL_S
+    redirect = f"http://127.0.0.1:{server.server_address[1]}{CALLBACK}"
+    verifier, challenge = pkce()
+    state = secrets.token_urlsafe(24)
+    query = {
+        "response_type": "code",
+        "client_id": client.client_id,
+        "redirect_uri": redirect,
+        "scope": client.scope,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        **client.extra,
+    }
+    url = f"{client.authorize_url}?{urlencode(query)}"
+    deadline = time.monotonic() + timeout
+    try:
+        print(f"agent-platform: sign in to the mailbox in the browser ({int(timeout)} s): {url}", file=sys.stderr)
+        browse(environ, url, f"agent-platform: open {url}")
+        while not found:
+            if time.monotonic() >= deadline:
+                raise PlatformError("sign_in_failed", reason="timeout")
+            server.handle_request()
+    finally:
+        server.server_close()
+    if "code" not in found:
+        raise PlatformError("sign_in_failed", reason="denied")
+    if not secrets.compare_digest(found.get("state", ""), state):
+        raise PlatformError("sign_in_failed", reason="state")
+    return found["code"], redirect, verifier
+
+
+def _exchange(client: Client, code: str, redirect: str, verifier: str, verify: Any) -> str:
+    """Step 4 of the module docstring: the refresh token."""
+    form = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": redirect,
+        "client_id": client.client_id,
+        "code_verifier": verifier,
+    }
+    if client.client_secret is not None:
+        form["client_secret"] = client.client_secret
+    try:
+        response = httpx.post(
+            client.token_url,
+            data=form,
+            headers={"Accept": "application/json"},
+            timeout=TOKEN_TIMEOUT_S,
+            follow_redirects=False,
+            verify=verify,
+        )
+    except httpx.HTTPError:
+        raise PlatformError("sign_in_failed", reason="unreachable") from None
+    try:
+        answer = response.json()
+    except ValueError:
+        answer = None
+    if response.status_code != 200 or not isinstance(answer, dict):
+        raise PlatformError("sign_in_failed", reason="token_refused")
+    refresh = answer.get("refresh_token")
+    if not isinstance(refresh, str) or not refresh.isascii() or not refresh.isprintable() or " " in refresh:
+        raise PlatformError("sign_in_failed", reason="no_refresh_token")
+    return refresh
+
+
+def authorize(
+    client: Client,
+    environ: Mapping[str, str],
+    *,
+    browse: Browse = open_browser,
+    timeout: float = SIGN_IN_TIMEOUT_S,
+    verify: Any = True,
+) -> str:
+    """The owner's sign-in (module docstring); the refresh token. `verify`: the TLS verification of the token request
+    (the system's trust store; a test passes its CA)."""
+    code, redirect, verifier = _callback(client, environ, browse, timeout)
+    return _exchange(client, code, redirect, verifier, verify)
