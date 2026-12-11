@@ -989,8 +989,9 @@ example `{"key": "..."}` for `api_key` or `{"username": "...", "password": "..."
 them. A personal item is used only by your own tasks in workgroups you release it to (`policy --wg`), and only in
 workgroups of your private organization - private, created by you, no other user a member - in which you are the
 only member with write access and that has no write release to support (ADR-904 decision 13): the hub refuses a
-workgroup of a team organization, and any other member of the organization ends the use. After `credentials
-rotate` your personal items are sealed again under the new key (`vault_resealed`). Stage S1a stores and governs
+workgroup of a team organization, and any other member of the organization ends the use. `credentials rotate`
+seals your personal items again under the newest key - after its own rotation, and also when nothing is owed, for
+items another client's rotation (the browser) left under an older key (`vault_resealed`, also 0). Stage S1a stores and governs
 items; the tools that use them (web requests, test and work VM environments, SSH) come in later stages.
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:

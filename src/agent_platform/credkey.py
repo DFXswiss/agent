@@ -59,7 +59,10 @@ checks around every writing command, runs the same steps once for every replaced
 rotation that re-sealed everything keeps them too). These automatic steps re-sign for every replaced agent of the
 user, also one a pairing on another computer replaced (ADR-082 section 9.14, "never orphan"); the person's own
 `credentials rotate [--force]` does the same also for an agent handled before, and when no rotation happens (not
-owed, or blocked) it still runs the further steps: the one-time repair of a record already affected.
+owed, or blocked) it still runs the further steps: the one-time repair of a record already affected. With no
+replaced agent it still runs the vault step (`_reseal_vault`): the personal items another client's rotation (the
+browser) left under an older epoch are sealed again; its answer names `vault_resealed` (also 0) or
+`vault_rewrap_error`.
 """
 
 from __future__ import annotations
@@ -545,6 +548,15 @@ def follow_replacements(account: Account, *, explicit: bool = False) -> dict[str
     return {"agents": [agent for agent in replaced if agent not in known], **_resign(account, resigner)}
 
 
+def _reseal_vault(account: Account) -> dict[str, Any]:
+    """The vault step of `FURTHER` on its own (`_rotate` when no replaced agent made `_further` run): `vault_resealed`
+    with the count, or `vault_rewrap_error` with the hub's code."""
+    try:
+        return {"vault_resealed": vault.reseal_personal(account, Resigner(account))}
+    except PlatformError as error:
+        return {"vault_rewrap_error": error.fields.get("hub_error", error.code)}
+
+
 def rotate_if_owed(account: Account, former: Sequence[VerifiedLog] = ()) -> dict[str, Any]:
     """The check the browser's re-wrap job runs after a membership change (module docstring)."""
     return rotate_credentials(account, former=former)
@@ -552,10 +564,16 @@ def rotate_if_owed(account: Account, former: Sequence[VerifiedLog] = ()) -> dict
 
 def _rotate(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`credentials rotate`: the rotation; when none happens (not owed, or blocked by a record it cannot open) the
-    further records of replaced agents are re-signed all the same - the one-time repair (module docstring)."""
+    further records of replaced agents are re-signed all the same - the one-time repair (module docstring) - and,
+    also when no agent was replaced, the personal vault items another client's rotation left under an older epoch
+    are sealed again (`vault.reseal_personal`, idempotent); the answer names `vault_resealed` (also 0) or
+    `vault_rewrap_error`."""
     result = rotate_credentials(account, force=args.force)
     if result["status"] != "rotated":
-        result = {**result, **follow_replacements(account, explicit=True)}
+        followed = follow_replacements(account, explicit=True)
+        result = {**result, **followed, **({} if followed else _reseal_vault(account))}
+        if "vault_rewrap_error" not in result:
+            result.setdefault("vault_resealed", 0)
     if result["status"] == "blocked":
         raise PlatformError("credentials_blocked", **{key: value for key, value in result.items() if key != "status"})
     return result

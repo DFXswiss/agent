@@ -116,8 +116,9 @@ mailbox, one-time codes), the masked environment of test and work VMs and the pe
 ADR-904 question 3), SSH forwarding (brought forward from stage 2), the vault view of the web client with its test
 vectors of the record (decision 5), notifications on unusual use (decision 6), requests for items by agents. Open:
 the web client's rotation of `CK` (job 5, `jobs/credential-rewrap.ts`) does not yet seal the personal vault items
-again - it has no vault record code before that view; until it does, the agent tool's next `credentials rotate` (or
-its next rotation) re-seals what the browser's rotation left under the older epoch.
+again - it has no vault record code before that view; until it does, the agent tool's next `credentials rotate` -
+also when nothing is owed and no agent was replaced (`credkey._rotate`, `vault_resealed`, also 0) - or its next
+rotation re-seals what the browser's rotation left under the older epoch.
 
 ## Alternatives considered
 - **Use the operator's staff vault.** Rejected by the owner: it is internal to the operator; agent needs its own.

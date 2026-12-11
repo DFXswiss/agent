@@ -6,13 +6,14 @@ fields, `revoke` and `policy` change what the hub routes. No output carries a pl
 from __future__ import annotations
 
 import json
+import secrets
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
-from agent_platform import devicereq, vault
+from agent_platform import credkey, devicereq, vault
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.resign import REPAIR, Resigner
@@ -22,6 +23,7 @@ from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
 from agent_runner.crypto.log.state import ORG, WG
+from agent_runner.crypto.log.wraps import WrapSlot
 from agent_runner.crypto.wrap import unwrap_key
 
 from .conftest import Tool
@@ -380,6 +382,34 @@ def test_a_rotation_of_the_credential_key_seals_the_personal_items_again(
         account_now.close()
     code, again = tool.run("credentials", "rotate", "--force")
     assert (code, again["vault_rewrap_error"]) == (0, "forbidden")
+
+
+def test_credentials_rotate_re_seals_what_another_clients_rotation_left(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another client (the web client's job 5) rotated `CK` and left a personal item under the older epoch: a plain
+    `credentials rotate` - nothing owed, no agent replaced - seals it again under the newest epoch and says so; a run
+    with nothing left reports 0, a refusal of the hub its code."""
+    item = add(tool)[1]["item_id"]
+    key = secrets.token_bytes(32)
+    account.cred_keys[2] = key
+    hub.add_wrap(account, WrapSlot("cred", account.id, 2, account.id), account.identity.kem_public(), key)
+    account.cred_epoch = 2
+    code, result = tool.run("credentials", "rotate")
+    assert (code, result["status"], result["vault_resealed"]) == (0, "not_owed", 1), result
+    header = state_of(hub).items[item]["record"]["header"]
+    assert (header["epoch"], header["version"]) == (2, 2)
+    assert opened(hub, account, item)["fields"] == fields()
+    assert tool.run("credentials", "rotate")[1]["vault_resealed"] == 0
+    # a refusal of the hub is named; when replaced agents made the further steps run, their vault step counts
+    stale = seeded(hub, account, "cred", account.id, {"name": "y", "fields": {"key": "k"}}, key=account.cred_keys[1])
+    state_of(hub).refuse_put = True
+    refused = tool.run("credentials", "rotate")[1]
+    assert (refused["vault_rewrap_error"], "vault_resealed" in refused) == ("forbidden", False)
+    state_of(hub).refuse_put = False
+    monkeypatch.setattr(credkey, "follow_replacements", lambda _account, explicit: {"agents": [], "vault_resealed": 1})
+    assert tool.run("credentials", "rotate")[1]["vault_resealed"] == 1
+    assert state_of(hub).items[stale]["version"] == 1  # the stub stood for the further steps
 
 
 def test_a_rotation_re_signs_the_personal_items_of_a_replaced_agent(
