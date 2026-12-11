@@ -219,6 +219,13 @@ def test_the_owner_waiver_lifts_only_review_2() -> None:
     assert lifted.approve
     kept = approval_gate.evaluate(RULE, facts(review_reasons=("blocking second run",), waiver=True))
     assert kept.reasons == ("review: blocking second run",)
+    # in the gate's own A38 assessment as well: only the Review 2 reason goes, every other A38 reason stays
+    inline = approval_gate.evaluate(
+        RULE, facts(a38_reasons=(approval_gate.SECOND_REVIEW_MISSING, "author report missing"), waiver=True)
+    )
+    assert inline.reasons == ("A38: author report missing",)
+    unwaived = approval_gate.evaluate(RULE, facts(a38_reasons=(approval_gate.SECOND_REVIEW_MISSING,)))
+    assert unwaived.reasons == (f"A38: {approval_gate.SECOND_REVIEW_MISSING}",)
 
 
 def test_a_release_base_asks_no_reviews_and_main_names_a_person() -> None:
@@ -516,6 +523,17 @@ def test_the_guards_own_assessment_is_made_read_only_and_fails_closed(monkeypatc
     silent = SimpleNamespace(ok=False, status="error", reasons=[], head_sha="")
     monkeypatch.setattr(a38_guard, "assess_pull", assessed(silent))
     assert approval_gate.assess_sync(api, REPO, 5, PATTERNS) == (("status error",), None)
+    # only Review 2 named, the report gate failed without a reason: a reason of its own, which no waiver lifts
+    second = approval_gate.SECOND_REVIEW_MISSING
+    unnamed = SimpleNamespace(ok=False, status="fail", reasons=[second], head_sha=HEAD, report_gate_ok=False)
+    monkeypatch.setattr(a38_guard, "assess_pull", assessed(unnamed))
+    assert approval_gate.assess_sync(api, REPO, 5, PATTERNS) == (
+        (second, f"{approval_gate.REPORT_GATE_UNNAMED}: status fail"),
+        HEAD,
+    )
+    named = SimpleNamespace(ok=False, status="fail", reasons=[second], head_sha=HEAD, report_gate_ok=True)
+    monkeypatch.setattr(a38_guard, "assess_pull", assessed(named))
+    assert approval_gate.assess_sync(api, REPO, 5, PATTERNS) == ((second,), HEAD)
     monkeypatch.setattr(a38_guard, "assess_pull", assessed(GuardError("policy unreadable")))
     assert approval_gate.assess_sync(api, REPO, 5, PATTERNS) == (
         ("assessment unreadable: GuardError: policy unreadable",),

@@ -701,6 +701,14 @@ def test_the_owner_waiver_lifts_review_2_in_the_inline_assessment_too() -> None:
     waiving = replace(RULE, waiver_accounts=frozenset({42}))
     asyncio.run(approval_gate.judge(world, gate, POLICY, waiving, repo=REPO, number=NUMBER))  # type: ignore[arg-type]
     assert world.verdict() == ("success", f"{APPROVED}\n{FOOTER}")
+    # the waiver lifts nothing else: without a report the head stays red
+    world.comments = [comment for comment in world.comments if comment["id"] != 300]
+    world.calls.clear()
+    gate = approval_gate.Gate(clock=lambda: 100.0)
+    asyncio.run(approval_gate.judge(world, gate, POLICY, waiving, repo=REPO, number=NUMBER))  # type: ignore[arg-type]
+    conclusion, summary = world.verdict()
+    assert conclusion == "failure"
+    assert summary.splitlines()[:-1] == ["- A38: no author local-CI report comment on this pull request"]
 
 
 REMINDER = "review prompt must check CONTRIBUTING.md and REVIEW.md read-only"

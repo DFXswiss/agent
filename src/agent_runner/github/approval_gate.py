@@ -315,6 +315,7 @@ def waived(rule: approval_policy.Rule, comments: Iterable[Mapping[str, Any]], he
 
 BASE_TIP_UNREADABLE = "the tip of the base branch could not be read"
 NO_MERGE_BASE = "the head and the tip of the base branch have no merge base"
+REPORT_GATE_UNNAMED = "the report gate did not pass"
 
 
 def current_pull(api: GateApi, repo: str, number: int) -> Any:
@@ -438,6 +439,10 @@ def assess_sync(api: GateApi, repo: str, number: int, patterns: str | None) -> t
     if found.ok:
         return (), head
     reasons = tuple(str(reason)[:300] for reason in found.reasons) or (f"status {found.status}",)
+    if set(reasons) == {SECOND_REVIEW_MISSING} and getattr(found, "report_gate_ok", False) is not True:
+        # the owner's waiver lifts exactly that reason (`evaluate`): a report gate that failed without naming why must
+        # keep a reason of its own, so the waiver never lifts it as well
+        reasons = (*reasons, f"{REPORT_GATE_UNNAMED}: status {found.status}")
     return reasons, head
 
 
