@@ -164,9 +164,11 @@ their routes, commands and options, tests.
 
 **Decision.**
 
-- **Types.** A task has an issue type: one of the built-in types Epic, Story, Task, Bug and Sub-task, or an own
-  type of the organization. Every type has one of three levels – epic, standard, sub-task – and an icon from the
-  closed icon list of section 10. A topic chooses which types it offers. Every existing task is a Task.
+- **Types.** A task has an issue type: one of the built-in types Epic, Story, Task, Bug and Sub-task, or an own type
+  of the organization. Every type has one of three levels – epic, standard, sub-task – and an icon: one code of a
+  closed list of icon codes. The list is part of the hub's codes, set with the built-in types' codes by the package of
+  this section, and the hub refuses any other code; how a code is drawn is section 10. A topic chooses which types it
+  offers. Every existing task is a Task.
 - **Hierarchy in three levels.** A task may have a parent exactly one level above it: an epic holds standard tasks,
   a standard task holds sub-tasks, a sub-task always has a parent, an epic has none. **A tree lives in one
   workgroup** (section 12; open decision D-906-8). An epic may hold tasks of other topics; a sub-task always has its
@@ -249,6 +251,7 @@ read actions, contracts, database tables and indexes, bounds, pages and their ro
 
 **Compatible.** Every existing task gets a rank by a migration; the existing orders of the lists stay as they are
 and the rank is one more. An older client never sets a rank; a task a previous hub release creates still gets one.
+The third mode of the task overview keeps its code and its function; only its label changes, behind the switch.
 
 **Archived, not deleted.** Boards and columns are archived.
 
@@ -355,7 +358,7 @@ and_expr   = not_expr { "AND" not_expr } ;
 not_expr   = [ "NOT" ] primary ;
 primary    = "(" or_expr ")" | clause ;
 clause     = field compare value
-           | field [ "NOT" ] "IN" "(" value { "," value } ")"
+           | field [ "NOT" ] "IN" ( "(" value { "," value } ")" | list_function )
            | field "IS" [ "NOT" ] "EMPTY"
            | field ( "~" | "!~" ) string ;
 compare    = "=" | "!=" | "<" | "<=" | ">" | ">=" ;
@@ -363,6 +366,7 @@ order_by   = "ORDER" "BY" field [ "ASC" | "DESC" ] { "," field [ "ASC" | "DESC" 
 field      = identifier | "cf" "[" string "]" ;
 value      = string | number | date | duration | key | function ;
 function   = identifier "(" [ value { "," value } ] ")" ;
+list_function = identifier "(" [ value { "," value } ] ")" ;
 identifier = letter { letter | digit | "_" } ;
 key        = upper { upper | digit } "-" digit { digit } | "#" digit { digit } ;
 string     = '"' { char | '\"' | '\\' } '"' | bare ;
@@ -374,7 +378,11 @@ duration   = [ "-" | "+" ] digit { digit } ( "d" | "w" | "h" | "m" ) ;
 
 Keywords and field names are case-insensitive. `cf["<name>"]` names a custom field of ADR-455. Which reading wins
 where a text fits several productions – `bare`, `number`, `date`, `key`, a function name, a keyword – is fixed by
-the shared vectors of WM-10.
+the shared vectors of WM-10. A `function` answers one value and stands wherever a value stands, also inside a
+bracketed list; a `list_function` answers a list and stands only after `IN` or `NOT IN`. Which name is which is part
+of the field lists: the functions of sprints (open, planned, closed), of the children of a task, of the tasks
+linked to one and of what the reader watches are list functions; the current user and the functions of the reader's
+day answer one value.
 
 - **Who evaluates what.** A predicate over a value the hub holds – an ID, a code, a number, a date: topic, key, type,
   status and category, priority, people, sprint, parent, epic, resolution, points, dates, estimates, watcher,
@@ -424,9 +432,10 @@ the shared vectors of WM-10.
 | the resolved tree of a query (IDs, codes, numbers, dates) | a parameter of a list or count request; the hub keeps of it what it keeps of the other filters | the hub |
 | the text of a query; a saved filter with its name | the client; sealed events of the organization | members of the organization |
 
-**Compatible.** The simple filters, the saved views and the existing requests of the list and the counters are
-unchanged; a query is a further filter of them. A saved filter is a new sealed object that an older client does not
-list.
+**Compatible.** The simple filters and the saved views keep what they select, and the existing requests of the list
+and the counters are unchanged; a query is a further filter of them. What changes, behind the switch, is who evaluates
+the table's sorts, group counts and ranges over values the hub holds (Context). A saved filter is a new sealed object
+that an older client does not list.
 
 **Archived, not deleted.** A saved filter is removed from the lists by a mark in a newer version of it, as a saved
 view is; every version stays stored.
@@ -470,8 +479,9 @@ their routes, commands and options, tests.
 | the projections: per change the task, topic, sprint, status and category IDs, the deltas of points and time, the time | hub tables derived from the audit rows | the hub |
 | a dashboard: its name, its gadgets with their titles, filters and queries | sealed events of the organization | members of the organization |
 
-**Compatible.** The audit rows the projections read exist for every past change of status and sprint that a
-release audited; a report reaches as far back as they do. No existing page or route changes.
+**Compatible.** The audit rows the projections read exist for every past change of status and sprint that a release
+audited; a report reaches as far back as they do. No existing route changes; on Home only the label of the link to the
+task overview changes, behind the switch.
 
 **Archived, not deleted.** A dashboard is removed from the lists by a mark in a newer version of it; a projection
 is a table of the class `projection` of 02-data-model.md §2.10, rebuilt from a log that is kept.
@@ -622,7 +632,10 @@ are not used.
   status. On a phone the columns stack.
 - **Lozenges, icons, avatars.** A status is a lozenge in the colour of its category, built on the existing state
   label. Type and priority icons continue the client's own pattern of icon path data, with path data from an open
-  icon set under a free licence that is named in the client's third-party notices; no icon package is added.
+  icon set under a free licence that is named in the client's third-party notices; no icon package is added. The
+  client draws one icon per code of the hub's list of type icons (section 2), and a code without a drawing fails its
+  test, so a new code is added in both places in one pull request. A priority icon is one per urgency of the
+  existing closed list (ADR-107); it needs no list of its own.
 - **Tokens, light and dark.** The client has one look today and no choice of a theme; dark today are the page "Claude
   Code" of a task, by rule E-43 (Context), and toasts, tooltips and command blocks (06-web.md §12.3a), and all of them
   stay so. The colours become semantic tokens with a light and a dark set for the whole client (open decision
@@ -659,7 +672,9 @@ are not used.
 Nothing else of this section is stored.
 
 **Compatible.** Every existing address, page and control keeps working; the existing capture buttons open the same
-form. The light look is unchanged; a person who has chosen nothing gets the theme of their system.
+form. What changes on existing pages, behind the switch, is named in the Context: the header's two new actions and the
+labels of the board mode and of the Home link; the task page's tab "Details" gets its new layout. The light look is
+unchanged; a person who has chosen nothing gets the theme of their system.
 
 **Archived, not deleted.** Nothing of this section removes data.
 
