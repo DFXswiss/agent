@@ -398,6 +398,10 @@
     "agent_runner.terminal.requests": {
       "POLL_SECONDS": "transport"
     },
+    "agent_runner.vaultuse.web": {
+      "DEFAULT_TIMEOUT": "transport",
+      "MAX_TIMEOUT": "bound"
+    },
     "agent_runner.vm.golden": {
       "HEALTH_POLL_S": "transport",
       "HEALTH_TIMEOUT_S": "physics",

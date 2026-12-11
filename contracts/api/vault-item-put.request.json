@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-put.request.json",
+  "title": "PUT /v1/vault/items/{id} request",
+  "description": "Store a version of an item (expected_version 0 creates it) in the collection its header names, sealed under that collection's current key epoch, author the caller or the caller's own-identity agent (03-api.md section 4.8, 04-crypto.md section 4.4a). expires_at: the expiry of this version (absent: none).",
+  "type": "object",
+  "properties": {
+    "record": {
+      "$ref": "../common.json#/$defs/vault_record"
+    },
+    "expected_version": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "expires_at": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "record",
+    "expected_version"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,7 @@
+{
+  "name": "   ",
+  "fields": {
+    "key": "FIXTURE-not-a-secret",
+    "header": "Authorization"
+  }
+}

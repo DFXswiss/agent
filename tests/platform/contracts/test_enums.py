@@ -146,6 +146,7 @@ SPEC_OUTBOX_AUDIT = (
     " runner.task_wiped"  # ADR-776: a closed task wiped from a runner device (contracts/changes/ADR-776.md)
     " cloudflare.pages"  # ADR-524 section 6 (contracts/changes/CFP-01.md)
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
+    " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -291,6 +292,10 @@ DEVICE_PAUSE_AUDIT = "device.pause device.resume"
 sessions or opened it again."""
 # ADR-776: a runner device wiped a closed task (or an attempt failed)
 TASK_WIPE_AUDIT = "runner.task_wiped"
+# ADR-904 stage S1a (contracts/changes/ADR-904.md): the agent vault of ADR-101
+ADR904_AUDIT = "vault.put vault.policy vault.revoke vault.use vault.web_request"
+"""ADR-904 stages S1a and S1b (contracts/changes/ADR-904.md): the agent vault of ADR-101 and its first use without
+seeing, the web request."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (

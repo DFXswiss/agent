@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-revoke.response.json",
+  "title": "POST /v1/vault/items/{id}/revoke response",
+  "description": "The time of the revocation.",
+  "type": "object",
+  "properties": {
+    "revoked_at": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "revoked_at"
+  ],
+  "additionalProperties": false
+}

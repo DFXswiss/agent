@@ -112,6 +112,14 @@ def _view_sql() -> str:
     )
 
 
+def in_private_org(connection: Connection, user: UUID | str, wg_id: UUID | str) -> bool:
+    """The workgroup belongs to the user's private organization: a private one the user created, with no other user as
+    an active member (`_PRIVATE`; also ADR-904 decision 13, `agent_hub.vault.store.owner_only`); False for an unknown
+    workgroup."""
+    row = connection.execute(_PRIVATE, {"user": user, "wg": wg_id}).fetchone()
+    return row is not None and bool(row[0])
+
+
 def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
     """The user's hosted orchestrator may be created in the workgroup `wg_id` (module docstring): `409
     orchestrator_unavailable` with reason `not_private` outside the user's private organization, with reason `exists`
@@ -120,8 +128,7 @@ def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
     concurrent creations the second one sees the first one's row and is refused."""
     store.lock_user(connection, user)
     # the workgroup exists: the caller checked `wg:write` on it
-    private = cast(tuple[bool], connection.execute(_PRIVATE, {"user": user, "wg": wg_id}).fetchone())
-    if not private[0]:
+    if not in_private_org(connection, user, wg_id):
         raise HubError(orchestrator.UNAVAILABLE, detail={"reason": "not_private"})
     if connection.execute(_ANY, (user,)).fetchone() is not None:
         raise HubError(orchestrator.UNAVAILABLE, detail={"reason": EXISTS})
