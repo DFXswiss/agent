@@ -296,6 +296,8 @@ class FakeHelper:
             self.world.on_shell(self.world)
         if command in self.world.helper_fail:
             return self.world.helper_fail[command]
+        if command == "version":  # the helper of the runner's own sources (ADR-904 stage S1c asks it)
+            return ShellResult(0, f"{jobs.HELPER_VERSION}\n".encode(), False)
         if command == "list":
             listed = [
                 {

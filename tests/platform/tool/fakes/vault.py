@@ -8,7 +8,9 @@
 - `PUT /v1/vault/items/{id}`: a record signed by the caller (the user or its agent) under the collection's current
   epoch (`400 epoch_stale`: the user's `CK` epoch, or the scope's epoch in the organization's log), at the stored
   version (`409 version_conflict`); a new item gets the default policy (a workgroup's: its workgroup);
-- `PUT /v1/vault/items/{id}/policy` and `POST /v1/vault/items/{id}/revoke`: stored as sent.
+- `PUT /v1/vault/items/{id}/policy` and `POST /v1/vault/items/{id}/revoke`: stored as sent;
+- `PUT /v1/vault/items/{id}/vm` (ADR-904 S1c): the release for the task, `until` the fake's now plus the minutes, set by
+  the caller, or its end (`task_id` null); every body kept in `vm_puts`.
 
 `conflicts` answers the next PUTs of a record `409 version_conflict` regardless; `refuse_put` answers them
 `403 forbidden`.
@@ -17,6 +19,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any, cast
 
 from agent_runner.crypto import vault as vault_format
@@ -33,6 +36,7 @@ class Vault:
     refuse_put: bool = False
     raw_list: Json | None = None
     lists: list[dict[str, str]] = field(default_factory=list)
+    vm_puts: list[Json] = field(default_factory=list)
 
 
 def state_of(hub: HubFake) -> Vault:
@@ -72,6 +76,7 @@ def store_item(hub: HubFake, record: Json, *, policy: Json | None = None, expire
         "updated_at": now,
         "updated_by": header["author"],
         "revoked_at": None,
+        "vm": None,
         "record": record,
     }
     return item_id
@@ -84,6 +89,22 @@ def page(rows: list[Json], query: dict[str, str]) -> Json:
         rows = rows[[row["id"] for row in rows].index(before) + 1 :]
     limit = int(query.get("limit", "50"))
     return {"items": rows[:limit], "next_before": rows[limit - 1]["id"] if len(rows) > limit else None}
+
+
+def release_route(found: Vault) -> Any:
+    """`PUT /v1/vault/items/{id}/vm` (module docstring)."""
+
+    def release(request: Request, body: Json, item_id: str) -> tuple[int, Any]:
+        found.vm_puts.append(body)
+        item = found.items.get(item_id)
+        if item is None:
+            return 404, {"error": "not_found"}
+        task = body["task_id"]
+        until = now_ms_text(timedelta(minutes=int(body.get("minutes", 480))))
+        item["vm"] = None if task is None else {"task_id": task, "until": until, "set_by": request.user}
+        return 200, {"vm": item["vm"]}
+
+    return release
 
 
 def install(hub: HubFake) -> None:
@@ -152,6 +173,7 @@ def install(hub: HubFake) -> None:
         return 200, {"revoked_at": item["revoked_at"]}
 
     path = r"/v1/vault/items/(?P<item_id>[0-9a-f-]+)"
+    hub.add_route("PUT", path + "/vm", release_route(found))
     hub.add_route("GET", r"/v1/vault/items", listing)
     hub.add_route("GET", path, get)
     hub.add_route("PUT", path, put)

@@ -1,6 +1,8 @@
 # ADR-094: Rights profiles and agent roles – work, review and release kept apart, a voluntary setting and never a precondition
 
 Status: Accepted (2026-11-25, after a review of the draft with fresh context; its findings are worked in)
+§2 amended by [ADR-912](912-orchestrator-reads-code-and-web-pages.md) (2026-12-10): a profile may list the right
+`browser.input`, which the browser tools that act in a page need besides `browser.open`.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the `summary`, the evidence and the findings of `review.verdict` and `security.report` are sealed by the guest under the session key, and the party open decision D-538-3 names for the session's events checks these fields and writes them; the runner keeps the checks it can make on `repo`, `number`, `head_sha`, `outcome`, `run_id` and the profile (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 42](../KONZEPT.md#k-idee-42), [§10 Punkt 7](../KONZEPT.md#k-10-b7), [A1](../KONZEPT.md#a-1), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
@@ -27,7 +29,7 @@ deviation "A1 mit Idee 26" of [part D](../KONZEPT.md#d-offen). Builds on [ADR-08
   task, the acting human and the identity. Formal checks on parameters (repository, branch, head) are the runner's,
   which executes the operation and holds the GitHub tokens. A session sandbox offers the model only file tools and
   the platform MCP tools (`policy.py` rule 2); an operation exists only through `request_operation`, which the guest,
-  then the runner, then the hub check. A work VM holds no credential (ADR-059).
+  then the runner, then the hub check. A work VM holds no credential (ADR-059; the one exception, since ADR-904 decision 3, are the vault items the owner released for that task).
 - There is no operation to merge a pull request, to read its reviews or checks, or to record a review result.
 
 ## Decision
@@ -68,7 +70,10 @@ source; tests refuse a type or a tool without a class – E-19): `read` (reads G
 `delegate` (subagents), `ask` (asks a person), `scan` (`security.report`), `review` (`review.verdict`), `merge`
 (`github.merge`; amended by ADR-524 §7: also `cloudflare.pages_deploy` and `cloudflare.pages_rollback`, a deployment
 being a release). A tool is allowed when its class is allowed by the profile's types: the work VM tools
-(`workvm_*`) need `workvm.request`, the browser tools (`browser_*`) `browser.open`; the read tools are `read` and
+(`workvm_*`) need `workvm.request`, the browser tools (`browser_*`) `browser.open` - since
+[ADR-912](912-orchestrator-reads-code-and-web-pages.md) those that act in a page (click, hover, type, select, press,
+evaluate, upload, download, dialog) the right `browser.input` instead, a profile entry with a class that is no
+operation type (`classes.json` `rights`, valid only next to `browser.open`); the read tools are `read` and
 bounded by the reach. These tools reach the runner as `workvm.call` and `platform.query`, never as an operation, so
 the runner checks them there (review finding: a `read_only` session could otherwise run commands in a work VM).
 `classes.json` also flags the **head-changing** types (`github.commit`, `github.push`, `github.rebase`) used by §6. Built-in profiles are **derived from the classes**, so a new

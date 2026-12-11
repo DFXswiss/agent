@@ -1,9 +1,11 @@
-"""`agent-ci setup`: the GitHub App "agent CI" created and installed by agent.dfx.swiss itself (spec 16 section 17.9,
+"""`agent-ci setup`: the platform's GitHub App created and installed by agent.dfx.swiss itself (spec 16 section 17.9,
 decision D-4).
 
-"agent CI" is the default name of the manifest (`APP_NAME`); `--name <app name>` gives another one, for example when
-GitHub already knows the name (app names are unique on GitHub). The app's slug, which its installation URLs name,
-is always the one of GitHub's conversion answer, never derived from the name.
+"DFX Agent" is the default name of the manifest (`APP_NAME`), the name of the platform's App since 2026-12-10 (App
+6080269, slug `dfx-agent`, formerly "DFX agent CI", ADR-871 section 1); `--name <app name>` gives another one, for
+example when GitHub already knows the name (app names are unique on GitHub, so a second app next to that one needs
+it). The app's slug, which its installation URLs name, is always the one of GitHub's conversion answer, never derived
+from the name.
 
 The steps in the browser run in a session of the platform browser (ADR-085) of the repositories' fixed task, driven
 by the controller through the runner's CI area (`Browser`, ops `browser` of `area.py`; the area acts only for the main
@@ -73,7 +75,7 @@ import httpx
 from agent_runner.ci.repos import OWNER
 from agent_runner.github.app import app_jwt
 
-APP_NAME = "agent CI"
+APP_NAME = "DFX Agent"
 """The app's default name; `--name` gives another one (a name GitHub already knows is taken)."""
 APP_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,33}")
 """A name GitHub takes for an app: up to 34 characters, letters, digits, spaces, `.`, `_` and `-`."""
@@ -82,8 +84,8 @@ WEB = "https://github.com"
 POLL_S = 10.0
 PERSON_WAIT_S = 1800.0
 PERMISSIONS = {"pull_requests": "write", "contents": "read", "statuses": "write", "checks": "write"}
-"""What a new app asks; ADR-871 section 10 names what the existing app `dfx-agent-ci` is raised to as the platform's one
-GitHub App (also `actions` write, `issues` read, the events)."""
+"""What a new app asks; ADR-871 section 10 names what the existing app `dfx-agent` (formerly `dfx-agent-ci`) is raised
+to as the platform's one GitHub App (also `actions` write, `issues` read, the events)."""
 PERSON_PATHS = ("/login", "/session", "/sessions/", "/sudo", "/password_reset")
 PERSON_TITLES = ("sign in to github", "two-factor", "passkey", "device verification")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,98}")

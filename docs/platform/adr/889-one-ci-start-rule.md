@@ -121,7 +121,7 @@ platform run), with a group per ref that cancels the older manual run. Start one
 `gh workflow run <workflow>.yml --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow.
 
 The control workflows keep their triggers: `a38-pr-event` and `platform-release-source` already cancel per pull
-request; `a38-guard` (one guard run must finish, ADR-863) and `auto-release-pr` (one release step at a time) are
+request; `a38-guard` (one guard run must finish, ADR-863) and `auto-release-pr` (one release step at a time per branch, [ADR-943](943-release-pull-request-within-seconds.md)) are
 serialized on purpose (`cancel-in-progress: false`). The deploy workflows keep their own serialization; nothing of them
 changes.
 
@@ -185,7 +185,8 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    ```
 
    by a person's GitHub account (`user.type` `User`) with write access to the repository (GitHub's collaborator
-   permission `admin` or `write`, which `maintain` answers too) starts, for exactly that head of an open pull request,
+   permission `admin`, `maintain` or `write`, the set of the A38 guard's `collaborator_has_write`) starts, for exactly
+   that head of an open pull request,
    the named checks of the base's `.agent/ci.json` - without names, every heavy check. The controller reads the newest
    100 comments of each repository once per poll with the app's token (one request, answered from the response cache
    while nothing changed) and the permission of each commenting account once per read. A command for another head
@@ -195,7 +196,10 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    also on a draft without the label `ci`, also one that already waits there (queued, or stopped as below): the command
    queues it to start again; an unordered light check that runs when its pull request becomes such a draft again is
    stopped in the runner and waits for the label or ready for review, and then starts under a new key
-   (`.../<name>#<n>`), also after a restart of the controller, whose ledger keeps the count while the draft waits. Every heavy check that has a run on a head gets
+   (`.../<name>#<n>`), also after a restart of the controller, whose ledger keeps the count while the draft waits.
+   The runner never joins a check the controller stopped (`area.NOT_JOINED`): a restarted controller that no longer
+   knows the count of a check that ended asks for its first key again, and that check runs anew instead of answering
+   the stopped attempt's `cancelled` (post-merge Review 1 of #895). Every heavy check that has a run on a head gets
    its own status `agent/<name>`, in every setting of the repository's `statuses`, also `aggregate`
    (`controller.posts_check`).
    **Restart:** a replay never starts a check again; only a new comment does. The controller's restart ledger
@@ -237,7 +241,11 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    heavy check only when the app posted any status of it under the base's digest for the head (it ran or was
    started). A heavy suite that did not run is no missing check; one that ran and failed blocks, also behind an
    `agent/ci` `success` (the state of the head's checks counts every context's newest status). A base whose checks
-   are all heavy and none ran requires nothing from agent CI.
+   are all heavy and none ran requires nothing from agent CI. The gate takes an `agent/ci` `success` for every required
+   check, so the controller posts it only once every light check of the definition has a run that passed: while one
+   has none - a draft without the label `ci` where a command ran only a heavy check - the aggregate stays `pending`
+   ("light not started", `controller.Head.summary`), also in the moment after the draft is marked ready and before the
+   next poll queues its light checks (post-merge Review 2 of #889).
 
 ### 3. Other repositories with `.agent/ci.json`
 

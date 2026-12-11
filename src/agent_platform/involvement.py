@@ -1,13 +1,17 @@
-"""Who took part in a pull request (ADR-650; twin of `web/src/core/pulls/involvement.ts`): the part of `pr show` that
+"""Who took part in a pull request (ADR-650; twin of `web/src/core/pulls/involvement.ts`, which still reads one
+workgroup and epoch at a time, ADR-930 consequences): the part of `pr show` that
 leads from a pull request to every task and session involved in it, and the `asked` row of `pr fix-conflicts`.
 
-The hub keeps a row per succeeded operation that touched the pull request (`GET
-/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, one read per workgroup and epoch the user holds a key of, like
-`pulls.lookup`) with the pull request's tag and a sealed body bound to the row's task and origin. Every row is opened
-with the user's key (`crypto.context.open_pr_link`, which also recomputes the tag); a row that does not open, names
-another origin than its session or person, or does not fit the row shape is left out and counted (`unverified`). The
-hub answers a tag nothing names with the empty form, so only an older hub without the route answers `404`; the tool
-then reads the link alone (`GET .../pr-links/{epoch}/{tag}`).
+The hub keeps a row per succeeded operation that touched the pull request with the pull request's tag and a sealed
+body bound to the row's task and origin. The tool computes the tag under every workgroup epoch the user holds a key of
+and asks them all in one read (`GET /v1/me/pr-involvement?at=<wg>.<epoch>.<tag>`, ADR-930, at most `PLACES_MAX` per
+request): the hub answers, for each tag a link or row names in a workgroup the user reads, what `GET
+/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` answers, and for each named task its number, state, owner, the person
+behind the owner and its newest sealed `task.meta` event. A hub without that route (`404`) is read the older way, one
+read per workgroup and epoch; a hub without the workgroup route as well (`404`) gives the link alone (`GET
+.../pr-links/{epoch}/{tag}`). Every row is opened with the user's key (`crypto.context.open_pr_link`, which also
+recomputes the tag); a row that does not open, names another origin than its session or person, or does not fit the
+row shape is left out and counted (`unverified`).
 
 `read` gives:
 
@@ -20,26 +24,39 @@ then reads the link alone (`GET .../pr-links/{epoch}/{tag}`).
   the pull request open already, CI-02) when no row of that operation says so yet.
 - `tasks`: every task those name, newest first (by the time of its last part), with its verified title, state, roles,
   first and last time, every session (main sessions and the subagents under them, each with `kind` `main` or
-  `subagent` and its own roles) and the people who asked it (`asked`).
+  `subagent` and its own roles) and the people who asked it (`asked`); from the one read also its `number` and
+  `person`: the person behind the task's owner `{user_id, name, you, verified, owner_id, owner_kind}` - the name from
+  the organization's verified profile events, `verified` when the verified log knows the owner the hub names as the
+  person itself, or as an agent whose user is the person (who owns a task stays the hub's record) - else null (an
+  older hub). The title then comes from the newest
+  `task.meta` event the hub sent (null when it does not verify), else from the workgroup's titles.
 - `platform`: whether any platform task took part; without one, `note` says so and how a person links it.
 - `truncated`: the hub cut a list (rows, tasks or the sessions of a task), so the answer is incomplete.
+- `unread`: the workgroups the hub says the user does not read (their tags were not looked at).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlencode
 
 from agent_platform import tasks
 from agent_platform.account import Account, KeyRing
 from agent_platform.errors import PlatformError
-from agent_platform.eventio import open_all, pull, rows_of
+from agent_platform.eventio import open_all, open_item, pull, rows_of
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org, seal_epoch
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
-from agent_runner.crypto.log.state import WG
+from agent_runner.crypto.log.state import AGENT, USER, WG
+
+WHO = "/v1/me/pr-involvement"
+PLACES_MAX = 200
+"""The tags one read of `WHO` names at most (`agent_hub.contexts.who.PLACES_MAX`); more are read in several."""
+Slot = tuple[str, str, int, str]
+"""`(org, wg, epoch, tag)`: the pull request's tag under one workgroup epoch."""
 
 ROLES = frozenset(
     {
@@ -217,8 +234,17 @@ class _Found:
         self.skipped = 0
         self.truncated = False
 
-    def add(self, account: Account, place: tuple[str, str], at: tuple[int, str], answer: dict[str, Any]) -> None:
-        """The verified link, rows and tasks of one answer of `place = (org, wg)` for the tag `at = (epoch, tag)`."""
+    def add(
+        self,
+        account: Account,
+        place: tuple[str, str],
+        at: tuple[int, str],
+        answer: dict[str, Any],
+        *,
+        commits: bool = True,
+    ) -> None:
+        """The verified link, rows and tasks of one answer of `place = (org, wg)` for the tag `at = (epoch, tag)`;
+        `commits`: read the commits of each push (one more read per push)."""
         org, wg = place
         epoch, tag = at
         ring = account.keys(org)
@@ -235,7 +261,7 @@ class _Found:
             if entry is None:
                 self.skipped += 1
                 continue
-            if entry["role"] in COMMIT_ROLES:
+            if commits and entry["role"] in COMMIT_ROLES:
                 entry["commits"] = _commits(account, place, entry)
             self.entries.append(entry)
         for task in rows_of(answer, "tasks"):
@@ -245,23 +271,77 @@ class _Found:
         self.truncated = self.truncated or answer.get("truncated") is True or answer.get("tasks_truncated") is True
 
 
+def slots(account: Account, places: list[tuple[str, str]], pull_request: tuple[str, int]) -> list[Slot]:
+    """The pull request's tag under every epoch the user holds of every workgroup of `places`."""
+    repo, number = pull_request
+    found: list[Slot] = []
+    for org, wg in places:
+        ring = account.keys(org)
+        for epoch in sorted(slot[2] for slot in ring if slot[:2] == (WG, wg)):
+            found.append((org, wg, epoch, crypto.pr_link_tag(crypto.pr_link_key(ring[(WG, wg, epoch)]), repo, number)))
+    return found
+
+
+Answered = tuple[list[tuple[Slot, dict[str, Any]]], dict[str, dict[str, Any]], list[str]]
+"""The answers of the named tags, the task rows of the one read by task ID, the workgroups the user does not read."""
+
+
+def _one_read(account: Account, named: list[Slot]) -> Answered | None:
+    """The answers of `WHO` (module docstring), None from a hub without the route. A place the hub names that was not
+    asked for is left out; the organization of a place is the one the user's verified log names."""
+    asked = {(wg, epoch, tag): org for org, wg, epoch, tag in named}
+    answers: list[tuple[Slot, dict[str, Any]]] = []
+    rows: dict[str, dict[str, Any]] = {}
+    unread: list[str] = []
+    for start in range(0, len(named), PLACES_MAX):
+        query = urlencode([("at", f"{wg}.{epoch}.{tag}") for _org, wg, epoch, tag in named[start : start + PLACES_MAX]])
+        try:
+            answer = account.call("GET", f"{WHO}?{query}")
+        except PlatformError as error:
+            if error.fields.get("hub_error") != "not_found":
+                raise
+            return None
+        for place in rows_of(answer, "places"):
+            # values of another form (a list, an object) name no place that was asked for; they never raise
+            epoch = place.get("epoch")
+            key = (str(place.get("wg_id")), epoch if isinstance(epoch, int) else None, str(place.get("tag")))
+            body = place.get("answer")
+            if key in asked and isinstance(body, dict):
+                answers.append(((asked[key], *key), body))
+        for row in rows_of(answer, "tasks"):
+            if is_uuid7(row.get("task_id")):
+                rows[str(row["task_id"])] = row
+        listed = answer.get("unread")
+        unread += [wg for wg in listed if isinstance(wg, str)] if isinstance(listed, list) else []
+    return answers, rows, sorted(set(unread))
+
+
+def answered(account: Account, named: list[Slot]) -> Answered:
+    """The answers of the named tags: the one read, else (an older hub) one read per tag."""
+    if not named:
+        return [], {}, []
+    found = _one_read(account, named)
+    if found is not None:
+        return found
+    each = [(slot, _answer(account, slot[1], slot[2], slot[3])) for slot in named]
+    return [(slot, answer) for slot, answer in each if answer is not None], {}, []
+
+
 def read(
     account: Account,
     places: list[tuple[str, str]],
     pull_request: tuple[str, int],
     ref: str,
     open_link: OpenLink,
+    *,
+    commits: bool = True,
 ) -> dict[str, Any]:
-    """`{links, entries, tasks, platform, note, unverified}` of the pull request (module docstring) in `places`."""
-    repo, number = pull_request
+    """`{links, entries, tasks, platform, note, unverified, truncated, unread}` of the pull request (module docstring)
+    in `places`; `commits`: read the commits of each push."""
     found = _Found(open_link, pull_request)
-    for org, wg in places:
-        ring = account.keys(org)
-        for epoch in sorted(slot[2] for slot in ring if slot[:2] == (WG, wg)):
-            tag = crypto.pr_link_tag(crypto.pr_link_key(ring[(WG, wg, epoch)]), repo, number)
-            answer = _answer(account, wg, epoch, tag)
-            if answer is not None:
-                found.add(account, (org, wg), (epoch, tag), answer)
+    answers, rows, unread = answered(account, slots(account, places, pull_request))
+    for (org, wg, epoch, tag), answer in answers:
+        found.add(account, (org, wg), (epoch, tag), answer, commits=commits)
     links, entries = found.links, found.entries
     for link in links:
         made = _link_entry(link, entries)
@@ -269,7 +349,8 @@ def read(
             entries.append(made)
     entries.sort(key=lambda entry: (str(entry["at"]), str(entry["id"] or "")))
     _mark(entries)
-    involved = _tasks(account, entries, found.rows, [*found.order, *(str(entry["task_id"]) for entry in entries)])
+    order = [*found.order, *(str(entry["task_id"]) for entry in entries)]
+    involved = _tasks(account, entries, found.rows, order, rows)
     titles = {(task["org_id"], task["wg_id"], task["task_id"]): task["title"] for task in involved}
     for link in links:  # its task is in the order, so it is among the tasks
         link["title"] = titles[(str(link["org_id"]), str(link["wg_id"]), str(link["task_id"]))]
@@ -282,28 +363,82 @@ def read(
         "note": None if platform else NOTE.replace("{ref}", ref),
         "unverified": found.skipped,
         "truncated": found.truncated,
+        "unread": unread,
     }
 
 
+def _title(account: Account, place: tuple[str, str], task_id: str, item: object) -> str | None:
+    """The title of the task's newest `task.meta` event the hub sent, None when it does not verify or is locked."""
+    org, wg = place
+    opened = open_item(account, org, (WG, wg), item) if isinstance(item, dict) else None
+    if opened is None or opened.get("locked") or opened["kind"] != "task.meta" or opened["task"] != task_id:
+        return None
+    body = opened.get("body")
+    title = body.get("title") if isinstance(body, dict) else None
+    return title if isinstance(title, str) else None
+
+
+def _person(
+    account: Account, org: str, owner: dict[str, Any], names: dict[str, dict[str, str]]
+) -> dict[str, Any] | None:
+    """The person behind the task's owner (module docstring), None when the row does not name one."""
+    person, owner_id, kind = owner.get("person_id"), owner.get("owner_id"), owner.get("owner_kind")
+    if not is_uuid7(person) or not is_uuid7(owner_id) or kind not in (USER, AGENT):
+        return None
+    if org not in names:
+        names[org] = account.names(org).members
+    principal = account.org_log(org).state.principals.get(str(owner_id))
+    verified = principal is not None and (
+        (kind == USER and principal.kind == USER and owner_id == person)
+        or (kind == AGENT and principal.kind == AGENT and principal.parent == person)
+    )
+    return {
+        "user_id": person,
+        "name": names[org].get(str(person)),
+        "you": person == account.user_id,
+        "verified": verified,
+        "owner_id": owner_id,
+        "owner_kind": kind,
+    }
+
+
+def _number(row: dict[str, Any]) -> int | None:
+    value = row.get("number")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
+
+
 def _tasks(
-    account: Account, entries: list[dict[str, Any]], rows: dict[str, dict[str, Any]], order: list[str]
+    account: Account,
+    entries: list[dict[str, Any]],
+    rows: dict[str, dict[str, Any]],
+    order: list[str],
+    owners: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """The involved tasks in `order` (module docstring)."""
+    """The involved tasks in `order` (module docstring); `owners` the task rows of the one read."""
     titles: dict[tuple[str, str], dict[str, str]] = {}
+    names: dict[str, dict[str, str]] = {}
     involved: list[dict[str, Any]] = []
     for task_id in dict.fromkeys(order):
         # every task of `order` has an entry: a link gives one unless a row of its operation does
         mine = [entry for entry in entries if entry["task_id"] == task_id]
         row = rows.get(task_id, {})
         place = (str(mine[0]["org_id"]), str(mine[0]["wg_id"]))
-        if place not in titles:
-            titles[place] = tasks.titles(account, *place)
+        owner = owners.get(task_id)
+        if owner is not None and (owner.get("org_id"), owner.get("wg_id")) == place:
+            title = _title(account, place, task_id, owner.get("title"))
+            person, number = _person(account, place[0], owner, names), _number(owner)
+        else:
+            if place not in titles:
+                titles[place] = tasks.titles(account, *place)
+            title, person, number = titles[place].get(task_id), None, None
         involved.append(
             {
                 "task_id": task_id,
                 "org_id": place[0],
                 "wg_id": place[1],
-                "title": titles[place].get(task_id),
+                "number": number,
+                "title": title,
+                "person": person,
                 "state": row.get("state"),
                 "roles": list(dict.fromkeys(entry["role"] for entry in mine)),
                 "first_at": mine[0]["at"],

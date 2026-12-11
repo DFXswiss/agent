@@ -1,0 +1,14 @@
+{
+  "command": "gcloud auth activate-service-account --key-file \"$CLOUD_KEY\" && ./deploy.sh",
+  "vault": [
+    {
+      "item": "0193000c-0000-7000-8000-0000000000a1",
+      "name": "CLOUD_KEY",
+      "as": "file"
+    },
+    {
+      "item": "0193000c-0000-7000-8000-0000000000a1",
+      "name": "API_TOKEN"
+    }
+  ]
+}

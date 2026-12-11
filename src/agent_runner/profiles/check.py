@@ -6,7 +6,8 @@
   the session's effective profile (`rights_denied`); the checked name is returned for the registration
   (`child_profile`). Without a profile (no section from the hub, or none for the session) nothing is refused.
 - `tool(conn, session, tool, target)`: a work VM or browser tool (`model.tool_type`) needs the type it stands for
-  (`mac.request` for a work VM tool with `target: "mac"`); the sentence of a refusal, None when allowed.
+  (`mac.request` for a work VM tool with `target: "mac"`; the right `browser.input` for a browser tool that acts in a
+  page, ADR-912); the sentence of a refusal, None when allowed.
 - `reach(db, session_id, parent_id)`: the reach of the session's reads (`all` without a profile); the read tools apply
   it to every workgroup and task they read (`queries.rights.ReadScope.outside_reach`). `read_refusal(reach, tool,
   arguments)` refuses at once what reads beyond the reach as a whole: the members of the whole organization for reach
