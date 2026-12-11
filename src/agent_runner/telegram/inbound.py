@@ -323,6 +323,8 @@ class _VoiceWait:
     (`handle`), when the owner's bridge stops or the owner retires here (`forget`) or with a restart."""
     unavailable: int = 0
     """The `TRANSCRIBER_UNAVAILABLE` answers in a row the wait follows (`MAX_UNAVAILABLE_HOLDS`)."""
+    reason: str | None = None
+    """The reason of the settle an owed text belongs to (`_voice_text`): its log line is written once the text went."""
 
 
 VoiceKey = tuple[str, int | None, int]
@@ -907,7 +909,7 @@ async def _voice_text(item: _Item, text: str, *, unknown: bool = False, reason: 
     logs its own line, `_uncertain`)."""
     unknown = unknown or item.unknown
     now = item.context.host.clock()
-    owed = _VoiceWait(until=now, next_at=now, unknown=unknown, budget=False, owed=text)
+    owed = _VoiceWait(until=now, next_at=now, unknown=unknown, budget=False, owed=text, reason=reason)
     try:
         settled = await (_uncertain(item) if unknown else _answer(item, text))
     except Revoked:
@@ -1194,7 +1196,7 @@ async def _voice_prompt(item: _Item, voice: media.Voice) -> bool:
         return await _final(item, early)
     waiting = _voice_waits(item.context).get(_voice_key(item))
     if waiting is not None and waiting.owed is not None:
-        return await _voice_text(item, waiting.owed, unknown=waiting.unknown)
+        return await _voice_text(item, waiting.owed, unknown=waiting.unknown, reason=waiting.reason)
     if waiting is None and item.attempts + 1 >= MAX_VOICE_HOLDS:
         return await _voice_text(item, texts.NOT_DELIVERED, reason="max_voice_holds")
     return await _prompt(item)

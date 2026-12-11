@@ -320,6 +320,9 @@ def test_a_download_that_fails_for_now_keeps_the_update(
         found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 1, False)]
         assert "voice_download_failed owner=" in rig.env.log()
+        line = next(line for line in rig.env.log().splitlines() if "held owner=" in line)
+        assert line.startswith("runner.telegram held owner=")
+        assert " attempt=1 reason=download_" in line
         rig.env.clock.now += 3
         if spaced:  # within the voice hold's wait: kept, not downloaded again
             assert await poll(rig) == inbound.VOICE_HOLD_S - 3
@@ -776,12 +779,17 @@ def test_another_voice_message_being_transcribed_holds_this_one_without_an_unkno
         assert await poll(rig) == inbound.VOICE_HOLD_S - 1  # the rest of its wait
         found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 2, False)]
+        reason = "reason=guest_state_conflict_transcriber_busy"
+        assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 {reason}" in rig.env.log()
         rig.env.clock.now += inbound.VOICE_HOLD_S
         while (wait := await poll(rig)) != 0.0:
             assert rig.bot.sent == []
             rig.env.clock.now += wait
         assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
         assert (await updates(rig))[1][0] == store.ANSWERED
+        settled = [line for line in rig.env.log().splitlines() if "not_delivered owner=" in line]
+        assert len(settled) == 1
+        assert settled[0].endswith(reason)
 
     run(store_dsn, monkeypatch, body)
 
@@ -981,12 +989,21 @@ def test_a_text_after_a_hand_over_kept_for_the_pause_is_owed_without_a_new_hand_
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
         (owed,) = inbound._voice_waits(rig.context).values()
         assert owed.owed == text
+        settle = f"answered owner={ALICE} update_id=1 session_id={MAIN} attempts="
+        assert settle not in rig.env.log()  # kept for the pause: not settled yet
         rig.env.clock.now += 3
         assert await poll(rig) == 0.0
         assert rig.bot.sent == [(CHAT, text)]
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
         assert (await updates(rig))[1][0] == store.ANSWERED
         assert inbound._voice_waits(rig.context) == {}
+        # the settle of the guest's refusal is logged once its owed text went (`NOT_RUNNING` settles without a wait)
+        logged = [line for line in rig.env.log().splitlines() if settle in line]
+        if failure.error == "request_invalid":
+            assert len(logged) == 1
+            assert logged[0].endswith("reason=guest_request_invalid_untranscribable")
+        else:
+            assert logged == []
 
     run(store_dsn, monkeypatch, body)
 
