@@ -9,17 +9,19 @@ opens and verifies every row, the title and the person's name on this computer (
 
 The answer:
 
-- `made_on_platform`: a platform session created the pull request (an involvement or link `created`, or `adopted`: it
-  found the pull request open and took it over, CI-02);
+- `made_on_platform`: a platform session of a workgroup the user reads created the pull request (an involvement or
+  link `created`, or `adopted`: it found the pull request open and took it over, CI-02). The tool sees only those
+  workgroups: false never says that no session of a workgroup the user does not read made it, and the sentence says
+  so ("in the workgroups you read");
 - `creator`: then the task that did it - `{task_id, number, handle, title, state, org_id, wg_id, person, role,
   session_id, at}`, `person` the person behind the task's owner (`{user_id, name, you, verified, owner_id,
   owner_kind}`, null from an older hub), `session_id` the creating session;
 - `others`: every other task that took part, newest first, with its roles and the sessions that had one;
-- `github_author`: only for a pull request no platform session created, the author GitHub names (`{login, error}`; the
-  public `GET /repos/{owner}/{repo}/pulls/{number}` of `githubapp.API_URL` or `AGENT_PLATFORM_GITHUB_API_URL`, without
-  a credential; `error` `not_found` - also a private repository -, `rate_limited` - GitHub's limit for requests without
-  a credential, `429` or `403` with `x-ratelimit-remaining: 0` -, `response_invalid` or `unreachable`, with `login`
-  null);
+- `github_author`: only when no session of a workgroup the user reads created it, the author GitHub names
+  (`{login, error}`; the public `GET /repos/{owner}/{repo}/pulls/{number}` of `githubapp.API_URL` or
+  `AGENT_PLATFORM_GITHUB_API_URL`, without a credential; `error` `not_found` - also a private repository -,
+  `rate_limited` - GitHub's limit for requests without a credential, `429` or `403` with `x-ratelimit-remaining: 0` -,
+  `response_invalid` or `unreachable`, with `login` null);
 - `answer`: the same in one plain sentence;
 - `unread`, `unverified`, `truncated` as `involvement.read` gives them.
 """
@@ -36,6 +38,8 @@ from agent_platform import githubapp, involvement, pulls
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 
+NONE_HERE = "No platform session in the workgroups you read made this pull request"
+"""What the tool can say without a creator: it never sees the workgroups the user does not read."""
 MADE = ("created", "adopted")
 """The roles of the session that made the pull request on the platform."""
 TIMEOUT_S = 5.0
@@ -118,8 +122,8 @@ def _made(creator: dict[str, Any]) -> str:
 
 def _outside(github: dict[str, Any]) -> str:
     if github["login"] is not None:
-        return f"No platform session made this pull request; GitHub names its author: {github['login']}."
-    return f"No platform session made this pull request; its author on GitHub could not be read ({github['error']})."
+        return f"{NONE_HERE}; GitHub names its author: {github['login']}."
+    return f"{NONE_HERE}; its author on GitHub could not be read ({github['error']})."
 
 
 def _also(others: list[dict[str, Any]]) -> str:

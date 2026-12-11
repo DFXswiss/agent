@@ -1,4 +1,5 @@
-"""Who took part in a pull request (ADR-650; twin of `web/src/core/pulls/involvement.ts`): the part of `pr show` that
+"""Who took part in a pull request (ADR-650; twin of `web/src/core/pulls/involvement.ts`, which still reads one
+workgroup and epoch at a time, ADR-930 consequences): the part of `pr show` that
 leads from a pull request to every task and session involved in it, and the `asked` row of `pr fix-conflicts`.
 
 The hub keeps a row per succeeded operation that touched the pull request with the pull request's tag and a sealed
@@ -25,8 +26,9 @@ row shape is left out and counted (`unverified`).
   first and last time, every session (main sessions and the subagents under them, each with `kind` `main` or
   `subagent` and its own roles) and the people who asked it (`asked`); from the one read also its `number` and
   `person`: the person behind the task's owner `{user_id, name, you, verified, owner_id, owner_kind}` - the name from
-  the organization's verified profile events, `verified` when the verified log confirms the owner (the person
-  itself, or an agent whose user is the person) - else null (an older hub). The title then comes from the newest
+  the organization's verified profile events, `verified` when the verified log knows the owner the hub names as the
+  person itself, or as an agent whose user is the person (who owns a task stays the hub's record) - else null (an
+  older hub). The title then comes from the newest
   `task.meta` event the hub sent (null when it does not verify), else from the workgroup's titles.
 - `platform`: whether any platform task took part; without one, `note` says so and how a person links it.
 - `truncated`: the hub cut a list (rows, tasks or the sessions of a task), so the answer is incomplete.

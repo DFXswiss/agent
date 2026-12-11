@@ -220,8 +220,9 @@ def test_a_person_sees_only_the_workgroups_they_read(
     assert len(github.asked) == 1
     assert github.asked[0].url.path == "/repos/Octo/Repo/pulls/919"
     assert "Authorization" not in github.asked[0].headers
+    # Bob is never told that nobody on the platform made it: only that nobody in the workgroups he reads did
     assert found["answer"].startswith(
-        "No platform session made this pull request; GitHub names its author: octo-author."
+        "No platform session in the workgroups you read made this pull request; GitHub names its author: octo-author."
     )
     assert bob.id != account.id
 
@@ -255,9 +256,7 @@ def test_a_pull_request_made_outside_the_platform(
     found = tool.run("pr", "who", REF)[1]
     assert (found["made_on_platform"], found["creator"], found["others"]) == (False, None, [])
     assert found["github_author"] == {"login": None, "error": error}
-    assert found["answer"] == (
-        f"No platform session made this pull request; its author on GitHub could not be read ({error})."
-    )
+    assert found["answer"] == f"{prwho.NONE_HERE}; its author on GitHub could not be read ({error})."
 
 
 def test_the_github_address_comes_from_the_environment(tool: Tool, hub: HubFake, account: User, github: GitHub) -> None:

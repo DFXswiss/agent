@@ -725,7 +725,8 @@ to (`created: false`).
 `creator` is the task whose session created it (or `adopted` it) with its number, title, state, the creating session
 and `person` - the person behind the task's owner with their name (`verified` when the organization's log confirms
 the owner; an agent owner names its person) -, `others` every other task that took part with its roles, and `answer`
-the same in one sentence. A pull request no platform session made gets `github_author`, the author GitHub names
+the same in one sentence. The tool sees only the workgroups your user reads: `made_on_platform: false` means no
+session there made it (another workgroup may have), and then `github_author` is the author GitHub names
 publicly (`error` `not_found` for a private repository, `rate_limited` when GitHub's limit for requests without a
 sign-in is used up - ask again later). `pr show` carries the same `number`, `title` and `person` on
 each task of `involved`.

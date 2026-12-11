@@ -38,15 +38,18 @@ task is scanned and no GitHub call is made.
 For each named task the answer adds its `number`, `state`, `owner_id`, the person behind the owner (`person_id`: the
 owner itself, `owner_kind` `user`, or the user of an owning agent of `hub.agent`, `agent`) and `title`, the task's
 newest `task.meta` event exactly as stored. The client opens and verifies the title with the workgroup key and names
-the person from the organization's verified profile events; the verified log confirms the owner (`verified`).
+the person from the organization's verified profile events. `verified` says that the verified log knows the owner the
+hub names as that person, or as an agent whose user is that person; who owns a task stays the hub's record.
 
 ### 3. `pr who`
 
 `agent-platform pr who <address or owner/name#n>` answers in one call: the creating task (a session `created` or
 `adopted` the pull request) with its number, title, state, creating session and person, every other task that took
-part with its roles, and one plain sentence. A pull request no platform session made names its author as GitHub shows
-it publicly (`GET /repos/{owner}/{repo}/pulls/{number}` without a credential; a private repository answers
-`not_found`). `pr show` reads the same way and names the person, number and title on each involved task.
+part with its roles, and one plain sentence. The tool sees only the workgroups the user reads: without a creating
+session there, the answer says "No platform session in the workgroups you read made this pull request" - never that
+nobody on the platform made it, since a workgroup the user does not read may have - and names the author as GitHub
+shows it publicly (`GET /repos/{owner}/{repo}/pulls/{number}` without a credential; a private repository answers
+`not_found`, GitHub's limit for requests without a sign-in `rate_limited`). `pr show` reads the same way and names the person, number and title on each involved task.
 
 ### 4. Speed
 
