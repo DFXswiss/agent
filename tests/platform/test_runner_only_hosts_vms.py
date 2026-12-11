@@ -1,12 +1,12 @@
-"""E-78: runner devices are plain, interchangeable VM hosts (KONZEPT E-78, with E-62 and E-76).
+"""E-78: runner devices are plain, interchangeable VM hosts (KONZEPT E-78, with E-62, E-76 and E-79).
 
 The rule is the owner's and has no exceptions. This test keeps three things from changing unnoticed:
 
 - **the rule itself**: `KONZEPT.md`, `AGENTS.md`, `CONTRIBUTING.md` and `REVIEW.md` state it, and the runbooks an
   operator follows on a device name it (`RULE_TEXTS`);
 - **what is installed on a device**: every LaunchDaemon the runner code names is in `SERVICES`;
-- **what contradicts the rule**: every row on E-62, E-76 and E-78 among the open deviations of KONZEPT part D is in
-  `DEVIATIONS`, so nobody records a new exception.
+- **what contradicts the rule**: every row on E-62, E-76, E-78 and E-79 among the open deviations of KONZEPT part D is
+  in `DEVIATIONS`, so nobody records a new exception.
 
 `SERVICES` and `DEVIATIONS` only shrink: an entry that is no longer found fails as well. Only the owner's order may
 add one (REVIEW.md, "Runner devices are plain, interchangeable VM hosts"). The scan is a net, not a proof: the review
@@ -33,19 +33,25 @@ RULE_TEXTS = {
         "schreibt immer alles in ihre eigene lokale Datenbank",
         "**Der Hub entscheidet alles.**",
         "**Keine eigene Identität.**",
+        "**Schlüssel nur zentral.**",
         "**Keine Arbeit hängt an einem Gerät.**",
         "**Keine Ausnahme.** Nur der Auftraggeber kann diese Regel ändern.",
+        "### E-79 \N{EN DASH} Der Kunde bestellt CPU-Kerne und RAM",
+        "Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.",
     ),
     "AGENTS.md": (
         "**Runner devices are plain, interchangeable VM hosts**",
         "no work tied to one device",
         "The hub makes every decision.",
+        "All private keys lie centrally at the hub.",
+        "no VM is larger than fits on an M6 Mac mini with 32 GB",
     ),
     "CONTRIBUTING.md": (
         "**Runner devices are plain, interchangeable VM hosts - no exception**",
         "Never tie work to a device",
         "writes everything to its own local database",
         "only the owner changes the rule",
+        "**A customer orders CPU cores and RAM, nothing else**",
     ),
     "REVIEW.md": (
         "## Runner devices are plain, interchangeable VM hosts (E-78)",
@@ -70,7 +76,7 @@ SERVICES = frozenset(
 )
 SERVICE_RE = re.compile(r"\bswiss\.dfx\.[a-z0-9-]+(?:\.[a-z0-9-]+)*")
 
-# The open deviations from E-62, E-76 and E-78: the first cell of each row without its links.
+# The open deviations from E-62, E-76, E-78 and E-79: the first cell of each row without its links.
 DEVIATIONS = frozenset(
     {
         "E-62 Ein Runner ist nur Hardware",
@@ -79,11 +85,12 @@ DEVIATIONS = frozenset(
         "E-62 Telegram-Brücke des gehosteten Orchestrators",
         "E-76 Ein Gerät entscheidet nichts",
         "E-78 Runner-Geräte sind austauschbare VM-Hoster",
+        "E-79 CPU-Kerne und RAM",
     }
 )
 ROW_RE = re.compile(r"^\| ([^|]+) \|", re.MULTILINE)
 LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
-RULE_RE = re.compile(r"\bE-(?:62|76|78)\b")
+RULE_RE = re.compile(r"\bE-(?:62|76|78|79)\b")
 
 
 def missing(text: str, wanted: tuple[str, ...]) -> list[str]:
@@ -99,7 +106,7 @@ def services(sources: dict[str, str]) -> set[str]:
 
 
 def deviations(text: str) -> set[str]:
-    """The rows of the open deviations that belong to E-62, E-76 or E-78."""
+    """The rows of the open deviations that belong to E-62, E-76, E-78 or E-79."""
     table = text.split('<a id="d-offen"></a>', 1)[1]
     cells = {LINK_RE.sub(r"\1", cell).strip() for cell in ROW_RE.findall(table)}
     return {cell for cell in cells if RULE_RE.search(cell)}

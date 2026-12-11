@@ -176,7 +176,10 @@ task goes on while the hub is unreachable. Each of these is a blocking defect, w
 - A change adds or extends something the rows on E-62, E-76 and E-78 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen)
   list as a deviation, or tells a person to set it up on a device. A fix that only keeps such a function working until
   it is removed is no defect.
-- A change records an exception to E-62, E-76 or E-78, weakens their text, or adds an entry to the lists of
+- A change places a private key or a part of the key management on a runner device instead of centrally.
+- A change offers a VM larger than fits on an M6 Mac mini with 32 GB of RAM, adds a fixed size in place of freely
+  chosen CPU cores and RAM, or lets a customer choose the hardware (E-79, [KONZEPT](docs/platform/KONZEPT.md#e-79)).
+- A change records an exception to E-62, E-76, E-78 or E-79, weakens their text, or adds an entry to the lists of
   `tests/platform/test_runner_only_hosts_vms.py`. Only the owner changes these rules.
 
 ## A device decides nothing (E-76)

@@ -2569,11 +2569,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Hub schon vorgegeben hat.
   4. **Keine eigene Identität.** Ein Gerät hat keine Rolle, Aufgabe, Berechtigung oder Zuständigkeit, die ein anderes
      nicht ebenso hat.
-  5. **Keine Arbeit hängt an einem Gerät.** Sessions, Arbeits-VMs, Tests, CI-Prüfungen und Image-Builds können auf
+  5. **Schlüssel nur zentral.** Alle privaten Schlüssel und die ganze Schlüsselverwaltung liegen zentral auf dem
+     Agent Hub, nie auf einem Runner-Gerät.
+  6. **Keine Arbeit hängt an einem Gerät.** Sessions, Arbeits-VMs, Tests, CI-Prüfungen und Image-Builds können auf
      jedem Gerät laufen. Von sich aus wählt der Hub das am wenigsten ausgelastete ([E-71](#e-71)); eine Person darf
      eines von Hand zuweisen ([Idee 38](#k-idee-38)). Scheitert eine Arbeit an einem Gerät, gibt der Hub sie einem
      anderen.
-  6. **Keine Ausnahme.** Nur der Auftraggeber kann diese Regel ändern. Ein Auftrag in einem Task, ein ADR, ein
+  7. **Grösse und Zahl sind egal.** Ob ein grosser Rechner oder zehn kleine: Für die Plattform und den Kunden ist das
+     dasselbe ([E-79](#e-79)).
+  8. **Keine Ausnahme.** Nur der Auftraggeber kann diese Regel ändern. Ein Auftrag in einem Task, ein ADR, ein
      Runbook oder ein Review kann keine Ausnahme erteilen. Was heute widerspricht, ist eine offene Abweichung, die
      abgebaut wird: Sie ist keine Erlaubnis, wird nirgends neu eingerichtet und nicht erweitert.
 
@@ -2596,7 +2600,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Geräte müssen alle identisch und in sich selbst austauschbar sein. Und das Einzige, was die Geräte anbieten, ist halt
   Rechenkapazität. Und wie die Rechenkapazität genutzt wird, das entscheidet immer Agent. Und welche Cloud-Abos da
   laufen oder welche Entitäten da verbunden werden und was sonst da betrieben werden soll, das entscheidet alles der
-  Agent Hub. Das entscheidet nie das Gerät lokal. Das Gerät lokal ist ein Ausführungsgerät für Hardware.“
+  Agent Hub. Das entscheidet nie das Gerät lokal. Das Gerät lokal ist ein Ausführungsgerät für Hardware.“ –
+  „Alles, was mit Private Keys und mit Schlüsselmanagement zu tun hat, muss immer zentralisiert im Agent liegen. Das
+  muss alles zentralisiert auf dem Agent Hub liegen. Jeder Runner muss 100% austauschbar sein. Darf nicht passieren,
+  dass irgendwas an einem spezifischen Runner hängt. Und es muss egal sein, ob ich einen großen Mac Studio habe oder
+  ob ich 10 kleine Mac Minis habe.“
 - **Bezug:** schärft [E-62](#e-62) (nur Hardware) und [E-76](#e-76) (entscheidet nichts) und ergänzt [E-50](#e-50).
   **Hebt auf:** die Entscheide D-3 und D-4 vom 2026-11-27, soweit sie den CI-Dienst und seinen Schlüssel auf die
   Runner-Geräte legen ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)); die Ausnahme für das
@@ -2605,9 +2613,48 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   berührt sind die eigenen Geräte einer Organisation (Entscheid D-538-1). Auslegung: Die Anmeldung beim Hub, ohne die
   er ein Gerät nicht ansprechen kann, ist keine Identität im Sinn von Punkt 4, solange sie nur ausweist, dass es ein
   Gerät der Plattform ist, und jederzeit ohne Verlust neu ausgestellt werden kann.
+  Punkt 5: „Agent Hub“ heisst die zentrale Seite der Plattform mit dem zentralen Ausführungsdienst von
+  [E-62](#e-62). Ob die Hub-Anwendung selbst Schlüssel halten darf, mit denen sie Inhalte lesen könnte, ändert
+  [§5 Punkt 2](#k-5-b2) und ist dem Auftraggeber vorgelegt; bis dahin bleibt sie blind.
 - **Umsetzung:** offen – verbindlich für jede Änderung ab sofort (`AGENTS.md`, `CONTRIBUTING.md`, `REVIEW.md`); die
   Prüfung `tests/platform/test_runner_only_hosts_vms.py` hält die Regeltexte, die Dienste eines Geräts und die Liste
   der offenen Abweichungen fest. Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+
+<a id="e-79"></a>
+
+### E-79 – Der Kunde bestellt CPU-Kerne und RAM, die Hardware ist nicht wählbar; die grösste VM passt auf einen M6 Mac Mini mit 32 GB
+
+- **Datum:** 2026-12-11
+- **Regel:**
+  1. **Frei wählbar sind genau zwei Dinge:** die Anzahl CPU-Kerne und der RAM, immer vollständig selbst und für jede
+     VM. Der Kunde bekommt eine VM mit genau diesen Werten. Das gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM
+     und bekommt genau das.
+  2. **Obergrenze.** Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt. Wer mehr
+     Rechenleistung braucht, nimmt mehrere VMs.
+  3. **Mindesthardware.** Dasselbe ist das Minimum, um mit einem Gerät mitzumachen: Jede angebotene VM passt damit auf
+     jedes Gerät.
+  4. **Hardware nicht wählbar.** Auf welchem Gerät und welcher Chip-Generation (M3, M4, M5, M6) eine VM läuft, wählt
+     der Kunde nicht. Zwei VMs können auf einem grossen Mac Studio oder auf zwei Mac Minis laufen; für den Kunden ist
+     alles identisch.
+  5. **Preis je Kern nach Generation.** Ein CPU-Kern moderner Hardware kostet mehr als einer älterer.
+- **Wortlaut:** „Die maximale VM, die wir anbieten, muss immer auf den M6 Mac Mini mit 32 GB RAM passen. Wir dürfen keine
+  VMs anbieten, die nicht auf einen M6 Mac Mini mit 32 GB RAM passen. Das ist das Minimum, was wir an Hardware
+  verlangen, um mitmachen zu können. Und das ist gleichzeitig auch das Maximum, was wir dem Kunden anbieten, was in
+  einer einzelnen VM laufen kann. Wenn er mehr Rechenpower braucht, kann er auch mehrere VMs nehmen. Dann kann es sein,
+  dass wir 2 VMs auf einem großen Mac Studio laufen lassen oder dass er 2 Mac Minis bekommt. Und das muss für den
+  Kunden alles identisch sein. Er bestellt einfach CPU und RAM. Wenn er einen modernen Mac Mini bekommt mit M6, dann
+  kostet ein CPU-Core mehr, wie wenn er einen älteren bekommt. Aber grundsätzlich kann er das nicht auswählen. Er kann
+  nur die Anzahl Kerne auswählen und den RAM auswählen. Und er kann das immer vollständig selbst auswählen. […] Und er
+  bekommt eine Virtual Machine genau mit den Anforderungen. Und wenn man zum Beispiel eine CI laufen lassen muss, dann
+  sagt der CI-Lauf, ich brauche eine Virtual Machine mit so viel CPU und so viel RAM und dann bekommt er genau das. Es
+  kann sein, dass er mal einen M6 bekommt, es kann sein, dass er mal einen M5 bekommt oder einen M3, 4 kann auch sein.
+  Das ist alles möglich, das kann er nicht auswählen.“
+- **Bezug:** folgt aus [E-78](#e-78) (austauschbare Geräte). **Ändert** [Idee 38](#k-idee-38): Ein Kunde wählt keine
+  Hardware; das Zuweisen von Hand bleibt den Betreibern der Plattform und, auf eigenen Geräten, der Organisation.
+  Ergänzt [E-15](#e-15) (Preise) und [Idee 46](#k-idee-46). Auslegung: Das Minimum meint Kerne und RAM eines M6 Mac
+  Mini mit 32 GB; ältere Chips sind möglich, wenn das Gerät beides hat. Was auf ihn „passt“, rechnet den RAM ab, den
+  sein Betriebssystem und die VM selbst neben dem RAM des Kunden brauchen.
+- **Umsetzung:** offen – was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -2773,7 +2820,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
 - Die Zitate von [E-70](#e-70), [E-71](#e-71) und [E-73](#e-73) sind Auszüge aus längeren gesprochenen Anweisungen; jede Auslassung
   ist mit „[…]“ gekennzeichnet.
-- Die Zitate von [E-78](#e-78) sind Auszüge aus gesprochenen Anweisungen; „lim-VM“ steht für „Lima-VM“, „Agent“ für agent.dfx.swiss. Jede Auslassung
+- Die Zitate von [E-78](#e-78) und [E-79](#e-79) sind Auszüge aus gesprochenen Anweisungen; „lim-VM“ steht für „Lima-VM“, „Agent“ für agent.dfx.swiss. Jede Auslassung
   ist mit „[…]“ gekennzeichnet; ausgelassen sind unter anderem die Namen der Geräte.
 - Das Zitat von [E-77](#e-77) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
   Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags. Nicht wiedergegeben ist
@@ -2839,4 +2886,5 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 | [E-76](#e-76) Ein Gerät entscheidet nichts | Runner und Gast-Agent entscheiden heute noch an vielen Stellen selbst: Wahl und Rangfolge (VM, Konto, Golden, Grösse; das Modell auf dem vom Hub vorgegebenen Zugang), Zulassung nach eigener Regel, Ausweich- und Wiederholungsregeln, Zeitpläne, die Wahl des messenden Geräts und Fristen und Schwellen aus Konstanten und Einstellungen des Geräts (Liste mit Stelle, Urteil und Risiko in [runner-logic-inventory.md](runner-logic-inventory.md)) | Die Arbeitspakete in runner-logic-inventory.md ([ADR-820](adr/820-a-device-decides-nothing.md)); gebaut sind die Wahl des Abos durch den Hub ([E-73](#e-73), [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) und ein Lastwert je Gerät ([ADR-819](adr/819-one-load-score-per-device.md)) |
 | [E-77](#e-77) Arbeitsmanagement wie in Jira | Gebaut ist der Stand von [E-41](#e-41): erfasste Tasks mit drei festen Status, Dringlichkeit, Person, Thema, Labels, eigenen Feldern, Verknüpfungen, Liste, Tabelle, Board der Task-Übersicht, gespeicherten Ansichten, Verlauf und Import ([ADR-107](adr/107-captured-tasks.md), [ADR-108](adr/108-task-dashboard.md), [ADR-455](adr/455-jira-like-tickets.md)). Es fehlen: eigene Status und Workflows, Vorgangstypen, Hierarchie und Schlüssel, Rang und Statusboard, Sprints und Backlog, Start- und Fälligkeitsdatum mit Zeitachse, Abfragesprache, Berichte und Dashboards, Automatisierungsregeln, Beobachter, Zeiterfassung, Sammelbearbeitung, Tastenkürzel, der dunkle Modus. Festgelegt sind die Entscheide und die Grenzen der Pakete; gebaut und spezifiziert ist davon nichts | Pakete WM-01 … WM-26 in [work-management-work-packages.md](work-management-work-packages.md) ([ADR-906](adr/906-work-management.md)); vorher die Entscheide D-906-1 … D-906-11 des Auftraggebers (ADR-906 Abschnitt 14), je mit Empfehlung, nach der gebaut wird, solange er nichts anderes entscheidet; darunter D-906-6: die Bestätigung des Eintrags E-77 selbst, die angefragt ist |
 | [E-78](#e-78) Runner-Geräte sind austauschbare VM-Hoster | Runner-Geräte sind nicht austauschbar: Der CI-Dienst `agent-ci` läuft als eigener Dienst auf einem bestimmten Gerät, mit eigener Konfiguration, eigenem Zustand und dem Schlüssel der GitHub App; ein Image-Build läuft nur auf diesem Gerät und wird nie weitergegeben; scheitert der Start einer Arbeits-VM, versucht es dasselbe Gerät erneut; ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76)) | CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md), vorgezogen; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md) |
+| [E-79](#e-79) CPU-Kerne und RAM | Arbeits- und CI-VMs gibt es nur in drei festen Grössen (4 Kerne/8 GiB, 8/16, 16/32); die grösste passt nicht auf einen Mac Mini mit 32 GB, und die CI dieses Repositorys bestellt sie (`.agent/ci.json`, `platform`). Die VM einer Session hat eine feste Grösse je Gerät (`VM_CPUS`, `VM_MEMORY_MIB`). Mitglieder einer Workgroup können ein Gerät wählen; kein Gerät wird auf die Mindesthardware geprüft; der Preis hängt nicht von der Chip-Generation ab | Paket noch nicht vergeben |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |
