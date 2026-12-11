@@ -1,0 +1,164 @@
+// The people of "Who used how much" (`/subscriptions/usage` and its full list `/subscriptions/usage/people`; the owner's
+// decision of 2026-12-11: "ich will wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es
+// verbraucht hat ist absolutes detail"): one row per person – a member, a colleague of the workspace or an agent, each
+// named by the organization's member list ("Agent of …" for an agent) – in the hub's order, the most consumed first.
+// A row shows the name, the person's share of everybody's consumption as a bar (of everybody's tokens for a chosen
+// span, which measures no quota), the consumption in percent of one subscription's quota and, quieter, the tokens and
+// sessions. Which subscriptions the person used is the detail: closed until asked for, then each subscription with the
+// person's estimated share of its quota and of its tokens, leading to its page. Every figure is the hub's (rule of
+// 2026-12-10: nothing is computed in the browser); the page only formats it.
+import { Link } from 'react-router-dom';
+import { formatNumber } from '../../core/i18n';
+import { formatPercent } from '../../core/monitoring/units';
+import { formatTokens, type PersonOverall, type SubscriptionUsage } from '../../core/subscriptions/usage';
+import { Disclosure } from '../calm/Disclosure';
+import { UsageBar } from '../calm/UsageBar';
+import type { RowProps } from '../lists/WindowedList';
+import { useTexts } from './texts';
+import type { UsageNames } from './useUsage';
+import '../../core/i18n/lazy/subusage';
+
+/** One subscription of the detail of a person. */
+export interface PersonSubscriptionItem {
+  readonly id: string;
+  readonly name: string;
+  readonly to: string;
+  readonly tokenShare: number;
+  readonly estimatedPercent: number | null;
+}
+
+/** One person of the list. */
+export interface PersonOverallItem {
+  readonly person: PersonOverall;
+  /** The place in the hub's order (0: who consumed most). */
+  readonly order: number;
+  readonly name: string;
+  /** The period measures no quota (a chosen span): the bar is the share of the tokens. */
+  readonly range: boolean;
+  readonly subscriptions: readonly PersonSubscriptionItem[];
+}
+
+/** The items of the list from the hub's people, in the hub's order; each subscription named as the pages name it. */
+export function personItems(
+  people: readonly PersonOverall[],
+  subscriptions: readonly SubscriptionUsage[],
+  names: UsageNames,
+  query: string,
+  range: boolean,
+): PersonOverallItem[] {
+  const byId = new Map(subscriptions.map((usage) => [usage.subscriptionId, usage]));
+  return people.map((person, order) => ({
+    person,
+    order,
+    name: names.person(person.userId),
+    range,
+    subscriptions: person.subscriptions.map((use) => {
+      const usage = byId.get(use.subscriptionId);
+      return {
+        id: use.subscriptionId,
+        name: usage === undefined ? use.subscriptionId : names.title(usage),
+        to: `/subscriptions/usage/${encodeURIComponent(use.subscriptionId)}${query}`,
+        tokenShare: use.tokenShare,
+        estimatedPercent: use.estimatedPercent,
+      };
+    }),
+  }));
+}
+
+export const personOverallKey = (item: PersonOverallItem): string => item.person.userId;
+export const personOverallText = (item: PersonOverallItem): string => item.name;
+export const personOverallAttributes = (item: PersonOverallItem) => ({
+  'data-testid': 'subusage.people.row',
+  'data-user': item.person.userId,
+});
+
+/** The subscriptions of one person (the detail). */
+function PersonSubscriptions({ item }: { readonly item: PersonOverallItem }) {
+  const { t, locale } = useTexts();
+  return (
+    <ul className="flex min-w-0 flex-col gap-1 pl-5 text-sm" data-testid="subusage.people.subs">
+      {item.subscriptions.map((use) => (
+        <li key={use.id} className="flex min-w-0 flex-wrap items-center gap-x-3" data-testid="subusage.people.sub">
+          <Link
+            className="inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]"
+            to={use.to}
+            data-testid="subusage.people.sub.link"
+          >
+            {use.name}
+          </Link>
+          <span className="tabular-nums text-gray-700" data-testid="subusage.people.sub.figures">
+            {[
+              use.estimatedPercent === null
+                ? t('subusage.people.sub.unmeasured')
+                : t('subusage.people.sub.quota', { percent: formatPercent(use.estimatedPercent / 100, locale) }),
+              t('subusage.people.sub.tokens', { share: formatPercent(use.tokenShare, locale) }),
+            ].join(' · ')}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The consumption of a person as the row writes it: "≈ 60 % of one subscription", the tokens for a chosen span, a
+ *  dash without a measured window. */
+function consumed(
+  t: ReturnType<typeof useTexts>['t'],
+  locale: ReturnType<typeof useTexts>['locale'],
+  item: PersonOverallItem,
+): string {
+  if (item.range) return t('subusage.tokens', { tokens: formatTokens(item.person.tokens, locale) });
+  const percent = item.person.quotaPercent;
+  return percent === null ? '–' : t('subusage.people.consumed', { percent: formatPercent(percent / 100, locale) });
+}
+
+/** The row of one person (module comment): one wrapping line, the detail on a line of its own below it. */
+export function PersonOverallRow({ item }: RowProps<PersonOverallItem>) {
+  const { t, locale } = useTexts();
+  const { person, name } = item;
+  const share = item.range ? person.tokenShare : person.quotaShare;
+  const secondary = [
+    ...(item.range ? [] : [t('subusage.tokens', { tokens: formatTokens(person.tokens, locale) })]),
+    person.sessions === 1
+      ? t('subusage.people.sessions.one')
+      : t('subusage.people.sessions.many', { count: formatNumber(person.sessions, locale) }),
+  ].join(' · ');
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="subusage.people.person">
+      <span
+        className="min-w-0 basis-full font-medium [overflow-wrap:anywhere] md:basis-48 md:truncate"
+        title={name}
+        data-testid="subusage.people.name"
+      >
+        {name}
+      </span>
+      <span className="flex min-w-0 grow basis-40 items-center">
+        {share === null ? (
+          <span className="text-sm text-gray-600" data-testid="subusage.people.unmeasured">
+            {t('subusage.people.unmeasured')}
+          </span>
+        ) : (
+          <UsageBar
+            share={share}
+            label={t(item.range ? 'subusage.people.bar.tokens' : 'subusage.people.bar', { name })}
+            testId="subusage.people.share"
+          />
+        )}
+      </span>
+      <span className="shrink-0 font-semibold tabular-nums" data-testid="subusage.people.consumed">
+        {consumed(t, locale, item)}
+      </span>
+      <span className="shrink-0 text-sm tabular-nums text-gray-600" data-testid="subusage.people.secondary">
+        {secondary}
+      </span>
+      <Disclosure
+        inline
+        summary={t('subusage.people.subscriptions')}
+        hint={formatNumber(item.subscriptions.length, locale)}
+        testId="subusage.people.detail"
+      >
+        <PersonSubscriptions item={item} />
+      </Disclosure>
+    </div>
+  );
+}

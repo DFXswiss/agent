@@ -80,13 +80,19 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await expect(page).toHaveURL(/\/subscriptions\/usage$/);
   const section = page.getByTestId('subusage.section');
   await expect(section).toBeVisible();
-  // the landing page (ADR-796): the figures, then the subscription as one row with the used share of its window and
-  // the person who used it
-  await expect(section.getByTestId('subusage.overview.figure.used')).toContainText('1');
-  const row = section.getByTestId('subusage.list').locator(`[data-key="${subscription}"]`);
-  await expect(row.getByTestId('subusage.row.used.value')).toHaveText('40%');
-  await expect(row.getByTestId('subusage.row.people')).toHaveText('you 100%');
-  await expect(row.getByTestId('subusage.row.reset')).toContainText('Reset in');
+  // the landing page (the owner's decision of 2026-12-11): the figures of the people, then one row per person – the
+  // only person used all tokens of a window measured at 40 %: 40 % of one subscription, all of everything consumed
+  await expect(section.getByTestId('subusage.overview.figure.people')).toContainText('1');
+  await expect(section.getByTestId('subusage.overview.figure.consumed')).toContainText('40%');
+  const me = section.getByTestId('subusage.list').locator(`[data-user="${api.userId}"]`);
+  await expect(me.getByTestId('subusage.people.name')).toHaveText('you');
+  await expect(me.getByTestId('subusage.people.share.value')).toHaveText('100%');
+  await expect(me.getByTestId('subusage.people.consumed')).toHaveText('≈ 40% of one subscription');
+  // the subscription is the detail, closed until asked for
+  await expect(me.getByTestId('subusage.people.subs')).toHaveCount(0);
+  await me.getByTestId('subusage.people.detail.toggle').click();
+  const row = me.getByTestId('subusage.people.sub');
+  await expect(row.getByTestId('subusage.people.sub.figures')).toHaveText('≈ 40% of its quota · 100% of its tokens');
   // the explanations are closed until asked for
   await expect(section.getByTestId('subusage.estimate-note')).toHaveCount(0);
   await section.getByTestId('subusage.explain.toggle').click();
@@ -95,7 +101,7 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await page.screenshot({ path: info.outputPath('usage.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
   // the page of the subscription: its measured use, the person, the tokens and the estimated share
-  await row.getByTestId('subusage.row.link').click();
+  await row.getByTestId('subusage.people.sub.link').click();
   await expect(page).toHaveURL(new RegExp(`/subscriptions/usage/${subscription}$`));
   const block = page.getByTestId('subusage.subscription');
   await expect(block).toHaveAttribute('data-key', subscription);
@@ -124,18 +130,22 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await page.getByTestId('subusage.explain.toggle').click();
   await expect(page.getByTestId('subusage.estimate-note')).toContainText('measures no quota');
   expect(await layoutProblems(page)).toEqual([]);
-  // the way back keeps the period; the full list holds the subscription
+  // the way back keeps the period; the view per subscription and the full list of the people hold their rows
   await page.getByTestId('subusage.detail.back').click();
   await expect(page).toHaveURL(/\/subscriptions\/usage\?period=range/);
-  await page.goto('/subscriptions/usage/all');
-  await page.getByTestId('login.submit').click();
+  await page.getByTestId('subusage.by-subscription').click();
+  await expect(page).toHaveURL(/\/subscriptions\/usage\/all\?period=range/);
   await expect(page.getByTestId('subusage.all.rows').locator(`[data-key="${subscription}"]`)).toBeVisible();
+  expect(await layoutProblems(page)).toEqual([]);
+  await page.goto('/subscriptions/usage/people');
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('subusage.people.rows').locator(`[data-user="${api.userId}"]`)).toBeVisible();
   expect(await layoutProblems(page)).toEqual([]);
   // a deep link opens the landing page directly, and its link leads back to "My subscriptions"
   await page.goto('/subscriptions/usage');
   await page.getByTestId('login.submit').click();
   await expect(
-    page.getByTestId('subusage.section').getByTestId('subusage.list').locator(`[data-key="${subscription}"]`),
+    page.getByTestId('subusage.section').getByTestId('subusage.list').locator(`[data-user="${api.userId}"]`),
   ).toBeVisible();
   await page.getByTestId('subscriptions.usage.back').click();
   await expect(page).toHaveURL(/\/subscriptions$/);

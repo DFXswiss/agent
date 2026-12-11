@@ -94,6 +94,10 @@ measure only). The token is created on the device and never printed here.
   `by_session` (ADR-103 section 5): every session with its task, first and last use, requests and tokens, and the
   task's `title` where the user reads its workgroup (`readable`; opened like `task list`), else null; `--session` and
   `--task` keep only the use of that session or of that task's sessions (the figures stay those of the whole span).
+  `people` (the owner's decision of 2026-12-11): every person across the subscriptions, the most consumed first, as
+  the hub sends it - `quota_percent` (in percent of one subscription's quota, `unit` says how), `quota_share`,
+  `token_share`, the sums, `sessions` and the `subscriptions` the person used -, with `name` and `you` as above;
+  `people_total` their figures together.
 - `session_served` (ADR-103 section 5, for `session show` and `task usage`): the subscriptions that served a session,
   each named as the user may read it (`OwnNames`: an own record as `list` names it; `foreign_label`: another owner's
   further one by its `label`, without `owner_id`, ADR-703, another person's primary one by `owner_id`),
@@ -188,6 +192,10 @@ TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[
 ESTIMATE_NOTE = (
     "estimated_percent is an estimate: the provider measures the quota per subscription only; each person's share of"
     " the tokens on the subscription in the window times the measured use of the window"
+)
+UNIT_NOTE = (
+    "quota_percent of people is the consumption in percent of one subscription's quota: the sum of the person's"
+    " estimated_percent over the subscriptions with a measured window (100 = one full window of one subscription)"
 )
 LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN = "subscription_login", "subscription_parallel", "subscription_screen"
 """The purposes of `GET /v1/me/devices` for a login (03-api.md section 4.1; the hub computes which device `can`:
@@ -1572,10 +1580,19 @@ def usage_overview(
             row.update({key: named[key] for key in ("status", "code", "next") if key in named})
         # a subscription of `shared` is named by its label of `list`, never by its owner (ADR-703)
         found.append(row if entry["own"] else foreign_label(row))
+    # per person across subscriptions, the most consumed first (the owner's decision of 2026-12-11), as the hub sends it
+    overall = [
+        {**person, "name": people_names.get(person["user_id"]), "you": person["user_id"] == account.user_id}
+        for person in answer.get("people", [])
+        if isinstance(person, dict) and isinstance(person.get("user_id"), str)
+    ]
     result: dict[str, Any] = {
         "period": period,
+        "people": overall,
+        "people_total": answer.get("people_total"),
         "subscriptions": found,
         "estimate": ESTIMATE_NOTE,
+        "unit": UNIT_NOTE,
         "dfx_access": "agent-platform billing --org <org_id>",
     }
     for name in ("since", "until"):

@@ -378,6 +378,140 @@ def test_checked_periods() -> None:
         usage.checked(None, None, None, now)
 
 
+def _row(meter: Meter, record: str, owner: Actor, *, user: str, session: str, tokens: int) -> None:
+    """One row of use of `record` by `user` in `session` ten minutes ago in the scene's organization."""
+    meter.execute(
+        "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+        " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) VALUES (%s, %s, %s, %s, %s, %s, 1, %s,"
+        " 0, 0, 0)",
+        record,
+        owner.id,
+        user,
+        meter.desk.org,
+        session,
+        slot_of(meter.hub.clock() - timedelta(minutes=10)),
+        tokens,
+    )
+
+
+def test_the_use_per_person_across_subscriptions(meter: Meter) -> None:
+    """The owner's decision of 2026-12-11: one row per person - a person on two subscriptions (one of them of the
+    workspace, shared with its owner), an agent as its own person - with the consumption in percent of one
+    subscription's quota, the most consumed first, and the subscriptions only as the person's detail."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    primary = _record(meter, writer, primary=True)
+    shared = _record(meter, reader, primary=False)
+    _use(meter, shared, reader, orgs=[meter.desk.org])
+    assert meter.quota(writer.id, window("five_hour", 40, meter.time(3 * 3600))) == ("ok", None)
+    assert _reading(meter, reader, shared, window("five_hour", 60, meter.time(2 * 3600))) == ("ok", None)
+    agent, first, second, third = new_id(), new_id(), new_id(), new_id()
+    _row(meter, primary, writer, user=writer.id, session=first, tokens=300)
+    _row(meter, primary, writer, user=agent, session=second, tokens=100)
+    _row(meter, shared, reader, user=writer.id, session=first, tokens=100)  # the same session on the other one
+    _row(meter, shared, reader, user=reader.id, session=third, tokens=100)
+    answer = _usage(writer, "period=five_hour")
+    people = answer["people"]
+    assert [p["user_id"] for p in people] == [writer.id, reader.id, agent]
+    assert [p["quota_percent"] for p in people] == pytest.approx([60.0, 30.0, 10.0])
+    assert [p["quota_share"] for p in people] == pytest.approx([0.6, 0.3, 0.1])
+    assert [p["token_share"] for p in people] == pytest.approx([4 / 6, 1 / 6, 1 / 6])
+    assert [(p["tokens"], p["input_tokens"], p["requests"], p["sessions"]) for p in people] == [
+        (400, 400, 2, 1),
+        (100, 100, 1, 1),
+        (100, 100, 1, 1),
+    ]
+    # the detail: the subscriptions of a person, the largest estimated share first (a tie: the most tokens)
+    assert people[0]["subscriptions"] == [
+        {"subscription_id": primary, "tokens": 300, "token_share": 0.75, "estimated_percent": 30.0},
+        {"subscription_id": shared, "tokens": 100, "token_share": 0.5, "estimated_percent": 30.0},
+    ]
+    assert [s["subscription_id"] for s in people[2]["subscriptions"]] == [primary]
+    total = answer["people_total"]
+    assert total == {
+        "people": 3,
+        "requests": 4,
+        "input_tokens": 600,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "tokens": 600,
+        "sessions": 3,
+        "quota_percent": pytest.approx(100.0),
+    }
+    # the week has no measured window: no consumption, the most tokens first, then the user ID
+    week = _usage(writer, "period=week")
+    assert [p["quota_percent"] for p in week["people"]] == [None, None, None]
+    assert [p["quota_share"] for p in week["people"]] == [None, None, None]
+    assert week["people"][0]["user_id"] == writer.id
+    assert [p["user_id"] for p in week["people"][1:]] == sorted([reader.id, agent])
+    assert week["people_total"]["quota_percent"] is None
+    # a chosen span measures nothing either
+    since = meter.time(-86400)
+    assert _usage(writer, f"period=range&since={since}")["people_total"]["quota_percent"] is None
+    # the filter of a session keeps only the people of its use and changes no figure
+    narrowed = _usage(writer, f"period=five_hour&session={third}")
+    assert [(p["user_id"], p["tokens"], p["quota_percent"]) for p in narrowed["people"]] == [
+        (reader.id, 100, pytest.approx(30.0))
+    ]
+    # the reader owns the shared one and never used the writer's: both people of the shared one with equal figures (by
+    # user ID), not the writer's agent
+    seen = _usage(reader, "period=five_hour")
+    assert [(p["user_id"], p["quota_percent"]) for p in seen["people"]] == [
+        (user, pytest.approx(30.0)) for user in sorted([writer.id, reader.id])
+    ]
+
+
+def test_people_of_without_use_and_without_consumption() -> None:
+    """Nobody: no person, zero sums, no consumption; a measured window at 0 %: a share of 0, never a division by 0."""
+    people, total = usage.people_of([], {})
+    assert people == []
+    assert total == {
+        "people": 0,
+        **dict.fromkeys((*FIGURES, "tokens", "sessions"), 0),
+        "quota_percent": None,
+    }
+    user = "0193000b-0000-7000-8000-00000000000b"
+    person = {
+        "user_id": user,
+        **dict.fromkeys((*FIGURES, "tokens", "sessions"), 0),
+        "token_share": 0.0,
+        "estimated_percent": 0.0,
+    }
+    entry = {"subscription_id": "01930050-0000-7000-8000-000000000050", "people": [person]}
+    [found], total = usage.people_of([entry], {user: {"s"}})
+    assert (found["quota_percent"], found["quota_share"], found["token_share"], found["sessions"]) == (0.0, 0.0, 0.0, 1)
+    assert (total["quota_percent"], total["sessions"]) == (0.0, 1)
+
+
+def test_people_of_orders_the_unmeasured_last() -> None:
+    """A person with a measured window comes before one without, even with fewer tokens; a person's subscription
+    without a measured window comes after the measured ones."""
+    a, b = "0193000a-0000-7000-8000-00000000000a", "0193000b-0000-7000-8000-00000000000b"
+    s1, s2 = "01930051-0000-7000-8000-000000000051", "01930052-0000-7000-8000-000000000052"
+
+    def person(user: str, tokens: int, estimated: float | None) -> dict[str, Any]:
+        return {
+            "user_id": user,
+            **dict.fromkeys(FIGURES, 0),
+            "tokens": tokens,
+            "sessions": 1,
+            "token_share": 1.0,
+            "estimated_percent": estimated,
+        }
+
+    entries = [
+        {"subscription_id": s2, "people": [person(a, 900, None)]},
+        {"subscription_id": s1, "people": [person(b, 10, 5.0), person(a, 5, 1.0)]},
+    ]
+    people, total = usage.people_of(entries, {})
+    assert [p["user_id"] for p in people] == [b, a]
+    assert [p["quota_percent"] for p in people] == [5.0, 1.0]
+    assert [s["subscription_id"] for s in people[1]["subscriptions"]] == [s1, s2]
+    assert [p["sessions"] for p in people] == [0, 0]
+    assert total["quota_percent"] == 6.0
+
+
 def test_an_entry_of_nobody(meter: Meter) -> None:
     writer = meter.scene.writer
     record = _record(meter, writer, primary=False)

@@ -2417,7 +2417,13 @@
    "/$defs/percent/maximum": "integer",
    "/$defs/person/properties/by_session/maxItems": "page",
    "/$defs/person/properties/token_share/maximum": "integer",
+   "/$defs/person_overall/properties/quota_share/oneOf/0/maximum": "integer",
+   "/$defs/person_overall/properties/subscriptions/maxItems": "answer",
+   "/$defs/person_overall/properties/token_share/maximum": "integer",
+   "/$defs/person_subscription/properties/token_share/maximum": "integer",
+   "/$defs/quota_percent/oneOf/0/maximum": "answer",
    "/$defs/subscription_usage/properties/people/maxItems": "answer",
+   "/properties/people/maxItems": "answer",
    "/properties/subscriptions/maxItems": "answer"
   },
   "contracts/api/support-releases.response.json": {

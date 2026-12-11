@@ -43,6 +43,21 @@ Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions`
 workspace's in the order of `shared` (newest change first), then the others by owner and ID; people by tokens
 (descending), then user ID.
 
+Per person across every subscription of the answer (`people` and `people_total`, `people_of`; the owner's decision of
+2026-12-11: "ich will wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es verbraucht hat
+ist absolutes detail"): each person listed in any entry once, with the sums of the entry rows' requests and token
+counts, `sessions` (the distinct sessions of the person on the rows the caller sees, whole span), `quota_percent` -
+the person's consumption in percent of **one subscription's quota**: the sum of the person's `estimated_percent` over
+the subscriptions with a measured window, so 100 means one full window of one subscription (null when none of the
+person's subscriptions has a measured window, always for `range`) -, `quota_share` (the person's `quota_percent` over
+the sum of everybody's; 0 when that sum is 0; null with `quota_percent` null), `token_share` (the person's tokens over
+the tokens of every listed person; 0 without any) and `subscriptions`: per subscription the person used its ID,
+`tokens`, `token_share` and `estimated_percent` as in the entry, the largest estimated share first (null last), then
+the most tokens, then the ID. People by `quota_percent` (descending, null last), then tokens (descending), then user
+ID. `people_total`: `people` (how many), the sums of the counts, `sessions` (distinct over everybody) and
+`quota_percent` (the sum, null when nobody has one). The filter `session`/`task` leaves out the people it leaves out of
+the entries and changes no figure.
+
 `shared_rows(connection, caller, now, platform)` (ADR-703): `shared` of `GET /v1/me/subscriptions` - per subscription
 of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `via`, `owner_id`
 (ADR-754: the owner's ID when `via` names an organization - the caller and the owner are both active members of it -,
@@ -110,6 +125,11 @@ SESSIONS = (
     "SELECT count(DISTINCT u.session_id) FROM hub.subscription_usage u"
     " WHERE u.credential_id = %(record)s AND u.slot >= %(since)s AND u.slot < %(until)s AND " + SEEN
 )
+PAIRS = (
+    "SELECT DISTINCT u.user_id, u.session_id FROM hub.subscription_usage u"
+    " WHERE u.credential_id = %(record)s AND u.slot >= %(since)s AND u.slot < %(until)s AND " + SEEN
+)
+"""The sessions of every person on the rows the caller sees: the distinct sessions of a person across subscriptions."""
 BY_SESSION = (
     "SELECT u.user_id, u.session_id, s.task_id, s.wg_id, s.org_id, min(u.slot), max(u.slot), "
     + ", ".join(f"sum(u.{name})" for name in COUNTS)
@@ -256,11 +276,13 @@ def subscription_usage(
     narrow: Narrow = Narrow(),
     details: bool = True,
     workspace: list[str] | None = None,
+    pairs: dict[str, set[str]] | None = None,
 ) -> dict[str, Any]:
     """One entry of the answer (module docstring): `workspace` the caller's workspace organizations of a subscription of
     another owner in the caller's workspace (ADR-896), None for one outside it. Without `details` (`_window_use`, which
     needs the figures only) no per-session breakdown is read: the entry is only `since`, `until`, `measured` and
-    `people` (each `user_id` and `SHARED_FIGURES`), with no total."""
+    `people` (each `user_id` and `SHARED_FIGURES`), with no total. `pairs` (with `details`) collects per person the
+    sessions of the rows the caller sees, for `people_of`."""
     own = owner == caller
     seen = {
         "record": record,
@@ -296,6 +318,9 @@ def subscription_usage(
             "people": people,
         }
     detail = _by_session(connection, seen, narrow, caller=caller) if people else {}
+    if pairs is not None and people:
+        for user, session in connection.execute(PAIRS, seen).fetchall():
+            pairs.setdefault(str(user), set()).add(str(session))
     for person in people:
         rows = detail.get(person["user_id"], [])
         person["by_session"] = rows[:BY_SESSION_MAX]
@@ -334,6 +359,7 @@ def answer(
         return fixed if fixed is not None else window_span(name, reading_of(connection, record, owner, primary), now)
 
     found = []
+    pairs: dict[str, set[str]] = {}
     for identity in owner_records(connection, caller):
         span = span_of(identity.id, caller, identity.primary)
         entry = subscription_usage(
@@ -344,6 +370,7 @@ def answer(
             span=span,
             caller=caller,
             narrow=narrow,
+            pairs=pairs,
         )
         if entry["people"] or not narrow.on:
             found.append(entry)
@@ -368,6 +395,7 @@ def answer(
                 caller=caller,
                 narrow=narrow,
                 workspace=shared.workspace(),
+                pairs=pairs,
             )
             if entry["people"]:
                 found.append(entry)
@@ -376,16 +404,92 @@ def answer(
             continue
         span = span_of(record, owner, primary)
         entry = subscription_usage(
-            connection, record=record, owner=owner, primary=primary, span=span, caller=caller, narrow=narrow
+            connection,
+            record=record,
+            owner=owner,
+            primary=primary,
+            span=span,
+            caller=caller,
+            narrow=narrow,
+            pairs=pairs,
         )
         if entry["people"]:
             found.append(entry)
     if len(found) > MAX_ANSWER:
         LOG.warning("subscriptions_usage_over_answer user=%s count=%d bound=%d", caller, len(found), MAX_ANSWER)
-    result: dict[str, Any] = {"period": name, "subscriptions": found}
+    people, people_total = people_of(found, pairs)
+    result: dict[str, Any] = {"period": name, "subscriptions": found, "people": people, "people_total": people_total}
     if fixed is not None:
         result.update(since=format_time(fixed.since), until=format_time(fixed.until))
     return result
+
+
+def _fullest(item: Mapping[str, Any]) -> tuple[bool, float, int, str]:
+    """The order of the subscriptions of one person: the largest estimated share first (null last), the most tokens,
+    the ID."""
+    estimated = item["estimated_percent"]
+    return (estimated is None, -(estimated or 0.0), -item["tokens"], item["subscription_id"])
+
+
+def _consumed(person: Mapping[str, Any]) -> tuple[bool, float, int, str]:
+    """The order of `people`: the most consumed first (null last), the most tokens, the user ID."""
+    quota = person["quota_percent"]
+    return (quota is None, -(quota or 0.0), -person["tokens"], person["user_id"])
+
+
+def people_of(
+    entries: list[dict[str, Any]], pairs: Mapping[str, set[str]]
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """`people` and `people_total` of the answer (module docstring) from its entries and the sessions per person
+    (`pairs`, collected by `subscription_usage`)."""
+    found: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        for person in entry["people"]:
+            user = person["user_id"]
+            row = found.setdefault(
+                user, {"user_id": user, **dict.fromkeys((*COUNTS, "tokens"), 0), "quota_percent": None, "subs": []}
+            )
+            for name in (*COUNTS, "tokens"):
+                row[name] += person[name]
+            estimated = person["estimated_percent"]
+            if estimated is not None:
+                row["quota_percent"] = (row["quota_percent"] or 0.0) + estimated
+            row["subs"].append(
+                {
+                    "subscription_id": entry["subscription_id"],
+                    "tokens": person["tokens"],
+                    "token_share": person["token_share"],
+                    "estimated_percent": estimated,
+                }
+            )
+    all_tokens = sum(row["tokens"] for row in found.values())
+    quotas = [row["quota_percent"] for row in found.values() if row["quota_percent"] is not None]
+    all_quota = sum(quotas) if quotas else None
+    people = []
+    for row in found.values():
+        quota = row["quota_percent"]
+        people.append(
+            {
+                "user_id": row["user_id"],
+                **{name: row[name] for name in (*COUNTS, "tokens")},
+                "sessions": len(pairs.get(row["user_id"], ())),
+                "quota_percent": quota,
+                "quota_share": None if quota is None else (quota / all_quota if all_quota else 0.0),
+                "token_share": row["tokens"] / all_tokens if all_tokens > 0 else 0.0,
+                "subscriptions": sorted(row["subs"], key=_fullest),
+            }
+        )
+    people.sort(key=_consumed)
+    sessions: set[str] = set()
+    for row in people:
+        sessions |= pairs.get(row["user_id"], set())
+    total = {
+        "people": len(people),
+        **{name: sum(row[name] for row in people) for name in (*COUNTS, "tokens")},
+        "sessions": len(sessions),
+        "quota_percent": all_quota,
+    }
+    return people, total
 
 
 def _window_use(connection: Connection, shared: Shared, span: Span, caller: UUID) -> dict[str, Any]:

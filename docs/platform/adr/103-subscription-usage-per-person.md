@@ -8,7 +8,8 @@ amended by ADR-796 (2026-12-08): §4 and §5 - the presentation of the page: a c
 page per subscription instead of one table per subscription, the ID behind a copy control; what is shown is unchanged;
 amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §3 - every member of a
 workspace sees the whole use of the workspace's subscriptions by the sessions of its organizations, with the total and
-every person
+every person; §7 added on 2026-12-11 by the owner's decision of §7: the page lists the people across subscriptions, the
+subscription is a detail
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -113,14 +114,14 @@ The provider measures the quota per subscription only; nobody measures it per pe
   list with search, order and filters; `/subscriptions/usage/:subscription` is one subscription with its measured
   value and its age, its total and its people – tokens, share and estimated share per person, the tokens by kind and
   the sessions behind a disclosure each. The period stands in the address of all three. Nothing of the answer is
-  left out.
+  left out. Amended by §7 (2026-12-11): the landing page lists the people, the subscriptions are a detail.
 - Agent tool (E-04): `agent-platform subscriptions usage [--period five_hour|week|range] [--since] [--until]`, also
   reachable through the MCP server (`search`/`run`, KOR-63); own subscriptions carry the name and address as `list`
   shows them; `dfx_access` names `agent-platform billing --org`.
 - 2026-12-04 ([ADR-091](091-subscriptions-at-a-glance.md) §3e): this overview says who used how much, never how much
   is left. "How much is left" - "net x% free", "usable now: x of y", the next release, when it is free again - is the
   hub's `GET /v1/me/subscriptions/summary`, shown alike by the page "My subscriptions" and `agent-platform subscriptions
-  summary`; neither `estimated_percent` nor the windows of `subscriptions list` are added up into such a figure.
+summary`; neither `estimated_percent` nor the windows of `subscriptions list` are added up into such a figure.
 
 ### 5. Change 2026-12-04: which subscription served each session, with every detail
 
@@ -130,7 +131,7 @@ but no subscription, `task usage` only tokens per model, `subscriptions usage` o
 although `hub.subscription_usage` keeps every row per session.
 
 - **Per session** (`agent_hub.subscriptions.sessions`): `GET /v1/sessions/{session}` and every session row of `GET
-  /v1/tasks/{task}/consumption` carry `subscriptions {access, current, served, unattributed_tokens}`: every record that
+/v1/tasks/{task}/consumption` carry `subscriptions {access, current, served, unattributed_tokens}`: every record that
   served the session, the latest use first, with owner, `primary`, first and last use (exact to five minutes),
   requests, the four token counts, their sum and `token_share` of the session's tokens; `current` the record of the
   latest use while the session's access is `subscription` and the session has not ended, else null (the access names
@@ -168,6 +169,32 @@ although `hub.subscription_usage` keeps every row per session.
   handed over after the session moved to another access counts for the access it moved to (before: for none).
 - `hub.subscription_usage` gains an index on `session_id` (hub migration `0078_subscription_usage_session`), so the
   session and task reads do not scan the table.
+
+### 7. Change 2026-12-11: one row per person, the subscription is a detail
+
+The owner on 2026-12-11, on a screenshot of the landing page in the 5-hour window (one row per subscription with its
+fill, its reset and "Joshua 52,7 %, du 47,3 %"), verbatim: "diese darstellung macht überhaupt keinen sinn, ich will
+wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es verbraucht hat ist absolutes
+detail".
+
+- **The unit: percent of one subscription's quota.** The hub (owner rule of 2026-12-10: nothing is computed in the
+  browser) adds to `GET /v1/me/subscriptions/usage` the required `people` and `people_total` (contract change
+  USAGE-PER-PERSON): per person across every subscription of the answer the sums of the counts, the distinct sessions,
+  `quota_percent` – the sum of the person's `estimated_percent` (§2) over the subscriptions with a measured window, so
+  100 means one full window of one subscription, comparable across subscriptions and periods –, `quota_share` (the
+  person's share of everybody's `quota_percent`), `token_share` (of everybody's tokens) and `subscriptions` (the
+  person's figures per subscription, the largest estimated share first). Order: `quota_percent` descending (null last),
+  tokens, user ID. Without a measured window - always for a chosen span - `quota_percent` is null and the order is by
+  tokens. It stays an **estimate**, as §2 says. A person is listed when listed in any entry, with what §3 lets the
+  caller see there; an agent account is a person of its own.
+- **The page** (06-web.md §4.0): `/subscriptions/usage` opens with the figures of the people (people with use, consumed
+  in total, who consumed most), one sentence that explains the unit, and the ten people who consumed most – name, the
+  share of everything consumed as a bar with its value as text, "≈ x % of one subscription", tokens and sessions –;
+  which subscriptions a person used is closed until asked for. `/subscriptions/usage/people` is the full list of the
+  people. The view per subscription (`/subscriptions/usage/all` and the page of one subscription) stays, reached only
+  through a secondary link ("Show by subscription"), as do the unused subscriptions.
+- **Agent tool**: `subscriptions usage` passes `people` (named and marked like the people of an entry) and
+  `people_total` on, with `unit`, the sentence of the unit.
 
 ## Consequences
 

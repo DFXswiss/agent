@@ -1,10 +1,13 @@
 // The pages of "Who used how much" of the category "AI subscriptions" (ADR-103, 2026-12-02; calm pages ADR-796):
 //
-// - `/subscriptions/usage` (`SubscriptionUsageScreen`), the landing page: the overview `UsageOverview` – the figures,
-//   the ten fullest subscriptions that were used, the unused ones as one line; a link leads back to "My
+// - `/subscriptions/usage` (`SubscriptionUsageScreen`), the landing page: the overview `UsageOverview` – the figures
+//   of the people, the ten people who consumed most (the owner's decision of 2026-12-11: per person; the subscription
+//   is a detail), the view per subscription and the unused ones as secondary links; a link leads back to "My
 //   subscriptions";
-// - `/subscriptions/usage/all` (`SubscriptionUsageAllScreen`), its full list: every subscription of the answer with
-//   search, order and filters (used or unused, own or another owner's);
+// - `/subscriptions/usage/people` (`SubscriptionUsagePeopleScreen`), its full list of the people with search and
+//   order (the most consumed first, the most tokens, the name);
+// - `/subscriptions/usage/all` (`SubscriptionUsageAllScreen`), the view per subscription: every subscription of the
+//   answer with search, order and filters (used or unused, own or another owner's);
 // - `/subscriptions/usage/:subscription` (`SubscriptionUsageDetailScreen`), one subscription: its span, its measured
 //   use, its total and the people who used it, each with the tokens by kind and the sessions on request.
 //
@@ -24,7 +27,7 @@ import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { TICK_MS, useTexts } from '../../subscriptions/texts';
-import { UsageHeader, UsageOverview } from '../../subscriptions/UsageOverview';
+import { UnitNote, UsageHeader, UsageOverview } from '../../subscriptions/UsageOverview';
 import {
   PeriodSwitch,
   UsageExplain,
@@ -44,6 +47,14 @@ import {
   personText,
   UsageFacts,
 } from '../../subscriptions/UsagePeople';
+import {
+  personItems,
+  personOverallAttributes,
+  type PersonOverallItem,
+  personOverallKey,
+  PersonOverallRow,
+  personOverallText,
+} from '../../subscriptions/UsagePersons';
 import { type SubscriptionsState, useSubscriptions } from '../../subscriptions/useSubscriptions';
 import { useUsage, useUsageNames, useUsagePeriod } from '../../subscriptions/useUsage';
 
@@ -90,6 +101,78 @@ function Waiting({ title, subs }: { readonly title: string; readonly subs: Subsc
       <SubscriptionsLoadState rows={subs.rows} error={subs.error} reload={subs.reload} />
     </main>
   );
+}
+
+/** The order of the people: the hub's (the most consumed first). */
+const byOrder = (a: PersonOverallItem, b: PersonOverallItem): number => a.order - b.order;
+
+function UsagePeople({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
+  const { t, locale } = useTexts();
+  const state = useUsagePeriod();
+  const usage = useUsage(state.period, state.range);
+  const names = useUsageNames(rows);
+  const answer = usage.invalid ? null : usage.answer;
+  const range = state.period === 'range';
+  const items = useMemo(
+    () => (answer === null ? [] : personItems(answer.people, answer.subscriptions, names, state.query, range)),
+    [answer, names, state.query, range],
+  );
+  const sorts = useMemo<readonly SortDef<PersonOverallItem>[]>(
+    () => [
+      { id: 'consumed', label: t('subusage.sort.consumed'), compare: byOrder },
+      {
+        id: 'tokens',
+        label: t('subusage.sort.tokens'),
+        compare: (a, b) => b.person.tokens - a.person.tokens || byOrder(a, b),
+      },
+      {
+        id: 'name',
+        label: t('subusage.sort.name'),
+        compare: (a, b) => a.name.localeCompare(b.name, locale) || byOrder(a, b),
+      },
+    ],
+    [t, locale],
+  );
+  return (
+    <FullListPage<PersonOverallItem>
+      title={t('subusage.people.title')}
+      back={{ to: `/subscriptions/usage${state.query}`, label: t('subusage.title') }}
+      listId="subscriptions.usage.persons"
+      items={items}
+      getKey={personOverallKey}
+      Row={PersonOverallRow}
+      rowAttributes={personOverallAttributes}
+      text={personOverallText}
+      searchLabel={t('subusage.detail.search')}
+      sorts={sorts}
+      ready={answer !== null}
+      intro={
+        <>
+          <PeriodSwitch state={state} invalid={usage.invalid} />
+          <UnitNote range={range} />
+          <UsageExplain range={range} />
+        </>
+      }
+      empty={
+        answer === null ? (
+          <UsageStatus usage={usage} />
+        ) : (
+          <p className="text-gray-700" data-testid="subusage.empty">
+            {t('subusage.empty')}
+          </p>
+        )
+      }
+      testId="subusage.people"
+    />
+  );
+}
+
+export function SubscriptionUsagePeopleScreen() {
+  const { t } = useTexts();
+  const { locked, subs } = useUsagePage();
+  if (locked !== null) return <Navigate to={locked} replace />;
+  if (subs.rows === null) return <Waiting title={t('subusage.people.title')} subs={subs} />;
+  return <UsagePeople rows={subs.rows} />;
 }
 
 const matchesUsage = (item: UsageItem, values: Readonly<Record<string, string>>): boolean =>

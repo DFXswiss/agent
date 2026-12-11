@@ -2441,7 +2441,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** umgesetzt – [ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md)
   (`agent_hub.subscriptions.usage`, `hours`; Seite „Wer hat wie viel genutzt“, Diagramm auf „Meine Abos“,
   `agent-platform subscriptions usage` und `hours`). Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
-  und zählen nicht mit.
+  und zählen nicht mit. **Geschärft durch die Entscheidung des Owners vom 2026-12-11** zur Seite „Wer hat wie viel
+  genutzt“, Wortlaut: „diese darstellung macht überhaupt keinen sinn, ich will wissen welcher mitarbeiter wieviel
+  kontigent verbraucht hat, von welchem abo er es verbraucht hat ist absolutes detail“: Die Seite zeigt eine Zeile je
+  Person (Mitarbeiter, Kollege, Agent je eigene Zeile), nach Verbrauch geordnet, in Prozent des Kontingents eines Abos
+  (100 % = das volle Fenster eines Abos; der Hub rechnet es); welche Abos eine Person genutzt hat, ist ein Detail auf
+  Nachfrage, die Ansicht je Abo ein Nebenlink ([ADR-103](adr/103-subscription-usage-per-person.md) §7).
 
 <a id="e-76"></a>
 
