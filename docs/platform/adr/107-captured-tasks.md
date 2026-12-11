@@ -398,3 +398,15 @@ merge state the platform keeps for a link (`watch`) while the hub calls it curre
 only when its state is not current, with `--fresh`, and for `pr show` of a kept `conflict`; a link with an outcome is
 never read. "`pr show` keeps it by default" holds only for those reads. When point 9 is built, its `--status` is the
 read of `--fresh`, which already exists; the rest of point 9 is unchanged.
+
+### Amendment (2026-12-11, ADR-906 §1, work package WM-02)
+
+The three status codes of section 1 stay what they are for every reader and writer - the column `task.status`, the
+field `status` of `PUT /v1/tasks/{task}/fields`, the filter `status` of the lists and `by_status` of the counters -
+and are, with work management ([ADR-906](906-work-management.md) §1), the **category** of a task's status: a status
+is an entry of the workflow of the task's topic, and writing a status code moves the task to the default status of
+that category. Under the built-in default workflow, which every task without a topic and every topic without an own
+workflow uses, the statuses are the three categories and every statement of this ADR holds unchanged. The fields
+route of section 5 takes two more fields while the feature `work_management` is on, `status_id` and `resolution_id`
+(03-api.md §4.6.7); in a topic with an own workflow a status change can be refused (`409 conflict`). Closed ⇔
+`completed` is unchanged: entering a completed status closes the task, leaving it reopens the task without an agent.

@@ -464,10 +464,12 @@ agent-platform workflow show --org <org_id> --workflow <workflow_id>
 # admins: a workflow as a JSON file {name, statuses: [{name, category, default?}], transitions: [{from, to, name?,
 # conditions?}]}; exactly one default status per category; --workflow writes the next version of a stored one
 agent-platform workflow save --org <org_id> --file workflow.json
-agent-platform workflow archive --org <org_id> --workflow <workflow_id>      # also: workflow unarchive
+agent-platform workflow archive --org <org_id> --workflow <workflow_id>      # only while no topic uses it
+agent-platform workflow unarchive --org <org_id> --workflow <workflow_id>
 agent-platform resolution list --org <org_id>
 agent-platform resolution save --org <org_id> --name "Won't do"       # --resolution <id> renames or moves one
-agent-platform resolution archive --org <org_id> --resolution <resolution_id>   # also: resolution unarchive
+agent-platform resolution archive --org <org_id> --resolution <resolution_id>   # stays on the tasks that hold it
+agent-platform resolution unarchive --org <org_id> --resolution <resolution_id>
 agent-platform topic work --org <org_id> --topic <topic_id>           # the workflow a topic uses
 agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
 # --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow

@@ -162,6 +162,45 @@ Settled by the package WM-02 in its own pull request (the editor by WM-19, the s
 and their fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and
 their routes, commands and options, tests.
 
+**Built by WM-02** (amendment of this section; the contract is 03-api.md §4.6.7, the tables 02-data-model.md §2.4.6,
+the contract changes `contracts/changes/WM-02.md`).
+
+- **The one stored form of a default status.** A task's row holds its category in `status` and an own status in
+  `status_id`; `status_id` NULL is the default status of the category, in an own workflow and in the built-in default
+  workflow alike. So no existing row changes, a writer that knows only the status code leaves a valid row, and a topic
+  that gets a workflow moves no task that stands in a default status. The row is answered as it is stored; the
+  transitions read answers the effective status ID.
+- **Integrity is a trigger.** `task_workflow_status` repairs every write of every writer, whatever the switch says:
+  an own status that is not a live, non-default status of the task's category in the workflow of its topic becomes
+  NULL, and the resolution goes when the task is not completed (invariants 6 and 10).
+- **The switch.** While `work_management` is off the routes do not exist, the fields `status_id` and `resolution_id`
+  and the two event kinds are refused, the row carries no new field, and a status code is written without a
+  transition check, exactly as before (invariant 11). Stored workflows stay valid; the trigger keeps every row valid.
+- **Refusals without a new error code.** A refused move is `409 conflict` with `detail.reason` `transition` or
+  `condition` (and `detail.conditions`), so an older client and an older agent tool meet a code they know.
+- **The condition catalog** is an extension point of the hub (`<area>/transition_conditions.py:CONDITIONS`); WM-02
+  registers `assignee_required` and `resolution_required`. A condition names the field of the fields route that can
+  satisfy it in the same request, which the transitions read answers.
+- **Rights** (D-906-2, by its recommendation): org:admin configures, org:member reads; the two event kinds are an
+  admin's. **The hub's own status changes** (D-906-10, by its recommendation (a)) pass no transition and no condition.
+- **A status that goes is handled in the request that removes it,** in one transaction: the tasks are moved, audited
+  one by one (`task.fields` with `cause`) and their frames sent; the answer names no task and no number. A request over
+  a status that very many tasks hold therefore takes as long as its audit rows take; moving them by a job with a
+  pending state is the alternative if that proves too slow, and needs no change of stored data.
+- **Bounds:** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization, 30 live and
+  100 stored statuses and 200 live and 400 stored transitions per workflow, 8 conditions per transition. The largest
+  `workflow.profile` - a name, 100 status names and 400 transition names of 60 characters - stays below the event
+  size limit (invariant 9); its contract fixture `largest` is that body.
+- **Not built here, with the row of the package list that owns it:** the workflow editor and the resolutions page
+  (WM-19), the status control of the task page (WM-08), the lozenge (WM-06), table columns, groups, history entries
+  and import columns of the new fields (WM-25), a board's and a rule's own handling of a status that goes (WM-05,
+  WM-14, which extend the path this package owns). The query fields of `status_id`, `resolution_id` and `status_at`
+  are registered with WM-10's mechanism, which was not on the base when this package was built (section 3 of the
+  package list): the package that is merged second adds them.
+- **Commands of the agent tool:** `workflow list|show|save|archive|unarchive`, `resolution
+  list|save|archive|unarchive`, `topic workflow`, `topic work`, `task transitions`, `task move`
+  (`agent_platform.workflows`).
+
 ### 2. Issue types, hierarchy and keys
 
 **Decision.**

@@ -88,6 +88,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "vnc",
         "webhooks",
         "whiteboards",
+        "workflows",
         "workgroups",
         "wraps",
     ],

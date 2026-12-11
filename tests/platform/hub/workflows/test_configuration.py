@@ -259,8 +259,8 @@ def test_a_workflow_is_edited_whole_and_by_version(desk: Desk) -> None:
             lambda: flow.transitions.__setitem__(0, move(edge, flow.doing, review)),
             ["/transitions/0/from_status_id", "/transitions/0/to_status_id"],
         ),
-        (flow.statuses.pop, ["/statuses"]),
-        (flow.transitions.pop, ["/transitions"]),
+        (lambda: flow.statuses.__delitem__(-1), ["/statuses"]),
+        (lambda: flow.transitions.__delitem__(-1), ["/transitions"]),
     ):
         kept = ([dict(row) for row in flow.statuses], [dict(row) for row in flow.transitions])
         change()

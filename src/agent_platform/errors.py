@@ -356,8 +356,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "condition_failed"): (
         "A transition leads to that status, but a condition of it fails for the task (`conditions` names the codes: "
-        "`assignee_required` needs a person, `resolution_required` a resolution given with the move, `--resolution`); "
-        "nothing was changed. `agent-platform task transitions --task <task_id>` shows what blocks each move."
+        "`assignee_required` needs an assignee, `resolution_required` a resolution given with the move, "
+        "`--resolution`); nothing was changed. `agent-platform task transitions --task <task_id>` shows what blocks "
+        "each move."
     ),
     ("hub_refused", "workflow_in_use"): (
         "A topic still uses the workflow, so it is not archived; nothing was changed. Give each topic another "
