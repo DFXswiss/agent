@@ -3637,6 +3637,51 @@ the owner's release of the item for this task (reason `vm`).
   places them, and its runner process holds the plain value in memory while it does - the residual of ADR-101
   section S1c.
 
+### 12.3d SSH keys forwarded into a work VM job (ADR-904 stage S1d, decision 9; ADR-101 section S1d)
+
+`workvm_exec` takes `ssh_keys` = 1 to 4 distinct items of kind `ssh_key` (13-work-vm.md sections 3 and 5). The keys
+never go to the VM: the device opens them in its memory and answers the SSH agent protocol for the job's agent socket.
+- **Checks**: `SSH_AUTH_SOCK` not also in `env` or `vault` (`manager.SSH_CLASH`, `params_invalid`, before any VM is
+  used); `target: "mac"` takes none (`mac.manager.NO_SSH`); the journal's rule bounds the list (`journal.MAX_SSH_KEYS`).
+- **When**: right before the job starts, after the VM's helper answered `version` with at least `jobs.SSH_HELPER` (7;
+  else `unavailable` with `manager.OLD_SSH_HELPER`), each key is asked from the hub with the tool `ssh` through the use
+  route of §12.3b and opened (`vaultuse.ssh.open_keys`, the sentences `ssh.WORDS`; a key that is encrypted or not
+  Ed25519, ECDSA P-256/384/521 or RSA, or host entries that are not known_hosts lines: `params_invalid`), then
+  `workvm-job agent <job>` starts as a long-lived process over the slot's `limactl shell` (`Deps.spawn`) and must answer
+  its ready frame within `sshagent.READY_SECONDS` (10 s; else `unavailable` with `manager.SSH_RELAY`); the job's spec
+  names `ssh_agent`. A job that then does not start ends its forwarding at once (`not_started`). When the hub's answer
+  says `session_vm_only` (the release asks for a confirmation per session), the keys go only into a work VM of scope
+  `session` of the calling session; otherwise the call is `forbidden` with `ssh.SESSION_VM` before the relay starts
+  (the device carries out the hub's answer, rule E-76).
+- **Serving** (`workvm.sshagent.Forwarding`): each frame of the relay is one agent message of one connection, answered
+  by that connection's `ssh.Agent` (identities, signatures, `session-bind@openssh.com` with session IDs of at most
+  `ssh.MAX_SESSION_ID` = 128 bytes; every other request `FAILURE`). At most `sshagent.MAX_CHANNELS` (64) connections
+  are open at once; a further one is closed at once without asking the hub. Each answer of the hub says how long its
+  decision holds (`valid_seconds`, 5 s; without it the key is refused, `decision_missing`); before any message of a
+  connection - a new one or an open one - is answered after that time, the device asks the hub again for each key (rule
+  E-76): a refusal drops the key before it signs again, for the rest of the job, no key left ends the forwarding
+  (`refused`), a hub out of reach closes that connection and holds: until the hub's `Retry-After` of a `429` or `5xx`
+  has passed (`vaultuse.item.Unreachable`), else the transport backoff `sync.backoff.Backoff` (1 s doubling to 30 s,
+  ADR-820 section 3.2), new connections and messages that need a fresh decision are closed without asking the hub; an
+  answer that now says `session_vm_only` drops the key
+  unless the job runs in a work VM of scope `session` of its session (`ssh.still_allowed`, code `session_vm`). At most
+  `sshagent.MAX_PER_VM` (8) forwardings run in one VM; a further job with SSH keys is `unavailable` (`manager.SSH_FULL`)
+  before the hub is asked. A key whose item
+  names `hosts` signs only for an authentication request of a session bound, at every hop, to one of those host keys;
+  a `hosts` field that names no host fails closed (the key is refused, `HOSTS_EMPTY`) - only an item without the field
+  signs for any host.
+  The device decides no host and no kind: it carries out the hub's answer and the owner's entries in the item.
+- **The end**: the relay's stream ends by itself - `ended` when the job's state, asked from the VM
+  (`WorkVms._job_over`, `workvm-job wait` without waiting), is final, `stopped` when the job still runs or the VM no
+  longer answers (it went, its channel broke) -, or the device ends it (`not_started`; `stopped` at its
+  shutdown, `workvm.shutdown.stop_ssh`), the hub refused every key (`refused`) or the relay broke its protocol
+  (`broken`). Each end kills the process, drops every key from memory, writes `vault.ssh` per key through the outbox
+  (job, scope, host entries, connections, signatures, refusals, result; never a key, a host or a command) and logs
+  `runner.workvm ssh_agent_ended` with counts.
+- **Rule E-62**: as in §12.3c - on a platform device the hub refuses the runner the item (`ssh.WORDS.central`); on a
+  device of an organization (ADR-538 section 6) that device holds the key in its runner process while the job runs -
+  the residual of ADR-101 section S1d.
+
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
 `agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:

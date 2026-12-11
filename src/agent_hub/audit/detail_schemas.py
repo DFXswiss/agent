@@ -3105,8 +3105,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "released": [{"type": "boolean"}],
             "minutes": [{"type": "integer", "minimum": 1, "maximum": 480}, {"type": "null"}],
+            "confirm": [{"type": "boolean"}, {"type": "null"}],
         },
         "required": ["released", "minutes"],
+    },
+    "vault.confirm": {
+        "properties": {
+            "sessions": [{"type": "integer", "minimum": 1, "maximum": 16}],
+            "confirm": [{"type": "boolean"}],
+        },
+        "required": ["sessions", "confirm"],
     },
     "vault.use": {
         "properties": {
@@ -3117,10 +3125,25 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "reason": [
-                {"type": "string", "enum": ["revoked", "expired", "workgroup", "task", "tool", "owner", "vm", "kind"]}
+                {
+                    "type": "string",
+                    "enum": ["revoked", "expired", "workgroup", "task", "tool", "owner", "vm", "kind", "confirm"],
+                }
             ],
         },
         "required": ["tool"],
+    },
+    "vault.ssh": {
+        "properties": {
+            "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}],
+            "scope": [{"type": "string", "enum": ["cred", "wg", "org"]}],
+            "hosts": [{"type": "integer", "minimum": 0, "maximum": 64}],
+            "connections": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "signatures": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "result": [{"type": "string", "enum": ["ended", "stopped", "not_started", "refused", "broken"]}],
+        },
+        "required": ["job_id", "scope", "hosts", "connections", "signatures", "refused", "result"],
     },
     "vault.web_request": {
         "properties": {

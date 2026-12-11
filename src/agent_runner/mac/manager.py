@@ -84,6 +84,10 @@ NO_VAULT = (
     "Vault items reach only work and test VMs (ADR-904 stage S1c), not the dedicated Mac; nothing ran. Run the command"
     " in the work VM (without target mac)."
 )
+NO_SSH = (
+    "SSH keys of the vault are forwarded only into work VM jobs (ADR-904 stage S1d), not to the dedicated Mac; nothing"
+    " ran. Run the command in the work VM (without target mac)."
+)
 RELEASING = "The dedicated Mac is being released. Request a new one with mac.request."
 UNREADY = "The dedicated Mac did not answer as expected. Try again."
 TIMEOUT = (
@@ -772,6 +776,8 @@ class Macs:
             return await self.status(session)
         if arguments.get("vault"):
             raise CallFailed("params_invalid", NO_VAULT)
+        if arguments.get("ssh_keys"):
+            raise CallFailed("params_invalid", NO_SSH)
         mac = await self.mac_of(session)
         if mac is None:
             raise CallFailed("not_found", NO_MAC)

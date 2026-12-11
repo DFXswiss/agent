@@ -30,7 +30,12 @@ plain value into its output, a log or an error (ADR-101 decision 5).
   writer and no write release to support exists (a personal item only in the user's private organization) and checks
   that again at each use; sessions then name the item in `workvm_exec` or `test.run` (`vault`) and
   get it as a masked environment variable or a file - the policy must allow the tool (`work_env`, `test_env`,
-  `vm_file`).
+  `vm_file`). An `ssh_key` item under the same release reaches a `workvm_exec` job as an SSH agent connection, never
+  as a file (`ssh_keys`, tool `ssh`, ADR-904 stage S1d); its optional field `hosts` (known_hosts lines) limits the hosts
+  it signs in to. `--confirm` switches on the optional confirmation per session of that forwarding (ADR-904 decision 9;
+  never on by itself, E-11).
+- `vault confirm --id --session`: confirm one session of the released task for SSH forwarding while the release asks
+  for it (the hub keeps the newest 16 confirmations of a release; a new release starts without any).
 
 After a rotation of the user's `CK` (`credentials rotate`, `credkey.FURTHER`) `reseal_personal` seals every personal
 item again under the new epoch (`vault_resealed`, `vault_rewrap_error`), and re-signs every personal item a replaced
@@ -76,7 +81,7 @@ FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         frozenset({"imap_host", "imap_user", "imap_password", "email"}),
         frozenset({"imap_port", "smtp_host", "smtp_port"}),
     ),
-    "ssh_key": (frozenset({"private_key"}), frozenset({"public_key", "user"})),
+    "ssh_key": (frozenset({"private_key"}), frozenset({"public_key", "user", "hosts"})),
     "totp": (frozenset({"seed"}), frozenset({"digits", "period", "algorithm"})),
     "certificate": (frozenset({"certificate"}), frozenset({"private_key", "chain"})),
     "secure_note": (frozenset({"text"}), frozenset()),
@@ -524,14 +529,21 @@ def policy(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 def vm(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     """The release of an item into the VMs of one task, or its end (module docstring)."""
     item_id = uuid_argument(args.id)
-    if args.off == (args.task is not None):
+    if args.off == (args.task is not None) or (args.off and args.confirm):
         raise PlatformError("invalid_argument", reason="vm")
     if not 1 <= args.minutes <= MAX_VM_MINUTES:
         raise PlatformError("invalid_argument", reason="minutes")
     body: dict[str, Any] = {"task_id": None}
     if not args.off:
-        body = {"task_id": uuid_argument(args.task), "minutes": args.minutes}
+        body = {"task_id": uuid_argument(args.task), "minutes": args.minutes, "confirm": bool(args.confirm)}
     answer = account.call("PUT", f"/v1/vault/items/{segment(item_id)}/vm", body)
+    return {"item_id": item_id, "vm": answer.get("vm")}
+
+
+def confirm(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    """The owner's confirmation of one session of the released task for SSH forwarding (module docstring)."""
+    item_id, session_id = uuid_argument(args.id), uuid_argument(args.session)
+    answer = account.call("PUT", f"/v1/vault/items/{segment(item_id)}/vm/sessions/{segment(session_id)}", {})
     return {"item_id": item_id, "vm": answer.get("vm")}
 
 
@@ -616,3 +628,17 @@ def register(tree: Tree) -> None:
     sub.add_argument("--task", help="the task whose work and test VMs get the item (one of yours)")
     sub.add_argument("--minutes", type=int, default=MAX_VM_MINUTES, help="how long, 1 to 480 (default 480: 8 hours)")
     sub.add_argument("--off", action="store_true", help="end the release")
+    sub.add_argument(
+        "--confirm", action="store_true", help="SSH forwarding only for sessions you confirm (vault confirm; optional)"
+    )
+    sub = tree.command(
+        group,
+        "confirm",
+        confirm,
+        "confirm one session of the released task for SSH forwarding of an item (when its release asks for it)",
+        writes=True,
+        example="agent-platform vault confirm --id <item_id> --session <session_id>",
+        words="tresor ssh schlüssel sitzung bestätigen vault ssh key session confirm",
+    )
+    sub.add_argument("--id", required=True)
+    sub.add_argument("--session", required=True, help="a session of the task the item is released for")
