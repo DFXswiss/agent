@@ -200,8 +200,10 @@ def checked(stdout: str) -> dict[str, Any]:
 
 # -- the door --------------------------------------------------------------------------------------------------------
 
-Ask = Callable[[str, dict[str, Any], float], dict[str, Any]]
-"""``ask(type, params, seconds)``: the session's answer to one operation, as the door hands it to the check."""
+Ask = Callable[[str, dict[str, Any], float, Callable[[], None]], dict[str, Any]]
+"""``ask(type, params, seconds, became)``: the session's answer to one operation, as the door hands it to the check;
+``became()`` is called once the request is an operation of the session (a request the local check refuses never is,
+so it is not counted)."""
 
 
 def asker(context: Any, session_id: str, clock: Callable[[], float] = time.time) -> Ask:
@@ -209,10 +211,10 @@ def asker(context: Any, session_id: str, clock: Callable[[], float] = time.time)
     from agent_guest.control_routes import pending  # noqa: PLC0415 - the routes import this module
     from agent_guest.mcp_tools.request_operation import local_check  # noqa: PLC0415 - as above
 
-    def ask(op_type: str, params: dict[str, Any], seconds: float) -> dict[str, Any]:
+    def ask(op_type: str, params: dict[str, Any], seconds: float, became: Callable[[], None]) -> dict[str, Any]:
         refused = local_check(context.schemas, op_type, params)
         if refused is not None:
-            return {"ok": False, "code": refused["code"], "message": refused["message"]}
+            return {"ok": False, "code": refused["code"], "message": refused["message"]}  # no operation: not counted
         now = clock()
         body = {
             "operation_id": uuid7(now),
@@ -223,6 +225,7 @@ def asker(context: Any, session_id: str, clock: Callable[[], float] = time.time)
             pending.ORIGIN: "monitor",  # the runner names the mode's chooser as acting user (ADR-940 section 3)
         }
         created = pending.created(context, session_id, "operation", body)
+        became()  # the request is an operation of the session now: it counts, whatever its answer
         deadline = time.monotonic() + seconds
         while True:
             step = min(max(deadline - time.monotonic(), 0.0), WAIT_STEP_SECONDS)
@@ -276,9 +279,12 @@ class Door:
             return {"ok": False, "code": "params_invalid", "message": NOT_A_REQUEST}
         if request["type"] not in DOOR_TYPES:
             return {"ok": False, "code": "rights_denied", "message": NOT_ALLOWED}
+        return self.ask(request["type"], request["params"], max(self.deadline - time.monotonic(), 0.0), self._count)
+
+    def _count(self) -> None:
+        """One request became an operation of the session (the asker calls it once the pending call exists)."""
         with self._lock:
             self.operations += 1
-        return self.ask(request["type"], request["params"], max(self.deadline - time.monotonic(), 0.0))
 
     def serve(self, connection: socket.socket) -> None:
         """Answer the connection's requests until it ends; then its place is free again."""

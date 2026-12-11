@@ -149,9 +149,12 @@ def test_output_within_the_contract() -> None:
 def test_the_door_lets_only_the_two_reads_through(short_tmp: Path) -> None:
     asked: list[tuple[str, dict[str, Any]]] = []
 
-    def ask(op_type: str, params: dict[str, Any], seconds: float) -> dict[str, Any]:
+    def ask(op_type: str, params: dict[str, Any], seconds: float, became: Any) -> dict[str, Any]:
         asked.append((op_type, params))
         assert 0 < seconds <= 30
+        if params.get("refused"):  # the local check refuses it: no operation, not counted
+            return {"ok": False, "code": "params_invalid", "message": "m"}
+        became()
         return {"ok": True, "result": {"rows": [[1]]}}
 
     door = monitor.Door(str(short_tmp / "door.sock"), ask, time.monotonic() + 30)
@@ -169,6 +172,9 @@ def test_the_door_lets_only_the_two_reads_through(short_tmp: Path) -> None:
         with pytest.raises(agent_monitor.Refused) as refused:
             agent_monitor.request("github.merge", {}, path)
         assert refused.value.code == "rights_denied"
+        with pytest.raises(agent_monitor.Refused) as refused:
+            agent_monitor.request("dfx.debug", {"refused": True}, path)  # passed the door, refused before an operation
+        assert refused.value.code == "params_invalid"
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as raw, raw.makefile("rwb") as stream:
             raw.connect(path)
             for line in (
@@ -187,8 +193,8 @@ def test_the_door_lets_only_the_two_reads_through(short_tmp: Path) -> None:
             assert stream.readline() == b""  # a line too long ends the connection
     finally:
         door.close()
-    assert [item[0] for item in asked] == ["dfx.debug", "loki.query", "dfx.debug"]
-    assert door.operations == 3
+    assert [item[0] for item in asked] == ["dfx.debug", "loki.query", "dfx.debug", "dfx.debug"]
+    assert door.operations == 3  # the refused one never became an operation
     door.close()  # closing twice changes nothing
 
 
@@ -198,7 +204,8 @@ def test_the_door_serves_a_bounded_number_of_connections_at_once(
     monkeypatch.setattr(monitor, "DOOR_CALLS", 1)
     entered, release = threading.Event(), threading.Event()
 
-    def ask(op_type: str, params: dict[str, Any], seconds: float) -> dict[str, Any]:
+    def ask(op_type: str, params: dict[str, Any], seconds: float, became: Any) -> dict[str, Any]:
+        became()
         entered.set()
         assert release.wait(10)
         return {"ok": True, "result": {"rows": []}}
@@ -219,6 +226,11 @@ def test_the_door_serves_a_bounded_number_of_connections_at_once(
         release.set()
         first.join(10)
         assert answers == [{"rows": []}]
+        for _ in range(200):  # the place frees once the server has seen the first connection end
+            if door._slots.acquire(blocking=False):
+                door._slots.release()
+                break
+            time.sleep(0.05)
         assert agent_monitor.request("loki.query", {}, path) == {"rows": []}  # the place is free again
     finally:
         release.set()
@@ -271,9 +283,13 @@ def test_the_door_asks_through_the_session_operations(
 
     monkeypatch.setattr(pending, "created", spy)
     ask = monitor.asker(context, SID)
-    refused = ask("dfx.debug", {"nonsense": True}, 1.0)
+    became: list[str] = []
+    refused = ask("dfx.debug", {"nonsense": True}, 1.0, lambda: became.append("refused"))
     assert (refused["ok"], refused["code"]) == (False, "params_invalid")
-    assert ask("loki.query", {"query": '{app="api"}'}, 0.0)["code"] == "timeout"
+    assert became == []  # the local check refused it: no pending call, so it is no operation
+    assert journaled == []
+    assert ask("loki.query", {"query": '{app="api"}'}, 0.0, lambda: became.append("timeout"))["code"] == "timeout"
+    assert became == ["timeout"]  # it became an operation, so it counts although no answer came
     answered = threading.Event()
 
     def answer() -> None:
@@ -290,7 +306,9 @@ def test_the_door_asks_through_the_session_operations(
 
     worker = threading.Thread(target=answer)
     worker.start()
-    got = ask("dfx.debug", {"table": "asset", "select": [{"kind": "column", "column": "id"}], "limit": 1}, 5.0)
+    query = {"table": "asset", "select": [{"kind": "column", "column": "id"}], "limit": 1}
+    got = ask("dfx.debug", query, 5.0, lambda: became.append("answered"))
+    assert became == ["timeout", "answered"]
     worker.join()
     assert answered.is_set()
     assert got == {"ok": True, "result": {"rows": []}}
@@ -358,7 +376,8 @@ agent_monitor.emit([hit], state={"seen": seen}, note="ok")
 
 
 def test_a_run_reports_its_hits_with_digests(short_tmp: Path) -> None:
-    def ask(op_type: str, params: dict[str, Any], seconds: float) -> dict[str, Any]:
+    def ask(op_type: str, params: dict[str, Any], seconds: float, became: Any) -> dict[str, Any]:
+        became()
         return {"ok": True, "result": {"rows": [[op_type]]}}
 
     report = monitor.run(_order(CHECK, state={"seen": 2}), ask, _local(short_tmp))
