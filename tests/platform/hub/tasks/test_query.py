@@ -193,6 +193,8 @@ def test_a_tree_out_of_form_is_refused_with_its_pointer(tree: Any, pointer: str)
 FUZZ_ATOMS: tuple[Any, ...] = (
     None, True, False, 0, -5, 1.5, 10**30, "", "todo", "status", "created", "task", "=", "in", "empty", A_USER,
     "2026-11-21", "2026-11-21T12:00:00.123Z", "-7d", "\x00", "\U0001f600", [], {}, {"fn": "now"}, {"fn": "linkedTasks"},
+    "\ud800", "9999-12-31T23:59:59.999Z", "2026-02-31T00:00:00.000Z", "9999-12-31", "0001-01-01", 2**53, -(2**63),
+    {"duration": "-99999w"}, {"duration": "99999w"}, {"fn": "endOfWeek", "args": [{"duration": "99999w"}]},
     {"fn": "currentUser", "args": []}, {"duration": "-1d"}, {"number": 3}, {"number": "x"}, {"fn": 5, "args": 7},
 )  # fmt: skip
 FUZZ_KEYS = ("where", "order", "and", "or", "not", "field", "op", "value", "values", "list", "fn", "args", "dir", "x")
@@ -452,6 +454,70 @@ def test_a_registered_field_and_function_of_another_area_are_taken(desk: Desk) -
     tree = {"where": _leaf("seq", "in", list={"fn": "numberOf", "args": [second]})}
     assert _ids(_list(desk, tree)) == [second]
     assert _ids(_list(desk, {"where": _leaf("seq", "not_in", list={"fn": "numberOf", "args": [second]})})) == [first]
+
+
+def test_a_registered_function_takes_a_person(desk: Desk) -> None:
+    """The argument kind `user`: a later package registers a list function of a person (what a member watches)
+    without a change of the query core. The person is a user ID or `currentUser`, which is resolved for the reader
+    before the function is asked and makes the query one of the reader."""
+    mine, other = _capture(desk), _capture(desk)
+    writer, reader = desk.scene.writer, desk.scene.reader
+    _set(desk, mine, assignee_id=writer.id)
+    _set(desk, other, assignee_id=reader.id)
+    asked: list[Any] = []
+
+    def assigned(_reader: Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
+        asked.append(args)
+        return "SELECT x.id FROM hub.task x WHERE x.assignee_id = %s", [args[0]]
+
+    def boss(_reader: Reader, args: tuple[Any, ...]) -> Any:
+        return args[0]
+
+    calls = {
+        **query.functions(),
+        "assignedTo": QueryFunction(TASK, args=(USER,), members=assigned),
+        "sameAs": QueryFunction(USER, args=(USER,), value=boss),
+    }
+    query.configure(None, calls)
+
+    def listed(person: Any, actor: Actor = writer) -> list[str]:
+        tree = {"where": _leaf("task", "in", list={"fn": "assignedTo", "args": [person]})}
+        return _ids(_list(desk, tree, actor=actor))
+
+    assert listed(reader.id) == [other]
+    assert listed({"fn": "currentUser"}) == [mine]
+    assert listed({"fn": "currentUser"}, reader) == [other]
+    assert [type(args[0]) for args in asked] == [UUID, UUID, UUID]  # the function only ever sees user IDs
+    # a function of one value takes a person the same way
+    assert _ids(_list(desk, {"where": _leaf("assignee", "=", value={"fn": "sameAs", "args": [reader.id]})})) == [other]
+    by_id = query.parse(json.dumps({"where": _leaf("task", "in", list={"fn": "assignedTo", "args": [A_USER]})}))
+    by_reader = query.parse(
+        json.dumps({"where": _leaf("task", "in", list={"fn": "assignedTo", "args": [{"fn": "currentUser"}]})})
+    )
+    assert (by_id.reads_reader, by_reader.reads_reader) == (False, True)
+    # a person is an ID or a function without arguments that answers a person - nothing nests deeper
+    for person, pointer in (
+        ("ada", "/args/0"),
+        (5, "/args/0"),
+        (None, "/args/0"),
+        ([A_USER], "/args/0"),
+        (A_USER.upper(), "/args/0"),
+        ({"fn": "now"}, "/args/0/fn"),
+        ({"fn": "nope"}, "/args/0/fn"),
+        ({"fn": "currentUser", "args": []}, "/args/0"),
+        ({"fn": "sameAs", "args": [A_USER]}, "/args/0"),
+        ({"fn": "sameAs"}, "/args/0/args"),
+        ({"duration": "-1d"}, "/args/0"),
+    ):
+        tree = {"where": _leaf("task", "in", list={"fn": "assignedTo", "args": [person]})}
+        with pytest.raises(HubError) as refused:
+            query.parse(json.dumps(tree))
+        assert refused.value.detail == {"pointers": [f"/query/where/list{pointer}"]}, person
+    deep: Any = A_USER
+    for _level in range(250):
+        deep = {"fn": "sameAs", "args": [deep]}
+    with pytest.raises(HubError):
+        query.parse(json.dumps({"where": _leaf("assignee", "=", value=deep)}))
 
 
 # --- conditions the vectors do not reach ---

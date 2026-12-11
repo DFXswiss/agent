@@ -24,14 +24,27 @@ from zoneinfo import ZoneInfo
 
 from agent_hub.errors import HubError
 
-ZONE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_+-]{0,31}(/[A-Za-z0-9_+-]{1,32}){0,3}")
-"""The form of an IANA zone name: no path that leaves the zone database, no empty part."""
+UTC_NAME = "UTC"
+REGIONS = ("Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific")
+"""The regions of the zone database whose zones are the places of the world, and `Etc` below, its fixed offsets."""
+ZONE_RE = re.compile(rf"({'|'.join((*REGIONS, 'Etc'))})(/[A-Za-z0-9_+-]{{1,32}}){{1,2}}")
+"""The form of a zone name a request may give besides `UTC`: a region of `REGIONS` or `Etc`, then one or two parts.
+Everything else the zone database holds is no name of a reader's zone: `localtime` and `posixrules` (the zone of the
+machine the hub runs on), `Factory`, the directories `posix` and `right`, old names without a region, and paths."""
+INSTANT_RE = re.compile(
+    r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z"
+)
+"""An instant in the time form of the API (`contracts/common.json#/$defs/time`)."""
 DURATION_RE = re.compile(r"([+-]?)([0-9]{1,5})([dwhm])")
 """A duration of the query language (`duration` of the grammar), at most five digits: now moved by it stays a
 time the hub can hold."""
 DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 DAY_MIN, DAY_MAX = date(1900, 1, 1), date(2999, 12, 31)
 """The calendar days a query names: every one of them has its instants in every time zone."""
+INSTANT_MIN = datetime(1900, 1, 1, tzinfo=UTC)
+INSTANT_MAX = datetime(2999, 12, 31, 23, 59, 59, 999000, tzinfo=UTC)
+"""The instants a query names, the years of its days: each has the end of its millisecond, and its day in every
+time zone is a day a time can hold."""
 DAY, WEEK = "day", "week"
 UNITS = (DAY, WEEK)
 _STEPS = {"d": timedelta(days=1), "w": timedelta(weeks=1), "h": timedelta(hours=1), "m": timedelta(minutes=1)}
@@ -39,17 +52,31 @@ _CALENDAR = frozenset({"d", "w"})
 
 
 def zone_of(name: str | None, pointer: str = "/tz") -> tzinfo:
-    """The time zone of a request: UTC without a name, else the zone of the IANA name (`400 request_invalid` with
-    the pointer for a name out of form or one the zone database does not hold)."""
-    if name is None:
+    """The time zone of a request: UTC without a name and for `UTC`, else the zone of a region's name (`ZONE_RE`;
+    `400 request_invalid` with the pointer for a name of another form or one the zone database does not hold)."""
+    if name is None or name == UTC_NAME:
         return UTC
     if ZONE_RE.fullmatch(name) is None:
         raise HubError("request_invalid", detail={"pointers": [pointer]})
     try:
         return ZoneInfo(name)
     except (KeyError, OSError, ValueError):
-        # no such zone (`ZoneInfoNotFoundError` is a `KeyError`), a directory of the zone database (`Europe`)
+        # no such zone (`ZoneInfoNotFoundError` is a `KeyError`), a directory (`America/Argentina`), no zone file
         raise HubError("request_invalid", detail={"pointers": [pointer]}) from None
+
+
+def parse_instant(text: str) -> datetime | None:
+    """The instant of a text in the API's time form between `INSTANT_MIN` and `INSTANT_MAX`, None for any other
+    text: one out of form, one that names no instant of the calendar (`2026-02-31T…`) and one outside the years of
+    a query's days. Whatever is computed from an accepted instant exists - the end of its millisecond, its day in
+    every zone."""
+    if INSTANT_RE.fullmatch(text) is None:
+        return None
+    try:
+        found = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return found if INSTANT_MIN <= found <= INSTANT_MAX else None
 
 
 def parse_day(text: str) -> date | None:

@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from agent_hub.agents.identity import actor
 from agent_hub.errors import HubError
 from agent_hub.events import notify, read
-from agent_hub.events.store import StoredEvent, append_events, switched_off
+from agent_hub.events.store import StoredEvent, append_events, served
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.events import KIND_RULES
@@ -108,7 +108,7 @@ def parse_kinds(text: str | None) -> frozenset[str] | None:
         raise HubError("request_invalid")
     kinds = frozenset(text.split(","))
     # a kind of a feature that is off here is no kind of this hub (ADR-906 section 12, invariant 10)
-    if not kinds <= KINDS - switched_off():
+    if not kinds <= served(KINDS):
         raise HubError("request_invalid")
     return kinds
 

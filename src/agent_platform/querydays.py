@@ -24,13 +24,24 @@ from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-ZONE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_+-]{0,31}(/[A-Za-z0-9_+-]{1,32}){0,3}")
+UTC_NAME = "UTC"
+REGIONS = ("Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific")
+ZONE_RE = re.compile(rf"({'|'.join((*REGIONS, 'Etc'))})(/[A-Za-z0-9_+-]{{1,32}}){{1,2}}")
+"""The form of a zone name besides `UTC`, the hub's rule (`agent_hub.tasks.days.ZONE_RE`): a region or `Etc`, then
+one or two parts - never `localtime`, `posixrules`, `Factory`, `posix/…`, `right/…`, an old name without a region or
+a path."""
 DURATION_RE = re.compile(r"([+-]?)([0-9]{1,5})([dwhm])")
 DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+INSTANT_RE = re.compile(
+    r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z"
+)
+"""An instant in the time form of the API."""
 DAY_MIN, DAY_MAX = date(1900, 1, 1), date(2999, 12, 31)
 """The calendar days a query names: every one of them has its instants in every time zone."""
+INSTANT_MIN = datetime(1900, 1, 1, tzinfo=UTC)
+INSTANT_MAX = datetime(2999, 12, 31, 23, 59, 59, 999000, tzinfo=UTC)
+"""The instants a query names, the years of its days (the hub's bounds)."""
 DAY, WEEK = "day", "week"
-UTC_NAME = "UTC"
 LOCALTIME = Path("/etc/localtime")
 TIMEZONE = Path("/etc/timezone")
 _STEPS = {"d": timedelta(days=1), "w": timedelta(weeks=1), "h": timedelta(hours=1), "m": timedelta(minutes=1)}
@@ -38,13 +49,29 @@ _CALENDAR = frozenset({"d", "w"})
 
 
 def zone_of(name: str) -> tzinfo | None:
-    """The zone of an IANA name, None for a name out of form or one the zone database does not hold."""
+    """The zone of `UTC` or of a region's name, None for a name of another form or one the zone database does not
+    hold - the names the hub takes as `tz`."""
+    if name == UTC_NAME:
+        return UTC
     if ZONE_RE.fullmatch(name) is None:
         return None
     try:
         return ZoneInfo(name)
     except (KeyError, OSError, ValueError):
         return None
+
+
+def parse_instant(text: str) -> datetime | None:
+    """The instant of a text in the API's time form between `INSTANT_MIN` and `INSTANT_MAX`, None for any other
+    text: one out of form, one that names no instant of the calendar (`2026-02-31T…`) and one outside the years of
+    a query's days - the hub's rule (`agent_hub.tasks.days.parse_instant`)."""
+    if INSTANT_RE.fullmatch(text) is None:
+        return None
+    try:
+        found = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return found if INSTANT_MIN <= found <= INSTANT_MAX else None
 
 
 def _named() -> list[str]:

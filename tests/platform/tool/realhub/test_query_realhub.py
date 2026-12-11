@@ -440,6 +440,29 @@ def test_a_filter_that_does_not_fit_is_never_overwritten(real: RealHub) -> None:
     assert (typed["reason"], typed["problem"], typed["position"]) == ("query_invalid", "end", 9)
     saved_cut = _refused(ada, "task", "filter", "save", "--org", org, "--name", "New", "--query", "status NOT IN")
     assert (saved_cut["reason"], saved_cut["problem"], saved_cut["position"]) == ("query_invalid", "end", 13)
+    # an instant that is no instant of the calendar, or one outside the years the hub takes, is refused by the
+    # resolver - in a client part (where the evaluator would compute with it), in a hub part (which the hub would
+    # refuse), when a filter is saved, and when a stored filter holds it
+    for instant in ("2026-02-31T00:00:00.000Z", "9999-12-31T23:59:59.999Z", "1899-12-31T23:59:59.999Z"):
+        for query in (f'title ~ zz OR created > "{instant}"', f'created > "{instant}"', f'NOT closed = "{instant}"'):
+            typed = _refused(ada, "task", "search", "--org", org, "--query", query)
+            assert (typed["reason"], typed["problem"]) == ("query_invalid", "value"), query
+            assert typed["field"] in ("created", "closed")
+            kept = _refused(ada, "task", "filter", "save", "--org", org, "--name", "Never", "--query", query)
+            assert (kept["reason"], kept["problem"]) == ("query_invalid", "value"), query
+    stored = 'title ~ zz OR created > "2026-02-31T00:00:00.000Z"'
+    post(ada, {"name": "NoDay", "shared": False, "query": stored}, "0193a000-0000-7000-8000-000000000304")
+    held = _refused(ada, "task", "search", "--org", org, "--filter", "NoDay")
+    assert (held["reason"], held["problem"], held["field"]) == ("query_invalid", "value", "created")
+    edge = run_ok(ada.tool, "task", "search", "--org", org, "--query", 'created <= "2999-12-31T23:59:59.999Z"')
+    assert len(edge["tasks"]) == 5
+    # a zone is `UTC` or a region's name: never the zone of the machine the hub runs on
+    for zone in ("localtime", "posixrules", "Factory", "posix/Europe/Zurich", "US/Pacific", "Europe"):
+        refused = _refused(ada, "task", "search", "--org", org, "--query", "status = todo", "--tz", zone)
+        assert refused["reason"] == "tz_invalid", zone
+    assert run_ok(ada.tool, "task", "search", "--org", org, "--query", "status = todo", "--tz", "Etc/GMT+12")["tz"] == (
+        "Etc/GMT+12"
+    )
 
 
 def test_a_stored_filter_fits_the_contract_or_is_none() -> None:
@@ -457,6 +480,13 @@ def test_a_stored_filter_fits_the_contract_or_is_none() -> None:
         {"name": "A", "shared": False},
     ):
         assert tasksearch.stored_filter(body) is None, body
+    # half of a surrogate pair (a JSON escape of a stored body can hold one) is no text a filter could be sealed with
+    assert tasksearch.stored_filter({**good, "name": "A\ud800"}) is None
+    assert tasksearch.stored_filter({**good, "query": 'title ~ "\udc00"'}) is None
+    with pytest.raises(PlatformError) as refused_name:
+        tasksearch._checked_name("A\ud800")
+    assert refused_name.value.fields.get("reason") == "filter_name_invalid"
+    assert tasksearch._checked_name(" A\U0001f600 ") == "A\U0001f600"
     events = [
         None,
         {"ref": "r", "author": "a", "body": good},

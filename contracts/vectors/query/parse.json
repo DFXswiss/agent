@@ -2687,6 +2687,93 @@
           }
         ]
       }
+    },
+    {
+      "text": "a = \"\ud800\"",
+      "error": {
+        "code": "character",
+        "position": 5
+      }
+    },
+    {
+      "text": "a = x\udc00",
+      "error": {
+        "code": "character",
+        "position": 5
+      }
+    },
+    {
+      "text": "\"\udbff\" = 1",
+      "error": {
+        "code": "character",
+        "position": 1
+      }
+    },
+    {
+      "text": "a = \"😀\"",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "😀"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 1900-01-01",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "date": "1900-01-01"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 1899-12-31",
+      "error": {
+        "code": "date",
+        "position": 4
+      }
+    },
+    {
+      "text": "a = 2999-12-31",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "date": "2999-12-31"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 3000-01-01",
+      "error": {
+        "code": "date",
+        "position": 4
+      }
+    },
+    {
+      "text": "a = 9999-12-31",
+      "error": {
+        "code": "date",
+        "position": 4
+      }
     }
   ]
 }

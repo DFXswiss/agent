@@ -83,7 +83,9 @@ QUERY_FIELDS = ExtensionPoint("query_fields", "FIELDS")
 QUERY_FUNCTIONS = ExtensionPoint("query_fields", "FUNCTIONS")
 ID, USER, TASK, CODE, NUMBER, TIME, DURATION = "id", "user", "task", "code", "number", "time", "duration"
 FIELD_KINDS = (ID, USER, TASK, CODE, NUMBER, TIME)
-ARGUMENT_KINDS = (DURATION, TASK, CODE)
+ARGUMENT_KINDS = (DURATION, TASK, CODE, USER)
+"""What an argument of a function is: a duration, a task (its ID or the number of its handle), a code of the
+function's closed list, or a person - a user ID, or a function of one value that answers a person (`currentUser`)."""
 MAX_TEXT = 8192
 MAX_DEPTH = 8
 MAX_LEAVES = 50
@@ -103,10 +105,6 @@ FUNCTION_RE = re.compile(r"[a-z][A-Za-z0-9]{0,31}")
 CODE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}")
 """A code of a field: it is written into the statement of an order by rank."""
 DAY_RE = days.DAY_RE
-TIME_RE = re.compile(
-    r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z"
-)
-"""A time of the API form (`contracts/common.json#/$defs/time`)."""
 
 
 def _invalid(pointer: str) -> HubError:
@@ -167,7 +165,8 @@ class QueryFunction:
     result: str
     """The kind of its value, or of the members of its list."""
     args: tuple[str, ...] = ()
-    """The kinds of its arguments: `duration`, `task` or `code` (one of `codes`)."""
+    """The kinds of its arguments (`ARGUMENT_KINDS`): `duration`, `task`, `code` (one of `codes`) or `user`. The
+    function is asked with a `(amount, unit)`, a `TaskRef`, the code or the user's ID."""
     optional: int = 0
     """How many of the last arguments may be left out."""
     codes: tuple[str, ...] = ()
@@ -367,7 +366,13 @@ def _calls(node: Leaf | Group | Not | None) -> list[Call]:
     if isinstance(node, Group):
         return [call for child in node.children for call in _calls(child)]
     found = [operand for operand in node.operands if isinstance(operand, Call)]
-    return found if node.call is None else [node.call, *found]
+    outer = found if node.call is None else [node.call, *found]
+    return [call for top in outer for call in _nested(top)]
+
+
+def _nested(call: Call) -> list[Call]:
+    """A function and the functions among its arguments (a person given as `currentUser`)."""
+    return [call, *(inner for arg in call.args if isinstance(arg, Call) for inner in _nested(arg))]
 
 
 @dataclass
@@ -429,6 +434,13 @@ def _call(raw: dict[str, Any], pointer: str, *, as_list: bool, kind: str) -> Cal
             parsed.append(_duration(_keys(item, place, frozenset({"duration"}))["duration"], f"{place}/duration"))
         elif wanted == TASK:
             parsed.append(_task(item, place))
+        elif wanted == USER:
+            # a person: an ID, or a function without arguments that answers a person (resolved for the reader); no
+            # arguments, so a function never nests deeper than this one step
+            if isinstance(item, dict):
+                parsed.append(_call(_keys(item, place, frozenset({"fn"})), place, as_list=False, kind=USER))
+            else:
+                parsed.append(_uuid(item, place))
         elif isinstance(item, str) and item in function.codes:
             parsed.append(item)
         else:
@@ -447,12 +459,11 @@ def _time(raw: object, pointer: str) -> Any:
         if day is None:
             raise _invalid(pointer)
         return Day(day)
-    if isinstance(raw, str) and TIME_RE.fullmatch(raw):
-        try:
-            return datetime.fromisoformat(raw)
-        except ValueError:
-            raise _invalid(pointer) from None
-    raise _invalid(pointer)
+    instant = days.parse_instant(raw) if isinstance(raw, str) else None
+    if instant is None:
+        # no text of the time form, no instant of the calendar, or one whose millisecond has no end a time can hold
+        raise _invalid(pointer)
+    return instant
 
 
 def _value(raw: object, entry: QueryField, pointer: str) -> Any:
@@ -621,8 +632,14 @@ def _task_sql(ref: TaskRef) -> tuple[str, list[Any]]:
 def _plain(operand: Any, reader: Reader) -> Any:
     """The value of an operand of an ID, a person or a number."""
     if isinstance(operand, Call):
-        return cast(Callable[[Reader, tuple[Any, ...]], Any], operand.function.value)(reader, operand.args)
+        return cast(Callable[[Reader, tuple[Any, ...]], Any], operand.function.value)(reader, _given(operand, reader))
     return operand
+
+
+def _given(call: Call, reader: Reader) -> tuple[Any, ...]:
+    """The arguments a function is asked with: a function among them (a person given as `currentUser`) is resolved
+    for the reader first, so a registered function only ever sees durations, tasks, codes and user IDs."""
+    return tuple(_plain(arg, reader) for arg in call.args)
 
 
 _CASTS = {ID: "uuid", USER: "uuid", NUMBER: "bigint"}
@@ -652,7 +669,7 @@ def _leaf_sql(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
         return _missing_sql(entry, leaf.op)
     if leaf.call is not None:
         members = cast(Callable[[Reader, tuple[Any, ...]], tuple[str, list[Any]]], leaf.call.function.members)
-        sql, params = members(reader, leaf.call.args)
+        sql, params = members(reader, _given(leaf.call, reader))
         return f"{entry.sql} {'IN' if leaf.op == IN else 'NOT IN'} ({sql})", params
     if entry.kind == CODE:
         return _any_code(entry, accepted_codes(entry, leaf.op, cast(Sequence[str], leaf.operands)))

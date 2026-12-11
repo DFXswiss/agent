@@ -511,6 +511,14 @@ def switched_off() -> frozenset[str]:
     return _state.get("off_kinds", frozenset())
 
 
+def served(kinds: frozenset[str]) -> frozenset[str]:
+    """`kinds` without those of a feature that is off here: the kinds a request may name. Every route that takes
+    the name of an event kind from a request checks it against this - the scope reads
+    (`agent_hub.events.routes.parse_kinds`) and the device pull (`agent_hub.device.pull.check_kinds`) -, so a kind
+    of a switched-off feature is answered there exactly like a name that is no kind."""
+    return kinds - switched_off()
+
+
 def append_events(
     connection: Connection,
     events: Sequence[object],

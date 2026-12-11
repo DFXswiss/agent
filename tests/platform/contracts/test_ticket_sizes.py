@@ -1,13 +1,14 @@
 """The largest ticket bodies the contract allows stay below the ciphertext limit (docs/platform/decisions/TICKETS.md
-decision 2): `topic.fields`, `task.fields` and `view.profile` are built at every bound of `events/objects.json` (and
-the clients' total of options of a topic), with every character the worst case for the body JSON - `\\u0001`, 6
-bytes - and the sealed size (body JSON + AEAD tag) compared with `max_ct_bytes` of `events/kinds.json`."""
+decision 2): `topic.fields`, `task.fields`, `view.profile` and `filter.profile` are built at every bound of
+`events/objects.json` (and the clients' total of options of a topic), with every character the worst case for the
+body JSON - `\\u0001`, 6 bytes - and the sealed size (body JSON + AEAD tag) compared with `max_ct_bytes` of
+`events/kinds.json`."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from agent_platform import customfields, viewcheck
+from agent_platform import customfields, tasksearch, viewcheck
 from agent_runner.crypto.encoding import body_json
 from tests.platform.contracts.harness import CONTRACTS, Contracts, load_json
 
@@ -173,6 +174,29 @@ def test_the_largest_view_profile_stays_below_the_limit(contracts: Contracts) ->
     contracts.validate("events/view.profile.json", body)
     assert viewcheck.body_problem(body) is None
     assert _sealed(body) <= _limit("view.profile") * MARGIN, _sealed(body)
+
+
+def largest_filter_profile() -> dict[str, Any]:
+    """A saved filter (ADR-906 section 6) at the bounds of its name and of its query text."""
+    query = OBJECTS["body_filter_profile"]["properties"]["query"]["maxLength"]
+    return {
+        "name": WORST * _strings("body_filter_profile", "name"),
+        "shared": False,
+        "query": WORST * query,
+        "deleted": False,
+    }
+
+
+def test_the_largest_filter_profile_stays_below_the_limit(contracts: Contracts) -> None:
+    body = largest_filter_profile()
+    contracts.validate("events/filter.profile.json", body)
+    assert (len(body["name"]), len(body["query"])) == (100, tasksearch.QUERY_MAX)
+    assert tasksearch.stored_filter(body) == body
+    assert _sealed(body) <= _limit("filter.profile") * MARGIN, _sealed(body)
+    longer = {**body, "query": body["query"] + WORST}
+    assert contracts.errors("events/filter.profile.json", longer)
+    assert tasksearch.stored_filter(longer) is None
+    assert contracts.errors("events/filter.profile.json", {**body, "name": body["name"] + WORST})
 
 
 def test_one_more_view_filter_is_refused(contracts: Contracts) -> None:

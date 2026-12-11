@@ -1,0 +1,507 @@
+{
+  "description": "Shared vectors of the values of the query language at their edges (ADR-906 section 6): a value is accepted only when it is in form, names something that exists and everything later computed from it exists - the end of an instant's millisecond, the two bounds of a day in every zone, now moved by a duration, an integer every part holds. ok says whether the hub's check of a tree (agent_hub.tasks.query), the agent tool's resolver (agent_platform.queryplan) and the web client's parser take the value; they agree on every row. instants: a text where a time stands, in the API's time form. zones: a name as the request parameter tz and as --tz. days: a calendar day. durations: a duration. integers: the value of a number field. task_numbers: the number of a handle (#n). Hand-maintained data, consumed by tests/platform/hub/tasks/test_query_vectors.py and tests/platform/tool/test_queryplan.py.",
+  "instants": [
+    {
+      "text": "1900-01-01T00:00:00.000Z",
+      "ok": true
+    },
+    {
+      "text": "1899-12-31T23:59:59.999Z",
+      "ok": false
+    },
+    {
+      "text": "2999-12-31T23:59:59.999Z",
+      "ok": true
+    },
+    {
+      "text": "3000-01-01T00:00:00.000Z",
+      "ok": false
+    },
+    {
+      "text": "9999-12-31T23:59:59.999Z",
+      "ok": false
+    },
+    {
+      "text": "0001-01-01T00:00:00.000Z",
+      "ok": false
+    },
+    {
+      "text": "0000-01-01T00:00:00.000Z",
+      "ok": false
+    },
+    {
+      "text": "2026-02-31T00:00:00.000Z",
+      "ok": false
+    },
+    {
+      "text": "2024-02-29T12:00:00.000Z",
+      "ok": true
+    },
+    {
+      "text": "2026-02-29T12:00:00.000Z",
+      "ok": false
+    },
+    {
+      "text": "2026-04-31T00:00:00.000Z",
+      "ok": false
+    },
+    {
+      "text": "2026-12-11T24:00:00.000Z",
+      "ok": false
+    },
+    {
+      "text": "2026-12-11T23:59:60.000Z",
+      "ok": false
+    },
+    {
+      "text": "2026-12-11T10:00:00Z",
+      "ok": false
+    },
+    {
+      "text": "2026-12-11T10:00:00.000+01:00",
+      "ok": false
+    },
+    {
+      "text": "2026-12-11T10:00:00.0000Z",
+      "ok": false
+    },
+    {
+      "text": "2026-12-11t10:00:00.000z",
+      "ok": false
+    },
+    {
+      "text": "2026-12-11 10:00:00.000Z",
+      "ok": false
+    },
+    {
+      "text": "2026-03-29T01:30:00.000Z",
+      "ok": true
+    },
+    {
+      "text": "2026-11-21T12:00:00.123Z",
+      "ok": true
+    }
+  ],
+  "zones": [
+    {
+      "name": "UTC",
+      "ok": true
+    },
+    {
+      "name": "Europe/Zurich",
+      "ok": true
+    },
+    {
+      "name": "America/New_York",
+      "ok": true
+    },
+    {
+      "name": "America/Argentina/Buenos_Aires",
+      "ok": true
+    },
+    {
+      "name": "America/Indiana/Knox",
+      "ok": true
+    },
+    {
+      "name": "America/St_Johns",
+      "ok": true
+    },
+    {
+      "name": "Asia/Kolkata",
+      "ok": true
+    },
+    {
+      "name": "Pacific/Kiritimati",
+      "ok": true
+    },
+    {
+      "name": "Pacific/Pago_Pago",
+      "ok": true
+    },
+    {
+      "name": "Etc/GMT+12",
+      "ok": true
+    },
+    {
+      "name": "Etc/GMT-14",
+      "ok": true
+    },
+    {
+      "name": "Etc/UTC",
+      "ok": true
+    },
+    {
+      "name": "Antarctica/Troll",
+      "ok": true
+    },
+    {
+      "name": "Arctic/Longyearbyen",
+      "ok": true
+    },
+    {
+      "name": "Atlantic/Azores",
+      "ok": true
+    },
+    {
+      "name": "Australia/Lord_Howe",
+      "ok": true
+    },
+    {
+      "name": "Indian/Maldives",
+      "ok": true
+    },
+    {
+      "name": "Africa/Cairo",
+      "ok": true
+    },
+    {
+      "name": "localtime",
+      "ok": false
+    },
+    {
+      "name": "posixrules",
+      "ok": false
+    },
+    {
+      "name": "Factory",
+      "ok": false
+    },
+    {
+      "name": "posix/Europe/Zurich",
+      "ok": false
+    },
+    {
+      "name": "right/Europe/Zurich",
+      "ok": false
+    },
+    {
+      "name": "US/Pacific",
+      "ok": false
+    },
+    {
+      "name": "Zulu",
+      "ok": false
+    },
+    {
+      "name": "GMT",
+      "ok": false
+    },
+    {
+      "name": "EST",
+      "ok": false
+    },
+    {
+      "name": "CET",
+      "ok": false
+    },
+    {
+      "name": "Universal",
+      "ok": false
+    },
+    {
+      "name": "Europe",
+      "ok": false
+    },
+    {
+      "name": "America/Argentina",
+      "ok": false
+    },
+    {
+      "name": "Europe/Nowhere",
+      "ok": false
+    },
+    {
+      "name": "Mars/Olympus",
+      "ok": false
+    },
+    {
+      "name": "europe/zurich",
+      "ok": false
+    },
+    {
+      "name": "utc",
+      "ok": false
+    },
+    {
+      "name": "Europe/Zurich/",
+      "ok": false
+    },
+    {
+      "name": "/Europe/Zurich",
+      "ok": false
+    },
+    {
+      "name": "../Europe/Zurich",
+      "ok": false
+    },
+    {
+      "name": "Europe/../Europe/Zurich",
+      "ok": false
+    },
+    {
+      "name": "Etc",
+      "ok": false
+    },
+    {
+      "name": "",
+      "ok": false
+    },
+    {
+      "name": "Europe/ Zurich",
+      "ok": false
+    },
+    {
+      "name": "Europe/Zürich",
+      "ok": false
+    },
+    {
+      "name": "Etc/../localtime",
+      "ok": false
+    },
+    {
+      "name": "zone.tab",
+      "ok": false
+    },
+    {
+      "name": "tzdata.zi",
+      "ok": false
+    },
+    {
+      "name": "leapseconds",
+      "ok": false
+    }
+  ],
+  "days": [
+    {
+      "text": "1900-01-01",
+      "ok": true
+    },
+    {
+      "text": "1899-12-31",
+      "ok": false
+    },
+    {
+      "text": "2999-12-31",
+      "ok": true
+    },
+    {
+      "text": "3000-01-01",
+      "ok": false
+    },
+    {
+      "text": "0001-01-01",
+      "ok": false
+    },
+    {
+      "text": "9999-12-31",
+      "ok": false
+    },
+    {
+      "text": "2024-02-29",
+      "ok": true
+    },
+    {
+      "text": "2026-02-29",
+      "ok": false
+    },
+    {
+      "text": "2026-02-28",
+      "ok": true
+    },
+    {
+      "text": "2026-13-01",
+      "ok": false
+    },
+    {
+      "text": "2026-00-10",
+      "ok": false
+    },
+    {
+      "text": "2026-04-31",
+      "ok": false
+    },
+    {
+      "text": "2026-1-1",
+      "ok": false
+    },
+    {
+      "text": "20261211",
+      "ok": false
+    }
+  ],
+  "durations": [
+    {
+      "text": "0d",
+      "ok": true
+    },
+    {
+      "text": "-0d",
+      "ok": true
+    },
+    {
+      "text": "+0m",
+      "ok": true
+    },
+    {
+      "text": "7d",
+      "ok": true
+    },
+    {
+      "text": "-7d",
+      "ok": true
+    },
+    {
+      "text": "+2w",
+      "ok": true
+    },
+    {
+      "text": "99999w",
+      "ok": true
+    },
+    {
+      "text": "-99999w",
+      "ok": true
+    },
+    {
+      "text": "99999d",
+      "ok": true
+    },
+    {
+      "text": "99999h",
+      "ok": true
+    },
+    {
+      "text": "-99999m",
+      "ok": true
+    },
+    {
+      "text": "100000d",
+      "ok": false
+    },
+    {
+      "text": "1.5d",
+      "ok": false
+    },
+    {
+      "text": "-7D",
+      "ok": false
+    },
+    {
+      "text": "7",
+      "ok": false
+    },
+    {
+      "text": "d",
+      "ok": false
+    },
+    {
+      "text": "+-7d",
+      "ok": false
+    },
+    {
+      "text": "7 d",
+      "ok": false
+    },
+    {
+      "text": "7y",
+      "ok": false
+    },
+    {
+      "text": "07d",
+      "ok": true
+    }
+  ],
+  "integers": [
+    {
+      "value": 0,
+      "ok": true
+    },
+    {
+      "value": 1,
+      "ok": true
+    },
+    {
+      "value": -1,
+      "ok": true
+    },
+    {
+      "value": 2147483647,
+      "ok": true
+    },
+    {
+      "value": 2147483648,
+      "ok": true
+    },
+    {
+      "value": -2147483649,
+      "ok": true
+    },
+    {
+      "value": 9223372036854775807,
+      "ok": false
+    },
+    {
+      "value": 9007199254740991,
+      "ok": true
+    },
+    {
+      "value": 9007199254740992,
+      "ok": false
+    },
+    {
+      "value": -9007199254740991,
+      "ok": true
+    },
+    {
+      "value": -9007199254740992,
+      "ok": false
+    }
+  ],
+  "task_numbers": [
+    {
+      "value": 0,
+      "ok": false
+    },
+    {
+      "value": 1,
+      "ok": true
+    },
+    {
+      "value": -1,
+      "ok": false
+    },
+    {
+      "value": 2147483647,
+      "ok": true
+    },
+    {
+      "value": 2147483648,
+      "ok": true
+    },
+    {
+      "value": -2147483649,
+      "ok": false
+    },
+    {
+      "value": 9223372036854775807,
+      "ok": false
+    },
+    {
+      "value": 9007199254740991,
+      "ok": true
+    },
+    {
+      "value": 9007199254740992,
+      "ok": false
+    },
+    {
+      "value": -9007199254740991,
+      "ok": false
+    },
+    {
+      "value": -9007199254740992,
+      "ok": false
+    }
+  ]
+}

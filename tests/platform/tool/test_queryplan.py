@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 from random import Random
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -30,6 +30,7 @@ def _load(name: str) -> Any:
 
 
 SPLIT, EVALUATE, DAYS = _load("split.json"), _load("evaluate.json"), _load("days.json")
+VALUES = _load("values.json")
 FIELDS = json.loads((CONTRACTS / "query" / "fields.json").read_text(encoding="utf-8"))
 ROWS: list[Mapping[str, Any]] = EVALUATE["rows"]
 
@@ -347,6 +348,103 @@ def test_no_condition_passes_every_row_and_values_of_another_type_pass_none() ->
     assert [item["row"]["task_id"] for item in queryplan.sort_rows(rows, [])] == ["z", "y", "x"]
 
 
+def _accepts(text: str) -> bool:
+    """Whether the parser, the resolver and the splitter take the text; their only refusals are their own."""
+    return _planned(text)[0] is not None
+
+
+def _runs(text: str) -> None:
+    """The client part of an accepted query is evaluated over the shared rows in zones at both ends of the offsets."""
+    plan = _plan(text)
+    assert plan.client is not None, text
+    for zone in ("UTC", "Pacific/Kiritimati", "Etc/GMT+12", "America/St_Johns"):
+        kept = [row for row in ROWS if queryplan.matches(plan.client, row, _reader(zone))]
+        assert len(queryplan.sort_rows(kept, plan.client_order)) == len(kept)
+
+
+def test_the_resolver_takes_the_times_the_shared_vectors_say() -> None:
+    """`values.json`: every instant, day and duration at an edge is taken or refused by the tool exactly as the file
+    says, which the hub's check of a tree is tested against as well. A value the resolver takes can be computed by
+    everything after it: it is evaluated here in a client part."""
+    runs = _runs
+    for row in VALUES["instants"]:
+        assert (querydays.parse_instant(row["text"]) is not None) is row["ok"], row
+        for text in (f'created = "{row["text"]}"', f'title ~ zz OR closed > "{row["text"]}"'):
+            assert _accepts(text) is row["ok"], text
+        # a date field holds days, never an instant
+        assert _accepts(f'cf["Due"] = "{row["text"]}"') is False
+        if row["ok"]:
+            for op in ("=", "!=", "<", "<=", ">", ">="):
+                runs(f'title ~ zz OR updated {op} "{row["text"]}"')
+    for row in VALUES["days"]:
+        assert (querydays.parse_day(row["text"]) is not None) is row["ok"], row
+        assert _accepts(f"created = {row['text']}") is row["ok"], row
+        assert _accepts(f'created = "{row["text"]}"') is row["ok"], row  # a quoted day is a day as well
+        if row["ok"]:
+            for op in ("=", "!=", "<", "<=", ">", ">="):
+                runs(f'title ~ zz OR closed {op} {row["text"]} OR cf["Due"] {op} {row["text"]}')
+    for row in VALUES["durations"]:
+        assert (querydays.parse_duration(row["text"]) is not None) is row["ok"], row
+        assert _accepts(f"created = {row['text']}") is row["ok"], row
+        assert _accepts(f"created = startOfDay({row['text']})") is row["ok"], row
+        if row["ok"]:
+            written = row["text"]
+            runs(f'title ~ zz OR created >= {written} OR closed < endOfWeek({written}) OR cf["Due"] <= {written}')
+            runs(f"title ~ zz OR updated = startOfDay({written}) OR closed != endOfDay({written})")
+
+
+def test_the_resolver_takes_the_numbers_and_zones_the_shared_vectors_say() -> None:
+    runs = _runs
+    for row in VALUES["integers"]:
+        assert _accepts(f"number = {row['value']}") is row["ok"], row
+        assert _accepts(f'cf["Score"] = {row["value"]}') is row["ok"], row
+        if row["ok"]:
+            runs(f'title ~ zz OR number < {row["value"]} OR cf["Score"] >= {row["value"]}')
+    for row in VALUES["task_numbers"]:
+        if row["value"] >= 0:
+            assert _accepts(f"task = #{row['value']}") is row["ok"], row
+            assert _accepts(f"task IN linkedTasks(#{row['value']})") is row["ok"], row
+    for row in VALUES["zones"]:
+        assert (querydays.zone_of(row["name"]) is not None) is row["ok"], row
+    assert str(querydays.zone_of("UTC")) == "UTC"
+
+
+def test_a_function_takes_a_person(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The argument kind `user` (the hub's `ARGUMENT_KINDS`): a function a later package enters in `FUNCTIONS` takes
+    a person - a name or an ID of the organization, or `currentUser()` - and the hub part carries the user's ID or
+    the function for the hub to resolve."""
+    watched = queryplan.Function(
+        queryplan.TASK, args=(queryplan.USER, queryplan.CODE), optional=1, codes=("x",), is_list=True
+    )
+    monkeypatch.setitem(cast(dict[str, Any], queryplan.FUNCTIONS), "watchedBy", watched)
+    monkeypatch.setitem(queryplan._FUNCTION_NAMES, "watchedby", "watchedBy")
+    # a function of a person that takes a person: as an argument it would nest, which the hub does not take
+    same = queryplan.Function(queryplan.USER, args=(queryplan.USER,), optional=1)
+    monkeypatch.setitem(cast(dict[str, Any], queryplan.FUNCTIONS), "sameAs", same)
+    monkeypatch.setitem(queryplan._FUNCTION_NAMES, "sameas", "sameAs")
+    ada = "0193a000-0000-7000-8000-0000000000b1"
+
+    def args(text: str) -> Any:
+        return _plan(text).hub["where"]["list"]["args"]
+
+    assert args("task IN watchedBy(Ada)") == [ada]
+    assert args(f"task IN watchedBy({ada}, X)") == [ada, "x"]
+    assert args("task NOT IN watchedBy(currentUser())") == [{"fn": "currentUser", "args": []}]
+    assert args("task IN watchedBy(sameAs())") == [{"fn": "sameAs", "args": []}]
+    assert _plan("assignee = sameAs(Ada)").hub["where"]["value"] == {"fn": "sameAs", "args": [ada]}
+    for text in (
+        "task IN watchedBy(nobody)",
+        "task IN watchedBy(now())",
+        "task IN watchedBy(currentUser(1))",
+        "task IN watchedBy(watchedBy(Ada))",
+        "task IN watchedBy(sameAs(Ada))",
+        "task IN watchedBy(sameAs(currentUser()))",
+        "task IN watchedBy(-7d)",
+        "task IN watchedBy()",
+    ):
+        assert _refusal(text) == ("function_args", "watchedBy"), text
+
+
 def test_every_function_of_a_time_has_its_own_row() -> None:
     """A function that answers one time is computed by its own row of `MOMENTS`, never by the form of its name: the
     rows are exactly the functions of the table that answer a time, each row is the rule of days for its unit and
@@ -383,6 +481,7 @@ def test_a_row_of_another_shape_is_named() -> None:
     for key, value, name in (
         ("number", "1", "number"), ("number", True, "number"), ("number", 1.0, "number"),
         ("created_at", 1795262400, "created"), ("created_at", "yesterday", "created"),
+        ("created_at", "2026-02-31T00:00:00.000Z", "created"), ("closed_at", "0000-01-01T00:00:00.000Z", "closed"),
         ("created_at", "2026-11-20T23:30:00Z", "created"), ("created_at", "2026-11-20T23:30:00.000+00:00", "created"),
         ("last_activity_at", ["2026-11-20T23:30:00.000Z"], "updated"), ("closed_at", {}, "closed"),
         ("status", 3, "status"), ("urgency", ["high"], "priority"), ("state", {"a": 1}, "state"),
@@ -391,6 +490,17 @@ def test_a_row_of_another_shape_is_named() -> None:
         ("attention", {"situation": ["todo"]}, "situation"),
     ):  # fmt: skip
         assert queryplan.row_problem({**good, key: value}) == name, (key, value)
+    # a row holds any time of the calendar, also outside the years a query names
+    far = {
+        "row": {**good, "created_at": "9999-12-31T23:59:59.999Z", "closed_at": "0001-01-01T00:00:00.000Z"},
+        "sealed": {},
+    }
+    assert queryplan.row_problem(far["row"]) is None
+    late = {"field": "created", "op": ">", "value": "2999-12-31T23:59:59.999Z"}
+    assert queryplan.matches(late, far, _reader()) is True
+    for zone in ("Pacific/Kiritimati", "Etc/GMT+12"):
+        assert queryplan.matches({"field": "closed", "op": "<", "value": "1900-01-01"}, far, _reader(zone)) is True
+        assert queryplan.matches({"field": "created", "op": ">", "value": "2999-12-31"}, far, _reader(zone)) is True
     # an attention record of another type holds no overview and no situation
     assert queryplan.row_problem({**good, "attention": "none"}) is None
     # a code this client does not know is a text: it fits, passes no clause that names codes and is ordered last
@@ -448,6 +558,28 @@ def test_the_evaluator_reads_any_row_it_accepted_and_any_sealed_values() -> None
         assert all(type(queryplan.matches(where, item, reader)) is bool for item in items)
     for order in orders:
         assert len(queryplan.sort_rows(items, order)) == len(items)
+    # and every plan the resolver fuzz accepts: its client part, its hub part where the rows carry every value of
+    # it (as a client evaluates a query that cannot be split), and its order, over rows of any shape
+    sample = items[:200]
+    plans = 0
+    for _round in range(3000):
+        clauses = [_fuzz_clause(random) for _clause in range(random.randint(1, 3))]
+        text = f" {random.choice(('AND', 'OR'))} ".join(clauses)
+        if random.random() < 0.3:
+            text += f" ORDER BY {random.choice(FUZZ_FIELDS)} {random.choice(('ASC', 'DESC'))}"
+        plan = _planned(text)[0]
+        if plan is None:
+            continue
+        plans += 1
+        parts = [plan.client]
+        hub_where = plan.hub.get("where")
+        if hub_where is not None and all(queryplan._carried(leaf) for leaf in queryplan._leaves(hub_where)):
+            parts.append(hub_where)
+        for part in parts:
+            assert all(type(queryplan.matches(part, item, reader)) is bool for item in sample), text
+        order = plan.client_order or plan.hub.get("order") or []
+        assert len(queryplan.sort_rows(sample, order)) == len(sample), text
+    assert plans > 200, plans
 
 
 def test_the_tools_zone_check_answers_a_zone_or_none_whatever_the_name() -> None:

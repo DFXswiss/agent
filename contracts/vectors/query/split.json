@@ -1645,6 +1645,260 @@
         "code": "order",
         "name": "Score"
       }
+    },
+    {
+      "text": "created = \"2999-12-31T23:59:59.999Z\" AND updated >= \"1900-01-01T00:00:00.000Z\" AND closed < 2999-12-31",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "created",
+              "op": "=",
+              "value": "2999-12-31T23:59:59.999Z"
+            },
+            {
+              "field": "updated",
+              "op": ">=",
+              "value": "1900-01-01T00:00:00.000Z"
+            },
+            {
+              "field": "closed",
+              "op": "<",
+              "value": "2999-12-31"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "created",
+              "op": "=",
+              "value": "2999-12-31T23:59:59.999Z"
+            },
+            {
+              "field": "updated",
+              "op": ">=",
+              "value": "1900-01-01T00:00:00.000Z"
+            },
+            {
+              "field": "closed",
+              "op": "<",
+              "value": "2999-12-31"
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "created < \"9999-12-31T23:59:59.999Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "created < \"3000-01-01T00:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "created = \"1899-12-31T23:59:59.999Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "created > \"2026-02-31T00:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "title ~ zz OR created > \"2026-02-31T00:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "closed != \"0001-01-01T00:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "closed"
+      }
+    },
+    {
+      "text": "updated >= \"2026-12-11T24:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "updated"
+      }
+    },
+    {
+      "text": "created = \"2024-02-29T12:00:00.000Z\" OR created = \"2026-02-29T12:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "number = 9007199254740991 AND number != -9007199254740991 AND task = #9007199254740991",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "number",
+              "op": "=",
+              "value": 9007199254740991
+            },
+            {
+              "field": "number",
+              "op": "!=",
+              "value": -9007199254740991
+            },
+            {
+              "field": "task",
+              "op": "=",
+              "value": {
+                "number": 9007199254740991
+              }
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "number",
+              "op": "=",
+              "value": 9007199254740991
+            },
+            {
+              "field": "number",
+              "op": "!=",
+              "value": -9007199254740991
+            },
+            {
+              "field": "task",
+              "op": "=",
+              "value": {
+                "number": 9007199254740991
+              }
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "number = 9007199254740992",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "text": "task = #9007199254740992",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "text": "task = #0",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "text": "created >= -99999w AND updated <= +99999w AND closed > endOfWeek(+99999w)",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "created",
+              "op": ">=",
+              "value": {
+                "duration": "-99999w"
+              }
+            },
+            {
+              "field": "updated",
+              "op": "<=",
+              "value": {
+                "duration": "+99999w"
+              }
+            },
+            {
+              "field": "closed",
+              "op": ">",
+              "value": {
+                "fn": "endOfWeek",
+                "args": [
+                  {
+                    "duration": "+99999w"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "created",
+              "op": ">=",
+              "value": {
+                "duration": "-99999w"
+              }
+            },
+            {
+              "field": "updated",
+              "op": "<=",
+              "value": {
+                "duration": "+99999w"
+              }
+            },
+            {
+              "field": "closed",
+              "op": ">",
+              "value": {
+                "fn": "endOfWeek",
+                "args": [
+                  {
+                    "duration": "+99999w"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "created >= 100000d",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
     }
   ]
 }

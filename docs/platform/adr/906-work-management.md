@@ -467,7 +467,7 @@ their routes, commands and options, tests.
   `closed`, `state`, `overview`, `situation`. The rows carry every one of them. Sealed, evaluated by the client:
   `title` (alias `summary`), `description`, `text` (both), `label`, `repository`, `github_org` and `cf["<name>"]`.
 - **Functions** (`FUNCTIONS` of the same files): one value - `currentUser()`, `now()`, `startOfDay()`, `endOfDay()`,
-  `startOfWeek()`, `endOfWeek()` (a week is Monday to Sunday; each takes an optional duration that moves now first;
+  `startOfWeek()`, `endOfWeek()` (a week is Monday to Sunday; each of the four of a day or week takes an optional duration that moves now first;
   an end is the first instant after the day or week) -; a list - `linkedTasks(task[, kind])`, whose rows the task rows
   do not carry: the first predicate only the hub evaluates. The functions of sprints, of the children of a task and of
   what the reader watches come with the packages of their data.
@@ -487,6 +487,37 @@ their routes, commands and options, tests.
   ends a search with the parser's refusal), and the rows a client evaluates (a hub value of another kind than its
   field ends a search with `response_invalid`; a sealed value of another type passes no clause). Each has a test with
   a fixed seed that feeds it input of any shape.
+- **A value is checked completely where it enters**: its form, that it names something that exists, and that
+  everything later computed from it exists. After that check no step can fail on the value - the statement of the
+  hub, the comparison of a client, the writing of a cursor or of a sealed filter. The hub's check of a tree and the
+  client's parser and resolver take the same values (`contracts/vectors/query/values.json`, which both are tested
+  against). Per kind of value, what is computed from it later and what the check therefore asks:
+  - an instant: the end of its millisecond, and its day in every zone - it is an instant of the calendar (no
+    `2026-02-31T…`) in the years 1900 to 2999, like a day; the last instant a time can hold has no end of its
+    millisecond and is no value;
+  - a day: its first instant and that of the day after, in every zone from UTC-12 to UTC+14 - the years 1900 to
+    2999;
+  - a duration: now moved by it, forward and back, and the start and end of the day or week of that moment - at
+    most five digits, so the moment stays within the years 1 to 9999 of a time, with its week;
+  - a number: every part holds it - an integer of at most 2^53 - 1 in either direction, compared in the statement
+    as a 64-bit integer whatever the width of the column; the number of a handle is at least 1;
+  - an ID: a UUID in its canonical writing; a code: one of the field's closed list;
+  - a text (a client's value only; the hub's tree holds none): characters only - half of a surrogate pair is
+    refused, in a query and in the name of a filter, because nothing could seal or send it; a text is compared
+    in the client and never becomes a pattern of the database;
+  - a list: one to 100 values, each checked as a value; the same value twice is the value once;
+  - an argument of a function: a duration, a task, a code of the function's list, or a person (below);
+  - `tz`: `UTC` or a region's zone the zone database holds (above);
+  - a cursor: its shape, and that the hub's own writing of its values is the text it was given.
+  A test with a fixed seed builds queries from the grammar with values from these edges and runs each one the
+  client accepts through the hub's statement on PostgreSQL and through the client's evaluation, and compares the
+  rows both select.
+- **The arguments of a function** are of four kinds (`ARGUMENT_KINDS` of `agent_hub.tasks.query`): a duration,
+  a task (its ID or the number of its handle), a code of the function's closed list, and a person - a user ID, or
+  a function without arguments that answers a person (`currentUser()`), which the hub resolves for the reader
+  before it asks the registered function. No function nests deeper than that one step. The list functions of the
+  grammar's list need no other kind: those of sprints take none or a code, those of a task's children and links a
+  task, and what a person watches a person - so a later package only registers its function.
 - **The form of a hub field** is one SQL expression over the task row (`hub.task t`): one value per task. A relation
   with many values per task - the watchers of a task, its sprints, its children - is no field; the package of its
   data offers it as a list function that answers the tasks of the relation and stands after `IN` and `NOT IN` of
@@ -504,7 +535,11 @@ their routes, commands and options, tests.
   from its start), and a client compares the millisecond time of the row with `i` cut to milliseconds, which is the
   same. An order by a time orders by the stored time cut to milliseconds; within one millisecond the task ID
   decides, at the hub and in a client alike.
-- **The time zone of a request** is the parameter `tz` of the three routes, an IANA name; UTC without it. The agent
+- **The time zone of a request** is the parameter `tz` of the three routes: `UTC`, or the name of a zone of a
+  region of the zone database (`Europe/Zurich`, `America/Argentina/Buenos_Aires`, `Etc/GMT+2`); UTC without it.
+  No other name the zone database holds is taken - not `localtime` or `posixrules`, which are the zone of the
+  machine the hub runs on, not `Factory`, `posix/…`, `right/…`, an old name without a region (`US/Pacific`,
+  `CET`) or a path. The agent tool takes the same names (`--tz`, and the name of its machine's zone). The agent
   tool sends the zone of its machine (`TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC) or the
   one its option names, and every answer names the zone that was used.
 - **Split.** The top-level `AND` parts whose clauses are all over hub fields are the hub part; the others the client
@@ -519,7 +554,7 @@ their routes, commands and options, tests.
   `priority`, `assignee`, `reporter`, `state` on the base -, and answer `groups`, the tasks `total` counts per value,
   from the same statement as the counters: at most 200 values, and whether those are all.
 - **Bounds.** The parameter at most 8192 characters; a tree 8 nodes deep, 50 clauses, 100 values of a list, 3 order
-  fields, 4 arguments; a query text 4000 characters; a day in the years 1900 to 2999; a duration five digits.
+  fields, 4 arguments; a query text 4000 characters; a day and an instant in the years 1900 to 2999; a duration five digits.
 - **Refusals.** The hub: `400 request_invalid` with the pointer of the place inside the parameter, `/tz`, `/group`,
   `/order` (an order of the tree beside the parameter `order`), `/query/order` (a counter with an order), `/before` (a
   cursor of another order). The parser: `too_long`, `too_deep`, `too_many`, `character`, `string_open`,
@@ -840,6 +875,13 @@ pull request #914. The names below are that pull request's; they are on `develop
     fixed kinds, none of a feature, and a test keeps every other module from naming one.
   - The agent tool names a kind of a feature only in a command of that feature, which asks the switch first
     (`agent_platform.work`); the runner names only the kinds of its own consumers, none of a feature.
+  - Every place of the hub that takes the name of an event kind from a request asks one function, `served` of
+    `agent_hub.events.store`: the read of a scope's events (`kinds` of `GET /v1/scopes/{scope}/events`, also for
+    a support person and an agent) and the device pull (`kinds` of `GET /v1/device/pull`). An event that is
+    written names its kind in its header and passes the same gate in the event store, whichever route carries
+    it. The hub has no other such place: the live stream takes no kind (it carries the events that are stored,
+    and none of a switched-off kind is stored anew), the audit routes filter by action, the backup takes whole
+    tables, and no route of subscriptions, exports or administration takes the name of an event kind.
   - The gate is one per hub process (`configure` of `agent_hub.events.store`), set when the app is built, like the
     registry of the task fields (`agent_hub.tasks.fields`): a second app built in the same process replaces it. A
     hub process runs one app; the tests set the gate per test.

@@ -30,7 +30,8 @@ host of its public URL (ADR-758 section 1), against which the runner's and the h
 (`tests/platform/test_environment_twin.py`, `contracts/changes/WM-01.md`). `query/` holds the shared vectors of the
 query language (ADR-906 section 6, `contracts/changes/WM-10.md`): `parse.json` (a text and its tree or refusal),
 `split.json` (resolving and splitting with the names of one organization), `evaluate.json` (rows and the cases that
-select them) and `days.json` (the rule of days), read by the hub's tests
+select them), `days.json` (the rule of days) and `values.json` (the values at their edges, taken or refused),
+read by the hub's tests
 (`tests/platform/hub/tasks/test_query_vectors.py`), the agent tool's (`tests/platform/tool/test_taskquery.py`,
 `test_queryplan.py`) and the web client's parser. `features/kinds.json` holds the event kinds of a feature (ADR-906
 section 11) and the kinds the web client names in its pull after `resync` for a hub with the features on and off,

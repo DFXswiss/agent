@@ -1769,7 +1769,8 @@
    "MARKED_MAX": "answer"
   },
   "src/agent_hub/tasks/days.py": {
-   "DAY_MAX": "integer"
+   "DAY_MAX": "integer",
+   "INSTANT_MAX": "integer"
   },
   "src/agent_hub/tasks/query.py": {
    "CURSOR_MAX": "size",

@@ -48,9 +48,6 @@ IN, NOT_IN, EMPTY, NOT_EMPTY = "in", "not_in", "empty", "not_empty"
 ORDERED = (LT, LE, GT, GE)
 NUMBER_MAX = 2**53 - 1
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-TIME_RE = re.compile(
-    r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z"
-)
 STATUSES = ("todo", "inProgress", "completed")
 URGENCIES = ("low", "normal", "high", "urgent")
 STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
@@ -272,7 +269,7 @@ def _task(value: Mapping[str, Any], name: str) -> Any:
     raise PlanError("value", name)
 
 
-def _function(value: Mapping[str, Any], *, as_list: bool, kind: str) -> dict[str, Any]:
+def _function(value: Mapping[str, Any], *, as_list: bool, kind: str, names: Names) -> dict[str, Any]:
     """A function of the tree in its resolved form: known, of the wanted form and kind, its arguments in form."""
     written = str(value["fn"])
     name = _FUNCTION_NAMES.get(written)
@@ -291,6 +288,8 @@ def _function(value: Mapping[str, Any], *, as_list: bool, kind: str) -> dict[str
                 args.append(_duration(item, name))
             elif wanted == TASK:
                 args.append(_task(item, name))
+            elif wanted == USER:
+                args.append(_person(item, name, names))
             else:
                 args.append(_code(_text_of(item, name), entry.codes, name))
         except PlanError:
@@ -298,28 +297,41 @@ def _function(value: Mapping[str, Any], *, as_list: bool, kind: str) -> dict[str
     return {"fn": name, "args": args}
 
 
-def _moment(value: Mapping[str, Any], name: str) -> Any:
-    """A value where a time or a day stands: a day, an instant, now moved by a duration, a function of the day."""
+def _person(value: Mapping[str, Any], name: str, names: Names) -> Any:
+    """A person where a function takes one: a function without arguments that answers a person (`currentUser()`),
+    else a user ID or the one member of that name - the hub's form of the argument kind `user`."""
     if "fn" in value:
-        return _function(value, as_list=False, kind=TIME)
+        if value["args"]:
+            # the hub takes a function without arguments here: nothing nests deeper than this one step
+            raise PlanError("function_args", name)
+        return _function(value, as_list=False, kind=USER, names=names)
+    return names.id_of("people", _text_of(value, name), name)
+
+
+def _moment(value: Mapping[str, Any], name: str, names: Names) -> Any:
+    """A value where a time or a day stands: a day, an instant, now moved by a duration, a function of the day. A
+    day and an instant are accepted only when they are a day and an instant of the calendar inside the bounds the
+    hub accepts (`querydays.parse_day`, `parse_instant`): whatever is computed from an accepted value exists."""
+    if "fn" in value:
+        return _function(value, as_list=False, kind=TIME, names=names)
     if "duration" in value:
         return _duration(value, name)
     text = value.get("date", value.get("string"))
-    if isinstance(text, str) and (querydays.parse_day(text) is not None or TIME_RE.fullmatch(text)):
+    if isinstance(text, str) and (querydays.parse_day(text) is not None or querydays.parse_instant(text) is not None):
         return text
     raise PlanError("value", name)
 
 
 def _hub_value(value: Mapping[str, Any], entry: Field, name: str, names: Names) -> Any:
     if entry.kind == TIME:
-        return _moment(value, name)
+        return _moment(value, name, names)
     if entry.kind == TASK:
         return _task(value, name)
     if entry.kind == NUMBER:
         # the number of a task is also written as its handle (`number = #12`)
         return _task(value, name)["number"] if "handle" in value and name == "number" else _integer(value, name)
     if entry.kind == USER and "fn" in value:
-        return _function(value, as_list=False, kind=USER)
+        return _function(value, as_list=False, kind=USER, names=names)
     text = _text_of(value, name)
     if entry.kind == CODE:
         return _code(text, entry.codes, name)
@@ -343,14 +355,14 @@ def _option(definition: Mapping[str, Any], text: str, name: str) -> str:
     return found[0]
 
 
-def _custom_value(value: Mapping[str, Any], definition: Mapping[str, Any], name: str) -> Any:
+def _custom_value(value: Mapping[str, Any], definition: Mapping[str, Any], name: str, names: Names) -> Any:
     kind = definition["type"]
     if kind == "integer":
         return _integer(value, name)
     if kind == "date":
-        found = _moment(value, name)
-        if isinstance(found, str) and TIME_RE.fullmatch(found):
-            raise PlanError("value", name)
+        found = _moment(value, name, names)
+        if isinstance(found, str) and querydays.parse_day(found) is None:
+            raise PlanError("value", name)  # an instant: a date field holds days
         return found
     text = _text_of(value, name)
     if kind == "bool":
@@ -378,7 +390,7 @@ def _leaf(node: Mapping[str, Any], names: Names) -> dict[str, Any]:
 
     def one(value: Mapping[str, Any]) -> Any:
         if definition is not None:
-            return _custom_value(value, definition, name)
+            return _custom_value(value, definition, name, names)
         if entry.kind == TEXT:
             return _text_of(value, name)
         if entry.kind == LABELS:
@@ -388,7 +400,11 @@ def _leaf(node: Mapping[str, Any], names: Names) -> dict[str, Any]:
     if "list" in node:
         if entry.evaluator != HUB:
             raise PlanError("function_form", name)
-        return {"field": resolved_field, "op": op, "list": _function(node["list"], as_list=True, kind=entry.kind)}
+        return {
+            "field": resolved_field,
+            "op": op,
+            "list": _function(node["list"], as_list=True, kind=entry.kind, names=names),
+        }
     if "values" in node:
         return {"field": resolved_field, "op": op, "values": [one(value) for value in node["values"]]}
     if "value" in node:
@@ -600,12 +616,23 @@ def row_problem(row: Mapping[str, Any]) -> str | None:
         if entry.kind == NUMBER:
             fits = type(held) is int
         elif entry.kind == TIME:
-            fits = isinstance(held, str) and TIME_RE.fullmatch(held) is not None
+            fits = isinstance(held, str) and _row_time(held) is not None
         else:
             fits = isinstance(held, str)
         if not fits:
             return name
     return None
+
+
+def _row_time(text: str) -> datetime | None:
+    """The time of a task row: a text of the API's time form that names an instant of the calendar, else None. A row
+    holds whatever time the hub stored - it is not bound to the years of a query's values."""
+    if querydays.INSTANT_RE.fullmatch(text) is None:
+        return None
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
 
 
 def _texts(held: Any) -> list[str]:
@@ -632,7 +659,7 @@ def _held_matches(entry: Field, held: Any, leaf: Mapping[str, Any], row: Mapping
     if entry.kind == CODE:
         return held in accepted_codes(entry.codes, op, wanted)
     if entry.kind == TIME:
-        return _time_matches(datetime.fromisoformat(held), op, wanted[0], reader)
+        return _time_matches(cast(datetime, _row_time(held)), op, wanted[0], reader)
     if entry.kind == TASK:
         named = any(row.get("number") == ref["number"] if isinstance(ref, dict) else held == ref for ref in wanted)
         return named == (op in (EQ, IN))

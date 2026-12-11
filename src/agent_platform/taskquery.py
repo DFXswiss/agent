@@ -113,6 +113,10 @@ def tokens(text: str) -> list[Token]:
     """The tokens of a query text, ending with the end token."""
     if len(text) > MAX_TEXT:
         raise QueryError("too_long", MAX_TEXT)
+    lone = next((index for index, char in enumerate(text) if "\ud800" <= char <= "\udfff"), None)
+    if lone is not None:
+        # half of a surrogate pair is no character of a text: nothing could store, seal or send it (also in a string)
+        raise QueryError("character", lone)
     found: list[Token] = []
     index = 0
     while index < len(text):

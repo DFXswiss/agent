@@ -260,6 +260,8 @@ def stored_filter(body: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
     if not isinstance(shared, bool) or not isinstance(query, str) or len(query) > QUERY_MAX:
         return None
+    if any("\ud800" <= char <= "\udfff" for char in name + query):
+        return None  # half of a surrogate pair (a JSON escape can hold one): no text this client could seal again
     if not isinstance(body.get("deleted", False), bool):
         return None
     return {"name": name, "shared": shared, "query": query, "deleted": body.get("deleted") is True}
@@ -367,7 +369,8 @@ def _write(account: Account, org: str, filter_id: str, entry: Mapping[str, Any],
 
 def _checked_name(name: str) -> str:
     text = name.strip()
-    if NAME_RE.fullmatch(text) is None:
+    if NAME_RE.fullmatch(text) is None or any("\ud800" <= char <= "\udfff" for char in text):
+        # one line of at most 100 characters; half of a surrogate pair is no character a filter could be sealed with
         raise invalid("filter_name_invalid")
     return text
 
@@ -471,7 +474,9 @@ def register(tree: Tree) -> None:
     what = sub.add_mutually_exclusive_group(required=True)
     what.add_argument("--query", help="the query text, at most 4000 characters")
     what.add_argument("--filter", help="a saved filter of the organization (its ID or name)")
-    sub.add_argument("--tz", help="the time zone for the days of the query, an IANA name (default: this machine's)")
+    sub.add_argument(
+        "--tz", help="the time zone for the days of the query: UTC or a region's zone (default: this machine's)"
+    )
     sub.add_argument("--state", choices=sessions.TASK_STATES, help="only tasks in this state of their agent")
     sub.add_argument(
         "--group-by",

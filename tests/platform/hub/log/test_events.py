@@ -50,7 +50,8 @@ def test_rights_per_rule(main_log: verify.VerifiedLog) -> None:
     assert events.has_right(events.kind_rule("session.output", "wg", "device"), state, device)
     assert not events.has_right(events.kind_rule("session.output", "wg", "device"), state, {**device, "scope_id": W0})
     # the org kinds every member writes (topic.profile, ADR-107; topic.fields, label.profile, view.profile, ADR-455)
-    for kind in ("topic.profile", "topic.fields", "label.profile", "view.profile"):
+    # and the saved filter of the query language (filter.profile, ADR-906 section 6)
+    for kind in ("topic.profile", "topic.fields", "label.profile", "view.profile", "filter.profile"):
         rule = events.kind_rule(kind, "org", "user")
         assert events.has_right(rule, state, header)
         assert not events.has_right(rule, state, {**header, "author": pid("nobody")})

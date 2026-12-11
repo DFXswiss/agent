@@ -6806,7 +6806,7 @@
     },
     "query_call": {
       "type": "object",
-      "description": "A function of the query language with its arguments (contracts/query/fields.json, functions): a duration, a task (its ID or {number}) or a code.",
+      "description": "A function of the query language with its arguments (contracts/query/fields.json, functions): a duration, a task (its ID or {number}), a code, or a person - a user ID, or {fn} of a function without arguments that answers a person.",
       "properties": {
         "fn": {
           "type": "string",
@@ -6827,6 +6827,9 @@
               },
               {
                 "$ref": "#/$defs/query_task"
+              },
+              {
+                "$ref": "#/$defs/query_call"
               }
             ]
           }

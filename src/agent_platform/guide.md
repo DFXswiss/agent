@@ -504,8 +504,9 @@ followed by `ORDER BY <field> ASC|DESC`:
 
 ```sh
 agent-platform task search --org <org_id> --query "assignee = currentUser() AND status != completed ORDER BY priority DESC"
-# --wg <wg_id> instead of --org: one workgroup; --tz <IANA zone>: the days of the query (default: this machine's zone,
-# the answer names it as tz); --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state:
+# --wg <wg_id> instead of --org: one workgroup; --tz <zone>: the days of the query - UTC or a region's zone such as
+# Europe/Zurich (default: this machine's zone, the answer names it as tz); an instant is written
+# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state:
 # also the hub's count per value (a query without a client part)
 # fields the hub evaluates: task (#12 or an ID), number, workgroup, topic (project), status, priority (urgency),
 #   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation
