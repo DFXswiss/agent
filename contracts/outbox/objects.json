@@ -4942,7 +4942,7 @@
     },
     "body_session_wait": {
       "type": "object",
-      "description": "the model-quota wait of a session (KOR-50, ADR-081 sections 3 and 4): when it continues by itself (null clears the wait) and whether DFX access would be available but the crossing rule bars it; the hub keeps the newest report by `at` and accepts it only from the device the session runs on. With cause github_quota (HOT-52, only towards a hub with model_fallback.api 3 or more) it is instead the earliest end of the GitHub quota waits of the session's operations, kept apart from the model-quota wait; dfx_choice is then false",
+      "description": "the model-quota wait of a session (KOR-50, ADR-081 sections 3 and 4): when it continues by itself (null clears the wait) and whether DFX access would be available but the crossing rule bars it; the hub keeps the newest report by `at` and accepts it only from the device the session runs on. With cause github_quota (HOT-52, only towards a hub with model_fallback.api 3 or more) it is instead the earliest end of the GitHub quota waits of the session's operations, kept apart from the model-quota wait; dfx_choice is then false. With cause model_retry (FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more) it is instead the time the platform continues by itself the turn a model rate limit, an overload or a server error ended (null: no such continuation is due any more: it was handed over, a prompt took the turn on or the platform gave up), kept apart from both other waits; dfx_choice is then false",
       "properties": {
         "session_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -4964,7 +4964,8 @@
           "type": "string",
           "enum": [
             "model_quota",
-            "github_quota"
+            "github_quota",
+            "model_retry"
           ],
           "description": "what the session waits for; absent: model_quota"
         },
@@ -5107,7 +5108,7 @@
       ]
     },
     "body_access_observation": {
-      "description": "what the gateway of a session observed of its model access (ADR-818 section 6): the provider's answer to a request the session sent on the access of its order seq - 401 or 403 (the credential was refused), 429 (a limit), 402 (the per-device DFX key reached its limit) or model_not_in_plan (the access does not cover the requested model, then with model). The runner reports the fact and marks nothing; the hub keeps the limits and decides again. at is the device time",
+      "description": "what the gateway of a session observed of its model access (ADR-818 section 6): the provider's answer to a request the session sent on the access of its order seq - 401 or 403 (the credential was refused), 429 (a limit), 402 (the per-device DFX key reached its limit) or model_not_in_plan (the access does not cover the requested model, then with model). The runner reports the fact and marks nothing; the hub keeps the limits and decides again. at is the device time. A 429 may carry retry_after (the provider's Retry-After in seconds; FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more)",
       "oneOf": [
         {
           "type": "object",
@@ -5124,12 +5125,43 @@
               "enum": [
                 "401",
                 "403",
-                "429",
                 "402"
               ]
             },
             "at": {
               "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "session_id",
+            "seq",
+            "status",
+            "at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "seq of the access order (sessions[].access) the request was sent under"
+            },
+            "status": {
+              "type": "string",
+              "const": "429"
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "retry_after": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999999999,
+              "description": "FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more: the provider's Retry-After of this 429 in whole seconds (the guest's usage.retry_after); a wait longer than the hub's streak window marks the access used up until at + retry_after, at most 8 days (the longest limit of a subscription); a later reading that shows the access free ends that mark"
             }
           },
           "required": [

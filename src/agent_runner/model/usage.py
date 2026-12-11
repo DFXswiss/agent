@@ -72,7 +72,7 @@ from psycopg import AsyncConnection
 from agent_runner.billing import state as billing
 from agent_runner.credentials import acting
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.model import access, limits, merge, operator, orders, revocation, served
+from agent_runner.model import access, limits, merge, operator, orders, retry, revocation, served
 from agent_runner.prompts import hub_queue
 from agent_runner.quota import after_limit
 from agent_runner.sessions.journal import ANSWERED, MAX_COUNT, JournalRecordInvalid, context_fact
@@ -134,6 +134,18 @@ def _provider_cost(body: Mapping[str, Any]) -> int:
     if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not 0 <= cost < 1e9:
         raise JournalRecordInvalid("usage")
     return round(cost * 1_000_000)
+
+
+def _order_of(env: Any, session_id: str) -> int | None:
+    """The `seq` of the access order a request of the session was sent under: the order its gateway holds, else - the
+    gateway holds none known to this daemon, e.g. after a restart until the next provisioning - the session's newest
+    order the device state lists; None when neither is known (the provider's wait is then never released early,
+    `model.retry._released`)."""
+    held = None if env.context is None else orders.memory(env.context).held.get(session_id)
+    if held is not None or not orders.obeys(env.desired):
+        return held
+    listed = orders.listed(env.desired).get(session_id)
+    return None if listed is None else listed.seq
 
 
 def usage_item(session: LocalSession, body: Mapping[str, Any], catalog: Any, last: tuple[int, int] | None) -> Any:
@@ -203,6 +215,11 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
         await context_fact(journal, conn, session, ANSWERED, record)
     # the hub keeps the limits (ADR-818 section 6): the fact goes to it, and this device marks nothing
     await orders.observed(journal.env, conn, session.id, body, record.ts)
+    # the provider's own time for a request it refused: the turn it ends is not continued before it while the session
+    # stays on the access of the order the gateway holds (`model.retry`); an answered request after it shows that the
+    # refusal did not end the turn, and its time is forgotten
+    retry.note(journal.env, session.id, body.get("retry_after"), _order_of(journal.env, session.id))
+    retry.answered(journal.env, session.id, body.get("status"), body.get("retry_after"))
     if session.model_access == "subscription":
         context = journal.env.context
         stamp = access.provisions(context).stamps.get(session.id) if context is not None else None

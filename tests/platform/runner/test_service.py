@@ -5,6 +5,7 @@ from __future__ import annotations
 import getpass
 import os
 import plistlib
+import pwd
 import stat
 import subprocess
 import sys
@@ -57,6 +58,9 @@ def test_install_under_pytest_writes_into_home_without_launchctl(
     assert env_vars["PATH"] == "/usr/bin:/bin"
     assert env_vars["AGENT_RUNNER_VM_PREFIX"] == "wp-run01-"
     assert env_vars["AGENT_RUNNER_HUB_URL"] == "http://127.0.0.1:9"
+    # the runner account's home: a command with exactly this environment (`env -i` of the release script) finds
+    # `~/.lima` as the daemon does (a platform device, 2026-12-10)
+    assert env_vars["HOME"] == str(captured.host.account("runneruser").home)
     assert "PYTEST_CURRENT_TEST" not in env_vars
     assert "SUDO_USER" not in env_vars
     assert stat.S_IMODE(path.stat().st_mode) == 0o644
@@ -65,6 +69,10 @@ def test_install_under_pytest_writes_into_home_without_launchctl(
     # Re-install replaces the plist atomically and leaves no temporary file.
     service.install(cfg, captured.host, user="other")
     assert read_plist(path)["UserName"] == "other"
+    assert read_plist(path)["EnvironmentVariables"]["HOME"] == str(captured.host.account("other").home)
+    with pytest.raises(RunnerError) as refused:
+        service.plist_data(cfg, captured.host, "ghost")  # no such account
+    assert refused.value.code == "service_user_invalid"
     assert sorted(p.name for p in runner_home.iterdir()) == ["log", "swiss.dfx.agent-runner.plist"]
     assert service.uninstall(cfg, captured.host) is True
     assert not path.exists()
@@ -296,6 +304,7 @@ def test_account_lookup_and_chown(tmp_path: Path) -> None:
     me = host_module.lookup_account(getpass.getuser())
     assert me is not None
     assert me.uid == os.getuid()
+    assert me.shell == pwd.getpwuid(os.getuid()).pw_shell  # the login shell launchd sets as `SHELL`
     assert host_module.lookup_account("agent-runner-no-such-account") is None
     target = tmp_path / "f"
     target.write_text("x", encoding="utf-8")

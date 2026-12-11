@@ -15,7 +15,8 @@ OpenClaw) and inline code (`<code>`, also triple backticks on one line, as nanob
 aligned text table in `<pre>` (nanobot); then the text is escaped (`&`, `<`, `>`), so nothing the orchestrator
 writes becomes a tag of its own; then headings (`#` to `######`, bold, as nanobot), quotes (`>` lines, one
 `<blockquote>` per run of lines, as OpenClaw), links `[label](url)` (only `http`, `https`, `tg`, `mailto` and
-`tel`, as OpenClaw: any other target keeps only its label), bold (`**`, `__`), italic (`*`, `_`, not inside a word,
+`tel`, as OpenClaw: any other target keeps only its label; an address written as it is stays as it is, without
+emphasis inside it), bold and italic (`***`, `___`), bold (`**`, `__`), italic (`*`, `_`, not inside a word,
 so `snake_case` stays), strikethrough (`~~`), and list items (`-`, `*`, `+` become `•` with their indentation kept, so
 nested lists stay nested; numbered items stay as written). A text that mixes these in a way Telegram cannot parse is
 sent as written (above).
@@ -70,8 +71,17 @@ _TABLE_RULE_RE = re.compile(r"^:?-+:?$")
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 _ONE_LINE_FENCE_RE = re.compile(r"```([^`\n]+)```")
 """Code between triple backticks on one line (nanobot's `_INLINE_FENCE_RE` for one line): inline code."""
-_HEADING_RE = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
+_HEADING_RE = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", re.MULTILINE)
+"""A heading; a closing run of `#` counts only after a space (CommonMark), so `# C#` keeps its `#`."""
 _LINK_RE = re.compile(r"\[([^\]\n]+)\]\(([^()\s]+)\)")
+_BARE_ADDRESS_RE = re.compile(r"(?<![\w(\"'=/])(?:https?://|tg://)[^\s<>()\[\]`\x00*]*[^\s<>()\[\]`\x00*_.,;:!?]")
+"""An address written as it is (not the target of a link): kept out of the emphasis rules, so `_` inside it stays. It
+ends before a space, a bracket, a backtick, held code (`_HOLD`), a `*`, and before trailing `_` or punctuation, so
+emphasis or code written right after it still applies."""
+_BOLD_ITALIC_RE = (
+    re.compile(r"(?<!\*)\*\*\*(?=[^\s*])(.+?)(?<=[^\s*])\*\*\*(?!\*)"),
+    re.compile(r"(?<![\w_])___(?=[^\s_])(.+?)(?<=[^\s_])___(?![\w_])"),
+)
 _BOLD_RE = (re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*"), re.compile(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)"))
 _ITALIC_RE = (
     re.compile(r"(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![\w*])"),
@@ -245,7 +255,10 @@ def html(text: str) -> str:
     # a heading is bold as a whole: its own bold marks would nest `<b>` in `<b>`
     text = _HEADING_RE.sub(lambda found: "<b>" + re.sub(r"\*\*|__", "", found.group(1)) + "</b>", text)
     text = _quotes(text)
-    text = _LINK_RE.sub(_link(held), text)
+    text = _LINK_RE.sub(_link(held), text)  # first: an address inside a link's target stays the target
+    text = _BARE_ADDRESS_RE.sub(lambda found: held.hold(found.group(0)), text)
+    for pattern in _BOLD_ITALIC_RE:  # before bold and italic, which would nest them the wrong way round
+        text = pattern.sub(r"<b><i>\1</i></b>", text)
     for pattern in _BOLD_RE:
         text = pattern.sub(r"<b>\1</b>", text)
     text = _BULLET_RE.sub(r"\1• ", text)

@@ -55,7 +55,9 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    whose message says the prompt is too long for the model's context window (``overflow_of``) is journaled as the fact
    ``guest.error context_overflow``; the hub decides what follows (``agent_hub.sessions.overflow``). The first
    accepted request of the agent's own loop after it - and after the process started - carries
-   ``context_answered: true`` in its ``usage`` (``_journal_usage``): the conversation fit again.
+   ``context_answered: true`` in its ``usage`` (``_journal_usage``): the conversation fit again. An error answer
+   of the provider with a ``Retry-After`` of whole seconds adds them as ``retry_after`` (``provider_wait``; FIX-02
+   amendment 2026-12-11: the runner continues a turn a rate limit ended not before that time).
 
 ``count_tokens`` goes the same way but writes no ``usage`` (it bills nothing and would distort the context figure of
 the latest request, 05 §10.4). ``HEAD|GET /model/api/hello`` answers 200 locally without a token. Every other path under
@@ -106,6 +108,8 @@ EVENT_TYPE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """The ``type`` of an event of a window answer that the gateway re-serializes (``window_stream``)."""
 MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 REQUEST_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+WHOLE_SECONDS_RE = re.compile(r"[0-9]{1,9}")
+"""A ``Retry-After`` the journal takes: whole seconds (a date or anything else is left out)."""
 PROVIDER_RE = re.compile(r"[ -~]{1,64}")
 COUNT_MAX = 9007199254740991
 # Response headers that the gateway sets itself or that only describe the upstream connection.
@@ -141,6 +145,12 @@ def anthropic_error(status: int, error_type: str, message: str, headers: dict[st
     response = json_response({"type": "error", "error": {"type": error_type, "message": message}}, status)
     response.headers.update(headers or {})
     return response
+
+
+def provider_wait(value: str | None) -> int | None:
+    """The seconds of a provider's ``Retry-After`` header; None without one or for another form (an HTTP date)."""
+    text = (value or "").strip()
+    return int(text) if WHOLE_SECONDS_RE.fullmatch(text) else None
 
 
 def session_token(headers: Message, *, api_key: bool) -> str | None:
@@ -281,6 +291,8 @@ class UsageMeter:
     `MAX_USAGE_JSON`; for a window answer also data that does not parse): what it held is unknown."""
     window: bool = False
     """The answer of a window request (`Gateway._gate`): every event is read and checked for a tool call."""
+    provider_wait: int | None = None
+    """The seconds of the provider's ``Retry-After`` (``provider_wait``), journaled with an error answer."""
     _buffer: bytearray = field(default_factory=bytearray)
     _skipping: bool = False
     _overflow: bool = False
@@ -619,6 +631,7 @@ class Gateway:
                 if name.lower() not in RESPONSE_DROPPED:
                     headers[name] = f"{headers[name]}, {value}" if name in headers else value
             meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"), window=call.window)
+            meter.provider_wait = provider_wait(upstream.getheader("Retry-After"))
             # The answer keeps the slot until it ended (``Gateway._finish``), also while the rest is read on.
             relay = self._relay(connection, upstream, call, credential=credential, meter=meter, slot=slot)
             if call.window:
@@ -938,6 +951,8 @@ class Gateway:
             body["cost_usd"] = meter.cost
         if meter.refusal is not None and status >= 400:
             body["refusal"] = meter.refusal
+        if meter.provider_wait is not None and status >= 400:
+            body["retry_after"] = meter.provider_wait
         return self._journal_usage(call, status, body)
 
     def _append(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:

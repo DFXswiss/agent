@@ -632,3 +632,52 @@ def test_the_compaction_addon_calls_the_control_process(context: ControlContext)
         ("turn.compaction", {"session_id": SESSION_ID, "open": False}),
     ]
     assert compaction.ADDON.events == frozenset({"PreCompact", "PostCompact"})
+
+
+REJECTED_429 = (
+    "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later."
+)
+"""The text a session ended its turn with on 2026-12-10 and then sat idle until a person wrote again."""
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        # the hook body of that turn: the class Claude Code names wins
+        (
+            {"error": "rate_limit", "error_details": "429 Too Many Requests", "last_assistant_message": REJECTED_429},
+            "rate_limit",
+        ),
+        # without a known class, the text that names the HTTP 429 makes it a rate limit
+        ({"error": "unknown", "last_assistant_message": REJECTED_429}, "rate_limit"),
+        ({"last_assistant_message": REJECTED_429}, "rate_limit"),
+        ({"error": "something_new", "error_details": "429 Too Many Requests"}, "rate_limit"),
+        ({"error": "unknown", "error_details": "HTTP 429"}, "rate_limit"),
+        ({"error": "unknown", "error_details": "http 429"}, "unknown"),
+        # a status field of 429
+        ({"error": 429, "status": 429}, "rate_limit"),
+        ({"status_code": "429"}, "rate_limit"),
+        ({"status": True, "status_code": 4290}, "unknown"),
+        # the digits alone, or inside another token, are no HTTP 429
+        ({"error": 429, "error_details": "429"}, "unknown"),
+        ({"error": "unknown", "last_assistant_message": "request req_429 failed (4290)"}, "unknown"),
+        ({"error": "unknown", "last_assistant_message": "HTTP 4290 or XHTTP 429 or 1429 Too Many"}, "unknown"),
+        ({"error": "unknown", "last_assistant_message": "id-429 Too Many"}, "unknown"),
+        # a known class keeps its own meaning, and a number that only contains 429 is no 429
+        ({"error": "overloaded", "last_assistant_message": REJECTED_429}, "overloaded"),
+        ({"error": "unknown", "last_assistant_message": "API Error: 4290 tokens over the limit"}, "unknown"),
+        ({"error": "unknown", "error_details": 429, "last_assistant_message": ["429"]}, "unknown"),
+        (None, "unknown"),
+    ],
+)
+def test_the_error_class_of_a_rejected_429(body: dict[str, Any] | None, expected: str) -> None:
+    assert idle.stop_error(body) == expected
+
+
+def test_the_real_429_text_ends_the_turn_as_a_rate_limit(
+    context: ControlContext, hooks: HookClient, manager: sessions.SessionManager
+) -> None:
+    put(context, "working")
+    body = hook_body("StopFailure", session_id=CLAUDE_ID, error="unknown", last_assistant_message=REJECTED_429)
+    assert hooks.post("StopFailure", body).status == 200
+    assert states(context) == [{"state": "idle", "claude_session_id": CLAUDE_ID, "stop_error": "rate_limit"}]
