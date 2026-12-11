@@ -44,7 +44,8 @@ Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the
 
 ### 1. A working mode, chosen like every other
 
-- Catalogue entry `monitor` (`contracts/modes/monitor.json`, not a test mode). Its operations are `monitor.set_check`,
+- Catalogue entry `monitor` (`contracts/modes/monitor.json`). Until P2 it is listed only on hubs configured for
+  tests (`test: true`, §11); from P2 on it is offered everywhere. Its operations are `monitor.set_check`,
   `monitor.result`, `monitor.mute` and `monitor.configure` (§8), and its brief is the harness section "Working mode:
   monitor". It needs no other mode and no access of ADR-098 §7. The data reads of a check are the session's own
   operations `dfx.debug` and `loki.query`, with their own releases.
@@ -89,7 +90,9 @@ Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the
   (`PUT /v1/tasks/{task}/monitor`, §8), and so does the session (`monitor.configure`). The time limit of a run is
   min(interval / 2, 120 s).
 - **The hub decides when a run is due**: a monitor that is `running`, `degraded` or `stale`, whose mode is on and
-  whose check has a version is due at `last_started_at + interval`. A run is ordered while its task's main session is
+  whose check has a version is due at `last_started_at + interval`, and at once before its first run and after a
+  person's resume that came after its last start (`cap_since`, §6); `last_started_at` is always the time a run was
+  really ordered. A run is ordered while its task's main session is
   live on a device; the job `monitor.sweep` decides every 15 s. The section `monitor` of `GET /v1/device/state` lists
   for the device the runs it is to execute: `{task_id, run_id, session_id, check_version, timeout_s, ordered_at}`. The run is a row of `hub.monitor_run` in the state `ordered`,
   with its ID drawn by the hub. While the task has no live main session (it ended, for example because its runtime was
@@ -129,7 +132,9 @@ For each reported hit the hub compares its `digest` with the monitor's hits that
   as told. The mute is carried into a new opening of the same digest, which then counts as told as well; after the
   mute ended, a change or its clear wakes the session again. An acknowledged hit wakes no more for a change; its clear is told.
 - A wake that is cancelled (the mode went off, the task was closed) told nothing: every hit it told gets back the
-  mark it had before (`told_before`); quiet hits are never touched.
+  newest mark no cancelled wake set - its last delivered or still valid telling, a quiet mark, or none - however many
+  wakes are cancelled together (each telling is kept with the mark it replaced, `hub.monitor_tell`, §9); quiet
+  marks are never touched.
 
 The hub keeps per hit when a wake told the session of it (`told_at`). A hit that wakes stays **untold** until a wake
 tells it: a new open hit, an open hit changed since it was told, a hit cleared after it was told. A quiet hit (`info`,
@@ -174,7 +179,8 @@ run:
 - **Pause and resume by a person** (`paused`, reason `person`): `PUT /v1/tasks/{task}/monitor {paused}` and
   `agent-platform task pause|resume --task ID`. A paused monitor orders no run and no wake. Open hits stay open. A
   person's pause of a monitor a cap paused takes over (reason `person`), so the new UTC day does not resume it. Resume
-  ends every pause, orders the next run at once and starts the wake cap's window afresh.
+  ends every pause, orders the next run at once and starts the wake cap's window afresh; when the cost of the day
+  reached the daily cost cap, the cap counts afresh from the resume, so the next sweep does not pause it again.
 - Switching the mode off or closing the task ends the monitor (`off`, §1). A closed task is never placed again for a
   run.
 
@@ -245,10 +251,12 @@ with rows in `agent-parity.md`. The web shows the monitor's state, last run, las
   Every run is kept (E-66). The size is bounded by the interval (at most 1440 rows per monitor and day, a few hundred
   bytes each without hits).
 - `hub.monitor_hit (id, task_id, digest, fingerprint, severity, state open|cleared, opened_run, changed_run,
-  cleared_run, opened_at, changed_at, cleared_at, acked, muted_until, told_at)`. A cleared hit keeps its row. A new
-  opening is a new row.
+  cleared_run, opened_at, changed_at, cleared_at, acked, muted_until, told_at, told_wake)`. A cleared
+  hit keeps its row. A new opening is a new row.
 - `hub.monitor_wake (id, task_id, run_id, kind hits|degraded, new_hits, changed_hits, cleared_hits, ordered_at,
-  delivered_at, delivered_by, cancelled_at)`; P3 adds `hub.monitor_notice (id, task_id, owner_id, event, ordered_at,
+  delivered_at, delivered_by, cancelled_at)`.
+- `hub.monitor_tell (wake_id, hit_id, task_id, before_at, before_wake, told_at)`: every telling of a hit by a wake
+  with the mark it replaced (§4). Append-only. P3 adds `hub.monitor_notice (id, task_id, owner_id, event, ordered_at,
   delivered_at)`.
 - Audit: `monitor.update`, `monitor.state` (each change of the state with its reason and the state it replaced),
   `monitor.wake`, `monitor.run` and `monitor.delivered`; P2 adds `monitor.check_set`.
