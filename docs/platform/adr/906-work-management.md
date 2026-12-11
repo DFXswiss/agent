@@ -70,17 +70,18 @@ package named turns the text itself, in its own pull request (invariant 14).
 
 | Document | Its statement | Changed by | Package |
 |---|---|---|---|
-| ADR-107 §1 | a task's status is one of three codes | the codes become the category of a status of a workflow (section 1) | WM-02 |
-| ADR-108 (its summary); ADR-455 §5; ADR-642 §6 ("Kept, with the reason"); 06-web.md §5.1a; agent-parity.md, the rows of the task overview, the task dashboard and the table | the view switch "List \| Table \| Board" names its third mode "Board" | the mode stays and gets a label of its own once a status board exists (section 3) | WM-20 |
-| 06-web.md §5.1a | Home links to the task overview as "Dashboard of all tasks" | in the product "Dashboards" names the pages of gadgets, and the Home link takes the overview's name; documents that call the task overview the task dashboard are not renamed (section 7) | WM-24 |
+| ADR-107 §1; 03-api.md §4.6 (the task row's `status`); agents.md (the ticket commands) | a task's status is one of three codes | the codes become the category of a status of a workflow (section 1) | WM-02 |
+| ADR-108 (its summary, §3 and Consequences); ADR-455 §5; ADR-642 §6 ("Kept, with the reason"); 06-web.md §5.1a; agent-parity.md, the rows of the task overview, the task dashboard and the table | the view switch presents the rows as list, table or board ("List \| Table \| Board") and names its third mode "Board" | the mode stays and gets a label of its own once a status board exists (section 3) | WM-20 |
+| ADR-108 §3; 06-web.md §5.1a | Home links to the task overview as "Dashboard of all tasks" | in the product "Dashboards" names the pages of gadgets, and the Home link takes the overview's name; documents that call the task overview the task dashboard are not renamed (section 7) | WM-24 |
 | ADR-455 §5, §5a; 06-web.md §5.1a | the table sorts by every order but the hub's three over the loaded rows and counts its groups over the loaded rows | sorts and group counts over a hub value are the hub's; over a sealed value they stay as they are (invariant 7, D-906-11) | WM-25 |
 | ADR-642 §2; 06-web.md §12.1 | the navigation tree | gains the pages of work management (section 10) | each web package, for its page |
 | ADR-765, decision 2 | "The header holds the brand, the header items (credit, organization, bell, notices) and this entry, and no other link" | the header gains two actions, a search and "Create"; it still holds no navigation (section 10) | WM-18 |
 | The concept, [§2 point 6](../KONZEPT.md#k-2-b6) and [§12 point 1](../KONZEPT.md#k-12-b1); `01-requirements.md` R-2.10, R-12.2; `00-overview.md`, the glossary entry "Task"; `07-testing.md` E2E-08 | there is no project level | only if the owner decides D-906-1 for (a): a topic is shown as a project; the concept's part A keeps its wording and a rule of part B replaces the two statements | WM-18 for the requirements, the glossary and the tests |
 
-The table names every place of `docs/` on the base that states one of these, found by a search for each statement.
-Records of their time that repeat one – the acceptance record, decision notes, the status list of the concept –
-stay as they are.
+The table names the places a search of `docs/` on `develop` at `bfd65832` found for each statement; the package that
+changes a statement searches again when it does (`REVIEW.md`, "A changed rule, an old text") and turns every place it
+finds. Records of their time – acceptance, decisions, status files, and status rows such as K-16 of
+`01-requirements.md` – are not rewritten.
 
 Unchanged, although the design builds beside them: the tabs of the task page
 ([ADR-105](105-claude-code-view-as-task-default.md)) – the two columns of section 10 are the layout of its tab

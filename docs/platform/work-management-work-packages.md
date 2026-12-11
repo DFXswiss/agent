@@ -73,7 +73,7 @@ brackets, and no package carries anything its kind does not name.
 | WM-22 | web | The timeline with bars, arrows, zoom and editing; start and due date on the task page and in "Create". | §5, §10 |
 | WM-23 | web, hub (one setting of the person, with its command), agent tool (bulk edit) | Keyboard shortcuts with their central switch, the command palette, bulk edit in the web client and in the agent tool. | §10 |
 | WM-24 | web, contracts (one sealed kind), agent tool (dashboards) | Dashboards and gadgets in the web client and the agent tool, with the sealed kind that holds a dashboard; the label of the Home link to the task overview. | §7, §10 |
-| WM-25 | web, agent tool (list, history, import) | Tickets keep working: the existing table, its groups and filters, the history and the import know the new fields, in the web client and the agent tool. | Context (the statements of ADR-455 it changes), §12 (invariant 7) |
+| WM-25 | web, agent tool (list, history, import) | Tickets keep working: the existing table, its groups and filters, the history and the import know the new fields, in the web client and the agent tool. | Context (the statements it changes), §12 (invariant 7) |
 | WM-26 | acceptance | The end-to-end flows of section 6, the final screenshots, rule E-76 and its documents marked built. | all |
 
 ## 3. Dependencies
@@ -87,6 +87,7 @@ A package depends on another when it cannot be built or tested without what the 
 | | WM-10 | it registers the query fields of its columns |
 | WM-03 | WM-02 | a condition over the children joins the condition catalog; a topic move follows the status rule |
 | | WM-10 | the query fields of type, parent, epic and key |
+| | WM-01 | the per-reader object, to which it adds the progress of the children |
 | WM-04 | WM-01 | the theme choice is a new setting and control, gated by the switch |
 | WM-05 | WM-02 | a column is a set of statuses of a workflow |
 | | WM-03 | the swimlane by epic; a card carries type and key |
@@ -94,7 +95,9 @@ A package depends on another when it cannot be built or tested without what the 
 | WM-06 | WM-04 | the parts are drawn with the theme's tokens |
 | | WM-02 | the lozenge shows a status and its category |
 | | WM-03 | type icon, key link, epic badge and progress show what WM-03 answers |
-| WM-07 | WM-03 | sub-tasks follow their parent; an epic is in no sprint |
+| WM-07 | WM-01 | the per-reader object, to which it adds the point sums of the children |
+| | WM-02 | a condition on the points joins the condition catalog |
+| | WM-03 | sub-tasks follow their parent; an epic is in no sprint |
 | | WM-05 | a sprint belongs to a board and extends the computed board |
 | | WM-10 | the query fields and functions of sprints and points |
 | | WM-16a | the notification mechanism, through which it adds the kind of a sprint's start and end |
@@ -102,7 +105,8 @@ A package depends on another when it cannot be built or tested without what the 
 | WM-08 | WM-02, WM-03 | the status button; type, parent, children, key |
 | | WM-05 | the children are listed by rank |
 | | WM-06 | the shared parts |
-| WM-09 | WM-02 | a condition on the due date joins the condition catalog |
+| WM-09 | WM-01 | the per-reader object, to which it adds the overdue state |
+| | WM-02 | a condition on the due date joins the condition catalog |
 | | WM-03, WM-05 | the timeline lists epics and their children by rank |
 | | WM-06 | the web's shared read of the per-reader object, into which it puts the time zone in the same change in which the hub takes it there |
 | | WM-10 | the query fields of the dates; the time zone of a request, which it extends to the per-reader object |
@@ -123,9 +127,12 @@ A package depends on another when it cannot be built or tested without what the 
 | | WM-08 | the offer stands on the task page |
 | | WM-11 | a rule's condition is edited as a query |
 | | WM-19 | the organization's configuration pages |
+| | WM-17 | it adds the sentences of its kinds and their entries to the preferences page WM-17 builds |
+| | WM-18 | the navigation |
 | WM-16a | WM-01 | which field changes notify is part of the field registry; "watching" is a per-reader part |
 | | WM-10 | the query field of the watcher |
-| WM-16b | WM-03 | the sums over the children of a task |
+| WM-16b | WM-01 | the per-reader object, to which it adds the time sums of the children |
+| | WM-03 | the sums over the children of a task |
 | | WM-10 | the query fields of time |
 | WM-17 | WM-16a, WM-16b | their data |
 | | WM-08 | the detail column it adds to |
@@ -142,8 +149,12 @@ A package depends on another when it cannot be built or tested without what the 
 | | WM-18, WM-19 | the navigation; the board links to its configuration |
 | WM-21 | WM-07 | sprints and backlog |
 | | WM-20 | the board it adds the sprint choice to; shared rows and drag |
+| | WM-08 | the detail column it adds sprint and points to |
+| | WM-17 | it adds its kind's sentence and its entry to the preferences page WM-17 builds |
+| | WM-18 | the navigation; the capture form it adds sprint and points to |
 | WM-22 | WM-09 | the timeline data |
-| | WM-08, WM-18 | the detail column; the navigation |
+| | WM-08, WM-18 | the detail column; the navigation and the capture form it adds the dates to |
+| | WM-17 | it adds its kind's sentence and its entry to the preferences page WM-17 builds |
 | WM-23 | WM-08, WM-18 | shortcuts act on the task page and the lists |
 | | WM-17, WM-21, WM-22 | the palette and bulk edit offer watch, log work, sprint, points and dates |
 | | WM-13, WM-20 | the shortcuts that lead to the reports and the board |
@@ -171,8 +182,8 @@ parallel.
 | 4 | WM-03 |
 | 5 | WM-05, WM-06, WM-16b |
 | 6 | WM-07, WM-08, WM-09, WM-18 |
-| 7 | WM-11, WM-12, WM-14, WM-17, WM-22 |
-| 8 | WM-13, WM-19, WM-25 |
+| 7 | WM-11, WM-12, WM-14, WM-17 |
+| 8 | WM-13, WM-19, WM-22, WM-25 |
 | 9 | WM-15, WM-20 |
 | 10 | WM-21 |
 | 11 | WM-23, WM-24 |
