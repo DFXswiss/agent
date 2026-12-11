@@ -5,6 +5,9 @@ decision of 2026-12-04, see "Change of 2026-12-04"; its chat is also mirrored to
 chats since ADR-706, see §3, pending the owner's E-57 decision). §1 ("exactly one" and the replacement of another orchestrator)
 superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02); "exactly one per user" of the hosted
 orchestrator itself restored by [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07, decision of the owner).
+§3 and the "Change of 2026-12-04" amended by [ADR-912](912-orchestrator-reads-code-and-web-pages.md) (2026-12-10, the owner's decision): the
+orchestrator may look up code and web pages itself, read only (GitHub reads, `github.checkout` with `Read`, `Grep`,
+`Glob`, the platform browser's read tools, web search); every write and every browser input stays refused.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
@@ -119,6 +122,12 @@ of the orchestrator. So:
 ### 3. It does nothing itself: it captures tasks and manages other sessions (decision of the owner, 2026-12-01)
 Owner's decision of 2026-12-01, verbatim: „der Orchestrator darf nichts selbst erledigen. er darf ausschliesslich
 tasks erfassen und andere sessions managen. jegliche andere arbeit ist ihm verboten"
+
+**Amended by [ADR-912](912-orchestrator-reads-code-and-web-pages.md) (the owner's decision of 2026-12-10):** the
+profile allows the read-only lookups listed there (GitHub reads, `github.checkout` with `Read`, `Grep` and `Glob` in
+its own workspace, `browser.open`/`browser.close` with the browser tools that open and read a page, web search). Where
+this section says "no operation type", "no file tool", "no web search" or "the browser", ADR-912 §1 and §2 apply
+instead; everything else of this section stays.
 
 It replaces the broader profile of the first draft (GitHub writes, merges and releases through operations) and takes
 over the orchestrator mode of task 01a22cb8 (#324: the profile also after a resume, the hook refusing every withheld
@@ -279,6 +288,11 @@ maintained by the owner; the lines for it are named in the pull request.
 ## Change of 2026-12-04: the orchestrator runs on the normal subscriptions
 Owner's words of 2026-12-04, verbatim: „Du schreibst oben irgendwas von Orchestrator und dein privates Abo. Das hat
 nichts miteinander zu tun. Also der Orchestrator soll ganz normal laufen, nichts privates Abo."
+
+**Amended by [ADR-912](912-orchestrator-reads-code-and-web-pages.md) §4 (2026-12-10):** hub and runner recognize the
+hosted orchestrator by the profile name `orchestrator` alone, not by "no operation type"; a session wrongly marked so
+runs with the profile the hub sends under that name. Where this section and "Consequences" say "(no operation type)"
+or "can do nothing but orchestrate", ADR-912 §4 applies instead.
 
 Observed: the user's hosted orchestrator (task 01a23640) was `suspended` with `model_quota_exhausted` from
 2026-12-02T12:56Z on and never continued, while the page said "Orchestrator wird gestartet … / Die Sitzung startet".

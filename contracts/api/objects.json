@@ -455,6 +455,19 @@
       ],
       "additionalProperties": false
     },
+    "task_reader": {
+      "type": "object",
+      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "additionalProperties": false
+    },
     "runtime_ms": {
       "anyOf": [
         {
@@ -5902,7 +5915,7 @@
                 "$ref": "../common.json#/$defs/vault_tool"
               },
               "minItems": 0,
-              "maxItems": 7
+              "maxItems": 8
             },
             {
               "type": "null"
@@ -5914,6 +5927,27 @@
         "wgs",
         "tasks",
         "tools"
+      ],
+      "additionalProperties": false
+    },
+    "vault_vm_release": {
+      "type": "object",
+      "description": "the owner's release of a vault item into the work and test VMs of one task until `until` (at most 8 hours after it was set; ADR-904 decision 3); set_by the owner of the task",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "set_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "task_id",
+        "until",
+        "set_by"
       ],
       "additionalProperties": false
     },
@@ -5987,6 +6021,16 @@
             }
           ]
         },
+        "vm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/vault_vm_release"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "record": {
           "$ref": "../common.json#/$defs/vault_record"
         }
@@ -6007,7 +6051,186 @@
         "updated_at",
         "updated_by",
         "revoked_at",
+        "vm",
         "record"
+      ],
+      "additionalProperties": false
+    },
+    "pr_involvement_answer": {
+      "type": "object",
+      "description": "who took part in the pull request of one opaque tag (ADR-650): the answer of GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}, also one place of GET /v1/me/pr-involvement (ADR-930)",
+      "properties": {
+        "link": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "session_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "linked_by": {
+                  "type": "null"
+                },
+                "sealed": {
+                  "anyOf": [
+                    {
+                      "$ref": "objects.json#/$defs/pr_link_sealed"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "created_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "watch": {
+                  "$ref": "objects.json#/$defs/pr_watch"
+                },
+                "outcome": {
+                  "type": "null",
+                  "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
+                },
+                "outcome_at": {
+                  "type": "null",
+                  "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
+                }
+              },
+              "required": [
+                "task_id",
+                "session_id",
+                "linked_by",
+                "sealed",
+                "created_at",
+                "outcome",
+                "outcome_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "session_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "linked_by": {
+                  "type": "null"
+                },
+                "sealed": {
+                  "anyOf": [
+                    {
+                      "$ref": "objects.json#/$defs/pr_link_sealed"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "created_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "outcome": {
+                  "$ref": "objects.json#/$defs/pr_link_outcome",
+                  "description": "contracts/changes/PR-LINKS.md: merged or closed as the device that registered the link reported it"
+                },
+                "outcome_at": {
+                  "$ref": "../common.json#/$defs/time",
+                  "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+                },
+                "watch": {
+                  "$ref": "objects.json#/$defs/pr_watch"
+                }
+              },
+              "required": [
+                "task_id",
+                "session_id",
+                "linked_by",
+                "sealed",
+                "created_at",
+                "outcome",
+                "outcome_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "session_id": {
+                  "type": "null"
+                },
+                "linked_by": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "sealed": {
+                  "$ref": "objects.json#/$defs/pr_link_sealed"
+                },
+                "created_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "watch": {
+                  "$ref": "objects.json#/$defs/pr_watch"
+                },
+                "outcome": {
+                  "type": "null",
+                  "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
+                },
+                "outcome_at": {
+                  "type": "null",
+                  "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
+                }
+              },
+              "required": [
+                "task_id",
+                "session_id",
+                "linked_by",
+                "sealed",
+                "created_at",
+                "outcome",
+                "outcome_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "involved": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/pr_involvement_row"
+          },
+          "maxItems": 1000
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/pr_involvement_task"
+          },
+          "maxItems": 100
+        },
+        "tasks_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "link",
+        "involved",
+        "truncated",
+        "tasks",
+        "tasks_truncated"
       ],
       "additionalProperties": false
     }

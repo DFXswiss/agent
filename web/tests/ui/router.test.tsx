@@ -1,8 +1,19 @@
 import { render, screen } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { appRoutes, createAppRouter, PROVIDER_FUTURE, ROUTER_FUTURE, screenRoutes } from '../../src/ui/router';
+import { featureCheck, WORK_ROUTE } from '../../src/core/work/features';
+import {
+  appRoutes,
+  createAppRouter,
+  PROVIDER_FUTURE,
+  ROUTER_FUTURE,
+  screenRoutes,
+  servedRoutes,
+} from '../../src/ui/router';
 import { globPatterns } from '../helpers';
+import older from '../../../contracts/fixtures/api/config.response/valid/basic.json';
+import switchedOff from '../../../contracts/fixtures/api/config.response/valid/features-off.json';
+import switchedOn from '../../../contracts/fixtures/api/config.response/valid/features-on.json';
 
 const fixtureScreens = import.meta.glob('../fixtures/registry/screens/*/routes.tsx', { eager: true });
 const fixtureLayouts = import.meta.glob('../fixtures/registry/shell/layout.tsx', { eager: true });
@@ -69,5 +80,91 @@ describe('router registration (src/ui/screens/<area>/routes.tsx)', () => {
     const router = createAppRouter();
     expect(router.state.matches.at(-1)?.route.path).toBe('*');
     router.dispose();
+  });
+
+  it('creates a browser router from the routes it is given', () => {
+    window.history.replaceState(null, '', '/demo');
+    const router = createAppRouter(appRoutes(fixtureScreens, {}));
+    expect(router.state.matches.at(-1)?.route.path).toBe('/demo');
+    router.dispose();
+  });
+});
+
+describe('the routes of a feature (ADR-906 section 11)', () => {
+  const Board = () => <p data-testid="work.board">board</p>;
+  const Sprint = () => <p data-testid="work.sprint">sprint</p>;
+  const Plain = () => <p data-testid="plain">plain</p>;
+  const work: RouteObject[] = [
+    { path: '/o/:org/boards', handle: WORK_ROUTE, element: <Board /> },
+    {
+      path: '/o/:org/projects',
+      element: <Plain />,
+      children: [
+        { path: 'sprints', handle: WORK_ROUTE, element: <Sprint /> },
+        { path: 'members', element: <Plain /> },
+      ],
+    },
+    { path: '/plain', handle: { title: 'no feature' }, element: <Plain /> },
+  ];
+  const screens = {
+    './screens/work/routes.tsx': { routes: work },
+    ...import.meta.glob('../../src/ui/screens/notfound/routes.tsx', { eager: true }),
+  };
+  const paths = (routes: RouteObject[]): unknown[] =>
+    routes.map((route) => (route.children === undefined ? route.path : [route.path, paths(route.children)]));
+
+  it('keeps every route while the feature is on', () => {
+    const served = servedRoutes(work, featureCheck(switchedOn));
+    expect(paths(served)).toEqual(['/o/:org/boards', ['/o/:org/projects', ['sprints', 'members']], '/plain']);
+    // a route without children is the registered object itself
+    expect(served[0]).toBe(work[0]);
+    expect(served[2]).toBe(work[2]);
+  });
+
+  it.each([
+    ['switched off', switchedOff],
+    ['an older hub', older],
+    ['no configuration', null],
+  ])('leaves the routes of the feature out at every level: %s', (_name, config) => {
+    const served = servedRoutes(work, featureCheck(config));
+    expect(paths(served)).toEqual([['/o/:org/projects', ['members']], '/plain']);
+    // the registered list is not changed
+    expect(paths(work)).toEqual(['/o/:org/boards', ['/o/:org/projects', ['sprints', 'members']], '/plain']);
+  });
+
+  it('lists every registered route without a check, and the served ones with it', () => {
+    expect(screenRoutes(screens).map((route) => route.path)).toEqual([
+      '*',
+      '/o/:org/boards',
+      '/o/:org/projects',
+      '/plain',
+    ]);
+    expect(screenRoutes(screens, featureCheck(switchedOff)).map((route) => route.path)).toEqual([
+      '*',
+      '/o/:org/projects',
+      '/plain',
+    ]);
+    expect(appRoutes(screens, {})[0]?.children).toHaveLength(4);
+    expect(appRoutes(screens, {}, featureCheck(switchedOff))[0]?.children).toHaveLength(3);
+  });
+
+  it('shows the screen while the feature is on', () => {
+    renderAt('/o/o1/boards', appRoutes(screens, {}, featureCheck(switchedOn)));
+    expect(screen.getByTestId('work.board')).toHaveTextContent('board');
+  });
+
+  it('shows the not-found screen at the address of a switched-off feature', () => {
+    renderAt('/o/o1/boards', appRoutes(screens, {}, featureCheck(switchedOff)));
+    expect(screen.getByTestId('notfound.title')).toHaveTextContent('Page not found');
+    expect(screen.queryByTestId('work.board')).toBeNull();
+  });
+
+  it('shows the not-found screen at a nested address of a switched-off feature, and its sibling still', () => {
+    const view = renderAt('/o/o1/projects/sprints', appRoutes(screens, {}, featureCheck(switchedOff)));
+    expect(screen.getByTestId('notfound.title')).toBeInTheDocument();
+    expect(screen.queryByTestId('work.sprint')).toBeNull();
+    view.unmount();
+    renderAt('/plain', appRoutes(screens, {}, featureCheck(switchedOff)));
+    expect(screen.getByTestId('plain')).toBeInTheDocument();
   });
 });

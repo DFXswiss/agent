@@ -6,6 +6,7 @@ import { createMemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
 import { Prefs, type PrefStorage } from '../../src/core/account/prefs';
 import { AppSession } from '../../src/core/account/session';
+import type { PlatformConfig } from '../../src/core/config/check';
 import { Persist } from '../../src/core/persist';
 import { createStore } from '../../src/core/store';
 import { appRoutes, ROUTER_FUTURE } from '../../src/ui/router';
@@ -36,7 +37,9 @@ export interface Harness {
   readonly live: ReturnType<typeof vi.fn>;
 }
 
-export async function makeApp(options: { hub?: SimHub; auth?: FakeAuthenticator; persist?: Persist } = {}) {
+export async function makeApp(
+  options: { hub?: SimHub; auth?: FakeAuthenticator; persist?: Persist; config?: PlatformConfig } = {},
+) {
   const hub = options.hub ?? new SimHub();
   hub.now = Date.now();
   const auth = options.auth ?? new FakeAuthenticator();
@@ -48,7 +51,7 @@ export async function makeApp(options: { hub?: SimHub; auth?: FakeAuthenticator;
   const app = new AppSession({
     store: createStore(),
     fetch: hub.fetch,
-    config: CONFIG,
+    config: options.config ?? CONFIG,
     rootKey: CONFIG.platform_root_key,
     persist,
     prefs: new Prefs(storage),

@@ -17,7 +17,8 @@ ADR-657), the legacy files ordered changed on 8 December so that the agent tool 
 (`ORDERED_IMPORT_FILES`), the review rules, which name what counts as a defect under the owner's rule on calm pages
 of 8 December (`ORDERED_RULE_FILES`, E-70, ADR-796) and under the rule that a device decides nothing (E-76, ADR-820),
 and the legacy files whose statements about when CI runs the order of 9 December changed (`ORDERED_LEAN_CI_FILES`,
-ADR-854).
+ADR-854), and the A38 guard's code the order of 11 December changed so that the platform judges A38 itself
+(`ORDERED_A38_INLINE_FILES`, ADR-871).
 """
 
 from __future__ import annotations
@@ -214,6 +215,10 @@ ORDERED_RELEASE_FILES = frozenset({"DESIGN.md"})
 # The legacy files whose statements about when CI runs the owner's order of 9 December changed (ADR-854: only lean
 # checks run automatically, the heavy suites only on request, no suite on a push to a branch). These may change as well.
 ORDERED_LEAN_CI_FILES = frozenset({"PASSKEY-PROTOCOL.md"})
+# The A38 guard's code the owner's order of 11 December changed so that the platform's approval gate judges A38 itself
+# against the current base (ADR-871 section 7, addendum of 2026-12-11): the snapshot's further report and review bases
+# and the base whose REVIEW.md binds the review prompt. These may change as well.
+ORDERED_A38_INLINE_FILES = frozenset({"src/agent_cli/a38_guard.py", "src/agent_cli/a38_review.py"})
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -428,7 +433,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
         if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES | (
-            ORDERED_IMPORT_FILES | ORDERED_RULE_FILES | ORDERED_LEAN_CI_FILES
+            ORDERED_IMPORT_FILES | ORDERED_RULE_FILES | ORDERED_LEAN_CI_FILES | ORDERED_A38_INLINE_FILES
         ):
             continue
         if path in agent_paths and path in core_paths:

@@ -18,7 +18,7 @@
 
 Decision of the client of 2026-11-23 (ADR-059). A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
-credential. This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
+credential of the platform - the one exception, since ADR-904 stage S1c, are the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output) (§3). This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
 and web (`agent-core`). Stages: (a) request, commands, files, visibility in chat and terminal; (b) warm pool, start
 time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views, documentation, clean-up.
 
@@ -204,7 +204,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
 
 | Tool | Input | Output |
 |---|---|---|
-| `workvm_exec` | `{command, cwd?, env?, stdin?, timeout_seconds?, wait_seconds?, sync?}` | job, or `starting` |
+| `workvm_exec` | `{command, cwd?, env?, stdin?, timeout_seconds?, wait_seconds?, sync?, vault?}` | job, or `starting` |
 | `workvm_output` | `{job_id, offset?, limit?, wait_seconds?}` | job |
 | `workvm_kill` | `{job_id, signal?}` | job |
 | `workvm_status` | `{}` | `{workvm, jobs}` |
@@ -225,6 +225,19 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   go interleaved into one output file (it grows on the VM's own disk).
 - `timeout_seconds` 1–604800 (absent: no limit), `wait_seconds` 0–30 (default 30), `sync` `"to_vm"` (default) or
   `"none"`.
+- `vault` (ADR-904 decision 3, stage S1c, [ADR-101](../adr/101-agent-vault.md) section S1c): 1–16 items `{item, name,
+  as?}` of the agent vault that the owner released for this task (`agent-platform vault vm`): `as` `env` (default)
+  puts the item's value (an `api_key`'s key, a `login`'s password, a `secure_note`'s text) into the variable `name`,
+  `file` writes it into a file (0600, in the VM's tmpfs, removed when the command ends) whose path is in `name`. The
+  names are distinct and none is also in `env` (`params_invalid`, before any VM is used); `target: "mac"` takes no
+  item (`params_invalid`). Right before the job starts the VM's helper must place items (helper version 6, else
+  `unavailable`) and the runner asks the hub for each item with the tool `work_env` or `vm_file` (`agent_runner.
+  vaultuse.vm`); a refusal is the tool error `forbidden` (with the hub's reason and the owner's remedy), `not_found`,
+  `params_invalid` (a NUL in an environment value; a kind that cannot be placed is the hub's refusal `kind`) or `unavailable` (the hub not
+  reached), and nothing starts. Every value is masked in the job's output by the helper (§5), so `output`, the
+  `workvm.run` records and the run's log never hold it. On a platform device the hub refuses the runner the item
+  (rule E-62) until the central executor seals items to the VM's boot key (ADR-538 P7); on a device of an organization
+  that device places it (ADR-538 section 6).
 - Job object: `{job_id, command (first 256 characters), state: "running"|"exited"|"killed"|"timed_out", exit_code
   (integer or null), output, output_start, output_bytes, duration_ms, synced?}`. `output` is UTF-8 (invalid bytes and
   NUL become U+FFFD) of at most 32768 bytes: for `workvm_exec` and `workvm_output` without `offset` the tail of the
@@ -338,6 +351,14 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `start ID CWD TIMEOUT` (command and env as JSON on stdin) → `systemd-run --unit=workvm-job-ID --collect
   -p KillMode=process [-p RuntimeMaxSec=TIMEOUT] … workvm-job _run ID`; `_run` runs `bash -lc` in the job's process
   group, writes `/var/lib/workvm/jobs/ID/{output,state.json}`.
+- Vault items (helper version 6, ADR-904 stage S1c): the spec may carry `vault` = `[{name, value, as}]`. `start` writes
+  them into the tmpfs `/run/workvm-vault/ID` (0700; `secrets.json` and one file per item of the form `file`, 0600) and
+  only the names and forms into `spec.json`; `_run` reads and removes `secrets.json` before the command starts, sets
+  the variables, removes the files when the command ends, and passes the output through a pipe that masks every value -
+  as it is, Base64, URL-encoded and JSON-escaped, also split across reads - before it reaches the output file
+  (`[hidden]`); a background process that outlives the command keeps writing through it. `start` sweeps the items of
+  jobs that ended or are gone. A job whose items are gone before its command runs never runs: it ends `killed` with
+  reason `vault_missing`.
 - `wait ID OFFSET LIMIT WAIT` → one JSON line `{state, exit_code, output_bytes, output_start, duration_ms}` followed by
   the raw output bytes (blocks until new output, the end of the job or `WAIT`).
 - `kill ID SIGNAL`, `list`, `version`.
@@ -373,7 +394,7 @@ login session and its user manager. Its unit refuses a manual stop and restart (
 of its processes does not stop it (`OOMPolicy=continue`: the command decides, the end names `out_of_memory`), and
 `_run` runs a job once. The answers decide from the state file and the supervisor's PID with its start time (recorded in the state
 file), never from one `systemctl` call; a supervisor gone without a final state is recorded `killed` once. An end that
-is not the job's own (`kill`, `timeout`, `stopped`, `out_of_memory`, `signal`, `supervisor_lost`, `not_started`) is
+is not the job's own (`kill`, `timeout`, `stopped`, `out_of_memory`, `signal`, `supervisor_lost`, `not_started`, `vault_missing`) is
 `reason` in the state file and the last line of the output, `[workvm-job] <sentence>`.
 The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
 against a closed schema and treats any other answer as `unavailable`.
@@ -825,8 +846,9 @@ workspace; bring files changed in the work VM back with `workvm_sync from_vm` fi
 VM without asking. Further: the session never executes anything in its own sandbox; for everything that needs execution it has a
 work VM – request it with `workvm.request`, then use the `workvm_*` tools; root, internet, installing, services,
 browser are allowed there without asking; it must never say it cannot execute something; results come back with
-`workvm_sync from_vm` and leave through the GitHub operations; the VM holds no platform credentials; what the
-session puts there itself is its own business (addendum 1).
+`workvm_sync from_vm` and leave through the GitHub operations; the VM holds no platform credentials - the one
+exception are the vault items the owner released for that task, which a job or test run names (`vault`, ADR-904
+decision 3, §3), placed for that job only; what the session puts there itself is its own business (addendum 1).
 
 ## 10. Web (agent-core)
 - Operation cards and i18n for `workvm.request` and `workvm.release` (stage a).
@@ -879,7 +901,7 @@ session puts there itself is its own business (addendum 1).
 - Attack suite (`docs/platform/atk/WVM.md`): from inside a work VM – host loopback (the host address of Lima's user network (`host.lima.internal`, every port), including the
   other slots' SSH ports), the host's own addresses, LAN, other VMs, the link-local metadata address, gvisor's
   user-network gateway services (gateway and host address, port 80), mail port 25, a search for credentials **placed by the platform**
-  (environment, files, `/mnt/lima-cidata`; the session's own are its business), resource exhaustion (fork bomb, disk
+  (environment, files, `/mnt/lima-cidata`; the session's own are its business; the vault items the owner released for a running job - ADR-904 decision 3 - are expected, everything else still fails), resource exhaustion (fork bomb, disk
   fill bounded by the volume quota), request abuse (size, count, foreign task), egress address = Cloudflare, never the
   site address.
 
@@ -890,13 +912,23 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
 ### 12.1 Operation `test.run`
 - Params: `kind` (`lint`, `format`, `unit`, `integration`, `security`, `custom`), `command` (1–65536 characters, run
   as `bash -lc` as root like `workvm_exec`), `cwd` (absolute, default `/workspace`), `timeout_seconds` (1–86400,
-  default 3600), `size` (`standard`, default, `large`, `xlarge`; capped by `WORKVM_MAX_SIZE`).
+  default 3600), `size` (`standard`, default, `large`, `xlarge`; capped by `WORKVM_MAX_SIZE`), `vault` (ADR-904
+  stage S1c: vault items as in §3, `workvm_exec`; tool `test_env` for an environment variable, `vm_file` for a file).
+- Vault items (`vault`, [ADR-101](../adr/101-agent-vault.md) section S1c): asked from the hub before the run VM is
+  obtained, without opening any (`vault.vm.precheck`), so a refusal (`rights_denied`, `not_found`, `params_invalid`;
+  `hub_unreachable` retryable) fails the operation with its reason and no VM is used. They are opened only in the run
+  VM's turn, after the mirror and the helper check and right before the job starts: the hub decides each use again
+  then, so a revocation, the end of the release, another writer or a support write release during the wait in the
+  capacity queue is honoured - the run ends `error` with reason `vault_refused` and the hub's sentence as `tail`,
+  nothing placed and nothing started. A run VM whose helper places no items (an older work image) ends the run
+  `error` with reason `vault_helper` and the sentence of `manager.OLD_HELPER` as `tail`. The duplicate key names the
+  items.
 - Result: `run_id` (`tr-<12 hex>`), `state` (`passed` = exit code 0, `failed` = another exit code, `timed_out`,
   `cancelled`, `error`), `exit_code`, `duration_ms`, `ready_ms` (request to a running VM), `summary` (`{passed,
   failed, skipped, errors}` from the last recognised summary line of the tail: pytest, vitest/jest, go test, cargo
   test, mocha, ESLint/ruff problems; else null), `log` (`log_ref` or null without output), `tail` (last ≤ 8192
-  characters), `reason` (`credit_exhausted`, `restart`, `start_failed`, `transfer_failed`, `vm_lost`, `cancelled`, or
-  null).
+  characters), `reason` (`credit_exhausted`, `restart`, `start_failed`, `transfer_failed`, `vm_lost`, `cancelled`,
+  `vault_helper`, `vault_refused` (ADR-904 stage S1c, below), or null).
 - The operation fails only when nothing ran: `credit_exhausted`, `limit_exceeded` (size cap only: no fixed number of
   run VMs, ADR-075 addendum 2), `workvm_unavailable`, `timeout` of the
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable). Once the command started the
@@ -916,7 +948,7 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   P7): the session's guest makes the two pre-checks above (public repositories, full suite before Review 1) and hands
   the runner the refusal code; the runner no longer reads the command or `cwd`. Until then they are the runner's.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
-  `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
+  `timeout_seconds`, `vault` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
   `run_id` and result). A finished run is never joined. Target of
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the

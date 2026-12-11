@@ -9,6 +9,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
+import pytest
+
 from agent_hub.crypto.encoding import format_time
 from agent_hub.monitor import jobs, rules, store
 from agent_hub.notifications import view
@@ -81,8 +84,16 @@ def _hit(name: str, severity: str = "warn", text: str = "t") -> dict[str, str]:
     return {"digest": _digest(name), "fingerprint": _digest(name + text + severity), "severity": severity}
 
 
+def _at(ops: Ops, now: datetime) -> None:
+    """Move the hub's fixed clock (the routes' time) forward to `now`."""
+    clock = ops.hub.app.state.hub.clock
+    if now > clock():
+        clock.advance((now - clock()).total_seconds())
+
+
 def _run(ops: Ops, task: str, now: datetime) -> str:
-    """Sweep at `now` and give the run it ordered for the task."""
+    """Sweep at `now` (the routes' clock moved there too) and give the run it ordered for the task."""
+    _at(ops, now)
     _sweep(ops, now)
     [row] = ops.desk.rows("SELECT id FROM hub.monitor_run WHERE task_id = %s AND state = 'ordered'", task)
     return str(row[0])
@@ -144,7 +155,8 @@ def test_a_writer_changes_pauses_and_resumes(ops: Ops, published: MemoryPublishe
     assert (paused["state"], paused["reason"]) == ("paused", "person")
     assert _put(ops, task, {"paused": True}).json()["monitor"]["state"] == "paused"
     resumed = _put(ops, task, {"paused": False}).json()["monitor"]
-    assert (resumed["state"], resumed["reason"], resumed["last_started_at"]) == ("running", None, None)
+    due_now = format_time(_now(ops) - timedelta(seconds=300))  # the next run is due at once
+    assert (resumed["state"], resumed["reason"], resumed["last_started_at"]) == ("running", None, due_now)
     assert _put(ops, task, {"paused": False}).status_code == 200
     updates = [row[3] for row in audit_rows(ops.desk, "monitor.update")]
     assert updates == [
@@ -315,9 +327,8 @@ def test_a_lost_run_times_out(ops: Ops, published: MemoryPublisher) -> None:
     assert _sweep(ops, now + timedelta(seconds=91)) == 2  # the wake of the lost run, then the next run
     assert ops.desk.rows("SELECT state, error_code FROM hub.monitor_run WHERE id = %s", run) == [("timeout", "lost")]
     assert _state(ops, task) == ("degraded", "timeout")
-    assert _report(ops, task, run).json() == {
-        "wake_id": ops.desk.rows("SELECT id FROM hub.monitor_wake")[0][0].__str__()
-    }
+    [wake] = ops.desk.rows("SELECT id FROM hub.monitor_wake WHERE run_id = %s", run)
+    assert _report(ops, task, run).json() == {"wake_id": str(wake[0])}
 
 
 def test_the_wake_cap_pauses_the_monitor(ops: Ops) -> None:
@@ -439,6 +450,175 @@ def test_the_notice_view_of_a_monitor_alert() -> None:
     org, wg, task = (new_id() for _ in range(3))
     target = view.target("monitor.alert", uuid.UUID(org), uuid.UUID(wg), uuid.UUID(task), "stale")
     assert target == {"kind": "task", "org": org, "task": task}
+
+
+def test_mode_off_and_a_closed_task_stop_runs_and_wakes(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    first = _run(ops, task, now)
+    assert _report(ops, task, first, hits=[_hit("a")]).json()["wake_id"] is not None
+    second = _run(ops, task, now + timedelta(seconds=60))
+    assert [item["run_id"] for item in _section(ops)["runs"]] == [second]
+    assert len(_section(ops)["wakes"]) == 1
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
+    assert _section(ops) == {"api": 1, "runs": [], "wakes": []}
+    assert _report(ops, task, second, hits=[_hit("b")]).json() == {"wake_id": None}  # stored, nothing woken
+    assert ops.desk.rows("SELECT count(*) FROM hub.monitor_hit WHERE task_id = %s", task) == [(1,)]
+    third_task, _third = _on(ops)
+    _checked(ops, third_task)
+    orphan = _run(ops, third_task, now + timedelta(seconds=61))
+    ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", third_task)
+    _sweep(ops, now + timedelta(seconds=62))
+    assert ops.desk.rows("SELECT state, error_code FROM hub.monitor_run WHERE id = %s", orphan) == [
+        ("error", "monitor_off")
+    ]
+    [cancelled] = ops.desk.rows("SELECT cancelled_at FROM hub.monitor_wake WHERE task_id = %s", task)
+    assert cancelled[0] is not None
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    assert _section(ops)["wakes"] == []  # the cancelled wake stays cancelled
+    _sweep(ops, now + timedelta(minutes=5))
+    assert _state(ops, task) == ("running", None)
+    [wake] = ops.desk.rows("SELECT id FROM hub.monitor_wake WHERE task_id = %s", task)
+    client = ops.fleet.client(ops.device)
+    assert client.put(f"/v1/device/tasks/{task}/monitor/wakes/{wake[0]}", json={}).status_code == 404
+
+
+def test_a_check_that_keeps_failing_alerts_once(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    for minute in range(0, 40, 2):
+        run = _run(ops, task, now + timedelta(minutes=minute))
+        _report(ops, task, run, outcome="error", error_code="exit_status", state_sealed=None)
+    assert _state(ops, task) == ("degraded", "error")
+    assert _alerts(ops, task) == ["degraded"]
+    assert ops.desk.rows("SELECT count(*) FROM hub.monitor_wake WHERE task_id = %s", task) == [(1,)]
+
+
+def test_lost_runs_of_a_stale_monitor_change_nothing(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    _run(ops, task, now)
+    ops.desk.execute("UPDATE hub.monitor SET state = 'stale' WHERE task_id = %s", task)
+    _sweep(ops, now + timedelta(seconds=91))
+    assert _state(ops, task) == ("stale", None)
+    assert ops.desk.rows("SELECT count(*) FROM hub.monitor_wake WHERE task_id = %s", task) == [(0,)]
+
+
+def test_a_persons_pause_replaces_a_cap_pause(ops: Ops) -> None:
+    day = datetime(2030, 1, 1, 12, tzinfo=UTC)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    ops.desk.execute(
+        "UPDATE hub.monitor SET state = 'paused', reason = 'cost_cap', cost_day = %s, cost_base_micro_usd = 0"
+        " WHERE task_id = %s",
+        day.date(),
+        task,
+    )
+    paused = _put(ops, task, {"paused": True}).json()["monitor"]
+    assert (paused["state"], paused["reason"]) == ("paused", "person")
+    assert [row[3] for row in audit_rows(ops.desk, "monitor.update")][-1] == {"paused": True}
+    _sweep(ops, day + timedelta(days=1))
+    assert _state(ops, task) == ("paused", "person")
+
+
+def test_hits_held_by_a_pause_are_told_after_the_resume(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    assert _put(ops, task, {"wakes_per_hour": 1}).status_code == 200
+    first = _run(ops, task, now)
+    assert _report(ops, task, first, hits=[_hit("a")]).json()["wake_id"] is not None
+    second = _run(ops, task, now + timedelta(seconds=60))
+    assert _report(ops, task, second, hits=[_hit("a"), _hit("b")]).json() == {"wake_id": None}
+    assert _state(ops, task) == ("paused", "wake_cap")
+    _at(ops, now + timedelta(seconds=120))
+    assert _put(ops, task, {"paused": False}).status_code == 200  # the cap's window starts afresh
+    third = _run(ops, task, now + timedelta(seconds=121))
+    wake = _report(ops, task, third, hits=[_hit("a"), _hit("b")]).json()["wake_id"]
+    assert wake is not None
+    [counts] = ops.desk.rows("SELECT new_hits, changed_hits, cleared_hits FROM hub.monitor_wake WHERE id = %s", wake)
+    assert counts == (1, 0, 0)
+
+
+def test_a_run_with_nothing_to_tell_is_no_wake_at_a_full_cap(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    assert _put(ops, task, {"wakes_per_hour": 1}).status_code == 200
+    first = _run(ops, task, now)
+    assert _report(ops, task, first, hits=[_hit("a")]).json()["wake_id"] is not None
+    second = _run(ops, task, now + timedelta(seconds=60))
+    assert _report(ops, task, second, hits=[_hit("a")]).json() == {"wake_id": None}
+    assert _state(ops, task) == ("running", None)
+    assert _alerts(ops, task) == []
+
+
+def test_a_cancelled_wake_leaves_its_hits_untold(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    first = _run(ops, task, now)
+    assert _report(ops, task, first, hits=[_hit("a")]).json()["wake_id"] is not None
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
+    _sweep(ops, now + timedelta(seconds=1))
+    assert ops.desk.rows("SELECT told_at FROM hub.monitor_hit WHERE task_id = %s", task) == [(None,)]
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    second = _run(ops, task, now + timedelta(seconds=60))
+    wake = _report(ops, task, second, hits=[_hit("a")]).json()["wake_id"]
+    [counts] = ops.desk.rows("SELECT new_hits, changed_hits, cleared_hits FROM hub.monitor_wake WHERE id = %s", wake)
+    assert counts == (1, 0, 0)
+
+
+def test_a_cancelled_wake_restores_only_what_it_told(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    first = _run(ops, task, now)
+    wake = _report(ops, task, first, hits=[_hit("gone"), _hit("note", "info")]).json()["wake_id"]
+    client = ops.fleet.client(ops.device)
+    assert client.put(f"/v1/device/tasks/{task}/monitor/wakes/{wake}", json={}).status_code == 200
+    second = _run(ops, task, now + timedelta(seconds=60))
+    assert _report(ops, task, second, hits=[_hit("note", "info"), _hit("a")]).json()["wake_id"] is not None
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
+    _sweep(ops, now + timedelta(seconds=61))
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    third = _run(ops, task, now + timedelta(seconds=120))
+    again = _report(ops, task, third, hits=[_hit("note", "info"), _hit("a")]).json()["wake_id"]
+    [counts] = ops.desk.rows("SELECT new_hits, changed_hits, cleared_hits FROM hub.monitor_wake WHERE id = %s", again)
+    assert counts == (1, 0, 1)  # a is new again, the clear of gone is told, the info hit stays quiet
+
+
+def test_the_hub_clock_counts_for_success(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    run = _run(ops, task, now)
+    future = format_time(now + timedelta(days=30))
+    assert _report(ops, task, run, started_at=future, ended_at=future).status_code == 200
+    record = _monitor(ops, task).json()["monitor"]
+    assert record["last_ok_at"] == format_time(_now(ops))
+
+
+def test_only_the_serving_device_reports_a_wake_delivered(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    _checked(ops, task)
+    run = _run(ops, task, now)
+    wake = _report(ops, task, run, hits=[_hit("a")]).json()["wake_id"]
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.scene.other_device.id, session)
+    client = ops.fleet.client(ops.device)
+    assert client.put(f"/v1/device/tasks/{task}/monitor/wakes/{wake}", json={}).status_code == 404
+
+
+def test_the_reason_belongs_to_a_paused_or_degraded_monitor_only(ops: Ops) -> None:
+    task, _session = _on(ops)
+    _checked(ops, task)
+    for state, reason in (("paused", None), ("degraded", None), ("running", "person")):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            ops.desk.execute("UPDATE hub.monitor SET state = %s, reason = %s WHERE task_id = %s", state, reason, task)
 
 
 def test_no_notice_for_an_owner_who_left(ops: Ops) -> None:

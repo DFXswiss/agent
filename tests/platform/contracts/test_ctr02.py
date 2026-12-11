@@ -308,9 +308,10 @@ SPEC_TOOLS = {
     ),
     # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
     # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md);
-    # workvm_exec names the size its script declared (contracts/changes/ADR-390.md)
+    # workvm_exec names the size its script declared (contracts/changes/ADR-390.md); vault items of the job (ADR-904
+    # stage S1c, contracts/changes/ADR-904.md)
     "workvm_exec": (
-        "target command cwd env stdin timeout_seconds wait_seconds sync",
+        "target command cwd env stdin timeout_seconds wait_seconds sync vault",
         "job_id command state exit_code output output_start output_bytes duration_ms synced resources"
         " workvm_id started_at queue_position message",
     ),
@@ -808,7 +809,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "workvm.release": ("scope", "released workvm_id in_use", "", None),
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
-        "kind command cwd timeout_seconds size",
+        "kind command cwd timeout_seconds size vault",
         "run_id state exit_code duration_ms ready_ms summary log tail reason resources",
         "",
         None,

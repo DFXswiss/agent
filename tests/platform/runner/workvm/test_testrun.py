@@ -840,7 +840,7 @@ def test_a_change_of_the_execute_bit_alone_is_another_state(world: World) -> Non
             for path, data in world.workspace.items()
         }
         digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
-        return (SESSION, "unit", "b", WORKSPACE, "standard", str(testrun.DEFAULT_TIMEOUT), digest)
+        return (SESSION, "unit", "b", WORKSPACE, "standard", str(testrun.DEFAULT_TIMEOUT), digest, "[]")
 
     async def body(vms: WorkVms) -> tuple[str, str]:
         runs = runs_for(vms)
