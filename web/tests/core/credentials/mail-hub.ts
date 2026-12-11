@@ -127,5 +127,22 @@ export const item = (id: string, extra: Partial<Mailbox> = {}): Mailbox => ({
   port: null,
   user: null,
   wgs: [],
+  signIn: 'password',
   ...extra,
 });
+
+/** The provider's own sign-in of a mailbox body (ADR-904 stage S2c); placeholders only. */
+export const OAUTH = {
+  token_url: 'https://login.example.com/oauth2/token',
+  authorize_url: 'https://login.example.com/oauth2/authorize',
+  client_id: 'client-id-placeholder',
+  client_secret: 'OAUTHCANARY-secret',
+  refresh_token: 'OAUTHCANARY-refresh',
+  scope: 'imap offline_access',
+};
+
+/** A mailbox body that signs in at its provider (no `imap_password`). */
+export const providerBody = (extra: Record<string, unknown> = {}) => {
+  const { imap_password: _password, ...rest } = body(extra);
+  return { ...rest, oauth: OAUTH };
+};

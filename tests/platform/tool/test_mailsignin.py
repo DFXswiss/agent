@@ -1,0 +1,297 @@
+"""`agent-platform mailbox signin` against the provider double (ADR-904 stage S2c): the owner's one-time sign-in with
+PKCE through a loopback redirect, the refresh token and the owner's client sealed as `oauth` into a new mailbox or in
+place of a stored mailbox's password, `mailbox list` naming the sign-in and never a token or secret, `mailbox check`
+refused for such a mailbox, and every way the sign-in does not finish."""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_doubles.mail.double import MailDouble
+from agent_doubles.mail.oauth import ProviderDouble
+from agent_doubles.mail.testca import DoubleCA
+from agent_platform import credentials, devicereq, mailsignin
+
+from .conftest import Tool
+from .fakes import mailboxes as fake
+from .fakes.mailboxes import add
+from .hubfake import HubFake, User
+from .test_mailboxes import WG, body, sealed, stored
+
+SECRET = "OAUTHCANARY-client-secret"
+Browser = Callable[[str], None]
+
+
+@pytest.fixture(autouse=True)
+def mailbox_routes(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
+    monkeypatch.setattr(devicereq, "POLL_S", 0.01)
+    fake.install(hub)
+
+
+@pytest.fixture(scope="module")
+def ca(tmp_path_factory: pytest.TempPathFactory) -> DoubleCA:
+    return DoubleCA.create(tmp_path_factory.mktemp("signin-ca"))
+
+
+@pytest.fixture
+def provider(ca: DoubleCA, monkeypatch: pytest.MonkeyPatch) -> Iterator[ProviderDouble]:
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca.ca_file))
+    double = MailDouble(ca=ca).start()
+    started = ProviderDouble(double, "owner@example.org", client_secret=SECRET).start()
+    yield started
+    started.stop()
+    double.stop()
+
+
+@pytest.fixture
+def browser(ca: DoubleCA, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The owner's browser: opens the authorization address and follows the provider's redirect to the loopback."""
+    opened: list[str] = []
+
+    def browse(_environ: Any, url: str, _fallback: str) -> None:
+        opened.append(url)
+
+        def visit() -> None:
+            with httpx.Client(verify=ca.client_context(), follow_redirects=True) as client:
+                client.get(url)
+
+        threading.Thread(target=visit, daemon=True).start()
+
+    monkeypatch.setattr(mailsignin, "open_browser", browse)
+    return opened
+
+
+def _options(provider: ProviderDouble, *more: str) -> list[str]:
+    return [
+        "--client-id",
+        provider.client_id,
+        "--client-secret-stdin",
+        "--authorize-url",
+        provider.authorize_url,
+        "--token-url",
+        provider.token_url,
+        "--scope",
+        "imap offline_access",
+        *more,
+    ]
+
+
+def _new(tool: Tool, provider: ProviderDouble, *more: str) -> tuple[int, Any]:
+    argv = ["--name", "work", "--email", "owner@example.org", "--imap-host", "imap.example.org", "--wg", WG, *more]
+    return tool.run("mailbox", "signin", *_options(provider, *argv), stdin=SECRET + "\n")
+
+
+def test_a_new_mailbox_signs_in_at_the_provider_and_list_names_the_sign_in(  # noqa: PLR0917 - fixtures
+    tool: Tool, hub: HubFake, account: User, provider: ProviderDouble, browser: list[str], capsys: Any
+) -> None:
+    code, done = _new(tool, provider, "--purpose", "work mails")
+    assert code == 0, done
+    assert (done["name"], done["wgs"], done["sign_in"]) == ("work", [WG], "provider")
+    body_found = stored(hub, account, done["mailbox_id"])
+    oauth = body_found.pop("oauth")
+    assert provider.valid(oauth["refresh_token"])
+    assert oauth == {
+        "token_url": provider.token_url,
+        "authorize_url": provider.authorize_url,
+        "client_id": provider.client_id,
+        "client_secret": SECRET,
+        "scope": "imap offline_access",
+        "refresh_token": oauth["refresh_token"],
+    }
+    assert body_found == {
+        "imap_host": "imap.example.org",
+        "imap_port": 993,
+        "imap_user": "owner@example.org",
+        "email": "owner@example.org",
+        "name": "work",
+        "purpose": "work mails",
+        "use": {"wgs": [WG]},
+    }
+    assert credentials.valid_mailbox({**body_found, "oauth": oauth})
+    (url,) = browser
+    assert "code_challenge_method=S256" in url
+    assert "client_secret" not in url
+    code, listed = tool.run("mailbox", "list")
+    (entry,) = listed["mailboxes"]
+    assert (entry["sign_in"], entry["imap_host"], entry["wgs"]) == ("provider", "imap.example.org", [WG])
+    text = json.dumps([done, listed]) + capsys.readouterr().err
+    assert SECRET not in text
+    assert oauth["refresh_token"] not in text
+    assert provider.requests == [
+        "authorization_code client_id client_secret code code_verifier grant_type redirect_uri"
+    ]
+    code, refused = tool.run("mailbox", "check", "--id", done["mailbox_id"])
+    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "provider_sign_in")
+
+
+def test_signing_in_again_replaces_the_password_and_keeps_the_rest(
+    tool: Tool, hub: HubFake, account: User, provider: ProviderDouble, browser: list[str]
+) -> None:
+    record_id = add(hub, account.id, sealed(hub, account, body(name="old", use={"wgs": [WG]})))
+    code, done = tool.run("mailbox", "signin", "--id", record_id, *_options(provider), stdin=SECRET)
+    assert code == 0, done
+    first = stored(hub, account, record_id)
+    assert "imap_password" not in first
+    assert first["name"] == "old"
+    assert first["use"] == {"wgs": [WG]}
+    assert done["sign_in"] == "provider"
+    # a second sign-in takes the stored client and addresses
+    code, again = tool.run("mailbox", "signin", "--id", record_id)
+    assert code == 0, again
+    second = stored(hub, account, record_id)
+    assert second["oauth"]["refresh_token"] != first["oauth"]["refresh_token"]
+    assert second["oauth"]["client_secret"] == SECRET
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--name", "work"],
+        ["--name", "work", "--email", "owner@example.org"],
+        ["--name", "work", "--email", "owner@example.org", "--imap-host", "imap.example.org"],
+        ["--name", "work", "--email", "owner@example.org", "--provider", "google"],
+    ],
+)
+def test_missing_options_are_named(tool: Tool, account: User, argv: list[str]) -> None:
+    code, refused = tool.run("mailbox", "signin", *argv)
+    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "sign_in_options")
+
+
+def test_a_preset_provider_fills_the_addresses(
+    tool: Tool, account: User, monkeypatch: pytest.MonkeyPatch, provider: ProviderDouble, browser: list[str]
+) -> None:
+    monkeypatch.setitem(
+        mailsignin.PROVIDERS,
+        "google",
+        mailsignin.Provider(provider.authorize_url, provider.token_url, "imap.example.org", "imap", {"prompt": "x"}),
+    )
+    code, done = tool.run(
+        "mailbox", "signin", "--provider", "google", "--client-id", provider.client_id, "--client-secret-stdin",
+        "--name", "work", "--email", "owner@example.org", stdin=SECRET,
+    )  # fmt: skip
+    assert code == 0, done
+    assert "prompt=x" in browser[0]
+    code, refused = tool.run("mailbox", "signin", "--name", "work", "--email", "a@example.org", "--imap-host", "h")
+    assert refused["reason"] == "name_taken"
+    code, refused = tool.run("mailbox", "signin", "--name", "two", "--email", "a@example.org", "--imap-host", "h")
+    assert refused["reason"] == "sign_in_options"
+    code, bad = tool.run(
+        "mailbox", "signin", "--provider", "google", "--client-id", provider.client_id, "--name", "Work",
+        "--email", "owner@example.org",
+    )  # fmt: skip
+    assert (bad["error"], bad["reason"]) == ("invalid_argument", "name")
+    code, bad = tool.run(
+        "mailbox", "signin", "--provider", "google", "--client-id", provider.client_id, "--name", "other",
+        "--email", "not-an-address",
+    )  # fmt: skip
+    assert (bad["error"], bad["reason"]) == ("invalid_argument", "mailbox")
+
+
+def _failed(tool: Tool, provider: ProviderDouble) -> Any:
+    code, failed = _new(tool, provider)
+    assert (code, failed["error"]) == (1, "sign_in_failed"), failed
+    return failed["reason"]
+
+
+def test_every_way_the_sign_in_does_not_finish(  # noqa: PLR0917 - fixtures
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    provider: ProviderDouble,
+    browser: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider.deny = True
+    assert _failed(tool, provider) == "denied"
+    provider.deny = False
+    provider.fail_next("invalid_client")
+    assert _failed(tool, provider) == "token_refused"
+    provider.fail_next("not_json")
+    assert _failed(tool, provider) == "token_refused"
+    provider.fail_next("malformed")
+    assert _failed(tool, provider) == "no_refresh_token"
+    provider.client_secret = "another"
+    assert _failed(tool, provider) == "token_refused"
+    _code, listed = tool.run("mailbox", "list")
+    assert listed["mailboxes"] == []
+    monkeypatch.setattr(mailsignin, "SIGN_IN_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(mailsignin, "open_browser", lambda *_args: None)
+    assert _failed(tool, provider) == "timeout"
+
+
+def test_another_attempts_state_and_an_unreachable_token_address_are_refused(
+    tool: Tool, account: User, provider: ProviderDouble, ca: DoubleCA, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pages: list[int] = []
+
+    def wrong_state(_environ: Any, url: str, _fallback: str) -> None:
+        def visit() -> None:
+            with httpx.Client(verify=ca.client_context()) as client:
+                location = client.get(url).headers["location"]
+                pages.append(client.get(location.replace("/callback", "/other")).status_code)
+                pages.append(client.get(location.split("?")[0]).status_code)
+                pages.append(client.get(location.replace("state=", "state=x")).status_code)
+
+        threading.Thread(target=visit, daemon=True).start()
+
+    monkeypatch.setattr(mailsignin, "open_browser", wrong_state)
+    assert _failed(tool, provider) == "state"
+    assert pages == [404, 200, 200]
+
+    def follow(_environ: Any, url: str, _fallback: str) -> None:
+        def visit() -> None:
+            with httpx.Client(verify=ca.client_context(), follow_redirects=True) as client:
+                client.get(url)
+
+        threading.Thread(target=visit, daemon=True).start()
+
+    monkeypatch.setattr(mailsignin, "open_browser", follow)
+    code, failed = tool.run(
+        "mailbox", "signin", *_options(provider)[:5], "--token-url", "https://127.0.0.1:1/token", "--scope", "s",
+        "--name", "work", "--email", "owner@example.org", "--imap-host", "imap.example.org", stdin=SECRET,
+    )  # fmt: skip
+    assert (code, failed["error"], failed["reason"]) == (1, "sign_in_failed", "unreachable")
+
+
+def test_a_client_without_a_secret_signs_in_as_a_public_client(
+    tool: Tool, hub: HubFake, account: User, provider: ProviderDouble, browser: list[str]
+) -> None:
+    provider.client_secret = None
+    argv = ["--client-id", provider.client_id, "--authorize-url", provider.authorize_url, "--token-url"]
+    code, done = tool.run(
+        "mailbox", "signin", *argv, provider.token_url, "--scope", "imap", "--name", "pub", "--email", "a@example.org",
+        "--imap-host", "imap.example.org",
+    )  # fmt: skip
+    assert code == 0, done
+    assert "client_secret" not in stored(hub, account, done["mailbox_id"])["oauth"]
+
+
+def test_the_body_takes_exactly_one_sign_in() -> None:
+    oauth = {"token_url": "https://login.example.com/t", "client_id": "c", "refresh_token": "r"}
+    assert credentials.valid_mailbox(body(name="a"))
+    assert credentials.valid_mailbox({**body(), "oauth": oauth} | {"imap_password": "x"}) is False
+    neither = {key: value for key, value in body().items() if key != "imap_password"}
+    assert credentials.valid_mailbox(neither) is False
+    assert credentials.valid_mailbox({**neither, "oauth": oauth})
+    assert credentials.valid_mailbox({**neither, "oauth": {**oauth, "token_url": "http://x/t"}}) is False
+    assert credentials.valid_mailbox({**neither, "oauth": {**oauth, "extra": "x"}}) is False
+    assert credentials.valid_mailbox({**neither, "oauth": {**oauth, "scope": " s"}}) is False
+    assert (
+        credentials.valid_mailbox({**neither, "oauth": {**oauth, "client_secret": "s", "authorize_url": "x"}}) is False
+    )
+
+
+def test_the_pkce_pair_is_of_the_specified_form() -> None:
+    verifier, challenge = mailsignin.pkce()
+    assert 43 <= len(verifier) <= 128
+    assert len(challenge) == 43
+    assert sorted(mailsignin.PROVIDERS) == ["google", "microsoft"]
+    for provider in mailsignin.PROVIDERS.values():
+        assert provider.token_url.startswith("https://")
+        assert provider.authorize_url.startswith("https://")

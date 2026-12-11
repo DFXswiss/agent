@@ -2378,7 +2378,11 @@ login" on the primary one; "Add a mailbox" (name, purpose, address, IMAP host, p
 to; the sealed `use {wgs}` and its plaintext mirror), "Check" (device request `mailbox.check` with the mailbox body,
 sealed to the device) and "Remove" (one confirmation). Sessions of a released workgroup read the mailbox with
 `mail.find`; the password never leaves the record and the device. The view and its texts (area `mailbox`) are a chunk
-of their own loaded when the settings show the section, so the first load keeps its budget.
+of their own loaded when the settings show the section, so the first load keeps its budget. A mailbox with the
+provider's own sign-in (ADR-904 stage S2c, body `oauth`, made with `agent-platform mailbox signin`) shows "Signs in at
+its provider" with the command that signs it in again, and offers "Release" and "Remove" only: there is no sign-in
+form in the web, no "Change" and no "Check" (`startMailboxCheck` refuses it); no token or client secret reaches the
+DOM.
 
 **Subscriptions side by side (KOR-73, [ADR-100](../adr/100-parallel-subscription-logins.md)).** When the preselected
 device can run logins side by side (`can` `subscription_parallel`: it announced `subscriptions.parallel`;

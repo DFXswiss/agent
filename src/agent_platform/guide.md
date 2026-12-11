@@ -994,7 +994,25 @@ agent-platform mailbox change --id <mailbox_id> --purpose "sign-up mails"   # wh
 agent-platform mailbox release --id <mailbox_id> --wg <wg_id>    # sessions of that workgroup may read it; --none: no one
 agent-platform mailbox check --id <mailbox_id>                   # a device signs in to it (mailbox.check)
 agent-platform mailbox delete --id <mailbox_id>
+# a mailbox that allows only the provider's own sign-in: sign in once in your browser with your own client
+printf '%s' "$CLIENT_SECRET" | agent-platform mailbox signin --provider microsoft --client-id <your client id> --client-secret-stdin --name work --email you@example.com --wg <wg_id>
+agent-platform mailbox signin --id <mailbox_id>                  # sign in again (also: replace a password by the provider's sign-in)
 ```
+
+`mailbox signin` (ADR-904 stage S2c) is for a mailbox whose provider allows only its own sign-in (no IMAP password).
+You register your own client at the provider once (a "desktop" or "public" client with the loopback redirect
+`http://127.0.0.1`, the IMAP permission and offline access); the platform has no client and no secret of its own at any
+provider. The command opens the provider's page in your browser (authorization code with PKCE through a loopback
+redirect on `127.0.0.1`; on another computer forward the printed port with `ssh -L`), and seals the refresh token, your
+client's ID (and secret, from stdin only) and the provider's addresses into the mailbox, like its password before.
+`--provider microsoft|google` fills the public addresses, the IMAP host and the scope; any other provider takes
+`--authorize-url`, `--token-url`, `--scope` and `--imap-host`. At every use the platform's central executor gets a
+short-lived access token with the refresh token and signs in with it; a token the provider rotates is stored back
+sealed. When `mail.find` answers "… signs in again with agent-platform mailbox signin --id <id>", the sign-in was
+revoked or expired: run that command. `mailbox list` shows `sign_in` (`password` or `provider`), never a token or
+secret; `mailbox check` is for password mailboxes (`invalid_argument` `provider_sign_in`); the web shows such a
+mailbox, releases and deletes it, but has no sign-in form. Such a mailbox serves `mail.find`, not the automatic Claude
+login.
 
 Mailboxes (ADR-099, rule E-31): your user keeps any number of mailboxes, each sealed under your user's credential key;
 the hub never sees host, user, password, address, name or purpose. The first one is the primary one, the mailbox of

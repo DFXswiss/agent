@@ -6,8 +6,11 @@
 //   (`GET /v1/mailboxes/{id}`), checked like every own record: the answer names the user, the header the record, the
 //   user and the kind; the author is the user or a device the verified logs entitle to the user's `CK` (or the user's
 //   active agent); signature, the user's `CK` of the record's epoch, a body of `contracts/credentials/mailbox.json`
-//   (`isMailboxBody`). Only name, purpose, address, host, port, user and the sealed release leave this module – never
-//   the password. A record that does not open is `unverifiable` with its code. The primary one first, then by name.
+//   (`isMailboxBody`). Only name, purpose, address, host, port, user, the sealed release and how it signs in
+//   (`signIn`) leave this module – never the password, a token or a client secret. A record that does not open is
+//   `unverifiable` with its code. The primary one first, then by name. A mailbox with the provider's own sign-in
+//   (ADR-904 stage S2c, made with `agent-platform mailbox signin`) is listed, released and removed here; it is not
+//   changed by the form, not checked (`startMailboxCheck` refuses it) and no sign-in form exists in the web.
 // - `addMailbox`: a new record (a new UUIDv7, version 1, `expected_version` 0) sealed under the newest own `CK`, `PUT
 //   /v1/mailboxes/{id}` with the mirror of its release `use {wgs}`.
 // - `changeMailbox`: an own mailbox (the primary one too) opened, changed and sealed again under the newest own `CK`
@@ -62,6 +65,12 @@ export interface Mailbox {
   readonly user: string | null;
   /** The workgroups of the sealed release (empty: released nowhere, and for an unverifiable record). */
   readonly wgs: readonly string[];
+  /**
+   * How the platform signs in (null for an unverifiable record): `password` (IMAP password, the form changes it) or
+   * `provider` (the provider's own sign-in, made with `agent-platform mailbox signin`; ADR-904 stage S2c - shown and
+   * removable here, never changed or checked, and no token is shown).
+   */
+  readonly signIn: 'password' | 'provider' | null;
 }
 
 /** The fields of the form (texts as typed; the port as text). */
@@ -230,7 +239,7 @@ async function entryOf(context: RequestsContext, meta: Meta, keys: readonly OwnK
   try {
     opened = await openMailbox(context, meta.id, answer, keys);
   } catch (error) {
-    const blank = { name: null, purpose: null, email: null, host: null, port: null, user: null, wgs: [] };
+    const blank = { name: null, purpose: null, email: null, host: null, port: null, user: null, wgs: [], signIn: null };
     return { ...base, ...blank, status: 'unverifiable', code: errorCode(error) };
   }
   const { body } = opened;
@@ -245,6 +254,7 @@ async function entryOf(context: RequestsContext, meta: Meta, keys: readonly OwnK
     port: body.imap_port as number,
     user: body.imap_user as string,
     wgs: isMailboxUse(body.use) ? body.use.wgs : [],
+    signIn: body.oauth === undefined ? 'password' : 'provider',
   };
 }
 
@@ -390,6 +400,8 @@ export async function startMailboxCheck(
   if (userId === null || identity === null) refuse('unauthorized');
   const answer = (await fetchMailbox(context, id)) ?? refuse('not_found');
   const opened = await openMailbox(context, id, answer, (await listOwnKeys(context, userId, identity)).opening);
+  // the check signs in with a password; a mailbox with the provider's own sign-in is checked by `mail.find`
+  if (opened.body.oauth !== undefined) refuse('invalid_argument');
   const prepared = await prepareRequest(context, { device, kind: 'mailbox.check', body: { mailbox: opened.body } });
   await submitRequest(context, prepared);
   return prepared;

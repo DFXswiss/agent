@@ -170,8 +170,8 @@ class ProviderDouble:
 
 
 def _loopback(uri: str) -> bool:
-    parts = urlsplit(uri)
     try:
+        parts = urlsplit(uri)
         return parts.scheme == "http" and ip_address(parts.hostname or "").is_loopback
     except ValueError:
         return False

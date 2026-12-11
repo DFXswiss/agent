@@ -3503,6 +3503,27 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   after it; it is never logged.
 - Many `mail.find` run at once, each in its own thread and connection (bounded by the runner's worker threads); no
   VM, slot or queue.
+- **The provider's own sign-in** (ADR-904 stage S2c, `mail.oauth`): a mailbox whose body holds `oauth` (token
+  address, the owner's client ID and secret, refresh token, scope) in place of `imap_password` gets, once per
+  operation and before the first look, a short-lived access token from `mail.oauth.access(context, mailbox,
+  operation_id, wg_id)` - the one function of the mailbox path every operation on a released mailbox uses (the
+  writing operations of stage S2a adopt it). The token address must be `https`, and the token address's host and the
+  IMAP host must resolve to public internet addresses only (the rule of `web.request`, §12.3b; `rights_denied`
+  otherwise, before anything is sent); the token request (`grant_type=refresh_token`, 30 s, no redirect, no proxy,
+  the device's trust store, the answer read up to 64 KiB) and every IMAP connection go to the first checked address
+  with the host as the TLS server name, and the sign-in is `AUTHENTICATE XOAUTH2`. `invalid_grant` is `upstream_error`
+  "… its owner signs in again with agent-platform mailbox signin --id <id>." (not retryable), `invalid_client` and
+  `unauthorized_client` name the owner's client registration, any other answer without a token is `upstream_error`
+  (retryable for `5xx`, `429` and a `200` out of form), no answer in time `timeout`, a connection or TLS failure
+  `upstream_error` (retryable). A failure here is audited like every outcome (`mail.read` with `count` 0; `result`
+  also `rights_denied`). A rotated refresh token is sealed back before the token is used: the opened body with the
+  new refresh token as the record's next version under the owner's newest `CK` epoch (author the device), `PUT
+  /v1/device/mailboxes/{id}` naming the operation (03-api.md §6.1; the hub decides), merged into the current version
+  after a `version_conflict` while that still holds the replaced token (at most three attempts), and a fact line
+  `runner.mail_oauth rotation_unsaved` when it cannot be stored - the read goes on. The device caches no token and
+  schedules nothing; no token, secret, token address or IMAP host appears in a message, log line, audit row or
+  answer. The automatic Claude login and `mailbox.check` sign in with a password only; a mailbox with `oauth` is no
+  login mailbox for them.
 
 ### 12.3 `dfx.debug`: the DFX debug endpoint (DBG-01, ADR-110)
 

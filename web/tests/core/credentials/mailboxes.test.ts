@@ -31,7 +31,7 @@ import { validBody } from '../../../src/core/credentials/records';
 import { validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { actor } from '../log/world';
-import { A, B, body, C, D, form, item, PASSWORD, WG, WG2, world } from './mail-hub';
+import { A, B, body, C, D, form, item, OAUTH, PASSWORD, providerBody, WG, WG2, world } from './mail-hub';
 import { MAILBOX } from './world';
 
 describe('bodies', () => {
@@ -62,6 +62,27 @@ describe('bodies', () => {
     ).toBe(false);
     expect(isMailboxUse({ wgs: 'x' })).toBe(false);
     expect(isMailboxUse(null)).toBe(false);
+  });
+
+  it('accepts exactly one sign-in: an IMAP password or the provider own (ADR-904 S2c)', () => {
+    expect(isMailboxBody(providerBody({ name: 'work' }))).toBe(true);
+    expect(validBody('mailbox', providerBody())).toBe(true);
+    const { client_secret: _secret, scope: _scope, authorize_url: _url, ...least } = OAUTH;
+    expect(isMailboxBody({ ...providerBody(), oauth: least })).toBe(true);
+    expect(isMailboxBody({ ...providerBody(), imap_password: PASSWORD })).toBe(false);
+    const { oauth: _oauth, ...neither } = providerBody();
+    expect(isMailboxBody(neither)).toBe(false);
+    for (const bad of [
+      { token_url: 'http://login.example.com/t' },
+      { authorize_url: 'ftp://x' },
+      { client_id: '' },
+      { client_secret: 'with space' },
+      { refresh_token: 7 },
+      { scope: ' leading' },
+      { extra: 'x' },
+    ])
+      expect(isMailboxBody({ ...providerBody(), oauth: { ...OAUTH, ...bad } })).toBe(false);
+    expect(isMailboxBody({ ...providerBody(), oauth: 'x' })).toBe(false);
   });
 
   it('allows the check of a given mailbox', () => {
@@ -130,9 +151,23 @@ describe('loadMailboxes', () => {
       port: 993,
       user: MAILBOX.imap_user,
       wgs: [t.wg],
+      signIn: 'password',
     });
     expect(found[0]!.wgs).toEqual([]);
     expect(JSON.stringify(found)).not.toContain(PASSWORD);
+  });
+
+  it('lists a mailbox with the provider own sign-in without any token, releases it and refuses its check', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, providerBody({ name: 'work' }));
+    const [found] = await loadMailboxes(t.context);
+    expect(found).toMatchObject({ id: A, status: 'verified', name: 'work', signIn: 'provider' });
+    expect(JSON.stringify(found)).not.toContain('OAUTHCANARY');
+    await releaseMailbox(t.context, A, [t.wg]);
+    expect(await hub.opened(A)).toEqual(providerBody({ name: 'work', use: { wgs: [t.wg] } }));
+    await expect(startMailboxCheck(t.context, 'device', A)).rejects.toMatchObject({ code: 'invalid_argument' });
+    await removeMailbox(t.context, A);
+    expect(await loadMailboxes(t.context)).toEqual([]);
   });
 
   it('keeps records that do not open as unverifiable, skips gone ones and lists nothing without keys', async () => {

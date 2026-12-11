@@ -1219,6 +1219,7 @@ covers that.
 | `src/agent_runner/mail/__init__.py` | none - docstring only |
 | `src/agent_runner/mail/executors.py` | CR-42 |
 | `src/agent_runner/mail/mailboxes.py` | CR-40, CR-41 |
+| `src/agent_runner/mail/oauth.py` | none - carries out the hub-decided use of a mailbox's provider sign-in (ADR-904 S2c): the public-address check protects the device (zero trust), the token timeout is transport, nothing is cached or scheduled, and the hub decides the write-back of a rotated refresh token |
 | `src/agent_runner/mail/reader.py` | CR-42 |
 | `src/agent_runner/metrics/__init__.py` | none - empty file |
 | `src/agent_runner/metrics/counters.py` | CT-37 |

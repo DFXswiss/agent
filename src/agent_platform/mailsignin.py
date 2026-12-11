@@ -108,7 +108,7 @@ def _handler(found: dict[str, str]) -> type[BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:
             parts = urlsplit(self.path)
-            if parts.path != CALLBACK or found:
+            if parts.path != CALLBACK:
                 self.send_response(404)
                 self.send_header("content-length", "0")
                 self.end_headers()
@@ -160,7 +160,7 @@ def _callback(client: Client, environ: Mapping[str, str], browse: Browse, timeou
     return found["code"], redirect, verifier
 
 
-def _exchange(client: Client, code: str, redirect: str, verifier: str, verify: Any) -> str:
+def _exchange(client: Client, code: str, redirect: str, verifier: str) -> str:
     """Step 4 of the module docstring: the refresh token."""
     form = {
         "grant_type": "authorization_code",
@@ -178,7 +178,6 @@ def _exchange(client: Client, code: str, redirect: str, verifier: str, verify: A
             headers={"Accept": "application/json"},
             timeout=TOKEN_TIMEOUT_S,
             follow_redirects=False,
-            verify=verify,
         )
     except httpx.HTTPError:
         raise PlatformError("sign_in_failed", reason="unreachable") from None
@@ -194,15 +193,9 @@ def _exchange(client: Client, code: str, redirect: str, verifier: str, verify: A
     return refresh
 
 
-def authorize(
-    client: Client,
-    environ: Mapping[str, str],
-    *,
-    browse: Browse = open_browser,
-    timeout: float = SIGN_IN_TIMEOUT_S,
-    verify: Any = True,
-) -> str:
-    """The owner's sign-in (module docstring); the refresh token. `verify`: the TLS verification of the token request
-    (the system's trust store; a test passes its CA)."""
-    code, redirect, verifier = _callback(client, environ, browse, timeout)
-    return _exchange(client, code, redirect, verifier, verify)
+def authorize(client: Client, environ: Mapping[str, str], *, timeout: float | None = None) -> str:
+    """The owner's sign-in (module docstring); the refresh token. The token request verifies TLS with the system's trust
+    store (`SSL_CERT_FILE` honoured)."""
+    wait = SIGN_IN_TIMEOUT_S if timeout is None else timeout
+    code, redirect, verifier = _callback(client, environ, open_browser, wait)
+    return _exchange(client, code, redirect, verifier)

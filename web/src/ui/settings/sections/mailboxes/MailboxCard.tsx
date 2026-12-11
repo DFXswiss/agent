@@ -1,7 +1,9 @@
 // One mailbox with its actions (KOR-74, ADR-099 section 9): name, the mark of the primary one (the mailbox of the
 // automatic login), address, purpose and the workgroups it is released to; change, release, check and delete (asked
 // once). A record that does not open is "not verifiable" with its code and the error catalog's text of it (ADR-082
-// section 9.14: never used) and can only be deleted. The password is never shown.
+// section 9.14: never used) and can only be deleted. The password is never shown. A mailbox with the provider's own
+// sign-in (ADR-904 stage S2c) says so and can be released and deleted; it is signed in, and signed in again, only with
+// `agent-platform mailbox signin` (no sign-in form here), so it has no "Change" and no "Check".
 import { useState } from 'react';
 import { type Mailbox, removeMailbox } from '../../../../core/credentials/mailboxes';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -48,6 +50,7 @@ export function MailboxCard({
   const [open, setOpen] = useState<Open>('none');
   const [failure, setFailure] = useState<string | null>(null);
   const verified = item.status === 'verified';
+  const provider = item.signIn === 'provider';
   const remove = async () => {
     setFailure(null);
     try {
@@ -80,6 +83,11 @@ export function MailboxCard({
           <p className="text-sm" data-testid="mbcard.email">
             {item.email}
           </p>
+          {provider && (
+            <p className="text-sm text-gray-700" data-testid="mbcard.provider">
+              {t('mailbox.provider')}
+            </p>
+          )}
           {item.purpose !== null && (
             <p className="text-sm text-gray-700" data-testid="mbcard.purpose">
               {item.purpose}
@@ -95,9 +103,9 @@ export function MailboxCard({
       )}
       {open === 'none' && (
         <div className="flex flex-wrap gap-2">
-          {verified && action('edit', 'mbcard.edit', t('mailbox.edit'))}
+          {verified && !provider && action('edit', 'mbcard.edit', t('mailbox.edit'))}
           {verified && action('release', 'mbcard.release', t('mailbox.release'))}
-          {verified && action('check', 'mbcard.check', t('mailbox.check'))}
+          {verified && !provider && action('check', 'mbcard.check', t('mailbox.check'))}
           {action('remove', 'mbcard.remove', t('mailbox.remove'))}
         </div>
       )}

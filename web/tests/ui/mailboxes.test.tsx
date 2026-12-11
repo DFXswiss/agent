@@ -13,7 +13,7 @@ import { noteResponse } from '../../src/core/store/slices/requests';
 import { section } from '../../src/ui/settings/sections/mailboxes';
 import { MailboxesSection } from '../../src/ui/settings/sections/mailboxes/MailboxesView';
 import type { CredWorld } from '../core/credentials/world';
-import { A, B, body, type MailHub, PASSWORD, WG2, world } from '../core/credentials/mail-hub';
+import { A, B, body, type MailHub, PASSWORD, providerBody, WG2, world } from '../core/credentials/mail-hub';
 import { mount } from './chat-world';
 
 interface Sent {
@@ -314,6 +314,23 @@ describe('MailboxesSection', () => {
     expect(within(broken).queryByTestId('mbcard.edit')).toBeNull();
     expect(within(broken).queryByTestId('mbcard.check')).toBeNull();
     expect(within(broken).getByTestId('mbcard.remove')).toBeVisible();
+  });
+
+  it('shows a mailbox with the provider own sign-in, offers no change or check and lets it be deleted', async () => {
+    const { hub } = await page({
+      seed: async (h) => {
+        await h.add(A, providerBody({ name: 'work' }));
+      },
+    });
+    const card = await screen.findByTestId(`mbcard.${A}`);
+    expect(within(card).getByTestId('mbcard.provider')).toHaveTextContent('Signs in at its provider');
+    expect(within(card).queryByTestId('mbcard.edit')).toBeNull();
+    expect(within(card).queryByTestId('mbcard.check')).toBeNull();
+    expect(within(card).getByTestId('mbcard.release')).toBeVisible();
+    expect(document.body.innerHTML).not.toContain('OAUTHCANARY');
+    fireEvent.click(within(card).getByTestId('mbcard.remove'));
+    fireEvent.click(await screen.findByTestId('mbcard.remove.yes'));
+    await waitFor(() => expect(hub.rows.size).toBe(0));
   });
 
   it('reports a failed load and loads again', async () => {

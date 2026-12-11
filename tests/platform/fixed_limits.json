@@ -1194,6 +1194,9 @@
    "DEFAULT_LIMIT": "page",
    "MAX_ANSWER_BYTES": "size"
   },
+  "src/agent_runner/mail/oauth.py": {
+   "MAX_TOKEN_ANSWER_BYTES": "size"
+  },
   "src/agent_runner/mail/reader.py": {
    "MAX_BODY_BYTES": "size",
    "MAX_FROM": "size",

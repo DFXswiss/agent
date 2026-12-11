@@ -21,6 +21,7 @@
   "cancel": "Cancel",
   "close": "Close",
   "primary": "for the automatic login",
+  "provider": "Signs in at its provider (no IMAP password). To sign in again: agent-platform mailbox signin --id <ID>.",
   "unnamed": "Mailbox without a name",
   "unverifiable": "Not verifiable – this mailbox cannot be opened and is never used: {reason}.",
   "released": "Released to these workgroups:",

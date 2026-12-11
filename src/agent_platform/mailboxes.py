@@ -564,6 +564,7 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--id", required=True)
     sub.add_argument("--device", help="the execution device (default: an online one of the user)")
+    sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")
     sub = tree.command(
         group,
         "signin",
@@ -588,7 +589,6 @@ def register(tree: Tree) -> None:
     sub.add_argument("--imap-user", help="a new mailbox: the IMAP user (default: the address)")
     sub.add_argument("--purpose", help="a new mailbox: what it is for (up to 500 characters)")
     sub.add_argument("--wg", action="append", help="a new mailbox: release it to this workgroup ID (repeatable)")
-    sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")
     sub = tree.command(
         group,
         "delete",
