@@ -27,7 +27,7 @@ from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import app, approval_policy, automerge, migration_numbers, ops
+from agent_runner.github import app, approval_policy, automerge, merge, migration_numbers, ops
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -171,7 +171,16 @@ MERGER_ID = 900
 """The merge account's own GitHub user (`FactsApi.resolve_own_user`)."""
 AUTHOR_ID = 3
 """The pull request's author, who also posted the counted review comments."""
-GUARDED = automerge.Guarded("none", "clean", MERGER_ID, frozenset({AUTHOR_ID}))
+MERGER_LOGIN = "Merge-Bot"
+GUARDED = automerge.Guarded("none", "clean", MERGER_ID, frozenset({AUTHOR_ID}), MERGER_LOGIN)
+
+
+def permission(login: str, level: str = "write", role: str | None = "write") -> dict[tuple[str, str], Any]:
+    """GitHub's answer of `GET /repos/{r}/collaborators/{login}/permission`."""
+    answer: dict[str, Any] = {"permission": level}
+    if role is not None:
+        answer["role_name"] = role
+    return {("GET", f"/repos/{REPO}/collaborators/{login}/permission"): answer}
 
 
 def commit(author: int | None, committer: int | None = None, sha: str = HEAD) -> dict[str, Any]:
@@ -202,6 +211,7 @@ def routes(
         ("GET", f"/repos/{REPO}/commits/{HEAD}"): {"commit": {"committer": {"date": "2026-12-11T10:00:00Z"}}},
         ("GET", f"/repos/{REPO}/activity"): [{"after": HEAD, "timestamp": "2026-12-11T10:00:00Z"}],
         ("ITEMS", f"/repos/{REPO}/pulls/5/commits"): [commit(AUTHOR_ID)],
+        **permission("person"),
     }
     found.update(
         commit_routes(
@@ -230,9 +240,11 @@ def _guard_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(migration_numbers, "read_series", declared)
 
 
-def facts_read(client: Any, order: automerge.Order = ORDER, settings: WorkgroupSettings = SETTINGS) -> Any:
+def facts_read(
+    client: Any, order: automerge.Order = ORDER, settings: WorkgroupSettings = SETTINGS, gate: Any = None
+) -> Any:
     async def body() -> automerge.Read:
-        return await automerge.read_facts(client, pool=None, settings=settings, target=TARGET, order=order)
+        return await automerge.read_facts(client, pool=None, settings=settings, target=TARGET, order=order, gate=gate)
 
     return asyncio.run(body())
 
@@ -877,6 +889,16 @@ def test_a_base_without_a_declaration_is_undeclared_and_one_out_of_form_needs_th
         (("e2e", "deploy"), [run("e2e", "failure")], [], "failure"),
         (("e2e", "deploy"), [run("e2e"), run("deploy")], [], "success"),
         (("e2e",), [run("e2e"), run("e2e", "failure")], [], "failure"),
+        # only `success` passes: a skipped, neutral or cancelled run of a named check, or a status in error, fails
+        (("e2e",), [run("e2e", "skipped")], [], "failure"),
+        (("e2e",), [run("e2e", "neutral")], [], "failure"),
+        (("e2e",), [run("e2e", "cancelled")], [], "failure"),
+        (("e2e",), [run("e2e"), run("e2e", "skipped")], [], "failure"),
+        (("e2e",), [], [status("e2e", "error")], "failure"),
+        (("e2e",), [], [status("e2e", "failure")], "failure"),
+        (("e2e",), [], [status("e2e", "pending")], "pending"),
+        (("e2e",), [run("e2e")], [status("e2e", "pending")], "pending"),
+        (("e2e", "deploy"), [run("e2e", "neutral"), run("deploy", None, "queued")], [], "failure"),
     ],
 )
 def test_the_named_checks(
@@ -919,10 +941,55 @@ def test_reviews_give_the_request_for_changes_and_the_approvals_of_the_head() ->
         review("c", "CHANGES_REQUESTED", ident=3),
         review("c", "COMMENTED", ident=4),
     ]
-    facts = facts_read(FakeClient(routes(reviews=reviews))).facts
+    client = FakeClient({**routes(reviews=reviews), **permission("a")})
+    facts = facts_read(client).facts
     assert (facts["approvals"], facts["changes_requested"]) == (1, True)
     many = [review(f"p{n}", "APPROVED", ident=n + 1) for n in range(120)]
-    assert facts_read(FakeClient(routes(reviews=many))).facts["approvals"] == automerge.MAX_APPROVALS
+    writers = FakeClient(routes(reviews=many))
+    for n in range(120):
+        writers.routes.update(permission(f"p{n}"))
+    assert facts_read(writers).facts["approvals"] == automerge.MAX_APPROVALS
+    # at most MAX_APPROVALS permissions are read, in the order of the logins
+    asked = [path for path in writers.paths("GET") if path.endswith("/permission")]
+    assert len(asked) == automerge.MAX_APPROVALS
+    assert asked[0] == f"/repos/{REPO}/collaborators/p0/permission"
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected"),
+    [
+        (permission("person"), 1),
+        (permission("person", "write", "maintain"), 1),
+        (permission("person", "read", "maintain"), 1),  # the role decides when it names one
+        (permission("person", "maintain", None), 1),
+        (permission("person", "admin", None), 1),
+        (permission("person", "write", None), 1),
+        (permission("person", "read", "triage"), 0),
+        (permission("person", "read", "read"), 0),
+        (permission("person", "none", None), 0),
+        ({("GET", f"/repos/{REPO}/collaborators/person/permission"): GitHubError("server_error", status=500)}, 0),
+        ({("GET", f"/repos/{REPO}/collaborators/person/permission"): "no object"}, 0),
+    ],
+)
+def test_an_approval_counts_only_from_an_account_that_may_write(
+    answers: dict[tuple[str, str], Any], expected: int
+) -> None:
+    """ADR-695 section 10 point 3: an approval of an account without write access does not count."""
+    client = FakeClient(routes())
+    client.routes.update(answers)
+    facts = facts_read(client, settings=replace(SETTINGS, merge_criteria=MergeCriteria(github_approvals=1))).facts
+    assert facts["approvals"] == expected
+    assert facts["criteria"] is (expected == 1)  # the workgroup's criterion reads the same approvals
+
+
+def test_the_merge_accounts_own_approval_never_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    reviews = [review("merge-bot", "APPROVED", ident=1), review("person", "APPROVED", ident=2)]
+    client = FakeClient({**routes(reviews=reviews), **permission("merge-bot", "admin", "admin")})
+    assert facts_read(client).facts["approvals"] == 1  # the merge account in another case is still itself
+    assert f"/repos/{REPO}/collaborators/merge-bot/permission" not in client.paths("GET")
+    # its own login unknown: no approval counts
+    guarded_by(monkeypatch, replace(GUARDED, merger_login=None))
+    assert facts_read(FakeClient(routes(reviews=reviews))).facts["approvals"] == 0
 
 
 def test_reviews_github_does_not_answer_request_changes_and_approve_nothing() -> None:
@@ -1176,6 +1243,60 @@ def test_the_merge_criteria_hold_for_the_merge_account(monkeypatch: pytest.Monke
     assert facts_read(client, settings=one).facts["criteria"] is False
 
 
+@pytest.mark.parametrize(
+    ("patterns", "expected"),
+    [((), True), (("main", "release/*"), True), (("develop",), False), (("dev*",), False)],
+)
+def test_a_base_the_workgroup_protects_fails_the_criteria(patterns: tuple[str, ...], expected: bool) -> None:
+    """`github.merge` refuses a protected base (`branch_protected`): the facts say so as `criteria` false."""
+    settings = replace(SETTINGS, protected_branches=patterns)
+    assert facts_read(FakeClient(routes()), settings=settings).facts["criteria"] is expected
+
+
+def test_agent_cis_merge_gate_of_a_gated_repository_is_part_of_the_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A gated repository's merge gate (`merge._decide` with the gate alone) that holds the head is `checks` failure;
+    a repository without the gate reads nothing more."""
+    plain = FakeClient(routes())
+    assert facts_read(plain).facts["checks"] == "success"
+    # the gate holds: the CI controller named no app yet (`merge.GATE_NO_APP`), as `github.merge` refuses
+    gated = FakeClient(routes())
+    assert facts_read(gated, gate=merge.Gate(None)).facts["checks"] == "failure"
+    seen: list[Any] = []
+
+    async def passes(client: Any, **kwargs: Any) -> str:
+        seen.append(kwargs)
+        return "develop"
+
+    monkeypatch.setattr(merge, "_decide", passes)
+    strict = replace(
+        SETTINGS, protected_branches=("main",), merge_criteria=MergeCriteria(checks_green=True, github_approvals=1)
+    )
+    gate = merge.Gate("agent-ci[bot]")
+    found = facts_read(FakeClient(routes()), settings=strict, gate=gate).facts
+    assert (found["checks"], found["criteria"]) == ("success", True)
+    [called] = seen
+    # the gate alone: the workgroup's rules are the `criteria` fact's
+    assert (called["settings"].merge_criteria, called["settings"].protected_branches) == (MergeCriteria(), ())
+    assert called["settings"].separate_duties is False
+    assert (called["gate"], called["params"]) == (gate, {"repo": REPO, "number": 5, "head_sha": HEAD})
+    assert (called["session"].id, called["session"].wg_id, called["failure"]) == ("", WG, automerge.Refusal)
+
+    async def unread(client: Any, **kwargs: Any) -> str:
+        raise GitHubError("server_error", status=502)
+
+    monkeypatch.setattr(merge, "_decide", unread)
+    assert facts_read(FakeClient(routes()), gate=merge.Gate("agent-ci[bot]")).facts["checks"] == "failure"
+
+
+def test_the_merger_is_no_session_of_the_links_workgroup() -> None:
+    found = automerge.merger_session(TARGET)
+    assert (found.id, found.wg_id, found.task_id, found.parent_id) == ("", WG, TASK, None)
+    refusal = automerge.Refusal("rights_denied", message="no")
+    assert (refusal.code, str(refusal)) == ("rights_denied", "no")
+    with pytest.raises(ops.NotConnected):
+        automerge._no_reader()
+
+
 def guarded_by(monkeypatch: pytest.MonkeyPatch, guarded: automerge.Guarded) -> None:
     monkeypatch.setattr(automerge, "guard_sync", lambda api, repo, number, head, config: guarded)
 
@@ -1426,7 +1547,7 @@ def test_the_guards_readers_give_the_hold_and_review_2(monkeypatch: pytest.Monke
     seen = guard_world(monkeypatch)
     api: Any = StubApi()
     # the first run released the hold; the merge account and the people of the head (author, Review 1 and 2 posters)
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("none", "clean", 11, PEOPLE)
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("none", "clean", 11, PEOPLE, "merger")
     covering = next(kwargs for name, kwargs in seen if name == "covering")
     assert covering == {"base_sha": OTHER, "author_id": 3, "guard_user_id": 11}
     second = next(kwargs for name, kwargs in seen if name == "second")
@@ -1464,7 +1585,8 @@ def test_the_guards_readers_fail_closed(
 ) -> None:
     guard_world(monkeypatch, **answers)
     api: Any = StubApi()
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded(*expected)
+    login = None if expected[2] is None else "merger"  # the merge account's own login with its user
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == replace(automerge.Guarded(*expected), merger_login=login)
 
 
 def test_a_failure_after_the_selection_leaves_the_people_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1476,7 +1598,7 @@ def test_a_failure_after_the_selection_leaves_the_people_unknown(monkeypatch: py
 
     monkeypatch.setattr(a38_review, "_record_review_comment", broken)
     api: Any = StubApi()
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("held", "missing", 11, None)
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("held", "missing", 11, None, "merger")
 
 
 def test_the_guards_readers_fail_closed_without_their_own_user(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1536,17 +1658,32 @@ async def rows(env: Any) -> list[tuple[Any, ...]]:
 ATTEMPT = automerge.Attempt(ATTEMPT_ID, prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG), key_of(9))
 
 
-def read_as(head: str = HEAD, facts_key: str = ATTEMPT.facts_key) -> automerge.Read:
+def read_as(head: str = HEAD, facts_key: str = ATTEMPT.facts_key, base: str = "develop") -> automerge.Read:
     head_key = prnotice.head_key(KEYS.head, head_sha=head, tag=TAG)
-    return automerge.Read({**PASSING, "head_key": head_key, "facts_key": facts_key}, head)
+    return automerge.Read({**PASSING, "head_key": head_key, "facts_key": facts_key}, head, base)
+
+
+READING = (ops.READ_CONTENTS, automerge.READS)
+"""The merge account's client that reads the base and `github.merge`'s checks of an attempt."""
+MERGING = (automerge.MERGE_TYPE, ())
 
 
 class Merger:
-    """The merge account's client (`merger_client`) as a recorded fake: every client it opens and every call."""
+    """The merge account's client (`merger_client`) as a recorded fake: every client it opens and every call; the
+    migration check of `github.merge` answers `migration` (it is proved in `merge`'s own tests)."""
 
-    def __init__(self, answer: Any = None) -> None:
-        self.client = FakeClient({("PUT", f"/repos/{REPO}/pulls/5/merge"): answer or {"merged": True, "sha": MERGE}})
+    def __init__(self, answer: Any = None, settings: WorkgroupSettings = SETTINGS) -> None:
+        self.client = FakeClient(
+            {
+                ("PUT", f"/repos/{REPO}/pulls/5/merge"): answer or {"merged": True, "sha": MERGE},
+                ("GET", f"/repos/{REPO}/pulls/5"): pull_data(),
+            }
+        )
+        self.settings = settings
         self.opened: list[tuple[str, tuple[str, ...]]] = []
+        self.migration: str | None = None
+        self.migrations: list[tuple[str, frozenset[str]]] = []
+        self.leaving: BaseException | None = None
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         @asynccontextmanager
@@ -1554,9 +1691,19 @@ class Merger:
             env: Any, target: Any, order: Any, op_type: str, reads: tuple[str, ...] = ()
         ) -> AsyncIterator[tuple[Any, WorkgroupSettings]]:
             self.opened.append((op_type, reads))
-            yield self.client, SETTINGS
+            yield self.client, self.settings
+            if self.leaving is not None and op_type == ops.READ_CONTENTS:
+                raise self.leaving
+
+        async def migration_refusal(
+            github: Any, opener: Any, *, repo: str, number: int, base_ref: str, reads: frozenset[str]
+        ) -> str | None:
+            assert (github, opener, repo, number) == (self.client, automerge._no_reader, REPO, 5)
+            self.migrations.append((base_ref, reads))
+            return self.migration
 
         monkeypatch.setattr(automerge, "merger_client", merger_client)
+        monkeypatch.setattr(merge, "migration_refusal", migration_refusal)
 
     def puts(self) -> list[Any]:
         return [body for method, _path, body in self.client.calls if method == "PUT"]
@@ -1580,7 +1727,8 @@ def test_an_attempt_on_the_same_head_and_facts_merges_exactly_that_head_once(
     async def body(env: Any) -> None:
         assert await carried(env, read_as()) == automerge.MERGED
         assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
-        assert merger.opened == [(automerge.MERGE_TYPE, ())]
+        assert merger.opened == [READING, MERGING]
+        assert merger.migrations == [("develop", frozenset(automerge.READS))]
         assert await rows(env) == [(ATTEMPT_ID, TASK, "merged", None, True, False)]
         assert await carried(env, read_as()) is None  # the same ID again: never carried out twice
         assert len(merger.puts()) == 1
@@ -1632,6 +1780,7 @@ def test_an_attempt_without_a_push_time_on_both_reads_merges(store_dsn: str, mon
     [
         read_as(head=OTHER),  # a stale head: the hub decided on another one
         read_as(facts_key=key_of(10)),  # the facts changed since the hub decided
+        read_as(base="main"),  # retargeted between the base's read and the lock
         None,  # the facts cannot be read right before the call
     ],
 )
@@ -1644,7 +1793,8 @@ def test_an_attempt_on_another_head_or_other_facts_is_outdated_without_a_merge_c
     async def body(env: Any) -> None:
         assert await carried(env, read) == automerge.OUTDATED
         assert merger.puts() == []
-        assert merger.opened == []
+        assert merger.opened == [READING]
+        assert merger.migrations == []
         assert await rows(env) == [(ATTEMPT_ID, TASK, "outdated", None, True, False)]
 
     with_env(store_dsn, body)
@@ -1694,6 +1844,160 @@ def test_the_merge_account_cannot_be_opened(store_dsn: str, monkeypatch: pytest.
 
     async def body(env: Any) -> None:
         assert await automerge.merge_call(env, TARGET, ORDER, HEAD) == ("refused", "github_not_connected")
+
+    with_env(store_dsn, body)
+
+
+def test_the_facts_are_read_again_under_githubs_merge_lock_of_the_base(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-855: the attempt holds `github.merge`'s lock of the repository and base while it reads the facts again,
+    checks and merges; a merge that holds it already makes the attempt wait, a wait that runs out is `outdated`."""
+    merger = Merger()
+    merger.install(monkeypatch)
+    key = merge.lock_key(REPO, "develop")
+    held: list[bool] = []
+
+    async def body(env: Any) -> None:
+        async def reader() -> automerge.Read:
+            held.append(merge.here(key).locked())
+            async with store_session(env.context.pool) as conn:
+                cur = await conn.execute(merge.TRY_LOCK, (key,))
+                row = await cur.fetchone()
+                held.append(row is not None and row[0] is False)  # another connection cannot take it
+            return read_as()
+
+        assert await automerge.carry_out(env, TARGET, ORDER, ATTEMPT, read=reader) == automerge.MERGED
+        assert held == [True, True]
+        assert not merge.here(key).locked()
+        # another merge onto the same base holds the lock: the wait runs out, nothing is called, no refusal
+        monkeypatch.setattr(merge, "LOCK_WAIT_S", 0.05)
+        second = automerge.Attempt(str(uuid7()), ATTEMPT.head_key, ATTEMPT.facts_key)
+        async with merge.here(key):
+            assert await carried(env, read_as(), second) == automerge.OUTDATED
+        assert len(merger.puts()) == 1
+        assert (await rows(env))[-1][2:4] == ("outdated", None)
+
+    with_env(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("world", "expected"),
+    [
+        # the workgroup protects the base (`branch_protected`): refused as `rights_denied`
+        ((replace(SETTINGS, protected_branches=("develop",)), None, None), ("refused", "rights_denied")),
+        # a merge criterion of the workgroup does not hold for the merger (no approval of the head)
+        (
+            (replace(SETTINGS, merge_criteria=MergeCriteria(github_approvals=1)), None, None),
+            ("refused", "rights_denied"),
+        ),
+        # the base took a migration number since the hub decided (ADR-855)
+        ((SETTINGS, None, "Take 0051_x."), ("refused", "merge_outdated")),
+        # `github.merge`'s own read finds the pull request closed, another head or another base
+        ((SETTINGS, [pull_data(), pull_data(state="closed")], None), ("outdated", None)),
+        ((SETTINGS, [pull_data(), pull_data(head={"sha": OTHER})], None), ("outdated", None)),
+        ((SETTINGS, [pull_data(), pull_data(base={"ref": "main"})], None), ("outdated", None)),
+        # the base cannot be read: nothing is called
+        ((SETTINGS, [GitHubError("server_error", status=502)], None), ("outdated", None)),
+    ],
+)
+def test_githubs_merge_checks_refuse_before_the_merge_call(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, world: tuple[Any, ...], expected: tuple[str, str | None]
+) -> None:
+    """`(settings, answers of GET /pulls/{n}, the migration check's refusal)` -> the attempt's outcome."""
+    settings, pulls, migration = world
+    merger = Merger(settings=settings)
+    merger.client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/reviews")] = []
+    if pulls is not None:
+        merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = [ANSWERS, pulls]
+    merger.migration = migration
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == expected[0]
+        assert merger.puts() == []
+        assert (await rows(env))[0][2:4] == expected
+
+    with_env(store_dsn, body)
+
+
+def test_agent_cis_merge_gate_refuses_before_the_merge_call(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A gated repository whose CI controller named no app yet: `github.merge` refuses (`merge.GATE_NO_APP`)."""
+    merger = Merger()
+    merger.client.routes.update(commit_routes(HEAD, [run("lint")], []))
+    merger.install(monkeypatch)
+    asked: list[str] = []
+
+    def gate_of(context: Any, repo: str) -> merge.Gate:
+        asked.append(repo)
+        return merge.Gate(None)
+
+    monkeypatch.setattr(merge, "gate_of", gate_of)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.REFUSED
+        assert (await rows(env))[0][2:4] == ("refused", "rights_denied")
+        assert merger.puts() == []
+        assert asked == [REPO]
+
+    with_env(store_dsn, body)
+
+
+def test_an_attempt_whose_reader_cannot_be_opened_is_refused_not_connected(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Unconnected:
+        """A merge account that cannot be opened."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.args = args
+
+        async def __aenter__(self) -> Any:
+            raise ops.NotConnected
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(automerge, "merger_client", Unconnected)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.REFUSED
+        assert (await rows(env))[0][2:4] == ("refused", "github_not_connected")
+
+    with_env(store_dsn, body)
+
+
+def test_a_failure_after_the_merge_call_keeps_its_outcome(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Letting go of the reader's client fails once GitHub merged: the attempt is still `merged`."""
+    merger = Merger()
+    merger.leaving = RuntimeError("closed")
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.MERGED
+        assert (await rows(env))[0][2:4] == ("merged", None)
+        # the same failure before the call (the facts moved): no merge, outdated
+        second = automerge.Attempt(str(uuid7()), ATTEMPT.head_key, ATTEMPT.facts_key)
+        assert await carried(env, read_as(head=OTHER), second) == automerge.OUTDATED
+        assert len(merger.puts()) == 1
+
+    with_env(store_dsn, body)
+
+
+def test_an_attempt_on_a_base_without_migration_series_merges(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`github.merge`'s real migration check: a base that declares no series checks nothing (no reader opened)."""
+    original = merge.migration_refusal
+    merger = Merger()
+    merger.install(monkeypatch)
+    monkeypatch.setattr(merge, "migration_refusal", original)
+
+    async def undeclared(client: Any, repo: str, ref: str) -> tuple[Any, ...]:
+        return ()
+
+    monkeypatch.setattr(migration_numbers, "read_series", undeclared)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.MERGED
 
     with_env(store_dsn, body)
 
@@ -1756,7 +2060,8 @@ def test_an_attempt_the_daemon_stopped_in_waits_while_github_cannot_tell(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     merger = Merger()
-    merger.install(monkeypatch)  # no route for the pull request: GitHub does not answer
+    del merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")]  # GitHub does not answer for the pull request
+    merger.install(monkeypatch)
 
     async def body(env: Any) -> None:
         await automerge.begin(env, TARGET, ATTEMPT)
@@ -1916,8 +2221,9 @@ def test_the_facts_are_read_with_the_merge_account_and_any_failure_is_none(monke
     merger.install(monkeypatch)
     answers: list[Any] = [read_as(), automerge.Unread("x")]
 
-    async def read_facts(client: Any, *, pool: Any, settings: Any, target: Any, order: Any) -> Any:
+    async def read_facts(client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any) -> Any:
         assert (client, pool, settings, target, order) == (merger.client, "pool", SETTINGS, TARGET, ORDER)
+        assert gate is None  # no gated repository on this device (`merge.gate_of`)
         found = answers.pop(0)
         if isinstance(found, BaseException):
             raise found

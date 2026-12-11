@@ -46,8 +46,9 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
 - `migrations`: `undeclared` when the base declares no `.agent/migrations.json`, else the head's status
   `agent/migrations` (`success`, `failure` also for `error`, `pending`, `missing`); unread `failure`;
 - `changes_requested`: a review `CHANGES_REQUESTED` that is the newest approving, requesting or dismissed review of its
-  author; `approvals`: the accounts whose newest review of the head approved it (`criteria.approvals_of`, at most 100);
-  unread true and 0;
+  author; `approvals`: the accounts whose newest review of the head approved it (`criteria.approvals_of`, at most 100)
+  and that may write the repository (`writers`: write, maintain or admin, a permission that does not read is none),
+  never the merge account's own user (none while its login is unknown); unread true and 0;
 - `criteria`: the merge account is none of the people of the head (decision D4, always, `duties_apart`: its own
   GitHub user, `FactsApi.resolve_own_user`, is not the pull request's author, not the author or committer of a commit
   of the pull request, and did not post the Review 1 or Review 2 comment the guard counts), and the workgroup's merge
@@ -58,7 +59,9 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   (`gitignore`-like globs, `matches`); a list GitHub cuts (`MAX_FILES`, fewer files than `changed_files`) or one that
   cannot be read is protected;
 - `named_checks`: `none` without named checks, else over each name the head's runs and statuses (both lists):
-  `failure` when one failed, `missing` when one is absent, `pending` while one runs, else `success`; unread `failure`;
+  `failure` when one did not pass (a run concluded other than `success` - skipped and neutral too - or a status other
+  than `success` or `pending`), `missing` when one is absent, `pending` while one runs, else `success`; unread
+  `failure`;
 - `head_at`: when the head reached the pull request's branch - the newest of the head commit's committer time (which
   the author sets and may backdate) and the time GitHub's repository activity (`GET /activity` of the head branch)
   names for the push that set the branch to the head; without such a push time (none listed, a fork, a list that does
@@ -67,13 +70,29 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   endless loop of orders; the head key pins the head and the hub checks the quiet time on the reported `head_at` - with
   the time of the read a quiet time never passes (fail closed), without a quiet time the merge goes on.
 
+**The checks of `github.merge` in the facts.** Two checks of `github.merge` that no fact of the contract names are
+reported as the failing value of the nearest fact, so the hub never orders a merge `github.merge` would refuse (the
+least change of the contract, `contracts/changes/ADR-695.md`): a base the workgroup protects (`protected_branches`,
+`operations.rules.protected`; `github.merge` refuses it `branch_protected`) is `criteria` false - a merge rule of the
+workgroup that does not hold; agent CI's merge gate of a gated repository (`merge.gate_of`, spec 16 section 18.1 step 7)
+that holds the head (`gate_passes`: `merge._decide` with the gate alone) is `checks` `failure`.
+
 **Attempt** (`carry_out`): an attempt ID is carried out at most once on this device - its row in
 `runner.auto_merge_attempt` is written before anything else (`begin`), and an ID with a row is never carried out again,
-also after a restart. Right before the merge call the facts are read again; only when the head key and the facts key
-are the ones the hub decided on does the device call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and
-`merge_method` `merge`, with the merge account (`MERGE_TYPE` scope); GitHub's `405` is `refused` `rights_denied`, `409`
-`refused` `merge_outdated`, any other failure `refused` `upstream_error` (`github_not_connected` when the account
-cannot be opened); otherwise the attempt is `outdated` and nothing is called. The outcome is kept until the hub took the
+also after a restart. Like `github.merge` on a base with migration series (ADR-855), the device then reads the pull
+request's base and takes `github.merge`'s lock of the repository and base (`merge.serialised`, `merge.lock_key`), so
+no `github.merge` of this device and no other attempt passes its checks against the same tip; under the lock it reads
+the facts again, and only when the head key and the facts key are the ones the hub decided on and the base is still the
+locked one (`same`) does it run `github.merge`'s own checks (`merge_checks`): `merge._decide` with the merger as no
+session - open and not a draft, exactly the head, the workgroup's protected branches, merge criteria and separate
+duties, agent CI's merge gate - and the migration check against the current tip of the base (`merge.migration_refusal`).
+A protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal `refused`
+`merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
+call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`, with the merge account
+(`MERGE_TYPE` scope); GitHub's `405` is `refused` `rights_denied`, `409` `refused` `merge_outdated`, any other failure
+`refused` `upstream_error` (`github_not_connected` when the account cannot be opened). Any failure before the call -
+the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no refusal of
+the head). The outcome is kept until the hub took the
 report that carried it (`outcome_of`, `acknowledge`); a row the daemon stopped in during the merge call is settled by
 the pull request itself: `merged` when GitHub reports it merged, else `outdated`.
 
@@ -87,7 +106,7 @@ import base64
 import contextlib
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -99,8 +118,8 @@ from agent_runner.github import app, approval_gate, approval_policy, keeper, mer
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
-from agent_runner.operations.rules import branch_valid
-from agent_runner.operations.settings import WorkgroupSettings
+from agent_runner.operations.rules import branch_valid, protected
+from agent_runner.operations.settings import MergeCriteria, WorkgroupSettings
 from agent_runner.orgs.db import session as store_session
 from agent_runner.reviews import criteria, store
 from agent_runner.sessions import records
@@ -126,6 +145,14 @@ MERGED, REFUSED, OUTDATED = "merged", "refused", "outdated"
 REFUSALS: Mapping[int | None, str] = {405: "rights_denied", 409: "merge_outdated"}
 """GitHub's refusals of the merge call as `github.merge` passes them on (`merge._put`); any other is
 `upstream_error`."""
+CHECK_REFUSALS: Mapping[str, str] = {"branch_protected": "rights_denied", "rights_denied": "rights_denied"}
+"""The refusals of `github.merge`'s own checks (`merge._decide`) that refuse the attempt, by the code it reports (the
+contract's codes: a protected base is `rights_denied`); its other refusals - not open or a draft, another head - mean
+that the pull request changed: `outdated`."""
+NO_TIME = datetime(1970, 1, 1, tzinfo=UTC)
+"""The creation time of the merger's stand-in session (`merger_session`; `github.merge`'s checks never read it)."""
+WRITE_ROLES = frozenset({"admin", "maintain", "write"})
+"""The permissions of a collaborator whose approval counts (`may_write`)."""
 DECISIVE = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
 """The review states that replace an author's earlier one; `COMMENTED` and `PENDING` change nothing."""
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -187,10 +214,11 @@ class Target:
 
 @dataclass(frozen=True)
 class Read:
-    """The facts of one head and that head."""
+    """The facts of one head, that head and the base branch they were read against."""
 
     facts: dict[str, Any]
     head_sha: str
+    base_ref: str
 
 
 def keys_of(workgroup_key: bytes) -> Keys:
@@ -334,15 +362,28 @@ async def _lists(client: GitHubClient, repo: str, sha: str) -> Lists | None:
     return list(found["check_runs"]), list(found["statuses"])
 
 
+def run_state(run: Mapping[str, Any]) -> str:
+    """A check run of a named check: `pending` while it runs, `success` only for the conclusion `success` - a skipped,
+    neutral, cancelled or other conclusion is `failure` (a named check that did not pass never passes)."""
+    if run["status"] != "completed":
+        return "pending"
+    return "success" if run["conclusion"] == "success" else "failure"
+
+
+def status_state(status: Mapping[str, Any]) -> str:
+    """A commit status of a named check: `success` and `pending` as they are, any other state `failure`."""
+    return {"success": "success", "pending": "pending"}.get(str(status["state"]), "failure")
+
+
 def named_state(names: tuple[str, ...], runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> str:
     """The state of the named checks over the runs and statuses (module docstring)."""
     if not names:
         return "none"
     states = []
     for name in names:
-        own_runs = [run for run in runs if run["name"] == name]
-        own_statuses = [status for status in statuses if status["context"] == name]
-        states.append("missing" if not own_runs and not own_statuses else merge.checks_state(own_runs, own_statuses))
+        found = [run_state(run) for run in runs if run["name"] == name]
+        found += [status_state(status) for status in statuses if status["context"] == name]
+        states.append(_worst(found) if found else "missing")
     for word in ("failure", "missing", "pending"):
         if word in states:
             return word
@@ -635,13 +676,15 @@ def review2_of(status: str, comment: Mapping[str, Any] | None, one_review: bool)
 @dataclass(frozen=True)
 class Guarded:
     """What the guard's readers give (`guard_sync`): `draft_hold` and `review2`, the merge account's own GitHub user
-    (`merger`, None when it cannot be resolved) and the people of the head it must not be (`people`: the pull request's
-    author and the posters of the Review 1 and Review 2 comments the guard counts; None when they cannot be read)."""
+    (`merger` and its login `merger_login`, None when it cannot be resolved) and the people of the head it must not be
+    (`people`: the pull request's author and the posters of the Review 1 and Review 2 comments the guard counts; None
+    when they cannot be read)."""
 
     draft_hold: str
     review2: str
     merger: int | None = None
     people: frozenset[int] | None = None
+    merger_login: str | None = None
 
 
 def poster(comment: Mapping[str, Any]) -> int | None:
@@ -675,7 +718,7 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
     guard: Any = api
     try:
         snap = a38_guard.fetch_pull(guard, repo, number)
-        guard_id, _login = api.resolve_own_user()
+        guard_id, guard_login = api.resolve_own_user()
     except Transient:
         raise
     except Exception:  # fail closed: the guard's code may raise anything on an answer it does not expect
@@ -720,9 +763,9 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
     except Transient:
         raise
     except Exception:
-        return Guarded("unavailable", review2, guard_id, people)
+        return Guarded("unavailable", review2, guard_id, people, guard_login)
     found = hold_state(status, hold, head=head, first_head=first_head, first_created_at=first_created_at)
-    return Guarded(found, review2, guard_id, people)
+    return Guarded(found, review2, guard_id, people, guard_login)
 
 
 async def _branches(client: GitHubClient, repo: str, pull: Mapping[str, Any]) -> tuple[str, str]:
@@ -819,6 +862,29 @@ async def _check_facts(
     }
 
 
+async def may_write(client: GitHubClient, repo: str, login: str) -> bool:
+    """Whether GitHub names `login` a collaborator with write, maintain or admin permission on the repository
+    (`GET /repos/{r}/collaborators/{login}/permission`, its `role_name` or `permission`); one that does not read is
+    not."""
+    try:
+        data = ops.obj((await client.request("GET", f"/repos/{repo}/collaborators/{login}/permission")).data)
+    except GitHubError:
+        return False
+    return data.get("role_name") in WRITE_ROLES or data.get("permission") in WRITE_ROLES
+
+
+async def writers(
+    client: GitHubClient, repo: str, approvers: frozenset[str], merger_login: str | None
+) -> frozenset[str]:
+    """The approvers that count (module docstring, `approvals`): those who may write the repository (`may_write`, at
+    most `MAX_APPROVALS` read, in the order of their logins), never the merge account itself - none while its own
+    login is unknown."""
+    if merger_login is None:
+        return frozenset()
+    others = sorted(login for login in approvers if login.lower() != merger_login.lower())
+    return frozenset([login for login in others[:MAX_APPROVALS] if await may_write(client, repo, login)])
+
+
 async def _review_facts(
     client: GitHubClient,
     pool: Any,
@@ -832,7 +898,8 @@ async def _review_facts(
     """`changes_requested`, `approvals` and `criteria` (module docstring)."""
     try:
         reviews = [key for _entry, key in await merge._reviews(client, target.repo, target.number)]
-        requested, approvers = changes_requested(reviews), criteria.approvals_of(reviews, head)
+        requested = changes_requested(reviews)
+        approvers = await writers(client, target.repo, criteria.approvals_of(reviews, head), guarded.merger_login)
     except GitHubError:
         requested, approvers = True, frozenset()
     try:
@@ -859,6 +926,70 @@ async def _review_facts(
     }
 
 
+class Refusal(Exception):
+    """A refusal of `github.merge`'s own checks (`merge._decide`'s `failure`): its operation error code."""
+
+    def __init__(self, code: str, *, message: str = "", **_: Any) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def merger_session(target: Target) -> records.LocalSession:
+    """The merger as `github.merge`'s checks see it: no session (the ID is empty, so no verdict or commit is the
+    merger's own, ADR-695 section 10 point 5), in the link's workgroup."""
+    return records.LocalSession(
+        id="",
+        task_id=target.task_id,
+        org_id="",
+        wg_id=target.wg_id,
+        vm_id=None,
+        parent_id=None,
+        depth=0,
+        state="running",
+        claude_session_id=None,
+        model_access=None,
+        model_id=None,
+        owner_id=None,
+        created_at=NO_TIME,
+        ready_at=None,
+        ended_at=None,
+    )
+
+
+def _params(target: Target, head: str) -> dict[str, Any]:
+    return {"repo": target.repo, "number": target.number, "head_sha": head}
+
+
+async def gate_passes(
+    client: GitHubClient,
+    pool: Any,
+    settings: WorkgroupSettings,
+    *,
+    target: Target,
+    head: str,
+    gate: merge.Gate | None,
+) -> bool:
+    """Whether agent CI's merge gate of a gated repository lets the head merge, read by `github.merge`'s own checks
+    (`merge._decide` with the gate and none of the workgroup's rules, which `criteria` reads); true for a repository
+    without the gate. Any refusal, or a read that fails, holds the merge."""
+    if gate is None:
+        return True
+    only = replace(settings, merge_criteria=MergeCriteria(), separate_duties=False, protected_branches=())
+    try:
+        await merge._decide(
+            client,
+            pool=pool,
+            session=merger_session(target),
+            settings=only,
+            params=_params(target, head),
+            failure=Refusal,
+            gate=gate,
+        )
+    except (Refusal, GitHubError):
+        return False
+    return True
+
+
 async def read_facts(
     client: GitHubClient,
     *,
@@ -866,9 +997,10 @@ async def read_facts(
     settings: WorkgroupSettings,
     target: Target,
     order: Order,
+    gate: merge.Gate | None = None,
 ) -> Read:
     """The facts of the pull request's current head (module docstring); `GitHubError`, `Unread` or `Moved` when there
-    are none."""
+    are none. `gate`: the merge gate of agent CI of a gated repository (`merge.gate_of`)."""
     repo, number = target.repo, target.number
     pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
@@ -892,6 +1024,8 @@ async def read_facts(
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
     }
     facts.update(await _check_facts(client, repo, number, pull, config, head=head, base_ref=base_ref, order=order))
+    if not await gate_passes(client, pool, settings, target=target, head=head, gate=gate):
+        facts["checks"] = "failure"  # agent CI's merge gate holds the merge as `github.merge` would
     api = FactsApi(client, asyncio.get_running_loop())
     try:
         guarded = await asyncio.to_thread(guard_sync, api, repo, number, head, config)
@@ -901,6 +1035,8 @@ async def read_facts(
     facts.update(
         await _review_facts(client, pool, settings, target=target, head=head, checks=facts["checks"], guarded=guarded)
     )
+    if protected(base_ref, settings.protected_branches):
+        facts["criteria"] = False  # `github.merge` refuses a base the workgroup protects (`branch_protected`)
     try:
         paths = await changed_paths(client, repo, number, pull.get("changed_files"))
     except GitHubError:
@@ -914,7 +1050,7 @@ async def read_facts(
         "head_key": prnotice.head_key(target.keys.head, head_sha=head, tag=target.tag),
         "facts_key": prnotice.facts_key(target.keys.facts, facts=facts, head_sha=head, tag=target.tag),
     }
-    return Read({**keys, **facts}, head)
+    return Read({**keys, **facts}, head, base_ref)
 
 
 # -- the device's records ----------------------------------------------------------------------------------------------
@@ -999,8 +1135,11 @@ async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None
     """The facts of the link's head (`read_facts`) with the merge account, None when there are none (any failure: fail
     closed)."""
     try:
+        gate = merge.gate_of(env.context, target.repo)
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
-            return await read_facts(client, pool=env.context.pool, settings=settings, target=target, order=order)
+            return await read_facts(
+                client, pool=env.context.pool, settings=settings, target=target, order=order, gate=gate
+            )
     except Exception as exc:  # no facts: the hub's reason is `unread`, nothing merges
         env.log(f"runner.github auto_merge unread session_id={target.session_id} error={type(exc).__name__}")
         return None
@@ -1022,6 +1161,78 @@ async def merge_call(env: SessionEnv, target: Target, order: Order, head: str) -
     return (MERGED, None) if data.get("merged") is True else (REFUSED, "upstream_error")
 
 
+def same(found: Read, attempt: Attempt, base_ref: str) -> bool:
+    """The facts read under the lock are the ones the hub decided on (head key and facts key) and on the base the lock
+    serialises (a pull request retargeted meanwhile is not)."""
+    keys = (found.facts["head_key"], found.facts["facts_key"])
+    return keys == (attempt.head_key, attempt.facts_key) and found.base_ref == base_ref
+
+
+async def merge_checks(
+    env: SessionEnv, client: GitHubClient, settings: WorkgroupSettings, *, target: Target, head: str, base_ref: str
+) -> tuple[str, str | None] | None:
+    """`github.merge`'s own checks right before the call, under the lock (module docstring, "Attempt"): its checks of
+    the pull request, the workgroup's protected branches, merge criteria and separate duties and agent CI's merge gate
+    (`merge._decide`, the merger no session), then the migration check against the current tip of the base
+    (`merge.migration_refusal`, ADR-855); the outcome of a refusal, None when the merge may be called."""
+    try:
+        found = await merge._decide(
+            client,
+            pool=env.context.pool,
+            session=merger_session(target),
+            settings=settings,
+            params=_params(target, head),
+            failure=Refusal,
+            gate=merge.gate_of(env.context, target.repo),
+        )
+    except Refusal as refusal:
+        code = CHECK_REFUSALS.get(refusal.code)
+        return (OUTDATED, None) if code is None else (REFUSED, code)
+    if found != base_ref:
+        return OUTDATED, None
+    refused = await merge.migration_refusal(
+        client, _no_reader, repo=target.repo, number=target.number, base_ref=base_ref, reads=frozenset(READS)
+    )
+    return None if refused is None else (REFUSED, "merge_outdated")
+
+
+def _no_reader() -> contextlib.AbstractAsyncContextManager[GitHubClient]:
+    """`merge.migration_refusal` opens a reader only for reads its client lacks; the facts' client holds them (`READS`
+    has `pull_requests`)."""
+    raise ops.NotConnected
+
+
+async def _carried(
+    env: SessionEnv,
+    target: Target,
+    order: Order,
+    attempt: Attempt,
+    reader: Callable[[], Awaitable[Read | None]],
+) -> tuple[str, str | None]:
+    """The attempt under `github.merge`'s lock of the repository and base (`merge.serialised`, ADR-855 section 1): the
+    base read first, then under the lock the facts read again and compared (`same`), `github.merge`'s own checks
+    (`merge_checks`), and only then the merge call. A failure once the call answered (letting go of the reader's
+    client) does not change its outcome."""
+    called: list[tuple[str, str | None]] = []
+    try:
+        async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
+            base_ref = str((await merge._pull(client, target.repo, target.number))["base_ref"])
+            async with merge.serialised(env.context.pool, merge.lock_key(target.repo, base_ref), base_ref):
+                found = await reader()
+                if found is None or not same(found, attempt, base_ref):
+                    return OUTDATED, None
+                refused = await merge_checks(
+                    env, client, settings, target=target, head=found.head_sha, base_ref=base_ref
+                )
+                if refused is not None:
+                    return refused
+                called.append(await merge_call(env, target, order, found.head_sha))
+    except Exception:
+        if not called:
+            raise
+    return called[0]
+
+
 async def carry_out(
     env: SessionEnv,
     target: Target,
@@ -1034,14 +1245,16 @@ async def carry_out(
     it out before. `read`: the facts' reader (`facts_of`)."""
     if not await begin(env, target, attempt):
         return None
-    found = await (read or (lambda: facts_of(env, target, order)))()
-    outcome: str = OUTDATED
-    code: str | None = None
-    if found is not None and (found.facts["head_key"], found.facts["facts_key"]) == (
-        attempt.head_key,
-        attempt.facts_key,
-    ):
-        outcome, code = await merge_call(env, target, order, found.head_sha)
+    reader = read or (lambda: facts_of(env, target, order))
+    try:
+        outcome, code = await _carried(env, target, order, attempt, reader)
+    except ops.NotConnected:
+        outcome, code = REFUSED, "github_not_connected"
+    except Exception:
+        # before the merge call (`merge_call` answers every failure of its own): the lock's bounded wait for another
+        # merge onto the base ran out (`merge.BUSY`, an `OperationFailed`), or the base or the checks did not read -
+        # nothing was called and nothing about the head is refused, the hub decides again
+        outcome, code = OUTDATED, None
     await finish(env, attempt.id, outcome, code)
     env.log(f"runner.github auto_merge session_id={target.session_id} outcome={outcome} code={code or '-'}")
     return outcome

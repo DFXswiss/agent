@@ -1220,9 +1220,11 @@ def _field(value: object, key: str) -> object:
 async def answered(
     env: SessionEnv, links: list[Link], items: list[dict[str, Any]], answers: list[dict[str, Any]]
 ) -> None:
-    """Step 7 after the report: an outcome the hub took (its answer names the item) is reported no more
-    (`automerge.acknowledge`), and an attempt the hub orders in its answer is carried out now (`automerge.carry_out`);
-    its outcome goes with the next report."""
+    """Step 7 after the report: an outcome the hub took is reported no more (`automerge.acknowledge`) - only an answer
+    item that names the item, says `found` true and carries `auto_merge` took it (the hub answers `auto_merge` for
+    every item it decided on; one it did not take, `found` false, keeps the outcome for the next report) - and an
+    attempt the hub orders in such an answer is carried out now (`automerge.carry_out`); its outcome goes with the next
+    report."""
     sent = {key: item for item in items if (key := _notice_key(item)) is not None}
     merging = {link.report_key: link for link in links if link.merging and not link.local_only}
     taken: list[str] = []
@@ -1230,6 +1232,8 @@ async def answered(
     for answer in answers:
         key = _notice_key(answer)
         if key is None or key not in sent:
+            continue
+        if answer.get("found") is not True or not isinstance(answer.get("auto_merge"), dict):
             continue
         reported = _field(_field(sent[key], "auto_merge"), "attempt")
         if isinstance(_field(reported, "id"), str):

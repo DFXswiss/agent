@@ -19,7 +19,8 @@ import pytest
 
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import automerge, watch
+from agent_runner.github import automerge, merge, watch
+from agent_runner.github.ops import READ_CONTENTS
 from agent_runner.operations.settings import WorkgroupSettings
 
 from .conftest import REPO
@@ -45,8 +46,11 @@ class MergeHub(Hub):
     async def request(self, method: str, path: str, body: Any = None) -> Any:
         answer = await super().request(method, path, body)
         if method == "POST":
+            reported = {item["tag"] for item in body["items"] if "auto_merge" in item}
             for item in answer["items"]:
                 attempt = self.orders.pop(item["tag"], None)
+                if item["tag"] in reported:  # the hub answers `auto_merge` for every item it decided on
+                    item["auto_merge"] = {"state": "waiting", "reason": None, "attempt": None}
                 if attempt is not None:
                     item["auto_merge"] = {"state": "merging", "reason": None, "attempt": attempt}
         return answer
@@ -80,7 +84,7 @@ class World:
             "head_key": prnotice.head_key(target.keys.head, head_sha=self.head, tag=target.tag),
             "facts_key": prnotice.facts_key(target.keys.facts, facts=self.facts, head_sha=self.head, tag=target.tag),
         }
-        return automerge.Read({**keys, **self.facts}, self.head)
+        return automerge.Read({**keys, **self.facts}, self.head, "develop")
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         async def facts_of(env: Any, target: automerge.Target, ordered: automerge.Order) -> automerge.Read | None:
@@ -90,9 +94,17 @@ class World:
         world = self
 
         class Client:
+            """The merge account's client: the pull request as `github.merge`'s checks read it, and the merge."""
+
             async def request(self, method: str, path: str, *, body: Any = None, **_: Any) -> Any:
+                if method == "GET":
+                    pull = {"state": "open", "head": {"sha": world.head}, "base": {"ref": "develop"}}
+                    return type("Answer", (), {"data": pull, "status": 200})()
                 world.merges.append((method, path, body))
                 return type("Answer", (), {"data": {"merged": True}, "status": 200})()
+
+        async def migration_refusal(*_args: Any, **_kwargs: Any) -> None:
+            return None  # `github.merge`'s migration check passes (proved in `merge`'s own tests)
 
         @asynccontextmanager
         async def merger_client(
@@ -103,6 +115,7 @@ class World:
 
         monkeypatch.setattr(automerge, "facts_of", facts_of)
         monkeypatch.setattr(automerge, "merger_client", merger_client)
+        monkeypatch.setattr(merge, "migration_refusal", migration_refusal)
 
 
 def attempt_of(found: automerge.Read, **changes: Any) -> dict[str, Any]:
@@ -177,7 +190,8 @@ def test_a_candidate_reports_its_facts_and_the_merge_the_hub_orders_is_carried_o
         hub.orders[tag] = ordered
         await watch.run_once(deliverer)  # the answer orders the merge: carried out after the report
         assert state.merges == [("PUT", f"/repos/{REPO}/pulls/1/merge", {"sha": HEAD, "merge_method": "merge"})]
-        assert state.opened == [(automerge.MERGE_TYPE, IDENTITY)]
+        # the base and `github.merge`'s checks read with the merge account, then the merge with it
+        assert state.opened == [(READ_CONTENTS, IDENTITY), (automerge.MERGE_TYPE, IDENTITY)]
         assert merged_part(hub)["attempt"] is None  # reported with the next report
         hub.items[0]["auto_merge"] = order(attempt=ordered)  # the hub has not seen the outcome yet
         await watch.run_once(deliverer)
@@ -221,7 +235,7 @@ def test_an_order_on_a_stale_head_or_changed_facts_is_outdated_without_a_merge(
         hub.items[0]["auto_merge"] = order(attempt=ordered)
         await watch.run_once(deliverer)
         assert state.merges == []
-        assert state.opened == []
+        assert state.opened == [(READ_CONTENTS, IDENTITY)]  # only the base was read
         report = merged_part(hub)
         assert report["attempt"] == {"id": ordered["id"], "outcome": "outdated", "code": None}
         assert (report["facts"] is None) == (change == "unread")
@@ -333,17 +347,29 @@ def test_the_answers_acknowledge_only_what_was_reported_and_order_only_candidate
             {"wg_id": link.wg_id, "epoch": 1, "tag": tag, "auto_merge": {"facts": None, "attempt": reported}},
             {"wg_id": link.wg_id, "epoch": 1, "tag": plain.tag},
         ]
+        names = {"wg_id": link.wg_id, "epoch": 1}
         answers: list[dict[str, Any]] = [
             {"found": True},  # no names
-            {"wg_id": link.wg_id, "epoch": 1, "tag": "q" * 43, "auto_merge": {"attempt": ordered}},  # not reported
-            {"wg_id": link.wg_id, "epoch": 1, "tag": plain.tag, "auto_merge": {"attempt": ordered}},  # no candidate
-            {"wg_id": link.wg_id, "epoch": 1, "tag": tag, "auto_merge": {"attempt": ordered}},
+            {**names, "tag": "q" * 43, "found": True, "auto_merge": {"attempt": ordered}},  # not reported
+            {**names, "tag": plain.tag, "found": True, "auto_merge": {"attempt": ordered}},  # no candidate
+            {**names, "tag": tag, "found": True, "auto_merge": {"attempt": ordered}},
         ]
         await watch.answered(deliverer.env, [link, plain], items, answers)
         assert taken == [[reported["id"]]]
         assert carried == [(tag, ordered["id"])]
         await watch.answered(deliverer.env, [link], items[1:], answers)
         assert taken[-1] == []
+        assert len(carried) == 1
+        # an answer that names the item but did not take it keeps the outcome: `found` false (the hub did not take the
+        # report), `found` missing, or no `auto_merge` (the hub decided nothing of it) - and orders nothing
+        for answer in (
+            {**names, "tag": tag, "found": False, "auto_merge": {"attempt": ordered}},
+            {**names, "tag": tag, "auto_merge": {"attempt": ordered}},
+            {**names, "tag": tag, "found": True},
+            {**names, "tag": tag, "found": True, "auto_merge": None},
+        ):
+            await watch.answered(deliverer.env, [link], items, [answer])
+            assert taken[-1] == [], answer
         assert len(carried) == 1
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
