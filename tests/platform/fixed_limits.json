@@ -109,6 +109,7 @@
    "DEFAULT_LIMIT": "page"
   },
   "src/agent_guest/control_routes/orchestrator.py": {
+   "FILE_MAX_BODY": "size",
    "IMPORT_MAX_BODY": "size",
    "RELAY_ANSWER_MAX_BODY": "size",
    "VOICE_MAX_BODY": "size"
@@ -1543,6 +1544,7 @@
    "MAX_SENDERS": "rate"
   },
   "src/agent_runner/telegram/media.py": {
+   "CAPTION_MAX": "size",
    "VOICE_MAX_SECONDS": "time"
   },
   "src/agent_runner/telegram/mirror.py": {

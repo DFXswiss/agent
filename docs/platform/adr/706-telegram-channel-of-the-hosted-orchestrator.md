@@ -582,7 +582,9 @@ inventory of pull request #907). This section takes over the parts that need no 
 - Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` and `deleteWebhook` only - the last one only to
   remove a webhook set elsewhere, §6 -, closed error kinds; since [ADR-835](835-telegram-voice-messages-and-files.md)
   also `getFile` and the download of a linked account's voice message, whose audio the device carries in memory, for the
-  one hand-over only, to the orchestrator's guest, which transcribes it offline; since §11 and §12 also
+  one hand-over only, to the orchestrator's guest, which transcribes it offline; since
+  [ADR-908](908-telegram-pictures-and-files-as-attachments.md) also of its pictures and files, whose bytes go the same
+  way to the guest, which attaches them to the prompt; since §11 and §12 also
   `sendChatAction`, `setMessageReaction` and `setMyCommands`) and the bridge (a
   reconcile step, the link, the inbound and the mirror; runner migration `0077_telegram`).
 - Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
@@ -636,7 +638,9 @@ mirror reads the assistant texts from the session's drafts in `sync.outbox` and 
 [ADR-835](835-telegram-voice-messages-and-files.md) it also calls `getFile` and downloads a linked account's voice
 message with the token (`client.py` `get_file`, `download`; `media.py` `fetch`) and carries the audio, in memory for
 that hand-over only, to the guest of the orchestrator's VM, which transcribes it (`inbound.py` `_audio`, `POST
-/v1/sessions/{id}/orchestrator/telegram/voice`). The central
+/v1/sessions/{id}/orchestrator/telegram/voice`); since [ADR-908](908-telegram-pictures-and-files-as-attachments.md)
+the same for a picture or a file, whose bytes go to the guest for the tool to attach (`POST
+/v1/sessions/{id}/orchestrator/telegram/file`). The central
 executor of ADR-538 has no code and no host yet (D-538-2 is open), so the bridge has nowhere else to run today.
 
 - Target: ADR-538 already places the bridge, its token and the device request `telegram.link` at the central
