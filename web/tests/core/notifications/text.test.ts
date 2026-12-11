@@ -15,6 +15,8 @@ import {
   notificationNames,
   notificationOrg,
   notificationTarget,
+  MONITOR_EVENTS,
+  MONITOR_KIND,
   OPERATOR_REASONS,
   REPLY_KIND,
   SKILLS_KIND,
@@ -326,6 +328,39 @@ describe('a skill source that could not be used (ADR-433 section 5)', () => {
     expect(notificationMessage(failed(null), NONE, FALLBACK)).toEqual({
       key: 'notifications.text.skills.failed',
       params: { task: 'a task', org: 'an organization', error: '' },
+    });
+  });
+});
+
+describe('the alerts of a monitor (ADR-940 section 7)', () => {
+  const alert = (detail: Detail) =>
+    notification('n1', {
+      kind: MONITOR_KIND,
+      wg_id: WG,
+      task_id: TASK,
+      ref: 'degraded',
+      detail,
+      target: { kind: 'task', org: ORG, task: TASK },
+    });
+
+  it("names the task and the hub's event, and leads to the task", () => {
+    for (const event of MONITOR_EVENTS) {
+      expect(notificationMessage(alert({ event }), NAMES, FALLBACK)).toEqual({
+        key: `notifications.text.monitor.${event}`,
+        params: { task: 'Fix the build', org: 'Acme' },
+      });
+    }
+    expect(notificationTarget(alert({ event: 'stale' }))).toBe(`/o/${ORG}/t/${TASK}`);
+  });
+
+  it('says it generically for an event it does not know or without a detail the hub could split', () => {
+    expect(notificationMessage(alert({ event: 'exploded' }), NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.monitor.unknown',
+      params: { task: 'Fix the build', org: 'Acme' },
+    });
+    expect(notificationMessage(alert(null), NONE, FALLBACK)).toEqual({
+      key: 'notifications.text.monitor.unknown',
+      params: { task: 'a task', org: 'an organization' },
     });
   });
 });

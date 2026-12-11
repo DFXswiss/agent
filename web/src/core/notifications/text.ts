@@ -33,6 +33,9 @@
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" | `{change, user}` |
 // | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
 //   now" (no org, 2026-12-01) | `{blocker, subscription, cause}` |
+// | `monitor.alert` | "The monitor of task Y is degraded: …" / "… has had no successful run …" / "… was paused: too
+//   many wake-ups …" / "… was paused: the daily cost cap …" / "… runs again" (ADR-940 section 7; without a known event:
+//   "The monitor of task Y reports") | `{event}` |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -132,6 +135,13 @@ export const REPLY_KIND = 'task.reply';
  *  `{setting, error}` and its target `org_skills` (the page "Organization skills" of that organization). */
 export const SKILLS_KIND = 'skills.failed';
 
+/** A brake of a monitor, a stale monitor or its recovery (ADR-940 section 7); the hub's detail is `{event}` and its
+ *  target the task. */
+export const MONITOR_KIND = 'monitor.alert';
+
+/** The events of a `monitor.alert` (`agent_hub.notifications.view.MONITOR_EVENTS`). */
+export const MONITOR_EVENTS = ['degraded', 'stale', 'wake_cap', 'cost_cap', 'recovered'];
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -222,6 +232,11 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       const key =
         switched.until === null ? 'notifications.text.model.switched.to' : 'notifications.text.model.switched.until';
       return { key, params: { task, org }, switched };
+    }
+    case MONITOR_KIND: {
+      const event = detailText(row, 'event');
+      const known = MONITOR_EVENTS.includes(event) ? event : 'unknown';
+      return { key: `notifications.text.monitor.${known}`, params: { task, org } };
     }
     default:
       return { key: 'notifications.text.unknown', params: { org } };

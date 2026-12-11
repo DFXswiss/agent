@@ -5413,9 +5413,15 @@
     },
     "monitor": {
       "type": "object",
-      "description": "a task's monitor (ADR-940 section 8): its state (off while the mode is off) with the reason, the interval and the bounds of the brakes, the check's version, the times of the last run, success and hit, the last run, the open hits by their digests (newest first, at most 50), the wakes ordered in the last hour and the cost of the task's sessions since the start of the UTC day; plaintext metadata only (ADR-940 section 5)",
+      "description": "a task's monitor (ADR-940 section 8) with the task's organization and workgroup: its state (off while the mode is off) with the reason, the interval and the bounds of the brakes, the check's version, the times of the last run, success and hit, the last run, the open hits by their digests (newest first, at most 50), the wakes ordered in the last hour and the cost of the task's sessions since the start of the UTC day; plaintext metadata only (ADR-940 section 5)",
       "properties": {
         "task_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "wg_id": {
           "$ref": "#/$defs/uuid"
         },
         "state": {
@@ -5639,6 +5645,8 @@
       },
       "required": [
         "task_id",
+        "org_id",
+        "wg_id",
         "state",
         "reason",
         "state_at",

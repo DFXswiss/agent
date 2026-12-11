@@ -49,6 +49,8 @@ const EXPECTED: readonly (readonly [string, string, string])[] = [
   ['rotation.required', 'notifications.text.rotation.required', `/o/${O}/members`],
   // the settings section of the hub's target organization (ADR-433 section 6)
   ['skills.failed', 'notifications.text.skills.failed', `/o/${O}/skills`],
+  // a stale monitor opens its task (ADR-940 section 7)
+  ['monitor.alert', 'notifications.text.monitor.stale', `/o/${O}/t/${T}`],
 ];
 
 describe('the shared fixture of every kind', () => {

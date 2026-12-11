@@ -116,6 +116,7 @@ COUNTS: dict[str, int] = {
     "fleet_devices": 4,
     "fleet_vms": 235,
     "fleet_orgs": 6,
+    "monitors": 120,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -453,6 +454,8 @@ class Seeder:
         lap("task links")
         self.log_queries(founder, org, tasks[0], big["session"], counts["log_queries"])
         lap("log queries")
+        self.monitors(org, tasks, counts["monitors"])
+        lap("monitors")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -1114,6 +1117,24 @@ class Seeder:
                     for index, at in ((index, start + timedelta(seconds=index)) for index in range(count))
                 ],
             )  # fmt: skip
+
+    def monitors(self, org: Org, tasks: Sequence[str], count: int) -> None:
+        """Monitor records of `count` tasks after the big and the small one (ADR-940 section 9; the page "Monitors"
+        lists at most 100): rows without content, inserted directly like the tasks themselves. The mode is not on for
+        them, so the hub shows them `off`; the page lists every record the user may read."""
+        start = now() - timedelta(days=1)
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
+                " daily_cost_cap_micro_usd, last_started_at, last_ok_at, state_at, created_at, updated_at)"
+                " VALUES (%s, %s, %s, 'running', 180, 6, 10000000, %s, %s, %s, %s, %s)",
+                [
+                    (task, org.id, org.wg, at, at, start, start, at)
+                    for task, at in (
+                        (task, start + timedelta(minutes=index)) for index, task in enumerate(tasks[2 : 2 + count])
+                    )
+                ],
+            )
 
     def platform_invites(self, count: int) -> None:
         """Open platform invitations at the list cap (one platform-log append)."""

@@ -54,6 +54,8 @@ export const LIST_IDS = [
   // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":
   // every one, never cut (ADR-788 section 2 l)
   'subscriptions.shared',
+  // the full list of the page "Monitors" (ADR-940 P4, at most 100)
+  'monitors',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

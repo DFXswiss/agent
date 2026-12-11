@@ -34,6 +34,8 @@ export const NOTIFICATION_KINDS = [
   'task.reply',
   // the organization's skill source could not be used for a session start (ADR-433), to the admins
   'skills.failed',
+  // a brake of a monitor, a stale monitor or its recovery (ADR-940 section 7), to the task's owner
+  'monitor.alert',
 ] as const;
 
 /** The account-level kind (no org): an account-changing action of one of the user's agents (11-agent-access.md

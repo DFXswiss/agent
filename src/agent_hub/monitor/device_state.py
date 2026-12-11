@@ -10,8 +10,8 @@
   `{task_id, wake_id, run_id, kind, new, changed, cleared}`. The device hands the session the platform prompt of the
   run's hits and reports it delivered (`PUT /v1/device/tasks/{task}/monitor/wakes/{wake}`).
 
-Only tasks of workgroups the device is assigned to are listed. The section's presence tells a runner that this hub
-knows monitors.
+Only tasks of workgroups the device is assigned to, whose mode is on and that are not closed, are listed. The
+section's presence tells a runner that this hub knows monitors.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from typing import Any
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.monitor.store import LIVE_SESSION
+from agent_hub.monitor.store import ACTIVE, LIVE_SESSION
 
 API = 1
 
@@ -32,12 +32,13 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     runs = request.connection.execute(
         "SELECT r.task_id, r.id, r.session_id, r.check_version, r.timeout_s, r.ordered_at FROM hub.monitor_run r"
         " JOIN hub.task t ON t.id = r.task_id WHERE r.device_id = %s AND r.state = 'ordered'"
-        " AND t.wg_id = ANY(%s::uuid[]) ORDER BY r.ordered_at, r.id",
+        f" AND t.wg_id = ANY(%s::uuid[]) AND {ACTIVE} ORDER BY r.ordered_at, r.id",
         (request.device_id, wgs),
     ).fetchall()
     wakes = request.connection.execute(
         "SELECT w.task_id, w.id, w.run_id, w.kind, w.new_hits, w.changed_hits, w.cleared_hits FROM hub.monitor_wake w"
-        " JOIN hub.task t ON t.id = w.task_id WHERE w.delivered_at IS NULL AND t.wg_id = ANY(%s::uuid[])"
+        " JOIN hub.task t ON t.id = w.task_id WHERE w.delivered_at IS NULL AND w.cancelled_at IS NULL"
+        f" AND t.wg_id = ANY(%s::uuid[]) AND {ACTIVE}"
         " AND (SELECT s.device_id FROM hub.session s WHERE s.task_id = w.task_id AND s.depth = 0"
         " AND s.device_id IS NOT NULL AND s.state = ANY(%s) ORDER BY s.created_at DESC, s.id DESC LIMIT 1) = %s"
         " ORDER BY w.ordered_at, w.id",

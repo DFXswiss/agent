@@ -1,0 +1,253 @@
+// The page "Monitors" (ADR-940 P4, section 8: "the page Monitors is the full list on request", calm pages ADR-796): the
+// monitors of the tasks the user reads (`GET /v1/monitors`, the newest change first, at most 100). The landing page
+// `/monitors` shows the first ten rows and "Show all" leads to the full list `/monitors/all` with a filter by state.
+// A row names the task as a link to the task page (the hub's `org_id` and `task_id`; its title and number where the
+// store holds them), the state in
+// words with the hub's reason, the interval, the last run and the number of open hits - the hub's values, nothing
+// computed here (CONTRIBUTING.md "The frontend shows what the database holds"). The list is read when the page opens,
+// after a reconnect and with "Try again" after a failure; a failed re-read shows its failure, never the older list.
+// The task names come from one selector for the whole list, never from a read per row.
+import '../../../core/i18n/lazy/monitors';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { formatNumber } from '../../../core/i18n';
+import { loadMonitors, MONITOR_STATES, type Monitor } from '../../../core/monitors/monitors';
+import { formatDuration } from '../../../core/monitoring/units';
+import type { Selector, StoreState } from '../../../core/store/store';
+import { selectTitle } from '../../../core/tasks/directory';
+import { sendErrorCode } from '../../../core/tasks/send';
+import type { FilterDef } from '../../calm/FilterBar';
+import { FullListPage } from '../../calm/FullListPage';
+import { Overview, OverviewList } from '../../calm/Overview';
+import { useLiveReload } from '../../hooks/useLiveReload';
+import { useStore } from '../../hooks/useStore';
+import { useI18n } from '../../i18n';
+import type { RowProps } from '../../lists/WindowedList';
+import { MonitorStateLabel, MonitorTime } from '../../monitors/parts';
+import { useAppEnv } from '../../shell/context';
+
+export const MONITORS = '/monitors';
+export const MONITORS_ALL = '/monitors/all';
+
+const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
+
+/** What the store holds of a monitor's task: its number (from the task row) and its verified title (from the events of
+ *  the monitor's workgroup); each null while not held. */
+export interface NamedTask {
+  readonly number: number | null;
+  readonly title: string | null;
+}
+
+export interface MonitorItem {
+  readonly monitor: Monitor;
+  readonly task: NamedTask;
+}
+
+type Read =
+  | { readonly status: 'loading' }
+  | { readonly status: 'ready'; readonly monitors: readonly Monitor[] }
+  | { readonly status: 'error'; readonly code: string };
+
+/** `GET /v1/monitors` when the page opens, after a reconnect and on `again` (module comment). */
+export function useMonitors(): { readonly read: Read; readonly again: () => void } {
+  const { app } = useAppEnv();
+  const [reload, setReload] = useState(0);
+  const again = useCallback(() => setReload((n) => n + 1), []);
+  useLiveReload(app.store, again);
+  const [read, setRead] = useState<Read>({ status: 'loading' });
+  useEffect(() => {
+    let live = true;
+    const done = (value: Read) => {
+      // an answer after the page was left writes nothing
+      if (live) setRead(value);
+    };
+    loadMonitors(app.tasks).then(
+      (monitors) => done({ status: 'ready', monitors }),
+      (failure: unknown) => done({ status: 'error', code: sendErrorCode(failure) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, reload]);
+  return { read, again };
+}
+
+/** Task ID → the task as the store holds it (`NamedTask`): one selector for the whole list, stable while unchanged. */
+export function selectTasks(monitors: readonly Monitor[]): Selector<ReadonlyMap<string, NamedTask>> {
+  let tasks: StoreState['tasks']['tasks'] | null = null;
+  let events: StoreState['events'] | null = null;
+  let last: ReadonlyMap<string, NamedTask> = new Map();
+  return (state) => {
+    if (state.tasks.tasks === tasks && state.events === events) return last;
+    tasks = state.tasks.tasks;
+    events = state.events;
+    const next = new Map<string, NamedTask>();
+    for (const { task_id: id, wg_id: wg } of monitors) {
+      const row = tasks[id];
+      const title = selectTitle(wg, id, row?.title_event_id ?? null)(state);
+      next.set(id, {
+        number: row?.number ?? null,
+        title: title.status === 'verified' ? title.text : null,
+      });
+    }
+    const same = [...next].every(([id, task]) => {
+      const old = last.get(id);
+      return old?.number === task.number && old.title === task.title;
+    });
+    if (!same) last = next;
+    return last;
+  };
+}
+
+/** The rows of the list: each monitor with its task as the store holds it. */
+function useItems(monitors: readonly Monitor[]): readonly MonitorItem[] {
+  const { app } = useAppEnv();
+  const selector = useMemo(() => selectTasks(monitors), [monitors]);
+  const tasks = useStore(selector, app.store);
+  return useMemo(
+    // the selector names every monitor of the list it was made for
+    () => monitors.map((monitor) => ({ monitor, task: tasks.get(monitor.task_id)! })),
+    [monitors, tasks],
+  );
+}
+
+/** The task of a row as a link to the task page (the hub's organization and task): its title and number where the
+ *  store holds them, "Open the task" while it holds neither. */
+function TaskName({ task, monitor }: { readonly task: NamedTask; readonly monitor: Monitor }) {
+  const { t } = useI18n();
+  const number = task.number === null ? null : t('monitors.task', { number: task.number });
+  return (
+    <Link
+      className="inline-flex min-h-11 min-w-0 items-center break-words font-medium text-blue-800 underline"
+      to={`/o/${encodeURIComponent(monitor.org_id)}/t/${encodeURIComponent(monitor.task_id)}`}
+      data-testid="monitors.task"
+    >
+      {task.title ?? number ?? t('monitors.task.unnamed')}
+      {task.title !== null && number !== null && <span className="ml-2 text-gray-600">{number}</span>}
+    </Link>
+  );
+}
+
+/** One monitor as a row of the landing page and of the full list. */
+export function MonitorRow({ item }: RowProps<MonitorItem>) {
+  const { t, locale } = useI18n();
+  const { monitor } = item;
+  return (
+    <div className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,4fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(0,2fr)]">
+      <TaskName task={item.task} monitor={monitor} />
+      <MonitorStateLabel monitor={monitor} testId="monitors.state" />
+      <span className="text-sm text-gray-700" data-testid="monitors.interval">
+        {t('monitors.row.interval', { duration: formatDuration(monitor.interval_s) })}
+      </span>
+      <span className="inline-flex flex-wrap items-center gap-x-1 text-sm text-gray-700">
+        {t('monitors.row.last-run')}
+        <MonitorTime at={monitor.last_started_at} testId="monitors.last-run" />
+      </span>
+      <span className="text-sm text-gray-700" data-testid="monitors.open-hits">
+        {t('monitors.row.open-hits', { count: formatNumber(monitor.open_hits.length, locale) })}
+      </span>
+    </div>
+  );
+}
+
+const itemKey = (item: MonitorItem): string => item.monitor.task_id;
+const itemAttributes = (item: MonitorItem) => ({ 'data-task': item.monitor.task_id, 'data-state': item.monitor.state });
+
+/** Loading, the failure with "Try again", or the empty state; null once there are monitors to show. */
+function Status({ read, again }: { readonly read: Read; readonly again: () => void }) {
+  const { t, error } = useI18n();
+  if (read.status === 'loading') {
+    return (
+      <p className="text-sm text-gray-600" data-testid="monitors.loading">
+        {t('monitors.loading')}
+      </p>
+    );
+  }
+  if (read.status === 'error') {
+    return (
+      <div className="flex flex-col items-start gap-1 text-sm">
+        <span role="alert" data-testid="monitors.error" data-code={read.code}>
+          {t('monitors.load-failed', { reason: error(read.code).title })}
+        </span>
+        <button
+          type="button"
+          className="min-h-11 rounded border border-gray-400 px-4"
+          onClick={again}
+          data-testid="monitors.reload"
+        >
+          {t('monitors.reload')}
+        </button>
+      </div>
+    );
+  }
+  if (read.monitors.length > 0) return null;
+  return (
+    <p className="text-sm text-gray-600" data-testid="monitors.empty">
+      {t('monitors.empty')}
+    </p>
+  );
+}
+
+const NONE: readonly Monitor[] = [];
+
+export function MonitorsScreen() {
+  const { t } = useI18n();
+  const { read, again } = useMonitors();
+  const items = useItems(read.status === 'ready' ? read.monitors : NONE);
+  return (
+    <main className={MAIN} data-testid="monitors.screen">
+      <header className="flex flex-col gap-1">
+        <h1 className="text-2xl font-semibold">{t('monitors.title')}</h1>
+        <p className="text-sm text-gray-700">{t('monitors.intro')}</p>
+      </header>
+      <Status read={read} again={again} />
+      {items.length > 0 && (
+        <Overview total={items.length} allTo={MONITORS_ALL} testId="monitors.overview">
+          <OverviewList<MonitorItem>
+            items={items}
+            getKey={itemKey}
+            Row={MonitorRow}
+            rowAttributes={itemAttributes}
+            label={t('monitors.list.label')}
+            testId="monitors.row"
+          />
+        </Overview>
+      )}
+    </main>
+  );
+}
+
+const matchesState = (item: MonitorItem, values: Readonly<Record<string, string>>): boolean =>
+  values.state === '' || item.monitor.state === values.state;
+
+export function MonitorsAllScreen() {
+  const { t } = useI18n();
+  const { read, again } = useMonitors();
+  const items = useItems(read.status === 'ready' ? read.monitors : NONE);
+  const filters = useMemo<readonly FilterDef[]>(
+    () => [
+      {
+        key: 'state',
+        label: t('monitors.filter.state'),
+        options: MONITOR_STATES.map((state) => ({ value: state, label: t(`monitors.state.${state}`) })),
+      },
+    ],
+    [t],
+  );
+  return (
+    <FullListPage<MonitorItem>
+      title={t('monitors.all.title')}
+      back={{ to: MONITORS, label: t('monitors.title') }}
+      listId="monitors"
+      items={items}
+      getKey={itemKey}
+      Row={MonitorRow}
+      rowAttributes={itemAttributes}
+      filters={filters}
+      matches={matchesState}
+      ready={read.status === 'ready'}
+      empty={<Status read={read} again={again} />}
+      testId="monitors.all"
+    />
+  );
+}

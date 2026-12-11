@@ -35,6 +35,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
+  '/monitors': 'the monitors of the user (ADR-940 P4), the link "All monitors" of a task\'s monitor block',
+  '/monitors/all': 'the full list of the monitors, below the page "Monitors"',
 };
 
 /** Each view and the one module that renders it. */
@@ -307,6 +309,10 @@ const SUB_PAGES: Readonly<
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
     own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
+  },
+  '/monitors/all': {
+    landing: '/monitors',
+    module: 'src/ui/screens/monitors/MonitorsScreen.tsx',
   },
 };
 
