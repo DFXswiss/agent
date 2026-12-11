@@ -857,7 +857,19 @@ class WorkVms:
     @cached_property
     def ssh_agents(self) -> sshagent.SshAgents:
         """The SSH agent connections of the jobs (ADR-904 stage S1d, `_ssh`)."""
-        return sshagent.SshAgents(sshagent.Link(spawn=self.deps.spawn, audit=self.deps.audit, log=self.deps.log))
+        link = sshagent.Link(spawn=self.deps.spawn, audit=self.deps.audit, log=self.deps.log, job_over=self._job_over)
+        return sshagent.SshAgents(link)
+
+    async def _job_over(self, vm: WorkVm, job_id: str) -> bool:
+        """Whether the job reached its end, asked from its VM (`workvm-job wait` without waiting); False for a job still
+        running and for a VM that does not answer as expected (it went, its channel broke)."""
+        try:
+            answer = await self.deps.shell_for(vm)(
+                jobs.wait_argv(job_id, None, 1, 0), stdin=None, timeout=10.0, limit=jobs.HEADER_LIMIT + 1
+            )
+            return jobs.parse_piece(answer, limit=1).state != "running"
+        except WorkVmError:
+            return False
 
     step_failures = 0
     """Steps of the passes that failed unexpectedly since the daemon started (`_step`, `_delete_orphan`: every line
@@ -4190,6 +4202,12 @@ class WorkVms:
         except CheckFailed as refused:
             self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error={refused.code}")
             raise CallFailed(VAULT_ERRORS.get(refused.code, "unavailable"), str(refused.message)) from None
+        if any(key.session_vm_only for key in keys) and (vm.scope != "session" or vm.session_id != session.id):
+            # the hub's answer (ADR-904 decision 9): a confirmed key serves only a VM of the session alone
+            for key in keys:
+                key.forget()
+            self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error=session_vm")
+            raise CallFailed("forbidden", ssh.SESSION_VM)
         try:
             return await self.ssh_agents.open(context=env.context, vm=vm, session=session, job_id=job_id, keys=keys)
         except WorkVmError:

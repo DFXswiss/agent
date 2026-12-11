@@ -3597,14 +3597,21 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   Ed25519, ECDSA P-256/384/521 or RSA, or host entries that are not known_hosts lines: `params_invalid`), then
   `workvm-job agent <job>` starts as a long-lived process over the slot's `limactl shell` (`Deps.spawn`) and must answer
   its ready frame within `sshagent.READY_SECONDS` (10 s; else `unavailable` with `manager.SSH_RELAY`); the job's spec
-  names `ssh_agent`. A job that then does not start ends its forwarding at once (`not_started`).
+  names `ssh_agent`. A job that then does not start ends its forwarding at once (`not_started`). When the hub's answer
+  says `session_vm_only` (the release asks for a confirmation per session), the keys go only into a work VM of scope
+  `session` of the calling session; otherwise the call is `forbidden` with `ssh.SESSION_VM` before the relay starts
+  (the device carries out the hub's answer, rule E-71).
 - **Serving** (`workvm.sshagent.Forwarding`): each frame of the relay is one agent message of one connection, answered
-  by that connection's `ssh.Agent` (identities, signatures, `session-bind@openssh.com`; every other request `FAILURE`).
-  At each new connection the device asks the hub again for each key (rule E-71): a refusal drops the key for the rest
-  of the job, no key left ends the forwarding (`refused`), a hub out of reach closes that connection. A key whose item
+  by that connection's `ssh.Agent` (identities, signatures, `session-bind@openssh.com` with session IDs of at most
+  `ssh.MAX_SESSION_ID` = 128 bytes; every other request `FAILURE`). At most `sshagent.MAX_CHANNELS` (64) connections
+  are open at once; a further one is closed at once without asking the hub. A new connection asks the hub again for
+  each key (rule E-71) when its last decision is older than `sshagent.RECHECK_SECONDS` (5 s): a refusal drops the key
+  for the rest of the job, no key left ends the forwarding (`refused`), a hub out of reach closes that connection. A key whose item
   names `hosts` signs only for an authentication request of a session bound, at every hop, to one of those host keys.
   The device decides no host and no kind: it carries out the hub's answer and the owner's entries in the item.
-- **The end**: the relay's stream ends with the job (`ended`), or the device ends it (`not_started`; `stopped` at its
+- **The end**: the relay's stream ends by itself - `ended` when the job's state, asked from the VM
+  (`WorkVms._job_over`, `workvm-job wait` without waiting), is final, `stopped` when the job still runs or the VM no
+  longer answers (it went, its channel broke) -, or the device ends it (`not_started`; `stopped` at its
   shutdown, `workvm.shutdown.stop_ssh`), the hub refused every key (`refused`) or the relay broke its protocol
   (`broken`). Each end kills the process, drops every key from memory, writes `vault.ssh` per key through the outbox
   (job, scope, host entries, connections, signatures, refusals, result; never a key, a host or a command) and logs

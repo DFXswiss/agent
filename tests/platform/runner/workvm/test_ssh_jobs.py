@@ -214,6 +214,84 @@ def test_the_job_gets_an_agent_socket_and_never_a_key(world: World, keys: list[A
     assert "ssh_agent_ended" in log
 
 
+async def settle(vms: WorkVms) -> None:
+    for forwarding in list(vms.ssh_agents.running.values()):
+        assert forwarding.task is not None
+        await forwarding.task
+
+
+@pytest.mark.parametrize(
+    ("state", "vm_answers", "result"),
+    [("exited", True, "ended"), ("running", True, "stopped"), ("exited", False, "stopped")],
+    ids=["job-ended", "job-runs", "vm-gone"],
+)
+def test_the_end_of_the_relay_is_told_from_the_jobs_state_in_the_vm(
+    world: World, keys: list[Any], state: str, vm_answers: bool, result: str
+) -> None:
+    """Review 1 of #921: when the relay's stream ends by itself, the job's state asked from the VM (`workvm-job wait`
+    without waiting) tells a job that ended (`ended`) from one that still runs or a VM that no longer answers
+    (`stopped`)."""
+    world.scripts["git fetch"] = (b"", state, 0 if state == "exited" else None)
+    relays = Relays()
+
+    async def body(vms: WorkVms) -> None:
+        relays.wire(vms)
+        await exec_with(vms, wait_seconds=0)
+        if not vm_answers:
+            world.helper_fail["wait"] = ShellResult(1, b"", False)
+        [(_vm, _argv, relay)] = relays.started
+        relay.end()
+        await settle(vms)
+
+    world.run(body)
+    assert [row["detail"]["result"] for row in relays.rows] == [result]
+
+
+def flagged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`ssh.open_keys` answers keys whose release asks for a confirmation per session (`session_vm_only`)."""
+
+    async def open_keys(_context: Any, _session_id: str, item_ids: list[str]) -> list[ssh.Key]:
+        found = [make_key(item_id) for item_id in item_ids]
+        for key in found:
+            key.session_vm_only = True
+        return found
+
+    monkeypatch.setattr(ssh, "open_keys", open_keys)
+
+
+def test_a_confirmed_key_serves_only_a_vm_of_the_session_alone(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-904 decision 9 (decision of the main agent of stage S1d): a key whose release asks for a confirmation per
+    session (the hub's `session_vm_only`) is refused in a task VM other main sessions share, with the reason, and
+    nothing starts; in a VM of scope session of that session it is forwarded."""
+    flagged(monkeypatch)
+    world.scripts["git fetch"] = (b"ok\n", "exited", 0)
+    relays = Relays()
+
+    async def shared(vms: WorkVms) -> CallFailed:
+        relays.wire(vms)
+        with pytest.raises(CallFailed) as failed:
+            await exec_with(vms)
+        return failed.value
+
+    failed = world.run(shared)
+    assert (failed.error, failed.message) == ("forbidden", ssh.SESSION_VM)
+    assert (relays.started, world.started) == ([], [])
+    assert f"ssh_refused session_id={session().id} error=session_vm" in "\n".join(world.logs)
+
+    async def own(vms: WorkVms) -> dict[str, Any]:
+        relays.wire(vms)
+        await vms.request(session(), {"scope": "session"})
+        result = await exec_with(vms)
+        relays.started[-1][2].end()
+        await settle(vms)
+        return result
+
+    result = world.run(own)
+    assert result["state"] == "exited"
+    assert world.started[-1]["ssh_agent"] is True
+    assert [row["detail"]["result"] for row in relays.rows] == ["ended"]
+
+
 @pytest.mark.parametrize(
     "extra",
     [

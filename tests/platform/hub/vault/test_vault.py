@@ -808,7 +808,7 @@ def test_an_ssh_key_is_forwarded_only_under_the_release_and_the_owners_optional_
     # never placed as a value
     for item in (key, token):
         assert _vm(writer, item, task, minutes=60).json()["vm"]["confirm"] is False
-    assert _use(desk, own.device, key, session, "ssh").status_code == 200
+    assert _use(desk, own.device, key, session, "ssh").json()["session_vm_only"] is False
     kind = (403, {"error": "forbidden", "detail": {"reason": "kind"}})
     assert _refused(_use(desk, own.device, token, session, "ssh")) == kind
     assert _refused(_use(desk, own.device, key, session, "work_env")) == kind
@@ -823,7 +823,11 @@ def test_an_ssh_key_is_forwarded_only_under_the_release_and_the_owners_optional_
     assert confirmed.json()["vm"]["sessions"] == [session]
     assert _confirm(writer, key, session).json()["vm"]["sessions"] == [session]  # a repeat changes nothing
     assert writer.browser.get(f"/v1/vault/items/{key}").json()["vm"]["sessions"] == [session]
-    assert _use(desk, own.device, key, session, "ssh").status_code == 200
+    # the answer of a confirmed release says that the key serves only a VM of the session alone (the device carries
+    # it out); a release without confirmation and another tool do not
+    assert _use(desk, own.device, key, session, "ssh").json()["session_vm_only"] is True
+    assert "session_vm_only" not in _use(desk, own.device, key, session).json()
+    assert _use(desk, own.device, token, session, "web_request").status_code == 200
     subagent = _serve(desk, task, own.device, parent=session)
     assert _refused(_use(desk, own.device, key, subagent, "ssh")) == confirm
     # the confirmation concerns SSH only: a web request of the same item is not asked for it

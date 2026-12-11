@@ -659,6 +659,13 @@ def set_vm(
     return release
 
 
+def session_vm_only(item: Item) -> bool:
+    """Whether the tool `ssh` may serve the item only in a work VM of the asking session alone: its release asks for a
+    confirmation per session (decision of the main agent of stage S1d on ADR-904 decision 9 - in a task VM every main
+    session of the task could use the agent socket of a confirmed session's job). The device carries it out."""
+    return item.vm is not None and item.vm.confirm
+
+
 def confirm_session(connection: Connection, item: Item, session_id: UUID, *, user: UUID, now: datetime) -> VmRelease:
     """The owner's confirmation of one session of the released task for the tool `ssh` (ADR-904 decision 9): only the
     owner who set the release (`403 forbidden`), only while the release has not ended (`409 conflict`, `vm`), only a

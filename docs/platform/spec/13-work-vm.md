@@ -247,9 +247,13 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   `unavailable`), the runner asks the hub for each key with the tool `ssh` (a refusal: `forbidden` with the hub's reason
   and the owner's remedy - `vm`, `kind`, `confirm` among them -, `not_found`, `params_invalid` for a key that is
   encrypted or of another type, `unavailable`), and the relay must answer ready (`unavailable` otherwise); nothing
-  starts then. At each new agent connection the hub decides each key again; a refused key is dropped for the rest of
-  the job. A key whose item names `hosts` signs only in a connection bound to one of those host keys. The socket ends
-  with the job on every path. As for `vault`, on a platform device the hub refuses the runner the item (rule E-62).
+  starts then. While the owner asks for a confirmation per session (the hub's answer `session_vm_only`), the keys are
+  forwarded only into a work VM of scope `session` of the calling session; in a task VM the call is `forbidden`
+  (`ssh.SESSION_VM`: request a VM with scope `session`) and nothing starts. At a new agent connection the hub decides
+  each key again (at most once per key in 5 s); a refused key is dropped for the rest of the job; at most 64
+  connections are open at once, a further one is closed at once. A key whose item names `hosts` signs only in a
+  connection bound to one of those host keys. The socket ends with the job on every path; its audit says `ended` when
+  the job ended and `stopped` when the VM or the device went. As for `vault`, on a platform device the hub refuses the runner the item (rule E-62).
 - Job object: `{job_id, command (first 256 characters), state: "running"|"exited"|"killed"|"timed_out", exit_code
   (integer or null), output, output_start, output_bytes, duration_ms, synced?}`. `output` is UTF-8 (invalid bytes and
   NUL become U+FFFD) of at most 32768 bytes: for `workvm_exec` and `workvm_output` without `offset` the tail of the

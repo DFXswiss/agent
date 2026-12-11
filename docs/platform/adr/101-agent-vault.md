@@ -257,6 +257,13 @@ on, no host key or alias names in public repositories.
   owner who set the release, only a running session of the released task, at most `store.MAX_VM_SESSIONS` = 16 kept,
   the newest; audited as `vault.confirm`), else reason `confirm`. A new release or its end empties the confirmations.
   The agent tool: `agent-platform vault vm ... --confirm` and `agent-platform vault confirm --id --session`.
+  **A VM of the session alone (decision of the main agent of stage S1d on decision 9, after Review 1 of #921).** In a
+  task VM every main session of the task runs its jobs as root, so it could use the agent socket of a confirmed
+  session's job. While the release asks for a confirmation, the hub's answer to the use says `session_vm_only`
+  (`store.session_vm_only`, `POST /v1/device/vault/items/{id}/use`), and the device carries it out: the key is forwarded
+  only into a job in a work VM of scope `session` of that very session (`workvm.request` with scope `session`); in a
+  task VM the call is refused (`forbidden`, `ssh.SESSION_VM`) and nothing starts. A release without confirmation is not
+  affected.
 - **Where the key lives (rule E-62, ADR-538).** The key never enters the VM. The device that starts the job asks the
   hub for each item with the tool `ssh` (`agent_runner.vaultuse.ssh.open_keys`), opens it in its own memory and
   answers the SSH agent protocol itself (`ssh.Agent`); the VM gets an agent socket whose requests its job helper relays
@@ -268,10 +275,15 @@ on, no host key or alias names in public repositories.
   plainly:** that device's runner process holds the private key in memory while the job runs, as it holds every other
   credential of that device; the VM's root - the session - can use the agent (have it sign) while the job runs, but
   never read the key.
-- **The hub decides each use (rule E-71).** At the start of the job, and again at each new agent connection, the device
-  asks the hub for each key (`vault.use`, tool `ssh`); a refusal (a revocation, the end of the release, another writer,
-  a support write release, a missing confirmation) drops that key at once for the rest of the job; no key left ends the
-  forwarding. A hub out of reach serves that connection no key.
+- **The hub decides each use (rule E-71).** At the start of the job, and again at a new agent connection when its last
+  decision is older than 5 s (`sshagent.RECHECK_SECONDS`), the device asks the hub for each key (`vault.use`, tool
+  `ssh`); a refusal (a revocation, the end of the release, another writer, a support write release, a missing
+  confirmation) drops that key at once for the rest of the job; no key left ends the forwarding. A hub out of reach
+  serves that connection no key.
+- **Bounded from inside the VM.** At most 64 agent connections of a job are open at once (`sshagent.MAX_CHANNELS`,
+  the helper's `AGENT_CLIENTS`; a further one is closed at once without asking the hub), each message at most 256 KiB,
+  at most 16 binds per connection, each session ID at most 128 bytes (`ssh.MAX_BINDS`, `ssh.MAX_SESSION_ID`, OpenSSH's
+  own bounds), and a flood of connections asks the hub at most once per key in 5 s.
 - **The owner's hosts (field `hosts`, optional).** An item may name the hosts its key signs in to, as known_hosts lines
   (host patterns, key type, the host's public key; at most 64; `contracts/vault/ssh_key.json`). The device cannot learn
   a host's name - the VM's root could claim any - but an OpenSSH client (8.9 or later) binds each agent connection to
@@ -285,7 +297,9 @@ on, no host key or alias names in public repositories.
 - **The end, on every path.** The agent socket ends with the job: the relay stops when the job reaches a final state,
   when the job does not start (the device ends it at once), when the device's channel ends (the VM or the device goes,
   `stop_all` at the device's shutdown) or the relay breaks its protocol; each end kills the relay, removes the socket's
-  directory (a tmpfs) and drops every key from the device's memory. A job may name 1 to 4 keys (`ssh_keys` of
+  directory (a tmpfs) and drops every key from the device's memory. When the relay's stream ends by itself, the
+  device asks the VM for the job's state: a job that ended is `ended`, a job that still runs or a VM that no longer
+  answers (it went, its channel broke) is `stopped` (`vault.ssh` `result`). A job may name 1 to 4 keys (`ssh_keys` of
   `workvm_exec`); `SSH_AUTH_SOCK` is the platform's (not also in `env` or `vault`); a dedicated Mac takes none.
 - **Audit without content.** The hub's `vault.use` for every decision; the device's `vault.ssh` per key and job when the
   forwarding ends (the job, the item's scope, the count of the owner's host entries, the job's connections, the key's

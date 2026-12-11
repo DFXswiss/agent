@@ -173,6 +173,25 @@ def test_the_relay_carries_whole_messages_both_ways_and_ends_with_the_job(
     assert not directory.exists()
 
 
+def test_the_clients_open_at_once_are_bounded(job: Any, short: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #921: beyond `AGENT_CLIENTS` open clients a further one is closed at once and gets no channel."""
+    monkeypatch.setattr(job, "AGENT_CLIENTS", 2)
+    relay = Running(job, monkeypatch)
+    first, second = client(relay.socket), client(relay.socket)
+    first.sendall(message(b"\x0b"))
+    second.sendall(message(b"\x0b"))
+    wait_for(lambda: len(relay.sink.frames()) == 3)
+    third = client(relay.socket)
+    assert third.recv(64) == b""  # closed at once
+    second.close()
+    wait_for(lambda: (2, b"") in relay.sink.frames())
+    fourth = client(relay.socket)  # one ended: a new one is taken again
+    fourth.sendall(message(b"\x0b"))
+    wait_for(lambda: (3, b"\x0b") in relay.sink.frames())
+    relay.close()
+    relay.joined()
+
+
 def test_the_relay_ends_with_the_runners_stream(job: Any, short: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     relay = Running(job, monkeypatch)
     relay.close()

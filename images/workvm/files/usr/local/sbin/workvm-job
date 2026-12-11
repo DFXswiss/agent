@@ -105,7 +105,8 @@ holds it and answers the SSH agent protocol itself (`agent_runner.vaultuse.ssh`)
 names `ssh_agent` (true), it runs `agent ID` over its SSH channel as a long-lived process: the relay creates the socket
 `SSH_ROOT/ID/agent.sock` (directory 0700, socket 0600, a tmpfs) and answers the frame `(0, "ready")`; the job's
 command then gets `SSH_AUTH_SOCK` with that path. Every frame on stdin and stdout is `channel` (4 bytes), `length` (4
-bytes, big-endian) and the payload. Each client of the socket gets a channel from 1 on; each whole agent message of a
+bytes, big-endian) and the payload. Each client of the socket gets a channel from 1 on (at most `AGENT_CLIENTS` open
+at once, a further one is closed at once); each whole agent message of a
 client (a length of 1 to `AGENT_MAX` bytes, then the message) goes to the runner as one frame, the end of a client or a
 message beyond the bound as an empty frame. A frame of the runner goes to its client as one agent message; an empty one
 ends the client. The relay ends - closes every client and removes the directory - when the job reaches a final state,
@@ -170,6 +171,9 @@ AGENT_MAX = 256 * 1024
 AGENT_POLL = 0.5
 """Seconds between two looks of the relay at the job's state."""
 AGENT_BACKLOG = 16
+AGENT_CLIENTS = 64
+"""The clients of a job's agent socket open at once (`agent_runner.workvm.sshagent.MAX_CHANNELS`); a further one is
+closed at once."""
 VAULT_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 VAULT_FORMS = ("env", "file")
 SECRETS = "secrets.json"
@@ -626,6 +630,9 @@ class Relay:
 
     def accept(self, listener: socket.socket) -> None:
         client, _address = listener.accept()
+        if len(self.clients) >= AGENT_CLIENTS:  # bounded from inside the VM: a further client is closed at once
+            client.close()
+            return
         channel = self.next_channel
         self.next_channel += 1
         self.clients[channel] = client

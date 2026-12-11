@@ -10,16 +10,19 @@ by that channel's `ssh.Agent` with one frame; an empty one is the client's end. 
 (the VM belongs to the session): a frame beyond `ssh.MAX_MESSAGE`, of channel 0 after the ready frame, or a first frame
 other than the ready frame ends the forwarding (`broken`).
 
-**The hub decides each use** (rule E-71): at every new connection the device asks the hub again for each key (tool
-`ssh`, `Link.allowed`, audited by the hub as `vault.use`). A refusal of the hub (`rights_denied`, `not_found`) drops
-that key for good - a revocation, the end of the release, another writer or a missing confirmation takes effect at the
-next connection; when no key is left the forwarding ends (`refused`). A hub that cannot be reached serves that
-connection no key (it is closed) and keeps the keys for the next.
+**Bounded from inside the VM.** At most `MAX_CHANNELS` connections are open at once; a further one is closed at once
+without asking the hub. **The hub decides each use** (rule E-71): a new connection asks the hub again for each key
+(tool `ssh`, `Link.allowed`, audited by the hub as `vault.use`) when its last decision is older than
+`RECHECK_SECONDS`, so a flood of connections asks the hub at most once per key in that time. A refusal of the hub
+(`rights_denied`, `not_found`) drops that key for good - a revocation, the end of the release, another writer or a
+missing confirmation takes effect at the next connection that asks; when no key is left the forwarding ends
+(`refused`). A hub that cannot be reached serves that connection no key (it is closed) and keeps the keys.
 
-**The end, on every path.** The forwarding ends when the helper's stream ends (the job ended: the relay stops by itself,
-`ended`), when the job does not start (`stop("not_started")`), when the runner stops (`stop_all`, `stopped`), when every
-key was refused (`refused`) or when the helper breaks its protocol (`broken`). Each end kills the process, drops every
-private key from memory and writes one audit row `vault.ssh` per key through the outbox (`Link.audit`: the job, the
+**The end, on every path.** The forwarding ends when the helper's stream ends - `ended` when the job reached its end
+(the relay stops by itself; asked from the VM, `Link.job_over`), `stopped` when it did not or the VM no longer answers
+(the VM went, its channel broke) -, when the job does not start (`stop("not_started")`), when the runner stops
+(`stop_all`, `stopped`), when every key was refused (`refused`) or when the helper breaks its protocol (`broken`).
+Each end kills the process, drops every private key from memory and writes one audit row `vault.ssh` per key through the outbox (`Link.audit`: the job, the
 item's scope, the count of the owner's host entries, the job's connections, the key's signatures and refusals and the
 result - never the key, a host or a command) and one log line `runner.workvm ssh_agent_ended`.
 """
@@ -29,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import struct
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -46,6 +50,12 @@ STOP_WAIT = 5.0
 REFUSED_CODES = frozenset({"rights_denied", "not_found", "params_invalid"})
 """The codes of a refusal of the hub (`item.ask`): the key is dropped. Any other code (the hub not reached) only
 closes that connection."""
+MAX_CHANNELS = 64
+"""The agent connections of one job open at once (an answer bound); a further one is closed at once, without asking
+the hub, until one of them ends."""
+RECHECK_SECONDS = 5.0
+"""A new connection asks the hub again when its last decision on the keys is older than this: a flood of connections
+from inside the VM asks the hub at most once per key in this time."""
 RESULTS = {"ended": "ok", "stopped": "failed", "not_started": "failed", "refused": "denied", "broken": "failed"}
 """The audit row's result of each end (contracts/audit/vault.ssh.json)."""
 
@@ -65,6 +75,10 @@ class Link:
     audit: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None
     """Writes one audit row through the outbox; None: none (before enrollment)."""
     log: Callable[[str], None] = field(default_factory=lambda: _no_log)
+    job_over: Callable[[WorkVm, str], Awaitable[bool]] | None = None
+    """Whether the job reached its end (VM, job); False also for a VM that no longer answers. None: not known, the end
+    of the relay's stream counts as the job's end."""
+    clock: Callable[[], float] = time.monotonic
 
 
 def _no_log(_line: str) -> None:
@@ -114,6 +128,7 @@ class Forwarding:
         self.process = process
         self.agents: dict[int, ssh.Agent] = {}
         self.connections = 0
+        self.checked_at: float | None = None
         self.result: str | None = None
         self.task: asyncio.Task[None] | None = None
         self.done = asyncio.Event()
@@ -142,7 +157,18 @@ class Forwarding:
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:
-            await self._end(self.result or "ended")
+            await self._end(self.result or await self._stream_end())
+
+    async def _stream_end(self) -> str:
+        """Why the relay's stream ended by itself: `ended` when the job reached its end, `stopped` when it did not or
+        the VM no longer answers (the VM went, its channel broke)."""
+        if self.link.job_over is None:
+            return "ended"
+        try:
+            over = await self.link.job_over(self.vm, self.job_id)
+        except Exception:  # a VM that cannot be asked counts as gone
+            over = False
+        return "ended" if over else "stopped"
 
     async def _frame(self, channel: int, payload: bytes) -> None:
         if not payload:
@@ -156,22 +182,29 @@ class Forwarding:
         await self._send(channel, agent.answer(payload))
 
     async def _connect(self, channel: int) -> ssh.Agent | None:
-        """A new connection: the hub decides each key again; None when it serves no key (the connection is closed)."""
-        self.connections += 1
-        unreachable = False
-        for key in [key for key in self.keys if key.private is not None]:
-            code = await self.link.allowed(self.context, self.session.id, key)
-            if code in REFUSED_CODES:
-                key.refused += 1
-                key.forget()
-            elif code is not None:
-                unreachable = True
-        if not any(key.private is not None for key in self.keys):
-            self.result = "refused"
-            return None
-        if unreachable:
+        """A new connection: closed at once beyond `MAX_CHANNELS` open ones; else the hub decides each key again when
+        its last decision is older than `RECHECK_SECONDS`; None when it serves no key (the connection is closed)."""
+        if len(self.agents) >= MAX_CHANNELS:
             await self._send(channel, b"")
             return None
+        self.connections += 1
+        now = self.link.clock()
+        if self.checked_at is None or now - self.checked_at >= RECHECK_SECONDS:
+            unreachable = False
+            for key in [key for key in self.keys if key.private is not None]:
+                code = await self.link.allowed(self.context, self.session.id, key)
+                if code in REFUSED_CODES:
+                    key.refused += 1
+                    key.forget()
+                elif code is not None:
+                    unreachable = True
+            if not any(key.private is not None for key in self.keys):
+                self.result = "refused"
+                return None
+            if unreachable:
+                await self._send(channel, b"")
+                return None
+            self.checked_at = now
         agent = ssh.Agent(self.keys)
         self.agents[channel] = agent
         return agent

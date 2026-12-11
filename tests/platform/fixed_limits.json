@@ -1741,7 +1741,11 @@
    "MAX_BINDS": "answer",
    "MAX_HOSTS": "answer",
    "MAX_KEYS": "answer",
-   "MAX_MESSAGE": "answer"
+   "MAX_MESSAGE": "answer",
+   "MAX_SESSION_ID": "answer"
+  },
+  "src/agent_runner/workvm/sshagent.py": {
+   "MAX_CHANNELS": "answer"
   }
  },
  "slices": {

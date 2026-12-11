@@ -201,6 +201,7 @@ def test_the_confirmation_and_the_central_executor_name_their_remedy() -> None:
     assert "agent-platform vault confirm" in ssh.WORDS.reasons["confirm"]
     assert "agent-platform vault vm" in ssh.WORDS.reasons["vm"]
     assert "no SSH key was forwarded" in ssh.WORDS.central
+    assert "scope session" in ssh.SESSION_VM
 
 
 def test_an_encrypted_key_or_another_type_is_refused() -> None:
@@ -392,6 +393,39 @@ def test_a_bind_that_does_not_verify_ends_the_signatures_of_the_connection() -> 
     for n in range(ssh.MAX_BINDS):
         assert agent.answer(bind(hosts[0], f"s{n}".encode())) == ssh.ANSWER_SUCCESS
     assert agent.answer(bind(hosts[0], session)) == ssh.ANSWER_FAILURE
+
+
+def test_a_bind_with_a_session_id_beyond_the_bound_fails_and_keeps_nothing() -> None:
+    """Review 1 of #921: a bind's session ID is at most `MAX_SESSION_ID` bytes (OpenSSH's bound): a longer one fails
+    the bind, is not kept, and no signature of a key with hosts follows on the connection."""
+    edwards, host = ed25519.Ed25519PrivateKey.generate(), ed25519.Ed25519PrivateKey.generate()
+    found = key(edwards, f"h.example.com {public_line(host)}")
+    longest = bytes(ssh.MAX_SESSION_ID)
+    agent = ssh.Agent([found])
+    assert agent.answer(bind(host, longest)) == ssh.ANSWER_SUCCESS
+    assert signature_of(agent.answer(sign_request(found.blob, userauth(longest))))[0] == b"ssh-ed25519"
+    agent = ssh.Agent([found])
+    assert agent.answer(bind(host, longest + b"x")) == ssh.ANSWER_FAILURE
+    assert (agent.bind_failed, agent.binds) == (True, [])
+    assert agent.answer(sign_request(found.blob, userauth(longest + b"x"))) == ssh.ANSWER_FAILURE
+
+
+@pytest.mark.parametrize("flag", [True, False, None])
+def test_the_hubs_answer_says_whether_the_key_serves_only_a_vm_of_the_session(
+    store_dsn: str, flag: bool | None
+) -> None:
+    """ADR-904 decision 9 (decision of the main agent of stage S1d): the hub's answer carries `session_vm_only` for the
+    tool `ssh`; the device keeps it with the key and carries it out (an answer without it: not asked for)."""
+    edwards = ed25519.Ed25519PrivateKey.generate()
+
+    async def run_it(env: Env) -> None:
+        found = record(ssh_body(edwards), kind="ssh_key", item_id=FIRST)
+        extra = {} if flag is None else {"session_vm_only": flag}
+        serve_use(env.hub, [(200, use_answer(found, **extra))])
+        [opened] = await ssh.open_keys(env.context, SESSION, [FIRST])
+        assert opened.session_vm_only is (flag is True)
+
+    run(store_dsn, run_it)
 
 
 def test_the_wire_helpers() -> None:

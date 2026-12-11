@@ -225,8 +225,17 @@ async def use(
     context: Any, session_id: str, item_id: str, tool: str, kinds: frozenset[str], *, words: Words = WEB
 ) -> Opened:
     """The opened item for one use of the session with the tool, of one of `kinds` (module docstring)."""
+    found, _answer = await use_answer(context, session_id, item_id, tool, kinds, words=words)
+    return found
+
+
+async def use_answer(
+    context: Any, session_id: str, item_id: str, tool: str, kinds: frozenset[str], *, words: Words = WEB
+) -> tuple[Opened, dict[str, Any]]:
+    """`use` with the hub's answer, for a tool that carries out a further decision of the hub in it (the SSH key's
+    `session_vm_only`, ADR-904 stage S1d)."""
     answer = await ask(context, session_id, item_id, tool, words)
     kind = answer.get("kind")
     if kind in vault_format.KINDS and kind not in kinds:
         raise CheckFailed("params_invalid", message=words.kind.format(kind=kind))
-    return await opened(context, item_id, answer)
+    return await opened(context, item_id, answer), answer

@@ -246,4 +246,7 @@ async def post_use(context: Context, principal: ActiveDevice, id: str, body: Use
     if reason is not None:
         raise HubError("forbidden", detail={"reason": reason})
     meta = item.meta()
-    return {key: meta[key] for key in ("id", "scope", "scope_id", "kind", "version", "record")}
+    answer = {key: meta[key] for key in ("id", "scope", "scope_id", "kind", "version", "record")}
+    if body.tool == store.SSH_TOOL:  # ADR-904 decision 9: a confirmed key serves only a VM of the session alone
+        answer["session_vm_only"] = store.session_vm_only(item)
+    return answer

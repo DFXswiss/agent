@@ -2,9 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-vault-item-use.response.json",
   "title": "POST /v1/device/vault/items/{id}/use response",
-  "description": "The item's collection, kind, version and sealed record.",
+  "description": "The item's collection, kind, version and sealed record; for the tool ssh also session_vm_only: the release asks for a confirmation per session, so the device forwards the key only into a work VM of scope session of the asking session (ADR-904 decision 9, stage S1d).",
   "type": "object",
   "properties": {
+    "session_vm_only": {
+      "type": "boolean"
+    },
     "id": {
       "$ref": "../common.json#/$defs/uuid"
     },

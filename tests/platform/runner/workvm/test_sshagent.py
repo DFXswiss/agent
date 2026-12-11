@@ -48,14 +48,20 @@ class Recorder:
     async def audit(self, row: Any) -> None:
         self.rows.append(dict(row))
 
-    def link(self, relay: FakeRelay, *, audit: bool = True) -> sshagent.Link:
+    def link(self, relay: FakeRelay, *, audit: bool = True, clock: Any = None, job_over: Any = None) -> sshagent.Link:
         async def spawn(vm: Any, argv: Any) -> FakeRelay:
             assert vm is VM
             assert list(argv) == jobs.agent_argv(JOB)
             return relay
 
+        ticks = iter(range(0, 10**6, int(sshagent.RECHECK_SECONDS)))  # by default each connection asks the hub
         return sshagent.Link(
-            spawn=spawn, allowed=self.allowed, audit=self.audit if audit else None, log=self.logs.append
+            spawn=spawn,
+            allowed=self.allowed,
+            audit=self.audit if audit else None,
+            log=self.logs.append,
+            job_over=job_over,
+            clock=clock or (lambda: float(next(ticks))),
         )
 
 
@@ -294,6 +300,68 @@ def test_a_process_whose_wait_fails_still_ends() -> None:
 
     run(body)
     assert recorder.rows[0]["detail"]["result"] == "ended"
+
+
+def test_a_flood_of_connections_is_bounded_and_asks_the_hub_once_per_interval() -> None:
+    """Review 1 of #921: the open connections are bounded (`MAX_CHANNELS`, a further one closed at once without asking
+    the hub), and a flood of connections opened and closed again asks the hub at most once per key in
+    `RECHECK_SECONDS`."""
+    now = [0.0]
+    recorder, relay = Recorder(), FakeRelay()
+    first, second = make_key("0193000c-0000-7000-8000-0000000000a1"), make_key("0193000c-0000-7000-8000-0000000000a2")
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [first, second], clock=lambda: now[0])
+        for channel in range(1, sshagent.MAX_CHANNELS + 1):  # every connection open at once
+            relay.feed(channel, IDENTITIES)
+        for channel in range(sshagent.MAX_CHANNELS + 1, sshagent.MAX_CHANNELS + 201):  # beyond the bound
+            relay.feed(channel, IDENTITIES)
+        for channel in range(1, sshagent.MAX_CHANNELS + 1):  # they end: new ones are served again
+            relay.feed(channel, b"")
+        for channel in range(2000, 2300):  # opened and closed again, a flood within one interval
+            relay.feed(channel, IDENTITIES)
+            relay.feed(channel, b"")
+        await asyncio.sleep(0.05)
+        now[0] = sshagent.RECHECK_SECONDS  # the interval passed: the next connection asks the hub again
+        relay.feed(3000, IDENTITIES)
+        relay.end()
+        await settle(agents)
+
+    run(body)
+    answers = frames_of(relay.written)
+    closed = [channel for channel, payload in answers if not payload]
+    assert closed == list(range(sshagent.MAX_CHANNELS + 1, sshagent.MAX_CHANNELS + 201))
+    served = [channel for channel, payload in answers if payload]
+    assert served == [*range(1, sshagent.MAX_CHANNELS + 1), *range(2000, 2300), 3000]
+    assert recorder.asked == [first.item_id, second.item_id] * 2
+    assert recorder.rows[0]["detail"]["connections"] == sshagent.MAX_CHANNELS + 300 + 1
+
+
+@pytest.mark.parametrize(
+    ("over", "result", "row"),
+    [(True, "ended", "ok"), (False, "stopped", "failed"), (None, "stopped", "failed")],
+    ids=["job-ended", "job-runs", "vm-gone"],
+)
+def test_the_end_of_the_stream_tells_the_job_end_from_a_vm_that_went(over: bool | None, result: str, row: str) -> None:
+    """Review 1 of #921: the relay's stream ends by itself both when the job ended and when the VM went (its channel
+    broke): the job's state, asked from the VM, tells them apart; a VM that cannot be asked counts as gone."""
+    recorder, relay = Recorder(), FakeRelay()
+    asked: list[tuple[Any, str]] = []
+
+    async def job_over(vm: Any, job_id: str) -> bool:
+        asked.append((vm, job_id))
+        if over is None:
+            raise OSError("the VM went")
+        return over
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [make_key("0193000c-0000-7000-8000-0000000000a1")], job_over=job_over)
+        relay.end()
+        await settle(agents)
+
+    run(body)
+    assert asked == [(VM, JOB)]
+    assert (recorder.rows[0]["detail"]["result"], recorder.rows[0]["result"]) == (result, row)
 
 
 def test_the_frame_format() -> None:

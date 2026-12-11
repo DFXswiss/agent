@@ -26,6 +26,11 @@ forwarding), and the data to sign is an authentication request of exactly that s
 which hosts are production the platform does not know: the owner keeps production out of the hosts of an item, and
 production is reached only through the bastion and its existing rules (ADR-904 decision 9).
 
+**A VM of the session alone** (decision of the main agent of stage S1d on decision 9): while the release asks for a
+confirmation per session, the hub's answer says `session_vm_only` and the device carries it out - the key serves only
+a job in a work VM of scope `session` of that very session (`Key.session_vm_only`, `SESSION_VM`), because in a task VM
+every main session of the task could use the agent socket of a confirmed session's job.
+
 Kinds of keys: Ed25519, ECDSA (P-256, P-384, P-521) and RSA (signatures `rsa-sha2-256` and `rsa-sha2-512` only, never
 SHA-1), unencrypted OpenSSH or PEM text; an encrypted key or another type is refused before the job starts.
 """
@@ -58,6 +63,8 @@ MAX_MESSAGE = 256 * 1024
 """The longest agent message (OpenSSH's own bound of the agent protocol); a longer one ends the connection."""
 MAX_BINDS = 16
 """The binds of one connection (OpenSSH's own bound); a further one is refused."""
+MAX_SESSION_ID = 128
+"""The longest session ID of a bind (OpenSSH's own bound); a longer one fails the bind and keeps nothing of it."""
 
 FAILURE, SUCCESS = 5, 6
 REQUEST_IDENTITIES, IDENTITIES_ANSWER = 11, 12
@@ -122,6 +129,12 @@ KEY_UNUSABLE = (
     "The SSH key of the vault item cannot be used: it is encrypted, or not an Ed25519, ECDSA or RSA key in OpenSSH or"
     " PEM text; no SSH key was forwarded. The owner stores it again unencrypted with agent-platform vault rotate."
 )
+SESSION_VM = (
+    "The owner asks to confirm each session before an SSH key reaches it (ADR-904 decision 9), so the key serves only a"
+    " job in a work VM of this session alone, not a task VM other sessions of the task share; no SSH key was forwarded"
+    " and nothing ran. Request a VM of your own (request_operation type workvm.request with scope session) and run the"
+    " command there."
+)
 HOSTS_UNUSABLE = (
     "The hosts of the SSH key's vault item are not known_hosts lines (host patterns, key type, public key; at most"
     f" {MAX_HOSTS}, no marker); no SSH key was forwarded. The owner stores them again with agent-platform vault rotate."
@@ -185,6 +198,9 @@ class Key:
     private: Any = field(repr=False)
     signatures: int = 0
     refused: int = 0
+    session_vm_only: bool = False
+    """The hub's answer: the owner's release asks for a confirmation per session, so the key serves only a job in a
+    VM of the session alone (ADR-904 decision 9, `SESSION_VM`)."""
 
     def forget(self) -> None:
         """Drop the private key (the job ended, or the hub refused the item)."""
@@ -247,8 +263,9 @@ async def open_keys(context: Any, session_id: str, item_ids: Sequence[str]) -> l
     keys: list[Key] = []
     try:
         for item_id in item_ids:
-            found = await item.use(context, session_id, item_id, TOOL, KINDS, words=WORDS)
+            found, answer = await item.use_answer(context, session_id, item_id, TOOL, KINDS, words=WORDS)
             keys.append(key_of(found))
+            keys[-1].session_vm_only = answer.get("session_vm_only") is True
     except CheckFailed:
         for key in keys:
             key.forget()
@@ -385,7 +402,12 @@ class Agent:
         if reader.string() != SESSION_BIND:
             return ANSWER_FAILURE
         host, session, signature, forwarding = reader.string(), reader.string(), reader.string(), reader.byte()
-        if not reader.end() or len(self.binds) >= MAX_BINDS or not _verify(host, signature, session):
+        if (
+            not reader.end()
+            or len(self.binds) >= MAX_BINDS
+            or len(session) > MAX_SESSION_ID
+            or not _verify(host, signature, session)
+        ):
             self.bind_failed = True
             return ANSWER_FAILURE
         self.binds.append(Bind(host, session, forwarding != 0))
