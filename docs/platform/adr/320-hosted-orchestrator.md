@@ -268,7 +268,8 @@ session still writes no context checkpoint. Instead:
   runner reads the claimed orchestrator's state from the guest (`POST /v1/sessions/{id}/orchestrator/export`, the agent
   tool's state directory: its key pair, pinned keys and small records) and seals it **under the user's credential key
   `CK_epoch`** – the key of the user, not of a workgroup – bound by its AAD to the session, the pairing, the owner and
-  the epoch (`runner.orchestrator_state`, migration `0049`). The row stays on the device; it never goes to the hub. A
+  the epoch (`runner.orchestrator_state`, migration `0049`). The row stays on the device; it never goes to the hub
+  (an open deviation from [E-78](../KONZEPT.md#e-78), no permission). A
   paused orchestrator session whose state is kept is vouched for (`orchestrator.state` retire hook), so the golden
   switch moves it; when the session runs on the new VM the runner opens the state and the new guest takes it
   (`.../orchestrator/import`): the same agent continues, no new approval. The conversation continues from the task's

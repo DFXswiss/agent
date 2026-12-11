@@ -2,6 +2,10 @@
 
 For the operator of an execution device that controls a stock of dedicated Macs.
 
+> **Set this up on no further device** (rule [E-78](../KONZEPT.md#e-78), 2026-12-11): a device with a role of its own
+> is an open deviation. The steps only keep a controller already in service running, with its
+> present stock: add no box.
+
 ## 1. Cabling and network
 - Connect every box only to its controller: Thunderbolt Bridge or a USB-C Ethernet adapter of the controller. Never
   plug a box into the site network and never give it the site's Wi-Fi password.
