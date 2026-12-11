@@ -477,6 +477,13 @@ their routes, commands and options, tests.
 - **A time against a day** is compared with that day of the reader: `=` on it, `<` before its first instant, `<=` up to
   its last, `>` after its last, `>=` from its first. A duration as a value (`created >= -7d`) is now moved by it: days
   and weeks move the wall clock of the zone, hours and minutes the instant.
+- **A time has the resolution of the API: milliseconds** (03-api.md §1). The hub's tables hold microseconds, the
+  rows it answers milliseconds. An instant in a query - one the request names, now, now moved by a duration, a
+  function of the day - is therefore its millisecond: the hub compares a stored time with the range `[i, i + 1 ms)`,
+  as it compares it with the range of a day (`=` inside it, `<` before it, `<=` up to its end, `>` after it, `>=`
+  from its start), and a client compares the millisecond time of the row with `i` cut to milliseconds, which is the
+  same. An order by a time orders by the stored time cut to milliseconds; within one millisecond the task ID
+  decides, at the hub and in a client alike.
 - **The time zone of a request** is the parameter `tz` of the three routes, an IANA name; UTC without it. The agent
   tool sends the zone of its machine (`TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC) or the
   one its option names, and every answer names the zone that was used.
@@ -500,10 +507,11 @@ their routes, commands and options, tests.
   character. The resolver and splitter: `field_unknown`, `field_ambiguous`, `operator`, `value`, `value_unknown`,
   `value_ambiguous`, `function_unknown`, `function_form`, `function_args`, `order`, `not_evaluable`, each with the
   field or function.
-- **No default of the hub.** A request with a query is filtered by exactly what it names; the hub adds no person of
-  its own. On the base the hub applies no default to a list request at all - the filter `assignee` takes a user ID or
-  `none`, and the defaults of the addendum of ADR-107 are not built -, and a package that builds them leaves a request
-  with a query without one, so that the same query gives the same result in the web client and the agent tool.
+- **No default of the hub exists on the base.** The filter `assignee` of the list and the counters takes a user ID
+  or `none`; the defaults of the addendum of ADR-107 (its point 3: `me` for an agent or a session that names no
+  assignee) are not built in the hub. So a request with a query gets none today, and the same query selects the same
+  rows in the web client and in the agent tool today. Whether that default applies to a request that carries a query
+  once it is built is the open decision D-906-12; this package decides nothing of it and builds nothing either way.
 - **Saved filters.** The sealed kind `filter.profile` of the organization, `{name, shared, query, deleted?}`, written
   by every member like a saved view and owned by its author. It holds the text, not the tree: names are resolved when
   the filter is run.
@@ -514,8 +522,10 @@ their routes, commands and options, tests.
 - **Shared vectors.** `contracts/vectors/query/`: `parse.json`, `split.json`, `evaluate.json`, `days.json`. The rows
   of `evaluate.json` are created in the hub's tests, and every case over hub fields must select the same rows from the
   hub's tables as a client selects from the rows.
-- **Switched off**, the three parameters are refused like parameters the routes do not have, the kind
-  `filter.profile` like a kind the hub does not have, and the commands end with the refusal of section 11.
+- **Switched off**, the three parameters are no parameters of the routes: the routes declare them for the feature
+  (section 11), and the request pipeline refuses them before the route runs, byte for byte like a name the route
+  never had - the same status and body, no audit row, whatever else the request holds. The kind `filter.profile` is
+  refused like a kind the hub does not have, and the commands end with the refusal of section 11.
 
 ### 7. Reports and dashboards
 
@@ -794,8 +804,14 @@ pull request #914. The names below are that pull request's; they are on `develop
   WM-10 with the first such kind). While the feature is off the hub takes no new event of the kind - it is refused
   like a kind the hub does not have, on every way into the event store - and no read can name the kind; events of the
   kind that were stored while the feature was on stay stored and valid (invariant 10).
-- **Every later package** declares its routes, fields, per-reader parts, web routes and navigation entries through
-  these extension points and adds no second switch. What the switch never switches off is in section 12.
+- **A query parameter of an existing route** that belongs to a feature is declared with the route
+  (`query_features` of `HubRouter`, parameter name -> feature; added by the package WM-10). While the feature is off
+  the parameter is none of the route's (`off_parameters` of `agent_hub.http.routing`): the request pipeline, which
+  refuses every name a route does not have (`check_query` of `agent_hub.http.pipeline`), refuses it before the
+  route runs, so the request is answered exactly like one with any unknown parameter. A declaration that names no
+  parameter of its route, or no known feature, stops the start.
+- **Every later package** declares its routes, fields, query parameters, sealed kinds, per-reader parts, web routes
+  and navigation entries through these extension points and adds no second switch. What the switch never switches off is in section 12.
 
 **Where each datum lives.** The switch is a file of the repository; the hub publishes its own state. No data of
 people is involved.
@@ -1022,6 +1038,17 @@ Each has a recommendation; the packages build by it until the owner decides othe
   number and offer no client sort; (c) store the values in plaintext. *Recommendation:* (a): each number says how far
   the client searched or how many sealed objects it opened and never stands for a figure of the hub; the base has the
   first, second and fourth today, and (c) weakens the encryption design, which the rule itself excludes.
+- **D-906-12 – When the `assignee=me` default of the addendum of ADR-107 (its point 3) is built, does it apply to a
+  request that carries a query?** The addendum (decisions of the owner of 2026-12-02) gives a list or count request
+  of an agent or a session that names no `assignee` the hub's default `me`; that default is not built on the base
+  (section 6). A query can state its own assignee clause, and the agent tool and the web client send the same
+  query. (a) A request that carries a query gets no default: the same query selects the same rows in every client,
+  and an agent's list default does not apply to its queries - an agent that wants only its person's tasks writes
+  `assignee = currentUser()`. (b) The default applies to a query request as to every other: an agent keeps off the
+  work of others also in its queries, and the same query then selects other rows in the agent tool than in the web
+  client, whose default is the person's stored view. *Recommendation:* (a), because a query states its own assignee
+  clause and the same query must select the same rows in every client. Until the owner decides, nothing is built
+  either way.
 
 ## Consequences
 

@@ -32,6 +32,13 @@ reader: `=` is "on that day", `<` before its first instant, `<=` up to its last,
 first. The day, like every function of the reader's day, is taken in the time zone the request names (`tz`,
 `agent_hub.tasks.days`), UTC without one.
 
+**Milliseconds.** A time of the API has millisecond resolution (03-api.md section 1), and the rows the hub answers
+carry their times in it, while the table holds microseconds. So that the hub over its table and a client over the
+rows select and order alike, an instant - one a request names, now, now moved by a duration, a function of the day -
+is its millisecond: the range `[i, i + 1 ms)` of stored instants, compared like a day (`=` inside it, `<` before it,
+`<=` up to its end, `>` after it, `>=` from its start). An order by a time orders by the stored time cut to
+milliseconds; within one millisecond the task ID decides, as in every order.
+
 **Fields and functions are extension points** (ADR-027 section 4): an area registers the fields of its columns as
 `agent_hub/<area>/query_fields.py:FIELDS` and its functions as `FUNCTIONS` in the same file. The field's entry is its
 description: its kind, its expression over `hub.task t`, whether it can be empty, whether the list is ordered by it
@@ -552,18 +559,27 @@ def parse(text: str, pointer: str = "/query") -> Query:
 # --- the condition over `hub.task t` ---
 
 
+MILLISECOND = timedelta(milliseconds=1)
+
+
 def _instant(operand: Any, reader: Reader) -> datetime:
+    """The instant of an operand that is no day, in the resolution of the API (module docstring): its millisecond."""
     if isinstance(operand, Moment):
-        return days.shifted(reader.now, reader.zone, operand.duration)
-    return cast(datetime, _plain(operand, reader))
+        found = days.shifted(reader.now, reader.zone, operand.duration)
+    else:
+        found = cast(datetime, _plain(operand, reader))
+    return found.replace(microsecond=found.microsecond // 1000 * 1000)
 
 
 def _time_sql(column: str, op: str, operand: Any, reader: Reader) -> tuple[str, list[Any]]:
-    """A time against a day of the reader (a range of instants) or against an instant (module docstring)."""
-    if not isinstance(operand, Day):
-        return f"{column} {'<>' if op == NE else op} %s", [_instant(operand, reader)]
-    first = days.day_start(operand.day, reader.zone)
-    after = days.day_start(operand.day + timedelta(days=1), reader.zone)
+    """A time against a day of the reader or against an instant: both are a range of stored instants - the day, or
+    the millisecond of the instant (module docstring)."""
+    if isinstance(operand, Day):
+        first = days.day_start(operand.day, reader.zone)
+        after = days.day_start(operand.day + timedelta(days=1), reader.zone)
+    else:
+        first = _instant(operand, reader)
+        after = first + MILLISECOND
     if op == EQ:
         return f"{column} >= %s AND {column} < %s", [first, after]
     if op == NE:
@@ -688,7 +704,8 @@ def _order_keys(order: Sequence[tuple[str, bool]]) -> list[tuple[str, bool, str]
         if entry.nullable:
             keys.append((f"({entry.sql} IS NULL)", False, "flag"))
         if entry.kind == TIME:
-            keys.append((cast(str, entry.sql), descending, "time"))
+            # in the resolution of the API: within one millisecond the task ID orders, as a client orders its rows
+            keys.append((f"date_trunc('milliseconds', {entry.sql})", descending, "time"))
         else:
             keys.append((_rank_sql(entry) if entry.kind == CODE else cast(str, entry.sql), descending, "number"))
     return keys

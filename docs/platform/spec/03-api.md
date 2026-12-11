@@ -346,8 +346,12 @@ asks for the missing value. A time compared with a calendar day is compared with
 reader's day are those of this zone, UTC without it (ADR-906 §12, invariant 15); `400 request_invalid` `/tz` for a
 name out of form or one the hub's zone database does not hold.
 The condition is one more filter beside `state`, `status`, `urgency`, `assignee`, `topic`, `overview` and `situation`,
-on the list and on every counter; the hub adds no filter of its own to such a request. `order` of the tree – at most
-three `{field, dir}` (`asc`, `desc`) over `number`, `priority`, `created`, `updated`, `closed` – orders the list, a
+on the list and on every counter (the hub has no default filter today; whether the `assignee` default of the
+addendum of ADR-107, once built, applies to a request with a query is the open decision D-906-12 of ADR-906).
+A time has the millisecond resolution of §1, while the tables hold microseconds: an instant in a condition is its
+millisecond, the range `[i, i + 1 ms)` of stored times, compared like the range of a day, so the hub selects what a
+client selects from the rows. `order` of the tree – at most
+three `{field, dir}` (`asc`, `desc`) over `number`, `priority`, `created`, `updated`, `closed` – orders the list, a time by its millisecond, a
 task without a value after those with one in either direction, then the task ID descending; it replaces the parameter
 `order`, which the request then must not name (`400 request_invalid` `/order`), and `next_before` is the cursor of
 that order (a cursor of another order is `/before`). A counter request with an `order` is refused (`/query/order`).
@@ -356,8 +360,11 @@ the answer then holds `groups {field, values:[{value, count}], complete}`, the t
 field (an ID or a code, null for the tasks without a value) from the same statement as the counters, the largest
 count first, then the value; at most 200 values, `complete` false when there are more. Every refusal of the tree is
 `400 request_invalid` with the pointer of its place inside the parameter (`/query/where/and/1/value`). While the
-feature is off the three parameters are refused like a parameter the route does not have (`400 request_invalid`
-without a pointer). Saved filters are the sealed kind `filter.profile` (§10).
+feature is off the three parameters are no parameters of the routes: a route declares the query parameters that
+belong to a feature (`query_features` of its declaration, ADR-906 §11), and the pipeline's check of §1 - an unknown
+query parameter is `400 request_invalid` - leaves them out of the route's names, so they are refused before the
+route runs, exactly like any name the route does not have: the same status and body, no audit row, whatever else
+the request holds. Saved filters are the sealed kind `filter.profile` (§10).
 `GET /v1/workgroups/{wg}/tasks` also takes `order=urgency`: urgency rank descending (`urgent` first), then latest
 activity, then task ID, with its own cursor. `order=tokens|value|core_time|memory_peak|runtime|equivalent` (ADR-477
 §4, §7) puts the largest consumption figure first, then the task ID; every row then carries `consumption {tokens,

@@ -17,8 +17,8 @@ The answer says which side did what: `plan` holds the hub's tree and whether a c
 `source: "hub"`) for a query without a client part - with `--group-by <hub field>` also the hub's `groups` - and
 otherwise the number of rows the client matched among those it scanned (`source: "scan"`, with `scanned` and
 `complete`): that number says how far the client searched and never stands for a figure of the hub (ADR-906 section
-14, D-906-11, case 1). A request with a query names every filter it applies itself: the hub applies no default of its
-own to it (no implicit person), so the same query gives the same result in the web client and here.
+14, D-906-11, case 1). The hub has no default filter today, so the same query selects the same rows in the web
+client and here (whether a later default of the hub applies to a query is the open decision D-906-12 of ADR-906).
 
 A saved filter is a sealed org-scope `filter.profile` event (`body_filter_profile` of `contracts/events/objects.json`)
 with the filter ID as `ref` and the body `{name, shared, query, deleted?}`: owned by its author - the first event of a
@@ -372,8 +372,9 @@ def _checked_name(name: str) -> str:
 def filter_save(
     account: Account, org: str, name: str, query: str | None, *, shared: bool = False, ref: str | None = None
 ) -> dict[str, Any]:
-    """`task filter save`: a new filter, or (with `ref`) a new version of one of the user's own that keeps what is
-    not given. The text must be a query the organization's names resolve now (`query_invalid` otherwise)."""
+    """`task filter save`: a new filter, or (with `ref`) a new version of one of the user's own under the name
+    given: it keeps the query when none is given and stays shared once it is (`task filter share --private` ends
+    that). The text must be a query the organization's names resolve now (`query_invalid` otherwise)."""
     text = _checked_name(name)
     uuid_argument(org)
     filter_id, base = (uuid7(), None) if ref is None else _own(account, org, ref)
@@ -490,7 +491,11 @@ def register(tree: Tree) -> None:
     sub.add_argument("--org", required=True, help="the organization that keeps the filter")
     sub.add_argument("--name", required=True, help="one line, at most 100 characters")
     sub.add_argument("--query", help="the query text (required for a new filter)")
-    sub.add_argument("--filter", help="a new version of this filter of the user's own (its ID or name)")
+    sub.add_argument(
+        "--filter",
+        help="a new version of this filter of the user's own (its ID or name), under --name; without --query its "
+        "query is kept",
+    )
     sub.add_argument("--shared", action="store_true", help="list it for every member (default only for the user)")
     sub = tree.command(
         group,

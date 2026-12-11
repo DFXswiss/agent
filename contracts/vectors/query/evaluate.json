@@ -1,5 +1,5 @@
 {
-  "description": "Shared vectors of evaluating a query (ADR-906 section 6). `rows` are task rows as the hub answers them, reduced to what the query fields read, each with the sealed values a client opened (`sealed`); `scene` is how the hub's tests create exactly these rows (the fields written through the hub, the times set in the table). A case is a query text, the time zone of the request and its resolved condition; `matches` are the indexes of the rows it selects for the reader (`reader.user` at `reader.now`). `hub` true: the condition is a hub part, and the hub must select the same rows from its tables; `client` true: a client must select them from `rows` (false for a list function, which only the hub evaluates). `orders` are orders with the row indexes in that order; `hub` true: the hub's list is in that order. The workgroup and the two people are placeholders the hub's tests replace. Hand-maintained data, consumed by the hub's tests, the agent tool (agent_platform.queryplan) and the web client.",
+  "description": "Shared vectors of evaluating a query (ADR-906 section 6). `rows` are task rows as the hub answers them, reduced to what the query fields read, each with the sealed values a client opened (`sealed`); `scene` is how the hub's tests create exactly these rows (the fields written through the hub, the times set in the table with `micros`, the microseconds a stored time has beyond the millisecond of its row: created, last activity, closed). A time of a row has the millisecond resolution of the API, and an instant in a condition is its millisecond; two rows are created inside one millisecond, so an order by time is decided by the task ID there. A case is a query text, the time zone of the request and its resolved condition; `matches` are the indexes of the rows it selects for the reader (`reader.user` at `reader.now`). `hub` true: the condition is a hub part, and the hub must select the same rows from its tables; `client` true: a client must select them from `rows` (false for a list function, which only the hub evaluates). `orders` are orders with the row indexes in that order; `hub` true: the hub's list is in that order. The workgroup and the two people are placeholders the hub's tests replace. Hand-maintained data, consumed by the hub's tests, the agent tool (agent_platform.queryplan) and the web client.",
   "reader": {
     "user": "0193a000-0000-7000-8000-0000000000b1",
     "now": "2026-11-21T12:00:00.123Z"
@@ -106,6 +106,11 @@
         "times": [
           "2026-11-20T23:30:00.000Z",
           "2026-11-21T11:00:00.000Z"
+        ],
+        "micros": [
+          999,
+          1,
+          0
         ]
       },
       {
@@ -143,7 +148,12 @@
           "2026-11-16T00:00:00.000Z",
           "2026-11-19T12:00:00.000Z"
         ],
-        "closed": "2026-11-19T12:00:00.000Z"
+        "closed": "2026-11-19T12:00:00.000Z",
+        "micros": [
+          0,
+          250,
+          750
+        ]
       },
       {
         "task_id": "0193a000-0000-7000-8000-000000000105",
@@ -154,6 +164,11 @@
         "times": [
           "2026-11-21T12:00:00.123Z",
           "2026-11-21T12:00:00.123Z"
+        ],
+        "micros": [
+          456,
+          456,
+          0
         ]
       },
       {
@@ -165,6 +180,36 @@
         "times": [
           "2026-11-15T23:00:00.000Z",
           "2026-11-18T08:00:00.000Z"
+        ]
+      },
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000107",
+        "set": {
+          "urgency": "low"
+        },
+        "times": [
+          "2026-11-18T09:00:00.500Z",
+          "2026-11-18T09:00:00.500Z"
+        ],
+        "micros": [
+          100,
+          900,
+          0
+        ]
+      },
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000108",
+        "set": {
+          "urgency": "low"
+        },
+        "times": [
+          "2026-11-18T09:00:00.500Z",
+          "2026-11-18T09:00:00.500Z"
+        ],
+        "micros": [
+          900,
+          100,
+          0
         ]
       }
     ],
@@ -385,6 +430,64 @@
         },
         "locked": false
       }
+    },
+    {
+      "row": {
+        "task_id": "0193a000-0000-7000-8000-000000000107",
+        "number": 7,
+        "wg_id": "0193a000-0000-7000-8000-0000000000a1",
+        "topic_id": null,
+        "status": "todo",
+        "urgency": "low",
+        "assignee_id": null,
+        "owner_id": "0193a000-0000-7000-8000-0000000000b1",
+        "created_at": "2026-11-18T09:00:00.500Z",
+        "last_activity_at": "2026-11-18T09:00:00.500Z",
+        "closed_at": null,
+        "state": "idle",
+        "attention": {
+          "overview": "no_agent",
+          "situation": "todo"
+        }
+      },
+      "sealed": {
+        "title": "first of a millisecond",
+        "description": null,
+        "repository": null,
+        "github_org": null,
+        "labels": [],
+        "values": {},
+        "locked": false
+      }
+    },
+    {
+      "row": {
+        "task_id": "0193a000-0000-7000-8000-000000000108",
+        "number": 8,
+        "wg_id": "0193a000-0000-7000-8000-0000000000a1",
+        "topic_id": null,
+        "status": "todo",
+        "urgency": "low",
+        "assignee_id": null,
+        "owner_id": "0193a000-0000-7000-8000-0000000000b1",
+        "created_at": "2026-11-18T09:00:00.500Z",
+        "last_activity_at": "2026-11-18T09:00:00.500Z",
+        "closed_at": null,
+        "state": "idle",
+        "attention": {
+          "overview": "no_agent",
+          "situation": "todo"
+        }
+      },
+      "sealed": {
+        "title": "second of a millisecond",
+        "description": null,
+        "repository": null,
+        "github_org": null,
+        "labels": [],
+        "values": {},
+        "locked": false
+      }
     }
   ],
   "cases": [
@@ -402,7 +505,9 @@
         0,
         1,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -438,7 +543,9 @@
         1,
         2,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -458,7 +565,9 @@
         1,
         2,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -488,7 +597,9 @@
       "hub": true,
       "client": true,
       "matches": [
-        3
+        3,
+        6,
+        7
       ]
     },
     {
@@ -506,7 +617,9 @@
         2,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -522,7 +635,9 @@
       "matches": [
         0,
         3,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -586,7 +701,9 @@
       "hub": true,
       "client": true,
       "matches": [
-        2
+        2,
+        6,
+        7
       ]
     },
     {
@@ -661,7 +778,9 @@
         0,
         2,
         3,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -705,7 +824,9 @@
       "client": true,
       "matches": [
         2,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -786,7 +907,9 @@
         1,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -849,7 +972,9 @@
         1,
         2,
         3,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -885,7 +1010,9 @@
         2,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -931,7 +1058,9 @@
         1,
         2,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -977,7 +1106,9 @@
         0,
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -994,7 +1125,9 @@
         0,
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1011,7 +1144,9 @@
         0,
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1079,7 +1214,9 @@
         0,
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1124,7 +1261,9 @@
         2,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1166,7 +1305,9 @@
         0,
         1,
         3,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -1262,7 +1403,9 @@
         2,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1282,7 +1425,9 @@
         1,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1300,7 +1445,9 @@
       "matches": [
         0,
         1,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -1332,7 +1479,417 @@
         1,
         2,
         3,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "created < \"2026-11-21T12:00:00.123Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": "2026-11-21T12:00:00.123Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "created <= \"2026-11-21T12:00:00.123Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<=",
+        "value": "2026-11-21T12:00:00.123Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "created > \"2026-11-21T12:00:00.123Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">",
+        "value": "2026-11-21T12:00:00.123Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "created >= \"2026-11-21T12:00:00.123Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": "2026-11-21T12:00:00.123Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        4
+      ]
+    },
+    {
+      "text": "created = \"2026-11-18T09:00:00.500Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "=",
+        "value": "2026-11-18T09:00:00.500Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        6,
+        7
+      ]
+    },
+    {
+      "text": "created != \"2026-11-18T09:00:00.500Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "!=",
+        "value": "2026-11-18T09:00:00.500Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
         5
+      ]
+    },
+    {
+      "text": "created < \"2026-11-18T09:00:00.500Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": "2026-11-18T09:00:00.500Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created <= \"2026-11-18T09:00:00.500Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<=",
+        "value": "2026-11-18T09:00:00.500Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "created > \"2026-11-18T09:00:00.500Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">",
+        "value": "2026-11-18T09:00:00.500Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created >= \"2026-11-18T09:00:00.500Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": "2026-11-18T09:00:00.500Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "created < \"2026-11-18T09:00:00.501Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": "2026-11-18T09:00:00.501Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "created >= \"2026-11-18T09:00:00.501Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": "2026-11-18T09:00:00.501Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created > \"2026-11-18T09:00:00.499Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">",
+        "value": "2026-11-18T09:00:00.499Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "created <= \"2026-11-18T09:00:00.499Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<=",
+        "value": "2026-11-18T09:00:00.499Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created = now()",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "=",
+        "value": {
+          "fn": "now",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        4
+      ]
+    },
+    {
+      "text": "created <= now()",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<=",
+        "value": {
+          "fn": "now",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "created >= now()",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "fn": "now",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        4
+      ]
+    },
+    {
+      "text": "created > now()",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">",
+        "value": {
+          "fn": "now",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "created < now()",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": {
+          "fn": "now",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "updated > \"2026-11-19T12:00:00.000Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "updated",
+        "op": ">",
+        "value": "2026-11-19T12:00:00.000Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4
+      ]
+    },
+    {
+      "text": "updated <= \"2026-11-19T12:00:00.000Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "updated",
+        "op": "<=",
+        "value": "2026-11-19T12:00:00.000Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "closed = \"2026-11-19T12:00:00.000Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "closed",
+        "op": "=",
+        "value": "2026-11-19T12:00:00.000Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "closed > \"2026-11-19T12:00:00.000Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "closed",
+        "op": ">",
+        "value": "2026-11-19T12:00:00.000Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "created > \"2026-11-20T23:30:00.000Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">",
+        "value": "2026-11-20T23:30:00.000Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        4
       ]
     },
     {
@@ -1349,7 +1906,9 @@
         1,
         2,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1422,7 +1981,9 @@
         1,
         2,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1438,7 +1999,9 @@
       "matches": [
         0,
         2,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -1517,7 +2080,9 @@
         1,
         2,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1551,7 +2116,9 @@
         1,
         2,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1570,7 +2137,9 @@
         2,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1592,7 +2161,9 @@
         2,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1689,7 +2260,9 @@
         1,
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1735,7 +2308,9 @@
         1,
         2,
         3,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -1868,7 +2443,9 @@
         2,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -1900,7 +2477,9 @@
         1,
         2,
         3,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -1938,7 +2517,9 @@
         0,
         1,
         2,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -1967,7 +2548,9 @@
         2,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -2022,7 +2605,9 @@
       "matches": [
         1,
         3,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -2069,7 +2654,9 @@
         1,
         2,
         3,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -2148,7 +2735,9 @@
       "matches": [
         2,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -2208,7 +2797,9 @@
         1,
         2,
         3,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -2334,7 +2925,9 @@
       "client": true,
       "matches": [
         2,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -2592,7 +3185,9 @@
       "matches": [
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -2731,7 +3326,9 @@
       "matches": [
         1,
         2,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -2892,7 +3489,9 @@
       "matches": [
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -2910,7 +3509,9 @@
         1,
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -2926,7 +3527,9 @@
       "matches": [
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -3000,7 +3603,9 @@
         1,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -3019,7 +3624,9 @@
       "matches": [
         0,
         1,
-        4
+        4,
+        6,
+        7
       ]
     },
     {
@@ -3040,7 +3647,9 @@
         1,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -3063,7 +3672,9 @@
       "matches": [
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -3088,7 +3699,9 @@
         1,
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -3113,7 +3726,9 @@
         1,
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -3250,7 +3865,9 @@
       "matches": [
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -3268,7 +3885,9 @@
         1,
         2,
         3,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -3285,7 +3904,9 @@
         2,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     }
   ],
@@ -3305,6 +3926,8 @@
         2,
         4,
         0,
+        7,
+        6,
         3
       ]
     },
@@ -3322,6 +3945,8 @@
       ],
       "hub": true,
       "tasks": [
+        7,
+        6,
         3,
         4,
         0,
@@ -3343,6 +3968,8 @@
         2,
         5,
         3,
+        7,
+        6,
         0,
         1,
         4
@@ -3361,6 +3988,8 @@
         4,
         1,
         0,
+        7,
+        6,
         3,
         5,
         2
@@ -3377,6 +4006,8 @@
       "hub": true,
       "tasks": [
         3,
+        7,
+        6,
         5,
         4,
         2,
@@ -3395,6 +4026,8 @@
       "hub": true,
       "tasks": [
         3,
+        7,
+        6,
         5,
         4,
         2,
@@ -3420,6 +4053,8 @@
         0,
         1,
         3,
+        6,
+        7,
         5,
         2
       ]
@@ -3439,7 +4074,9 @@
         2,
         3,
         4,
-        5
+        5,
+        6,
+        7
       ]
     },
     {
@@ -3465,7 +4102,9 @@
         2,
         4,
         0,
-        3
+        3,
+        7,
+        6
       ]
     },
     {
@@ -3478,9 +4117,11 @@
       ],
       "hub": false,
       "tasks": [
+        6,
         0,
         3,
         2,
+        7,
         1,
         4,
         5
@@ -3499,9 +4140,11 @@
         5,
         4,
         1,
+        7,
         2,
         3,
-        0
+        0,
+        6
       ]
     },
     {
@@ -3520,6 +4163,8 @@
         1,
         0,
         3,
+        7,
+        6,
         5,
         4,
         2
@@ -3541,6 +4186,8 @@
         3,
         0,
         1,
+        7,
+        6,
         5,
         4,
         2
@@ -3562,6 +4209,8 @@
         5,
         3,
         0,
+        7,
+        6,
         4,
         2,
         1
@@ -3582,6 +4231,8 @@
       "tasks": [
         0,
         3,
+        7,
+        6,
         5,
         4,
         2,
@@ -3607,7 +4258,77 @@
         5,
         0,
         4,
-        3
+        6,
+        3,
+        7
+      ]
+    },
+    {
+      "text": "ORDER BY updated ASC",
+      "order": [
+        {
+          "field": "updated",
+          "dir": "asc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        2,
+        5,
+        7,
+        6,
+        3,
+        1,
+        0,
+        4
+      ]
+    },
+    {
+      "text": "ORDER BY created DESC, number ASC",
+      "order": [
+        {
+          "field": "created",
+          "dir": "desc"
+        },
+        {
+          "field": "number",
+          "dir": "asc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        4,
+        1,
+        0,
+        6,
+        7,
+        3,
+        5,
+        2
+      ]
+    },
+    {
+      "text": "ORDER BY priority ASC, created ASC",
+      "order": [
+        {
+          "field": "priority",
+          "dir": "asc"
+        },
+        {
+          "field": "created",
+          "dir": "asc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        3,
+        7,
+        6,
+        0,
+        4,
+        2,
+        5,
+        1
       ]
     }
   ]

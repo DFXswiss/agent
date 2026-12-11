@@ -203,8 +203,8 @@ def test_search_asks_the_hub_and_evaluates_the_rest(real: RealHub, monkeypatch: 
 
 
 def test_the_tool_and_the_api_answer_the_same_for_one_tree(real: RealHub) -> None:
-    """Parity: what `task search` lists is what the hub lists for the tree the tool sent - and the hub adds no
-    filter of its own (no implicit person) to a request that carries a query."""
+    """Parity: what `task search` lists is what the hub lists for the tree the tool sent, for every caller alike (the
+    hub has no default filter today; ADR-906, D-906-12)."""
     ada, org, wg, _tasks = _scene(real)
     bob = _invite(real, ada, org, wg, "Bob")
     query = "status = todo AND priority >= high ORDER BY priority DESC, number"
@@ -320,7 +320,8 @@ def test_saved_filters(real: RealHub) -> None:
     for argv in (("rename", "--name", "Mine"), ("share", "--private"), ("delete",)):
         refused = _refused(bob, "task", "filter", argv[0], "--org", org, "--filter", ref, *argv[1:])
         assert refused["reason"] == "filter_not_owned"
-    # a new version keeps what is not given; a name of another of one's own filters is taken (any case)
+    # a new version keeps its query when none is given and stays shared;
+    # a name of another of one's own filters is taken (any case)
     again = run_ok(ada.tool, "task", "filter", "save", "--org", org, "--name", "My open tasks", "--filter", ref)
     assert (again["filter_id"], again["query"], again["shared"]) == (ref, query, True)
     changed = run_ok(

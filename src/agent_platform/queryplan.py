@@ -509,7 +509,14 @@ class Reader:
 
 
 def _instant(value: Any, reader: Reader) -> datetime:
-    """The instant of a resolved time value that is no day."""
+    """The instant of a resolved time value that is no day, in the resolution of the API and of the rows: its
+    millisecond. The hub compares a stored time with the range of that millisecond (`agent_hub.tasks.query`), which
+    for the millisecond times of the rows is the plain comparison with this value."""
+    found = _moment_of(value, reader)
+    return found.replace(microsecond=found.microsecond // 1000 * 1000)
+
+
+def _moment_of(value: Any, reader: Reader) -> datetime:
     if isinstance(value, str):
         return datetime.fromisoformat(value)
     if "duration" in value:

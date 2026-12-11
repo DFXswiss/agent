@@ -521,7 +521,8 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 # query_invalid: problem names what is wrong (with position or field); not_evaluable: the query mixes, under OR or
 #   NOT, a sealed field with a predicate only the hub can evaluate - join the two with AND
 agent-platform task filter save --org <org_id> --name "My open tasks" --query "assignee = currentUser() AND status != completed"
-# --shared lists it for every member; --filter <own filter> saves a new version (what is not given is kept)
+# --shared lists it for every member; --filter <own filter> saves a new version of that filter under the --name
+# given (--name is always needed; without --query its query is kept, and a shared filter stays shared)
 agent-platform task search --org <org_id> --filter "My open tasks"
 agent-platform task filter list --org <org_id>
 agent-platform task filter rename --org <org_id> --filter "My open tasks" --name "Mine"

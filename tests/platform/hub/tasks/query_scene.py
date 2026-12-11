@@ -5,8 +5,8 @@ The vector file holds task rows as the hub answers them, with the sealed values 
 every case the rows a condition selects. The clients evaluate the cases over the rows of the file; the hub must
 select the same rows from its tables. `build` therefore creates the rows of the file in the test hub - the tasks by
 their IDs, in their order, so that their numbers are those of the file; their fields through the hub's own route;
-their links; and their times, which no route sets, directly in the table - and answers the hub's rows, which the
-test compares with the file's.
+their links; and their times, which no route sets, directly in the table, with microseconds beyond the milliseconds
+of the file, as the hub's clock stores them - and answers the hub's rows, which the test compares with the file's.
 
 The file names the people and the workgroup by placeholders (`WG`, `U1`, `U2`): `real` puts the IDs of the test
 scene in their place.
@@ -15,7 +15,7 @@ scene in their place.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from tests.platform.contracts.harness import CONTRACTS
@@ -80,8 +80,8 @@ def _ok(response: Any) -> Any:
 
 
 def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
-    """Create the scene - `{topics, tasks: [{task_id, set, times: [created, updated], closed?}], links}` - in the
-    test hub and answer the hub's rows of the workgroup, oldest first."""
+    """Create the scene - `{topics, tasks: [{task_id, set, times: [created, updated], closed?, micros?}], links}` -
+    in the test hub and answer the hub's rows of the workgroup, oldest first."""
     writer = desk.scene.writer
     for topic in scene["topics"]:
         _ok(
@@ -106,15 +106,18 @@ def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
         body = {"link_id": link, "to_task_id": target, "kind": kind}
         _ok(writer.browser.post(f"/v1/tasks/{source}/links", json=body))
     for item in scene["tasks"]:
+        # the table holds microseconds, the rows the hub answers milliseconds: `micros` are the microseconds a stored
+        # time has beyond the millisecond of the file (created, last activity, closed)
+        beyond = [timedelta(microseconds=value) for value in item.get("micros", [0, 0, 0])]
         created, updated = (datetime.fromisoformat(text) for text in item["times"])
         desk.execute(
             "UPDATE hub.task SET created_at = %s, last_activity_at = %s WHERE id = %s",
-            created,
-            updated,
+            created + beyond[0],
+            updated + beyond[1],
             item["task_id"],
         )
         if "closed" in item:
-            closed = datetime.fromisoformat(item["closed"])
+            closed = datetime.fromisoformat(item["closed"]) + beyond[2]
             desk.execute("UPDATE hub.task SET closed_at = %s WHERE id = %s", closed, item["task_id"])
     listed = _ok(writer.browser.get(f"/v1/workgroups/{desk.wg}/tasks", params={"limit": "200"}))
     return sorted(listed["tasks"], key=lambda row: int(row["number"]))

@@ -284,6 +284,18 @@ def test_no_condition_passes_every_row_and_values_of_another_type_pass_none() ->
     assert [item["row"]["task_id"] for item in queryplan.sort_rows(rows, [])] == ["z", "y", "x"]
 
 
+def test_an_instant_is_its_millisecond() -> None:
+    """The rows carry milliseconds: now with its microseconds is compared as its millisecond, as the hub compares."""
+    reader = queryplan.Reader("u", datetime(2026, 11, 21, 12, 0, 0, 123456, tzinfo=UTC))
+    item = {"row": {"task_id": "x", "created_at": "2026-11-21T12:00:00.123Z"}, "sealed": {}}
+    for value in ({"fn": "now", "args": []}, {"duration": "0m"}):
+        found = {
+            op: queryplan.matches({"field": "created", "op": op, "value": value}, item, reader)
+            for op in ["=", "!=", "<", "<=", ">", ">="]
+        }
+        assert found == {"=": True, "!=": False, "<": False, "<=": True, ">": False, ">=": True}, value
+
+
 # --- the rule of days ---
 
 

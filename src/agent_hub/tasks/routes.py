@@ -279,14 +279,19 @@ class Asked:
         return () if self.query is None else self.query.order
 
 
-def _asked(context: Context, query: str | None, tz: str | None, group: str | None = None) -> Asked | None:
-    """The parameters `query`, `tz` and `group` of a request, None when it names none of them. They belong to the
-    feature `work_management`: while that is off they are refused exactly like a parameter the route does not have
-    (`400 request_invalid` without a pointer, `agent_hub.http.pipeline.check_query`)."""
+QUERY_PARAMETERS = {"query": WORK_MANAGEMENT, "tz": WORK_MANAGEMENT}
+"""The query parameters of the task list that belong to the feature `work_management` (`HubRouter`,
+`query_features`): while it is off they are no parameters of the route, and the pipeline refuses them before the route
+runs, exactly like any name the route does not have (`agent_hub.http.pipeline.check_query`)."""
+COUNT_PARAMETERS = {**QUERY_PARAMETERS, "group": WORK_MANAGEMENT}
+"""The same for the two counter routes, which also take `group`."""
+
+
+def _asked(query: str | None, tz: str | None, group: str | None = None) -> Asked | None:
+    """The parameters `query`, `tz` and `group` of a request, None when it names none of them. A request reaches
+    this only while the feature `work_management` is on (`QUERY_PARAMETERS`)."""
     if query is None and tz is None and group is None:
         return None
-    if not context.config.features.enabled(WORK_MANAGEMENT):
-        raise HubError("request_invalid")
     zone = days.zone_of(tz)
     parsed = None if query is None else task_query.parse(query)
     return Asked(parsed, zone, None if group is None else task_query.group_field(group))
@@ -322,7 +327,13 @@ def _filter_id(value: str | None, pointer: str) -> UUID | str | None:
     return body_id(value, pointer)
 
 
-@router.get("/v1/workgroups/{wg}/tasks", auth="browser", right="wg:read", read_resource="workgroup.tasks")
+@router.get(
+    "/v1/workgroups/{wg}/tasks",
+    auth="browser",
+    right="wg:read",
+    read_resource="workgroup.tasks",
+    query_features=QUERY_PARAMETERS,
+)
 async def list_tasks(
     context: Context,
     principal: CurrentPrincipal,
@@ -348,7 +359,7 @@ async def list_tasks(
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
     if order is not None and order not in (*read.ORDERS, read.URGENCY, *consumption.ORDERS):
         raise HubError("request_invalid", detail={"pointers": ["/order"]})
-    asked = _asked(context, query, tz)
+    asked = _asked(query, tz)
     if asked is not None and asked.sort and order is not None:
         raise HubError("request_invalid", detail={"pointers": ["/order"]})
     count = parse_count(limit, read.LIST_DEFAULT, 1, read.LIST_MAX)
@@ -419,7 +430,13 @@ def _counts(
         return read.count_tasks(connection, readable if wg is None else [wg], state=state, ticket=ticket, **more)
 
 
-@router.get("/v1/orgs/{org}/tasks/counts", auth="browser", right="org:member", read_resource="org.tasks.counts")
+@router.get(
+    "/v1/orgs/{org}/tasks/counts",
+    auth="browser",
+    right="org:member",
+    read_resource="org.tasks.counts",
+    query_features=COUNT_PARAMETERS,
+)
 async def task_counts(
     context: Context,
     principal: CurrentPrincipal,
@@ -446,7 +463,7 @@ async def task_counts(
     ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
     chosen = None if wg is None else body_id(wg, "/wg")
     user = cast(UUID, principal.principal_id)
-    asked = _counting(_asked(context, query, tz, group))
+    asked = _counting(_asked(query, tz, group))
     work = functools.partial(_counts, wg=chosen, state=state, ticket=ticket, asked=asked)
     return await asyncio.to_thread(work, context, user, path_id(org))
 
@@ -504,7 +521,13 @@ def _counts_across(
         return read.count_tasks(connection, counted, state=state, ticket=ticket, **more)
 
 
-@router.get("/v1/me/tasks/counts", auth="browser", right="user", read_resource="me.tasks.counts")
+@router.get(
+    "/v1/me/tasks/counts",
+    auth="browser",
+    right="user",
+    read_resource="me.tasks.counts",
+    query_features=COUNT_PARAMETERS,
+)
 async def task_counts_across(
     context: Context,
     principal: CurrentPrincipal,
@@ -532,7 +555,7 @@ async def task_counts_across(
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
     ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
     user = cast(UUID, principal.principal_id)
-    asked = _counting(_asked(context, query, tz, group))
+    asked = _counting(_asked(query, tz, group))
     work = functools.partial(_counts_across, excluded=excluded, chosen=chosen, state=state, ticket=ticket, asked=asked)
     return await asyncio.to_thread(work, context, user)
 

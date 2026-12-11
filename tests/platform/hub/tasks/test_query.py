@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -22,7 +22,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import store as event_store
 from agent_hub.features import KIND_FEATURES, WORK_MANAGEMENT, Switches
 from agent_hub.registry import RegistryError
-from agent_hub.tasks import days, query
+from agent_hub.tasks import days, query, read
 from agent_hub.tasks.query import CODE, DURATION, ID, NUMBER, TASK, TIME, USER, QueryField, QueryFunction, Reader
 from tests.platform.hub.conftest import SWITCHED_OFF, switched_off
 from tests.platform.hub.events.support import Scene
@@ -363,8 +363,8 @@ def test_clauses_over_codes_people_and_numbers(desk: Desk) -> None:
 
 
 def test_a_request_with_a_query_gets_no_default_of_the_hub(desk: Desk) -> None:
-    """The same tree selects the same tasks for every caller who reads the workgroup: the hub adds no filter of its
-    own - no implicit person - to a request that carries a query."""
+    """The same tree selects the same tasks for every caller who reads the workgroup: the hub has no default filter
+    today (the open decision D-906-12 of ADR-906 is whether a later one applies to a query)."""
     mine, other = _capture(desk), _capture(desk)
     _set(desk, mine, assignee_id=desk.scene.writer.id)
     _set(desk, other, assignee_id=desk.scene.reader.id)
@@ -498,7 +498,92 @@ def test_the_counters_take_the_query_and_count_per_value(desk: Desk, monkeypatch
     assert (cut["complete"], [item["count"] for item in cut["values"]]) == (False, [2, 1])
 
 
+# --- the bounds of the statements ---
+
+
+class _Counted:
+    """A connection that notes how many rows each statement gave back."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+        self.fetched: list[int] = []
+
+    def execute(self, statement: str, params: Any = None) -> Any:
+        found = self.connection.execute(statement, params).fetchall()
+        self.fetched.append(len(found))
+        return _Rows(found)
+
+
+class _Rows:
+    def __init__(self, found: list[Any]) -> None:
+        self.found = found
+
+    def fetchall(self) -> list[Any]:
+        return self.found
+
+
+def test_the_database_gives_back_no_more_groups_than_the_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bound of the grouped values is the statement's own: with more values than the bound, the database gives
+    back one more than the bound (to say that there are more) and no further row."""
+    scene = desk.scene
+    for person in (scene.writer.id, scene.reader.id, scene.admin.id, None, scene.writer.id):
+        _set(desk, _capture(desk), assignee_id=person)
+    seen: list[int] = []
+    counted = read._counted
+
+    def spy(*args: Any) -> Any:
+        found = counted(*args)
+        seen.append(len(found[1]))
+        return found
+
+    monkeypatch.setattr(read, "_counted", spy)
+    path = f"/v1/orgs/{desk.org}/tasks/counts"
+    assert len(_get(scene.writer, path, group="assignee").json()["groups"]["values"]) == 4
+    monkeypatch.setattr(query, "GROUPS_MAX", 2)
+    cut = _get(scene.writer, path, group="assignee").json()["groups"]
+    assert (len(cut["values"]), cut["complete"]) == (2, False)
+    monkeypatch.setattr(query, "GROUPS_MAX", 3)
+    assert _get(scene.writer, path, group="assignee").json()["groups"]["complete"] is False
+    monkeypatch.setattr(query, "GROUPS_MAX", 4)
+    assert _get(scene.writer, path, group="assignee").json()["groups"]["complete"] is True
+    assert seen == [4, 3, 4, 4]  # every value; the bound and one; the bound and one; every value
+
+
+def test_the_database_gives_back_no_more_rows_than_a_page_and_one(desk: Desk) -> None:
+    """The bound of an ordered page is the statement's own: one row more than the page, to name the next one."""
+    for _index in range(6):
+        _capture(desk)
+    order = (("number", False),)
+    with desk.hub.pool.connection() as connection:
+        spied = _Counted(connection)
+        page = query.ordered_page(cast(Any, spied), ["t.wg_id = %s"], [UUID(desk.wg)], order, before=None, limit=2)
+        assert (len(page["tasks"]), spied.fetched[0]) == (2, 3)
+        last = _Counted(connection)
+        rest = query.ordered_page(
+            cast(Any, last), ["t.wg_id = %s"], [UUID(desk.wg)], order, before=page["next_before"], limit=4
+        )
+        assert (len(rest["tasks"]), rest["next_before"], last.fetched[0]) == (4, None, 4)
+
+
 # --- the time zone of a request ---
+
+
+def test_an_instant_is_its_millisecond(desk: Desk) -> None:
+    """The table holds microseconds, the API milliseconds: now - like every instant - is its millisecond, so a task
+    stored inside the millisecond of now is "at" now for the hub as for a client that reads the row."""
+    task = _capture(desk)
+    now = desk.hub.clock()
+    assert now.microsecond % 1000 == 0
+    desk.execute("UPDATE hub.task SET created_at = %s WHERE id = %s", now + timedelta(microseconds=100), task)
+    desk.hub.clock.advance(0.000456)
+    assert desk.hub.clock().microsecond % 1000 == 456
+
+    def found(op: str, value: Any) -> list[str]:
+        return _ids(_list(desk, {"where": _leaf("created", op, value=value)}))
+
+    for value in ({"fn": "now"}, {"duration": "0m"}, {"duration": "+0h"}):
+        assert [found(op, value) for op in ("=", "<=", ">=")] == [[task]] * 3, value
+        assert [found(op, value) for op in ("!=", "<", ">")] == [[]] * 3, value
 
 
 def test_the_days_of_a_query_are_the_days_of_the_requests_zone(desk: Desk) -> None:
@@ -586,25 +671,43 @@ def test_the_switches_name_the_kinds_they_gate() -> None:
 
 @switched_off
 def test_switched_off_the_parameters_are_refused_like_unknown_ones(desk: Desk) -> None:
-    """Off: `query`, `tz` and `group` are no parameters of the three routes - the refusal of a parameter the route
-    does not have, without a pointer - and the routes answer as before (ADR-906 section 12, invariant 11)."""
+    """Off: `query`, `tz` and `group` are no parameters of the three routes. Each is refused before the route runs,
+    byte for byte like a name the route never had - the same status and body, no audit row, and a second parameter
+    out of form changes nothing - and the routes answer as before (ADR-906 section 12, invariant 11)."""
     task = _capture(desk)
     writer = desk.scene.writer
     tree = json.dumps({"where": _leaf("status", "=", value="todo")})
-    unknown = _get(writer, f"/v1/workgroups/{desk.wg}/tasks", free=True, nope="1")
-    _refused(unknown)
-    paths = (f"/v1/workgroups/{desk.wg}/tasks", f"/v1/orgs/{desk.org}/tasks/counts", "/v1/me/tasks/counts")
-    for path in paths:
-        for params in ({"query": tree}, {"tz": "Europe/Zurich"}, {"query": "not a tree"}, {"tz": "Nope"}):
-            response = _get(writer, path, free=True, **params)
-            assert (response.status_code, response.json()) == (unknown.status_code, unknown.json()), (path, params)
-    for path in paths[1:]:
-        _refused(_get(writer, path, group="status", free=True))
-    listed = _get(writer, paths[0], status="todo", order="urgency").json()
+    values = {"query": (tree, "not a tree"), "tz": ("Europe/Zurich", "Nope"), "group": ("status", "nope")}
+    routes = (
+        (f"/v1/workgroups/{desk.wg}/tasks", ("query", "tz")),
+        (f"/v1/orgs/{desk.org}/tasks/counts", ("query", "tz", "group")),
+        ("/v1/me/tasks/counts", ("query", "tz", "group")),
+    )
+
+    def audited() -> int:
+        return int(desk.rows("SELECT count(*) FROM hub.audit")[0][0])
+
+    checked = 0
+    for path, names in routes:
+        for name in names:
+            for value in values[name]:
+                for more in ({}, {"state": "bogus"}, {"status": "bogus", "limit": "0"}):
+                    before = audited()
+                    unknown = _get(writer, path, free=True, nope=value, **more)
+                    between = audited()
+                    response = _get(writer, path, free=True, **{name: value}, **more)
+                    assert (response.status_code, response.content) == (unknown.status_code, unknown.content)
+                    assert (response.status_code, response.json()) == (400, {"error": "request_invalid"})
+                    assert (between - before, audited() - between) == (0, 0), (path, name, more)
+                    checked += 1
+    assert checked == 48
+    # `group` is no parameter of the list with the switch on either
+    _refused(_get(writer, routes[0][0], group="status", free=True))
+    listed = _get(writer, routes[0][0], status="todo", order="urgency").json()
     assert ([row["task_id"] for row in listed["tasks"]], set(listed)) == ([task], {"tasks", "next_before"})
-    counted = _get(writer, paths[1], status="todo").json()
+    counted = _get(writer, routes[1][0], status="todo").json()
     assert set(counted) == {"by_status", "by_urgency", "by_overview", "by_situation", "total"}
-    assert (counted["total"], _get(writer, paths[2]).json()["total"]) == (1, 1)
+    assert (counted["total"], _get(writer, routes[2][0]).json()["total"]) == (1, 1)
 
 
 @switched_off
