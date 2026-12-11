@@ -29,7 +29,7 @@ from agent_doubles.mtproto.api import Account, Peer
 from agent_doubles.mtproto.double import MtprotoDouble
 from agent_hub.outbox.bodies import AuditBody
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
-from agent_runner.vaultuse import executors, item, telegram, telegramform
+from agent_runner.vaultuse import executors, item, telegram, telegramform, web
 from agent_runner.vaultuse.executors import telegram_find, telegram_send
 from tests.platform.runner.credentials.kit import Env, kit_env
 from tests.platform.runner.loki.kit import OpEnv, operation_context
@@ -92,8 +92,10 @@ def run(dsn: str, body: Callable[[Env, OpEnv], Awaitable[None]]) -> None:
     asyncio.run(main())
 
 
-def _answer(scene: Scene, hold: dict[str, Any] = NOW, **fields: str) -> tuple[int, dict[str, Any]]:
-    return 200, use_answer(record(scene.body(**fields), kind="telegram_account"), **hold)
+def _answer(
+    scene: Scene, hold: dict[str, Any] = NOW, fields: dict[str, str] | None = None
+) -> tuple[int, dict[str, Any]]:
+    return 200, use_answer(record(scene.body(**(fields or {})), kind="telegram_account"), **hold)
 
 
 def _audit(env: Env, op_env: OpEnv, scene: Scene) -> dict[str, Any]:
@@ -119,16 +121,22 @@ def test_find_lists_the_dialogs_and_reads_a_chat(store_dsn: str, scene: Scene) -
         ctx = operation_context(env, op_env, {"item": ITEM})
         dialogs = await telegram_find(ctx)
         env.hub.check("ops/telegram.find.result.json", dialogs)
-        assert seen[0] == (ITEM, {"session_id": ctx.operation.session_id, "tool": "telegram", "operation_id": ctx.operation.id})
+        assert seen[0] == (
+            ITEM,
+            {"session_id": ctx.operation.session_id, "tool": "telegram", "operation_id": ctx.operation.id},
+        )
         kinds = {chat["title"]: chat["kind"] for chat in dialogs["chats"]}
         assert kinds == {"Bob": "user", "Family": "group", "News": "channel", "Team": "group", "Alice": "self"}
-        assert dialogs["chat"] is None and dialogs["messages"] == [] and dialogs["truncated"] is False
+        assert dialogs["chat"] is None
+        assert dialogs["messages"] == []
+        assert dialogs["truncated"] is False
         bob = next(chat for chat in dialogs["chats"] if chat["title"] == "Bob")
         assert (bob["username"], bob["unread"] is not None, bob["last_date"] is not None) == ("bob_example", True, True)
         # a chat by its username: newest first, the reply, the media and the sender
         chat = await telegram_find(operation_context(env, op_env, {"item": ITEM, "chat": "@bob_example"}))
         env.hub.check("ops/telegram.find.result.json", chat)
-        assert chat["chat"]["id"] == bob["id"] and chat["chats"] == []
+        assert chat["chat"]["id"] == bob["id"]
+        assert chat["chats"] == []
         [thanks, invoice, hello] = chat["messages"]
         assert (thanks["text"], thanks["out"], thanks["reply_to"], thanks["from_id"]) == ("thanks", True, 2, "4242")
         assert (invoice["media"], hello["media"], hello["reply_to"]) == (True, False, None)
@@ -201,7 +209,8 @@ def test_a_held_send_waits_for_the_hub(store_dsn: str, scene: Scene) -> None:
         await telegram_send(operation_context(env, op_env, params))
         assert len(seen) == 3
         assert [entry["text"] for entry in scene.double.sent(scene.account)] == [params["text"]]
-        for hold in ({"held_until": "2026-12-11T10:15:00.000Z", "retry_after_seconds": None}, {}):
+        holds: list[dict[str, Any]] = [{"held_until": "2026-12-11T10:15:00.000Z", "retry_after_seconds": None}, {}]
+        for hold in holds:
             serve_use(env.hub, [(200, use_answer(record(scene.body(), kind="telegram_account"), **hold))])
             failed = await _fails(telegram_send, env, op_env, params)
             assert (failed.code, failed.retryable) == ("upstream_error", False)
@@ -214,7 +223,7 @@ def test_a_held_send_waits_for_the_hub(store_dsn: str, scene: Scene) -> None:
 def test_the_hubs_refusals_reach_the_session(store_dsn: str, scene: Scene) -> None:
     async def body(env: Env, op_env: OpEnv) -> None:
         params = {"item": ITEM, "chat": "me", "text": "hi"}
-        cases = [
+        cases: list[tuple[tuple[int, dict[str, Any]], str, bool]] = [
             ((403, {"error": "forbidden", "detail": {"reason": "rate"}}), "limit_exceeded", False),
             ((403, {"error": "forbidden", "detail": {"reason": "declined"}}), "rights_denied", False),
             ((403, {"error": "forbidden", "detail": {"reason": "tool"}}), "rights_denied", False),
@@ -233,7 +242,8 @@ def test_the_hubs_refusals_reach_the_session(store_dsn: str, scene: Scene) -> No
         serve_use(env.hub, [(200, use_answer(record({"name": "k", "fields": {"key": "x"}}), kind="api_key"))])
         failed = await _fails(telegram_find, env, op_env, {"item": ITEM})
         assert failed.code == "params_invalid"
-        assert op_env.audits() == [] and scene.double.journal() == []
+        assert op_env.audits() == []
+        assert scene.double.journal() == []
 
     run(store_dsn, body)
 
@@ -243,14 +253,15 @@ def test_an_account_of_another_form_or_address_never_connects(
 ) -> None:
     async def body(env: Env, op_env: OpEnv) -> None:
         for fields in ({"api_hash": "X" * 32}, {"api_id": "0"}, {"session": "1" + "A" * 351 + "="}):
-            serve_use(env.hub, [_answer(scene, **fields)])
+            serve_use(env.hub, [_answer(scene, fields=fields)])
             failed = await _fails(telegram_find, env, op_env, {"item": ITEM})
             assert (failed.code, failed.message) == ("not_found", telegram.UNUSABLE)
-        monkeypatch.setattr(telegram, "PUBLIC", telegram.web.public)  # the double's loopback address is not public
+        monkeypatch.setattr(telegram, "PUBLIC", web.public)  # the double's loopback address is not public
         serve_use(env.hub, [_answer(scene)])
         failed = await _fails(telegram_find, env, op_env, {"item": ITEM})
         assert (failed.code, failed.message) == ("rights_denied", telegram.PRIVATE)
-        assert scene.double.journal() == [] and op_env.audits() == []
+        assert scene.double.journal() == []
+        assert op_env.audits() == []
 
     run(store_dsn, body)
 
@@ -262,45 +273,152 @@ def test_telegrams_refusals_and_broken_connections(store_dsn: str, scene: Scene)
 
         news = {"item": ITEM, "chat": "@news_example"}
         stale = double.session_string(account)  # revoked below: Telegram no longer accepts it
+
+        def signed_out() -> None:
+            double.refuse_connections(False)
+            double.revoke(account)
+
         cases: list[tuple[str, Callable[[], object], Any, dict[str, Any], dict[str, str], tuple[str, bool, str]]] = [
-            ("forbidden", lambda: double.fail("messages.sendMessage", "CHAT_WRITE_FORBIDDEN", 403), telegram_send,
-             send, {}, ("rights_denied", False, telegram.FORBIDDEN.format(code="CHAT_WRITE_FORBIDDEN"))),
-            ("flood", lambda: double.fail("messages.sendMessage", "FLOOD_WAIT_30", 420), telegram_send, send, {},
-             ("limit_exceeded", False, telegram.FLOOD.format(seconds=30))),
-            ("too long", lambda: double.fail("messages.sendMessage", "MESSAGE_TOO_LONG", 400), telegram_send, send,
-             {}, ("params_invalid", False, telegram.TEXT.format(code="MESSAGE_TOO_LONG"))),
-            ("other", lambda: double.fail("messages.sendMessage", "SOMETHING_NEW", 400), telegram_send, send, {},
-             ("upstream_error", False, telegram.REFUSED.format(code="SOMETHING_NEW"))),
-            ("unknown user", lambda: None, telegram_send, {**send, "chat": "@nobody_here"}, {},
-             ("not_found", False, telegram.NO_CHAT)),
-            ("revoked meanwhile", lambda: double.fail("messages.sendMessage", "AUTH_KEY_UNREGISTERED", 401),
-             telegram_send, send, {}, ("rights_denied", False, telegram.SIGNED_OUT)),
-            ("reply unknown", lambda: None, telegram_send, {**send, "reply_to": 999}, {},
-             ("upstream_error", False, telegram.REFUSED.format(code="REPLY_MESSAGE_ID_INVALID"))),
-            ("resolve flood", lambda: double.fail("contacts.resolveUsername", "FLOOD_WAIT_7", 420), telegram_send,
-             send, {}, ("limit_exceeded", False, telegram.FLOOD.format(seconds=7))),
-            ("resolve broken", lambda: double.drop("contacts.resolveUsername"), telegram_send, send, {},
-             ("timeout", True, telegram.NOT_REACHED)),
-            ("broken after it left", lambda: double.drop_after("messages.sendMessage"), telegram_send, send, {},
-             ("timeout", False, telegram.UNSURE)),
-            ("private channel", lambda: double.fail("messages.getHistory", "CHANNEL_PRIVATE", 400), telegram_find,
-             news, {}, ("not_found", False, telegram.NO_CHAT)),
-            ("history broken", lambda: double.drop("messages.getHistory"), telegram_find, news, {},
-             ("timeout", True, telegram.SLOW)),
-            ("unknown channel", lambda: None, telegram_find, {"item": ITEM, "chat": "-1009999"}, {},
-             ("not_found", False, telegram.NO_CHAT)),
-            ("unknown group", lambda: None, telegram_find, {"item": ITEM, "chat": "-9999"}, {},
-             ("not_found", False, telegram.NO_CHAT)),
-            ("app refused", lambda: None, telegram_find, {"item": ITEM}, {"api_id": "7"},
-             ("upstream_error", False, telegram.REFUSED.format(code="API_ID_INVALID"))),
-            ("no connection", lambda: double.refuse_connections(True), telegram_send, send, {},
-             ("timeout", True, telegram.NOT_REACHED)),
-            ("signed out", lambda: (double.refuse_connections(False), double.revoke(account)), telegram_send, send,
-             {"session": stale}, ("rights_denied", False, telegram.SIGNED_OUT)),
+            (
+                "forbidden",
+                lambda: double.fail("messages.sendMessage", "CHAT_WRITE_FORBIDDEN", 403),
+                telegram_send,
+                send,
+                {},
+                ("rights_denied", False, telegram.FORBIDDEN.format(code="CHAT_WRITE_FORBIDDEN")),
+            ),
+            (
+                "flood",
+                lambda: double.fail("messages.sendMessage", "FLOOD_WAIT_30", 420),
+                telegram_send,
+                send,
+                {},
+                ("limit_exceeded", False, telegram.FLOOD.format(seconds=30)),
+            ),
+            (
+                "too long",
+                lambda: double.fail("messages.sendMessage", "MESSAGE_TOO_LONG", 400),
+                telegram_send,
+                send,
+                {},
+                ("params_invalid", False, telegram.TEXT.format(code="MESSAGE_TOO_LONG")),
+            ),
+            (
+                "other",
+                lambda: double.fail("messages.sendMessage", "SOMETHING_NEW", 400),
+                telegram_send,
+                send,
+                {},
+                ("upstream_error", False, telegram.REFUSED.format(code="SOMETHING_NEW")),
+            ),
+            (
+                "unknown user",
+                lambda: None,
+                telegram_send,
+                {**send, "chat": "@nobody_here"},
+                {},
+                ("not_found", False, telegram.NO_CHAT),
+            ),
+            (
+                "revoked meanwhile",
+                lambda: double.fail("messages.sendMessage", "AUTH_KEY_UNREGISTERED", 401),
+                telegram_send,
+                send,
+                {},
+                ("rights_denied", False, telegram.SIGNED_OUT),
+            ),
+            (
+                "reply unknown",
+                lambda: None,
+                telegram_send,
+                {**send, "reply_to": 999},
+                {},
+                ("upstream_error", False, telegram.REFUSED.format(code="REPLY_MESSAGE_ID_INVALID")),
+            ),
+            (
+                "resolve flood",
+                lambda: double.fail("contacts.resolveUsername", "FLOOD_WAIT_7", 420),
+                telegram_send,
+                send,
+                {},
+                ("limit_exceeded", False, telegram.FLOOD.format(seconds=7)),
+            ),
+            (
+                "resolve broken",
+                lambda: double.drop("contacts.resolveUsername"),
+                telegram_send,
+                send,
+                {},
+                ("timeout", True, telegram.NOT_REACHED),
+            ),
+            (
+                "broken after it left",
+                lambda: double.drop_after("messages.sendMessage"),
+                telegram_send,
+                send,
+                {},
+                ("timeout", False, telegram.UNSURE),
+            ),
+            (
+                "private channel",
+                lambda: double.fail("messages.getHistory", "CHANNEL_PRIVATE", 400),
+                telegram_find,
+                news,
+                {},
+                ("not_found", False, telegram.NO_CHAT),
+            ),
+            (
+                "history broken",
+                lambda: double.drop("messages.getHistory"),
+                telegram_find,
+                news,
+                {},
+                ("timeout", True, telegram.SLOW),
+            ),
+            (
+                "unknown channel",
+                lambda: None,
+                telegram_find,
+                {"item": ITEM, "chat": "-1009999"},
+                {},
+                ("not_found", False, telegram.NO_CHAT),
+            ),
+            (
+                "unknown group",
+                lambda: None,
+                telegram_find,
+                {"item": ITEM, "chat": "-9999"},
+                {},
+                ("not_found", False, telegram.NO_CHAT),
+            ),
+            (
+                "app refused",
+                lambda: None,
+                telegram_find,
+                {"item": ITEM},
+                {"api_id": "7"},
+                ("upstream_error", False, telegram.REFUSED.format(code="API_ID_INVALID")),
+            ),
+            (
+                "no connection",
+                lambda: double.refuse_connections(True),
+                telegram_send,
+                send,
+                {},
+                ("timeout", True, telegram.NOT_REACHED),
+            ),
+            (
+                "signed out",
+                signed_out,
+                telegram_send,
+                send,
+                {"session": stale},
+                ("rights_denied", False, telegram.SIGNED_OUT),
+            ),
         ]
         for label, setup, work, params, fields, expected in cases:
             setup()
-            serve_use(env.hub, [_answer(scene, **fields)])
+            serve_use(env.hub, [_answer(scene, fields=fields)])
             with pytest.raises(OperationFailed) as caught:
                 await work(operation_context(env, op_env, params))
             found = caught.value

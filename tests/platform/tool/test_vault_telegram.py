@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from telethon.client.telegrambaseclient import DEFAULT_DC_ID, DEFAULT_IPV4_IP, DEFAULT_PORT
 from telethon.crypto import rsa
 
 from agent_doubles.mtproto.double import MtprotoDouble
@@ -61,7 +62,8 @@ def test_the_owner_signs_in_once_and_the_account_is_sealed(
     assert (fields["api_id"], fields["api_hash"]) == (str(double.api_id), double.api_hash)
     assert telegramform.session_address(fields["session"]) == double.host
     assert (body["name"], body["purpose"]) == ("telegram", "my chats")
-    assert fields["session"] not in json.dumps(added) and double.api_hash not in json.dumps(added)
+    assert fields["session"] not in json.dumps(added)
+    assert double.api_hash not in json.dumps(added)
     # the account with a two-step password, into a workgroup's collection, with a tag
     code, added = _sign_in(
         tool,
@@ -83,7 +85,8 @@ def test_the_owner_signs_in_once_and_the_account_is_sealed(
     code, again = _sign_in(tool, double, "--id", item, stdin=_lines(double, CODE))
     assert (code, again["version"]) == (0, 2), again
     after = opened(hub, account, item)
-    assert after["fields"]["session"] != before and after["name"] == "telegram"
+    assert after["fields"]["session"] != before
+    assert after["name"] == "telegram"
     assert all(name in double.journal() for name in ("auth.sendCode", "auth.signIn", "auth.checkPassword"))
 
 
@@ -131,9 +134,9 @@ def test_a_sign_in_refused_by_telegram_or_by_its_form_stores_nothing(
     assert len(state_of(hub).puts) == before
     # without the variable: Telegram's own data centre, as the library names it
     assert telegramlogin.data_centre({}) == (
-        telegramlogin.DEFAULT_DC_ID,
-        telegramlogin.DEFAULT_IPV4_IP,
-        telegramlogin.DEFAULT_PORT,
+        DEFAULT_DC_ID,
+        DEFAULT_IPV4_IP,
+        DEFAULT_PORT,
     )
 
 

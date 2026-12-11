@@ -14,7 +14,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.vault import telegram
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
-from tests.platform.hub.vault.test_vault import _own, _placed, _policy, _record, _refused, _serve, _stored, _Own
+from tests.platform.hub.vault.test_vault import _Own, _own, _placed, _policy, _record, _refused, _stored
 
 MISSING = (404, {"error": "not_found"})
 
@@ -70,7 +70,9 @@ def _held(answer: httpx.Response) -> tuple[Any, Any]:
 
 
 def _send(actor: Actor, item: str, confirm: bool, *, checked: bool = True) -> httpx.Response:
-    return actor.browser.put(f"/v1/vault/items/{item}/send", json={"confirm": confirm}, extensions={"contract": checked})
+    return actor.browser.put(
+        f"/v1/vault/items/{item}/send", json={"confirm": confirm}, extensions={"contract": checked}
+    )
 
 
 def _decide(actor: Actor, item: str, operation: str, allow: bool, *, checked: bool = True) -> httpx.Response:
@@ -99,9 +101,11 @@ def test_the_tool_telegram_serves_only_an_account_item_for_an_operation_of_the_s
     assert answer["kind"] == "telegram_account"
     assert {"session_vm_only", "valid_seconds"}.isdisjoint(answer)
     # another tool's answer carries no hold
-    assert {"held_until", "retry_after_seconds"}.isdisjoint(desk.client(own.device).post(
-        f"/v1/device/vault/items/{item}/use", json={"session_id": session, "tool": "web_request"}
-    ).json())
+    assert {"held_until", "retry_after_seconds"}.isdisjoint(
+        desk.client(own.device)
+        .post(f"/v1/device/vault/items/{item}/use", json={"session_id": session, "tool": "web_request"})
+        .json()
+    )
     # the operation is required, must be this session's, open, of a Telegram type and executed by the asking device
     response = _use(desk, own.device, item, session, None)
     assert _refused(response) == (400, {"error": "request_invalid", "detail": {"pointers": ["/operation_id"]}})
@@ -167,7 +171,10 @@ def test_the_owner_confirms_or_declines_each_held_send(desk: Desk) -> None:
     # declined: refused; the same decision again changes nothing, another one is a conflict
     assert _decide(writer, item, declined, False).json()["confirmation"]["allow"] is False
     assert _decide(writer, item, declined, False).status_code == 200
-    assert _refused(_decide(writer, item, declined, True)) == (409, {"error": "conflict", "detail": {"reason": "decided"}})
+    assert _refused(_decide(writer, item, declined, True)) == (
+        409,
+        {"error": "conflict", "detail": {"reason": "decided"}},
+    )
     refused = (403, {"error": "forbidden", "detail": {"reason": "declined"}})
     assert _refused(_use(desk, own.device, item, session, declined)) == refused
     assert _held_for(writer) == []
@@ -189,8 +196,21 @@ def test_the_owner_confirms_or_declines_each_held_send(desk: Desk) -> None:
     assert _held_for(writer) == []
     unconfirmed = (403, {"error": "forbidden", "detail": {"reason": "unconfirmed"}})
     assert _refused(_use(desk, own.device, item, session, late)) == unconfirmed
-    assert _refused(_decide(writer, item, late, True)) == (409, {"error": "conflict", "detail": {"reason": "expired"}})
-    # an ended operation needs no decision; an unknown one, another person and an invalid ID find nothing
+    expired = (409, {"error": "conflict", "detail": {"reason": "expired"}})
+    assert _refused(_decide(writer, item, late, True)) == expired
+    held = desk.world.rows("SELECT detail FROM hub.audit WHERE action = 'vault.use' AND detail ? 'held' ORDER BY seq")
+    assert [detail["operation_id"] for (detail,) in held] == [declined, allowed, late]
+    decisions = desk.world.rows("SELECT detail FROM hub.audit WHERE action = 'vault.decision' ORDER BY seq")
+    assert decisions == [({"operation_id": declined, "allow": False},), ({"operation_id": allowed, "allow": True},)]
+
+
+def test_a_hold_is_decided_only_by_its_user_while_its_operation_runs(desk: Desk) -> None:
+    """An ended operation needs no decision; an unknown one, another person and an invalid ID find nothing; a hold
+    belongs to the user who switched the confirmation on; switched off, sends are no longer held."""
+    writer, reader = desk.scene.writer, desk.scene.reader
+    scene = _scene(desk)
+    own, item, session = scene.own, scene.item, scene.session
+    assert _send(writer, item, True).status_code == 200
     ended = _operation(desk, session)
     _held(_use(desk, own.device, item, session, ended))
     assert [entry["operation_id"] for entry in _held_for(writer)] == [ended]
@@ -205,12 +225,6 @@ def test_the_owner_confirms_or_declines_each_held_send(desk: Desk) -> None:
     # switched off: sends are no longer held
     assert _send(writer, item, False).json() == {"send": {"confirm": False, "set_by": None}}
     assert _held(_use(desk, own.device, item, session, _operation(desk, session))) == (None, None)
-    held = desk.world.rows(
-        "SELECT detail FROM hub.audit WHERE action = 'vault.use' AND detail ? 'held' ORDER BY seq"
-    )
-    assert [detail["operation_id"] for (detail,) in held] == [declined, allowed, late, ended]
-    decisions = desk.world.rows("SELECT detail FROM hub.audit WHERE action = 'vault.decision' ORDER BY seq")
-    assert decisions == [({"operation_id": declined, "allow": False},), ({"operation_id": allowed, "allow": True},)]
     settings = desk.world.rows("SELECT detail FROM hub.audit WHERE action = 'vault.send' ORDER BY seq")
     assert settings == [({"confirm": True},), ({"confirm": False},)]
 

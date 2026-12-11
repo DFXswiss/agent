@@ -585,8 +585,8 @@ def telegram(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
     if args.id is not None:
         item_id = uuid_argument(args.id)
-        header, body = _verified(account, fetch(account, item_id))
-        body.clear()
+        header, stored_body = _verified(account, fetch(account, item_id))
+        stored_body.clear()
         if str(header["kind"]) != telegramform.KIND:
             raise PlatformError("invalid_argument", reason="kind")
     else:
