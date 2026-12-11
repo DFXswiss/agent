@@ -572,6 +572,25 @@ def test_a_cancelled_wake_leaves_its_hits_untold(ops: Ops) -> None:
     assert counts == (1, 0, 0)
 
 
+def test_a_cancelled_wake_restores_only_what_it_told(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    first = _run(ops, task, now)
+    wake = _report(ops, task, first, hits=[_hit("gone"), _hit("note", "info")]).json()["wake_id"]
+    client = ops.fleet.client(ops.device)
+    assert client.put(f"/v1/device/tasks/{task}/monitor/wakes/{wake}", json={}).status_code == 200
+    second = _run(ops, task, now + timedelta(seconds=60))
+    assert _report(ops, task, second, hits=[_hit("note", "info"), _hit("a")]).json()["wake_id"] is not None
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
+    _sweep(ops, now + timedelta(seconds=61))
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    third = _run(ops, task, now + timedelta(seconds=120))
+    again = _report(ops, task, third, hits=[_hit("note", "info"), _hit("a")]).json()["wake_id"]
+    [counts] = ops.desk.rows("SELECT new_hits, changed_hits, cleared_hits FROM hub.monitor_wake WHERE id = %s", again)
+    assert counts == (1, 0, 1)  # a is new again, the clear of gone is told, the info hit stays quiet
+
+
 def test_the_hub_clock_counts_for_success(ops: Ops) -> None:
     now = _now(ops)
     task, _session = _on(ops)

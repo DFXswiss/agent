@@ -384,13 +384,15 @@ def end_orphans(connection: Connection, now: datetime) -> int:
     ).rowcount
     cancelled = connection.execute(
         "UPDATE hub.monitor_wake w SET cancelled_at = %s FROM hub.task t WHERE t.id = w.task_id"
-        f" AND w.delivered_at IS NULL AND w.cancelled_at IS NULL AND NOT ({ACTIVE}) RETURNING w.task_id, w.ordered_at",
+        f" AND w.delivered_at IS NULL AND w.cancelled_at IS NULL AND NOT ({ACTIVE}) RETURNING w.task_id, w.id",
         (now,),
     ).fetchall()
-    for task_id, ordered_at in cancelled:
-        # a cancelled wake told nothing: the hits it was to tell are untold again
+    for task_id, wake_id in cancelled:
+        # a cancelled wake told nothing: the hits it told get back the mark they had before it
         connection.execute(
-            "UPDATE hub.monitor_hit SET told_at = NULL WHERE task_id = %s AND told_at = %s", (task_id, ordered_at)
+            "UPDATE hub.monitor_hit SET told_at = told_before, told_wake = NULL, told_before = NULL"
+            " WHERE task_id = %s AND told_wake = %s",
+            (task_id, wake_id),
         )
     return runs + len(cancelled)
 
@@ -526,7 +528,11 @@ def _order_wake(
         (wake, task.id, run_id, kind, *counts, now),
     )
     if hits:
-        connection.execute(f"UPDATE hub.monitor_hit SET told_at = %s WHERE task_id = %s AND ({UNTOLD})", (now, task.id))
+        connection.execute(
+            "UPDATE hub.monitor_hit SET told_before = told_at, told_at = %s, told_wake = %s"
+            f" WHERE task_id = %s AND ({UNTOLD})",
+            (now, wake, task.id),
+        )
     connection.execute("UPDATE hub.monitor_run SET woke = true WHERE id = %s", (run_id,))
     detail: dict[str, Any] = {"wake_id": str(wake), "run_id": str(run_id), "kind": kind}
     detail.update(new=counts[0], changed=counts[1], cleared=counts[2])
@@ -629,14 +635,25 @@ def _succeeded(
     for changed in result.changed:
         connection.execute(
             "UPDATE hub.monitor_hit SET fingerprint = %s, severity = %s, changed_run = %s, changed_at = %s,"
-            " told_at = CASE WHEN %s THEN %s ELSE told_at END WHERE id = %s",
-            (changed.item.fingerprint, changed.item.severity, run_id, now, changed.quiet, now, changed.hit.id),
+            " told_at = CASE WHEN %s THEN %s ELSE told_at END, told_wake = CASE WHEN %s THEN NULL ELSE told_wake END"
+            " WHERE id = %s",
+            (
+                changed.item.fingerprint,
+                changed.item.severity,
+                run_id,
+                now,
+                changed.quiet,
+                now,
+                changed.quiet,
+                changed.hit.id,
+            ),
         )
     for cleared in result.cleared:
         connection.execute(
             "UPDATE hub.monitor_hit SET state = 'cleared', cleared_run = %s, cleared_at = %s,"
-            " told_at = CASE WHEN %s THEN %s ELSE told_at END WHERE id = %s",
-            (run_id, now, cleared.quiet, now, cleared.hit.id),
+            " told_at = CASE WHEN %s THEN %s ELSE told_at END, told_wake = CASE WHEN %s THEN NULL ELSE told_wake END"
+            " WHERE id = %s",
+            (run_id, now, cleared.quiet, now, cleared.quiet, cleared.hit.id),
         )
     if result.opened or result.changed:
         connection.execute("UPDATE hub.monitor SET last_hit_at = %s WHERE task_id = %s", (now, task.id))

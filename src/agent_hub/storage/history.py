@@ -340,7 +340,13 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         # a hit of a monitor: a changed fingerprint or severity, an acknowledgement, a mute and a wake overwrite it
-        "monitor_hit": (Kept(TASK, ("id",), watched=("fingerprint", "severity", "acked", "muted_until", "told_at")),),
+        "monitor_hit": (
+            Kept(
+                TASK,
+                ("id",),
+                watched=("fingerprint", "severity", "acked", "muted_until", "told_at", "told_wake", "told_before"),
+            ),
+        ),
         "task_link": (Kept(ORG, ("id",)),),
         "hosted_orchestrator": (Kept(TASK, ("user_id",)),),
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),

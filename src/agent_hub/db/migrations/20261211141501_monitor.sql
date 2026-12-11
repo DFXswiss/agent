@@ -17,8 +17,9 @@
 -- result and state the device reported (the hub never opens them). The state moves once from `ordered` to an outcome.
 --
 -- `monitor_hit`: the hits by their digest (an HMAC of the check's key under the check's sealed salt): opened by a run,
--- cleared by a later successful run; a new opening of the same digest is a new row. Acknowledgement, mute and the
--- time a wake told the session of the hit (`told_at`) are columns of the row.
+-- cleared by a later successful run; a new opening of the same digest is a new row. Acknowledgement, mute, the
+-- time the session was told of the hit (`told_at`), the wake that told it (`told_wake`) and the mark it had before
+-- (`told_before`, restored when that wake is cancelled) are columns of the row.
 --
 -- `monitor_wake`: every wake the hub ordered for a task's session, with the run it names and when the device
 -- delivered it, or when it was cancelled because the mode went off or the task was closed.
@@ -108,6 +109,8 @@ CREATE TABLE hub.monitor_hit (
   acked        boolean     NOT NULL DEFAULT false,
   muted_until  timestamptz NULL,
   told_at      timestamptz NULL,
+  told_wake    uuid        NULL,
+  told_before  timestamptz NULL,
   CHECK ((state = 'cleared') = (cleared_at IS NOT NULL)),
   CHECK ((cleared_run IS NULL) = (cleared_at IS NULL))
 );
@@ -139,7 +142,7 @@ GRANT SELECT, INSERT ON hub.monitor_check TO {writer};
 CREATE TRIGGER monitor_history AFTER UPDATE OR DELETE ON hub.monitor
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'task_id', '', 'state,reason,interval_s,wakes_per_hour,daily_cost_cap_micro_usd,check_version,last_error_code,paused_by,cap_since,cost_day,cost_base_micro_usd', '');
 CREATE TRIGGER monitor_hit_history AFTER UPDATE OR DELETE ON hub.monitor_hit
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'id', '', 'fingerprint,severity,acked,muted_until,told_at', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'id', '', 'fingerprint,severity,acked,muted_until,told_at,told_wake,told_before', '');
 CREATE TRIGGER monitor_check_append BEFORE UPDATE OR DELETE ON hub.monitor_check
   FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
 
