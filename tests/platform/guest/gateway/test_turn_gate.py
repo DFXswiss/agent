@@ -681,6 +681,24 @@ def test_a_compressed_window_answer_is_refused(
     assert errors(context) == [{"code": "turn_unconfirmed"}]
 
 
+def test_an_encoding_label_alone_is_refused(
+    *,
+    scripted: Callable[[bytes, bytes], Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+) -> None:
+    """The refusal rests on the label, not on what the bytes look like: an upstream that names an encoding whose
+    decoded form the gateway does not read is refused even when its raw bytes read as a clean stream."""
+    clean = framed(b"\n", b"\n\n", START, DELTA)
+    answer = window_request(
+        scripted, provision, api, context, session, head=SSE_HEAD + b"Content-Encoding: x-custom\r\n", body=clean
+    )
+    assert answer.status == 502
+    assert errors(context) == [{"code": "turn_unconfirmed"}]
+
+
 def test_an_obfuscated_stream_reaches_the_client_only_as_the_checked_events(
     *,
     scripted: Callable[[bytes, bytes], Scripted],
