@@ -297,6 +297,23 @@ tests:
         alertname: agent-runner-self-check-failed
         exp_alerts: []
 
+  # 2026-12-11: a restart the watchdog of the sampling round asked for (reason metrics_stuck) raises the same alert,
+  # also without any refused probe.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_self_check_failures_total{server="watchdog-device",reason="threads"}'
+        values: '0x158'
+      - series: 'agent_runner_device_self_restarts_total{server="watchdog-device",reason="metrics_stuck"}'
+        values: '0x20 1x138'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-runner-self-check-failed
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: agent-runner-self-check-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: watchdog-device }
+
   # Agent start timeout (HOT-42): fires as soon as the counter rose, clears once the increase left the 15-minute window.
   - interval: 15s
     input_series:

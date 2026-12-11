@@ -122,7 +122,8 @@ vectors of the record (decision 5), notifications on unusual use (decision 6), r
 the web client's rotation of `CK` (job 5, `jobs/credential-rewrap.ts`) does not yet seal the personal vault items
 again - it has no vault record code before that view; until it does, the agent tool's next `credentials rotate` -
 also when nothing is owed and no agent was replaced (`credkey._rotate`, `vault_resealed`, also 0) - or its next
-rotation re-seals what the browser's rotation left under the older epoch.
+rotation re-seals what the browser's rotation left under the older epoch. (Closed by S1e below: the web client's
+rotation re-seals the personal items itself.)
 
 ## Stage 1 as built (S1b, ADR-904): web requests without seeing the secret
 
@@ -238,6 +239,190 @@ rejected for every other item.
   VM is obtained without opening anything (`vault.vm.precheck`), so a refusal known then fails the operation with its
   reason and no VM is used.
 - **Not in S1c.** SSH forwarding (S1d), the vault view of the web client, the release from the web client.
+
+## Stage 1 as built (S1d, ADR-904): SSH keys forwarded into the work VM
+
+Decision 2 ("SSH and Git: the key is forwarded into the work VM as an agent connection, never as a file"), brought
+forward from stage 2 into stage S1 by ADR-904, with ADR-904 decision 9: non-production hosts with SSH forwarding,
+production only through the bastion and its existing rules, an optional confirmation per session the owner may switch
+on, no host key or alias names in public repositories.
+
+- **The release (decision 3 of ADR-904, reused).** An `ssh_key` item reaches a work VM job only under the release of
+  S1c (`PUT /v1/vault/items/{id}/vm`, `store.vm_writer`/`owner_only`): for one task, at most 8 hours, set by the
+  task's owner, in a workgroup without another writer, checked again at each use (reason `vm`). The tool of the policy
+  is `ssh`, which joins `store.VM_TOOLS`; it takes only the kind `ssh_key` (`store.SSH_KINDS`, reason `kind`), and
+  the tools that place a value (`work_env`, `test_env`, `vm_file`) never take an SSH key (reason `kind`).
+- **The owner's confirmation per session (decision 9).** The release takes `confirm` (default false, never on by
+  itself, E-11; hub migration `20261211055448_vault_ssh_confirm`, columns `vm_confirm`, `vm_sessions`). While it is on,
+  the tool `ssh` serves only a session the owner confirmed (`PUT /v1/vault/items/{id}/vm/sessions/{session}`, only the
+  owner who set the release, only a running session of the released task, at most `store.MAX_VM_SESSIONS` = 16 kept,
+  the newest; audited as `vault.confirm`), else reason `confirm`. A new release or its end empties the confirmations.
+  The agent tool: `agent-platform vault vm ... --confirm` and `agent-platform vault confirm --id --session`.
+  **A VM of the session alone (decision of the main agent of stage S1d on decision 9, after Review 1 of #921).** In a
+  task VM every main session of the task runs its jobs as root, so it could use the agent socket of a confirmed
+  session's job. While the release asks for a confirmation, the hub's answer to the use says `session_vm_only`
+  (`store.session_vm_only`, `POST /v1/device/vault/items/{id}/use`), and the device carries it out: the key is forwarded
+  only into a job in a work VM of scope `session` of that very session (`workvm.request` with scope `session`); in a
+  task VM the call is refused (`forbidden`, `ssh.SESSION_VM`) and nothing starts. A release without confirmation is not
+  affected. The re-check after the validity of the hub's decision carries the same answer out: when the owner switches a release to a
+  confirmation during a job in a task VM, the next re-check drops the key (`ssh.still_allowed`, code `session_vm`).
+- **Where the key lives (rule E-62, ADR-538).** The key never enters the VM. The device that starts the job asks the
+  hub for each item with the tool `ssh` (`agent_runner.vaultuse.ssh.open_keys`), opens it in its own memory and
+  answers the SSH agent protocol itself (`ssh.Agent`); the VM gets an agent socket whose requests its job helper relays
+  to the device (`workvm-job agent <job>`, helper version 7, over the device's SSH channel to the VM, as the live
+  picture of the platform browser does), and the job gets `SSH_AUTH_SOCK` (`agent_runner.workvm.sshagent`). As in S1c
+  the hub answers the item only to the device rule E-62 names: for a session on a platform device the use is refused
+  (the central executor would open it and has no path into a VM before P7 of ADR-538); for a session on a device of an
+  organization (the recorded exception of ADR-538 section 6, until D-538-1) that device opens it. **Residual, stated
+  plainly:** that device's runner process holds the private key in memory while the job runs, as it holds every other
+  credential of that device; the VM's root - the session - can use the agent (have it sign) while the job runs, but
+  never read the key.
+- **The hub decides each use (rule E-76).** Each answer of the hub for the tool `ssh` says how long its decision holds
+  (`valid_seconds`, `store.SSH_VALID_SECONDS` = 5); an answer without it is refused by the device (`decision_missing`).
+  At the start of the job, and again before any message of an agent connection - a new one or one that stays open -
+  is answered after that time, the device asks the hub for each key (`vault.use`, tool `ssh`); a refusal (a
+  revocation, the end of the release, another writer, a support write release, a missing confirmation, a switch to a
+  confirmation outside a VM of the session) drops that key before it signs again, for the rest of the job; no key left
+  ends the forwarding. A hub out of reach closes that connection.
+- **Bounded from inside the VM.** At most 64 agent connections of a job are open at once (`sshagent.MAX_CHANNELS`,
+  the helper's `AGENT_CLIENTS`; a further one is closed at once without asking the hub), each message at most 256 KiB,
+  at most 16 binds per connection, each session ID at most 128 bytes (`ssh.MAX_BINDS`, `ssh.MAX_SESSION_ID`, OpenSSH's
+  own bounds), and a flood of connections asks the hub at most once per key while its decision holds. After the hub
+  could not be reached, the forwarding holds every further question - new connections and messages of open ones are
+  closed without asking - until the hub's `Retry-After` of a `429` or `5xx` has passed, without one for the transport
+  backoff of the sync client (`agent_runner.sync.backoff.Backoff`, 1 s doubling to 30 s, ADR-820 section 3.2). At most 8
+  forwardings run at once in one VM (`sshagent.MAX_PER_VM`, a bound of the device's own relay processes); a further
+  job with SSH keys is refused before the hub is asked (`manager.SSH_FULL`).
+- **The owner's hosts (field `hosts`, optional).** An item may name the hosts its key signs in to, as known_hosts lines
+  (host patterns, key type, the host's public key; at most 64; `contracts/vault/ssh_key.json`). The device cannot learn
+  a host's name - the VM's root could claim any - but an OpenSSH client (8.9 or later) binds each agent connection to
+  the host it talks to (`session-bind@openssh.com`), signed by the host's key over the session's ID. A key with hosts
+  signs only when every bind of the connection verifies and names one of those host keys, the last bind is an
+  authentication, and the data is an authentication request of exactly that session; a connection without a bind gets
+  no signature of such a key. Only an item without the field signs for any host; a field that names no host (only
+  blank lines or comments) fails closed - the device refuses the key with its reason and forwards nothing (Review 2 of
+  #921). Which hosts are production the platform does not know and does not list: the owner keeps
+  production hosts out of an item's hosts (and out of items released for forwarding), and production is reached only
+  through the bastion with its existing rules (ADR-904 decision 9). Host keys and alias names live only in the owner's
+  items, never in this repository.
+- **The end, on every path.** The agent socket ends with the job: the relay stops when the job reaches a final state,
+  when the job does not start (the device ends it at once), when the device's channel ends (the VM or the device goes,
+  `stop_all` at the device's shutdown) or the relay breaks its protocol; each end kills the relay, removes the socket's
+  directory (a tmpfs) and drops every key from the device's memory. When the relay's stream ends by itself, the
+  device asks the VM for the job's state: a job that ended is `ended`, a job that still runs or a VM that no longer
+  answers (it went, its channel broke) is `stopped` (`vault.ssh` `result`). A job may name 1 to 4 keys (`ssh_keys` of
+  `workvm_exec`); `SSH_AUTH_SOCK` is the platform's (not also in `env` or `vault`); a dedicated Mac takes none.
+- **Audit without content.** The hub's `vault.use` for every decision; the device's `vault.ssh` per key and job when the
+  forwarding ends (the job, the item's scope, the count of the owner's host entries, the job's connections, the key's
+  signatures and refusals, the result) - never the key, a host, a signature or a command. The runner logs
+  `ssh_agent_started` and `ssh_agent_ended` with counts only.
+- **Decisions recorded here** (not decided by ADR-904; the option closest to the existing patterns): a parameter
+  `ssh_keys` of `workvm_exec` (as `vault` of S1c), for a job and not for a whole session (a job's end is the one end
+  every path has; a session-wide agent would outlive the command that asked for it); the forwarded agent channel from
+  the executing device instead of an agent process in the VM (the key never enters the VM, ADR-101's "never as a
+  file"), relayed by the job helper over the device's SSH channel (the pattern of the browser's live picture); the
+  agent written on the device against the protocol (identities, signatures, `session-bind`) rather than an OpenSSH
+  `ssh-agent` there, whose destination constraints treat a connection without a bind as local use and allow it;
+  RSA signatures only with SHA-2; the host restriction as host keys in the item (a name cannot be verified); the
+  release of S1c reused (tool `ssh` in `VM_TOOLS`) instead of a release kind of its own; the confirmation as a switch
+  of the release with confirmed sessions at the hub (one place decides, rule E-76), not as an approval of each
+  connection; no `test.run` (a test VM has no use for the owner's SSH keys; a later step may add it).
+  **Deviation from ADR-904 section 1 (decision of the main agent of stage S1d after Review 2 of #921):** that section names the existing
+  `human.approval` operation for a chosen confirmation; the confirmation per session does not use it but a route of
+  its own (`PUT /v1/vault/items/{id}/vm/sessions/{session}`, `agent_hub/vault/routes.py:214`,
+  `store.confirm_session` at `store.py:673`, reason `confirm` at `store.py:752`, `agent-platform vault confirm` at
+  `agent_platform/vault.py:543`). `human.approval` has another job: it asks a person a question whose text the
+  session's guest seals under the session key ([03-api.md](../spec/03-api.md), operation types, `human.approval`), so
+  the hub could not decide a `vault.use` from its answer; this confirmation is an access rule the hub must decide
+  itself at every use (rule E-76). It stays optional and off by default (E-11) and adds no waiting code.
+- **Not in S1d.** SSH keys in test runs, a session-wide agent, the web client's view of the release and its
+  confirmation, notifications on unusual use.
+
+## Stage 1 as built (S1e, ADR-904): the vault view of the web client
+
+Decision 5 ("a vault view on agent.dfx.swiss: add, share with workgroups, edit, rotate, revoke; passkey-protected like
+every write; parity in the agent tool and MCP without any plain value in their output"), the "web" of stage 1. It uses
+the routes of S1a-S1d only; no hub route is new.
+
+- **Where (ADR-642).** The settings section "Agent vault" on the page "Connections" (`/settings/connections`), beside
+  GitHub, the mailboxes and Telegram - the accesses the platform uses for the user's sessions; its view and its texts
+  load on demand (`web/src/ui/settings/sections/vault`, 06-web.md section 8.5).
+- **The record in the browser.** `web/src/core/crypto/vault.ts` is the twin of `agent_hub.crypto.vault` (04-crypto.md
+  section 4.4a); `web/src/core/vault/items.ts` the twin of `agent_platform.vault`: the same body rules
+  (`contracts/vault/<kind>.json`), the same checks when an item is opened (the header names the item, its collection and
+  its kind; the author is the user or an active agent of the user for a personal item, never a device, and a writer of
+  the workgroup or an admin of the organization in a state of the verified log in which the collection's epoch was the
+  record's epoch; the signature; the scope key of the record's epoch; the body), the same sealing (version + 1 under the
+  collection's newest key, `rotation_pending` while a rotation of the workgroup or organization is owed, one retry after
+  `version_conflict`/`epoch_stale`). The shared vectors `contracts/vectors/vault.json` (section `agent_hub/vault/
+  vectors.py`: one item of each collection and 14 negative vectors) are reproduced byte for byte by the hub's reference,
+  by the agent tool's runner copy (`tests/platform/tool/test_vault_vectors.py`) and by the web client
+  (`web/tests/core/crypto/vector-suite.ts`), so an item one writes opens in the others.
+- **What the view shows.** One collection at a time, chosen by name: the personal one, each organization the user is a
+  member of and each workgroup the user reads (from the verified logs). Per item its name, kind, purpose, tags,
+  version, expiry and revocation; behind "Details" the policy (workgroups by name, the named tasks by their IDs on
+  demand through the shared copy control, tools by name) and the VM release (until when, the confirmation per session
+  and the IDs of the confirmed sessions on demand through the copy control) - the view counts neither (ADR-796 C9,
+  Review 1 of #922 at 0b40592). Never a value: the fields of
+  an item leave the core only through "Show a value" below. An item that does not open is "not verifiable" with its code
+  and the error catalog's text (ADR-082 section 9.14).
+- **What the view does**, each only where the user writes the collection (the hub's rule decides): "Add an item";
+  "Change" - the rotation: new values of the fields (a field left empty keeps its stored value, which the form never
+  holds) and a new expiry (an emptied date keeps the stored one), a new version; "Who may use it" - the policy, with the rule of ADR-904 decision 13 for a
+  personal item in words, the hub's refusal shown with its reason; "Release into VMs" for the kinds the hub lets a VM
+  tool take (`api_key`, `login`, `secure_note`, `ssh_key`), with the optional confirmation per session for an SSH key,
+  and "End the release" (S1c, S1d); "Confirm a session" while the release asks for it (S1d); "Revoke", apart from the
+  harmless actions and asked once (ADR-796 C13).
+- **Parity (rule E-04, E-49).** Every action has its command (`agent-parity.md`): `vault list`, `vault add`, `vault
+  rotate --merge` (new: replace only the fields on stdin, the change of the view), `vault revoke`, `vault policy`, `vault
+  vm`, `vault confirm`; the re-seal of the job is `credentials rotate`. "Show a value" has none on purpose: decision 5
+  keeps every plain value out of the tool's output (`n/a` row).
+- **The rotation of `CK` re-seals personal items** (the open point of S1a, closed): right after the web client's
+  rotation (`credentials/rotation.ts`) and in the job `vault-reseal` (06-web.md section 11), every personal item under
+  an older epoch than the newest own `CK` that the user or a current agent of the user wrote (the tool's `_own_key`
+  rule) is sealed again by the user under the newest `CK` as version + 1 with the same ID, kind, body and expiry
+  (`resealPersonalVault`); an item that does not open or changed meanwhile stays for the next run. **The web client never
+  re-signs an item a former agent of the user wrote** (disconnected, removed or replaced, signed after its replacement,
+  or under an epoch only a former agent wrapped): it is left - named in the re-seal's result and shown as "not
+  verifiable" (`author_not_writer`) - for `agent-platform credentials rotate`, whose re-signing follows the narrow rule
+  of `agent_platform.resign` (ADR-082 section 9.14: only a replaced agent, bound by the time of its replacement, epochs
+  a verified log vouches for, every log present, the hub's reason). Decision of the main agent of stage S1 after Review
+  1 of #922: the browser holds no copy of that rule, so it does not re-sign at all.
+- **Decisions recorded here** (not decided by ADR-904 or this ADR; the option closest to the existing patterns):
+  "passkey-protected like every write" is the signed session the passkey sign-in opened (06-web.md section 2.6), as for
+  every other write of the web client - no further ceremony per write, which would be a confirmation step E-11 does
+  not allow as a default; "Show a value" only for an item of the personal collection (only the user holds its key; an
+  item of a workgroup or an organization is opened by every holder of that key, ADR-904 section 3, and the view does not
+  show it), one field at a time, held only in the state of the open panel - never stored, logged, put into the address
+  or sent - and gone on "Hide", on another field or when the panel closes; a change sets values and the expiry only,
+  name, purpose and tags stay as written - as `vault rotate` of the tool, which has no options for them; the agent
+  tool's rotation gains `--merge` so a field left empty in the view has its counterpart; revoking asks once, like every
+  destructive action of the web client (the tool asks nothing, E-11); a calm landing page (ADR-796, after Review 1 at
+  f922b9a): the section shares the page "Connections" with GitHub, the mailboxes and Telegram and an item is a card with
+  its actions, so ten cards would take the page beyond C2 (1385 px at 1470 x 923) - the section shows two figures -
+  the items of the collection and the revoked ones among them, counted by the hub (`counts` of `GET /v1/vault/items`,
+  over the whole collection on every page; the client counts nothing, decision of the main agent after Review 1 of
+  #922 at 1b5d1af; ADR-796 C14; a count of
+  current VM releases would compare the browser's clock with the release's end, a threshold of the client, so the
+  release stays in each item's "Details", decision of the main agent after Review 2 at c458ab0) - and its first three
+  items (`Overview`, `OverviewList`), and
+  "Show all {n}" leads to the full list on the sub-page `/settings/connections/vault?collection=<key>` (`FullListPage`
+  with the windowed list `settings.vault` and a search over name, purpose and tags; ADR-642: the route below its
+  landing page, the navigation entry "Connections" `nested`); the items shown always belong to the collection they were
+  read for, and a chosen collection that leaves the user's collections (a blocked log, a lost access) falls back to the
+  personal one, which is read anew; the volume gate seeds the joined user's personal collection with 24 items
+  (`counts.vault_items`, written by the user's own side in this record format, `web/e2e/volume/fixtures.ts`
+  `ownVaultItems`, as its subscriptions are) and measures the section and the sub-page with rows; the choice of the
+  collection and the workgroups of a policy are native options and checkboxes with a stated bound
+  (`tests/scripts/list-markup.test.ts`); the
+  expiry as a date (the end of that day, UTC; an unchanged or emptied date keeps the stored expiry - a change never
+  removes an expiry, as `vault rotate` of the tool cannot, rule E-04; the form says so under the date); tasks, the task of a release
+  and a session to confirm are named by their IDs (the policy's tasks one per line); the vector section as an area of
+  `agent_hub` (`agent_hub/vault/vectors.py`), not in the copied `agent_hub/crypto`.
+- **Not in S1e.** Filters of the sub-page beyond its search over name, purpose and tags (by kind, tag, expiry or
+  revocation); a picker of tasks and sessions instead of
+  their IDs; renaming an item (neither the view nor the tool changes name, purpose or tags); notifications on unusual
+  use (decision 6); requests for items by agents.
 
 ## Alternatives considered
 - **Use the operator's staff vault.** Rejected by the owner: it is internal to the operator; agent needs its own.

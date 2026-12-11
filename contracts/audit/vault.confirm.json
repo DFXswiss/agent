@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/vault.confirm.json",
+  "title": "audit detail vault.confirm",
+  "description": "detail of audit rows with action vault.confirm: the owner confirmed one session of the released task for the tool ssh (ADR-904 decision 9, stage S1d); the item is target_id, the row names the task and the session; sessions the confirmed sessions of the release now, confirm whether the release asks for them. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "sessions": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16
+    },
+    "confirm": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "sessions",
+    "confirm"
+  ],
+  "additionalProperties": false
+}

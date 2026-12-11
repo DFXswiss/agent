@@ -376,7 +376,7 @@ def test_the_shutdown_ends_every_stream(monkeypatch: pytest.MonkeyPatch) -> None
         async def stop_all(self) -> None:
             stopped.append(True)
 
-    assert [hook.name for hook in shutdown.HOOKS] == ["workvm-browser-live"]
+    assert [hook.name for hook in shutdown.HOOKS] == ["workvm-browser-live", "workvm-ssh-agents"]
     context: Any = SimpleNamespace()
     asyncio.run(shutdown.stop_live(context))
     monkeypatch.setattr(shutdown, "existing_browsers", lambda found: SimpleNamespace(live=None))

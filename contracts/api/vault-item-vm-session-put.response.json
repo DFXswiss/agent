@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-vm-session-put.response.json",
+  "title": "PUT /v1/vault/items/{id}/vm/sessions/{session} response",
+  "description": "The release now, with the confirmed session.",
+  "type": "object",
+  "properties": {
+    "vm": {
+      "$ref": "objects.json#/$defs/vault_vm_release"
+    }
+  },
+  "required": [
+    "vm"
+  ],
+  "additionalProperties": false
+}

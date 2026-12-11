@@ -1398,11 +1398,19 @@
       "group": "credential"
     },
     {
+      "action": "vault.confirm",
+      "group": "credential"
+    },
+    {
       "action": "vault.use",
       "group": "credential"
     },
     {
       "action": "vault.web_request",
+      "group": "credential"
+    },
+    {
+      "action": "vault.ssh",
       "group": "credential"
     },
     {

@@ -92,6 +92,14 @@ def test_a_reason_the_device_does_not_know_is_the_device_rule() -> None:
     assert (refused.code, refused.message) == ("rights_denied", item.CENTRAL)
 
 
+def test_a_hub_out_of_reach_carries_its_retry_after() -> None:
+    """Review of #921: a `429` or `5xx` keeps the hub's `Retry-After` seconds (the SSH forwarding holds for them)."""
+    for status, after in ((429, 7), (503, 30), (502, None)):
+        refused = item._refusal(HubRefusal(status, "rate_limited", retry_after=after))
+        assert isinstance(refused, item.Unreachable)
+        assert (refused.code, refused.message, refused.retry_after) == ("hub_unreachable", item.UNREACHABLE, after)
+
+
 @pytest.mark.parametrize(
     ("reason", "message"),
     [*item.REASONS.items(), (None, item.CENTRAL)],

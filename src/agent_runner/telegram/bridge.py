@@ -86,6 +86,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
 
@@ -93,6 +94,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
+from agent_runner.logrepeat import Repeats
 from agent_runner.model.hosted import orchestrator_profile
 from agent_runner.orgs.book import book_for, private_refusal
 from agent_runner.orgs.db import session
@@ -147,6 +149,9 @@ MENUS = "telegram_menus"
 HUB_WAITS = "telegram_hub_waits"
 """The attribute of the daemon's context that holds, per owner, the end of the `Retry-After` of the hub's last passing
 refusal (`_hub_waits`)."""
+REFUSAL_LINES = "telegram_refusal_lines"
+"""The attribute of the daemon's context that holds the `status_refused` line of each owner, written once per owner
+and code, then counted (`agent_runner.logrepeat`, 2026-12-11: `device_not_assigned` every few seconds)."""
 
 
 async def hosted(context: Any, conn: AsyncConnection[Any], current: LocalSession) -> bool:
@@ -443,8 +448,11 @@ def _voice(update: Mapping[str, Any], found: Bot) -> bool:
     """Whether the update is a voice message of a linked account that may be handed over (`inbound.classify`'s
     `VOICE`, not too long or too large by what Telegram names), whose download and hand-over can take minutes: the hub
     is asked again before every update after it (`_settle_updates`). A voice message of anybody else, or one answered
-    at once with its fixed text, takes no time, so no `serving` call follows it."""
+    at once with its fixed text, takes no time, so no `serving` call follows it. A picture or a file (ADR-908) is
+    downloaded and handed over the same way, so it counts as well."""
     verdict = inbound.classify(update, found)
+    if verdict.file is not None:
+        return media.file_too_large(verdict.file) is None
     return verdict.voice is not None and media.too_long_or_large(verdict.voice) is None
 
 
@@ -626,6 +634,15 @@ async def _send_status(
         return await _send_locked(context, sync, poll)
 
 
+def _refusal_lines(context: Any) -> Repeats:
+    """The daemon's `status_refused` lines (`REFUSAL_LINES`): once per owner and code, then counted."""
+    found = getattr(context, REFUSAL_LINES, None)
+    if not isinstance(found, Repeats):
+        found = Repeats(lambda text: inbound.log_line(context, text), time.monotonic)
+        setattr(context, REFUSAL_LINES, found)
+    return found
+
+
 def _sending(context: Any, owner: str) -> asyncio.Lock:
     """The owner's lock of `_send_status` (`SENDING`), in this daemon's memory."""
     found = getattr(context, SENDING, None)
@@ -653,7 +670,7 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
     try:
         await sync.client.request("PUT", f"/v1/device/telegram/{owner}", body)
     except HubRefusal as refusal:
-        inbound.log_line(context, f"status_refused owner={owner} code={refusal.code}")
+        _refusal_lines(context).say(owner, f"status_refused owner={owner} code={refusal.code}")
         if refusal.status >= 500 or refusal.status in TRANSIENT:
             # a passing refusal (a server error, a rate limit) says nothing about who serves the owner: waited out with
             # the backoff like an unreachable hub, and the row stays `served`; a `Retry-After` is the least wait
@@ -671,6 +688,7 @@ async def _send_locked(context: Any, sync: Any, poll: store.Poll) -> str:
     except HubTransportError as error:
         inbound.log_line(context, f"status_unreachable owner={owner} reason={error.reason}")
         return UNREACHABLE
+    _refusal_lines(context).end(owner, f"status_accepted owner={owner}")
     async with session(context.pool) as conn:
         taken = await store.reported(conn, poll, status)
     if not taken:  # the row moved on meanwhile: the accept was for a session or record it no longer names

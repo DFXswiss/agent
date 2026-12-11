@@ -53,6 +53,12 @@ session users (and Claude Code) can neither read the key nor start the tool.
   (nothing sent, nothing kept; the runner holds the voice message). One transcription runs at a time: while one runs,
   another voice message is ``state_conflict`` with the cause ``transcriber_busy`` (the runner holds it). The audio and
   the transcript are the user's content: never on a command line, in a log or in the journal.
+* ``telegram_file(session_id, data, described, prompt_id)`` (``POST /v1/sessions/{id}/orchestrator/telegram/file``,
+  ADR-908): a picture or a file of the user's linked account with its name, media type, caption and album. The same
+  checks as a text, then the tool attaches the file to a prompt of the orchestrator's task (sealed under the key of its
+  workgroup, ADR-109) whose text is a fixed first line and the caption; refusals as for a text. The tool's run is bound
+  by ``FILE_TOOL_TIMEOUT_SECONDS``. The file and the caption are the user's content: never on a command line, a disk
+  of the guest, in a log or in the journal.
 * the end (``Tool.stop``: the unit stopped, the state directory's content deleted, keys included; the record removed):
   when the session's agent run ends because the session is stopped or failed (``agent_ended`` with the session
   ``stopping``, ``stopped``, ``failed`` or unknown; never for a suspend or the orchestrator's own reload: the hub keeps
@@ -110,6 +116,11 @@ RELAY_PHASES = frozenset({"handover", "claimed"})
 RELAY_ERRORS = frozenset({"refused", "hub_unreachable", "too_large"})
 RELAY_WAIT_SECONDS = 40.0
 TOOL_TIMEOUT_SECONDS = 120.0
+FILE_TOOL_TIMEOUT_SECONDS = 600.0
+"""The bound of the tool's run for a Telegram picture or file (``telegram_file``, ADR-908): it seals the file and
+uploads it in up to 20 chunks and the commit through the relay (each relayed request waits up to
+``RELAY_WAIT_SECONDS``) before the prompt. The runner's ``guestlink.client.FILE_TOOL_TIMEOUT_S`` repeats it (a test
+keeps the two equal)."""
 RELOAD_POLL_SECONDS = 1.0
 RELOAD_MAX_SECONDS = 24 * 3600.0
 SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
@@ -117,6 +128,10 @@ TELEGRAM_COMMAND = ("telegram-prompt", "--session")
 TELEGRAM_ANSWER = "guest/orchestrator-telegram.response.json"
 TELEGRAM_VOICE_ANSWER = "guest/orchestrator-telegram-voice.response.json"
 """The contracts of the answer of a Telegram text and of a voice message (ADR-835): the same fields."""
+TELEGRAM_FILE_ANSWER = "guest/orchestrator-telegram-file.response.json"
+"""The contract of the answer of a Telegram picture or file (ADR-908): the same fields."""
+FILE_FIELDS = ("name", "type", "caption", "album")
+"""What the tool gets with a file's bytes (``telegram_file``)."""
 TRANSCRIPTS_MAX = 8
 """The most transcripts the control process keeps in its memory for a repeat of their voice message (a count of entries,
 bounding the process's memory; ``telegram_voice``): the runner
@@ -307,6 +322,8 @@ class LinuxTool:
             self.tool,
             *args,
         ]
+        # a Telegram file (``telegram_file``) is uploaded in chunks through the relay before its prompt: a longer bound
+        timeout = FILE_TOOL_TIMEOUT_SECONDS if "file" in stdin else TOOL_TIMEOUT_SECONDS
         try:
             done = self.run_command(
                 argv,
@@ -314,7 +331,7 @@ class LinuxTool:
                 capture_output=True,
                 text=True,
                 check=False,
-                timeout=TOOL_TIMEOUT_SECONDS,
+                timeout=timeout,
                 env=SYSTEM_ENV,
             )
         except (OSError, subprocess.SubprocessError):
@@ -586,6 +603,28 @@ class Orchestrator:
         task_id, _ = self._telegram_task(session_id)
         return self._telegram_prompt(session_id, task_id, text, prompt_id)
 
+    def telegram_file(
+        self, session_id: str, data: bytes, described: Mapping[str, Any], prompt_id: str
+    ) -> dict[str, Any]:
+        """A picture or a file (ADR-908): the same checks as a text, then the tool (``telegram-prompt --session``, the
+        guest's own command) gets the file's bytes with ``described`` (``FILE_FIELDS``: its name, media type, caption
+        and album) on stdin, seals it as a prompt attachment of the orchestrator's own workgroup, uploads it and sends
+        the prompt with the event ID ``prompt_id``; its text is a fixed first line and the caption (the tool's
+        ``telegramprompt.file_text``). The file is never written to a disk of the guest, a command line, a log or the
+        journal: the relayed upload requests carry its sealed chunks only. A repeat after a lost answer seals the file
+        again under the same event ID, which the hub refuses (``prompt_taken``); the objects of such a repeat stay
+        uncommitted or unnamed at the hub (E-66: the hub deletes nothing)."""
+        task_id, _ = self._telegram_task(session_id)
+        file = {name: described[name] for name in FILE_FIELDS}
+        given = {
+            "session_id": session_id,
+            "task_id": task_id,
+            "text": "",
+            "prompt_id": prompt_id,
+            "file": {**file, "data": b64u_encode(data)},
+        }
+        return self._run_telegram(given, TELEGRAM_FILE_ANSWER)
+
     def telegram_voice(self, session_id: str, audio: bytes, prompt_id: str) -> dict[str, Any]:
         """A voice message: its transcript (``transcribe``, outside the lock: it takes minutes) as the prompt's text
         after the fixed first line (``transcribe.prompt_text``), signed as a text is (module docstring). Audio without
@@ -702,6 +741,11 @@ class Orchestrator:
         self, session_id: str, task_id: str, text: str, prompt_id: str, answer_schema: str = TELEGRAM_ANSWER
     ) -> dict[str, Any]:
         given = {"session_id": session_id, "task_id": task_id, "text": text, "prompt_id": prompt_id}
+        return self._run_telegram(given, answer_schema)
+
+    def _run_telegram(self, given: Mapping[str, Any], answer_schema: str) -> dict[str, Any]:
+        """The tool's run of ``telegram-prompt --session`` with ``given`` and its checked answer (``TELEGRAM_REFUSALS``:
+        a refusal of the tool keeps its code as ``cause``)."""
         try:
             result = self.tool.run(list(TELEGRAM_COMMAND), given)
         except ToolFailed as failed:

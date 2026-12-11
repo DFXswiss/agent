@@ -10,7 +10,10 @@
   version (`409 version_conflict`); a new item gets the default policy (a workgroup's: its workgroup);
 - `PUT /v1/vault/items/{id}/policy` and `POST /v1/vault/items/{id}/revoke`: stored as sent;
 - `PUT /v1/vault/items/{id}/vm` (ADR-904 S1c): the release for the task, `until` the fake's now plus the minutes, set by
-  the caller, or its end (`task_id` null); every body kept in `vm_puts`.
+  the caller, or its end (`task_id` null); every body kept in `vm_puts`; with `confirm` (S1d) and no confirmed
+  session;
+- `PUT /v1/vault/items/{id}/vm/sessions/{session}` (ADR-904 S1d): the session confirmed (`409` without a release); every
+  call kept in `confirms`.
 
 `conflicts` answers the next PUTs of a record `409 version_conflict` regardless; `refuse_put` answers them
 `403 forbidden`.
@@ -37,6 +40,7 @@ class Vault:
     raw_list: Json | None = None
     lists: list[dict[str, str]] = field(default_factory=list)
     vm_puts: list[Json] = field(default_factory=list)
+    confirms: list[tuple[str, str]] = field(default_factory=list)
 
 
 def state_of(hub: HubFake) -> Vault:
@@ -83,12 +87,18 @@ def store_item(hub: HubFake, record: Json, *, policy: Json | None = None, expire
 
 
 def page(rows: list[Json], query: dict[str, str]) -> Json:
-    """One page of `rows` (newest first) after the item `before` names, at most `limit` items, with `next_before`."""
+    """One page of `rows` (newest first) after the item `before` names, at most `limit` items, with `next_before` and
+    the hub's figures of all of `rows` (`counts`)."""
+    counts = {"items": len(rows), "revoked": sum(1 for row in rows if row["revoked_at"] is not None)}
     before = query.get("before")
     if before is not None:
         rows = rows[[row["id"] for row in rows].index(before) + 1 :]
     limit = int(query.get("limit", "50"))
-    return {"items": rows[:limit], "next_before": rows[limit - 1]["id"] if len(rows) > limit else None}
+    return {
+        "items": rows[:limit],
+        "next_before": rows[limit - 1]["id"] if len(rows) > limit else None,
+        "counts": counts,
+    }
 
 
 def release_route(found: Vault) -> Any:
@@ -101,10 +111,29 @@ def release_route(found: Vault) -> Any:
             return 404, {"error": "not_found"}
         task = body["task_id"]
         until = now_ms_text(timedelta(minutes=int(body.get("minutes", 480))))
-        item["vm"] = None if task is None else {"task_id": task, "until": until, "set_by": request.user}
+        confirm = bool(body.get("confirm", False))
+        release = {"task_id": task, "until": until, "set_by": request.user, "confirm": confirm, "sessions": []}
+        item["vm"] = None if task is None else release
         return 200, {"vm": item["vm"]}
 
     return release
+
+
+def confirm_route(found: Vault) -> Any:
+    """`PUT /v1/vault/items/{id}/vm/sessions/{session}` (module docstring)."""
+
+    def confirm(request: Request, body: Json, item_id: str, session_id: str) -> tuple[int, Any]:
+        found.confirms.append((item_id, session_id))
+        item = found.items.get(item_id)
+        if item is None:
+            return 404, {"error": "not_found"}
+        if item["vm"] is None:
+            return 409, {"error": "conflict", "detail": {"reason": "vm"}}
+        if session_id not in item["vm"]["sessions"]:
+            item["vm"]["sessions"].append(session_id)
+        return 200, {"vm": item["vm"]}
+
+    return confirm
 
 
 def install(hub: HubFake) -> None:
@@ -174,6 +203,7 @@ def install(hub: HubFake) -> None:
 
     path = r"/v1/vault/items/(?P<item_id>[0-9a-f-]+)"
     hub.add_route("PUT", path + "/vm", release_route(found))
+    hub.add_route("PUT", path + r"/vm/sessions/(?P<session_id>[0-9a-f-]+)", confirm_route(found))
     hub.add_route("GET", r"/v1/vault/items", listing)
     hub.add_route("GET", path, get)
     hub.add_route("PUT", path, put)

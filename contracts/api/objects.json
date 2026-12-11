@@ -5941,7 +5941,7 @@
     },
     "vault_vm_release": {
       "type": "object",
-      "description": "the owner's release of a vault item into the work and test VMs of one task until `until` (at most 8 hours after it was set; ADR-904 decision 3); set_by the owner of the task",
+      "description": "the owner's release of a vault item into the work and test VMs of one task until `until` (at most 8 hours after it was set; ADR-904 decision 3); set_by the owner of the task; confirm the owner's optional confirmation per session of the tool ssh and sessions the sessions confirmed since, the newest last (ADR-904 decision 9, stage S1d)",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -5951,12 +5951,25 @@
         },
         "set_by": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "maxItems": 16,
+          "uniqueItems": true
         }
       },
       "required": [
         "task_id",
         "until",
-        "set_by"
+        "set_by",
+        "confirm",
+        "sessions"
       ],
       "additionalProperties": false
     },
@@ -6131,7 +6144,7 @@
     },
     "pr_link_auto_merge": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open and the hub has not stopped or merged it), the state (null before the first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
+      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the hub's ordered merge is open with the workgroup switch on and a merge account, until the device's outcome of it is taken; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
       "properties": {
         "setting": {
           "type": "string",
@@ -6483,7 +6496,7 @@
     },
     "auto_merge_answer": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (null when the link is no candidate any more) and the merge the hub orders now (null otherwise)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link its setting or its task's mode wants; null when nothing wants the link any more or its pull request ended without the hub's merge) and the merge the hub orders now (null otherwise)",
       "properties": {
         "state": {
           "type": "string",
