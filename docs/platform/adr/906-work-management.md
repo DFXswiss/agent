@@ -434,8 +434,8 @@ day answer one value.
 | the text of a query; a saved filter with its name | the client; sealed events of the organization | members of the organization |
 
 **Compatible.** The simple filters and the saved views keep what they select, and an existing request to the list or
-the counters is answered as before; the routes gain the query as a further filter, with groups and orders. What
-changes, behind the switch, is who evaluates the table's sorts, group counts and ranges over values the hub holds
+the counters is answered as before; the routes gain the query as a further filter, with groups and orders. Among
+what changes behind the switch is who evaluates the table's sorts, group counts and ranges over values the hub holds
 (Context). A saved filter is a new sealed object that an older client does not list.
 
 **Archived, not deleted.** A saved filter is removed from the lists by a mark in a newer version of it, as a saved
@@ -481,8 +481,9 @@ their routes, commands and options, tests.
 | a dashboard: its name, its gadgets with their titles, filters and queries | sealed events of the organization | members of the organization |
 
 **Compatible.** The audit rows the projections read exist for every past change of status and sprint that a release
-audited; a report reaches as far back as they do. No existing page address of the web client is removed or renamed; on
-Home only the label of the link to the task overview changes, behind the switch.
+audited; a report reaches as far back as they do. No existing page address of the web client is removed or renamed; of
+what this section decides, an existing page changes in one thing, the label of Home's link to the task overview,
+behind the switch.
 
 **Archived, not deleted.** A dashboard is removed from the lists by a mark in a newer version of it; a projection
 is a table of the class `projection` of 02-data-model.md §2.10, rebuilt from a log that is kept.
@@ -672,11 +673,14 @@ are not used.
 **Where each datum lives.** A person's theme and shortcut switch are settings of the person at the hub (codes).
 Nothing else of this section is stored.
 
-**Compatible.** Every existing page address of the web client, every page and every control keeps working; the
-existing capture buttons open the same form. What changes on existing pages, behind the switch, is named in the
-Context: the header's two new actions and the labels of the board mode and of the Home link; the task page's tab
-"Details" gets its new layout. The light look is unchanged; a person who has chosen nothing gets the theme of their
-system.
+**Compatible.** No existing page address of the web client is removed or renamed, and no function of an existing
+page is taken away; a status move can be refused where a topic has an own workflow (section 1). With the switch on,
+existing pages gain what sections 1 to 10 decide for them – among them the key before the title wherever a task is
+named, the ticket parts of the row and the card, the query beside the simple filters, bulk edit and new columns in
+the table, new fields in the capture form, the header's two actions, the new layout of the tab "Details", two
+changed labels, and the theme, which follows the system for a person who has chosen nothing. The statements of
+existing documents that change are those of the Context table. With the switch off every existing page is as today
+(invariant 11).
 
 **Archived, not deleted.** Nothing of this section removes data.
 
