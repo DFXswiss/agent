@@ -1,23 +1,9 @@
 # ADR-455: Jira-like tickets – history per task, custom fields per topic, labels, links, a table view, saved views and a bulk import
 
-Status: Accepted (2026-12-02); extended by [ADR-906](906-work-management.md) (2026-12-10, planned, not built): keys
-per topic with a hub counter beside the unique text field of §2, which a topic can adopt once (ADR-906 §2 item 8); the
-`blocks` link of §4 becomes the dependency of the timeline; the board of §5 keeps its mode `board` and gets the label
-"Situations"; saved filters with a query stand beside the saved views of §6, whose kind `view.profile` keeps its body and gains
-only values: `view_column`, `view_group_by` and `view_group_key` of `contracts/events/objects.json` take the new
-columns and groups (ADR-906 §6 item 6) – no client from before writes such a view over (`view_locked`); the older web
-client applies it without the columns, sort and group it does not know, and the older agent tool does not list a
-version that names a new column or sorts by one (it lists the owner's previous fitting version as locked, or nothing
-for a view first saved so) – existing views are untouched; two statements of this ADR change with the package of
-the table (WM-25; ADR-906 §6 items 5 and 6): "every other column sorts the loaded rows" of §5 – a sort by a hub
-value becomes a request with the task list's `order`, and only a sort by a sealed value sorts loaded rows – and
-"the count is the count of loaded rows" of §5a – the count of a group by a hub value is the hub's, from the counts route the page uses for its total, and only a group by a label or a custom field, or any group under a
-filter over a sealed value, is counted over the loaded rows;
-`task import` of §7 gains columns; the history of §1 gains entries for the new fields and actions, each by the rules of that
-section; the entry of `task history` – `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new,
-source}` – is unchanged for every existing row, and for a row a rule wrote (`actor_kind` `automation`) `actor`
-stays the name of the person, the rule's author, `by_agent` is false and the entry also identifies the rule and
-its run, by keys the package that builds them names here when it does (ADR-906 §8 item 6)
+Status: Accepted (2026-12-02); extended by [ADR-906](906-work-management.md) (planned): keys per topic with a hub
+number beside the unique text field of §2, the `blocks` link of §4 as the dependency of the timeline, saved filters
+with a query beside the saved views of §6, and the new fields in the table, the history and the import; the package
+that changes a statement of this ADR names it in its own pull request
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-26)
 Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is computed once, by the hub): the counters over several organizations come from `GET /v1/me/tasks/counts`, which the hub counts over every organization of the user but the ones the client does not list (`exclude_org`, repeated); the web client and the agent tool no longer add up one answer per organization (sections 3 and 4, the Summary); the rejected alternative of one hub route over all organizations now covers only the task lists.
-Extended by [ADR-906](906-work-management.md) (2026-12-10, planned, not built): the board of this ADR stays the third mode of the view switch, with its code `board` in saved views, and gets the label "Situations" once the status board of a project exists; the dashboard gains a query field, saved filters and bulk edit (ADR-906 §3 item 9, §6, §10).
+Extended by [ADR-906](906-work-management.md) (planned): the board of the agent situations stays its own view beside the new status board, and the overview gains a query beside its filters, saved filters and bulk edit; the package that changes a statement of this ADR names it in its own pull request.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41) (delivered with it, no rule of its own), [E-04](../KONZEPT.md#e-04), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no

@@ -1,10 +1,9 @@
 # ADR-642: Every view of the web app in one place, pages in categories and subcategories
 
-Status: Accepted (2026-12-04); extended by [ADR-906](906-work-management.md) (2026-12-10, planned, not built): the
-tree of §2 gains, in the category "Tasks", the pages "Projects" – with a project's views Board, Backlog, Timeline,
-Reports and Settings as a third level – and "Dashboards", and in the category "Organization" the pages "Workflows",
-"Issue types" and "Automation"; each entry comes with the package that builds its page (ADR-906 §10 item 1), which
-also turns this note and the tree of §2 into the built state
+Status: Accepted (2026-12-04); extended by [ADR-906](906-work-management.md) (planned): the tree of §2 gains the
+pages of work management – a topic with its views, dashboards and the configuration of the organization –, each
+entered by the package that builds it; the package that changes a statement of this ADR names it in its own pull
+request
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no

@@ -2,9 +2,9 @@
 
 Status: Accepted (2026-11-26); decision 1 amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)
 (2026-12-05, [E-72](../KONZEPT.md#e-72)): a session counts as its task owner; extended by
-[ADR-906](906-work-management.md) (2026-12-10, planned, not built): the three status codes stay and become the category
-of a status of a workflow, `PUT /v1/tasks/{task}/fields` keeps its meaning and gains fields (ADR-906 §1 items 1, 9
-and 10)
+[ADR-906](906-work-management.md) (planned): the three status codes stay and become the category of a status of a
+workflow, and the one write of the ticket fields keeps its meaning; the package that changes a statement of this ADR
+names it in its own pull request
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
