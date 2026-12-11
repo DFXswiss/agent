@@ -8,7 +8,9 @@
 - **States**: `running`, `degraded` (reason `error` or `timeout`), `stale` and `paused` (reason `person`, `wake_cap`
   or `cost_cap`). Every change goes through `set_state`, which audits `monitor.state` with the state it replaced and
   writes at most one notice (`monitor.alert`) for the task's owner: `degraded`, `stale`, `wake_cap`, `cost_cap`, and
-  `recovered` when a successful run ends `degraded` or `stale`. A person's pause and resume send none. A person's
+  `recovered` when a successful run ends `degraded` or `stale`; the writer that changed the state (the person route,
+  the run report, the sweep) also publishes the `task` frame built in its transaction (`changed_frame`), so the task
+  row's `monitor_state` follows. A person's pause and resume send no notice. A person's
   pause replaces a pause of a cap (reason `person`), so the new UTC day does not resume it; a person's resume ends
   every pause, starts the wake cap's window afresh (`cap_since`), which also makes the next run due at once
   (`rules.due`; `last_started_at` stays the true start of the last run) and, when the cost of the day reached the
@@ -60,6 +62,7 @@ from agent_hub.modes import store as modes
 from agent_hub.monitor import rules
 from agent_hub.notifications.rules import Notification, _write
 from agent_hub.orgs import rights
+from agent_hub.sessions import rows as task_rows
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, lock_task
 
 Connection = psycopg.Connection[Any]
@@ -310,6 +313,15 @@ def set_state(
     return cast(Monitor, load(connection, task.id)), notices
 
 
+def changed_frame(connection: Connection, task: TaskRow, before: str) -> dict[str, Any] | None:
+    """The `task` frame (`rows.task_json`, with its `monitor_state`) when the state of the task's monitor is no longer
+    `before`, else None: every change of the state (`set_state`) is published with the task row, so the task list's
+    chip follows it. The caller's monitor exists."""
+    if cast(Monitor, load(connection, task.id)).state == before:
+        return None
+    return cast(dict[str, Any], task_rows.task_json(connection, task.id))
+
+
 def _event(before: Monitor, state: str, reason: str | None) -> str | None:
     if state in (DEGRADED, STALE):
         return state
@@ -410,10 +422,12 @@ def end_orphans(connection: Connection, now: datetime) -> int:
 
 @dataclass
 class Swept:
-    """What one sweep of a monitor changed: the notices to publish and the devices to tell (`reconcile`)."""
+    """What one sweep of a monitor changed: the notices to publish, the devices to tell (`reconcile`) and the `task`
+    frame of a changed state (`changed_frame`)."""
 
     notices: list[Notification]
     devices: list[UUID]
+    frame: dict[str, Any] | None = None
 
 
 def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
@@ -433,6 +447,7 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     ordered = _order_due(connection, task, now)
     if ordered is not None:
         swept.devices.append(ordered)
+    swept.frame = changed_frame(connection, task, monitor.state)
     return swept
 
 

@@ -36,6 +36,7 @@ from agent_hub.modes import store as modes
 from agent_hub.monitor import rules, store
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs import rights
+from agent_hub.sessions import rows as task_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.tasks.links import readable_task
@@ -131,6 +132,13 @@ async def _announce(context: HubContext, notices: list[Notification], effects: E
         await asyncio.to_thread(publish_rows, notices, context.pool)
 
 
+def _frame(effects: Effects, frame: dict[str, Any] | None) -> None:
+    """The `task` frame of a changed monitor state (`store.changed_frame`) to the browsers of the org, after the
+    commit."""
+    if frame is not None:
+        effects.org_frame(frame["org_id"], "task", frame)
+
+
 def read(connection: Any, task: TaskRow, now: datetime) -> dict[str, Any]:
     """The task's monitor in the API form (module docstring); `404 not_found` for a task that never had the mode."""
     on = modes.is_on(connection, task.id, store.MODE)
@@ -170,6 +178,7 @@ async def put_task_monitor(
             raise HubError("conflict", detail={"reason": "monitor_off"})
         _monitor, notices = store.update(connection, row, monitor, changes, user=user, now=now)
         effects = Effects()
+        _frame(effects, store.changed_frame(connection, row, monitor.state))
         for device in modes.devices_of(connection, task_id):
             effects.hint(device, "reconcile", {})
         return read(connection, row, now), notices, effects
@@ -179,34 +188,32 @@ async def put_task_monitor(
     return {"monitor": record}
 
 
-LISTED_STATE = f"CASE WHEN tm.task_id IS NULL THEN '{store.OFF}' ELSE m.state END"
-"""SQL over a monitor `m` and the row `tm` of its mode while that is on: the state the API names (`off` while the mode
-is off), as `read` names it."""
-LISTED_FROM = (
-    "hub.monitor m JOIN hub.task t ON t.id = m.task_id LEFT JOIN hub.task_mode tm ON tm.task_id = m.task_id"
-    f" AND tm.mode = '{store.MODE}' AND tm.state = 'on' WHERE t.wg_id = ANY(%s)"
-)
+MONITORS = f"hub.task t {task_rows.monitor_joins('t.id')} WHERE (mo.task_id IS NOT NULL OR tm.task_id IS NOT NULL)"
+"""The tasks that have a monitor: a record, or the mode on without a record yet (`store.virtual`) - the tasks whose row
+names a `monitor_state` (`agent_hub.sessions.rows.MONITOR_STATE`, the one derivation of the state)."""
+LISTED_FROM = f"{MONITORS} AND t.wg_id = ANY(%s)"
 """The monitors of the tasks of the workgroups given as the parameter."""
+LISTED_ORDER = "coalesce(mo.updated_at, tm.changed_at) DESC, t.id DESC"
+"""The newest change first: a record's last change, else the time the mode was switched on."""
 
 
 def listed(connection: Any, user: UUID, now: datetime) -> dict[str, Any]:
     """The answer of `GET /v1/monitors`: the newest `LIST_MAX` monitors of the tasks the user reads, the `total` of
-    those monitors, their number per state (`by_state`, the state as `read` names it) and `truncated` when the list
-    leaves some out - all from the database at request time, with one readability rule for the items and the figures
-    (`task:read` on the task's workgroup, asked once per workgroup). The caller reads it in one `REPEATABLE READ`
-    transaction, so the figures and the items come from one snapshot."""
-    wgs = connection.execute(
-        "SELECT DISTINCT t.wg_id FROM hub.monitor m JOIN hub.task t ON t.id = m.task_id ORDER BY t.wg_id"
-    ).fetchall()
+    those monitors, their number per state (`by_state`, the state of the task row's `monitor_state`) and `truncated`
+    when the list leaves some out - all from the database at request time, with one readability rule for the items and
+    the figures (`task:read` on the task's workgroup, asked once per workgroup). A task with the mode on and no record
+    yet is listed with the defaults (`read`, `store.virtual`). The caller reads it in one `REPEATABLE READ` transaction,
+    so the figures and the items come from one snapshot."""
+    wgs = connection.execute(f"SELECT DISTINCT t.wg_id FROM {MONITORS} ORDER BY t.wg_id").fetchall()
     readable = [wg for (wg,) in wgs if rights.can(connection, user, rights.TASK_READ, wg_id=wg)]
     by_state = dict.fromkeys((store.RUNNING, store.DEGRADED, store.STALE, store.PAUSED, store.OFF), 0)
     for state, count in connection.execute(
-        f"SELECT {LISTED_STATE}, count(*) FROM {LISTED_FROM} GROUP BY 1", (readable,)
+        f"SELECT {task_rows.MONITOR_STATE}, count(*) FROM {LISTED_FROM} GROUP BY 1", (readable,)
     ).fetchall():
         by_state[state] += count
     rows = connection.execute(
         f"SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM {LISTED_FROM}"
-        " ORDER BY m.updated_at DESC, m.task_id DESC LIMIT %s",
+        f" ORDER BY {LISTED_ORDER} LIMIT %s",
         (readable, LIST_MAX),
     ).fetchall()
     monitors = [read(connection, TaskRow(*found), now) for found in rows]
@@ -243,8 +250,11 @@ async def device_monitor_run(
 
     def work(connection: Any) -> tuple[UUID | None, list[Notification], Effects]:
         row = _device_task(connection, context, device, task_id)
+        before = store.load(connection, task_id)
         wake, notices = store.report(connection, row, device=device, run_id=run_id, body=report, now=now)
         effects = Effects()
+        # a run of the task exists (`report` refuses another), so its monitor record does too
+        _frame(effects, store.changed_frame(connection, row, cast(store.Monitor, before).state))
         serving = None if wake is None else store.wake_device(connection, task_id)
         if serving is not None:
             effects.hint(serving, "reconcile", {})

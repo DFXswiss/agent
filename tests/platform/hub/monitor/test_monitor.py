@@ -20,7 +20,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.kept import history
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.tasks.support import audit_rows
+from tests.platform.hub.tasks.support import audit_rows, frames
 
 
 def _digest(name: str) -> str:
@@ -264,6 +264,34 @@ def test_the_task_row_names_the_state_of_its_monitor(ops: Ops) -> None:
     for task in (virtual, paused, off):
         assert states[task] == _monitor(ops, task, ops.scene.reader.browser).json()["monitor"]["state"]
     assert ops.scene.reader.browser.get(f"/v1/tasks/{paused}").json()["task"]["monitor_state"] == "paused"
+
+
+def test_the_list_holds_a_monitor_without_a_record_as_the_task_rows_name_it(ops: Ops) -> None:
+    virtual, _virtual = _on(ops)  # the mode on, no record written yet
+    paused, _paused = _on(ops)
+    assert _put(ops, paused, {"paused": True}).status_code == 200
+    off, _off = _on(ops)
+    _checked(ops, off)
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{off}/modes/monitor").status_code == 200
+    plain, _plain = ops.session()
+    assert ops.desk.rows("SELECT count(*) FROM hub.monitor WHERE task_id = %s", virtual) == [(0,)]
+    body = ops.scene.reader.browser.get("/v1/monitors").json()
+    items = {item["task_id"]: item for item in body["monitors"]}
+    assert sorted(items) == sorted([virtual, paused, off])
+    # the defaults of a monitor without a record, as the task page shows them
+    assert items[virtual] == _monitor(ops, virtual, ops.scene.reader.browser).json()["monitor"]
+    assert (items[virtual]["state"], items[virtual]["check_version"]) == ("running", None)
+    assert body["by_state"] == {"running": 1, "degraded": 0, "stale": 0, "paused": 1, "off": 1}
+    # the figures and the items name the state the task rows name
+    rows = ops.scene.reader.browser.get(f"/v1/workgroups/{ops.scene.wg}/tasks").json()["tasks"]
+    named = {row["task_id"]: row.get("monitor_state") for row in rows}
+    assert {task: item["state"] for task, item in items.items()} == {task: named[task] for task in items}
+    assert named[plain] is None
+    counted = dict.fromkeys(body["by_state"], 0)
+    for state in named.values():
+        if state is not None:
+            counted[state] += 1
+    assert counted == body["by_state"]
 
 
 def test_the_figures_and_the_items_come_from_one_snapshot(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -584,6 +612,43 @@ def test_a_monitor_without_success_goes_stale_once(ops: Ops) -> None:
     assert _report(ops, task, run).json() == {"wake_id": None}
     assert _state(ops, task) == ("running", None)
     assert _alerts(ops, task) == ["recovered", "stale"]
+
+
+def _monitor_frames(published: MemoryPublisher, task: str) -> list[str | None]:
+    """The `monitor_state` of every `task` frame of the task, in order."""
+    return [frame.get("monitor_state") for frame in frames(published, "task") if frame["task_id"] == task]
+
+
+def test_every_state_change_publishes_the_task_frame(ops: Ops, published: MemoryPublisher) -> None:
+    task, session = _on(ops)
+    _checked(ops, task)
+    [row] = ops.desk.rows("SELECT state_at FROM hub.monitor WHERE task_id = %s", task)
+    start = row[0]
+    published.clear()
+    # a person's pause and resume; a change of the settings alone changes no state and sends no frame
+    assert _put(ops, task, {"paused": True}).status_code == 200
+    assert _put(ops, task, {"interval_s": 120}).status_code == 200
+    assert _put(ops, task, {"paused": False}).status_code == 200
+    assert _monitor_frames(published, task) == ["paused", "running"]
+    # the sweep marks it stale; a sweep that changes nothing sends no frame
+    published.clear()
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    _sweep(ops, start + timedelta(seconds=10))
+    assert _monitor_frames(published, task) == []
+    _sweep(ops, start + timedelta(seconds=1200))
+    assert _monitor_frames(published, task) == ["stale"]
+    # a successful run recovers it; a failed one degrades it
+    ops.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
+    published.clear()
+    run = _run(ops, task, start + timedelta(seconds=1201))
+    assert _report(ops, task, run).json() == {"wake_id": None}
+    run = _run(ops, task, start + timedelta(seconds=1400))
+    assert _report(ops, task, run, outcome="error", error_code="x", state_sealed=None).status_code == 200
+    assert _monitor_frames(published, task) == ["running", "degraded"]
+    # the mode switched off: the frame of the mode change names `off`
+    published.clear()
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
+    assert _monitor_frames(published, task) == ["off"]
 
 
 def test_a_stale_monitor_that_fails_is_degraded(ops: Ops) -> None:

@@ -291,6 +291,7 @@ captured one) is `409 id_conflict`. `GET /v1/workgroups/{wg}/tasks`
 filters by `status`, `urgency`, `assignee` and `topic` (an ID or `none`). Every task row names `monitor_state`
 (ADR-940 section 8) for a task that has a monitor: its state as `GET /v1/tasks/{task}/monitor` names it, read in the
 row's own statement (one LEFT JOIN on `hub.monitor` and the mode); absent for a task that never had the mode monitor.
+Every change of a monitor's state publishes the `task` frame with the new `monitor_state`.
 Title, description, GitHub organisation and
 repository are sealed in `task.meta` (§10), topic names in `topic.profile`.
 
@@ -1085,7 +1086,7 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
 | `DELETE /v1/tasks/{task}/modes/{mode}` | browser, `wg:write` | `{}`; also when off already; reason `person` (`session` for a session's agent); audit `task.mode_off` |
 | `GET /v1/tasks/{task}/monitor` **(ADR-940)** | browser, `task:read` | `{monitor}` (`common.json#/$defs/monitor`): state (`off` while the mode is off) and reason, interval, bounds, check version, last run, success and hit, the open hits by digest, wakes of the last hour, cost of the UTC day; a task with the mode on and no row yet shows the defaults and writes nothing; `404` for a task that never had the mode (read resource `task.monitor`) |
 | `PUT /v1/tasks/{task}/monitor` **(ADR-940)** | browser, `wg:write` (`task:write`) | `{paused?, interval_s?, wakes_per_hour?, daily_cost_cap_micro_usd?}` (at least one) → `{monitor}`; pause (reason `person`) and resume (the next run at once; at the daily cost cap the cap counts afresh from the resume); `409 conflict` reason `monitor_off` while the mode is off; audit `monitor.update` (the changed fields) and `monitor.state`; the task's devices get `reconcile {}` |
-| `GET /v1/monitors` **(ADR-940)** | browser, `user` | `{monitors: [monitor], total, by_state: {running, degraded, stale, paused, off}, truncated}`: the monitors of the tasks the user reads, the newest change first, at most 100; `total` and `by_state` count every monitor of those tasks (the state as `monitor` names it), `truncated` is true when the list leaves some out - all read from the database at request time with the readability rule of the items (`task:read` on the task's workgroup) (read resource `monitors`) |
+| `GET /v1/monitors` **(ADR-940)** | browser, `user` | `{monitors: [monitor], total, by_state: {running, degraded, stale, paused, off}, truncated}`: the monitors of the tasks the user reads (a record, or the mode on without one yet: the defaults, as the task route shows them), the newest change first, at most 100; `total` and `by_state` count every monitor of those tasks (the state as `monitor` names it), `truncated` is true when the list leaves some out - all read from the database at request time with the readability rule of the items (`task:read` on the task's workgroup) (read resource `monitors`) |
 
 `POST /v1/tasks` takes the optional `modes` (names, at most 16): the creating person chooses them in the same
 transaction (ways as above). The task row carries `modes` (`task_mode` list) while at least one is on.

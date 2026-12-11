@@ -120,15 +120,28 @@ TASK_FIELDS = (
     "assignee_id",
     "topic_id",
 )
-MONITOR_STATE_SQL = (
-    "SELECT CASE WHEN tm.task_id IS NOT NULL THEN coalesce(mo.state, 'running') WHEN mo.task_id IS NOT NULL THEN 'off'"
-    " END FROM (SELECT t.id AS id) x LEFT JOIN hub.monitor mo ON mo.task_id = x.id LEFT JOIN hub.task_mode tm"
-    " ON tm.task_id = x.id AND tm.mode = 'monitor' AND tm.state = 'on'"
+
+
+def monitor_joins(task_id: str) -> str:
+    """The LEFT JOINs of a task's monitor record (`mo`) and of its mode `monitor` while that is on (`tm`), for the task
+    whose ID is the SQL expression `task_id`."""
+    return (
+        f"LEFT JOIN hub.monitor mo ON mo.task_id = {task_id} LEFT JOIN hub.task_mode tm ON tm.task_id = {task_id}"
+        " AND tm.mode = 'monitor' AND tm.state = 'on'"
+    )
+
+
+MONITOR_STATE = (
+    "CASE WHEN tm.task_id IS NOT NULL THEN coalesce(mo.state, 'running') WHEN mo.task_id IS NOT NULL THEN 'off' END"
 )
-"""SQL over a task `t`: the state of its monitor as `GET /v1/tasks/{task}/monitor` names it (ADR-940 section 8; one
-LEFT JOIN on `hub.monitor` and the mode in the row's own statement, never a read per row): the record's state while the
-mode `monitor` is on (`running` while the mode is on and no record is written yet, the defaults of
-`agent_hub.monitor.store.virtual`), `off` for a record whose mode is off, NULL for a task that never had the mode."""
+"""SQL over `monitor_joins`: the state of the task's monitor as `GET /v1/tasks/{task}/monitor` names it (ADR-940
+section 8): the record's state while the mode `monitor` is on (`running` while the mode is on and no record is written
+yet, the defaults of `agent_hub.monitor.store.virtual`), `off` for a record whose mode is off, NULL for a task that
+never had the mode. The one derivation of the task row (`MONITOR_STATE_SQL`) and of the list `GET /v1/monitors`
+(`agent_hub.monitor.routes.listed`)."""
+MONITOR_STATE_SQL = f"SELECT {MONITOR_STATE} FROM (SELECT t.id AS id) x {monitor_joins('x.id')}"
+"""SQL over a task `t`: `MONITOR_STATE` in the row's own statement (one LEFT JOIN on `hub.monitor` and the mode, never a
+read per row)."""
 TASK_COLUMNS = (
     "t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, t.created_at, t.state_at, t.last_activity_at,"
     " t.closed_at,"
