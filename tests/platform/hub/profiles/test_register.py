@@ -182,6 +182,40 @@ def test_the_orchestrator_lookups_reach_only_a_device_that_announced_them(ops: O
     ]
 
 
+def test_the_child_profile_of_the_answer_is_the_one_the_device_gets(ops: Ops) -> None:
+    """ADR-912 section 4: a runner stores `child_profile` of the registration's answer and starts the child with it, so
+    the answer applies `for_device` like the device state - without `browser.open` for a profile lacking `browser.input`
+    on a device that has not announced `orchestrator.lookups`, unchanged on one that has."""
+    _task, session = ops.session()
+    ops.desk.execute(
+        "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by, updated_at)"
+        " VALUES ('wg', %s, %s, 'looking', %s, 'all', %s, now())",
+        ops.desk.wg,
+        ops.desk.org,
+        ["browser.close", "browser.open", "github.get_issue"],
+        ops.scene.writer.id,
+    )
+
+    def announce(*features: str) -> None:
+        for device in (ops.scene.device, ops.scene.other_device):
+            ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", list(features), device.id)
+
+    announce("agent.profiles")
+    older = _child(ops, session, "looking")
+    assert older["child_profile"] == {
+        "name": "looking",
+        "operations": ["browser.close", "github.get_issue"],
+        "reads": "all",
+    }
+    announce("agent.profiles", ORCHESTRATOR_LOOKUPS)
+    newer = _child(ops, session, "looking")
+    assert newer["child_profile"] == {
+        "name": "looking",
+        "operations": ["browser.close", "browser.open", "github.get_issue"],
+        "reads": "all",
+    }
+
+
 def test_a_child_of_an_analysis_task_stays_marked_as_one(ops: Ops) -> None:
     """ADR-097 section 2: a child started with a narrower profile of its own keeps the name `analysis`, so the
     guest's checks keyed on the name (no web search) hold along the chain; a child of an ordinary task keeps its

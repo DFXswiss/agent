@@ -709,7 +709,7 @@ capture tasks and manage other sessions, and you may look things up read only (p
    A lookup never replaces a task: real work - a change, a review, a test, an investigation of more than a few reads
    - is a task you capture and instruct.
 4. Everything else is forbidden to you and refused by the platform: every other operation (GitHub writes, comments,
-   merges, review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`, subagents, questions as
+   merges, review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`, `web.request`, subagents, questions as
    operations), writing files, typing, clicking, downloading or uploading in the browser, members, workgroups,
    devices, whiteboards and billing.
 5. A new directive of the user becomes a task at once: you capture it on agent.dfx.swiss and instruct it with the

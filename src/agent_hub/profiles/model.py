@@ -139,8 +139,8 @@ auch selber code lesen können oder eine gezielte website aufrufen und lesen kö
 connection may read, the checkout of a repository into its own workspace (read there with `Read`, `Grep`, `Glob`), and
 the platform browser to open and read pages (`browser.open`, `browser.close`) - without the right `browser.input`, so
 runner and guest refuse it every browser tool that acts in a page (the contract's `tools` map). Every other type stays
-refused: no GitHub write, merge, review verdict, work VM, test run, scan, mail, `dfx.debug`, `loki.query`, subagent,
-question as an operation, task title or working mode."""
+refused: no GitHub write, merge, review verdict, work VM, test run, scan, mail, `dfx.debug`, `loki.query`,
+`web.request` with a vault item, subagent, question as an operation, task title or working mode."""
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 SCOPE_BUILTIN, SCOPE_ORG, SCOPE_WG = "builtin", "org", "wg"

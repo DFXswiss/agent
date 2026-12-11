@@ -72,7 +72,7 @@ refused - `rights_denied` where the profile lacks the right, else `unknown_type`
 - Every other operation type, at hub (H2b), runner and guest (`rights_denied`, audited): GitHub writes (branch,
   commit, push, rebase, merge base, pull request, issue, comment, update, re-run), `github.merge`, `review.verdict`,
   `security.report`, `github.bundle`, `github.list_identities`, `github.request_connection`, work VMs and the Mac,
-  `test.run`, `mail.find`, `dfx.debug`, `loki.query`, the Cloudflare types, subagents, `human.question`,
+  `test.run`, `mail.find`, `dfx.debug`, `loki.query`, `web.request` (ADR-904), the Cloudflare types, subagents, `human.question`,
   `human.approval`, `person.request`, `task.complete`, `task.set_title`, `task.mode`.
 - The browser tools that act in a page (§2): withheld by the guest (the PreToolUse hook denies them with rule 2) and
   refused by the runner (`profiles.check.tool`), so no form is filled or sent, nobody signs in and nothing is
@@ -130,7 +130,8 @@ short check and still captures a task for real work.
 
 - Contract: `contracts/ops/classes.json` `rights` and the `tools` map (`contracts/changes/ADR-912.md`).
 - Hub: `profiles.model.ORCHESTRATOR_OPERATIONS`, `RIGHTS`, `RIGHT_NEEDS`, `of_classes` and `invalid_operations` with
-  rights; the listing names the rights in `classes`; `profiles.device_state.for_device` and the feature
+  rights; the listing names the rights in `classes`; `profiles.device_state.for_device`, applied to the section
+  `agent_profiles` and to `child_profile` of the registration's answer (`operations.register`), and the feature
   `orchestrator.lookups` (`device.features`); `models.access.pool_org` by the name alone; the data migration.
 - Runner: `profiles.model.TOOL_NAMES` (the contract's map); `model.hosted.orchestrator_profile` by the name alone; it
   announces `orchestrator.lookups`.
