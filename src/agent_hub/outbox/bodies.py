@@ -93,6 +93,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "runner.task_wiped",
     "cloudflare.pages",
     "session.skills",
+    "session.context_fact",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -1048,6 +1049,14 @@ class PrMissing(Strict):
     since: Time
 
 
+class ContextFact(Strict):
+    """`session.context_fact` (ADR-064 section 1a): a fact of the session's conversation the runner carries from its
+    guest - the provider refused a request as too long, a compaction started or finished, a turn failed; never the
+    message or the conversation."""
+
+    fact: Literal["overflow", "compaction_started", "compaction_finished", "turn_failed"]
+
+
 class TaskWiped(Strict):
     """`runner.task_wiped` (ADR-776): the device removed what a closed task left on it (`ok`) or an attempt failed
     (`failed`, retried); counts and a closed code only - never a path, a name or content."""
@@ -1110,6 +1119,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
+    "session.context_fact": ContextFact,
     "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
@@ -1160,6 +1170,7 @@ class AuditBody(Strict):
         "runner.task_wiped",
         "cloudflare.pages",
         "session.skills",
+        "session.context_fact",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

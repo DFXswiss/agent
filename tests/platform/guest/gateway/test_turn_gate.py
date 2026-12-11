@@ -14,16 +14,17 @@ from typing import Any, cast
 
 import pytest
 
+from agent_guest import gateway as gateway_module
 from agent_guest.api_routes import model as model_routes
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.config import GuestConfig
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
-from agent_guest.gateway import Gateway, can_act, overflow_of
+from agent_guest.gateway import Gateway, UsageMeter, can_act, overflow_of, window_body
 from agent_guest.server import ApiContext
 from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID
-from tests.platform.guest.gateway.conftest import DEEPSEEK, Api, Started, journal_bodies, messages, text_step
+from tests.platform.guest.gateway.conftest import DEEPSEEK, OPUS, Api, Started, journal_bodies, messages, text_step
 
 MESSAGES = "/model/v1/messages?beta=true"
 COUNT = "/model/v1/messages/count_tokens?beta=true"
@@ -121,7 +122,94 @@ def test_a_compaction_outside_a_turn_goes_out_without_a_tool_choice(
     assert sent["tool_choice"] == {"type": "none"}
     assert sent["tools"] == TOOLS
     assert sent["messages"] == acting()["messages"]
+    # OpenRouter routes it only to a provider that keeps `tool_choice` (it would drop an unknown parameter silently)
+    assert sent["provider"] == {"require_parameters": True}
+    assert "<summary>the work so far</summary>" in answer.body.decode()
     assert errors(context) == []
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "events"])
+def test_a_window_request_to_another_upstream_sets_no_provider(
+    *,
+    start_double: StartDouble,
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    stream: bool,
+) -> None:
+    started = start_double("api_key", text_step("<summary>short</summary>"))
+    provision("api_key", started.url, models={OPUS: 200_000})
+    idle(context, session)
+    compaction(context, True)
+    answer = api.request("POST", MESSAGES, {**messages(OPUS, stream=stream), "tools": TOOLS})
+    assert answer.status == 200, answer.body
+    assert "<summary>short</summary>" in answer.body.decode()
+    [request] = started.client.journal()
+    sent = json.loads(request["body"]) if isinstance(request["body"], str) else request["body"]
+    assert (sent["tool_choice"], "provider" in sent) == ({"type": "none"}, False)
+
+
+TOOL_CALL = {"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"file_path": "x"}}
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "events"])
+def test_an_answer_that_calls_a_tool_in_the_window_never_reaches_the_agent(
+    *,
+    start_double: StartDouble,
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    stream: bool,
+) -> None:
+    """Fail closed (ADR-064 section 1a): an upstream that ignored `tool_choice` `none` (the double does) answers with a
+    tool call; the gateway read the whole answer first and passes none of it on."""
+    started = start_double("api_key", {"id": "tool", "reply": {"content": [TOOL_CALL], "stop_reason": "tool_use"}})
+    provision("api_key", started.url, models={OPUS: 200_000})
+    idle(context, session)
+    compaction(context, True)
+    answer = api.request("POST", MESSAGES, {**messages(OPUS, stream=stream), "tools": TOOLS})
+    assert answer.status == 502
+    assert answer.json()["error"]["type"] == "api_error"
+    assert b"toolu_1" not in answer.body
+    assert errors(context) == [{"code": "turn_unconfirmed"}]
+    usage = [body for session_id, body in journal_bodies(context, "usage") if session_id == SESSION_ID]
+    assert [record["status"] for record in usage] == [200]  # the forwarded request is accounted as every other
+
+
+def test_a_window_answer_too_large_to_read_is_refused(
+    *,
+    start_double: StartDouble,
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gateway_module, "WINDOW_ANSWER_BYTES", 64)
+    started = start_double("api_key", text_step("<summary>" + "x" * 4000 + "</summary>"))
+    provision("api_key", started.url, models={OPUS: 200_000})
+    idle(context, session)
+    compaction(context, True)
+    assert api.request("POST", MESSAGES, {**messages(OPUS, stream=True), "tools": TOOLS}).status == 502
+    assert errors(context) == [{"code": "turn_unconfirmed"}]
+
+
+def test_the_meter_counts_an_unreadable_tool_start_as_a_tool_call() -> None:
+    meter = UsageMeter(streaming=True)
+    meter.feed(b"event: content_block_start\ndata: {not json, tool_use\n\n")
+    assert meter.tool_use
+    other = UsageMeter(streaming=True)
+    other.feed(
+        b'event: content_block_delta\ndata: {"type":"content_block_delta","text":"content_block_start tool_use"}\n\n'
+    )
+    other.feed(b'event: content_block_start\ndata: {"type":"content_block_start","content_block":{"type":"text"}}\n\n')
+    other.feed(b"event: content_block_start\ndata: [1, 2]\n\n")
+    assert not other.tool_use
+    bare = UsageMeter(streaming=True)
+    bare.feed(b'data: "content_block_start tool_use"\n\n')
+    assert bare.tool_use  # not an object: what it held is unknown
 
 
 def test_an_unconfirmed_request_is_refused_again_once_the_compaction_ended(
@@ -182,8 +270,7 @@ def test_a_too_long_prompt_is_reported_as_an_overflow(
     provision("platform", started.url, models={DEEPSEEK: 200_000})
     answer = api.request("POST", MESSAGES, acting(tools=TOOLS))
     assert (answer.status, answer.json()["error"]["message"]) == (400, TOO_LONG)  # passed through unchanged
-    assert wait_for_errors(context, 1) == [{"code": "context_overflow"}]
-    assert turns.close(context, SESSION_ID) is True  # kept for the end of the turn
+    assert wait_for_errors(context, 1) == [{"code": "context_overflow"}]  # a fact only: nothing else happens
     assert api.request("POST", MESSAGES, acting(tools=TOOLS)).status == 400
     time.sleep(0.2)
     assert errors(context) == [{"code": "context_overflow"}]  # another invalid request is no overflow
@@ -192,6 +279,16 @@ def test_a_too_long_prompt_is_reported_as_an_overflow(
 def test_only_an_error_answer_saying_the_prompt_is_too_long_is_an_overflow() -> None:
     assert overflow_of({"type": "error", "error": {"type": "invalid_request_error", "message": TOO_LONG}})
     assert overflow_of({"type": "error", "error": {"message": "Prompt is too long"}})
+    # OpenRouter, and the Anthropic API when input and max_tokens together are too long
+    openrouter = (
+        "This endpoint's maximum context length is 163840 tokens. However, you requested about 201356 tokens"
+        " (169356 of text input, 32000 in the output). Please reduce the length of either one."
+    )
+    assert overflow_of({"type": "error", "error": {"type": "invalid_request_error", "message": openrouter}})
+    limit = "input length and `max_tokens` exceed context limit: 188240 + 32000 > 200000, decrease input length"
+    assert overflow_of({"type": "error", "error": {"type": "invalid_request_error", "message": limit}})
+    code = "Error code: context_length_exceeded"
+    assert overflow_of({"type": "error", "error": {"type": "invalid_request_error", "message": code}})
     answers: list[object] = [
         {"type": "error", "error": {"message": "The prompt is fine, prompt is too long elsewhere"}},
         {"type": "message", "error": {"message": TOO_LONG}},
@@ -238,11 +335,14 @@ def test_the_switch_open_skips_the_check() -> None:
     assert control.calls == []
 
 
-def test_a_failing_overflow_report_is_only_logged(capsys: pytest.CaptureFixture[str]) -> None:
-    control = Control(ApiSockError("unavailable"))
-    Gateway(cast(ApiClient, control))._overflowed(SESSION_ID)
-    assert control.calls == ["turn.overflow"]
-    assert "turn.overflow failed: unavailable" in capsys.readouterr().err
+def test_the_window_body_of_each_upstream() -> None:
+    data = {"model": "m", "tools": TOOLS, "tool_choice": {"type": "auto"}}
+    assert json.loads(window_body(data, openrouter=False)) == {**data, "tool_choice": {"type": "none"}}
+    assert json.loads(window_body(data, openrouter=True)) == {
+        **data,
+        "tool_choice": {"type": "none"},
+        "provider": {"require_parameters": True},
+    }
 
 
 def test_what_can_make_the_agent_act() -> None:

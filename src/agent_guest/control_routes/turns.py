@@ -1,33 +1,33 @@
-"""The api.sock ops of the fail-closed hook path (ADR-064 sections 1 and 2) and of the compaction window.
+"""The api.sock ops of the fail-closed hook path (ADR-064 sections 1 and 2) and of the compaction window (section 1a).
 
 * op ``turn.check {session_id} -> {confirmed: bool, compaction: bool}`` - the gateway asks before it forwards a request
   that can make the agent act: the session's turn is confirmed while its state is ``working`` (the
   ``UserPromptSubmit`` hook accepted a registered prompt; ``Stop``, ``StopFailure`` and an interrupt end the turn). An
   unknown session is not confirmed. ``compaction`` is true while the session's compaction window is open (below): the
-  gateway then forwards an unconfirmed request with ``tool_choice`` ``none``, so its answer cannot make the agent act.
+  gateway then forwards an unconfirmed request with ``tool_choice`` ``none`` and passes its answer on only when it
+  holds no tool call (``gateway.Gateway._gate``, ``Gateway._window_answer``).
 * op ``turn.compaction {session_id, open: bool} -> {}`` - the ``PreCompact`` hook opens the session's compaction
   window, ``PostCompact`` closes it (``hook_addons/compaction.py``). Claude Code compacts a conversation that no longer
   fits the context window also outside a confirmed turn - automatically when a prompt arrives, before its
-  ``UserPromptSubmit`` hook, and after the provider refused a request as too long; before the window the gateway
-  refused that request (``turn_unconfirmed``), compaction failed for good and every later turn and every new session
-  of the task met the same too-long conversation (2026-12-10). The window is also closed when a prompt is accepted (the
-  turn is confirmed then anyway, ``control_routes/prompts.py``) and at the end of a turn (``session.turn_ended``).
-* op ``turn.overflow {session_id} -> {}`` - the gateway saw the provider refuse a request of the session because its
-  prompt is too long for the model's context window: journaled ``guest.error context_overflow`` (it reaches the task
-  history, ADR-064 section 5) and kept for the end of the turn. A failed turn (``StopFailure``) that ends while such an
-  overflow is kept, with no finished compaction since (``PostCompact`` drops it), leaves a conversation the model can
-  no longer take: the session ends ``failed`` with the reason ``context_overflow`` (``session.turn_ended``), and the hub
-  decides what follows (it starts the session again with a new conversation, ``agent_hub.sessions.recovery`` and
-  ``agent_hub.contexts.start_failures``).
+  ``UserPromptSubmit`` hook, and after the provider refused a request as too long, also after the ``StopFailure`` of
+  that turn; before the window the gateway refused that request (``turn_unconfirmed``), compaction failed for good and
+  every later turn and every new session of the task met the same too-long conversation (2026-12-10). The window is
+  also closed when a prompt is accepted (the turn is confirmed then anyway, ``control_routes/prompts.py``) and at the
+  end of a turn (``session.turn_ended``; a compaction after it sends its own ``PreCompact``).
 * op ``session.hook_failed {session_id, event} -> {ended: bool}`` - the API process saw a decision hook
   (``DECISION_EVENTS``) fail: the session ends ``failed`` with reason ``hook_unavailable`` (unit stopped, pane
   closed; ``sessions.SessionManager.fail_running``). ``ended`` is false for a session that has ended already.
 
+The guest decides nothing about a conversation that no longer fits (KONZEPT E-71): the gateway journals the fact
+``guest.error context_overflow``, the hooks journal ``PreCompact`` and ``PostCompact`` and the turn's ``StopFailure``,
+the runner forwards these facts (audit ``session.context_fact``), and the hub ends and restarts such a session
+(``agent_hub.sessions.overflow``).
+
 With the fault switch ``open`` of a TEST_MODE golden (``fault.guard_suppressed``) every turn counts as confirmed and no
 session is ended: the attack suite proves the sandbox alone.
 
-The window and the kept overflow live in the control process only (``Windows``): a restart of it closes every window
-(a compaction then is refused as before) and forgets the overflows (the turn then ends ``idle`` as before).
+The window lives in the control process only (``Windows``): a restart of it closes every window (a compaction outside
+a turn is then refused as before).
 """
 
 from __future__ import annotations
@@ -42,19 +42,15 @@ from agent_guest.state import StateError
 
 DECISION_EVENTS = frozenset({"UserPromptSubmit", "PreToolUse", "Stop", "StopFailure"})
 REASON = "hook_unavailable"
-OVERFLOW = "context_overflow"
-"""The ``guest.error`` code of a request the provider refused as too long, and the failure reason of a session whose
-failed turn ended with such a refusal and no finished compaction (module docstring)."""
 _WINDOWS = "_turn_windows"
 _lock = threading.Lock()
 
 
 class Windows:
-    """The sessions whose compaction window is open and those with a kept overflow (module docstring)."""
+    """The sessions whose compaction window is open (module docstring)."""
 
     def __init__(self) -> None:
         self.compacting: set[str] = set()
-        self.overflowed: set[str] = set()
 
 
 def windows(context: ControlContext) -> Windows:
@@ -71,14 +67,11 @@ def compacting(context: ControlContext, session_id: str) -> bool:
         return session_id in found.compacting
 
 
-def close(context: ControlContext, session_id: str) -> bool:
-    """Close the session's compaction window and take its kept overflow; whether an overflow was kept."""
+def close(context: ControlContext, session_id: str) -> None:
+    """Close the session's compaction window (an accepted prompt, the end of a turn)."""
     found = windows(context)
     with _lock:
         found.compacting.discard(session_id)
-        kept = session_id in found.overflowed
-        found.overflowed.discard(session_id)
-        return kept
 
 
 def _session_id(args: dict[str, Any], names: set[str]) -> str:
@@ -109,20 +102,7 @@ def compaction(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
         if opened:
             found.compacting.add(session_id)
         else:
-            # a finished compaction: the conversation fits again, an overflow before it no longer counts
             found.compacting.discard(session_id)
-            found.overflowed.discard(session_id)
-    return {}
-
-
-def overflow(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
-    session_id = _session_id(args, {"session_id"})
-    if context.state.session(session_id) is None:
-        raise StateError("not_found")
-    found = windows(context)
-    with _lock:
-        found.overflowed.add(session_id)
-    context.journal.append("guest.error", {"code": OVERFLOW}, session_id)
     return {}
 
 
@@ -135,9 +115,4 @@ def hook_failed(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]
     return {"ended": sessions.manager(context).fail_running(session_id, REASON)}
 
 
-API_OPS = {
-    "turn.check": check,
-    "turn.compaction": compaction,
-    "turn.overflow": overflow,
-    "session.hook_failed": hook_failed,
-}
+API_OPS = {"turn.check": check, "turn.compaction": compaction, "session.hook_failed": hook_failed}

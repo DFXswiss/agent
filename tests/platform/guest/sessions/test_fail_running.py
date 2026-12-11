@@ -89,11 +89,6 @@ def working(manager: sessions.SessionManager, context: ControlContext, state: st
     context.state.save_session(replace(session, state=state))
 
 
-def guest_errors(context: ControlContext) -> list[tuple[str | None, dict[str, Any]]]:
-    records, _ = context.journal.read(0, 1000)
-    return [(record["session_id"], record["body"]) for record in records if record["kind"] == "guest.error"]
-
-
 def test_the_compaction_window_opens_and_closes(manager: sessions.SessionManager, context: ControlContext) -> None:
     working(manager, context, "idle")
     assert turns.compaction(context, {"session_id": SESSION, "open": True}) == {}
@@ -107,28 +102,13 @@ def test_the_compaction_window_opens_and_closes(manager: sessions.SessionManager
     assert turns.check(context, {"session_id": "unknown"}) == CLOSED
 
 
-def test_a_finished_compaction_drops_the_overflow(manager: sessions.SessionManager, context: ControlContext) -> None:
+def test_closing_the_window_of_a_confirmed_turn(manager: sessions.SessionManager, context: ControlContext) -> None:
     working(manager, context)
-    assert turns.overflow(context, {"session_id": SESSION}) == {}
     turns.compaction(context, {"session_id": SESSION, "open": True})
-    turns.compaction(context, {"session_id": SESSION, "open": False})
-    assert turns.close(context, SESSION) is False
-    turns.overflow(context, {"session_id": SESSION})
-    turns.compaction(context, {"session_id": SESSION, "open": True})
-    assert turns.close(context, SESSION) is True  # an open window keeps it; closing takes it
-    assert turns.close(context, SESSION) is False
+    assert turns.check(context, {"session_id": SESSION}) == {"confirmed": True, "compaction": True}
+    turns.close(context, SESSION)
+    turns.close(context, SESSION)  # closing a closed window changes nothing
     assert turns.check(context, {"session_id": SESSION}) == {"confirmed": True, "compaction": False}
-
-
-def test_an_overflow_is_journaled_for_the_task_history(
-    manager: sessions.SessionManager, context: ControlContext
-) -> None:
-    working(manager, context)
-    turns.overflow(context, {"session_id": SESSION})
-    assert guest_errors(context) == [(SESSION, {"code": "context_overflow"})]
-    with pytest.raises(StateError) as error:
-        turns.overflow(context, {"session_id": "unknown"})
-    assert error.value.code == "not_found"
 
 
 def test_a_failed_decision_hook_ends_the_session(manager: sessions.SessionManager, context: ControlContext) -> None:
@@ -159,7 +139,6 @@ def test_the_switch_open_suppresses_the_ops(
         (turns.hook_failed, {"session_id": SESSION, "event": "Notification"}),
         (turns.compaction, {"session_id": SESSION}),
         (turns.compaction, {"session_id": SESSION, "open": 1}),
-        (turns.overflow, {"session_id": SESSION, "extra": True}),
     ],
 )
 def test_malformed_arguments_are_refused(context: ControlContext, op: Any, args: dict[str, Any]) -> None:
@@ -169,5 +148,5 @@ def test_malformed_arguments_are_refused(context: ControlContext, op: Any, args:
 
 
 def test_the_ops_are_registered() -> None:
-    assert set(turns.API_OPS) == {"turn.check", "turn.compaction", "turn.overflow", "session.hook_failed"}
+    assert set(turns.API_OPS) == {"turn.check", "turn.compaction", "session.hook_failed"}
     assert frozenset({"UserPromptSubmit", "PreToolUse", "Stop", "StopFailure"}) == turns.DECISION_EVENTS

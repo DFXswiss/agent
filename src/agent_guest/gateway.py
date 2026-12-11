@@ -27,10 +27,12 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    accepted a registered prompt): else ``403 permission_error`` and ``guest.error turn_unconfirmed`` (ADR-064 section
    1; a failing op refuses as well). Outside a confirmed turn, while the session's compaction window is open (between
    the ``PreCompact`` and the ``PostCompact`` hook, ``control_routes/turns.py``), such a request without
-   ``mcp_servers`` is forwarded with ``tool_choice`` ``none`` instead (``COMPACTION_CHOICE``): Claude Code compacts a
-   conversation that no longer fits also outside a turn, and its summary request carries the tools of the
-   conversation; the model then may call none of them, so the answer cannot make the agent act. Suppressed only by the
-   fault switch ``open`` of a TEST_MODE golden.
+   ``mcp_servers`` is forwarded with ``tool_choice`` ``none`` instead (``window_body``; for an OpenRouter upstream also
+   ``provider.require_parameters``, so no provider drops that choice): Claude Code compacts a conversation that no
+   longer fits also outside a turn, and its summary request carries the tools of the conversation. Its answer is read to
+   its end first and passed on only when it holds no tool call (``Gateway._window_answer``, fail closed: ``502`` and
+   ``turn_unconfirmed`` otherwise), so it cannot make the agent act. Suppressed only by the fault switch ``open`` of a
+   TEST_MODE golden.
    **Model** - must be in the session's allow-list: else ``400 model_not_allowed`` in the Anthropic error shape.
 5. **Budget** - daily platform budget of the provisioning plus the cost observed since: else ``429 budget_exceeded``.
 6. **Forward** - to ``<upstream base><path>`` plus the query parameters of ``FORWARDED_QUERY`` (Claude Code's
@@ -48,9 +50,8 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    provisioned list (never blocked, 05 §10.2). OpenRouter ``usage.cost`` is charged against the budget. An error
    answer of the provider whose message says the subscription does not cover the model ("Usage credits are required
    for this model", ``refusal_of``) adds ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota). An error answer
-   whose message says the prompt is too long for the model's context window (``overflow_of``) is reported to the
-   control process (op ``turn.overflow``: ``guest.error context_overflow``; a failed turn that ends without a finished
-   compaction since then ends the session ``context_overflow``, ``control_routes/turns.py``).
+   whose message says the prompt is too long for the model's context window (``overflow_of``) is journaled as the fact
+   ``guest.error context_overflow``; the hub decides what follows (``agent_hub.sessions.overflow``).
 
 ``count_tokens`` goes the same way but writes no ``usage`` (it bills nothing and would distort the context figure of
 the latest request, 05 §10.4). ``HEAD|GET /model/api/hello`` answers 200 locally without a token. Every other path under
@@ -221,17 +222,35 @@ def refusal_of(answer: object) -> str | None:
     return MODEL_NOT_IN_PLAN if any(part in lowered for part in MODEL_REFUSALS) else None
 
 
-CONTEXT_OVERFLOW = "prompt is too long"
-"""The start of the provider's error message (lower case) for a request whose prompt exceeds the model's context
-window (``invalid_request_error``, e.g. "prompt is too long: 215000 tokens > 200000 maximum")."""
+CONTEXT_OVERFLOW_START = "prompt is too long"
+"""The start of the error message (lower case) of the Anthropic API and of a subscription for a request whose prompt
+exceeds the model's context window ("prompt is too long: 215000 tokens > 200000 maximum")."""
+CONTEXT_OVERFLOWS = (
+    "maximum context length is",
+    "exceed context limit",
+    "context_length_exceeded",
+)
+"""Further parts of such a message (lower case): OpenRouter ("This endpoint's maximum context length is N tokens.
+However, you requested about M tokens ..."), the Anthropic API when input and ``max_tokens`` together are too long
+("input length and `max_tokens` exceed context limit: ..."), and the error code of the OpenAI-compatible upstreams."""
 
 
 def overflow_of(answer: object) -> bool:
-    """A provider error answer that says the prompt is too long for the model's context window (``CONTEXT_OVERFLOW``):
-    reported to the control process (``turns``, op ``turn.overflow``), never acted on here."""
+    """A provider error answer that says the prompt is too long for the model's context window
+    (``CONTEXT_OVERFLOW_START``, ``CONTEXT_OVERFLOWS``): journaled as the fact ``guest.error context_overflow``, never
+    acted on here."""
     error = answer.get("error") if isinstance(answer, dict) and answer.get("type") == "error" else None
     message = error.get("message") if isinstance(error, dict) else None
-    return isinstance(message, str) and message.lower().startswith(CONTEXT_OVERFLOW)
+    if not isinstance(message, str):
+        return False
+    lowered = message.lower()
+    return lowered.startswith(CONTEXT_OVERFLOW_START) or any(part in lowered for part in CONTEXT_OVERFLOWS)
+
+
+def _calls_a_tool(block: object) -> bool:
+    """A content block of an answer that calls a tool (``tool_use``, ``server_tool_use``, ``mcp_tool_use``)."""
+    kind = block.get("type") if isinstance(block, dict) else None
+    return isinstance(kind, str) and kind.endswith("tool_use")
 
 
 @dataclass
@@ -247,6 +266,11 @@ class UsageMeter:
     """`MODEL_NOT_IN_PLAN` when the provider's error answer says the subscription does not cover the model."""
     overflow: bool = False
     """The provider's error answer says the prompt is too long for the model's context window (`overflow_of`)."""
+    tool_use: bool = False
+    """The answer holds a content block that calls a tool (`_calls_a_tool`)."""
+    unread: bool = False
+    """A part of the answer was too large to be read here (an event above `MAX_SSE_EVENT`, a JSON answer above
+    `MAX_USAGE_JSON`): what it held is unknown."""
     _buffer: bytearray = field(default_factory=bytearray)
     _skipping: bool = False
     _overflow: bool = False
@@ -255,7 +279,7 @@ class UsageMeter:
         self._buffer += chunk
         if not self.streaming:
             if len(self._buffer) > MAX_USAGE_JSON:
-                self._overflow = True
+                self._overflow = self.unread = True
                 self._buffer.clear()
             return
         start = 0
@@ -264,7 +288,7 @@ class UsageMeter:
             if end < 0:
                 del self._buffer[:start]
                 if len(self._buffer) > MAX_SSE_EVENT:
-                    self._skipping = True
+                    self._skipping = self.unread = True
                     self._buffer.clear()
                 return
             if self._skipping:
@@ -280,9 +304,13 @@ class UsageMeter:
                 self._message(found)
                 self.refusal = refusal_of(found)
                 self.overflow = overflow_of(found)
+                content = found.get("content") if isinstance(found, dict) else None
+                self.tool_use = isinstance(content, list) and any(map(_calls_a_tool, content))
         self._buffer.clear()
 
     def _event(self, raw: bytes) -> None:
+        if b"content_block_start" in raw and b"tool_use" in raw:
+            self.tool_use = self.tool_use or self._starts_a_tool(raw)
         if b"message_start" not in raw and b"message_delta" not in raw:
             return
         data = b"\n".join(line[5:].lstrip(b" ") for line in raw.split(b"\n") if line.startswith(b"data:"))
@@ -296,6 +324,19 @@ class UsageMeter:
             self._message(event.get("message"))
         elif event.get("type") == "message_delta":
             self._usage(event.get("usage"))
+
+    @staticmethod
+    def _starts_a_tool(raw: bytes) -> bool:
+        """A ``content_block_start`` event whose block calls a tool; an event that cannot be read counts as one (it
+        named a tool call, and what it held is unknown)."""
+        data = b"\n".join(line[5:].lstrip(b" ") for line in raw.split(b"\n") if line.startswith(b"data:"))
+        try:
+            event = parse_json(data)
+        except ValueError:
+            return True
+        if not isinstance(event, dict) or event.get("type") != "content_block_start":
+            return not isinstance(event, dict)
+        return _calls_a_tool(event.get("content_block"))
 
     def _message(self, message: object) -> None:
         if not isinstance(message, dict):
@@ -333,6 +374,23 @@ MESSAGES_PATH = "/v1/messages"
 COMPACTION_CHOICE: dict[str, str] = {"type": "none"}
 """The ``tool_choice`` of a request forwarded in a compaction window outside a confirmed turn: the model may call no
 tool, so the answer cannot make the agent act (ADR-064 section 1)."""
+OPENROUTER_ACCESS = "platform"
+"""The access kind whose upstream is OpenRouter (``catalog.ACCESS_KINDS``)."""
+REQUIRE_PARAMETERS: dict[str, bool] = {"require_parameters": True}
+"""OpenRouter's ``provider`` preference that routes a request only to a provider that supports every parameter of it:
+without it a provider that does not know ``tool_choice`` may drop it silently. The gateway sets it itself for a window
+request (a session's own ``provider`` field stays refused, ``ROUTING_FIELDS``)."""
+WINDOW_ANSWER_BYTES = MAX_USAGE_JSON
+"""The largest answer of a window request the gateway reads before it passes it on (``Gateway._window_answer``)."""
+
+
+def window_body(data: dict[str, Any], *, openrouter: bool) -> bytes:
+    """The body of a request forwarded in the compaction window (``Gateway._gate``): ``tool_choice`` ``none``, and for
+    an OpenRouter upstream ``provider.require_parameters``, so no provider drops that choice."""
+    body: dict[str, Any] = {**data, "tool_choice": COMPACTION_CHOICE}
+    if openrouter:
+        body["provider"] = REQUIRE_PARAMETERS
+    return json.dumps(body, ensure_ascii=False).encode()
 
 
 def can_act(data: dict[str, Any]) -> bool:
@@ -353,7 +411,9 @@ class _Call:
     request_id: str = ""
     context_window: int = 0
     data: dict[str, Any] = field(default_factory=dict)
-    """The parsed body (``body`` is what is forwarded: the turn gate may replace it, ``Gateway._gate``)."""
+    """The parsed body (``body`` is what is forwarded: a window request replaces it, ``window_body``)."""
+    window: bool = False
+    """Forwarded in the session's compaction window outside a confirmed turn (``Gateway._gate``)."""
 
 
 class Gateway:
@@ -410,6 +470,8 @@ class Gateway:
                 if not slot.take():
                     return _overloaded()
             credential = self._admit(call, found)
+            if call.window:
+                call.body = window_body(call.data, openrouter=credential.policy.access == OPENROUTER_ACCESS)
             connection, upstream = self._send(call, credential, request, path)
             call.request_id = next(
                 (
@@ -427,6 +489,10 @@ class Gateway:
             meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"))
             # The answer keeps the slot until it ended (``Gateway._finish``), also while the rest is read on.
             relay = self._relay(connection, upstream, call, credential=credential, meter=meter, slot=slot)
+            if call.window:
+                return self._window_answer(
+                    call, relay, meter, status=upstream.status, content_type=content_type, headers=headers
+                )
             return Response(status=upstream.status, body=relay, content_type=content_type, headers=headers)
         except _Refusal as refusal:
             return refusal.response
@@ -482,26 +548,43 @@ class Gateway:
 
     def _gate(self, call: _Call) -> None:
         """The turn gate of a request that can make the agent act (module docstring, step 4): forwarded unchanged in a
-        confirmed turn; outside one, while the session's compaction window is open, forwarded with ``tool_choice``
-        ``none`` (``COMPACTION_CHOICE``) - Claude Code's summary request, whose answer then cannot make the agent act;
-        else refused ``403`` and journaled ``turn_unconfirmed``. A request with provider-side MCP servers is refused
-        outside a confirmed turn also in the window: Claude Code's summary request has none."""
+        confirmed turn; outside one, while the session's compaction window is open, it is a window request
+        (``call.window``: ``window_body``, ``_window_answer``) - Claude Code's summary request, whose answer then
+        cannot make the agent act; else refused ``403`` and journaled ``turn_unconfirmed``. A request with
+        provider-side MCP servers is refused outside a confirmed turn also in the window: Claude Code's summary request
+        has none."""
         confirmed, compacting = self._turn(call.session_id)
         if confirmed:
             return
         if compacting and not call.data.get("mcp_servers"):
-            call.body = json.dumps({**call.data, "tool_choice": COMPACTION_CHOICE}, ensure_ascii=False).encode()
+            call.window = True
             return
         self._append("guest.error", {"code": "turn_unconfirmed"}, call.session_id)
         self._refuse(call, 403, "permission_error", "The platform did not confirm a prompt for this turn.")
 
-    def _overflowed(self, session_id: str) -> None:
-        """Report that the provider refused a request of the session as too long (op ``turn.overflow``, which journals
-        ``guest.error context_overflow``); a failing op is logged like a failed journal record."""
-        try:
-            self.control.call("turn.overflow", {"session_id": session_id})
-        except ApiSockError as error:
-            sys.stderr.write(f"agent-guest-api: turn.overflow failed: {error.code}\n")
+    def _window_answer(
+        self, call: _Call, relay: Relay, meter: UsageMeter, *, status: int, content_type: str, headers: dict[str, str]
+    ) -> Response:
+        """The answer of a window request, read to its end before anything reaches Claude Code (fail closed, ADR-064
+        section 1a): passed on only when it holds no content block that calls a tool and every part of it could be
+        read (``UsageMeter.tool_use``, ``UsageMeter.unread``) - an upstream that ignored ``tool_choice`` ``none``
+        cannot make the agent act. An answer above ``WINDOW_ANSWER_BYTES`` is not read further. A refused answer is
+        ``502 api_error`` and ``guest.error turn_unconfirmed``; its ``usage`` is journaled as for every forwarded
+        request (``_finish``)."""
+        chunks: list[bytes] = []
+        size = 0
+        for chunk in relay:
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > WINDOW_ANSWER_BYTES:
+                relay.close()
+                meter.unread = True
+                break
+        if meter.tool_use or meter.unread:
+            self._append("guest.error", {"code": "turn_unconfirmed"}, call.session_id)
+            message = "The answer to a request outside a confirmed turn was not passed on: it may call a tool."
+            return anthropic_error(502, "api_error", message)
+        return Response(status=status, body=b"".join(chunks), content_type=content_type, headers=headers)
 
     def _admit(self, call: _Call, found: tuple[Credential, float] | None) -> Credential:
         """The session's credential if there is one, the model is allowed and the budget not used up; else
@@ -638,7 +721,8 @@ class Gateway:
         if charge is not None and stream.call.record_usage and MODEL_ID_RE.fullmatch(stream.call.model):
             self.store.journaled(charge, seq)
         if stream.meter.overflow and stream.upstream.status >= 400:
-            self._overflowed(stream.call.session_id)
+            # a fact for the runner and the hub (ADR-064 section 1a, `agent_hub.sessions.overflow`); nothing is decided
+            self._append("guest.error", {"code": "context_overflow"}, stream.call.session_id)
 
     def _usage(self, call: _Call, status: int, response_bytes: int, meter: UsageMeter, *, outside: bool) -> int | None:
         """Journal ``usage``; its ``seq``, or None when nothing was journaled."""

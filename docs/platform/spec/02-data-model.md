@@ -154,6 +154,11 @@ device's report) record what became of a pull request a task opened (check `pr_l
 The hub serves `outcome` and `outcome_at` on every link row and counts a task's links on its row (`pr_links`, and
 `pr_open` = those whose `outcome` is NULL; contracts/changes/PR-LINKS.md); nothing of it is stored twice.
 
+The facts of a conversation that no longer fits (ADR-064 section 1a, hub migration
+`20261210234751_context_overflow_fallback`): `session.overflow_at`, `compaction_started_at`, `compaction_finished_at`
+and `turn_failed_at` (timestamptz, nullable) - the hub's receive time of the newest audit `session.context_fact` of
+each fact; the audit rows keep every report. `agent_hub.sessions.overflow` ends a session from them.
+
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
 reported it (outbox audit `session.pr_missing {since}`; the first report of a session stays). The task row names

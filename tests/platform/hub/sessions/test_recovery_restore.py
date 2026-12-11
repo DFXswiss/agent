@@ -124,7 +124,8 @@ def test_a_session_whose_conversation_overflowed_is_started_again_with_a_new_one
     attempt = placed_attempt(desk, task)
     found = entry(desk, attempt)
     assert "context" not in found
-    assert found["context_refused"] == {"object_id": checkpoint, "reason": start_failures.CONTEXT_OVERFLOW}
+    refused = {"object_id": checkpoint, "reason": start_failures.CONTEXT_OVERFLOW, "sessions": [first]}
+    assert found["context_refused"] == refused
     assert failures(desk, task) == []
     desk.walk(attempt, "vm_assigning", "prompt_delivering", "working", device=placed(desk, attempt))
     later = context_object(desk, task, attempt)

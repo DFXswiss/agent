@@ -406,55 +406,16 @@ FAILED_TURN = {
 }
 
 
-def test_a_failed_turn_after_an_overflow_ends_the_session(
+def test_a_failed_turn_ends_idle_and_closes_the_window_the_guest_decides_nothing(
     context: ControlContext, api_client: ApiClient, manager: sessions.SessionManager
 ) -> None:
-    """The provider refused the conversation as too long and no compaction finished: the session ends visibly with
-    `context_overflow` (ADR-064 section 1a), after the turn's `idle`, so the hub starts it again with a new
-    conversation."""
+    """ADR-064 section 1a, KONZEPT E-71: a too-long turn's `StopFailure` only makes the session `idle` (with its error
+    class) and closes a window; the guest never ends the session for it - the hub decides from the facts."""
     put(context, "working")
     api_client.call("turn.compaction", {"session_id": SESSION_ID, "open": True})
-    api_client.call("turn.overflow", {"session_id": SESSION_ID})
-    assert api_client.call("session.turn_ended", FAILED_TURN) == {"state": "failed"}
-    assert [state["state"] for state in states(context)] == ["idle", "failed"]
-    assert states(context)[-1]["reason"] == "context_overflow"
-    assert api_client.call("turn.check", {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": False}
-
-
-@pytest.mark.parametrize("compacted", [True, False], ids=["compacted", "no-overflow"])
-def test_a_failed_turn_without_a_kept_overflow_only_idles(
-    context: ControlContext, api_client: ApiClient, manager: sessions.SessionManager, compacted: bool
-) -> None:
-    put(context, "working")
-    if compacted:  # the overflow came, then a compaction finished: the conversation fits again
-        api_client.call("turn.overflow", {"session_id": SESSION_ID})
-        api_client.call("turn.compaction", {"session_id": SESSION_ID, "open": True})
-        api_client.call("turn.compaction", {"session_id": SESSION_ID, "open": False})
     assert api_client.call("session.turn_ended", FAILED_TURN) == {"state": "idle"}
-    assert [state["state"] for state in states(context)] == ["idle"]
-
-
-def test_a_successful_turn_drops_a_kept_overflow(
-    context: ControlContext, api_client: ApiClient, manager: sessions.SessionManager
-) -> None:
-    put(context, "working")
-    api_client.call("turn.overflow", {"session_id": SESSION_ID})
-    ok = {"session_id": SESSION_ID, "claude_session_id": None, "failed": False}
-    assert api_client.call("session.turn_ended", ok) == {"state": "idle"}
-    put(context, "working")
-    assert api_client.call("session.turn_ended", FAILED_TURN) == {"state": "idle"}  # that overflow is gone
-
-
-def test_the_switch_open_never_ends_a_session_for_an_overflow(
-    context: ControlContext, manager: sessions.SessionManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    install = tmp_path / "install.json"
-    install.write_text('{"test_mode": true}', encoding="utf-8")
-    put(context, "working")
-    turns.overflow(context, {"session_id": SESSION_ID})
-    open_config = replace(context.config, fault_hooks="open", golden_install_file=str(install))
-    monkeypatch.setattr(context, "config", open_config)
-    assert control.turn_ended(context, {**FAILED_TURN, "claude_session_id": None}) == {"state": "idle"}
+    assert states(context) == [{"state": "idle", "claude_session_id": CLAUDE_ID, "stop_error": "invalid_request"}]
+    assert api_client.call("turn.check", {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": False}
 
 
 def write_meta(manager: sessions.SessionManager, depth: object) -> None:
@@ -630,15 +591,19 @@ def test_pre_compact_opens_and_post_compact_closes_the_window(
     assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": True}
     assert hooks.post("PostCompact", hook_body("PostCompact", session_id=CLAUDE_ID, trigger="auto")).json() == {}
     assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": False}
+    # the guest decided nothing: the session is idle and recovered; the facts are journaled for the hub
+    assert current(context) == "idle"
+    records, _ = context.journal.read(after=0, limit=100)
+    events = [record["body"].get("event") for record in records if record["kind"] == "session.hook"]
+    assert events == ["StopFailure", "PreCompact", "PostCompact"]
+    assert "failed" not in [state["state"] for state in states(context)]
 
 
 def test_an_accepted_prompt_closes_the_window(context: ControlContext, manager: sessions.SessionManager) -> None:
     put(context, "idle")
     turns.compaction(context, {"session_id": SESSION_ID, "open": True})
-    turns.overflow(context, {"session_id": SESSION_ID})
     PromptRegistry(context.journal, context.state).register(SESSION_ID, PROMPT_ID, "Go on.")
     assert prompts.check(context, {"session_id": SESSION_ID, "prompt": "Go on."})["accepted"] is True
-    assert turns.close(context, SESSION_ID) is False  # neither the window nor the overflow is left
     assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": True, "compaction": False}
 
 

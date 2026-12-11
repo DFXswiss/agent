@@ -1,9 +1,8 @@
 # CONTEXT-OVERFLOW – contract changes
 
 ADR-027 section 3 (additive: every message that was valid stays valid). ADR-064 section 1a: Claude Code's compaction
-outside a confirmed turn goes out in the compaction window of the `PreCompact` hook, and a conversation that no longer
-fits the model's context window even after compaction ends the session, which the hub starts again with a new
-conversation.
+outside a confirmed turn goes out in the compaction window of the `PreCompact` hook; the device only reports the facts
+of a conversation that no longer fits, and the hub ends such a session and starts it again with a new conversation.
 
 ## Guest journal
 
@@ -12,22 +11,34 @@ Producer: the guest; consumer: the runner (`src/agent_guest/contract_changes/CON
 - `guest/journal/record.json` `guest.error` codes: `context_overflow` - the provider refused a model request of the
   session because its prompt is too long for the model's context window. It reaches the task as `session.error` (web
   text in `guest-error.*.json`). An older runner records the code only in its log.
-- `common.json#/$defs/session_failure_reason` and `enums/session-failure-reasons.json`: `context_overflow` - the guest
-  ended the session because a failed turn ended after such a refusal with no finished compaction since. The runner
-  takes it from a guest (`GUEST_FAILURES`) and reports it in its `failed` transition.
+- `common.json#/$defs/session_failure_reason`, which the guest contracts reference: the new value below. The guest
+  never reports it.
 
-## Outbox and device API
+## Outbox
 
-Producer of the transition: the runner; consumer: the hub. Producer of the device state: the hub; consumer: the runner.
+Producer: the runner; consumer: the hub.
 
-- `outbox/objects.json#/$defs/body_session_transition`, variant `failed`: the reason `context_overflow` (through
-  `session_failure_reason`). An older hub refuses that transition; roll-out: hub first.
-- `api/device-state.response.json`, desired session `context_refused.reason`: `context_overflow` - the checkpoint's
-  own session failed `context_overflow`; the runner starts a new conversation at once (emergency path
-  `context_overflow`). An older runner reads an unknown reason as a failed start (`restore_failed`).
+- `outbox/objects.json#/$defs/body_audit` and `enums/outbox-audit-actions.json`, `enums/audit-actions.json`
+  (group `runner`), `audit/session.context_fact.json`: the action `session.context_fact {fact}`, `fact` one of
+  `overflow` (the guest error above), `compaction_started` / `compaction_finished` (a `session.hook` record of
+  `PreCompact` / `PostCompact`) and `turn_failed` (a `session.state idle` with `stop_error`). Never a message or
+  content. An older hub rejects that one item (`outbox.rejected`); nothing else changes. Fixtures:
+  `fixtures/audit/session.context_fact/`, `fixtures/outbox/audit/{valid/context-fact,invalid/context-fact-message}`.
+
+## Device API and reasons
+
+Producer: the hub; consumer: the runner and the web.
+
+- `common.json#/$defs/session_failure_reason`, `enums/session-failure-reasons.json`: `context_overflow` - the hub
+  ended the session because its conversation stayed too long for the model (`agent_hub.sessions.overflow`).
+- `api/device-state.response.json`, desired session `context_refused`: `reason` `context_overflow` - the checkpoint's
+  own session failed so - and the new optional `sessions` (UUIDs, at most 100): the sessions none of whose checkpoints
+  the runner restores, cached ones included. The runner starts a new conversation at once (emergency path
+  `context_overflow`). An older runner reads an unknown reason as a failed start (`restore_failed`) and ignores
+  `sessions`.
 - `common.json#/$defs/context_fallback_reason` and `context_reason`: `context_overflow` (audit
   `session.context_fallback`, the session row's `context_reason`; hub migration
-  `20261210234751_context_overflow_fallback`).
+  `20261210234751_context_overflow_fallback`, which also adds the session row's fact columns).
 
 No API change for the web: the failure reason and the fallback reason are new values of existing fields, with their
 texts in `errors.*.json` and `resume.*.json`.

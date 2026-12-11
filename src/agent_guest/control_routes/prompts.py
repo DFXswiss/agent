@@ -11,8 +11,8 @@
   the same transaction (``null``: refused, or a row without one); ``prompt`` ``null`` stands for a hook body that
   could not be read (refused). With ``answer_by`` (HOT-51 stage 2) a decision taken after that time - the API process
   has already answered Claude Code with the closed ``block`` - is the refusal, so the registered prompt stays unused
-  and its delivery goes on as after any refusal. An accepted prompt closes the session's compaction window and drops
-  its kept overflow (``turns.close``): the turn it starts is confirmed.
+  and its delivery goes on as after any refusal. An accepted prompt closes the session's compaction window
+  (``turns.close``): the turn it starts is confirmed.
 * ``SESSION_EVENTS["agent_starting"]`` - the TUI-ready watcher of ``delivery.py`` (``prompt_delivering`` and the
   deferred initial prompt).
 * ``STARTUP`` - after a restart of the control process the TUI-ready watcher of every ``agent_starting`` session is

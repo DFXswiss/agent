@@ -148,6 +148,7 @@ SPEC_OUTBOX_AUDIT = (
     " runner.task_wiped"  # ADR-776: a closed task wiped from a runner device (contracts/changes/ADR-776.md)
     " cloudflare.pages"  # ADR-524 section 6 (contracts/changes/CFP-01.md)
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
+    " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -451,6 +452,8 @@ def test_outbox_audit_actions() -> None:
     assert document["actions"] == expand(SPEC_OUTBOX_AUDIT)
 
 
+CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
+"""ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

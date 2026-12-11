@@ -171,6 +171,14 @@
                   "object_id": {
                     "$ref": "../common.json#/$defs/uuid"
                   },
+                  "sessions": {
+                    "type": "array",
+                    "description": "ADR-064 section 1a: the sessions none of whose checkpoints the runner may restore, cached ones included (the sessions of the task that failed context_overflow); absent: none",
+                    "items": {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    "maxItems": 100
+                  },
                   "reason": {
                     "type": "string",
                     "enum": [

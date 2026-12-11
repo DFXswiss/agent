@@ -205,7 +205,7 @@ def test_lost_prompt() -> None:
 
 
 def test_the_job_is_registered() -> None:
-    assert [job.name for job in failover_jobs.JOBS] == ["failover.sweep", "failover.watchdog"]
+    assert [job.name for job in failover_jobs.JOBS] == ["failover.sweep", "failover.watchdog", "sessions.overflow"]
     assert failover_jobs.JOBS[1].interval_seconds == failover_jobs.WATCHDOG_SECONDS
     assert set(watchdog.MAX_SECONDS) == {"requested", *START_CHAIN, "resuming", "stopping"}
 

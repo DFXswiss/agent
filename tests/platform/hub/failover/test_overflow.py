@@ -1,0 +1,135 @@
+"""U-HUB-sessions (ADR-064 section 1a, `agent_hub.sessions.overflow`): the hub - not the device - ends a session whose
+conversation stays too long for the model and starts it again with a new conversation.
+
+The incident of 2026-12-10: every turn of a session ended on "Prompt is too long" because its compaction was refused,
+and every new session of the task restored the same conversation. The device now only reports facts (audit
+`session.context_fact`); the hub leaves the session alone while the agent program compacts after the failed turn, and
+ends it `failed`/`context_overflow` only when no compaction finished within `GRACE_SECONDS`."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from uuid import UUID
+
+import pytest
+
+from agent_hub.failover import jobs as failover_jobs
+from agent_hub.sessions import overflow, recovery
+from agent_hub.sessions.effects import Effects
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.failover.test_sweep import context_object
+from tests.platform.hub.failover.test_watchdog import context, keep_online, mains, reconciled
+from tests.platform.hub.sessions.test_recovery import place, placed
+from tests.platform.hub.sessions.test_recovery_restore import entry
+from tests.platform.hub.tasks.support import Desk
+
+GRACE = overflow.GRACE_SECONDS
+
+
+def run(desk: Desk) -> int:
+    return overflow.run(context(desk))
+
+
+def facts(desk: Desk, session: str, **times: datetime | None) -> None:
+    """Set the session's fact columns (`agent_hub.contexts.outbox.context_fact` stores them from the device)."""
+    for column, value in times.items():
+        desk.execute(f"UPDATE hub.session SET {column} = %s WHERE id = %s", value, session)
+
+
+def too_long(desk: Desk) -> tuple[str, str, datetime]:
+    """A task whose session's turn ended failed after the provider refused its prompt as too long; `(task, session,
+    time of the failed turn)`."""
+    task, first = desk.started()
+    device = placed(desk, first)  # the device the session runs on reports its transitions
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", device=device)
+    context_object(desk, task, first)
+    desk.walk(first, "idle", device=device)
+    now = desk.hub.clock()
+    facts(desk, first, overflow_at=now, turn_failed_at=now)
+    return task, first, now
+
+
+def test_a_compaction_after_the_failed_turn_leaves_the_session_alone(desk: Desk) -> None:
+    """The order of the incident, now working: "Prompt is too long" (`StopFailure`), then the agent program's own
+    compaction (`PreCompact`, its summary request in the gateway's window, `PostCompact`): the session recovered."""
+    _task, first, at = too_long(desk)
+    facts(
+        desk,
+        first,
+        compaction_started_at=at + timedelta(seconds=5),
+        compaction_finished_at=at + timedelta(seconds=40),
+    )
+    desk.hub.clock.advance(GRACE * 3)
+    keep_online(desk)
+    assert run(desk) == 0
+    assert desk.session(first)["state"] == "idle"
+
+
+def test_a_conversation_that_stays_too_long_is_ended_and_started_again(desk: Desk, published: MemoryPublisher) -> None:
+    """No compaction finished within the grace: the hub ends the session `context_overflow`, tells its device to
+    reconcile and starts the next attempt with the failed turn's instruction; that attempt restores no checkpoint of
+    the failed session (`context_refused` with the reason and the sessions to skip)."""
+    task, first, _at = too_long(desk)
+    desk.hub.clock.advance(GRACE - 1)
+    keep_online(desk)
+    assert run(desk) == 0
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    published.clear()
+    assert run(desk) == 1
+    found = mains(desk, task)
+    assert found[0][1:3] == ("failed", "context_overflow")
+    assert found[1][1:] == ("requested", None, "context_overflow")
+    assert reconciled(published) == [desk.session(first)["device_id"]]
+    assert desk.rows("SELECT redeliver_event_id IS NOT NULL FROM hub.session WHERE id = %s", first) == [(True,)]
+    assert run(desk) == 0  # ended once
+    desk.hub.clock.advance(max(recovery.BACKOFF_SECONDS) + 1)
+    keep_online(desk)
+    assert place(desk) == 1
+    refused = entry(desk, found[1][0])["context_refused"]
+    assert (refused["reason"], refused["sessions"]) == ("context_overflow", [first])
+
+
+def test_a_compaction_that_started_gets_its_own_grace(desk: Desk) -> None:
+    _task, first, at = too_long(desk)
+    facts(desk, first, compaction_started_at=at + timedelta(seconds=GRACE - 10))
+    desk.hub.clock.advance(GRACE + 1)
+    keep_online(desk)
+    assert run(desk) == 0  # the compaction runs
+    desk.hub.clock.advance(GRACE)
+    keep_online(desk)
+    assert run(desk) == 1  # it never finished
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["compacted_before", "no_failed_turn", "working", "device_away"],
+)
+def test_only_a_session_whose_conversation_stays_too_long_is_ended(desk: Desk, case: str) -> None:
+    _task, first, at = too_long(desk)
+    if case == "compacted_before":  # an older compaction does not count: the overflow came after it
+        facts(desk, first, compaction_finished_at=at - timedelta(seconds=1))
+    elif case == "no_failed_turn":  # an overflow the agent program got over within its turn
+        facts(desk, first, turn_failed_at=at - timedelta(seconds=1))
+    elif case == "working":
+        desk.walk(first, "working", device=placed(desk, first))
+    desk.hub.clock.advance(GRACE + 1)
+    if case != "device_away":
+        keep_online(desk)
+    ended = run(desk)
+    assert ended == (1 if case == "compacted_before" else 0)
+
+
+def test_a_session_that_changed_meanwhile_is_left(desk: Desk) -> None:
+    """`handle` reads the facts again under the lock: a compaction that finished after the candidates were read."""
+    task, first, at = too_long(desk)
+    facts(desk, first, compaction_finished_at=at + timedelta(seconds=1))
+    desk.hub.clock.advance(GRACE + 1)
+    with desk.hub.pool.connection() as connection:
+        assert not overflow.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+
+
+def test_the_job_runs_with_the_failover_jobs() -> None:
+    assert ("sessions.overflow", overflow.INTERVAL_SECONDS) in [
+        (job.name, job.interval_seconds) for job in failover_jobs.JOBS
+    ]

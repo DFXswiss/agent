@@ -27,8 +27,10 @@ offered as usual.
 `overflowed(session)` (ADR-064 section 1a): a checkpoint whose own session failed `context_overflow` - the provider
 refused its conversation as too long for the model's context window and no compaction finished before the turn ended
 - holds a conversation that no start can continue: it is offered to no main session, the entry names
-`context_refused {object_id, reason: "context_overflow"}`, and the runner starts a new conversation the same way
-(emergency path `context_overflow`: the task's messages and branch). Before, every new session of the task restored
+`context_refused {object_id, reason: "context_overflow", sessions}` - `sessions` the task's sessions that failed so
+(`overflowed_sessions`), none of whose checkpoints the runner may restore, cached ones included - and the runner
+starts a new conversation the same way (emergency path `context_overflow`: the task's messages and branch). The hub
+ends such a session itself (`agent_hub.sessions.overflow`). Before, every new session of the task restored
 the same too-long conversation and failed on its first turn (2026-12-10). A later checkpoint of a later session is
 newer and offered as usual - also to the platform's attempt that pinned the overflowed session's checkpoint
 (`agent_hub.sessions.recovery`): such a pin is passed over for the task's newest checkpoint.
@@ -58,6 +60,8 @@ MODEL_FAMILY = "model_family"
 CONTEXT_OVERFLOW = "context_overflow"
 """The failure reason of a session whose conversation no longer fit the model's context window, and the reason of
 `context_refused` for a checkpoint of such a session (module docstring)."""
+MAX_REFUSED_SESSIONS = 100
+"""The most sessions `context_refused.sessions` names (`contracts/api/device-state.response.json`)."""
 CAPACITY = "capacity_exhausted"
 """A session a device refused for lack of capacity never got to its restore (as `device_state._resume_from`)."""
 RESTORE_REPORTS = "restore_reports"
@@ -117,9 +121,20 @@ def overflowed(connection: Connection, session_id: str) -> bool:
     return row is not None and bool(row[0])
 
 
+def overflowed_sessions(connection: Connection, task_id: str) -> list[str]:
+    """The sessions of the task that failed `CONTEXT_OVERFLOW`, oldest first, at most `MAX_REFUSED_SESSIONS` (the
+    newest): `context_refused.sessions`, none of whose checkpoints the runner may restore (module docstring)."""
+    rows = connection.execute(
+        "SELECT id FROM (SELECT id, created_at FROM hub.session WHERE task_id = %s AND state = 'failed'"
+        " AND state_reason = %s ORDER BY created_at DESC, id DESC LIMIT %s) newest ORDER BY created_at, id",
+        (task_id, CONTEXT_OVERFLOW, MAX_REFUSED_SESSIONS),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
 def offered(
     connection: Connection, catalog: ModelCatalog, task_id: str, session_id: str, restore_object: object
-) -> tuple[dict[str, Any] | None, dict[str, str] | None]:
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """`(context, context_refused)` of a main session's device state entry: the checkpoint it may restore (the pinned
     one while complete, else the newest) with the `family` of its conversation when known, or None and `{object_id}`
     of the object it must not restore, with the reason `MODEL_FAMILY` when its conversation crossed families or
@@ -135,7 +150,8 @@ def offered(
     if crossed:
         return None, {"object_id": object_id, "reason": MODEL_FAMILY}
     if overflowed(connection, str(checkpoint["session_id"])):
-        return None, {"object_id": object_id, "reason": CONTEXT_OVERFLOW}
+        sessions = overflowed_sessions(connection, task_id)
+        return None, {"object_id": object_id, "reason": CONTEXT_OVERFLOW, "sessions": sessions}
     if refused(connection, task_id, object_id, session_id):
         return None, {"object_id": object_id}
     return checkpoint if family is None else {**checkpoint, "family": family}, None

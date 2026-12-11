@@ -1,5 +1,5 @@
 {
-  "summary": "The guest reports the guest error context_overflow and may end a session with the failure reason context_overflow.",
+  "summary": "The guest reports the guest error context_overflow; the shared failure reasons gain context_overflow, which only the hub sets.",
   "parts": [
     "contracts/common.json#/$defs/session_failure_reason",
     "contracts/guest/journal/record.json"

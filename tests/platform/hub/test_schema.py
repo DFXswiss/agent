@@ -429,6 +429,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outside_claim_position", BI),
         # ADR-818 section 5, migration 20261210100511_access_orders: the model a subagent asked for
         ("requested_model", T),
+        # ADR-064 section 1a, migration 20261210234751_context_overflow_fallback: the facts of a too-long conversation
+        ("overflow_at", TS),
+        ("compaction_started_at", TS),
+        ("compaction_finished_at", TS),
+        ("turn_failed_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [

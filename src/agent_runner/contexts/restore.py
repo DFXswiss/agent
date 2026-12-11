@@ -84,10 +84,10 @@ earlier start from this checkpoint failed), `model_family_changed` (the hub's `c
 conversation at once, `MODEL_FAMILY_LINE`; the same for a cached checkpoint of a session this device ended for that
 reason, `store.crossed`, or of one from before the binding whose model belongs to the other family than its access,
 whatever the hub offered, and for a conversation of the other family than the one the session is bound to,
-`_refuse`), `context_overflow` (the hub's `context_refused` names the reason `context_overflow`: the checkpoint's
-session failed because its conversation no longer fit the model's context window, ADR-064 section 1a - the session
-starts a new conversation at once, `CONTEXT_OVERFLOW_LINE`, and no cached checkpoint of that session is restored
-either). Never silent.
+`_refuse`), `context_overflow` (the hub's `context_refused` names the reason `context_overflow` and in `sessions` the
+sessions whose conversation no longer fit the model's context window, ADR-064 section 1a - no cached checkpoint of a
+session named there is restored either, so the session starts a new conversation, `CONTEXT_OVERFLOW_LINE`). Never
+silent.
 """
 
 from __future__ import annotations
@@ -413,6 +413,7 @@ class Restorer:
         entry = listed(env.sessions, session.id)
         try:
             ref = parse_ref(None if entry is None else entry.get("context"))
+            skipped = refused_sessions(entry)
         except wire.ResponseInvalid:
             return await self.fallback(session, request, "context_invalid")
         source = _source(session, entry)
@@ -427,12 +428,12 @@ class Restorer:
             # checkpoint of this session or of its source the hub does not hold (upload pending or refused), newer
             # than the refused one when this device has that one as well. The same for a checkpoint whose conversation
             # crossed provider families (ADR-791); a cached one of a crossed session or of the other family is left
-            # out by `_refuse` when it is chosen. A conversation the hub refused as too long for the model (ADR-064
-            # section 1a) is in every checkpoint of its session, cached newer ones too: none is restored
+            # out by `_refuse` when it is chosen. No cached checkpoint of a session the refusal names (`sessions`: the
+            # hub refuses every checkpoint of a session whose conversation no longer fit, ADR-064 section 1a)
             reason = refused_reason(entry)
             why = reason or "start_failed_at_hub"
             env.line(f"restore_skipped session_id={session.id} object_id={refused} reason={why}")
-            found = [] if reason == CONTEXT_OVERFLOW else await self.candidates(session, source, None)
+            found = await self.candidates(session, source, None)
             floor = max((item.key for item in found if item.object_id == refused), default=None)
             chosen = choose(
                 [
@@ -441,6 +442,7 @@ class Restorer:
                     if item.cached is not None
                     and item.cached.state != "committed"
                     and item.cached.session_id in (session.id, source)
+                    and item.cached.session_id not in skipped
                     and (floor is None or item.key > floor)
                 ]
             )
@@ -862,6 +864,19 @@ def _crossed_unbound(catalog: Any, found: Access) -> bool:
         return False
     family = _family(found)
     return family is not None and foreign(catalog, family, found[2])
+
+
+def refused_sessions(entry: Mapping[str, Any] | None) -> frozenset[str]:
+    """The desired entry's `context_refused.sessions`: the sessions none of whose checkpoints may be restored, cached
+    ones included (ADR-064 section 1a); empty when absent (an older hub, or a refusal without it). A malformed list is
+    `wire.ResponseInvalid`, like every malformed part of the desired state."""
+    found = None if entry is None else entry.get("context_refused")
+    value = found.get("sessions") if isinstance(found, Mapping) else None
+    if value is None:
+        return frozenset()
+    if not isinstance(value, list):
+        raise wire.ResponseInvalid("sessions")
+    return frozenset(wire.uuid_text(item, "sessions") for item in value)
 
 
 def refused_reason(entry: Mapping[str, Any] | None) -> str | None:

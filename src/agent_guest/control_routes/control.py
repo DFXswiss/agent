@@ -26,10 +26,7 @@ one of ``policy.STOP_ERRORS``. For a subagent session (``depth`` > 0) the transi
 calls every ``SUBAGENT_STOP`` callback of the ``control_routes`` modules (``callback(context, session_id)``, module
 order, checked when called; a failing callback is logged and changes nothing): the completion hook of RUN-11 (05 §13:
 the first Stop ends a subagent). The end of a turn also closes the session's compaction window (``turns.close``); a
-failed turn that ends while the gateway's overflow of the session is kept (the provider refused its conversation as
-too long, and no compaction finished since) ends the session ``failed`` with the reason ``context_overflow`` after the
-``idle`` record (``turns``, module docstring; not with the fault switch ``open``). The op answers the session state
-after the call.
+compaction the client starts after it sends its own ``PreCompact``. The op answers the session state after the call.
 """
 
 from __future__ import annotations
@@ -47,7 +44,6 @@ from agent_guest import contexts, delivery, registry, sessions, tmux
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
-from agent_guest.fault import guard_suppressed
 from agent_guest.policy import STOP_ERRORS
 from agent_guest.state import StateError
 
@@ -198,13 +194,9 @@ def turn_ended(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
         isinstance(claude_session_id, str) and _CLAUDE_ID_RE.fullmatch(claude_session_id)
     ):
         raise StateError("request_invalid")
-    overflowed = turns.close(context, session_id)
+    turns.close(context, session_id)
     ended = mark_idle(context, session_id, claude_session_id, stop_error)
-    if failed and overflowed and not guard_suppressed(context.config):
-        # the provider refused the conversation as too long and no compaction finished since: no later turn fits
-        # either, so the session ends visibly and the hub decides what follows (`turns`, module docstring)
-        sessions.manager(context).fail_running(session_id, turns.OVERFLOW)
-    elif ended and not failed and _subagent(context, session_id):
+    if ended and not failed and _subagent(context, session_id):
         _subagent_stopped(context, session_id, subagent_stop_handlers())
     return {"state": _live(context, session_id)}
 

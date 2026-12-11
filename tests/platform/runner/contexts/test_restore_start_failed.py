@@ -290,28 +290,37 @@ def test_a_checkpoint_of_a_session_served_across_families_is_never_restored(rig:
 
 def test_a_conversation_the_hub_refuses_as_too_long_is_never_restored(rig: Rig) -> None:
     """ADR-064 section 1a (2026-12-10: every new session of the task restored the same too-long conversation and
-    failed on its first turn): the hub refuses the newest checkpoint with the reason `context_overflow`. Not even a
-    pending cached checkpoint of the source is restored - it holds the same conversation -: a new conversation at
-    once, without a wait, with its own sentence and reason."""
+    failed on its first turn): the hub refuses the newest checkpoint with the reason `context_overflow` and names in
+    `sessions` the sessions none of whose checkpoints may be restored. The runner only executes that: a pending cached
+    checkpoint of such a session is not restored either - a new conversation at once, without a wait, with its own
+    sentence and reason. Without the list it keeps the rule of any refusal (a pending cached one of the source)."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
         sid = await ck.pk.add_session(state="idle")
-        await sealed(env, ck, sid)  # a pending checkpoint of the source the hub does not hold
+        own = await sealed(env, ck, sid)  # a pending checkpoint of the source the hub does not hold
         refused = forge(ck)
-        entry = {
-            "resume_from": sid,
-            "context_refused": {"object_id": refused, "reason": restore_module.CONTEXT_OVERFLOW},
-        }
-        ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(2)), **entry}]})
+        reason = {"object_id": refused, "reason": restore_module.CONTEXT_OVERFLOW}
+        unnamed = {"resume_from": sid, "context_refused": reason}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(2)), **unnamed}]})
+        assert (await start(ck))["restore"]["object_id"] == own  # the hub named no session: the runner decides none
+        named = {"resume_from": sid, "context_refused": {**reason, "sessions": [sid]}}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(3)), **named}]})
         sleeps = len(env.clock.sleeps)
-        request = await start(ck)
+        request = await start(ck, 3)
         assert "restore" not in request
         assert request["harness"]["context_markdown"].endswith(restore_module.CONTEXT_OVERFLOW_LINE)
         assert len(env.clock.sleeps) == sleeps
         assert await fallback_reasons(ck) == [restore_module.CONTEXT_OVERFLOW]
         assert any(f"object_id={refused} reason=context_overflow" in line for line in ck.lines)
-        assert restore_module.refused_reason(entry) == restore_module.CONTEXT_OVERFLOW
+        assert restore_module.refused_reason(named) == restore_module.CONTEXT_OVERFLOW
+        assert restore_module.refused_sessions(named) == frozenset({sid})
+        assert restore_module.refused_sessions(None) == frozenset()
+        # a malformed list is a malformed desired state: the reported emergency path `context_invalid`
+        bad = {"resume_from": sid, "context_refused": {**reason, "sessions": "all"}}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(4)), **bad}]})
+        assert "restore" not in await start(ck, 4)
+        assert (await fallback_reasons(ck))[-1] == "context_invalid"
 
     run(rig, body)
 

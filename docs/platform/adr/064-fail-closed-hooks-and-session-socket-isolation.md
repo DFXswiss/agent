@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-24)
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): a prompt typed into the pane is no forgery any more: the UserPromptSubmit hook accepts it as a turn without author (no acting person, no personal credential). Failing closed stays: with the hooks down nothing is accepted. The text below is the decision as it was.
-Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` hook the gateway forwards a request outside a confirmed turn with `tool_choice` `none` instead of refusing it, and a conversation that no longer fits even after compaction ends the session `context_overflow`, which the hub starts again with a new conversation.
+Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` hook the gateway forwards a request outside a confirmed turn with `tool_choice` `none` instead of refusing it and passes its answer on only without a tool call; the hub ends a session whose conversation stays too long `context_overflow` from the facts the device reports and starts it again with a new conversation.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§6](../KONZEPT.md#k-6), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -60,20 +60,36 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
   accepted prompt and the end of a turn close it as well. `turn.check` answers `{confirmed, compaction}`.
 - In the window, a request outside a confirmed turn that could make the agent act is forwarded with `tool_choice`
   `none` instead of refused; one with `mcp_servers` (provider-side tools; Claude Code's summary request has none) is
-  still refused. Section 1's reason holds unchanged: the model can call no tool in that answer, so a prompt the
-  platform did not confirm still never makes the agent act - and opening the window by a forged `PreCompact` hook
-  (only the session's own agent holds its token) gains nothing more than text. Outside the window an unconfirmed request
-  is refused exactly as before (`turn_unconfirmed`). The window lives in the control process only: after its restart
-  a compaction outside a turn is refused as before.
-- The gateway reports a provider answer whose message says the prompt is too long (`guest.error context_overflow`,
-  section 5) to the control process (op `turn.overflow`). A failed turn (`StopFailure`) that ends while such an
-  overflow is kept and no compaction finished since (`PostCompact` drops it) leaves a conversation the model no longer
-  takes: the guest ends the session `failed` with the reason `context_overflow` after the turn's `idle`, a fact of the
-  device like `oom`. The hub decides what follows (KONZEPT E-71): `context_overflow` is a cause of its automatic
-  attempt (ADR-371), which repeats the unfinished instruction, and no main session is offered a checkpoint of such a
-  session (`context_refused` with the reason `context_overflow`, `agent_hub.contexts.start_failures`): the runner
-  starts a new conversation (emergency path `context_overflow`: the task's messages and branch, ADR-072 section 7)
-  instead of restoring the same too-long one.
+  still refused. For an OpenRouter upstream the gateway also sets `provider.require_parameters` itself (a session's own
+  `provider` field stays refused): OpenRouter otherwise may route to a provider that drops `tool_choice` silently.
+  Section 1's reason holds unchanged, and it does not rest on the upstream alone: the gateway reads the answer of a
+  window request to its end before anything of it reaches Claude Code and passes it on only when it holds no content
+  block that calls a tool (`tool_use`, `server_tool_use`, `mcp_tool_use`) and every part of it could be read (an event
+  above 1 MiB or an answer above 16 MiB is not passed on); otherwise `502` and `turn_unconfirmed` (fail closed). So a
+  prompt the platform did not confirm still never makes the agent act - also when an upstream ignores `tool_choice` -
+  and opening the window by a forged `PreCompact` hook (only the session's own agent holds its token) gains nothing
+  more than text. The limit: such an answer reaches Claude Code only once it is complete (no streaming in the window),
+  and the check knows the tool-call block types of the Messages API named above. Outside the window an unconfirmed
+  request is refused exactly as before (`turn_unconfirmed`). The window lives in the control process only: after its
+  restart a compaction outside a turn is refused as before.
+- The device decides nothing about a conversation that stays too long ([KONZEPT E-71](../KONZEPT.md#e-71)). The
+  gateway journals the fact
+  `guest.error context_overflow` for a provider answer that says the prompt exceeds the context window (section 5;
+  the wordings of the Anthropic API and the subscriptions, "prompt is too long", "exceed context limit", and of
+  OpenRouter, "maximum context length is"); the hooks journal `PreCompact`, `PostCompact` and the turn's
+  `StopFailure`. The runner carries these facts as the audit `session.context_fact {fact}` (`overflow`,
+  `compaction_started`, `compaction_finished`, `turn_failed`); the hub stores their receive times on the session row.
+- The hub decides (`agent_hub.sessions.overflow`, job every 30 s): a session that is `idle`, had a failed turn at or
+  after its newest overflow and no compaction that finished after that overflow, and got no fact for 600 s since that
+  turn or a compaction started after it, is ended `failed` with the reason `context_overflow` (actor the hub, its device
+  told to reconcile). The grace lets the client compact after the failed turn, which it does: a compaction that
+  finishes in time leaves the session alone. `context_overflow` is a cause of the automatic attempt (ADR-371), which
+  repeats the failed turn's instruction, and no main session is offered a checkpoint of such a session: the device
+  state names `context_refused {object_id, reason: "context_overflow", sessions}`, `sessions` the task's sessions that
+  failed so, none of whose checkpoints the runner restores (cached ones included); the runner starts a new conversation
+  (emergency path `context_overflow`: the task's messages and branch, ADR-072 section 7) instead of the too-long one.
+  That new conversation starts with an empty workspace: what the old session did not commit or push is not carried
+  over (the guest restores a workspace only together with its conversation).
 
 ### 2. A failing hook path ends the session visibly
 - The decision hooks are `UserPromptSubmit`, `PreToolUse`, `Stop` and `StopFailure`. When the API process sees one of

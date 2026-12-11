@@ -5,8 +5,9 @@ Claude Code sends ``PreCompact`` before it compacts a conversation - by itself (
 arrives with a conversation near the end of the context window, or after the provider refused a request as too long)
 or for ``/compact`` - and waits for the answer, then sends its summary request; ``PostCompact`` follows a finished
 compaction. While the window is open the gateway forwards a request that is not part of a confirmed turn with
-``tool_choice`` ``none`` instead of refusing it (``gateway.Gateway.forward``), so the summary request goes out and its
-answer still cannot make the agent act (ADR-064 section 1). The addon calls the api.sock op ``turn.compaction`` and
+``tool_choice`` ``none`` instead of refusing it, and passes its answer on only without a tool call
+(``gateway.Gateway._gate``, ``gateway.Gateway._window_answer``), so the summary request goes out and its answer still
+cannot make the agent act (ADR-064 section 1a). The addon calls the api.sock op ``turn.compaction`` and
 returns no text; the answer to Claude Code stays ``{}``. A failure of the call is counted by ``hooks.py`` as
 ``guest.error hook_handler_failed``; the window then stays as it was (a compaction outside a turn is refused as before).
 """
