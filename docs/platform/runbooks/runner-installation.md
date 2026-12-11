@@ -205,7 +205,7 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 | `hub` | signed device state verifies with the pinned hub key | `hub_unreachable`, `response_unsigned`, `key_revoked`, `platform_root_mismatch`; warn `not_enrolled` |
 | `clock` | skew to the hub < 5 s | `skew_seconds` – fix NTP |
 | `textfile` | textfile directory writable or sink off | `textfile_unwritable` |
-| `operator_subscriptions` | off, or every token file of the operator's subscriptions readable (value: the count; `doctor` runs apart from the daemon and does not see a file the daemon marked used up, blocked or deferred, nor the shared subscriptions `sub-…` – those are in the runner log, `operator_pool_empty … skipped=…`) | warn `files_ignored`, `none_usable`, `dir_unusable` – [operator-subscriptions.md](operator-subscriptions.md) §3 |
+| `operator_subscriptions` | off, or every token file of the operator's subscriptions readable (value: the count of readable token files, nothing else: the runner marks no file used up, blocked or deferred any more – the hub keeps those limits, `hub.access_limit`, and shows them on "My subscriptions", ADR-818 §6 –, and `doctor` runs apart from the daemon, so it does not see the further subscriptions `sub-…` an access order names; a check of the daemon that refused an ordered access is in the runner log, `order_refused session_id=… seq=… reason=…`) | warn `files_ignored`, `none_usable`, `dir_unusable` – [operator-subscriptions.md](operator-subscriptions.md) §3 |
 | `test_mode` | `TEST_MODE=0` | warn `test_mode_on` – never in production |
 | `operator_github` | ok `off` (not set) or `usable`: the operator's GitHub token file passes the checks of every connect ([operator-github.md](operator-github.md)) | `missing`, `not_regular`, `owner`, `mode`, `unreadable`, `format` – fix the file as in the runbook |
 | `sync` | no operator marker | `device_revoked`, `sync_fatal`, `platform_stopped`, `org_stopped` (below) |
@@ -320,7 +320,9 @@ lose model access.
    files with every file in it, the operator's GitHub token file, the OpenRouter key file, the management key file,
    on a Mac controller the MDM connector with the credential it reads, and on a pool device with the CI controller the
    App key file `<base>/app.pem` of `agent-ci` together with its `app.key_file` entry in the controller's
-   configuration ([ci-controller.md](ci-controller.md)) (`rm -f <file>`, `rm -rf <directory>`), and check that `ls -d <each path of step 1>` answers "No such file or
+   configuration and every registry token `<base>/registry/<host>.json` of its build rules together with the
+   `registries` entry that names it ([ci-controller.md](ci-controller.md), "Build rule"; re-issue the token at the
+   registry afterwards, ADR-865 §5) (`rm -f <file>`, `rm -rf <directory>`), and check that `ls -d <each path of step 1>` answers "No such file or
    directory" for every one.
 4. Remove the login tools: as the runner account `<venv>/bin/python -m pip uninstall -y playwright` and
    `rm -rf <runner home>/ms-playwright`; as the administrator `sudo npm uninstall -g @anthropic-ai/claude-code` (from

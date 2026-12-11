@@ -217,7 +217,8 @@ export function UsageRow({ item }: RowProps<UsageItem>) {
         ) : (
           link
         )}
-        {!usage.own && (
+        {/* another owner's outside the workspace: the user's own use only (ADR-896 section 4) */}
+        {!usage.own && !usage.workspace && (
           <span className="text-xs text-gray-600" data-testid="subusage.row.foreign">
             {t('subusage.row.foreign')}
           </span>

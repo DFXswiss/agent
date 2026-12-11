@@ -27,3 +27,6 @@ Stunde als Balken" – a bar chart of the token use per hour on "My subscription
 Action `read.me.subscriptions.usage.hours` (group `read`), detail empty.
 
 No event, outbox or device-state change.
+
+Amended by SUB-WORKSPACE (ADR-896, 2026-12-10): the hours count everybody's use of the subscriptions the page lists,
+split into `lines` per category and provider.

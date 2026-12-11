@@ -890,9 +890,9 @@ def test_without_an_answer_from_github_the_check_is_repeated(
         budget.limit, budget.remaining, budget.reset = 5000, 999, github.clock() + 3600
         await turn_ends(r, sid, EXCUSE)
         assert await moved_target.check(deliverer, sid, items) == "unknown"
-        # no acting user of the last turn
+        # no owner of the task known (the person of the last turn plays no part, ADR-636)
         async with r.ok.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET turn_actor = NULL WHERE id = %s", (sid,))
+            await conn.execute("UPDATE runner.session SET credential_owner = NULL WHERE id = %s", (sid,))
         budget.remaining = 5000
         assert await moved_target.check(deliverer, sid, items) == "unknown"
         assert any(f"moved_target left session_id={sid} github=unknown" in line for line in r.ok.lines)

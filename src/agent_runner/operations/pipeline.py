@@ -6,19 +6,17 @@
 `operations`) and by a scan every `PERIOD_S`:
 
 1. **Checks** (`_check`): workgroup settings of the latest verified `settings.workgroup` event (defaults otherwise),
-   whether a GitHub identity may be available for the task owner (`github.identity.available`, KOR-47, ADR-628; the
-   acting user is `credentials.acting`'s, HOT-14: the person whose instruction started the turn, stamped at the
-   receipt, required for any personal connection, whose own account is used only when that person is the owner), the
-   task's commits, then the formal checks (`checks.check`), the type enabled on this device (an executor, and a
-   pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's pre-check (`extensions.PRECHECKS`;
-   any error other than `CheckFailed` is `upstream_error`, except `github.app.NotInstalled` - the company account's
-   GitHub App is not installed on the repository, ADR-681 - which is `repo_not_accessible` with the next step to
-   install it, `ops.not_installed`, held like every access refusal; every `github.*` pre-check first resolves the
-   identity the operation acts with, `github.identity`) and the attribution (`register.attribution`: the identity of a
-   `subagent.request`). The guest's `local_check:"rejected"` skips them: its error is binding. An operation that needs
-   a personal connection (`acting.needs`) without an acting user (prompts of more than one person in the turn, or none
-   known) is rejected at once with `github_not_connected` and `acting.NO_ACTOR`, and one of a session without a known
-   task owner with `identity.OWNER_UNKNOWN`: it never uses anybody's connection and is never held.
+   whether a GitHub identity may be available for the task (`github.identity.available`, KOR-47; the task owner's
+   records, `credentials.acting.identity_user`, KONZEPT E-72: the agent acts as the agent of its task, whoever started
+   the turn), the task's commits, then the formal checks (`checks.check`), the type enabled on this device (an
+   executor, and a pre-check for `extensions.NEEDS_PRECHECK`, else `unknown_type`), the type's pre-check
+   (`extensions.PRECHECKS`; any error other than `CheckFailed` is `upstream_error`, except `github.app.NotInstalled` -
+   the company account's GitHub App is not installed on the repository, ADR-681 - which is `repo_not_accessible` with
+   the next step to install it, `ops.not_installed`, held like every access refusal; every `github.*` pre-check first
+   resolves the identity the operation acts with, `github.identity`) and the attribution (`register.attribution`: the
+   identity of a `subagent.request`). The guest's `local_check:"rejected"` skips them: its error is binding. The
+   acting user of the turn (`operation.actor_id`) is only named in the audit (`triggered_by`); an operation without one
+   is checked and run like any other.
 
 0. **A move** (ADR-631, `sessions.moving`): an operation the gate of a cut decision or the leaving mark of a released
    session refused when it was recorded (`operations.journal`), or that the pipeline takes up while the task's gate is
@@ -30,7 +28,7 @@
 1a. **Hold** (`_hold`, KOR-25, 05-runner.md section 12 step 3): a `github.*` operation whose checks fail only with
    `github_not_connected` is not registered but held (state `received`, `held_*` columns of migration 0012): `until`
    = the request plus `HOLD_S`, and one `session.status` event `{state:"waiting", waiting_for:"github_connection",
-   operation_id, operation_type, repo?, for_user, until}` (`for_user`: the task owner, who is asked to connect, ADR-628;
+   operation_id, operation_type, repo?, for_user, until}` (`for_user`: the task owner, who is asked to connect;
    device-authored, workgroup scope of the session; only checked
    values: a known type, a repository of valid form, device times). Every scan checks it again, and a stored `github`
    credential of anyone wakes the pipeline at once (`credentials.cache.subscribe_stored`); when the check no longer
@@ -91,8 +89,8 @@
    operation).
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
    status, connection_of?, dedupe_tag?, result|error}`; `connection_of`: for a type that needs a personal connection,
-   the task owner - the only person whose connection its checks and executor used or could use, HOT-14; `dedupe_tag`:
-   the tag of the operation's registration when it had a dedupe slot), then the
+   the task owner - the only person whose connection its checks and executor used or could use, HOT-14, ADR-636;
+   `dedupe_tag`: the tag of the operation's registration when it had a dedupe slot), then the
    `operation_transition` (`succeeded`/`failed` with `result_event_id`), and the answer stored with the row; then `POST
    /v1/pending/{id}/answer`. A result that does not fit into an event (E8) ends `failed` `size_exceeded`. A result with
    `existing:true` (an open pull request found by the executor) is answered `status:"duplicate"` without `duplicate_of`.
@@ -142,7 +140,7 @@ from agent_runner.github import identity, ops, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.handover import runs as handed_runs
-from agent_runner.model import policy
+from agent_runner.model import orders, policy
 from agent_runner.operations import checks, drain, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -189,9 +187,8 @@ def _interrupted(op_type: str) -> OperationFailed:
 
 
 def _connection_of(op: Operation) -> dict[str, str]:
-    """`connection_of` of the result event (HOT-14, ADR-628): the task owner of a type that needs a personal connection
-    while an acting user instructed the turn - the only person whose connection its pre-checks and executor used or
-    could use (`acting.identity_user`); nothing otherwise."""
+    """`connection_of` of the result event (HOT-14, ADR-636): the task owner of a type that needs a personal
+    connection - the only person whose connection its pre-checks and executor used or could use; nothing otherwise."""
     user = acting.identity_user(op)
     if user is None or acting.needs(op.type) is None:
         return {}
@@ -561,7 +558,8 @@ class Pipeline:
         if any(name not in found.dedupe for name in NEEDS_PRECHECK.get(op.type, ())):
             raise CheckFailed("unknown_type", message="The operation type is not enabled on this device.")
         noted = await register.attribution(env.context, session, op, params)
-        return {"params": params, "dedupe": dict(found.dedupe), "data": {**profiled, **noted, **found.data}}
+        asked = self._child_model(op, params)
+        return {"params": params, "dedupe": dict(found.dedupe), "data": {**profiled, **noted, **asked, **found.data}}
 
     async def _checks(self, op: Operation) -> tuple[Operation, dict[str, Any] | None, dict[str, Any]] | None:
         """The (reloaded) operation, the local error and the checked parameters; None while the operation is held."""
@@ -578,17 +576,10 @@ class Pipeline:
             assert session is not None
             version = await self._github_version(op)
             ended = op.held and session.state in SESSION_ENDED
-            if acting.needs(op.type) is not None and op.actor_id is None:
-                # nobody (or more than one person) instructed the turn: no personal connection, never held; the log
-                # says why (FIX-02)
-                async with self.env.transaction() as conn:
-                    cause = await acting.unknown_cause(conn, session.id)
-                self.line(f"no_acting_user operation_id={op.id} session_id={session.id} {cause}")
-                error = CheckFailed("github_not_connected", message=acting.NO_ACTOR).error()
-            elif acting.needs(op.type) is not None and acting.identity_user(op) is None:
+            if acting.needs(op.type) is not None and acting.identity_user(op) is None:
                 # the session names no task owner: no identity to act with, never held (ADR-628)
                 self.line(f"no_task_owner operation_id={op.id} session_id={session.id}")
-                error = CheckFailed("identity_forbidden", message=identity.OWNER_UNKNOWN).error()
+                error = CheckFailed("identity_forbidden", message=acting.OWNER_UNKNOWN).error()
             elif ended or (
                 op.held_reason == "github_connection"
                 and op.held
@@ -687,8 +678,8 @@ class Pipeline:
 
     def _hold_reason(self, op: Operation, error: dict[str, Any] | None) -> str | None:
         """The waiting reason of a failed check: GitHub's quota when the client noted it, GitHub that did not answer
-        (`github_unavailable`), else the reason of the error's code for an operation with an acting user and a
-        known task owner (`HOLD_CODES`, ADR-628); None: not held."""
+        (`github_unavailable`), else the reason of the error's code for an operation of a task with a known owner
+        (`HOLD_CODES`; the owner is asked); None: not held."""
         found = self._quota_until.get(op.id)
         if error is not None and found is not None:
             return found[0]
@@ -830,10 +821,8 @@ class Pipeline:
             }
             if op.held_repo is not None:
                 body["repo"] = op.held_repo
-            # the person who can connect: the task owner, whose GitHub identities alone the operation may use (ADR-628)
-            owner = acting.identity_user(op)
-            # an operation without one is refused at step 1 and never held (`_hold_reason`)
-            assert owner is not None
+            owner = acting.identity_user(op)  # the person who can connect or release: the task owner (ADR-636)
+            assert owner is not None  # an operation without one is never held (`_hold_reason`)
             body["for_user"] = owner
             if op.held_next is not None:
                 body["next"] = op.held_next
@@ -1050,13 +1039,36 @@ class Pipeline:
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={state} error_code={error_code}")
+        await self._child_order_settled(op)
         return await self._reload(op.id)
+
+    async def _child_order_settled(self, op: Operation) -> None:
+        """The operation that asked for a child session ended (ADR-818 section 5): the order its registration answer
+        named for the child (`model.orders.remember`) is dropped unless a session of the child lives - then its start
+        took the order, and it is dropped once the device state lists the child or the child ended
+        (`model.orders.forget`). So an operation that ended without a session leaves no order behind whose record this
+        device would keep opening (`model.orders.records`, `model.operator.refresh_shared`)."""
+        child = op.child_session_id
+        if child is None:
+            return
+        async with store_session(self.env.db) as conn:
+            known = await session_records.get(conn, child)
+        if known is None or known.state in session_records.FINAL:
+            orders.drop(self.env.context, child)
 
     def _local_error(self, op: Operation) -> dict[str, Any] | None:
         if op.local_error is not None:
             return op.local_error
         error = (op.checked or {}).get("error")
         return error if isinstance(error, dict) else None
+
+    def _child_model(self, op: Operation, params: Mapping[str, Any]) -> dict[str, str]:
+        """`child_model` of the registration of a `subagent.request` that asks for a model, towards a hub that decides
+        the model access of the child for it (`register`, ADR-818 section 5); empty otherwise."""
+        model = params.get("model_id")
+        if op.type != "subagent.request" or not isinstance(model, str):
+            return {}
+        return {"child_model": model} if orders.obeys(self.env.desired) else {}
 
     async def _decide(self, op: Operation, decision: register.Decision) -> Operation:
         local = self._local_error(op)
@@ -1075,6 +1087,13 @@ class Pipeline:
                     # ADR-631 section 7: the child runs on another device, which the hub reaches for this device
                     known = datetime.fromtimestamp(self.env.wall(), UTC)
                     await subagent_remote.record(conn, op, decision.child_session_id, known)
+            if decision.child_session_id is not None and decision.child_access_named and not decision.child_elsewhere:
+                # the child starts here before a device state lists it: its order comes with this answer (ADR-818),
+                # and with it the model the hub decided that order for; a child placed on another device gets its
+                # order from that device's state
+                orders.remember(
+                    self.env.context, decision.child_session_id, decision.child_access, decision.child_model
+                )
             return await self._reload(op.id)
         if decision.state == "duplicate":
             async with self.env.transaction() as conn:
@@ -1291,6 +1310,7 @@ class Pipeline:
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={fields['state']} error_code={fields.get('error_code')}")
+        await self._child_order_settled(op)
         return await self._reload(op.id)
 
     # -- runs handed to another device (ADR-631 section 8) ---------------------------------------------------------

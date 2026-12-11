@@ -57,9 +57,9 @@ function Open({ card, task }: { readonly card: Card; readonly task: TaskRow }) {
       </Branch>
       {isOwner && (
         <div className={`flex flex-col gap-2 pl-[5ch] pt-2 ${CLAUDE_LINES}`}>
-          {access && card.next !== null && <AccessStep step={card.next} />}
+          {access && card.next !== null && <AccessStep step={card.next} releaseWg={task.wg_id} />}
           {!access && stale && <p data-testid="waiting.reconnect">{t('github.waiting.connection.reconnect')}</p>}
-          {!access && <GithubConnect />}
+          {!access && <GithubConnect releaseWg={task.wg_id} />}
         </div>
       )}
     </section>

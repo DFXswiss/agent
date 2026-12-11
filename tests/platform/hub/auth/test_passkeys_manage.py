@@ -22,6 +22,7 @@ from agent_hub.auth.ceremonies import credential_reference
 from agent_hub.errors import HubError
 from tests.platform.hub.auth.authenticator import FLAG_UP, Account, FakeBrowser, seed_invite
 from tests.platform.hub.conftest import HubHarness, SignedClient
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.stream.support import free_port, live_hub
 
@@ -214,6 +215,15 @@ def test_remove_a_passkey(browser: FakeBrowser, account: Account, client: Signed
     assert rows(hub, "SELECT slot FROM hub.identity_bundle WHERE user_id = %s ORDER BY slot", account.user_id) == [
         ("recovery",)
     ]
+    # rule E-66: the removed passkey's bundle is kept in row_history without its sealed content
+    slot = f"passkey:{b64url_encode(account.credential_id)}"
+    removed = [row for row in history(hub.pool, "identity_bundle", "delete") if row[1]["slot"] == slot]
+    assert [(row[3], row[4], "ct" in row[2]) for row in removed] == [("user", account.user_id, False)]
+    # the passkey row itself stays, marked removed; its removal is kept in row_history (the mark it replaced)
+    marked = rows(hub, "SELECT removed_at FROM hub.passkey WHERE credential_id = %s", account.credential_id)
+    assert marked == [(hub.clock(),)]
+    passkeys = [row for row in history(hub.pool, "passkey") if row[2].get("removed_at", "x") is None]
+    assert [(row[0], row[3], row[4]) for row in passkeys] == [("update", "user", account.user_id)]
     # the session certified by the removed passkey has ended
     refused = client.get("/v1/me")
     assert (refused.status_code, refused.json()) == (401, {"error": "key_revoked"})

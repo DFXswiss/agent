@@ -255,7 +255,7 @@ def test_retryable_failures_are_retried_with_2_8_30_seconds_then_fail_retryable(
         ]
         final = items[-1][1]
         assert (final["error_code"], final["retryable"]) == ("upstream_error", True)
-        # the executor ran with the acting user's connection (HOT-14): the result event names it, and it carries the
+        # the executor ran with the task owner's connection (ADR-636): the result event names it, and it carries the
         # operation's dedupe tag
         assert op.dedupe_tag == kit_.hub.requests[0]["dedupe"]["tag"]
         assert items[-2][1]["body"] == {

@@ -1,11 +1,12 @@
 # ADR-110: Sessions query the DFX production database through the debug endpoint with the platform's operation `dfx.debug` – the owner's sealed debug sign-in, released to workgroups, used by the device itself, read only
 
-Status: Proposed (2026-11-27)
+Status: Proposed (2026-11-27); amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72) point 3A): the release
+to a workgroup suffices, every turn of the owner's task uses it, not only the owner's own instructions.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `dfx.debug` is executed by the central executor, not by the runner on a platform device (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-19](../KONZEPT.md#e-19), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no
-- Summary: Sessions query the DFX production database through the debug endpoint: the owner's debug sign-in as the credential `dfx_debug` (the signature only on stdin, sealed under the owner's `CK`), released to workgroups, used by the device itself with the read-only operation `dfx.debug` (and the tool `dfx_debug`, the DTO of the dfx-debug CLI) only for the owner's own instructions; the JWT only in memory, no write (`poll` does not exist); the endpoint's refusals (allowlist, daily limit of persons read, kill switch `SupportDebug`) in plain words; audit `dfx.read` with table, filter shape and row count, never a value
+- Summary: Sessions query the DFX production database through the debug endpoint: the owner's debug sign-in as the credential `dfx_debug` (the signature only on stdin, sealed under the owner's `CK`), released to workgroups, used by the device itself with the read-only operation `dfx.debug` (and the tool `dfx_debug`, the DTO of the dfx-debug CLI) for every turn of the owner's tasks in a released workgroup (until ADR-636 only for the owner's own instructions); the JWT only in memory, no write (`poll` does not exist); the endpoint's refusals (allowlist, daily limit of persons read, kill switch `SupportDebug`) in plain words; audit `dfx.read` with table, filter shape and row count, never a value
 
 ## Context
 - The client (2026-11-27, DBG-01): "ich will eine agent session die zugriff auf debug hat". A person investigates DFX
@@ -51,13 +52,11 @@ signature nor the address nor the token reaches a session, a VM, an event, a log
 
 ### 3. Who may use it (E-31, A15)
 A query uses the sign-in only when, at the pre-check and again at the execution:
-- the session belongs to a task of the sign-in's owner (`session.owner_id`), and the person whose instruction
-  started the turn is that owner (`operation.actor_id`): another writer of a shared task and a turn of unknown origin
-  use nobody's sign-in (`rights_denied`). A continuation the platform writes itself for an interrupted turn (HOT-28,
-  `credentials.acting`) acts for the person of the turn it continues while that person still writes in the session's
-  workgroup (`credentials.acting.still_acting`, ADR-070 addendum): a continuation of the owner's own turn counts as
-  the owner's instruction and uses the sign-in; a continuation of another person's turn, of a turn without a person,
-  or of an owner who no longer writes in the workgroup does not;
+- the session belongs to a task of the sign-in's owner (`session.owner_id`; `rights_denied` when the owner is not
+  known). Who started the turn plays no part ([E-72](../KONZEPT.md#e-72) point 3A, ADR-636, which replaces the
+  earlier rule that only the owner's own instruction used the sign-in): a prompt of any writer of the task, a typed turn and a
+  continuation of the platform use the owner's released sign-in alike, and the release below is the owner's consent;
+  the person of the turn is named in the audit (`operation.actor_id`) only;
 - the owner's record verifies and opens on the device (`not_found` otherwise, naming the command that stores it);
 - its **sealed** release names the session's workgroup and the owner has explicit `read` or `write` access to that
   workgroup on the verified membership log now (`rights_denied` otherwise, naming the release command).
@@ -130,8 +129,8 @@ out forbids the tool and the type (`rights_denied`, ADR-094 §3).
 - The CLI in the work VM with the credentials injected: the signature and the token would sit in a VM (§10 point 3,
   ADR-099 §1).
 - Releasing the sign-in to every session of a workgroup like a mailbox: the sign-in is a person's access to production
-  data with a per-person daily limit; using it only for the owner's own instructions keeps the attribution of every
-  query to the person whose account the endpoint counts.
+  data with a per-person daily limit; using it only for the owner's own tasks keeps the attribution of every query to
+  the person whose account the endpoint counts (until ADR-636 also only for the owner's own instructions).
 - Copying the endpoint's allowlist into the runner's checks: it changes with the backend; the endpoint refuses
   precisely and the refusal reaches the session.
 - Reusing `agent-platform mailbox release` for the debug sign-in: it addresses a `mailbox` record by `--id` and keeps

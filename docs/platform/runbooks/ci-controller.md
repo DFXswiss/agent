@@ -178,6 +178,68 @@ owner raises it once:
 No restart is needed: the controller takes a new installation token at the latest after an hour, and the next token
 carries the new permission.
 
+### Build rule (the container images of DEV and STG, ADR-865)
+
+A build rule makes the controller build the image of every new head of a branch in a fresh CI VM and publish it at
+Docker Hub under the full commit SHA and a channel tag that the DEV or STG host follows (spec 16 §18.8). Production
+is never built this way: a rule on `main` or `master` is refused (`build_branch_production`), as is any name that is
+not the plain branch name (`refs/heads/main`, which GitHub resolves to `main`, `heads/main`, which Git resolves, `HEAD`,
+any case): write `build=develop>...`, never a ref.
+
+**Legacy path until ADR-538 P4**, like the App key: the registry token lies on the pool device, in the controller's
+own account, under the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller" (rule
+E-62). Do not put it on a further device.
+
+1. **Create the token at Docker Hub** (a person with the right to do so; the platform never creates or sees it):
+   - with an organization plan: Docker Hub → the organization → **Settings → Access tokens → Generate access token**;
+     description e.g. `agent CI <pool device>`, expiration as your policy requires, **Repository access**: only the
+     image repositories the build rules name (for example `example-org/example-api`), permission **Read & Write**,
+     nothing else; the username of `registry set` is the organization's name;
+   - without organization access tokens: a dedicated Docker Hub account that is a member only of a team with **Read &
+     Write** on exactly those repositories; with that account **Account settings → Personal access tokens → Generate
+     new token**, access permissions **Read & Write**; the username is that account's.
+   Copy the token once; it is shown only at its creation.
+2. **Name the rules** in the repository's `--repository` option (repeat `build=`, one per branch) and install:
+
+   ```sh
+   sudo <program> --config /var/agent-ci/config.json install \
+     --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>staging,release=staging>main,build=develop><namespace>/<image>:beta,build=staging><namespace>/<image>:stg'
+   ```
+
+   Install adds `images/` (the runner's, group of the controller, 0770) and `registry/` (the controller's, 0700) below
+   `/var/agent-ci`, `images` to the runner's `area.json` (restart the runner: `sudo launchctl kickstart -k
+   system/swiss.dfx.agent-runner`) and the entry `registries.registry-1.docker.io` (`credential_file`
+   `/var/agent-ci/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`) to the configuration. Optional
+   keys of the repository's entry in the configuration, set by hand: `build_size` (default `large`),
+   `build_max_bytes` (default 8 GiB) and `build_timeout_seconds` (default 3600).
+3. **Write the token** for the controller, from standard input (never as an argument, so it is in no shell history or
+   process list):
+
+   ```sh
+   sudo <program> --config /var/agent-ci/config.json registry set --host registry-1.docker.io --username <name>
+   ```
+
+   Paste the token and press Enter, then Ctrl-D. The command checks it once at Docker Hub's token service for every
+   image of the build rules (pull and push) and only then writes `/var/agent-ci/registry/registry-1.docker.io.json`
+   (owner `agentci`, 0600). It prints `agent-ci registry set: done (<n> image(s) checked, <file>)`; a refusal names its
+   code: `token_refused token unauthorized` (wrong username or token), `token_refused token denied` (the token lacks
+   pull and push on an image), `registry_unknown`, `registry_unused` (no build rule names an image there),
+   `credential_file_invalid` (the configuration names a file outside `/var/agent-ci/registry/`), `token_missing`.
+   Run it again to replace the token (for example after it expired).
+4. **Restart the controller** (`install --start`, step 6). Each poll reads the head of every rule's branch; a new head
+   shows `ci.build_queued rule=<index>`, then `ci.build_started rule=<index> check_id=<id> task_id=<fixed task>` and
+   `ci.build_ended rule=<index> outcome=published`. The head commit gets the status `agent/image` ("building", then
+   "published <image>:<sha12> and :<tag>"). After a restart the controller asks the registry first and builds nothing
+   that is already published (`outcome=unchanged` or `retagged`). A missing branch logs `ci.build_branch_missing
+   rule=<index>` once; `ci.publish_failed rule=<index> call=<call> reason=<reason>` names a failed call at the
+   registry. Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_builds_waiting`, `agent_ci_publish_errors_total`.
+
+**Strip check** (ADR-865 §5; `doctor`'s `hardware_only` cannot see the file): with the strip of the device
+([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device) step 3) delete
+`/var/agent-ci/registry/*.json` and the `registries` entry, check that `sudo ls -A /var/agent-ci/registry` prints
+nothing, and re-issue the token at Docker Hub (delete the old one there). `agent-ci uninstall --purge` removes the
+token files the configuration names; a plain `uninstall` keeps them and names `/var/agent-ci/registry` as kept.
+
 ## 3. Create the app (controller account)
 
 ```sh
@@ -349,7 +411,8 @@ no live log. Who may read the task reads the page; nobody else.
   session opened (on any pool device) that is no draft or carries the label `ci`, `/var/agent-ci/log/agent-ci.log`
   shows, in this order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>` (`k` its light
   checks) and the line of its audit row (`ci.audit number=<n> target=<target> stage=accepted`, or `ci.audit_failed`
-  when the call failed), `ci.check_started number=<n> check=<name> check_id=<id>` and
+  when the call failed), then - while its Review 1 comment is missing - nothing more (ADR-902, §11), then
+  `ci.review_found number=<n> source=runner|github`, `ci.check_started number=<n> check=<name> check_id=<id>` and
   `ci.check_ended number=<n> check=<name> state=passed` with the line of its audit row
   (`ci.audit number=<n> target=<target> stage=ended`). A head whose checks are all heavy shows
   `ci.head_without_started_checks number=<n> heavy=<k> light=1` instead. After a manual command (§11):
@@ -390,8 +453,8 @@ sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 Run uninstall with the installer's interpreter, not with `<program>`: it removes the program environments.
 It removes exactly what install recorded in `/var/db/agent-ci/install.json` (also after an install that failed
 half-way: run `install` again or `uninstall` directly), the program environments and `/usr/local/agent-ci` included,
-and names every directory it kept because it still holds files (the app key
-stays unless `--purge` is given). The GitHub App itself is uninstalled or deleted by an owner in the organisation's
+and names every directory it kept because it still holds files (the app key and the registry tokens of the build
+rules stay unless `--purge` is given). The GitHub App itself is uninstalled or deleted by an owner in the organisation's
 settings.
 
 ## 9. One status per head instead of one per check
@@ -463,7 +526,7 @@ section 6). After that decision:
 
 To switch off, remove the repository's entry (no new `agent/ci`; a head that already shows `pending` needs a new push).
 
-## 11. The CI start rule and the manual start of heavy checks (ADR-889)
+## 11. The CI start rule and the manual start of heavy checks (ADR-889, ADR-902)
 
 The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.md "CI start rule"):
 
@@ -471,11 +534,19 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   tests without a service, database, browser or Docker build, normally under about five minutes) or `"kind": "heavy"`
   (everything else; a check without `kind` is heavy). A controller older than this rule refuses `kind` (the status
   `agent/ci` reads "invalid at /checks/0"): deploy the controller before a repository's file names kinds.
+- **No CI before Review 1** (ADR-902): no check of a pull request head, light or heavy,
+  starts before the defect-free Review 1 comment of exactly that head exists (the same detection as for the heavy
+  checks: the runner's record of this device, `ci.review_found source=runner`, else the A38 guard's count at GitHub,
+  `source=github`). Until then its status reads "waiting for the defect-free Review 1 comment of this head" and the head's
+  page shows `held`; no VM is asked for. The label `ci` does not lift that hold, and a new head needs its own Review 1
+  comment. Only a release rule's pull request is not held (`rule=release_rule`).
 - A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.
-- The label `ci` (any case) or a pull request that is no draft starts the light checks of the current head, on the next
-  poll; a release rule's pull request too. They run once per head: leaving draft never restarts a light check the head
-  already ran under `ci`. On GitHub, leaving draft starts no workflow run (the light workflows have no
-  `ready_for_review` type).
+- A pull request that is no draft, or a draft with the label `ci` (any case), queues the light checks of the current
+  head on the next poll; they start once the head's Review 1 comment exists (a release rule's pull request: at once).
+  They run once per head: leaving draft never restarts a light check the head already ran. The controller polls, so
+  the label `ci` and the Review 1 comment may come in either order here; on GitHub the order is binding (label first,
+  then the comment; ADR-902). On GitHub, leaving draft
+  starts no workflow run.
 - A heavy check that no command ordered has no run, so it posts no status at all: neither its `agent/<name>` nor a
   `pending` in `agent/ci` (the aggregate counts only the checks with a run), and the guard's "every status `success`"
   rule for Ready is not held by it.
@@ -492,33 +563,54 @@ explicit order - comments on the pull request, on a line of its own:
 ```
 
 The first form starts every heavy check of the base's `.agent/ci.json` on that head, the second the named checks
-(light ones too). The SHA must be the pull request's current head (`gh pr view <n> --json headRefOid`); a command for
-an older head is dropped (`ci.order_dropped number=<n> reason=not_the_head`). The account must be a person's
+(light ones too). The SHA should be the pull request's current head (`gh pr view <n> --json headRefOid`); a command for
+another head starts nothing while that head is not the current one (`ci.order_dropped number=<n> reason=not_the_head`,
+logged once), but it is read again every poll and applies once that head is the head again (a push back, or a head
+pushed after the poll listed the pull requests); there is no bound other than the newest 100 comments. The account must be a person's
 (`user.type` `User`, never a bot or an app) with the collaborator permission `admin` or `write` (`maintain` answers
 `write`); other comments are ignored. The controller reads the newest 100 comments of each repository once per poll,
 so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
-(push a new commit to run it again).
+(push a new commit to run it again). A light check the command names runs also on a draft without the label `ci`, also
+one that waits there already (queued, or stopped when the pull request became such a draft).
+
+When a pull request becomes a draft without the label `ci`, a light check of it that runs and that no command ordered
+is stopped in the runner (`ci.check_paused number=<n> check=<name> check_id=<id>`, a `cancel` with reason `stopped`,
+audited `ended` `cancelled`/`stopped`); its status says "waiting for the label ci or ready for review". The label `ci`
+or ready for review starts it again under the key `<repo>#<n>@<sha>/<digest>/<name>#<k>` (`k`: how often it was
+stopped), so the runner never joins the stopped check.
 
 Every heavy check that has a run on a head gets its own status `agent/<name>` on GitHub, in every setting of `statuses`
 (§9), also `aggregate`.
 
-**After a restart of the controller** (an update, `launchctl kickstart`): the heads live in memory only. The controller
-applies again every command among the newest 100 comments of the repository that names a current head
-(`ci.order number=<n> ...` once more): the heavy check comes back into the head's runs and into `agent/ci` under the
-same key, the runner joins the check it still knows, and one that ran during the restart gets its final status. A
-command that is no longer among the newest 100 comments (on a busy repository a few hours) is not read again. A heavy
-check that was still running then comes back from the ledger (`open-heads.json` in the spool, the heads with open checks): the
-restarted controller follows it again and it ends with its result. One that had ended is not in the ledger: the
-restarted controller then starts the head's light checks alone, and `agent/ci` reports them alone - after they passed a
-`success` ("1 of 1 passed") under the same digest. The heavy check's own `agent/<name>` from before the restart stays on
+**After a restart of the controller** (an update, `launchctl kickstart`): a replay never starts a check again; only a
+new comment does. The ledger (`open-heads.json` in the spool) keeps every handled command (`orders`: comment ID, head
+and names) as long as the read of the newest 100 comments returns it - also while the pull request is closed or its
+head is pushed over, since a reopen or a push back makes that head current again - and every command not applied yet
+(`pending`); the restarted controller skips the comments it names (no `ci.order` line for them) and applies the
+pending ones once. A heavy check that was queued
+or running at the restart comes back from the ledger's heads (the heads with open checks), also on a draft without the
+label `ci`: the restarted controller follows it again and it ends with its result (`ci.orphan_resumed`). One that had
+ended is not started again, also when the runner no longer knows its key: the restarted controller starts the head's
+light checks alone, and `agent/ci` reports them alone - after they passed a `success` ("1 of 1 passed") under the same
+digest. The heavy check's own `agent/<name>` from before the restart stays on
 the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
 digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says. A repository that
 requires only `agent/ci` in its GitHub branch protection does not see that `agent/<name>`; there only the merge gate of
-`github.merge` holds it. To run the heavy check again, post the command again. A command for an older head is dropped as
-before. If the runner restarted as well, it no longer knows the check, and the heavy check runs again for the same head.
-A command posted while the controller was stopped takes effect at its next poll if it is still among the newest 100
-comments; otherwise post it again. GitHub Actions' heavy suites start separately with
+`github.merge` holds it. To run the heavy check again, post the command again. A command for another head applies once
+that head is the head again, as above. A ledger that was lost or unreadable (`ci.ledger_invalid`) knows no handled
+command: then the commands among the newest 100 comments apply once more. A command posted while the controller was
+stopped takes effect at its next poll if it is still among the newest 100 comments; otherwise post it again.
+`ci.order_unjudged comment=<id>` (once per comment and start; `unknown` for a comment without an ID) names a comment
+among the newest 100 whose fields do not have GitHub's shape (for example `user: null`): the controller cannot tell
+whether it is a command, so while it is read, the other commands still apply, but no handled command is forgotten and
+a repository still seeding stays seeding and applies nothing; it clears by itself once 100 newer comments push it out.
+
+**The first start after the deploy of #900** finds a ledger without `orders` (written before #895): the first
+successful and complete read of the comments of each repository marks every command it returns handled without
+applying it (`ci.orders_seeded commands=<n>`), so the deploy starts no check again; until then the repository stays
+seeding, also across restarts, and applies no command. A command posted shortly before that start, whose checks had not
+started yet, is not applied either: post it again. GitHub Actions' heavy suites start separately with
 `gh workflow run <workflow>.yml --ref <branch>` (CONTRIBUTING.md, "Heavy test suites").
 
 **The merge gate** (spec 16 §18.1 step 7) requires every light check, and a heavy check only when it ran for the head

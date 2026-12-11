@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from agent_hub.outbox.bodies import QuotaBody
+from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter, window
 
@@ -67,7 +68,7 @@ def test_a_duplicate_is_recognised_at_the_next_measurement(meter: Meter) -> None
     shared = _further(meter, admin, [meter.desk.org])
     own = _primary(meter, writer)
     found = meter.state(meter.low)["subscriptions"]
-    assert (found["api"], found["duplicates"]) == (5, [])
+    assert (found["api"], found["duplicates"]) == (6, [])
     # the copy is measured first: nothing to compare yet
     assert _measure(meter, writer, REF) == ("ok", None)
     assert _rows(writer) == {own: (True, False)}
@@ -81,6 +82,11 @@ def test_a_duplicate_is_recognised_at_the_next_measurement(meter: Meter) -> None
     assert _rows(writer) == {own: (True, True)}
     assert _measure(meter, writer, OTHER) == ("ok", None)
     assert _rows(writer) == {own: (True, False)}
+    # rule E-66: the replaced account of the copy is kept in row_history (by its owner)
+    replaced = [row for row in history(meter.hub.pool, "subscription_account") if row[4] == writer.id]
+    assert [(row[0], row[1], row[2].get("account_ref")) for row in replaced] == [
+        ("update", {"credential_id": own}, REF)
+    ]
     assert meter.state(meter.low)["subscriptions"]["duplicates"] == []
 
 

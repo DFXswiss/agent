@@ -141,8 +141,7 @@
           "type": "string",
           "enum": [
             "verified",
-            "unverifiable",
-            "unloaded"
+            "unverifiable"
           ]
         },
         "measured_at": {

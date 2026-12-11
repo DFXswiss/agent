@@ -26,10 +26,9 @@ differently on the same tip was never told.
    is never reported to the hub and never sealed for it (the hub keeps state and notices per link of a task, and this
    task has none); a failed session of such a task is not started again for it.
 2. **State**: per link, with the identity the task's operations use (as the keeper, `keeper._client_data`: one of the
-   task or of its owner, ADR-628, while the owner still writes in the workgroup, else `owner_gone`), acting for the
-   person of the session's last turn while that person still writes in the workgroup (`acting.still_acting`), else for
-   the person sealed into a notice the hub relays for the link while that person does (`_reader`; a read needs such a
-   person, the owner as such is none, HOT-14; neither: `actor_gone`, no connection is used), scoped to the
+   task or of its owner, ADR-628), acting for the task owner while the owner still writes in the workgroup
+   (`acting.writing_owner`, KONZEPT E-72, ADR-636: the person of the last turn plays no part; else `owner_gone`, or
+   `no_owner` while the owner is not known, and no connection is used), scoped to the
    repository with `contents: read` (`ops.on_repo`, a company App's token, ADR-681): one read of the pull request
    (`GET /pulls/{n}`, answered `304` while unchanged) and, for a conflict, of its base tip: `merged` or `closed` when
    it ended,
@@ -61,9 +60,8 @@ differently on the same tip was never told.
 4. **Delivery** of a row that was not told, by the state of the session:
    - `idle`, `suspended`: the keeper's round that follows hands it over (`keeper._settled`), exactly as its own notices;
      the watch hands it over itself (`_hand`, resumed when suspended) where the keeper does not: a pull request the task
-     only continues (step 1a), a session whose last turn has no person who still writes in the workgroup (the keeper
-     skips it, `no_actor`/`actor_gone`; `_watch_tells`), and a pull request whose head branch is protected in the
-     workgroup (the keeper leaves it alone, `keeper._keep`);
+     only continues (step 1a; `_watch_tells`) and a pull request whose head branch is protected in the workgroup (the
+     keeper leaves it alone, `keeper._keep`);
    - `working` and the start states after the agent came up (`agent_starting`, `prompt_delivering`): handed to the
      guest at once (`_hand`). The guest holds a prompt of a working session until the turn ends and meanwhile tells the
      agent with every tool answer to end its turn (`agent_guest.waiting`, #498): the turn is never interrupted and the
@@ -77,10 +75,11 @@ differently on the same tip was never told.
      (`crypto.prnotice.seal_notice`, with the person of the session's last turn while that person still writes in the
      workgroup, else none) and reported (`notice`); the hub keeps it and starts a new main session of the open task
      where the platform may (`agent_hub.contexts.watch`). The device that gets that session hands it over (`relayed`).
-   A notice acts for the person of the session's last turn, else - for a session without one, such as one the hub
-   started - for the person sealed into a notice the hub relays for the link, also when its conflict changed since
-   (`_acting`). Every hand-over re-checks the person it acts for (`acting.still_acting` in `_hand`, as the keeper's
-   `notify`): a person who no longer writes in the workgroup is acted for by nobody, the notice still arrives.
+   A notice is attributed to the person of the session's last turn, else - for a session without one, such as one the
+   hub started - to the person sealed into a notice the hub relays for the link, also when its conflict changed since
+   (`_acting`); the name is attribution in the audit only, the notice's turn acts with the task's access (ADR-636).
+   Every hand-over re-checks that person (`acting.still_acting` in `_hand`, as the keeper's `notify`): a person who
+   no longer writes in the workgroup is named by nobody, the notice still arrives.
    A notice counts as told only once the session's agent took it (`_accepted`: its platform prompt is accepted); until
    then it is handed over and not handed again (one prompt ID per row, `keeper.prompt_id`, also for a relayed notice).
    One prompt ID carries one text - the guest refuses the same ID with another text (`id_conflict`) -: the watch
@@ -102,9 +101,9 @@ differently on the same tip was never told.
    session; it carries the prompt ID of the conflict's row and the text the round built for that row (`Found.text`;
    the sealed text only when the round built none), so it and the round's own notice (same text, same person) are one
    notice, told once whichever goes first; a resolved or newer conflict leaves it alone (the
-   hub drops it on the round's report). It is opened with the workgroup key, acts like every notice of the round
-   (`_acting`: the person of the session's last turn, else the person sealed into it; re-checked) and is reported as
-   told in the link's own item once the session's agent took it (the hub keeps it until then).
+   hub drops it on the round's report). It is opened with the workgroup key, is attributed like every notice of the
+   round (`_acting`: the person of the session's last turn, else the person sealed into it; re-checked) and is
+   reported as told in the link's own item once the session's agent took it (the hub keeps it until then).
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -453,8 +452,8 @@ async def _hand(deliverer: Any, session_id: str, prompt_id: str, text: str, acto
             if row is None:
                 return False
             async with env.transaction() as conn:
-                # the person the notice acts for only while that person still writes in the workgroup (as the
-                # keeper's `notify`); otherwise the notice still arrives and its turn acts for nobody
+                # the person the notice is attributed to only while that person still writes in the workgroup (as
+                # the keeper's `notify`); otherwise the notice still arrives and its audit names nobody (ADR-636)
                 acts = await acting.still_acting(env.context, conn, session_id, actor)
                 await acting.continuation(
                     conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=keeper.CAUSE
@@ -646,21 +645,14 @@ async def _conflict_row(
 
 async def _actor(env: SessionEnv, session_id: str) -> str | None:
     """The person of the session's last turn while that person still writes in the session's workgroup
-    (`acting.still_acting`, as the keeper); None otherwise."""
+    (`acting.still_acting`), for the attribution of a notice only (step 4, ADR-636); None otherwise, and None for a
+    typed turn (`acting.typed_turn`): its person is the attached writer, a guess, which a notice the watch hands or
+    seals for the hub never names - its turn would not be typed, so the guess would be named as a co-author and passed
+    on (ADR-636 point 5); such a notice is attributed to nobody and acts for the task owner, as the keeper's."""
     async with env.transaction() as conn:
+        if await acting.typed_turn(conn, session_id):
+            return None
         return await acting.still_acting(env.context, conn, session_id, await acting.turn_actor(conn, session_id))
-
-
-async def _reader(env: SessionEnv, session: LocalSession, relay_actor: str | None = None) -> str | None:
-    """The person the read of the pull request acts for (step 2): the person of the last turn (`_actor`), else the
-    person sealed into a notice the hub relays for the link (the person a session the hub started acts for) while
-    that person still writes in the workgroup; None when neither may act. Never the task's owner as such: a read
-    needs a person a turn acts for (HOT-14, ADR-070); the identity it opens is the task's or its owner's (ADR-628)."""
-    found = await _actor(env, session.id)
-    if found is not None or relay_actor is None:
-        return found
-    async with env.transaction() as conn:
-        return await acting.still_acting(env.context, conn, session.id, relay_actor)
 
 
 async def _notice(
@@ -745,24 +737,23 @@ def _seal(link: Link, *, actor: str | None, conflict: str, text: str, short: str
         return seal(short)
 
 
-def _watch_tells(link: Link, session: LocalSession, actor: str | None) -> bool:
+def _watch_tells(link: Link, session: LocalSession) -> bool:
     """The watch tells the session itself (step 4): in `HELD` or ended, and an idle or suspended one the keeper does
-    not tell - of a pull request the task only continues (the keeper does not watch it, step 1a), or without a person
-    of its last turn who still writes in the workgroup (`actor` None: the keeper skips such a session, `no_actor` or
-    `actor_gone`); the keeper tells every other session."""
-    active = session.state in keeper.ACTIVE and (link.local_only or actor is None)
+    not tell - of a pull request the task only continues (the keeper does not watch it, step 1a); the keeper tells
+    every other session, whoever started its last turn (it acts for the task owner, ADR-636)."""
+    active = session.state in keeper.ACTIVE and link.local_only
     return session.state in HELD | ENDED or active
 
 
-async def _acting(env: SessionEnv, session_id: str, relay_actor: str | None) -> tuple[str | None, str | None]:
-    """`(actor, acts)`: the person of the session's last turn who still writes in the workgroup (`_actor`, what the
-    keeper acts for), and the person a notice of this round acts for - that one, else the person sealed into a notice
-    the hub relays for the link (a session the hub started has no turn of its own yet, step 6), re-checked."""
+async def _acting(env: SessionEnv, session_id: str, relay_actor: str | None) -> str | None:
+    """The person a notice of this round is attributed to (the audit only, ADR-636): the person of the session's last
+    turn who still writes in the workgroup (`_actor`), else the person sealed into a notice the hub relays for the
+    link (a session the hub started has no turn of its own yet, step 6), re-checked; None when neither does."""
     actor = await _actor(env, session_id)
     if actor is not None or relay_actor is None:
-        return actor, actor
+        return actor
     async with env.transaction() as conn:
-        return None, await acting.still_acting(env.context, conn, session_id, relay_actor)
+        return await acting.still_acting(env.context, conn, session_id, relay_actor)
 
 
 ACCEPTED = (
@@ -859,7 +850,7 @@ async def _deliver(
     clean_since: datetime | None = None,
 ) -> None:
     """Steps 3 and 4 for a link GitHub reports as conflicting; `relay_actor` is the person sealed into a notice the hub
-    relays for the link (step 6), whom this round's notice acts for when the session has no person of its own
+    relays for the link (step 6), to whom this round's notice is attributed when the session has no person of its own
     (`_acting`) - the round's notice of a conflict and the relayed one carry the same prompt ID, text and person, so
     whichever goes first is the one; `keeper_skips`: the keeper leaves this pull request alone (its head branch is
     protected in the workgroup), so the watch tells an idle or suspended session itself; `clean_since`: when the pull
@@ -872,8 +863,8 @@ async def _deliver(
     base_sha = await merge_base._tip(client, item.repo, base_ref)
     found.base_sha = base_sha
     found.conflict_key = prnotice.conflict_key(link.mac, base_sha=base_sha, head_sha=head["sha"], tag=link.tag)
-    actor, acts = await _acting(env, session.id, relay_actor)
-    tells = _watch_tells(link, session, actor) or (keeper_skips and session.state in keeper.ACTIVE)
+    acts = await _acting(env, session.id, relay_actor)
+    tells = _watch_tells(link, session) or (keeper_skips and session.state in keeper.ACTIVE)
     row = await _conflict_row(env, client, item, base_sha, head["sha"], keeper_tells=not tells, clean_since=clean_since)
     if row is None:
         found.state = CHECKING  # nothing to tell yet (`_conflict_row`): reported once there is
@@ -955,24 +946,20 @@ async def _deliver(
         _line(env, f"told session_id={session.id} state={session.state}")
 
 
-async def _scope(
-    env: SessionEnv, link: Link, relay_actor: str | None = None
-) -> tuple[LocalSession, Any, Any, Any] | None:
+async def _scope(env: SessionEnv, link: Link) -> tuple[LocalSession, Any, Any, Any] | None:
     """The link's session, the operation scoped to its repository, the identity's data and the workgroup's settings
-    (step 2); None for a session this device does not hold or a repository outside the workgroup's list;
-    `Skip("actor_gone")` when nobody may act in the session's workgroup and `Skip("owner_gone")` when the task owner,
-    whose identities the read uses (ADR-628), no longer writes there, as the keeper's round (no connection is used)."""
+    (step 2); None for a session this device does not hold or a repository outside the workgroup's list. The read acts
+    for the task owner while the owner still writes in the session's workgroup (`acting.writing_owner`, as the keeper's
+    round, ADR-636: the person of the last turn plays no part); otherwise `Skip("owner_gone")`, or `Skip("no_owner")`
+    while the owner is not known, and no connection is used."""
     async with env.transaction() as conn:
         session = await records.get(conn, link.session_id)
-        owner_acts = session is not None and await keeper.owner_writes(env.context, conn, session)
+        owner = None if session is None else await acting.writing_owner(env.context, conn, session)
     if session is None:
         return None
-    reader = await _reader(env, session, relay_actor)
-    if reader is None:
-        raise keeper.Skip("actor_gone")
-    if not owner_acts:
-        raise keeper.Skip("owner_gone")
-    operation, data, settings = await keeper._client_data(env, session, reader)
+    if owner is None:
+        raise keeper.Skip("owner_gone" if acting.task_owner(session) is not None else "no_owner")
+    operation, data, settings = await keeper._client_data(env, session, owner)
     if not settings.allows(link.repo):
         return None
     # the watch only reads: a company App's token for exactly this repository with `contents: read` (ADR-681)
@@ -1003,7 +990,7 @@ async def _link_round(
     """Steps 2 to 4 for one link; None when nothing could be read this round. `relaying`: a notice the hub relays waits
     for the link (step 6), so a conflict's round builds its row's notice text for it (`Found.text`)."""
     env: SessionEnv = deliverer.env
-    scope = await _scope(env, link, relay_actor)
+    scope = await _scope(env, link)
     if scope is None:
         return None
     session, scoped, data, settings = scope
@@ -1122,7 +1109,7 @@ async def relayed(deliverer: Any, link: Link, notice: dict[str, Any], found: Fou
     sealed_actor, _conflict, text = opened
     # the person of the session's last turn first, as every notice of the round (`_acting`): a person who wrote in the
     # task since the notice was sealed drives the session
-    _actor_now, acts = await _acting(env, link.session_id, sealed_actor)
+    acts = await _acting(env, link.session_id, sealed_actor)
     # the prompt ID of the keeper row of this conflict, as the round's own notice: whether the agent took it stays
     # readable when the head moves with the same files (`_accepted`)
     item = keeper.Candidate(link.session_id, link.repo, link.number, found.fork, link.task_id)

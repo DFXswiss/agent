@@ -52,5 +52,18 @@
       "created_at": "2026-11-21T12:00:30.000Z"
     }
   ],
-  "sessions_cut": false
+  "sessions_cut": false,
+  "totals": {
+    "sessions": 2,
+    "models": [
+      {
+        "model": "claude-fable-5-2",
+        "count": 1
+      },
+      {
+        "model": "claude-opus-5-5",
+        "count": 1
+      }
+    ]
+  }
 }

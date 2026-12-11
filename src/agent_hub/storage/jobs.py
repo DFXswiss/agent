@@ -1,8 +1,9 @@
 """Jobs of the storage area (ADR-027 section 4; HOT-37, ADR-111).
 
-- `storage.context_retention` (hourly): deletes the checkpoints of tasks closed more than
-  `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago (`agent_hub.storage.contexts`), at most `RETENTION_BATCH` objects per pass, one
-  object per transaction. A pass logs what it removed (`storage.context_retention objects=… bytes=…`).
+- `storage.context_retention` (hourly): moves the checkpoints of tasks closed more than
+  `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago out of the live tables into their archives (`agent_hub.storage.contexts`; rule
+  E-66), at most `RETENTION_BATCH` objects per pass, one object per transaction. A pass logs what it moved
+  (`storage.context_retention objects=… bytes=…`).
 - `storage.textfile` (every minute): writes `agent_hub.prom` with the database size per active task and the data
   volume's size and free bytes for the host's node_exporter (`agent_hub.storage.textfile`), only while
   `AGENT_HUB_TEXTFILE_DIR` is set.

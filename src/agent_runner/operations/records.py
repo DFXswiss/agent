@@ -32,10 +32,10 @@ checked repository of its `session.status` `waiting` event, if any),
 `held_until` (the request plus 15 min), `held_notified_at` (when its `waiting` event was written), `held_ended_at`
 (when the hold ended: the task owner connected, the session ended, or `held_until` passed) and `held_credential`
 (the GitHub generation of the device the last check refused, `credentials.identities.generation`, KOR-47). `actor_id`
-is the acting user stamped at the receipt (migration 0016, HOT-14). It is held while
-`held_until` is set and `held_ended_at` is not (`held`). `owner_id` is read with the row: the task owner of the
-operation's session (`runner.session.credential_owner`), whose GitHub records alone the operation may open (ADR-628).
-`held_count` and `last_waiting` serve the flood limits per session.
+is the acting user stamped at the receipt (migration 0016, HOT-14), kept for the audit only; `owner_id` is read with
+the row: the task owner, whose released GitHub records alone the operation may open (ADR-636). It is held while
+`held_until` is set and `held_ended_at` is not (`held`). `held_count` and `last_waiting` serve the flood limits per
+session.
 """
 
 from __future__ import annotations
@@ -94,7 +94,8 @@ _SELECT = (
     " duplicate_of::text AS duplicate_of, child_session_id::text AS child_session_id,"
     " result_event_id::text AS result_event_id, retryable, answer, answered_at, created_at,"
     " held_reason, held_repo, held_until, held_notified_at, held_ended_at, held_credential, held_next,"
-    " actor_id::text AS actor_id, EXTRACT(EPOCH FROM (now() - created_at))::float8 AS age, result_ct, answer_ct,"
+    " actor_id::text AS actor_id, actor_typed, EXTRACT(EPOCH FROM (now() - created_at))::float8 AS age, result_ct,"
+    " answer_ct,"
     " (SELECT s.credential_owner::text FROM runner.session s WHERE s.id = runner.operation.session_id) AS owner_id"
     " FROM runner.operation"
 )
@@ -137,17 +138,22 @@ class Operation:
     held_next: dict[str, Any] | None
     """The next step of an operation held for repository access (`github_access`, migration 0019, KOR-65)."""
     actor_id: str | None
-    """The acting user stamped at the receipt (`credentials.acting`): the person whose instruction the operation
-    carries out, required for any personal connection; None: nobody's."""
+    """The acting user stamped at the receipt (`credentials.acting`): the person the audit names as `triggered_by`;
+    it decides nothing (KONZEPT E-72, ADR-636). None: nobody known."""
+    actor_typed: bool
+    """The turn the operation came from was typed into the pane (stamped at the receipt, migration
+    `20261210131327_operation_actor_typed`): `actor_id` is then the attached writer, a guess for the audit (ADR-636
+    point 5)."""
     age: float
     """Seconds since the row was written (store clock)."""
     owner_id: str | None = None
     """The task owner (`runner.session.credential_owner` of the operation's session): the only person whose GitHub
-    records the operation may open (`credentials.acting.identity_user`); None while the session is not known."""
+    records the operation may open, while released to its workgroup (`credentials.acting.identity_user`); None while
+    the session is not known."""
 
     @property
     def held(self) -> bool:
-        """The operation is held for its task owner's GitHub connection (KOR-25, HOT-14, ADR-628)."""
+        """The operation is held for its task owner's GitHub connection (KOR-25, HOT-14, ADR-636)."""
         return self.held_until is not None and self.held_ended_at is None
 
 
@@ -242,12 +248,13 @@ async def insert(
     idempotency_key: str | None,
     local_error: Mapping[str, Any] | None,
     actor_id: str | None,
+    actor_typed: bool = False,
 ) -> bool:
     """Record a journaled request in `received`; False when the operation ID is known already (a re-read page)."""
     cur = await conn.execute(
         "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, vm_id, pending_id, type, state, params,"
-        " requested_at, idempotency_key, local_error, actor_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'received',"
-        " %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+        " requested_at, idempotency_key, local_error, actor_id, actor_typed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s,"
+        " 'received', %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
         (
             operation_id,
             session_id,
@@ -262,6 +269,7 @@ async def insert(
             idempotency_key,
             None if local_error is None else Jsonb(dict(local_error)),
             actor_id,
+            actor_typed,
         ),
     )
     return cur.rowcount == 1

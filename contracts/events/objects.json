@@ -1468,7 +1468,7 @@
         },
         {
           "type": "object",
-          "description": "an operation of the session waits for the task owner (for_user; ADR-628; from HOT-14 until ADR-628 the person who gave the instruction, absent from runners before HOT-14: the task owner); the runner checks it again when that person connects GitHub (and, for github_access, periodically) or the workgroup settings change and rejects it at until. Only platform-checked values, never text of the session",
+          "description": "an operation of the session waits for the task owner (for_user: since ADR-636 the task owner, before it the person who gave the instruction; absent from runners before HOT-14: the task owner); the runner checks it again when that person connects GitHub (and, for github_access, periodically) or the workgroup settings change and rejects it at until. Only platform-checked values, never text of the session",
           "properties": {
             "state": {
               "type": "string",
@@ -1480,7 +1480,7 @@
                 "github_connection",
                 "github_access"
               ],
-              "description": "github_connection: the task owner has no usable GitHub connection (ADR-628); github_access: that person's connection does not reach the repository (KOR-65), next names the one step that fixes it"
+              "description": "github_connection: the task owner has no usable GitHub connection (ADR-636); github_access: that person's connection does not reach the repository (KOR-65), next names the one step that fixes it"
             },
             "operation_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -1493,7 +1493,7 @@
             },
             "for_user": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "the task owner, whose own GitHub connection the operation will use (ADR-628; HOT-14 named the person whose instruction requested it); only this person is asked to connect"
+              "description": "the task owner (ADR-636; before it the acting user of HOT-14), whose released GitHub connection the operation will use; only this person is asked to connect"
             },
             "next": {
               "$ref": "#/$defs/github_next_step"
@@ -2780,7 +2780,7 @@
             },
             "connection_of": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "for a type that needs a personal connection (GitHub): the task owner, the only one whose own connection its checks and execution used or could use (ADR-628; HOT-14 named the person who gave the instruction); absent otherwise and when nobody could be named"
+              "description": "for a type that needs a personal connection (GitHub): the task owner (ADR-636; before it the person who gave the instruction, HOT-14), the only one whose own connection its checks and execution used or could use; absent otherwise and when nobody could be named"
             },
             "dedupe_tag": {
               "$ref": "../common.json#/$defs/b64u_32",
@@ -2809,7 +2809,7 @@
             },
             "connection_of": {
               "$ref": "../common.json#/$defs/uuid",
-              "description": "for a type that needs a personal connection (GitHub): the task owner, the only one whose own connection its checks and execution used or could use (ADR-628; HOT-14 named the person who gave the instruction); absent otherwise and when nobody could be named"
+              "description": "for a type that needs a personal connection (GitHub): the task owner (ADR-636; before it the person who gave the instruction, HOT-14), the only one whose own connection its checks and execution used or could use; absent otherwise and when nobody could be named"
             },
             "dedupe_tag": {
               "$ref": "../common.json#/$defs/b64u_32",

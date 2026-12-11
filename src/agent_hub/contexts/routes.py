@@ -57,6 +57,7 @@ INDEX_RE = re.compile(r"0|[1-9][0-9]{0,5}")
 EPOCH_RE = re.compile(r"[1-9][0-9]{0,9}")
 TAG_RE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 MAX_EPOCH = 2**31 - 1
+MAX_SAFE = 2**53 - 1
 LIST_MAX = 1000
 UUID7_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 CURSOR_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
@@ -75,6 +76,9 @@ class ChunkRequest(BaseModel):
     session_id: Uuid7
     ct: str
     kind: Literal["context", "log", "workspace"] = "context"
+    size: int | None = Field(default=None, ge=1, le=MAX_SAFE)
+    """The sealed bytes of the whole object (its manifest's `size`): an object declared above its limit is refused at
+    its first chunk (`store.put_chunk`)."""
 
 
 class CommitRequest(BaseModel):
@@ -224,6 +228,7 @@ async def put_chunk(
                 now=now,
                 limits=limits,
                 kind=body.kind,
+                size=body.size,
             ),
         )
     except store.QuotaRefused as refused:

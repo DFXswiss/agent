@@ -93,7 +93,7 @@ describe('the need of a subscription', () => {
     const byKey = Object.fromEntries(rows.map((row) => [row.key, row]));
     expect(byKey[id(1)]).toMatchObject({ status: 'check_needed', mailbox: true, name: 'Night' });
     // a record that does not open takes nothing from the hub's plaintext: "not verifiable" with its code, no need, no
-    // use - never usable (the summary's query names it in `skip`), never asking for a login (ADR-082 section 9.14)
+    // use, never asking for a login (ADR-082 section 9.14); whether it counts is the hub's verdict from the database
     expect(byKey[id(2)]).toMatchObject({
       status: 'unverifiable',
       code: 'header_invalid',

@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.device.features import AGENT_PROFILES
 from agent_hub.profiles.model import BUILTIN, CLASSES
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.kept import history
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows, frames
@@ -76,6 +77,13 @@ def test_a_writer_defines_a_workgroup_profile(ops: Ops, published: MemoryPublish
     assert [row[-1] for row in audit_rows(ops.desk, "agent_profile.delete")] == [{"scope": "wg", "profile": "triage"}]
     assert _wg(ops, writer, "triage", None).status_code == 404
     assert "triage" not in {item["name"] for item in _listing(ops, writer).json()["profiles"]}
+    # rule E-66: the replaced and the removed definition are kept in row_history (by the org)
+    kept = history(ops.desk.hub.pool, "agent_profile")
+    assert [(row[0], row[1]["name"], row[2].get("reads")) for row in kept] == [
+        ("update", "triage", "task"),
+        ("delete", "triage", "workgroup"),
+    ]
+    assert {(row[3], row[4]) for row in kept} == {("org", ops.desk.org)}
 
 
 def test_definitions_are_checked(ops: Ops) -> None:

@@ -44,13 +44,15 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
     # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8)
-    "subscriptions": {"api": 5, "shared": [], "duplicates": []},
+    "subscriptions": {"api": 6, "shared": [], "duplicates": []},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
     "agent_profiles": {"api": 1, "sessions": {}, "workgroups": {}},  # KOR-51
     "task_modes": {"api": 1, "tasks": {}},  # KOR-75
     "restore_reports": True,  # agent_hub.contexts.start_failures
+    # ADR-111 addendum "a refused checkpoint stores nothing": the object limits; `size` of a chunk is accepted
+    "contexts": {"api": 1, "max_object_bytes": 32 * 1024 * 1024, "log_max_object_bytes": 8 * 1024**3},
     # ADR-538 step P1: without a central executor no function is central
     "central": {"api": 1, "functions": [], "executor": False, "certificates": [], "operations": [], "routed": []},
 }
@@ -74,6 +76,21 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "subagent_max_total": 100,
         "subagent_max_runtime_seconds": 3600,
     }
+
+
+def test_the_contexts_section_carries_the_object_limits(fleet: Fleet) -> None:
+    """ADR-111 addendum "a refused checkpoint stores nothing": the hub's limits of one checkpoint and one log, and the
+    sign that a chunk may declare the object's `size`."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    config = replace(original.config, context_max_object_bytes=1000, log_max_object_bytes=2000)
+    app_state.hub = replace(original, config=config)
+    try:
+        answer = fleet.client(device).get("/v1/device/state").json()
+    finally:
+        app_state.hub = original
+    assert answer["contexts"] == {"api": 1, "max_object_bytes": 1000, "log_max_object_bytes": 2000}
 
 
 def test_unassigned_platform_device(fleet: Fleet) -> None:

@@ -41,7 +41,7 @@ from agent_runner.sync.http import HubRefusal
 
 from ..prompts.kit import CLAUDE_ID, add_prompt, pull, run
 from ..reconcile.rig import DEVICE, Rig, device_keys, pid, scope_key
-from ..sessions.kit import ORG, TASK, WG, desired, session_id, wire
+from ..sessions.kit import ORG, TASK, WG, deciding, desired, session_id, wire
 from .kit import TURN, CKit, archive, ckit, context_json, transport_error
 from .test_checkpoint import due_now, objects, observe
 
@@ -73,7 +73,7 @@ def name_context(ck: CKit, n: int, object_id: str, **entry: Any) -> None:
         "context": {"object_id": object_id, "session_id": session_id(1), "created_at": TS, "size": 1},
         **entry,
     }
-    ck.pk.kit.session_env.desired = {"sessions": [item]}
+    ck.pk.kit.session_env.desired = deciding({"sessions": [item]})
 
 
 async def start(ck: CKit, n: int = 2) -> dict[str, Any]:
@@ -185,7 +185,7 @@ def test_the_local_cache_restores_without_the_hub_and_a_newer_one_wins(rig: Rig)
     async def body(env: Any) -> None:
         ck, object_id = await checkpointed(env)
         ck.hub.errors = [transport_error()] * 10  # the hub is not reachable at all
-        ck.pk.kit.session_env.desired = {"sessions": [wire(desired(2))]}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [wire(desired(2))]})
         assert (await start(ck))["restore"]["object_id"] == object_id
         ck.hub.errors = []
         # the hub names an older checkpoint of the same session (an older UUIDv7): the newer local one is restored
@@ -470,7 +470,7 @@ def test_a_cached_object_with_a_lost_chunk_reads_it_from_the_hub(rig: Rig) -> No
     async def body(env: Any) -> None:
         ck, object_id = await checkpointed(env)
         ck.contexts.cache.remove(object_id)
-        ck.pk.kit.session_env.desired = {"sessions": [wire(desired(2))]}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [wire(desired(2))]})
         assert (await start(ck))["restore"]["object_id"] == object_id
         assert ("GET", f"/v1/device/contexts/{object_id}/chunks/0") in ck.hub.targets
 
@@ -505,7 +505,7 @@ def test_without_a_checkpoint_only_a_continuing_session_takes_the_emergency_path
         assert later["harness"]["context_markdown"] == "- Task: x\n" + RESTART_LINE.format(task_id=TASK)
         # the hub names the previous session (`resume_from`)
         ck.contexts.wait_s = 0.0  # session 7 is unknown here and never has a checkpoint
-        senv.desired = {"sessions": [{**wire(desired(1)), "resume_from": session_id(7)}]}
+        senv.desired = deciding({"sessions": [{**wire(desired(1)), "resume_from": session_id(7)}]})
         assert await restorer.amend(session, request()) == "context_missing"
         # never for a subagent session
         child = await ck.pk.session(await ck.pk.add_session(2, depth=1))
@@ -560,7 +560,7 @@ def test_a_session_without_a_vm_cannot_be_staged(rig: Rig) -> None:
 def test_a_refused_stage_of_a_cached_checkpoint_keeps_the_cache(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck, object_id = await checkpointed(env)
-        ck.pk.kit.session_env.desired = {"sessions": [wire(desired(2))]}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [wire(desired(2))]})
         ck.guest.fail["stage_context"] = GuestRefused("context_stage", 409, "state_conflict")
         await start(ck)
         assert await fallback_reasons(ck) == ["restore_failed"]

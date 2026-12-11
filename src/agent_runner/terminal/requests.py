@@ -41,6 +41,10 @@ tool made for this one connection.
    that cannot be reached `upstream_unreachable`, any other error (the device's database, a key that does not open)
    `upstream_error`. No answer to a follow-up is final: a final one would end the whole chain at the hub, and the
    connection with it.
+7. While a connection paired with `write` runs, its person (`flow.user`: the verified requester, the person also for a
+   request of the person's agent) counts as a writer of the session (`terminal.attached.writing`): the audit names
+   that person for a turn of text typed into the pane (`credentials.acting`, KONZEPT E-72, ADR-636). What the turn
+   may do follows from the task alone, as for every prompt. A reader never counts.
 
 Nothing of the connection is stored or logged but its start and end and, for files, their number or the code or error
 type of a refusal or of an answer that could not be sent (`runner.terminal` lines `attached`, `closed`, `failed`,
@@ -317,7 +321,8 @@ async def _join(flow: Flow, opts: TerminalOptions, vm: str, *, args: list[str], 
     spliced = asyncio.ensure_future(splice(process.stdout, process.stdin, socket, tunnel))
     serving = asyncio.ensure_future(files(flow, args[0], args[1], opts))
     try:
-        with attached.held(args[0]):  # no idle suspension while the person is on the pane
+        # no idle suspension while the person is on the pane; a writer is the person the audit names for a typed turn
+        with attached.held(args[0]), _writer(args[0], args[1], flow.user):
             done = await first_done(spliced, timeout=flow.remaining() - MARGIN_SECONDS)
         return CLOSED[spliced.result()] if spliced in done else "timeout"
     finally:
@@ -325,6 +330,12 @@ async def _join(flow: Flow, opts: TerminalOptions, vm: str, *, args: list[str], 
         serving.cancel()
         await asyncio.gather(spliced, serving, return_exceptions=True)
         await _end(process)
+
+
+def _writer(session: str, access: str, user: str) -> contextlib.AbstractContextManager[None]:
+    """`attached.writing` for a connection the hub paired with `write` access; nothing for a reader (module docstring,
+    7)."""
+    return attached.writing(session, user) if access == "write" else contextlib.nullcontext()
 
 
 def files_of(body: Mapping[str, object], session: str) -> list[dict[str, object]] | None:

@@ -68,8 +68,14 @@ class Actor:
         return self.client
 
 
+REGISTERED: dict[str, Identity] = {}
+"""The keys of every identity `insert_identity` registered, by user ID: a helper that only gets a user's ID signs a
+record as that user with them (`tests/platform/hub/models/test_access.py` `_further`)."""
+
+
 def insert_identity(pool: Pool, user_id: str, identity: Identity, now: datetime) -> None:
     """The registered identity of a user (02-data-model.md section 2.1)."""
+    REGISTERED[user_id] = identity
     with pool.connection() as connection, connection.transaction():
         connection.execute(
             "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'user', %s) ON CONFLICT DO NOTHING",

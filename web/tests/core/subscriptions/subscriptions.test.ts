@@ -256,8 +256,8 @@ describe('loadSubscriptions', () => {
     await serveRecord(t, 15, SUBSCRIPTION, { epoch: 2 });
 
     const rows = await loadSubscriptions(t.context);
-    expect(t.context.refreshLog).toHaveBeenCalledTimes(1);
-    expect(t.context.refreshLog).toHaveBeenCalledWith(other);
+    // every log of the user's orgs is read again with the data, also one the store holds already
+    expect(t.context.refreshLog.mock.calls).toEqual([[t.org], [other]]);
     const byKey = Object.fromEntries(rows.map((row) => [row.key, row]));
     expect(rows.map((row) => row.key)).toEqual([
       id(2),
@@ -304,18 +304,16 @@ describe('loadSubscriptions', () => {
       status: 'not_logged_in',
       use: { pool: false, orgs: [] },
     });
-    // never "not readable" (2026-12-01): an unreadable reading without the hub's need (an older hub) asks for a login
-    expect(byKey[id(4)]).toMatchObject({
-      status: 'login_needed',
-      need: { cause: 'unreadable', blocker: 'manual', since: byKey[id(4)]!.reading!.fetchedAt },
-    });
+    // an unreadable reading without the hub's need: the browser infers nothing (owner rule 2026-12-10) - the hub names
+    // the need of such a reading itself (`need_of`), an answer without one shows the record as it is
+    expect(byKey[id(4)]).toMatchObject({ status: 'logged_in', need: null });
     expect(byKey[id(5)]).toMatchObject({ status: 'logged_in', reading: null });
     const codes = Object.fromEntries(
       rows.filter((row) => row.status === 'unverifiable').map((row) => [row.key, row.code]),
     );
     // a record the hub refused or did not serve now is no verdict on it: it keeps the hub's view, with the code
     // - and so is an author the logs do not know while the log of an org (here `other`, which did not load) is missing
-    // (what the hub says about its use is no signed word of the owner: the summary's query names it `unloaded`)
+    // (what the hub says about its use is no signed word of the owner: the row names none; its figures are the hub's)
     expect([byKey[id(7)], byKey[id(8)], byKey[id(14)]].map((row) => [row?.status, row?.code, row?.use])).toEqual([
       ['measured', 'forbidden', null],
       ['measured', 'unavailable', null],
@@ -333,10 +331,10 @@ describe('loadSubscriptions', () => {
     expect(byKey[id(6)]).toBeUndefined();
   });
 
-  it('asks the hub again only for the records whose listed version changed (up to 200 per user)', async () => {
+  it('reads every record from the hub at every load: nothing of an earlier load is kept (owner rule 2026-12-10)', async () => {
     const t = await credWorld();
-    // a malformed item is left out of the list and of the versions
-    let list: unknown[] = [item(1), item(2), 'x'];
+    // a malformed item is left out of the list
+    const list: unknown[] = [item(1), item(2), 'x'];
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: list }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One' });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two' });
@@ -344,35 +342,13 @@ describe('loadSubscriptions', () => {
     const names = async () => (await loadSubscriptions(t.context)).map((row) => row.name);
     expect(await names()).toEqual(['One', 'Two']);
     expect([reads(1), reads(2)]).toEqual([1, 1]);
-    // nothing changed: nothing is read again, the kept answers are verified and opened again
+    // the listed version unchanged: read again all the same
     expect(await names()).toEqual(['One', 'Two']);
-    expect([reads(1), reads(2)]).toEqual([1, 1]);
-    // the second in a new version: only it is read
-    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Zwei' }, { version: 2 });
-    list = [item(1), item(2, { version: 2 })];
-    expect(await names()).toEqual(['One', 'Zwei']);
-    expect([reads(1), reads(2)]).toEqual([1, 2]);
-    // a record no longer listed is forgotten: listed again, it is read again
-    list = [item(2, { version: 2 })];
-    expect(await names()).toEqual(['Zwei']);
-    list = [item(1), item(2, { version: 2 })];
-    expect(await names()).toEqual(['One', 'Zwei']);
     expect([reads(1), reads(2)]).toEqual([2, 2]);
-    // a refused read keeps nothing (the next load reads it again), and a list without a version reads every time
-    serve(t, 1, () => {
-      throw new HubError('forbidden', 403);
-    });
-    list = [item(1, { version: 2 }), item(2, { version: undefined })];
-    expect((await loadSubscriptions(t.context)).map((row) => row.code)).toEqual(['forbidden', null]);
-    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One' }, { version: 2 });
+    // the hub's record changed under the same listed version (as the database holds it now): the page shows the new one
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Zwei' });
     expect(await names()).toEqual(['One', 'Zwei']);
-    expect([reads(1), reads(2)]).toEqual([4, 4]);
-    // a kept answer that is not a record is read again
-    serve(t, 2, () => 'x');
-    list = [item(2, { version: 3 })];
-    await loadSubscriptions(t.context);
-    await loadSubscriptions(t.context);
-    expect(reads(2)).toBe(6);
+    expect([reads(1), reads(2)]).toEqual([3, 3]);
   });
 
   it('opens nothing without a session or an unlocked identity', async () => {
@@ -501,7 +477,7 @@ describe('loadSubscriptions', () => {
     expect(sharedGroups([])).toEqual([]);
   });
 
-  it('reads the log of every organization a shared one is listed under, once, also when it fails (ADR-754)', async () => {
+  it('reads the log of every organization a shared one is listed under, once per load, also when it fails (ADR-754)', async () => {
     const t = await credWorld();
     const other = id(94);
     const base = { reading: null, state: null, fable_state: null, mine: {}, tasks: [] };
@@ -510,7 +486,8 @@ describe('loadSubscriptions', () => {
       shared: [
         { ...base, id: id(70), via: { pool: false, orgs: [other] }, owner_id: id(93) },
         { ...base, id: id(71), via: { pool: false, orgs: [other] }, owner_id: id(93) },
-        { ...base, id: id(72), via: { pool: false, orgs: [t.org] }, owner_id: id(93) }, // its log is there already
+        // its log is there already: read again all the same (owner rule 2026-12-10: nothing of an earlier load is kept)
+        { ...base, id: id(72), via: { pool: false, orgs: [t.org] }, owner_id: id(93) },
         { ...base, id: id(73), via: { pool: true, orgs: [] } },
       ],
     }));
@@ -520,7 +497,10 @@ describe('loadSubscriptions', () => {
     });
     // a log that cannot be read leaves the rows as they are: the page names an unknown person until it is read
     expect((await loadSubscriptions(t.context)).map((row) => row.key)).toEqual([id(70), id(71), id(72), id(73)]);
-    expect(t.context.refreshLog.mock.calls).toEqual([[other]]);
+    expect(t.context.refreshLog.mock.calls.map(([org]) => org).sort()).toEqual([other, t.org].sort());
+    // the next load reads them again
+    await loadSubscriptions(t.context);
+    expect(t.context.refreshLog).toHaveBeenCalledTimes(4);
   });
 });
 

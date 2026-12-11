@@ -1,22 +1,23 @@
 // Who started whom (ADR-715, 06-web.md section 5.3a): the start tree of the sessions of an organization, read from the
 // hub in one request (`GET /v1/orgs/{org}/session-starts`; its `task` parameter serves the agent tool, the tree of one
-// task in the web client is the task's tab "Sessions") and kept up to date by the live channel. No React here; the
-// screen is `ui/screens/starts/StartsScreen.tsx`.
+// task in the web client is the task's tab "Sessions") and read again when the live channel tells of a change. The page
+// shows the hub's read as it is (owner rule 2026-12-10: "Das Frontend zeigt an, was in der Datenbank steht."): no
+// session of the live channel is merged into it and no figure is counted here. No React here; the screen is
+// `ui/screens/starts/StartsScreen.tsx`.
 //
-// - `loadStarts`: the one read; the task rows enter the `tasks` slice like the rows of a task list (their titles come
-//   from the event reader), an answer that does not fit the contract is `unavailable`. `setPin` pins a task to the top
-//   for the signed-in person (`PUT` / `DELETE /v1/tasks/{task}/pin`), stored on the hub (E-50).
-// - `liveSessions`: the sessions the live channel brought (`session` frames into the `tasks` slice) of the tasks the
-//   read listed that the read did not have yet - a session started since - and those whose model changed since (the
-//   badge and the totals follow it); `unknownTask` tells a session of a task the read did not list that reached the
-//   store after the read was sent (a task created since: the view reads again). It compares what the store held, not
+// - `loadStarts`: the one read with the hub's figures of the head (`totals`); the task rows enter the `tasks` slice
+//   like the rows of a task list (their titles come from the event reader), an answer that does not fit the contract
+//   is `unavailable`. `setPin` pins a task to the top for the signed-in person (`PUT` / `DELETE /v1/tasks/{task}/pin`),
+//   stored on the hub (E-50).
+// - `changedSince`: whether the live channel (`session` frames into the `tasks` slice) brought a session the read does
+//   not show, or changed the model of one it shows: the view reads again then. It compares what the store held, not
 //   times: a session committed just after the read's snapshot but started before its `generated_at` counts as well.
 // - `startTree`: the nodes. A task's main sessions hang below its creator; a creator is the session the hub named (the
 //   asking session of a captured task or an orchestrator; itself a node of the tree when its task is listed, else a
 //   node of its own at the top), else the agent or the person, else "not recorded". The order is the read's: pinned tasks first, then the newest activity; the
 //   top nodes in the order of the best placed task each holds (also below an orchestrator that is itself a node), a
 //   node's subagents oldest first, then the tasks it created in the read's order. `flattenStarts` lists the nodes depth
-//   first for the windowed list; `startTotals` counts the sessions shown and the sessions per model.
+//   first for the windowed list.
 // - Shown per session: the short ID (`shortId`), the model (`modelName`; its family picks the colour, `modelFamily`),
 //   the start time and how many sessions or tasks it started. Nothing of a session's content.
 import { modelName } from '../chat/claude';
@@ -62,8 +63,16 @@ export interface Starts {
   readonly sessions: readonly StartSession[];
   /** The read cut the sessions at `SESSIONS_MAX`. */
   readonly sessionsCut: boolean;
-  /** The sessions the store held when the read was sent (`unknownTask`). */
+  /** The figures of the head as the hub counted them over every session of the listed tasks (owner rule 2026-12-10:
+   *  the client counts nothing): the sessions and per model (null: none known), most used first. */
+  readonly totals: StartTotals;
+  /** The sessions the store held when the read was sent (`changedSince`). */
   readonly seen: ReadonlySet<string>;
+}
+
+export interface StartTotals {
+  readonly sessions: number;
+  readonly models: readonly { readonly model: string | null; readonly count: number }[];
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -103,6 +112,12 @@ const isStartTask = (value: unknown): value is StartTask =>
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
+const isModelTotal = (value: unknown): boolean =>
+  isRecord(value) && isTextOrNull(value.model) && isCount(value.count) && value.count > 0;
+
+const isTotals = (value: unknown): value is StartTotals =>
+  isRecord(value) && isCount(value.sessions) && Array.isArray(value.models) && value.models.every(isModelTotal);
+
 /**
  * The start tree of `org`; the task rows enter the store. A hub must not slip in another org's task or a session of a
  * task it did not list: such rows are left out.
@@ -118,7 +133,8 @@ export async function loadStarts(context: TasksContext, org: string): Promise<St
     isCount(body.more) &&
     Array.isArray(body.sessions) &&
     body.sessions.every(isStartSession) &&
-    typeof body.sessions_cut === 'boolean';
+    typeof body.sessions_cut === 'boolean' &&
+    isTotals(body.totals);
   if (!valid) throw new HubError('unavailable', 200);
   const tasks = (body.tasks as StartTask[]).filter((item) => item.task.org_id === org);
   const listed = new Set(tasks.map((item) => item.task.task_id));
@@ -132,6 +148,7 @@ export async function loadStarts(context: TasksContext, org: string): Promise<St
     more: body.more as number,
     sessions: (body.sessions as StartSession[]).filter((item) => listed.has(item.task_id)),
     sessionsCut: body.sessions_cut as boolean,
+    totals: body.totals as StartTotals,
     seen,
   };
 }
@@ -155,32 +172,20 @@ export function fromEntry(entry: SessionEntry): StartSession {
 }
 
 /**
- * The sessions of the store of tasks the read listed that the read did not have, and those it had whose model the live
- * channel changed since (module comment).
+ * Whether the live channel brought a change of `org` the read does not show (module comment), so the view reads the
+ * hub again: a session that reached the store after the read was sent and that the read does not list (started since,
+ * also in a task created since), or a listed session whose model changed since. A session the store held already when
+ * the read was sent is in a task or beyond a cut the read left out on purpose and asks nothing.
  */
-export function liveSessions(starts: Starts, sessions: TasksState['sessions']): StartSession[] {
-  const listed = new Set(starts.tasks.map((item) => item.task.task_id));
+export function changedSince(starts: Starts, org: string, sessions: TasksState['sessions']): boolean {
   const known = new Map(starts.sessions.map((item) => [item.session_id, item]));
-  return Object.values(sessions)
-    .filter((entry) => listed.has(entry.row.task_id))
-    .map(fromEntry)
-    .filter((item) => {
-      const read = known.get(item.session_id);
-      return read === undefined || (item.model_id !== null && item.model_id !== read.model_id);
-    })
-    .filter(isStartSession);
-}
-
-/**
- * Whether the store holds a session of `org` in a task the read did not list that reached the store after the read was
- * sent (module comment); one that was there already is in a task the read left out on purpose (closed long ago, or
- * beyond its limit).
- */
-export function unknownTask(starts: Starts, org: string, sessions: TasksState['sessions']): boolean {
-  const listed = new Set(starts.tasks.map((item) => item.task.task_id));
-  return Object.values(sessions).some(
-    (entry) => entry.row.org_id === org && !listed.has(entry.row.task_id) && !starts.seen.has(entry.row.session_id),
-  );
+  return Object.values(sessions).some((entry) => {
+    if (entry.row.org_id !== org) return false;
+    const read = known.get(entry.row.session_id);
+    if (read === undefined) return !starts.seen.has(entry.row.session_id);
+    const model = fromEntry(entry).model_id;
+    return model !== null && model !== read.model_id;
+  });
 }
 
 /**
@@ -224,11 +229,9 @@ const originOf = (creator: StartCreator | null): Origin => {
     : { kind: 'session', session: creator.session, role: creator.kind === 'agent' ? 'orchestrator' : 'asking' };
 };
 
-/** The tree (module comment) of the read and the sessions the live channel added or changed (a live row wins). */
-export function startTree(starts: Starts, live: readonly StartSession[] = []): StartNode[] {
-  const sessions = [...new Map([...starts.sessions, ...live].map((item) => [item.session_id, item])).values()].sort(
-    byStart,
-  );
+/** The tree (module comment) of the read, exactly as the hub answered it. */
+export function startTree(starts: Starts): StartNode[] {
+  const sessions = [...starts.sessions].sort(byStart);
   const ids = new Set(sessions.map((item) => item.session_id));
   const children = new Map<string, StartSession[]>();
   const mains = new Map<string, StartSession[]>();
@@ -307,30 +310,6 @@ export interface StartRow {
 /** Every node, depth first. */
 export function flattenStarts(nodes: readonly StartNode[], depth = 0): StartRow[] {
   return nodes.flatMap((node) => [{ node, depth }, ...flattenStarts(node.children, depth + 1)]);
-}
-
-/** The sessions shown and their number per model (null: no model known), most used first, then by name. */
-export function startTotals(rows: readonly StartRow[]): {
-  readonly sessions: number;
-  readonly models: readonly { readonly model: string | null; readonly count: number }[];
-} {
-  const counts = new Map<string | null, number>();
-  let sessions = 0;
-  for (const { node } of rows) {
-    if (node.kind !== 'session') continue;
-    sessions += 1;
-    counts.set(node.session.model_id, (counts.get(node.session.model_id) ?? 0) + 1);
-  }
-  const name = (model: string | null): string => model ?? '';
-  const models = [...counts]
-    .map(([model, count]) => ({ model, count }))
-    .sort((a, b) => b.count - a.count || name(a.model).localeCompare(name(b.model)));
-  return { sessions, models };
-}
-
-/** The time of the data: the read's, or the start of the newest session the live channel added after it. */
-export function dataTime(starts: Starts, live: readonly StartSession[]): number {
-  return Math.max(parseTime(starts.generatedAt), ...live.map((item) => parseTime(item.created_at)));
 }
 
 /** `0193000a-1b2c`: the first two groups of a session ID. */

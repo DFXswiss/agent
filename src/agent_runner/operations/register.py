@@ -15,21 +15,26 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `invalid.type` (a guest-rejected request may name anything; the params event keeps the exact type);
 - `requested_at` of the journal record when it is a contract time, else the device time;
 - `triggered_by` (KOR-47, ADR-078 sections 2 and 6): the acting user stamped at the receipt (`operation.actor_id`,
-  `credentials.acting`, HOT-14); left out without one;
+  `credentials.acting`, HOT-14), for the audit only (KONZEPT E-72, ADR-636); left out without one, and left out for
+  a `subagent.request` or `subagent.instruct` of a typed turn (`CHILD_TYPES`): the hub hands that person to a child
+  on another device (ADR-631 section 7, `subagents.remote`), and a typed turn's writer is a guess that is never passed
+  on to a child (ADR-636 point 5, as `subagents.turns.passed_on` for a child on this device);
 - `github_identity`: for `github.*` types the identity the pre-check resolved, for `subagent.request` the child
   session's identity of its parameter (`attribution`); left out without one;
 - `child_profile` (KOR-51, ADR-094 section 3): for `subagent.request` the profile its parameter `profile` names, as
   `profiles.check` checked it; left out without one. The hub's answer then carries the child's effective profile
   (`child_profile`, `Decision.child_profile`);
+- `child_model` (ADR-818 section 5): for `subagent.request` the `model_id` the request asked for, only towards a hub
+  that decides the model access (`model.orders.obeys`): the hub decides the child's access for that model and answers
+  the order as `child_access` (`Decision.child_access`), because the child starts before a device state lists it;
 - `person_request` (ADR-351): for a `person.request` that passed the local checks, the task the hub captures for the
   person when it accepts (`person_request`): a new task ID, the person, the urgency and the task's `task.meta`
   sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`).
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
-`subagent.request` with `github_identity`, the check that the task owner may use that identity
-(`credentials.acting.identity_user`, ADR-628; `github.identity.usable`; `identity_forbidden` otherwise, also when the
-hub refuses the record with `403`, and with the alarm `identity.foreign` for another person's personal record; a
-record that is gone or refused is `identity_unavailable`).
+`subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
+(`github.identity.usable`; `identity_forbidden` otherwise, also when the hub refuses the record with `403`; a record
+that is gone or refused is `identity_unavailable`).
 
 The body is stored with the operation (`registration`), so every retry sends the same content and the hub answers a
 repeat with `replayed:true` instead of `409 id_conflict`.
@@ -54,6 +59,8 @@ from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import identity
+from agent_runner.model.orders import ChildModel, Order, parse_model
+from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import records
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
 from agent_runner.operations.extensions import OPERATION_ERROR_CODES, CheckFailed
@@ -68,6 +75,8 @@ from agent_runner.sync.seal import Sealer, check_draft
 
 TARGET = "/v1/device/operations"
 INVALID_TYPE = "invalid.type"
+CHILD_TYPES = frozenset({"subagent.request", "subagent.instruct"})
+"""The types whose `triggered_by` becomes the person of a child's instruction (module docstring)."""
 TYPE_RE = re.compile(r"^[a-z][a-z_]*(\.[a-z][a-z_]*)+$")
 TYPE_MAX = 64
 TIME_RE = re.compile(
@@ -111,6 +120,13 @@ class Decision:
     """HTTP status of a `refused` request."""
     request_task_id: str | None = None
     """`person.request` (ADR-351): the task the hub captured for the person."""
+    child_access: Order | None = None
+    """The access order of the child of a `subagent.request` (ADR-818 section 5); None also when the hub made no
+    decision (`child_access_named` tells the two apart)."""
+    child_access_named: bool = False
+    child_model: ChildModel | None = None
+    """The model the hub decided the child's access for and whether it is required (`child_model` of the answer,
+    next to `child_access`); None when the answer names none."""
     handed_to: str | None = None
     """`test.run` with `workspace_copy` (ADR-631 section 8): the device the hub handed the run to."""
     child_elsewhere: bool = False
@@ -208,7 +224,7 @@ async def build(
         "type": plain_type(op.type),
         "requested_at": op.requested_at if TIME_RE.fullmatch(op.requested_at) else at,
     }
-    if op.actor_id is not None:
+    if op.actor_id is not None and not (op.actor_typed and op.type in CHILD_TYPES):
         body["triggered_by"] = op.actor_id
     chosen = noted.get("github_identity")
     if isinstance(chosen, str) and (op.type.startswith("github.") or op.type == "subagent.request"):
@@ -216,6 +232,9 @@ async def build(
     child_profile = noted.get("child_profile")
     if isinstance(child_profile, str) and op.type == "subagent.request":
         body["child_profile"] = child_profile
+    child_model = noted.get("child_model")
+    if isinstance(child_model, str) and op.type == "subagent.request":
+        body["child_model"] = child_model
     if error_code is not None:
         body.update({"local_check": "rejected", "error_code": error_code, "dedupe": None})
     else:
@@ -290,15 +309,15 @@ DECISION_FIELDS = frozenset(
         "original",
         "child_session_id",
         "child_profile",
+        "child_access",
+        "child_model",
         "request_task_id",
         "handed_to",
         "child_elsewhere",
     }
 )
-ACCEPTED_FIELDS = frozenset(
-    {"state", "replayed", "child_session_id", "child_profile", "request_task_id", "handed_to", "child_elsewhere"}
-)
-"""The fields of an `accepted` decision."""
+ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original"}
+"""The fields of an accepted decision."""
 
 
 def parse_decision(data: Mapping[str, object]) -> Decision:
@@ -313,6 +332,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         child = data.get("child_session_id")
         named = "child_profile" in data
         captured = data.get("request_task_id")
+        ordered = data.get("child_access")
         elsewhere = data.get("child_elsewhere")
         if elsewhere is not None and (elsewhere is not True or child is None):
             raise ValueError("decision")  # the contract's const true, only with the child
@@ -322,6 +342,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_profile=parse_profile(data.get("child_profile")) if named else None,
             child_profile_named=named,
             request_task_id=None if captured is None else _uuid(captured),
+            child_access=None if ordered is None else parse_order(ordered),
+            child_access_named="child_access" in data,
+            child_model=parse_model(data["child_model"]) if "child_model" in data else None,
             handed_to=None if data.get("handed_to") is None else _uuid(data.get("handed_to")),
             child_elsewhere=elsewhere is not None,
         )

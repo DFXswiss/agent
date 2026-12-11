@@ -423,6 +423,28 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "mode needs). Switch them on together, the needed ones first: `task mode on --task <task_id> --mode <needed> "
         "--mode <name>`, or with a new task `task create --mode <needed> --mode <name>`."
     ),
+    ("not_found", "github_missing"): (
+        "This account has no GitHub connection to release: connect it with `agent-platform github connect --from-gh` "
+        "(or `--token -`), then run `agent-platform credentials release-github --wg <wg_id>` again."
+    ),
+    ("hub_refused", "github_changed"): (
+        "A device stored a new version of the GitHub connection while the release was written; nothing was changed. "
+        "Run the command again."
+    ),
+    ("hub_refused", "github_release_not_given_back"): (
+        "The account did not become primary, and the release taken off for the move could not be given back: the "
+        "connection is released to no workgroup. Release it again with `agent-platform credentials release-github "
+        "--wg <wg_id>` for each workgroup in `wgs`."
+    ),
+    ("hub_refused", "github_release_not_moved"): (
+        "The account is primary now, but its release could not be written: the connection is released to no "
+        "workgroup. Release it again with `agent-platform credentials release-github --wg <wg_id>` for each "
+        "workgroup in `wgs`."
+    ),
+    ("hub_refused", "dfx_debug_changed"): (
+        "A new version of the DFX debug sign-in was stored while the release was written; nothing was changed. Run "
+        "the command again."
+    ),
     ("invalid_argument", "rows_invalid"): (
         "Rows of the file have errors (`rows`: the row numbers with their reasons), so nothing was written: run the "
         "same `task import` without `--apply` for the full report, correct the file and run it again with `--apply`."

@@ -2,9 +2,10 @@
 
 The token is a person's access to the production of the web apps, so it is used only where its owner switched it on.
 The shared check of a released credential (`credentials.released.open_released`, the check of `dfx.debug` too) holds
-first: the owner's own instruction (`rights_denied`), a record that verifies and opens on this device (`not_found`,
-`hub_unreachable`), a sealed release naming the session's workgroup with the owner's explicit access there
-(`rights_denied`). Then:
+first: a task of the owner (`rights_denied` while the owner is not known), a record that verifies and opens on this
+device (`not_found`, `hub_unreachable`), a sealed release naming the session's workgroup with the owner's explicit
+access there (`rights_denied`). Who started the turn plays no part (KONZEPT E-72, ADR-636): a prompt of any writer of
+the task, a typed turn and a continuation of the platform use the owner's released token alike. Then:
 
 - the project is on the owner's sealed list `projects` - `rights_denied` otherwise, naming the list's command;
 - the released body is usable (a printable token, a 32-digit account ID) - `rights_denied` otherwise.
@@ -20,17 +21,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_runner.credentials import released
+from agent_runner.credentials import acting, released
 from agent_runner.operations.extensions import CheckFailed
 
 KIND = "cloudflare_pages"
 TOKEN_RE = re.compile(r"[!-~]{1,4096}")
 ACCOUNT_RE = re.compile(r"[0-9a-f]{32}")
 STORE = "agent-platform credentials set-cloudflare-pages"
-NOT_OWNER = (
-    "Only the task owner's own instructions may deploy with the task owner's Cloudflare Pages token. Ask the task"
-    " owner to give this instruction."
-)
 MISSING = (
     f"The task owner has no Cloudflare Pages token on the platform. The owner stores it with {STORE} --account <id>"
     " --project <name> --release <workgroup id> (token on standard input)."
@@ -52,7 +49,7 @@ UNUSABLE = (
     f" ID is not valid); a new release does not change that. The owner stores it again with {STORE}."
 )
 UNREACHABLE = "The platform could not read the Cloudflare Pages token; try again."
-TEXTS = released.Texts(NOT_OWNER, MISSING, KEY_MISSING, UNUSABLE, NOT_RELEASED, UNREACHABLE)
+TEXTS = released.Texts(acting.OWNER_UNKNOWN, MISSING, KEY_MISSING, UNUSABLE, NOT_RELEASED, UNREACHABLE)
 
 
 @dataclass(frozen=True)

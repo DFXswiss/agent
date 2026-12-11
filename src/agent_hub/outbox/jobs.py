@@ -4,7 +4,8 @@ A receipt only answers a resend of its item: the runner resends only what it has
 acknowledged position of a device is `device_stream.last_origin_seq`. `outbox.prune_receipts` runs every 10 minutes
 and deletes the receipts older than `RECEIPT_RETENTION` (1 h; 7 days before HOT-37) below that position - the receipt
 at the position stays - in batches of `PRUNE_BATCH`, each its own short transaction. A resend of a pruned `origin_seq`
-is answered `replayed` (`agent_hub.outbox.process`).
+is answered `replayed` (`agent_hub.outbox.process`). A pruned receipt moves to `hub.outbox_receipt_removed` (rule
+E-66, migration `20261210092541_removed_archives`): the live table stays small for the resend check, nothing is lost.
 """
 
 from __future__ import annotations

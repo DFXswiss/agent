@@ -208,15 +208,17 @@ class FileSink:
     """A file written from a stream in the loop: `async with FileSink(path) as sink: await sink.write(chunk)`.
 
     The file is complete once the block ends without an exception; after an exception it is closed with what was
-    written so far (the caller removes it)."""
+    written so far (the caller removes it). `path` may also be a file the caller opened already (for example with
+    `O_EXCL | O_NOFOLLOW`, so nothing is opened by name): the sink writes through it and leaves it open to its
+    caller."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path | BinaryIO) -> None:
         self.path = path
         self.file: BinaryIO | None = None
         self.buffer = bytearray()
 
     async def __aenter__(self) -> FileSink:
-        self.file = await run(_open_write, self.path)
+        self.file = await run(_open_write, self.path) if isinstance(self.path, Path) else self.path
         return self
 
     async def __aexit__(
@@ -228,7 +230,8 @@ class FileSink:
             if kind is None:
                 await self.flush(file)
         finally:
-            await run(file.close)
+            if isinstance(self.path, Path):  # a file of the caller stays open
+                await run(file.close)
 
     async def write(self, data: bytes) -> None:
         """Take a chunk; a full piece is written in the pool before the next chunk is taken."""

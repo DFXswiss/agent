@@ -65,7 +65,7 @@ from psycopg_pool import PoolTimeout
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
-from agent_runner.model import access, selection
+from agent_runner.model import access, ordered, selection
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
@@ -134,6 +134,12 @@ class StartFailed(Exception):
         super().__init__(reason)
         self.reason = reason
         self.details = details
+
+
+class OrderPending(Exception):
+    """The runner's own check refused the session's access order and the hub's next one has not come yet
+    (`model.ordered.Pending`): nothing was provisioned. Only a caller that must not wait gets it (`Starter._model`
+    with `wait` false: a resume, which runs inside reconcile steps) and tries again with its next run."""
 
 
 def _final(exc: StartFailed) -> StartFailed:
@@ -476,14 +482,23 @@ class Starter:
         if health.state != "assigned" or health.wg_id != desired.wg_id or health.org_id != desired.org_id:
             raise StartFailed("guest_unreachable")
 
-    async def _model(self, desired: Desired) -> tuple[selection.Choice, dict[str, Any]]:
-        """Access kind, model and credential of the session (`model.access`, RUN-12)."""
+    async def _model(self, desired: Desired, *, wait: bool = True) -> tuple[selection.Choice, dict[str, Any]]:
+        """Access kind, model and credential of the session: what its access order names (`model.ordered`, ADR-818
+        section 5); without an order the start fails (`access_order_missing`). An order the runner's own check
+        refused is followed by the hub's next one: a start takes the time for it here, in the session's own task
+        (`wait`, `ordered.resolve`) - also a start the start guard sets up again (`restart`), which runs in a
+        background task of the session (`startguard.reconcile`: `service.schedule`), outside the reconcile engine. Only
+        a resume, which runs inside reconcile steps (`prompts.resume`: `model_fallback`, `billing`, the delivery of a
+        prompt), never waits (`wait` false, `ordered.attempt`): `OrderPending` tells it to come back with its next
+        run."""
         try:
-            resolved = await access.resolve(self.env, desired)
+            resolved = await (ordered.resolve if wait else ordered.attempt)(self.env, desired)
         except access.ClaimUnanswered:
             raise StartFailed(access.CLAIM_UNANSWERED) from None  # tried again (`_start`, `prompts.resume`)
         except access.AccessRefused as exc:
             raise StartFailed(exc.reason) from None
+        except ordered.Pending:
+            raise OrderPending from None
         return resolved.choice, resolved.credential
 
     async def _context(self, desired: Desired) -> str:

@@ -5,8 +5,9 @@
   created earlier but checked later still sees the queries admitted before it;
 - queries that were refused - by the guest, by the access check or by the bound itself - never count, also while they
   still wait for the hub's decision; another owner's queries are not counted; a refused query never reaches the API;
-- a continuation the platform writes for an interrupted turn acts for the person of that turn: a continuation of the
-  owner's own turn uses the sign-in, one of another person's turn or of a turn without a person does not.
+- a continuation the platform writes for an interrupted turn keeps the person of that turn for the audit only: a
+  continuation of the owner's turn, of another writer's turn and of a turn without a person all use the owner's
+  released sign-in (KONZEPT E-72 point 3A, ADR-636).
 """
 
 from __future__ import annotations
@@ -152,7 +153,9 @@ def test_refused_queries_never_count_also_while_they_wait_for_the_hub(
     async def body(kit: OKit, api: DfxApi, served: dict[str, Any]) -> None:
         release(served, [WG])
         owner = await kit.session()
-        writer = await kit.session(2, actor=BOB)  # a co-writer's turn: the access check refuses it
+        writer = await kit.session(2, actor=BOB)  # a session whose owner is not known: the access check refuses it
+        async with kit.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET credential_owner = NULL WHERE id = %s", (writer,))
         many = limits.MAX_PER_MINUTE + limits.MAX_RUNNING
         # refused by the guest: journaled with its local error, the hub has not decided yet
         for _ in range(many):
@@ -187,9 +190,12 @@ def test_refused_queries_never_count_also_while_they_wait_for_the_hub(
     with_kit(store_dsn, monkeypatch, body)
 
 
-def test_a_continuation_of_the_owners_turn_uses_the_sign_in_and_no_other(
+def test_every_continuation_uses_the_released_sign_in_and_keeps_its_person_for_the_audit(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """KONZEPT E-72 point 3A: the owner's release suffices for every turn of the owner's tasks; the person of the
+    continued turn is only named (`actor_id`)."""
+
     async def body(kit: OKit, api: DfxApi, served: dict[str, Any]) -> None:
         release(served, [WG])
         sid = await kit.session(actor=None)
@@ -202,15 +208,10 @@ def test_a_continuation_of_the_owners_turn_uses_the_sign_in_and_no_other(
                 await acting.continuation(conn, session_id=sid, prompt_id=prompt_id, actor_id=actor, cause="credit")
                 await acting.prompt_accepted(conn, sid, prompt_id)
 
-        await continued(OWNER)
-        own = await kit.run(sid, "dfx.debug", QUERY)
-        assert (own.state, own.actor_id) == ("succeeded", OWNER)
-        for actor in (BOB, None):
+        for actor in (OWNER, BOB, None):
             await continued(actor)
-            refused = await _refused(kit, sid, "rights_denied")
-            assert (refused.state, refused.actor_id) == ("rejected", actor)
-            assert refused.answer is not None
-            assert refused.answer["error"]["code"] == "rights_denied"
-        assert len(api.paths()) == 2  # only the owner's continuation reached the API
+            done = await kit.run(sid, "dfx.debug", QUERY)
+            assert (done.state, done.actor_id) == ("succeeded", actor)
+        assert len(api.paths()) == 6  # every continuation's query reached the API (sign-in and query each)
 
     with_kit(store_dsn, monkeypatch, body)

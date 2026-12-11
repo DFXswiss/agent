@@ -337,7 +337,11 @@ export function SubscriptionsScreen() {
                 fable={fable}
                 now={now}
               />
-              <HoursChart range={historyRange(rangeId)} />
+              {/* the bars in the positions and colours of the course's lines (ADR-896) */}
+              <HoursChart
+                range={historyRange(rangeId)}
+                course={page.variant.history?.series.map((series) => series.metric)}
+              />
             </div>
           </Disclosure>
         </>

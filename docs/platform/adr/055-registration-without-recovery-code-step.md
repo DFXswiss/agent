@@ -32,7 +32,8 @@ non-blocking notice. Decisions 3–6 stay (no recovery-code step; ADR-563 §9 ex
    passkey". The provider list lives in one place, the `passkeys` text catalog (`de`, `en`).
 2. **No half account.** The order stays (register, then sign in, then upload the passkey slot), because only the
    sign-in proves PRF; a missing output is cleaned up at once: `DELETE /v1/me/registration` (new, additive) deletes
-   the unfinished registration – the same rows the 24 h orphan job deletes – and frees the invitation, only while
+   the unfinished registration – the same rows the 24 h orphan job deletes; since rule [E-66](../KONZEPT.md#e-66) they stay in `hub.row_history`
+   without their sealed key material – and frees the invitation, only while
    nothing depends on it (invitation unused, no org membership, no platform role, no task; else `403 forbidden`).
    The browser then signs out and the same link works again. An older hub without the endpoint answers `404`; the
    message then says that the invitation is usable again after 24 h at the latest (orphan job). An older client never

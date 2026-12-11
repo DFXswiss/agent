@@ -130,7 +130,7 @@
               },
               "binding": {
                 "$ref": "../common.json#/$defs/model_binding",
-                "description": "ADR-791: the provider family and model the session is bound to (its own, else that of the session it continues after a device failure or a failed attempt, failover_of, else - for a child with parent_elsewhere whose task has no model - its parent's binding, ADR-791 section 2: the device drops a listed binding for a child whose subagent.request named a model_id, also one to that model); the runner serves it only from that family and on that model; absent while the session is not bound"
+                "description": "ADR-791: the provider family and model the session is bound to (its own, else that of the session it continues after a device failure or a failed attempt, failover_of, else - for a child with parent_elsewhere for which neither its task nor its subagent.request named a model (hub.session.requested_model, ADR-818 section 5) - its parent's binding, ADR-791 section 2; the device still drops a listed binding for a child whose subagent.request named a model_id, also one to that model, as its safeguard); the runner serves it only from that family and on that model; absent while the session is not bound"
               },
               "resume_from": {
                 "$ref": "../common.json#/$defs/uuid"
@@ -278,6 +278,10 @@
                 "type": "boolean",
                 "const": true,
                 "description": "ADR-631 section 5, only with parent_elsewhere: the hub keeps a job of this child reported running (jobs of its session_transition); the device reports again while this differs from its own work VM jobs. Absent: none reported"
+              },
+              "access": {
+                "$ref": "../common.json#/$defs/access_order",
+                "description": "the access order of the session (ADR-818 section 5; from a hub with subscriptions.api >= 6): the model access the hub decided for it. Absent for a session the hub has not decided yet and from an older hub: a runner that obeys the orders (feature model.access_order) then starts and resumes it on no model access (session failure reason access_order_missing), and a running session keeps what it holds"
               }
             },
             "required": [
@@ -609,11 +613,11 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788)"
+              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788), ADR-818 sends 6 (the hub decides the model access of every session: sessions[].access, child_access of a registration answer, and it accepts the outbox items access_observation and access_refused and child_model of a registration)"
             },
             "duplicates": {
               "type": "array",
-              "description": "HOT-39, ADR-081 section 8: owners this device may serve whose own subscription (the primary record) is an account that already is a subscription of one of their organizations; the runner skips that own subscription in the selection",
+              "description": "HOT-39, ADR-081 section 8: owners this device may serve whose own subscription (the primary record) is an account that already is a subscription of one of their organizations; the hub's walk skips that own subscription when it decides a session's access (ADR-818 section 2: agent_hub.models.access.walk, duplicate), so no order names it; only a runner before ADR-818, which chooses itself, reads this list and skips it in its own selection",
               "items": {
                 "$ref": "../common.json#/$defs/uuid"
               },
@@ -1043,6 +1047,29 @@
           },
           "minItems": 1,
           "maxItems": 50
+        },
+        "contexts": {
+          "type": "object",
+          "description": "ADR-111 addendum \"a refused checkpoint stores nothing\": the hub's limits of one checkpoint and of one log (AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES, AGENT_HUB_LOG_MAX_OBJECT_BYTES). A hub that sends it accepts size in PUT /v1/device/contexts/{object}/chunks/{index} and refuses an object declared above its limit at its first chunk; the runner sends size only to such a hub. Absent from older hubs",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "contexts interface version"
+            },
+            "max_object_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "log_max_object_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "api",
+            "max_object_bytes",
+            "log_max_object_bytes"
+          ],
+          "additionalProperties": false
         },
         "outside_claims": {
           "type": "object",

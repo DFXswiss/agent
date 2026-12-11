@@ -20,7 +20,8 @@ account, whatever its methods. §9.14 (company GitHub accounts) amended by
 
 ## Context
 - Since ADR-056 a paired agent receives the **user's identity bundle** (sealed to its key and to the handover secret
-  `r`). Revocation refuses its key at the hub and deletes the sealed copy there, but the agent's own copy keeps
+  `r`). Revocation refuses its key at the hub and deletes the sealed copy there (a secret, never kept; the agent row's
+  other columns stay in `hub.row_history`, rule [E-66](../KONZEPT.md#e-66)), but the agent's own copy keeps
   opening every wrap made to the user, also future ones (from a copy of the hub's data or through a hub that colludes),
   and it can sign entries, events and wraps as the user. Identities never rotate.
 - The verifiers (hub reference `agent_hub.log`, the runner's checked copy `agent_runner.crypto.log`, web
@@ -140,7 +141,8 @@ account, whatever its methods. §9.14 (company GitHub accounts) amended by
   identity it still holds (that identity reached it through the user's passkey-confirmed pairing, so the signature is
   the user's), builds per organization `agent_add{by: user}` + wraps of every epoch it holds to its own key, and the
   `CK` wraps, and sends them with `POST /v1/agent/identity`; the hub stores all batches, the certificate and
-  `own_identity` in one transaction and deletes the sealed identity. The tool then deletes the user's identity from
+  `own_identity` in one transaction and deletes the sealed identity (never kept; the changed columns stay in
+  `hub.row_history`, E-66). The tool then deletes the user's identity from
   its state. From then on it works exactly like a newly paired agent.
 - **Residual risk (stated in the settings and the revocation dialog):** a copy of the user's identity that an agent
   made before the conversion keeps opening what is wrapped to the user. Closing this needs the rotation of the user's

@@ -2,6 +2,13 @@
 
 A personal connection must never be used on behalf of another person (KONZEPT A15, Idee 36, E-19; ADR-070).
 
+Later change ([ADR-636](../adr/636-the-agent-acts-as-the-agent-of-its-task.md), [KONZEPT E-72](../KONZEPT.md#e-72)):
+access follows the task, not the person of the turn. A session uses the task owner's own GitHub connection only in a
+workgroup the owner released it to, company accounts enabled for the workgroup and the operator's account; the
+person of the turn (decisions 1-6) is kept for the audit only (`triggered_by`, `connection_of`), a missing one no
+longer rejects an operation (decision 5, `NO_ACTOR` removed), and decision 7's "following the instructing person" no
+longer applies. The waiting card (decision 9) addresses the task owner.
+
 1. **Who instructs a turn.** The verified author of the accepted prompt (`event.author` of the signed `prompt`
    event, stored as `runner.prompt_event.author_id`), taken over by the guest's `session.state prompt_accepted` in
    the journal's order. A session's claim is never used. The author is looked up only through a delivery row of the

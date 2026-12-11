@@ -11,6 +11,7 @@ import pytest
 
 from agent_hub.backup.tables import schema_tables
 from agent_hub.storage import bounds, jobs, textfile
+from agent_hub.storage.history import ARCHIVED, KEEP_TABLES
 from agent_hub.storage.sizes import Sizes
 from tests.platform.hub.storage.support import Store
 
@@ -27,6 +28,14 @@ def test_every_table_has_a_bound(store: Store) -> None:
 
 def test_what_grows_with_time_has_a_retention() -> None:
     assert {table for table in bounds.GROWING if bounds.BOUNDS[table][0] != "retention"} == set()
+
+
+def test_the_keep_tables_are_records() -> None:
+    """Rule E-66: the row history and the archives are never deleted; every archived table names its archive."""
+    assert {table: bounds.BOUNDS[table][0] for table in KEEP_TABLES} == dict.fromkeys(KEEP_TABLES, "record")
+    for table in ARCHIVED:
+        assert f"live rows move to {table}_removed" in bounds.BOUNDS[table][1]
+    assert bounds.BOUNDS["ui_health_daily"][0] == bounds.BOUNDS["session_ping"][0] == "record"
 
 
 def test_the_textfile_names_the_size_per_active_task(store: Store, tmp_path: Path) -> None:

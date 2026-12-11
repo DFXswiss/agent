@@ -126,9 +126,26 @@ ACCOUNTS = {
 """The GitHub account ID of each token of the GitHub doubles' worlds (the account check, `GET /user`, KOR-47)."""
 
 
-def github_body(token: str = "double-user-token", login: str = "octo-user") -> Json:
-    """A credential body whose `user_id` is the account of the token (101 for unknown tokens)."""
-    return {"token": token, "login": login, "user_id": ACCOUNTS.get(token, 101), "scopes": [], "created_at": ms(WALL)}
+RELEASED_WG = pid("a/wg/default")
+"""The workgroup of the test sessions (`sessions.kit.WG`): a test record is released to it (ADR-636) unless a test says
+otherwise."""
+
+
+def github_body(
+    token: str = "double-user-token", login: str = "octo-user", released: tuple[str, ...] | None = (RELEASED_WG,)
+) -> Json:
+    """A credential body whose `user_id` is the account of the token (101 for unknown tokens), released to the test
+    workgroup (`use`, ADR-636; `released=None`: no release)."""
+    body: Json = {
+        "token": token,
+        "login": login,
+        "user_id": ACCOUNTS.get(token, 101),
+        "scopes": [],
+        "created_at": ms(WALL),
+    }
+    if released is not None:
+        body["use"] = {"wgs": list(released)}
+    return body
 
 
 @dataclass

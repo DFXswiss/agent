@@ -1,7 +1,7 @@
-"""ADR-628: a `github.*` step acts only with an identity of its task or of the task owner. The instructing person
-(the acting user of HOT-14) must be known but never lends their own account; a choice of another person's own
-account is refused, counted (`agent_runner_github_identity_foreign_total`) and logged
-(`runner.alert github_identity_foreign`)."""
+"""ADR-628 as amended by ADR-636: a `github.*` step acts only with an identity of its task or of the task owner. The
+instructing person (the acting user of HOT-14) never lends their own account and need not be known (a typed turn, a
+continuation); a choice of another person's own account is refused, counted
+(`agent_runner_github_identity_foreign_total`) and logged (`runner.alert github_identity_foreign`)."""
 
 from __future__ import annotations
 
@@ -21,8 +21,15 @@ from agent_runner.operations import register
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
 from agent_runner.operations.settings import DEFAULTS
 
-from ..credentials.identity_kit import IdentityHub, choose, identity_body, operation_of, session_of, two_orgs
-from ..credentials.kit import ALICE, BOB, Env, kit_env, make_record
+from ..credentials.identity_kit import (
+    IdentityHub,
+    choose,
+    identity_body,
+    operation_of,
+    session_of,
+    two_orgs,
+)
+from ..credentials.kit import ALICE, BOB, RELEASED_WG, Env, kit_env, make_record
 
 Body = Callable[[Env, IdentityHub], Awaitable[None]]
 
@@ -39,6 +46,7 @@ def request_of(
     env: Env, *, actor: str | None = BOB, owner: str | None = ALICE, params: dict[str, Any] | None = None
 ) -> PrecheckRequest:
     operation = operation_of(actor, owner=owner)
+    operation.owner_id = owner  # None: a session whose owner is not known on the device
     operation.task_id, operation.session_id = "task-1", "session-1"
     session: Any = session_of(owner)
     return PrecheckRequest(env.context, operation, session, DEFAULTS, params or {})
@@ -115,7 +123,7 @@ def test_a_choice_of_another_persons_own_account_is_refused_counted_and_logged(s
         assert found is not None
         with pytest.raises(cache.CredentialUnavailable) as closed:
             await acting.opened_identity(env.context, operation, found).__aenter__()
-        assert closed.value.reason == "not_actor"
+        assert closed.value.reason == "not_owner"
         stale = {"github_identity": bobs, "identity_owner": BOB, "identity_kind": "user", "identity_primary": False}
         with pytest.raises(ops.NotConnected):
             await ops.identity_client(env.context, operation, stale).__aenter__()
@@ -126,17 +134,16 @@ def test_a_choice_of_another_persons_own_account_is_refused_counted_and_logged(s
     run(store_dsn, body)
 
 
-def test_an_unknown_owner_or_no_instruction_acts_with_no_identity(store_dsn: str) -> None:
+def test_an_unknown_owner_acts_with_no_identity_whoever_instructs(store_dsn: str) -> None:
     async def body(env: Env, hub: IdentityHub) -> None:
         await primary_of(env, BOB, "bob", "bob-account", 301)
         asked = len(env.hub.requests)
         failed = await refusal(request_of(env, owner=None))
         assert (failed.code, failed.message) == ("identity_forbidden", identity.OWNER_UNKNOWN)
-        failed = await refusal(request_of(env, actor=None))
-        assert (failed.code, failed.message) == ("github_not_connected", acting.NO_ACTOR)
         assert len(env.hub.requests) == asked
         assert hub.asked == []
-        assert acting.identity_user(SimpleNamespace(actor_id=None, owner_id=ALICE)) is None
+        # a turn without a known person (typed text, prompts of several people) acts as the agent of its task (ADR-636)
+        assert acting.identity_user(SimpleNamespace(actor_id=None, owner_id=ALICE)) == ALICE
         assert acting.identity_user(SimpleNamespace(actor_id=BOB, owner_id=None)) is None
         with pytest.raises(CheckFailed) as person:
             identity.person(SimpleNamespace(actor_id=BOB, owner_id=None))
@@ -156,8 +163,8 @@ def test_only_a_persons_own_read_is_refused_without_the_alarm() -> None:
     assert identity.foreign_total(context, 0) == 0
     context.log = io.StringIO()
     stand_ins = (
-        keeper.Stand(BOB, owner_id=ALICE, task_id="task-1", session_id="session-1"),
-        outcomes.Reader(BOB, owner_id=ALICE, task_id="task-1", session_id="session-1"),
+        keeper.Stand(ALICE, RELEASED_WG, task_id="task-1", session_id="session-1"),
+        outcomes.Reader(ALICE, RELEASED_WG, task_id="task-1", session_id="session-1"),
     )
     for stand_in in stand_ins:
         assert identity.foreign(context, stand_in, "task").message == identity.FORBIDDEN
@@ -183,9 +190,15 @@ def test_a_subagent_may_not_be_given_another_persons_own_account(store_dsn: str)
         assert await register.attribution(env.context, session, operation, {"github_identity": alices}) == {
             "github_identity": alices
         }
+        # a turn without a known person asks for the owner's account: allowed like any turn of the task (ADR-636)
         nobody = operation_of(None, "subagent.request", owner=ALICE)
+        assert await register.attribution(env.context, session, nobody, {"github_identity": alices}) == {
+            "github_identity": alices
+        }
+        unknown = operation_of(BOB, "subagent.request")
+        unknown.owner_id = None
         with pytest.raises(CheckFailed) as forbidden:
-            await register.attribution(env.context, session, nobody, {"github_identity": alices})
+            await register.attribution(env.context, session, unknown, {"github_identity": alices})
         assert forbidden.value.code == "identity_forbidden"
 
     run(store_dsn, body)
