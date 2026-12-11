@@ -4987,7 +4987,7 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 999999999,
-              "description": "FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more: the provider's Retry-After of this 429 in whole seconds (the guest's usage.retry_after); a wait longer than the hub's streak window marks the access used up until at + retry_after"
+              "description": "FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more: the provider's Retry-After of this 429 in whole seconds (the guest's usage.retry_after); a wait longer than the hub's streak window marks the access used up until at + retry_after, at most 8 days (the longest limit of a subscription); a later reading that shows the access free ends that mark"
             }
           },
           "required": [

@@ -225,6 +225,49 @@ def test_a_long_retry_after_uses_the_subscription_up_at_once_and_moves_its_sessi
     assert [row[0] for row in _held(keys, first)] == ["deferred", "exhausted"]
 
 
+def test_a_retry_after_mark_is_capped_and_ends_at_a_free_reading(keys: Keys) -> None:
+    """Review 2 of #903: the wait is the untrusted guest's word. A huge `retry_after` marks the subscription used up
+    for at most `LONGEST_WAIT` (8 days, the longest limit of a subscription), and a reading that shows the
+    subscription free ends that mark at once; a streak mark keeps its probe time over a free reading, as before."""
+    meter, reader = keys.bill.meter, keys.bill.scene.writer
+    meter.desk.online(meter.low)
+    first = _further(keys, reader.id, 20, fetched=_now(keys))
+    second = _further(keys, reader.id, 25, fetched=_now(keys))
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    _wait(keys, 60)
+    assert _observe(keys, session, "429", retry_after=999_999_999) == ("ok", None)
+    capped = _now(keys) + limits.LONGEST_WAIT
+    assert limits.LONGEST_WAIT.days == 8
+    assert ("exhausted", capped, None) in _held(keys, first)  # made in the same push as the deferral
+    assert keys.rows("SELECT reason FROM hub.access_limit WHERE access_key = %s AND kind = 'exhausted'", first) == [
+        ("retry_after",)
+    ]
+    assert _current(keys, session)[3] == second
+    later = format_time(LATER)
+    # a reading that shows the subscription free ends the mark
+    fetched = _wait(keys, 1)
+    meter.desk.online(meter.low)  # the polling device is online at its reading
+    body = meter.quota_body(reader.id, window("five_hour", 10, later), fetched=format_time(fetched))
+    assert meter.status("quota", {**body, "subscription_id": first}, meter.low) == ("ok", None)
+    assert ("exhausted", capped, fetched) in _held(keys, first)
+    found = _state(keys, first)
+    assert found is not None
+    assert found.kind == "deferred"  # only the 300 s deferral of the 429 is left
+    # a streak mark of the other subscription is not ended by its free reading
+    other, order = _placed(keys, keys.issuer)
+    assert order == Order("subscription", SHARED, second)
+    _wait(keys, 61)
+    for _ in range(3):
+        assert _observe(keys, other, "429", device=keys.issuer) == ("ok", None)
+    probe = _now(keys) + timedelta(seconds=900)
+    assert _held(keys, second)[-1] == ("exhausted", probe, None)
+    meter.desk.online(meter.low)
+    body = meter.quota_body(reader.id, window("five_hour", 10, later), fetched=format_time(_wait(keys, 1)))
+    assert meter.status("quota", {**body, "subscription_id": second}, meter.low) == ("ok", None)
+    assert _held(keys, second)[-1] == ("exhausted", probe, None)
+
+
 def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)

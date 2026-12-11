@@ -195,8 +195,11 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     _foreign(journal.env, session, body.get("status"), body.get("model"))
     # the hub keeps the limits (ADR-818 section 6): the fact goes to it, and this device marks nothing
     await orders.observed(journal.env, conn, session.id, body, record.ts)
-    # the provider's own time for a request it refused: the turn it ends is not continued before it (`model.retry`)
-    retry.note(journal.env, session.id, body.get("retry_after"))
+    # the provider's own time for a request it refused: the turn it ends is not continued before it while the session
+    # stays on the access of the order the gateway holds (`model.retry`)
+    context = journal.env.context
+    held = None if context is None else orders.memory(context).held.get(session.id)
+    retry.note(journal.env, session.id, body.get("retry_after"), held)
     if session.model_access == "subscription":
         context = journal.env.context
         stamp = access.provisions(context).stamps.get(session.id) if context is not None else None

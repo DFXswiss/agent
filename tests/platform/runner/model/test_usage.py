@@ -244,10 +244,12 @@ def test_the_providers_retry_after_reaches_the_continuation(store_dsn: str) -> N
     async def body(env: Env) -> None:
         found, reader = await started(env, "subscription")
         sid = session_id()
+        orders.memory(found.session_env.context).held[sid] = 5  # the order the gateway holds
         found.guest.emit(sid, "usage", record(OPUS, status=429, retry_after=37))
         await consume(found, reader)
         kept = getattr(found.session_env, retry.PROVIDER_WAITS)
         assert list(kept) == [sid]
-        assert 30 < kept[sid] - found.session_env.wall() <= 37
+        assert 30 < kept[sid][0] - found.session_env.wall() <= 37
+        assert kept[sid][1] == 5  # the provider's time belongs to the access of that order
 
     run(store_dsn, body)

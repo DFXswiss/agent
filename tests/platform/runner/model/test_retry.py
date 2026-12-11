@@ -18,7 +18,7 @@ import pytest
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.guestlink.errors import GuestUnreachable
-from agent_runner.model import limits, ordered, retry
+from agent_runner.model import fallback, limits, ordered, retry
 from agent_runner.model import session_state as model_state
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import RESUMED, RETRY
@@ -628,3 +628,73 @@ def test_the_hub_hears_when_a_continuation_is_no_longer_due(store_dsn: str) -> N
         assert await waits(found) == [(sid, shown(T0 + FIRST)), (sid, None), (sid, shown(T0 + FIRST)), (sid, None)]
 
     run(store_dsn, body)
+
+
+def hub_orders(found: FKit, *entries: Any) -> None:
+    """The device state lists `entries` with their access orders, from a hub that takes the retry's report."""
+    desired = state(*entries)
+    desired["model_fallback"] = {"api": retry.REPORT_API}
+    found.set_desired(desired)
+
+
+def test_a_move_in_place_to_another_access_releases_the_providers_time(store_dsn: str) -> None:
+    """Review 2 of #903: the provider's `Retry-After` holds for the access the refusal came from. The hub moves the
+    main session to another subscription in place (a newer order of the same kind, no wait): the continuation is due
+    at its own time on the new access at once, not when the old access's wait ends, and the hub hears the new time."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        env = found.kit.session_env
+        retry.note(env, sid, 7200, 1)
+        await failed(found, sid)
+        assert await row(found, sid) == ("rate_limit", 0, at(T0 + 7200), None)
+        async with found.env.pool.connection() as conn:  # the session runs on a token file of the pool
+            await conn.execute("UPDATE runner.session SET model_access = 'subscription' WHERE id = %s", (sid,))
+        session = await found.stored(sid)
+        # the order the refusal came under: the provider's time holds
+        hub_orders(found, listed(1, on_file("a", seq=1)))
+        assert await fallback.check(found.deliverer, session) is False
+        assert (await row(found, sid) or ())[2] == at(T0 + 7200)
+        assert await waits(found) == []
+        # the hub moves the session to another file in place: due at its own time again, reported
+        hub_orders(found, listed(1, on_file("b", seq=2)))
+        assert await fallback.check(found.deliverer, session) is False
+        assert (await row(found, sid) or ())[2] == at(T0 + FIRST)
+        assert f"runner.model retry_released session_id={sid} seq=2" in found.log()
+        assert await waits(found) == [(sid, shown(T0 + FIRST))]
+        found.wall.now = T0 + 900
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
+
+    run(store_dsn, body)
+
+
+def test_a_subagent_on_another_access_is_due_again_unless_its_order_waits(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        child = await child_of(found)
+        env = found.kit.session_env
+        retry.note(env, child, 7200, 1)
+        await failed(found, child)
+        session = await found.stored(child)
+        # a newer order that waits keeps the provider's time (the wait ends before it)
+        waits_until = {"until": records.time_text(T0 + 3600), "dfx_choice": False}
+        hub_orders(found, listed(2, on_file("b", seq=2, wait=waits_until)))
+        assert await fallback.check(found.deliverer, session) is False
+        assert (await row(found, child) or ())[2] == at(T0 + 7200)
+        # the order waits no more: the session is on the other access, due at its own time
+        hub_orders(found, listed(2, on_file("b", seq=3)))
+        assert await fallback.check(found.deliverer, session) is False
+        assert (await row(found, child) or ())[2] == at(T0 + FIRST)
+        found.wall.now = T0 + FIRST
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
+
+    run(store_dsn, body)
+
+
+def test_which_orders_release_the_providers_time() -> None:
+    assert retry._released(1, 2, None) is True
+    assert retry._released(None, 2, None) is True  # the order of the refusal was not known: the hub's newer one counts
+    assert retry._released(2, 2, None) is False  # the same order
+    assert retry._released(1, None, None) is False  # no order
+    assert retry._released(1, 2, 1.0) is False  # an order that waits

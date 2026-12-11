@@ -325,7 +325,16 @@ TABLES = {
     # 20261210131328_continuation_actor_typed (ADR-636): whether that turn was typed
     "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "actor_typed"],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
-    "turn_retry": ["session_id", "stop_error", "failed_at", "attempts", "due_at", "continued_at"],
+    "turn_retry": [
+        "session_id",
+        "stop_error",
+        "failed_at",
+        "attempts",
+        "due_at",
+        "continued_at",
+        "not_before",
+        "not_before_seq",
+    ],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
     "vm_broken": ["vm_id", "code", "marked_at"],
     # 0048 (HOT-43): the base tips the branch keeper acted on per session and pull request; 0061_keeper_findings

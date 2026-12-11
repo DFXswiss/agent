@@ -240,9 +240,16 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
         # a subagent is never paused: its turn ends on the provider's refusal and is continued (`model.retry`), not
         # before the end of the wait its order names
         async with env.transaction() as conn:
-            await retry.align(env, conn, session.id, None if order is None else order.until)
+            await retry.align(
+                env, conn, session.id, None if order is None else order.until, None if order is None else order.seq
+            )
         return False
     if order is None or not ordered.away(env, session.model_access, wanted):
+        if order is not None:
+            # an order the gateway takes in place (another access of the same kind, no wait): a continuation the
+            # provider's time held on the old access is due at its own time again (`retry.align`)
+            async with env.transaction() as conn:
+                await retry.align(env, conn, session.id, None, order.seq)
         return False
     outcome = ordered.outcome(env, wanted)
     if outcome is None:

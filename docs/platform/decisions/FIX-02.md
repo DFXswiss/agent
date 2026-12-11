@@ -153,14 +153,20 @@ was due, so the idle session looked stuck and was pushed by hand. Changed:
   streak window (3 × `429` within 300 s) never lets such a streak come together, so the hub would mark the access
   used up only through its next quota reading (every 900 s) and the session would move to the next subscription
   much later than before. The `access_observation` of a `429` therefore carries the provider's wait (`retry_after`,
-  to a hub with `model_fallback.api` 4), and the hub marks the access used up until `at + retry_after` when that
-  is longer than the window (`agent_hub.models.limits`, `hub.access_observation.retry_after`): the hub decides
+  to a hub with `model_fallback.api` 4), and the hub marks the access used up until `at + retry_after` - at most
+  8 days (`limits.LONGEST_WAIT`, the longest limit of a subscription; the wait is the untrusted guest's word, and a
+  later reading that shows the access free ends the mark) - when that is longer than the window (`agent_hub.models.limits`, `hub.access_observation.retry_after`): the hub decides
   again at once, and the next continuation runs on the next subscription. A shorter wait counts towards the
   streak as before. The hub decides; the device only reports the provider's value (E-71).
 - **The class** - a `StopFailure` without a known `error` class is `rate_limit` as well when the body names an HTTP
   `429`: a status field (`status`, `status_code`) of 429, or `HTTP 429`, `(429)` or `429 Too Many` in
   `error_details` or `last_assistant_message` (the text above) - never the digits inside another token - so the
   continuation never depends on the class alone.
+- **The provider's time belongs to its access** (review 2 of #903) - the runner keeps the order the refused request
+  was sent under with `not_before` (`runner.turn_retry.not_before_seq`); a newer order without a wait (the hub
+  moved the session to another subscription, also in place for a main session) releases it, so the continuation
+  is due at its own time on the new access and its new time goes to the hub (`model.retry.align`, called for
+  subagents and for main sessions whose order the gateway takes in place).
 - **A platform prompt** that takes the turn on (the wake of a finished subagent) and ends on the rate limit again is
   continued like any other turn: the test `test_a_platform_prompt_that_hits_the_rate_limit_again_is_continued_as_well`
   feeds that order.

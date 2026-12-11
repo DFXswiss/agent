@@ -146,16 +146,17 @@ async def is_continuation(conn: AsyncConnection[Any], session_id: str, prompt: o
     return found is not None and prompt == prompt_id(session_id, found[0])
 
 
-def note(env: Any, session_id: str, wait: object) -> None:
+def note(env: Any, session_id: str, wait: object, seq: int | None = None) -> None:
     """The provider answered a request of the session with an error and a `Retry-After` of `wait` seconds (the guest's
-    `usage` record, `retry_after`; `model.usage`): a continuation of the turn it ends is not due before that time
-    after now. Kept in memory per daemon until the turn's end (`observe`); a restart forgets it, and the continuation
-    then follows its own wait alone."""
+    `usage` record, `retry_after`; `model.usage`) on the access of the order `seq` the gateway held (None: none known):
+    a continuation of the turn it ends is not due before that time after now - as long as the session stays on that
+    access (`align`). Kept in memory per daemon until the turn's end (`observe`); a restart forgets it, and the
+    continuation then follows its own wait alone."""
     if isinstance(wait, int) and not isinstance(wait, bool) and wait >= 0:
-        _provider_waits(env)[session_id] = env.wall() + wait
+        _provider_waits(env)[session_id] = (env.wall() + wait, seq)
 
 
-def _provider_waits(env: Any) -> dict[str, float]:
+def _provider_waits(env: Any) -> dict[str, tuple[float, int | None]]:
     found = getattr(env, PROVIDER_WAITS, None)
     if not isinstance(found, dict):
         found = {}
@@ -191,13 +192,17 @@ async def handed_over(env: Any, conn: AsyncConnection[Any], session_id: str, at:
         await _report(env, conn, session_id, None)
 
 
-async def align(env: Any, conn: AsyncConnection[Any], session_id: str, until: float | None) -> None:
-    """The time of a waiting continuation follows the session's access order (module docstring): its own backoff
-    time, or `until` (Unix time of the end of the wait the order names) when that is later; with `until` None it is
-    back at its backoff time, so an order that waits no more continues the turn at once. Never before the provider's
-    `not_before`; a time that moves is reported to the hub (`_report`)."""
+async def align(
+    env: Any, conn: AsyncConnection[Any], session_id: str, until: float | None, seq: int | None = None
+) -> None:
+    """The time of a waiting continuation follows the session's access order `seq` (module docstring): its own
+    backoff time, or `until` (Unix time of the end of the wait the order names) when that is later; with `until` None
+    it is back at its backoff time, so an order that waits no more continues the turn at once. Never before the
+    provider's `not_before` while the session stays on the access it was observed on; a newer order without a wait
+    (the hub moved the session to another access, also in place) releases it (`_released`). A time that moves is
+    reported to the hub (`_report`)."""
     cursor = await conn.execute(
-        "SELECT stop_error, attempts, failed_at, not_before, due_at FROM runner.turn_retry"
+        "SELECT stop_error, attempts, failed_at, not_before, due_at, not_before_seq FROM runner.turn_retry"
         " WHERE session_id = %s AND continued_at IS NULL FOR UPDATE",
         (session_id,),
     )
@@ -206,13 +211,28 @@ async def align(env: Any, conn: AsyncConnection[Any], session_id: str, until: fl
         return
     delay = backoff(found[0], int(found[1]))
     assert delay is not None  # a waiting row was recorded with a backoff (`observe`)
-    due = _due(found[2], delay, found[3])
+    not_before = found[3]
+    if not_before is not None and _released(found[5], seq, until):
+        not_before = None
+        await conn.execute(
+            "UPDATE runner.turn_retry SET not_before = NULL, not_before_seq = NULL WHERE session_id = %s",
+            (session_id,),
+        )
+        _line(env, f"retry_released session_id={session_id} seq={seq}")
+    due = _due(found[2], delay, not_before)
     if until is not None and until > due.timestamp():
         due = datetime.fromtimestamp(until, UTC)
     if due == found[4]:
         return
     await conn.execute("UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s", (due, session_id))
     await _report(env, conn, session_id, due)
+
+
+def _released(observed_seq: int | None, seq: int | None, until: float | None) -> bool:
+    """The provider's time no longer holds: the session's order is a newer one than the order the refusal came under
+    and names no wait (the hub put the session on an access it counts as usable). An order of the same `seq`, an
+    unknown one, or one that waits keeps it."""
+    return seq is not None and until is None and observed_seq != seq
 
 
 def _due(failed_at: datetime, delay: float, not_before: datetime | None) -> datetime:
@@ -257,14 +277,15 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         _line(env, f"retry_exhausted session_id={session.id} stop_error={error} attempts={attempts}")
         return
     now = datetime.fromtimestamp(env.wall(), UTC)
-    not_before = None if provider is None else datetime.fromtimestamp(provider, UTC)
+    not_before = None if provider is None else datetime.fromtimestamp(provider[0], UTC)
+    observed_seq = None if provider is None else provider[1]
     due = _due(now, delay, not_before)
     await conn.execute(
-        "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at, not_before)"
-        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET stop_error = EXCLUDED.stop_error,"
-        " failed_at = EXCLUDED.failed_at, due_at = EXCLUDED.due_at, not_before = EXCLUDED.not_before,"
-        " continued_at = NULL",
-        (session.id, error, now, attempts, due, not_before),
+        "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at, not_before,"
+        " not_before_seq) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET"
+        " stop_error = EXCLUDED.stop_error, failed_at = EXCLUDED.failed_at, due_at = EXCLUDED.due_at,"
+        " not_before = EXCLUDED.not_before, not_before_seq = EXCLUDED.not_before_seq, continued_at = NULL",
+        (session.id, error, now, attempts, due, not_before, observed_seq),
     )
     await _report(env, conn, session.id, due)
     _line(
