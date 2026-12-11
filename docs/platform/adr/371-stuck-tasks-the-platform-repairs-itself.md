@@ -242,7 +242,8 @@ the same row would have run out after three faults of a long task even when each
   the task stuck.
 - The attempt's session row names `recovery_not_before` while it waits unplaced; the web says when the task continues
   by itself ("continues the task by itself at ...").
-- The hub decides all of it (KONZEPT E-71); the device reports transitions only.
+- The hub decides all of it ([KONZEPT E-71](../KONZEPT.md#e-71), a device decides nothing); the device reports
+  transitions only.
 
 ### Consequences
 - The session of the finding would have been started again 30 s after the watchdog ended it, with the prompt of
