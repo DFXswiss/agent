@@ -576,6 +576,84 @@ def test_a_guard_status_github_does_not_answer_is_a_failure() -> None:
     assert facts_read(client).facts["guard"] == "failure"
 
 
+APPROVAL_RUNS = f"/repos/{REPO}/commits/{HEAD}/check-runs?check_name=agent/approval&filter=all"
+"""The head's check runs `agent/approval` as `approval_state` lists them (every run, not only the newest per App)."""
+APPROVAL_APP = 6080269
+
+
+def approval(conclusion: str | None = "success", *, ident: int = 1, app_id: Any = APPROVAL_APP, **changes: Any) -> Any:
+    """A check run `agent/approval` on the head as GitHub lists it (`app.id` the App that created it)."""
+    found: dict[str, Any] = {
+        "id": ident,
+        "name": "agent/approval",
+        "status": "completed" if conclusion is not None else "in_progress",
+        "conclusion": conclusion,
+        "app": {"id": app_id, "slug": "dfx-agent"},
+    }
+    found.update(changes)
+    return found
+
+
+@pytest.fixture
+def guard_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shipped policy with the guard of `REPO` removed (ADR-871 section 7 phase 3)."""
+    shipped = approval_policy.load()
+    removed = replace(shipped, a38_inline=(REPO,), a38_guard_removed=(REPO,))
+    monkeypatch.setattr(approval_policy, "load", lambda: removed)
+
+
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        ([approval()], "success"),
+        ([approval("failure")], "failure"),
+        ([approval("cancelled")], "failure"),
+        ([approval("neutral")], "failure"),
+        ([approval(None)], "pending"),
+        ([], "missing"),
+        ([approval(app_id=15368)], "missing"),  # GitHub Actions: a workflow may name a check run anything
+        ([approval(app_id="6080269")], "missing"),
+        ([approval(app={"slug": "dfx-agent"})], "missing"),
+        ([approval(app=None)], "missing"),
+        ([approval(name="agent/approval-x")], "missing"),
+        ([approval("failure", ident=1), approval(ident=2)], "success"),  # the newest verdict decides
+        ([approval(ident=2), approval("failure", ident=1)], "success"),
+        ([approval(ident=1), approval("failure", ident=2)], "failure"),
+        ([approval(ident=3, app_id=15368), approval("failure", ident=2)], "failure"),
+        ([approval(ident=None)], "failure"),
+        ([approval(ident=True)], "failure"),
+        (["no run"], "failure"),
+    ],
+)
+def test_a_removed_guard_takes_the_gates_verdict_of_the_approval_app_only(
+    guard_removed: None, runs: list[Any], expected: str
+) -> None:
+    """ADR-871 section 7 phase 3: no guard posts `A38 / report` any more, so the fact is the gate's `agent/approval`
+    from its App; the guard's status, green or red, counts for nothing there."""
+    client = FakeClient(routes(statuses=[status(A38, "failure"), status("agent/migrations")]))
+    client.routes[("ITEMS", APPROVAL_RUNS)] = runs
+    assert facts_read(client).facts["guard"] == expected
+
+
+def test_a_removed_guard_never_takes_the_guards_status(guard_removed: None) -> None:
+    client = FakeClient(routes())  # a green `A38 / report (develop)` of the guard's account, no `agent/approval`
+    client.routes[("ITEMS", APPROVAL_RUNS)] = []
+    assert facts_read(client).facts["guard"] == "missing"
+
+
+def test_a_verdict_github_does_not_answer_is_a_failure(guard_removed: None) -> None:
+    client = FakeClient(routes())
+    client.routes[("ITEMS", APPROVAL_RUNS)] = GitHubError("server_error", status=500)
+    assert facts_read(client).facts["guard"] == "failure"
+
+
+def test_the_shipped_policy_reads_the_verdict_for_this_repository_only() -> None:
+    shipped = approval_policy.load()
+    assert shipped.a38_for("DFXswiss/agent") == (True, True)
+    assert shipped.a38_for(REPO)[1] is False  # another adopter keeps the guard's status (`guard_state` above)
+    assert shipped.check_app_id == APPROVAL_APP
+
+
 @pytest.mark.parametrize(
     ("runs", "merge_runs", "expected"),
     [

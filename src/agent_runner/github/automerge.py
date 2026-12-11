@@ -30,7 +30,12 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   `none`, `held`, `pending`, else `unavailable`;
 - `guard`: the newest commit status `A38 / report (<base>)` on the head that one of the guard's accounts posted
   (`approval_policy` `a38.accounts`, `approval_gate.trusted_states`): `success`, `failure` (also `error`), `pending`,
-  `missing`; unread `failure`;
+  `missing`; unread `failure`. For a repository whose guard workflows are removed (`a38.guard_removed` of the shipped
+  approval policy, ADR-871 section 7 phase 3) the gate judges A38 itself, so the fact is the gate's verdict instead
+  (`approval_state`): the newest check run `agent/approval` (`check_name`) on the head that the approval App
+  (`check_app_id`, the rulesets' `integration_id`) created - `success` for a completed run that succeeded, `pending`
+  while it is not completed, `failure` for any other conclusion, `missing` without such a run; a run of that name from
+  another App counts for nothing, and a list that does not read whole is `failure`;
 - `review2`: the newest second-run review comment the guard counts on the head (`agent_cli.a38_review`, the selection
   of `evaluate_review_gate`): `clean` with defects 0, `defects` with any (also a blocking one), `waived` for an opener
   in `one_review_authors` of the trusted file with no second run (or only a stale one), else `missing` - also when it
@@ -135,6 +140,9 @@ READS = ("pull_requests", "issues", "checks", "statuses", "actions")
 commits and timeline, the head's check runs, statuses and workflow runs (the repository activity is `contents`)."""
 WORKFLOW_PAGES = 10
 """At most this many pages of a commit's workflow runs; a longer list does not read (`failure`)."""
+APPROVAL_PAGES = 10
+"""At most this many pages of a head's check runs named `agent/approval` (`approval_state`); a longer list does not
+read (`failure`)."""
 MAX_FILES = 3000
 """GitHub lists at most this many files of a pull request: a list that long may be cut (`protected`)."""
 FILE_PAGES = MAX_FILES // 100
@@ -333,11 +341,42 @@ def release_rule_bases() -> frozenset[str] | None:
     return frozenset(name for name, base in policy.rule.bases.items() if base.heads is not None)
 
 
+async def approval_state(client: GitHubClient, repo: str, head: str, policy: approval_policy.Policy) -> str:
+    """The gate's verdict on the head (module docstring, `guard` of a repository whose guard is removed): the newest
+    check run `check_name` that the App `check_app_id` created; a run of that name from any other App counts for
+    nothing."""
+    runs = await client.items(
+        f"/repos/{repo}/commits/{head}/check-runs",
+        key="check_runs",
+        max_pages=APPROVAL_PAGES,
+        query={"check_name": policy.check_name, "filter": "all"},
+    )
+    newest: Mapping[str, Any] | None = None
+    for raw in runs:
+        run = ops.obj(raw)
+        app_data = run.get("app")
+        app_id = app_data.get("id") if isinstance(app_data, dict) else None
+        ident = run.get("id")
+        if run.get("name") != policy.check_name or type(app_id) is not int or app_id != policy.check_app_id:
+            continue
+        if type(ident) is not int:
+            return "failure"  # a run of the App without an ID cannot be ordered: no verdict to rely on
+        if newest is None or ident > newest["id"]:
+            newest = run
+    if newest is None:
+        return "missing"
+    if newest.get("status") != "completed":
+        return "pending"
+    return "success" if newest.get("conclusion") == "success" else "failure"
+
+
 async def guard_state(client: GitHubClient, repo: str, head: str, base_ref: str) -> str:
-    """The guard's status on the head (module docstring)."""
+    """The guard's status on the head, or the gate's verdict where the policy removed the guard (module docstring)."""
     name = approval_policy.GUARD_CHECK.replace(approval_policy.BASE_TOKEN, base_ref)
     try:
         policy = approval_policy.load()
+        if policy.a38_for(repo)[1]:
+            return await approval_state(client, repo, head, policy)
         found = await approval_gate.trusted_states(client, repo, head, (name,), policy.a38_accounts)
     except (GitHubError, approval_policy.PolicyInvalid):
         return "failure"

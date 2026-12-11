@@ -32,8 +32,6 @@
       ".github/workflows/platform-pr-check.yml"
     ],
     "ignored_workflows": [
-      ".github/workflows/a38-guard.yml",
-      ".github/workflows/a38-pr-event.yml",
       ".github/workflows/ci-after-review-1.yml",
       ".github/workflows/ci-cancel-platform-pr-check.yml",
       ".github/workflows/ci-cancel-platform-runner.yml",
