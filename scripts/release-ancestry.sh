@@ -5,7 +5,8 @@
 #   base-branch  main (the head is staging) or staging (the head is develop)
 #   base-rev     the commit of the base branch, for example origin/main
 #   head-rev     the commit of the head, for example the head SHA of the pull request
-# Both commits and their full history must be in the local repository (checkout with fetch-depth 0).
+# Both commits and their full history must be in the local repository (a checkout with fetch-depth 0, or a treeless
+# fetch --filter=tree:0: the script reads commits only, no trees or files).
 # Exit 0: the rules hold. Exit 1: a rule fails; the offending commits and the repair are printed. Exit 2: usage.
 #
 # GitHub judges a pull request (mergeable, conflicting, the diff) against one merge base. When base and head have
