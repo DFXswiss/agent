@@ -327,6 +327,14 @@ on, no host key or alias names in public repositories.
   release of S1c reused (tool `ssh` in `VM_TOOLS`) instead of a release kind of its own; the confirmation as a switch
   of the release with confirmed sessions at the hub (one place decides, rule E-76), not as an approval of each
   connection; no `test.run` (a test VM has no use for the owner's SSH keys; a later step may add it).
+  **Deviation from ADR-904 section 1 (decision of the main agent of stage S1d after Review 2 of #921):** that section names the existing
+  `human.approval` operation for a chosen confirmation; the confirmation per session does not use it but a route of
+  its own (`PUT /v1/vault/items/{id}/vm/sessions/{session}`, `agent_hub/vault/routes.py:214`,
+  `store.confirm_session` at `store.py:673`, reason `confirm` at `store.py:752`, `agent-platform vault confirm` at
+  `agent_platform/vault.py:543`). `human.approval` has another job: it asks a person a question whose text the
+  session's guest seals under the session key ([03-api.md](../spec/03-api.md), operation types, `human.approval`), so
+  the hub could not decide a `vault.use` from its answer; this confirmation is an access rule the hub must decide
+  itself at every use (rule E-76). It stays optional and off by default (E-11) and adds no waiting code.
 - **Not in S1d.** SSH keys in test runs, a session-wide agent, the web client's view of the release and its
   confirmation, notifications on unusual use.
 
