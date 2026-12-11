@@ -43,7 +43,7 @@ Every hunk of the diff fc9d22e..ffdd2a3 of the device packages (`src/agent_runne
 - risk: high
 
 ### DV-03  The device ends sessions it judges served across provider families
-- where: `src/agent_runner/model/gateways.py` `misbound` (518), `_ended_misbound` (531), `check_binding` (547), `refresh` (555), `refresh_all` (596, 600), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (170), `REFUSED_MODEL` (166); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
+- where: `src/agent_runner/model/gateways.py` `misbound` (518), `_ended_misbound` (531), `check_binding` (547), `refresh` (555), `refresh_all` (596, 600), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (182), `REFUSED_MODEL` (178); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
 - names: `agent_runner.model.gateways:misbound`, `agent_runner.model.gateways:_ended_misbound`, `agent_runner.model.gateways:check_binding`, `agent_runner.model.gateways:CHECKED`, `agent_runner.model.usage:_foreign`, `agent_runner.model.usage:REFUSED_MODEL`, `agent_runner.model.access:Provisions.refused`, `agent_runner.model.access:NOT_ALLOWED`
 - kind: policy-check, admit, local-state, schedule
 - decides: at every renewal run, also for suspended sessions, that a session fails with `model_not_allowed` and its guest session is stopped when its gateway answered `400` for a model the device's catalog classes as another family, when its binding names another family than its access, or when its bound model is of the other family; a start or resume with such a binding is refused the same way.
