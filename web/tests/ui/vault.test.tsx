@@ -458,14 +458,13 @@ describe('VaultSection', () => {
     const { t, router } = await page({
       seed: async (h, w) => {
         await seedTwelve(h);
+        const release = (until: string) => ({ task_id: TASK, until, set_by: w.me.id, confirm: false, sessions: [] });
+        // a revoked item keeps its release at the hub, which counts it as none
         h.rows.get(TWELVE[0]!)!.revokedAt = '2026-11-21T12:00:00.000Z';
-        h.rows.get(TWELVE[1]!)!.vm = {
-          task_id: TASK,
-          until: '2026-11-21T14:00:00.000Z',
-          set_by: w.me.id,
-          confirm: false,
-          sessions: [],
-        };
+        h.rows.get(TWELVE[0]!)!.vm = release('2099-01-01T00:00:00.000Z');
+        // a release that has not ended, and one whose time has passed (also kept by the hub, also none)
+        h.rows.get(TWELVE[1]!)!.vm = release('2099-01-01T00:00:00.000Z');
+        h.rows.get(TWELVE[2]!)!.vm = release('2026-11-21T14:00:00.000Z');
       },
     });
     // the calm landing page (ADR-796): the hub's figures and the first three items, "Show all 12" to the sub-page
@@ -473,6 +472,7 @@ describe('VaultSection', () => {
     expect(list.children).toHaveLength(3);
     expect(screen.getByTestId('vault.overview.figure.items')).toHaveTextContent('12');
     expect(screen.getByTestId('vault.overview.figure.revoked')).toHaveTextContent('1');
+    // only the release that has not ended, on an item that is not revoked
     expect(screen.getByTestId('vault.overview.figure.vm')).toHaveTextContent('1');
     const all = screen.getByTestId('vault.overview.show-all');
     expect(all).toHaveTextContent('Show all 12');
@@ -490,6 +490,38 @@ describe('VaultSection', () => {
     noSecret();
     fireEvent.click(screen.getByTestId('vault.all.back'));
     expect(router.state.location.pathname).toBe('/settings/connections');
+  });
+
+  it('keeps the rows, their count and the cards of the full list while it reads them again after an action', async () => {
+    const { t, hub } = await vaultWorld();
+    await hub.add(ITEM);
+    await hub.add(ITEM2);
+    mount(t, ROUTES, '/settings/connections/vault');
+    await screen.findByTestId(`vault.item.${ITEM2}`);
+    // the next read of the list waits until the test lets it go
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const list = hub.list.bind(hub);
+    hub.list = (async (target: string) => {
+      await gate;
+      return list(target);
+    }) as never;
+    choose(ITEM, 'policy');
+    fireEvent.click(screen.getByTestId('vault.policy.save'));
+    await waitFor(() => expect(hub.writes.some((write) => write.target.endsWith('/policy'))).toBe(true));
+    await waitFor(() => expect(screen.queryByTestId('vault.policy')).toBeNull());
+    // the re-read is pending: the list, its count and the other card stay, with no load state in their place
+    expect(screen.getByTestId('vault.all.rows').children).toHaveLength(2);
+    expect(screen.getByTestId('vault.all.count')).toHaveTextContent('2');
+    expect(screen.queryByTestId('vault.items-loading')).toBeNull();
+    choose(ITEM2, 'revoke');
+    expect(within(screen.getByTestId(`vault.item.${ITEM2}`)).getByTestId('vault.revoke')).toBeVisible();
+    await act(async () => release());
+    await waitFor(() => expect(hub.rows.get(ITEM)!.policy).toMatchObject({ wgs: [] }));
+    expect(screen.getByTestId('vault.all.rows').children).toHaveLength(2);
+    expect(within(screen.getByTestId(`vault.item.${ITEM2}`)).getByTestId('vault.revoke')).toBeVisible();
   });
 
   it('shows the full list of a workgroup the address names, and the personal one for an unknown name', async () => {

@@ -19,7 +19,9 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import { type Collection, collectionKey, collections, loadVault, type VaultEntry } from '../../../../core/vault/items';
 import { FullListPage } from '../../../calm/FullListPage';
 import { Overview, OverviewList } from '../../../calm/Overview';
+import { CLOCK_MS } from '../../../calm/TimeLabel';
 import { useQueryParam } from '../../../calm/useQuery';
+import { useNow } from '../../../countdown/useNow';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
@@ -49,6 +51,11 @@ const rowKey = (row: Row): string => row.entry.meta.id;
 const sameRow = (a: Row, b: Row): boolean =>
   a.entry === b.entry && a.writable === b.writable && a.onChanged === b.onChanged;
 const rowText = (row: Row): string => [row.entry.name ?? '', row.entry.purpose ?? '', ...row.entry.tags].join(' ');
+
+/** The item is released into the VMs of a task now: the hub keeps the release of an item after its time has passed
+ *  and on a revoked item, and treats both as no release (`agent_hub.vault.store`). */
+const releasedNow = (entry: VaultEntry, now: number): boolean =>
+  entry.meta.vm !== null && entry.meta.revokedAt === null && Date.parse(entry.meta.vm.until) > now;
 
 function ItemRow({ item }: RowProps<Row>) {
   return <VaultItem item={item.entry} writable={item.writable} onChanged={item.onChanged} />;
@@ -167,6 +174,8 @@ export function VaultSection() {
   const current = found.find((item) => collectionKey(item) === chosen) ?? found[0];
   const { state, reload, rows } = useVault(current);
   const [adding, setAdding] = useState(false);
+  // the clock of the view's time labels (`TimeLabel`): a release whose time has passed counts no more
+  const now = useNow(true, CLOCK_MS);
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
   const key = collectionKey(current);
   const byOrg = [...new Set(found.flatMap((item) => (item.org === null ? [] : [item.org])))];
@@ -181,7 +190,7 @@ export function VaultSection() {
     {
       id: 'vm',
       label: t('vault-view.figure.vm'),
-      value: count(rows.filter((row) => row.entry.meta.vm !== null).length),
+      value: count(rows.filter((row) => releasedNow(row.entry, now)).length),
     },
   ];
   return (
@@ -267,6 +276,9 @@ export function VaultAllPage() {
   const current = found.find((item) => collectionKey(item) === chosen) ?? found[0];
   const { state, reload, rows } = useVault(current);
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
+  // ready once the items are known: a re-read after an action keeps the rows, their count and the acted-on card (as the
+  // landing page does); only the first read and a failure show the load state
+  const known = state.kind !== 'error' && state.items !== null;
   return (
     <FullListPage<Row>
       title={t('vault-view.all.title')}
@@ -283,13 +295,9 @@ export function VaultAllPage() {
       same={sameRow}
       text={rowText}
       searchLabel={t('vault-view.all.search')}
-      ready={state.kind === 'ready'}
+      ready={known}
       empty={
-        state.kind === 'ready' ? (
-          <p data-testid="vault.empty">{t('vault-view.empty')}</p>
-        ) : (
-          <LoadState state={state} reload={reload} />
-        )
+        known ? <p data-testid="vault.empty">{t('vault-view.empty')}</p> : <LoadState state={state} reload={reload} />
       }
       testId="vault.all"
     />
