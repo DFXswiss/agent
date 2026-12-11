@@ -71,8 +71,8 @@
     },
     "tz": {
       "type": "string",
-      "pattern": "^[A-Za-z][A-Za-z0-9_+-]{0,31}(/[A-Za-z0-9_+-]{1,32}){0,3}$",
-      "description": "query parameter text: the reader's time zone, an IANA name (Europe/Zurich); the days of a query are the days of this zone, UTC without it (ADR-906 section 12, invariant 15); only while the feature work_management is on"
+      "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$",
+      "description": "query parameter text: the reader's time zone - UTC, or the name of a zone of a region of the zone database (Europe/Zurich, Etc/GMT+2); beyond this pattern the hub checks that the zone database lists the name (400 request_invalid /tz otherwise); the days of a query are the days of this zone, UTC without it (ADR-906 section 12, invariant 15); only while the feature work_management is on"
     },
     "group": {
       "type": "string",

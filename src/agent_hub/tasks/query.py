@@ -85,7 +85,8 @@ ID, USER, TASK, CODE, NUMBER, TIME, DURATION = "id", "user", "task", "code", "nu
 FIELD_KINDS = (ID, USER, TASK, CODE, NUMBER, TIME)
 ARGUMENT_KINDS = (DURATION, TASK, CODE, USER)
 """What an argument of a function is: a duration, a task (its ID or the number of its handle), a code of the
-function's closed list, or a person - a user ID, or a function of one value that answers a person (`currentUser`)."""
+function's closed list, or a person - a user ID, or a function that answers a person and is given no arguments
+(`currentUser`), written like every function of a tree: `{fn}` or `{fn, args: []}`."""
 MAX_TEXT = 8192
 MAX_DEPTH = 8
 MAX_LEAVES = 50
@@ -435,10 +436,14 @@ def _call(raw: dict[str, Any], pointer: str, *, as_list: bool, kind: str) -> Cal
         elif wanted == TASK:
             parsed.append(_task(item, place))
         elif wanted == USER:
-            # a person: an ID, or a function without arguments that answers a person (resolved for the reader); no
-            # arguments, so a function never nests deeper than this one step
+            # a person: an ID, or a function that answers a person and is given no arguments (resolved for the
+            # reader) - written like every function of a tree, `{fn}` or `{fn, args: []}`. No arguments, so a
+            # function never nests deeper than this one step.
             if isinstance(item, dict):
-                parsed.append(_call(_keys(item, place, frozenset({"fn"})), place, as_list=False, kind=USER))
+                written = _keys(item, place, frozenset({"fn", "args"}), frozenset({"fn"}))
+                if written.get("args", []) != []:
+                    raise _invalid(f"{place}/args")
+                parsed.append(_call(written, place, as_list=False, kind=USER))
             else:
                 parsed.append(_uuid(item, place))
         elif isinstance(item, str) and item in function.codes:

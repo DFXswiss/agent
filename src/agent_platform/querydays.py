@@ -7,22 +7,26 @@ a query a client evaluates itself: there the client makes every day-dependent co
 day and a time compared with a day alike - for the same time zone it sends to the hub. That is what this module is
 for; nothing else in the tool computes a day.
 
-- `machine_zone()`: the IANA name of the time zone of the machine the tool runs on - the tool has no reader's browser,
+- `machine_zone()`: the name of the time zone of the machine the tool runs on, as the hub takes it (`UTC` or the
+  name of a zone of a region of the zone database, `ZONE_RE`) - the tool has no reader's browser,
   so "the reader's zone" is the machine's (ADR-906 section 6). It is read from `TZ`, else from where `/etc/localtime`
   points, else from `/etc/timezone`; a machine that names none of them works in `UTC`, and every answer of a query
   names the zone that was used.
-- `zone_of(name)`: the zone of an IANA name, None for a name out of form or one the zone database does not hold.
+- `zone_of(name)`: the zone of `UTC` or of a region's zone name, None for a name of another form (`localtime`, an
+  old name without a region, a path) or one the zone database does not list - the hub's rule for `tz`.
+- `parse_instant(text)`: an instant of the calendar in the years of a query's days, as the hub takes it.
 - `day_start`, `shifted`, `start_of`, `end_of`: the rule of days, as in the hub's module.
 """
 
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import re
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, available_timezones
 
 UTC_NAME = "UTC"
 REGIONS = ("Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific")
@@ -50,15 +54,23 @@ _CALENDAR = frozenset({"d", "w"})
 
 def zone_of(name: str) -> tzinfo | None:
     """The zone of `UTC` or of a region's name, None for a name of another form or one the zone database does not
-    hold - the names the hub takes as `tz`."""
+    list - the names the hub takes as `tz`."""
     if name == UTC_NAME:
         return UTC
-    if ZONE_RE.fullmatch(name) is None:
+    if ZONE_RE.fullmatch(name) is None or name not in zone_names():
         return None
     try:
         return ZoneInfo(name)
     except (KeyError, OSError, ValueError):
-        return None
+        return None  # a listed name whose file cannot be read as a zone
+
+
+@functools.cache
+def zone_names() -> frozenset[str]:
+    """The names the zone database lists (`zoneinfo.available_timezones`), read once per process. A name is asked
+    against this list, never against the file system alone: a file system that ignores case (macOS, Windows) would
+    load `Europe/zurich`, which the hub refuses."""
+    return frozenset(available_timezones())
 
 
 def parse_instant(text: str) -> datetime | None:
@@ -89,7 +101,8 @@ def _named() -> list[str]:
 
 
 def machine_zone() -> str:
-    """The IANA name of the machine's time zone (module docstring), `UTC` when the machine names none."""
+    """The name of the machine's time zone as the hub takes it (module docstring), `UTC` when the machine names
+    none or names it in another way (an old name without a region)."""
     return next((name for name in _named() if name and zone_of(name) is not None), UTC_NAME)
 
 

@@ -346,13 +346,14 @@ moves now first; an end is the first instant after the day or week. The list fun
 (`kind` `relates`, `blocks` or `duplicates`) stands after `in` and `not_in` of `task` and answers the tasks linked to
 the named one in either direction; a task the caller cannot read is answered like one that does not exist (an empty
 list). An argument of a function is a duration, a task, a code of the function's list or a person: a user ID, or
-`{fn}` of a function without arguments that answers a person (`currentUser`), resolved for the reader. A clause over a field without a value is false, also `!=` and `not_in`; `not` is the plain negation; `empty`
+a function that answers a person and is given no arguments (`currentUser`), written like every function of a
+tree - `{fn, args: []}`, `args` may be left out when empty - and resolved for the reader; nothing nests deeper. A clause over a field without a value is false, also `!=` and `not_in`; `not` is the plain negation; `empty`
 asks for the missing value. A time compared with a calendar day is compared with that day of the reader: `=` on it,
 `<` before its first instant, `<=` up to its last, `>` after its last, `>=` from its first.
 `tz` names the reader's time zone - `UTC`, or the name of a zone of a region of the zone database
 (`Europe/Zurich`, `Etc/GMT+2`; no other name it holds, such as `localtime`, `posixrules` or `US/Pacific`): the days of a query and the functions of the
 reader's day are those of this zone, UTC without it (ADR-906 §12, invariant 15); `400 request_invalid` `/tz` for a
-name out of form or one the hub's zone database does not hold. The hub and a client's machine may hold different
+name out of form or one the hub's zone database does not list (the list of names, not the file system alone). The hub and a client's machine may hold different
 zone lists (different releases of the zone database): a client checks the name against its own list before it sends
 it (the agent tool ends with `tz_invalid`), and a name the client holds but the hub does not is the same
 `400 request_invalid` `/tz` - the hub never falls back to UTC for a name it was given. A test of the hub loads a named

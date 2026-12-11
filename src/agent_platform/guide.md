@@ -514,8 +514,9 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 #   github_org, cf["<custom field>"]
 # operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)
 # values: names or IDs (a text with spaces or a keyword in quotes), numbers, days 2026-12-01, durations -7d +2w 3h 30m
-#   (now moved by them), currentUser(), now(), startOfDay(), endOfDay(), startOfWeek(), endOfWeek() - each with an
-#   optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|duplicates])
+#   (now moved by them), currentUser(), now(), and startOfDay(), endOfDay(), startOfWeek(), endOfWeek() - these
+#   four with an optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|
+#   duplicates]); tokens are separated by spaces, tabs or line breaks
 # plan: what went to the hub (hub: IDs and codes only, never a name or the text) and whether a part was evaluated
 #   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
 #   those scanned (source scan, with scanned and complete - never a figure of the hub)

@@ -1,7 +1,8 @@
 """The time zone of a request and the reader's day (ADR-906 section 12, invariant 15; work package WM-10).
 
 A figure or state that depends on a day is computed for the time zone the reader's request names: the query parameter
-`tz`, an IANA name (`Europe/Zurich`), and UTC when the request names none. `zone_of` reads the parameter; the
+`tz` - `UTC` or the name of a zone of a region of the zone database (`Europe/Zurich`, `Etc/GMT+2`; `ZONE_RE`, and
+the zone database must list it) -, and UTC when the request names none. `zone_of` reads the parameter; the
 functions below are the one rule of days that every day-dependent value of the hub uses:
 
 - `day_start(day, zone)`: the first instant of the calendar day `day` in `zone`. A day whose midnight does not exist
@@ -18,9 +19,10 @@ The agent tool has the twin of this module (`agent_platform.querydays`); both ar
 
 from __future__ import annotations
 
+import functools
 import re
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, available_timezones
 
 from agent_hub.errors import HubError
 
@@ -53,16 +55,24 @@ _CALENDAR = frozenset({"d", "w"})
 
 def zone_of(name: str | None, pointer: str = "/tz") -> tzinfo:
     """The time zone of a request: UTC without a name and for `UTC`, else the zone of a region's name (`ZONE_RE`;
-    `400 request_invalid` with the pointer for a name of another form or one the zone database does not hold)."""
+    `400 request_invalid` with the pointer for a name of another form or one the zone database does not list)."""
     if name is None or name == UTC_NAME:
         return UTC
-    if ZONE_RE.fullmatch(name) is None:
+    if ZONE_RE.fullmatch(name) is None or name not in zone_names():
         raise HubError("request_invalid", detail={"pointers": [pointer]})
     try:
         return ZoneInfo(name)
     except (KeyError, OSError, ValueError):
-        # no such zone (`ZoneInfoNotFoundError` is a `KeyError`), a directory (`America/Argentina`), no zone file
+        # a listed name whose file cannot be read as a zone
         raise HubError("request_invalid", detail={"pointers": [pointer]}) from None
+
+
+@functools.cache
+def zone_names() -> frozenset[str]:
+    """The names the zone database lists (`zoneinfo.available_timezones`), read once per process. A name is asked
+    against this list, never against the file system alone: a file system that ignores case would load
+    `Europe/zurich`, and one hub or client would take a name another refuses."""
+    return frozenset(available_timezones())
 
 
 def parse_instant(text: str) -> datetime | None:

@@ -10,6 +10,7 @@ from the rows the hub answers.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -407,6 +408,40 @@ def test_the_resolver_takes_the_numbers_and_zones_the_shared_vectors_say() -> No
     for row in VALUES["zones"]:
         assert (querydays.zone_of(row["name"]) is not None) is row["ok"], row
     assert str(querydays.zone_of("UTC")) == "UTC"
+
+
+def test_a_zone_is_asked_against_the_list_of_names_not_the_file_system(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tool's rule is the hub's: a name is a zone only when the zone database lists it. On a file system that
+    ignores case the loader would take `Europe/zurich`; with a loader that takes every name those names are still
+    none, and a listed name whose file cannot be read is none either."""
+    assert "Europe/Zurich" in querydays.zone_names()
+    monkeypatch.setattr(querydays, "ZoneInfo", lambda _name: UTC)
+    assert querydays.zone_of("Europe/Zurich") is UTC
+    for name in ("Europe/zurich", "Europe/ZURICH", "Etc/utc", "America/argentina/Buenos_Aires", "Europe/Nowhere"):
+        assert querydays.zone_of(name) is None, name
+
+    def unreadable(_name: str) -> Any:
+        raise OSError("no zone file")
+
+    monkeypatch.setattr(querydays, "ZoneInfo", unreadable)
+    assert querydays.zone_of("Europe/Zurich") is None
+    assert querydays.zone_of("UTC") is UTC
+
+
+def test_the_tools_rules_are_the_hubs_rules_in_the_contract() -> None:
+    """What a pattern of the contract can state of a value, it states, and the tool's rule is that pattern: the
+    zone name of `tz` in the three request schemas, a duration, the bounds of an integer."""
+    api = CONTRACTS / "api"
+    patterns = {
+        json.loads((api / f"{name}.request.json").read_text(encoding="utf-8"))["properties"]["tz"]["pattern"]
+        for name in ("workgroup-tasks", "orgs-tasks-counts", "me-tasks-counts")
+    }
+    assert patterns == {f"^({querydays.UTC_NAME}|{querydays.ZONE_RE.pattern})$"}
+    objects = json.loads((api / "objects.json").read_text(encoding="utf-8"))["$defs"]
+    duration = objects["query_duration"]["properties"]["duration"]["pattern"]
+    assert re.sub(r"[()]", "", querydays.DURATION_RE.pattern) == duration.strip("^$")
+    integer = next(item for item in objects["query_value"]["anyOf"] if item.get("type") == "integer")
+    assert (integer["minimum"], integer["maximum"]) == (-queryplan.NUMBER_MAX, queryplan.NUMBER_MAX)
 
 
 def test_a_function_takes_a_person(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -103,7 +103,7 @@ def tree_text(tree: Mapping[str, Any]) -> str:
 
 def zone_name(given: str | None) -> str:
     """The time zone a query is asked for: `--tz`, else the machine's (`tz_invalid` for a name out of form or one
-    the zone database does not hold)."""
+    the zone database does not list)."""
     if given is None:
         return querydays.machine_zone()
     if querydays.zone_of(given) is None:

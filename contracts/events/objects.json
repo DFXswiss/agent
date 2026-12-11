@@ -1159,7 +1159,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "1-100 characters, single line",
+          "description": "1-100 characters, single line; characters only - a client refuses half of a surrogate pair, which a pattern cannot say",
           "pattern": "^[^\r\n]{1,100}$"
         },
         "shared": {

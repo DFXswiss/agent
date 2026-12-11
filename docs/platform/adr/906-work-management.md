@@ -514,8 +514,11 @@ their routes, commands and options, tests.
   rows both select.
 - **The arguments of a function** are of four kinds (`ARGUMENT_KINDS` of `agent_hub.tasks.query`): a duration,
   a task (its ID or the number of its handle), a code of the function's closed list, and a person - a user ID, or
-  a function without arguments that answers a person (`currentUser()`), which the hub resolves for the reader
-  before it asks the registered function. No function nests deeper than that one step. The list functions of the
+  a function that answers a person and is given no arguments (`currentUser()`), which the hub resolves for the
+  reader before it asks the registered function. In a tree it is written like every function, `{fn, args: []}`
+  (`args` may be left out when it is empty): one writing of a function, as a value and as an argument, which the
+  clients send, the hub takes and the contract states (`query_call`, `query_person_call`). No function nests
+  deeper than that one step. The list functions of the
   grammar's list need no other kind: those of sprints take none or a code, those of a task's children and links a
   task, and what a person watches a person - so a later package only registers its function.
 - **The form of a hub field** is one SQL expression over the task row (`hub.task t`): one value per task. A relation
@@ -539,7 +542,11 @@ their routes, commands and options, tests.
   region of the zone database (`Europe/Zurich`, `America/Argentina/Buenos_Aires`, `Etc/GMT+2`); UTC without it.
   No other name the zone database holds is taken - not `localtime` or `posixrules`, which are the zone of the
   machine the hub runs on, not `Factory`, `posix/…`, `right/…`, an old name without a region (`US/Pacific`,
-  `CET`) or a path. The agent tool takes the same names (`--tz`, and the name of its machine's zone). The agent
+  `CET`) or a path. The name must be one the zone database lists (`zoneinfo.available_timezones`): it is asked
+  against that list, never against the file system alone, which on a machine that ignores case would load
+  `Europe/zurich`. The agent tool takes the same names (`--tz`, and the name of its machine's zone); the request
+  schemas of the three routes state the form as their pattern, and a test keeps the pattern, the hub's rule and
+  the tool's rule equal. The agent
   tool sends the zone of its machine (`TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC) or the
   one its option names, and every answer names the zone that was used.
 - **Split.** The top-level `AND` parts whose clauses are all over hub fields are the hub part; the others the client
@@ -574,9 +581,20 @@ their routes, commands and options, tests.
   `--group-by`) and `task filter save|list|rename|share|delete`. Its count of a query with a client part is the number
   of rows matched among those scanned and says so (D-906-11, case 1); the list of saved filters is ordered by the
   client (case 5).
-- **Shared vectors.** `contracts/vectors/query/`: `parse.json`, `split.json`, `evaluate.json`, `days.json`. The rows
-  of `evaluate.json` are created in the hub's tests, and every case over hub fields must select the same rows from the
-  hub's tables as a client selects from the rows.
+- **Shared vectors.** `contracts/vectors/query/`: `parse.json`, `split.json`, `evaluate.json`, `days.json`,
+  `values.json` and `extension.json`. The rows of `evaluate.json` are created in the hub's tests, and every case
+  over hub fields must select the same rows from the hub's tables as a client selects from the rows.
+  `values.json` holds the values at their edges with whether they are taken. `extension.json` holds what a later
+  package registers - a field of every kind of value and a function with an argument of every kind - with the
+  texts, the trees a client sends for them, and whether the hub and the contract's schema take each tree: the
+  hub, the agent tool and the schema are tested against it, so a registered field or function is the same on
+  all three.
+- **What separates the tokens of a query**: space, tab, carriage return and line feed - nothing else. The
+  grammar above names no white space; this settles it. Every other character a language calls white space (a
+  no-break space, a line or paragraph separator, a form feed, a vertical tab, the separators of the C0 controls,
+  a byte order mark) is no character of a query outside a string and is refused as `character` with its
+  position, so that the parser of every client reads the same tokens (`parse.json` has a case for each). Inside
+  a string every character stands, except half of a surrogate pair.
 - **Switched off**, the three parameters are no parameters of the routes: the routes declare them for the feature
   (section 11), and the request pipeline refuses them before the route runs, byte for byte like a name the route
   never had - the same status and body, no audit row, whatever else the request holds. The kind `filter.profile` is
@@ -972,7 +990,7 @@ one records the exception and its reason in its amendment of this ADR.
     function, and a statement of an existing ADR or specification that its function changes is changed by that
     package, in the same pull request (`REVIEW.md`, "A changed rule, an old text").
 15. **One rule for days.** A figure or state shown to a reader that depends on a day – overdue, the day buckets of a
-    report – is computed by the hub for the time zone the reader's request names, an IANA name, and for UTC when
+    report – is computed by the hub for the time zone the reader's request names - `UTC` or a region's zone of the IANA zone database (section 6) -, and for UTC when
     the request names none. Everything the hub does without a reader – the trigger and the notification of a due
     day, the day bounds of a sprint in stored data – uses the UTC day. No client computes a day-dependent state, with
     one exception: inside the part of a query the client evaluates, the client makes every day-dependent comparison,

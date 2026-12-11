@@ -493,9 +493,12 @@ def test_a_registered_function_takes_a_person(desk: Desk) -> None:
         return _ids(_list(desk, tree, actor=actor))
 
     assert listed(reader.id) == [other]
+    # a function is written `{fn, args}` like every function of a tree - the form the clients send -, `args` may
+    # be left out when it is empty
+    assert listed({"fn": "currentUser", "args": []}) == [mine]
+    assert listed({"fn": "currentUser", "args": []}, reader) == [other]
     assert listed({"fn": "currentUser"}) == [mine]
-    assert listed({"fn": "currentUser"}, reader) == [other]
-    assert [type(args[0]) for args in asked] == [UUID, UUID, UUID]  # the function only ever sees user IDs
+    assert [type(args[0]) for args in asked] == [UUID, UUID, UUID, UUID]  # the function only ever sees user IDs
     # a function of one value takes a person the same way
     assert _ids(_list(desk, {"where": _leaf("assignee", "=", value={"fn": "sameAs", "args": [reader.id]})})) == [other]
     by_id = query.parse(json.dumps({"where": _leaf("task", "in", list={"fn": "assignedTo", "args": [A_USER]})}))
@@ -512,8 +515,11 @@ def test_a_registered_function_takes_a_person(desk: Desk) -> None:
         (A_USER.upper(), "/args/0"),
         ({"fn": "now"}, "/args/0/fn"),
         ({"fn": "nope"}, "/args/0/fn"),
-        ({"fn": "currentUser", "args": []}, "/args/0"),
-        ({"fn": "sameAs", "args": [A_USER]}, "/args/0"),
+        ({"fn": "currentUser", "args": [A_USER]}, "/args/0/args"),
+        ({"fn": "currentUser", "args": None}, "/args/0/args"),
+        ({"fn": "currentUser", "args": [], "x": 1}, "/args/0"),
+        ({"fn": "sameAs", "args": [A_USER]}, "/args/0/args"),
+        ({"fn": "sameAs", "args": []}, "/args/0/args"),
         ({"fn": "sameAs"}, "/args/0/args"),
         ({"duration": "-1d"}, "/args/0"),
     ):
@@ -1021,6 +1027,29 @@ def test_the_zone_check_answers_a_zone_or_its_own_refusal_whatever_the_name() ->
             refusals += 1
     assert zones > 20
     assert refusals > 2000
+
+
+def test_a_zone_is_asked_against_the_list_of_names_not_the_file_system(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A name is a zone only when the zone database lists it. A file system that ignores case would load
+    `Europe/zurich`, and a file can stand where no zone is listed: with a loader that takes every name - what such a
+    machine does - those names are still refused. A listed name whose file cannot be read is refused as well."""
+    assert "Europe/Zurich" in days.zone_names()
+    assert days.zone_names() is days.zone_names()
+    monkeypatch.setattr(days, "ZoneInfo", lambda _name: UTC)
+    assert days.zone_of("Europe/Zurich") is UTC
+    for name in ("Europe/zurich", "Europe/ZURICH", "Etc/utc", "America/argentina/Buenos_Aires", "Europe/Nowhere"):
+        with pytest.raises(HubError) as refused:
+            days.zone_of(name)
+        assert refused.value.detail == {"pointers": ["/tz"]}, name
+
+    def unreadable(_name: str) -> Any:
+        raise OSError("no zone file")
+
+    monkeypatch.setattr(days, "ZoneInfo", unreadable)
+    with pytest.raises(HubError) as refused:
+        days.zone_of("Europe/Zurich")
+    assert refused.value.detail == {"pointers": ["/tz"]}
+    assert days.zone_of("UTC") is UTC
 
 
 def test_the_zone_and_the_day_of_a_text() -> None:

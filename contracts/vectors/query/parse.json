@@ -2774,6 +2774,113 @@
         "code": "date",
         "position": 4
       }
+    },
+    {
+      "text": "a\t=\r\n1 \n",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 1",
+      "error": {
+        "code": "character",
+        "position": 1
+      }
+    },
+    {
+      "text": "a = 1",
+      "error": {
+        "code": "character",
+        "position": 3
+      }
+    },
+    {
+      "text": "a = 1 ",
+      "error": {
+        "code": "character",
+        "position": 5
+      }
+    },
+    {
+      "text": "a = 1\u001c",
+      "error": {
+        "code": "character",
+        "position": 5
+      }
+    },
+    {
+      "text": "﻿a = 1",
+      "error": {
+        "code": "character",
+        "position": 0
+      }
+    },
+    {
+      "text": "a\u000b= 1",
+      "error": {
+        "code": "character",
+        "position": 1
+      }
+    },
+    {
+      "text": "a\f= 1",
+      "error": {
+        "code": "character",
+        "position": 1
+      }
+    },
+    {
+      "text": "a= 1",
+      "error": {
+        "code": "character",
+        "position": 1
+      }
+    },
+    {
+      "text": "a　= 1",
+      "error": {
+        "code": "character",
+        "position": 1
+      }
+    },
+    {
+      "text": "a = 1",
+      "error": {
+        "code": "character",
+        "position": 1
+      }
+    },
+    {
+      "text": "a = 1​",
+      "error": {
+        "code": "character",
+        "position": 5
+      }
+    },
+    {
+      "text": "a = \"x y z\"",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "x y z"
+          }
+        },
+        "order": []
+      }
     }
   ]
 }

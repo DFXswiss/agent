@@ -1,5 +1,5 @@
 {
-  "description": "Shared vectors of the values of the query language at their edges (ADR-906 section 6): a value is accepted only when it is in form, names something that exists and everything later computed from it exists - the end of an instant's millisecond, the two bounds of a day in every zone, now moved by a duration, an integer every part holds. ok says whether the hub's check of a tree (agent_hub.tasks.query), the agent tool's resolver (agent_platform.queryplan) and the web client's parser take the value; they agree on every row. instants: a text where a time stands, in the API's time form. zones: a name as the request parameter tz and as --tz. days: a calendar day. durations: a duration. integers: the value of a number field. task_numbers: the number of a handle (#n). Hand-maintained data, consumed by tests/platform/hub/tasks/test_query_vectors.py and tests/platform/tool/test_queryplan.py.",
+  "description": "Shared vectors of the values of the query language at their edges (ADR-906 section 6): a value is accepted only when it is in form, names something that exists and everything later computed from it exists - the end of an instant's millisecond, the two bounds of a day in every zone, now moved by a duration, an integer every part holds. ok says whether the hub's check of a tree (agent_hub.tasks.query), the agent tool's resolver (agent_platform.queryplan) take the value; they agree on every row, and a later client keeps it. instants: a text where a time stands, in the API's time form. zones: a name as the request parameter tz and as --tz. days: a calendar day. durations: a duration. integers: the value of a number field. task_numbers: the number of a handle (#n). Hand-maintained data, consumed by tests/platform/hub/tasks/test_query_vectors.py and tests/platform/tool/test_queryplan.py.",
   "instants": [
     {
       "text": "1900-01-01T00:00:00.000Z",
@@ -269,6 +269,26 @@
     },
     {
       "name": "leapseconds",
+      "ok": false
+    },
+    {
+      "name": "Europe/zurich",
+      "ok": false
+    },
+    {
+      "name": "Europe/ZURICH",
+      "ok": false
+    },
+    {
+      "name": "Etc/utc",
+      "ok": false
+    },
+    {
+      "name": "America/argentina/Buenos_Aires",
+      "ok": false
+    },
+    {
+      "name": "Etc/Gmt+2",
       "ok": false
     }
   ],

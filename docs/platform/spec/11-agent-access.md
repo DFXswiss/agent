@@ -489,17 +489,22 @@ audit: `GET /v1/me/audit` lists the user's account-level audit rows (agent pairi
 recovery) with `agent_id`; the settings show it as "Security activity".
 
 The query language (ADR-906 §6, work package WM-10): `task search --org|--wg --query <text>|--filter <saved filter>
-[--tz <IANA zone>] [--state <task state>] [--group-by <hub field>]` parses the text (`agent_platform.taskquery`),
+[--tz <zone>] [--state <task state>] [--group-by <hub field>]` parses the text (`agent_platform.taskquery`),
 resolves every name through the sealed profiles of the organization and splits the query
 (`agent_platform.queryplan`): the hub part goes to the hub as the filter `query` of the task list of each readable
 workgroup (03-api.md §4.6), with `tz` – the time zone of the machine the tool runs on
 (`agent_platform.querydays.machine_zone`: `TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC)
-or `--tz` –, and the client part is evaluated over the rows the hub answered, with the bounded scan of the lists and
+or `--tz`, each `UTC` or the name of a zone of a region of the zone database as the hub takes it (03-api.md
+§4.6; another name of the machine's zone counts as UTC, another `--tz` is `tz_invalid`) –, and the client part is evaluated over the rows the hub answered, with the bounded scan of the lists and
 the same zone. The answer names the zone (`tz`), what went to the hub (`plan.hub`) and whether a part was evaluated
 here; `count` is the hub's count (`source: hub`, with `--group-by` its `groups`) for a query without a client part
 and otherwise the rows matched among those scanned (`source: scan`, `scanned`, `complete`). A text that is no query,
 or one that cannot be resolved or split, ends as `invalid_argument` with `reason` `query_invalid`, `problem` (a code
-of the parser or of the resolver, `not_evaluable` among them) and `position` or `field`. Saved filters are
+of the parser or of the resolver, `not_evaluable` among them) and `position` or `field` - also for a text cut
+off, for a character that is none of a query (white space other than space, tab, carriage return and line feed;
+half of a surrogate pair), and for a day or an instant that is none of the calendar in the years 1900 to 2999. A
+task row of the hub whose value is of another kind than its field ends the search as `hub_refused` with
+`response_invalid`; a code the tool does not know is ordered last. Saved filters are
 `task filter save|list|rename|share|delete` (`agent_platform.tasksearch`): sealed `filter.profile` events of the
 organization, owned by their author, private or shared, removed from the lists by a mark in a newer version. The
 session tool that lists tasks takes no query: nothing is parsed on a device.

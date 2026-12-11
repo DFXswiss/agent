@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterator
 from datetime import date, datetime
 from random import Random
-from typing import Any
+from typing import Any, cast
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -27,8 +29,10 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.http import limits
 from agent_hub.tasks import days, query
-from agent_platform import queryplan, taskquery
+from agent_platform import querydays, queryplan, taskquery
 from tests.platform.contracts import harness as contracts
+from tests.platform.hub.agents.support import agent_client
+from tests.platform.hub.events.support import Scene
 from tests.platform.hub.tasks import query_scene
 from tests.platform.hub.tasks.support import Desk
 
@@ -415,6 +419,270 @@ def test_what_a_client_accepts_runs_through_the_hub_and_the_evaluator(
     assert hub_parts > 500, hub_parts
     assert compared > 250, compared
     assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
+
+
+def test_the_contract_states_the_rules_the_hub_checks() -> None:
+    """What a pattern or a bound of the contract can state of a rule, it states, and it is the hub's rule - the two
+    are compared here, so one cannot change without the other: the zone name of `tz` in the three request schemas,
+    the bound of a cursor, a duration, the bounds of an integer and of the number of a handle, the bounds of a
+    function's arguments. What a pattern cannot state - that the zone database lists a name, the years of a day and
+    of an instant, the kind of an argument - the descriptions say the hub checks beyond the schema."""
+    api = contracts.CONTRACTS / "api"
+    for name in ("workgroup-tasks", "orgs-tasks-counts", "me-tasks-counts"):
+        stated = json.loads((api / f"{name}.request.json").read_text(encoding="utf-8"))["properties"]["tz"]
+        assert stated["pattern"] == f"^({days.UTC_NAME}|{days.ZONE_RE.pattern})$", name
+        assert "the hub checks that the zone database lists the name" in stated["description"], name
+    assert days.ZONE_RE.pattern == querydays.ZONE_RE.pattern
+    assert (days.INSTANT_RE.pattern, days.INSTANT_MIN, days.INSTANT_MAX, days.DAY_MIN, days.DAY_MAX) == (
+        querydays.INSTANT_RE.pattern,
+        querydays.INSTANT_MIN,
+        querydays.INSTANT_MAX,
+        querydays.DAY_MIN,
+        querydays.DAY_MAX,
+    )
+    common = json.loads((contracts.CONTRACTS / "common.json").read_text(encoding="utf-8"))["$defs"]
+    assert common["q_before"]["pattern"] == f"^[A-Za-z0-9_-]{{1,{query.CURSOR_MAX}}}$"
+    objects = json.loads((api / "objects.json").read_text(encoding="utf-8"))["$defs"]
+    duration = objects["query_duration"]["properties"]["duration"]["pattern"]
+    assert duration.strip("^$") == days.DURATION_RE.pattern.replace("(", "").replace(")", "")
+    integer = next(item for item in objects["query_value"]["anyOf"] if item.get("type") == "integer")
+    assert (integer["minimum"], integer["maximum"]) == (-query.NUMBER_MAX, query.NUMBER_MAX)
+    handle = objects["query_task"]["properties"]["number"]
+    assert (handle["minimum"], handle["maximum"]) == (1, query.NUMBER_MAX)
+    assert objects["query_call"]["properties"]["args"]["maxItems"] == query.MAX_ARGS
+    assert objects["query_person_call"]["properties"]["args"]["maxItems"] == 0
+    assert "1900 to 2999" in objects["query_value"]["description"]
+    pull = json.loads((api / "device-pull.request.json").read_text(encoding="utf-8"))["properties"]["kinds"]
+    assert "refused like a name that is no kind" in pull["description"]
+
+
+# --- what a later package registers: the same at the hub, in the agent tool and in the contract ---
+
+PROBE_SQL = {
+    "wg_id": "t.wg_id",
+    "assignee_id": "t.assignee_id",
+    "task_id": "t.id",
+    "status": "t.status",
+    "number": "t.number",
+    "created_at": "t.created_at",
+}
+"""The expression over `hub.task t` of each row path a probe field of `extension.json` names."""
+
+
+def _watched_by(_reader: query.Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
+    return "SELECT x.id FROM hub.task x WHERE x.wg_id = t.wg_id AND x.assignee_id = %s", [args[0]]
+
+
+def _born_since(reader: query.Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
+    since = days.shifted(reader.now, reader.zone, args[0])
+    return "SELECT x.id FROM hub.task x WHERE x.wg_id = t.wg_id AND x.created_at >= %s", [since]
+
+
+def _near(_reader: query.Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
+    ref = args[0]
+    if ref.id is not None:
+        return "SELECT x.id FROM hub.task x WHERE x.wg_id = t.wg_id AND x.id = %s", [ref.id]
+    return "SELECT x.id FROM hub.task x WHERE x.wg_id = t.wg_id AND x.number = %s", [ref.number]
+
+
+def _in_phase(_reader: query.Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
+    return "SELECT x.id FROM hub.task x WHERE x.wg_id = t.wg_id AND x.status = %s", [args[0]]
+
+
+def _after(reader: query.Reader, args: tuple[Any, ...]) -> Any:
+    return days.shifted(reader.now, reader.zone, args[0]) if args else reader.now
+
+
+PROBE_MEMBERS = {"xWatchedBy": _watched_by, "xBornSince": _born_since, "xNear": _near, "xInPhase": _in_phase}
+PROBE_VALUES = {"xAfter": _after}
+
+
+def register_probes(stated: dict[str, Any]) -> None:
+    """Register the probe fields and functions of `extension.json` at the hub as a later package does: entries of
+    `FIELDS` and `FUNCTIONS` (what `<area>/query_fields.py` holds), merged with the hub's own and set through
+    `query.configure`, the one point the discovery ends in."""
+    fields = {
+        entry["name"]: query.QueryField(
+            entry["kind"],
+            PROBE_SQL[entry["row"]],
+            codes=tuple(entry["codes"]),
+            nullable=entry["nullable"],
+            row=entry["row"],
+            order=entry["order"],
+        )
+        for entry in stated["fields"]
+    }
+    calls = {
+        entry["name"]: query.QueryFunction(
+            entry["result"],
+            args=tuple(entry["args"]),
+            optional=entry["optional"],
+            codes=tuple(entry["codes"]),
+            reader=entry["reader"],
+            value=PROBE_VALUES.get(entry["name"]),
+            members=PROBE_MEMBERS.get(entry["name"]),
+        )
+        for entry in stated["functions"]
+    }
+    query.configure({**query.registered(), **fields}, {**query.functions(), **calls})
+
+
+def register_tool_probes(monkeypatch: pytest.MonkeyPatch, stated: dict[str, Any]) -> None:
+    """The same probes in the agent tool's tables - `HUB_FIELDS`, `FUNCTIONS` and, for a function of a time,
+    `MOMENTS` -, which a later package edits by hand (the maps derived from them at import are set with them)."""
+    for entry in stated["fields"]:
+        found = queryplan.Field(
+            entry["kind"],
+            codes=tuple(entry["codes"]),
+            nullable=entry["nullable"],
+            row=entry["row"],
+            order=entry["order"],
+            names=entry["names"],
+        )
+        for table in (queryplan.HUB_FIELDS, queryplan.FIELDS):
+            monkeypatch.setitem(cast(dict[str, Any], table), entry["name"], found)
+        monkeypatch.setitem(cast(dict[str, str], queryplan._BY_NAME), entry["name"], entry["name"])
+    for entry in stated["functions"]:
+        function = queryplan.Function(
+            entry["result"],
+            args=tuple(entry["args"]),
+            optional=entry["optional"],
+            codes=tuple(entry["codes"]),
+            is_list=entry["list"],
+            reader=entry["reader"],
+        )
+        monkeypatch.setitem(cast(dict[str, Any], queryplan.FUNCTIONS), entry["name"], function)
+        monkeypatch.setitem(queryplan._FUNCTION_NAMES, entry["name"].lower(), entry["name"])
+        if entry["result"] == queryplan.TIME and not entry["list"]:
+            monkeypatch.setitem(cast(dict[str, Any], queryplan.MOMENTS), entry["name"], lambda moved, _zone: moved)
+
+
+@pytest.fixture
+def probes(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
+    """The probe fields and functions registered on both sides; the hub's own registry afterwards."""
+    stated = query_scene.load("extension.json")
+    query.configure()
+    register_probes(stated)
+    register_tool_probes(monkeypatch, stated)
+    yield stated
+    query.configure()
+
+
+def test_the_probes_are_one_of_every_kind(probes: dict[str, Any]) -> None:
+    """The extension vectors register a field of every kind of value and functions with an argument of every kind:
+    what they prove holds for every form a later package can register."""
+    assert {entry["kind"] for entry in probes["fields"]} == set(query.FIELD_KINDS)
+    assert {kind for entry in probes["functions"] for kind in entry["args"]} == set(query.ARGUMENT_KINDS)
+    assert {entry["list"] for entry in probes["functions"]} == {True, False}
+    described = query.described()
+    assert {entry["name"] for entry in probes["fields"]} <= {entry["name"] for entry in described["fields"]}
+    assert {entry["name"] for entry in probes["functions"]} <= {entry["name"] for entry in described["functions"]}
+    # the tool's tables say of the probes what the hub's registry says (the comparison of `fields.json`)
+    by_name = {entry["name"]: entry for entry in described["functions"]}
+    for entry in probes["functions"]:
+        tool = queryplan.FUNCTIONS[entry["name"]]
+        assert (list(tool.args), tool.optional, list(tool.codes), tool.is_list, tool.result) == (
+            by_name[entry["name"]]["args"],
+            by_name[entry["name"]]["optional"],
+            by_name[entry["name"]]["codes"],
+            by_name[entry["name"]]["list"],
+            by_name[entry["name"]]["result"],
+        )
+
+
+def test_a_registered_field_and_function_are_the_same_at_the_hub_in_the_tool_and_in_the_contract(
+    probes: dict[str, Any],
+) -> None:
+    """`extension.json`, every case: the hub's check takes the tree exactly when the file says so, the contract's
+    schema `query_tree` exactly when the file says so - it takes whatever the hub takes -, and the agent tool's
+    resolver sends exactly the tree of the file for the text."""
+    names = queryplan.Names(EVALUATE["names"]["tables"], EVALUATE["names"]["fields"])
+    texts = trees = 0
+    for case in probes["cases"]:
+        tree = case["tree"]
+        assert _taken(tree) is case["hub"], case
+        assert (not list(TREE.iter_errors(tree))) is case["schema"], case
+        assert case["schema"] or not case["hub"], case  # the schema refuses nothing the hub takes
+        trees += 1
+        if "text" in case:
+            found = _client_plan(case["text"], names)
+            assert found is not None, case["text"]
+            assert found[1].hub == tree, case["text"]
+            assert case["hub"], case["text"]
+            texts += 1
+    assert texts >= 20
+    assert trees - texts >= 25
+    assert {case["hub"] for case in probes["cases"]} == {True, False}
+    assert any(case["schema"] and not case["hub"] for case in probes["cases"])
+    assert any(not case["schema"] for case in probes["cases"])
+
+
+def test_a_registered_field_and_function_run_through_the_route_like_the_hubs_own(
+    scene: Desk, probes: dict[str, Any], unlimited: None
+) -> None:
+    """The tool's hub part of every text of `extension.json` goes through the real route on PostgreSQL and selects
+    the rows of the query of the hub's own fields the file names beside it (`same_as`), in the same order when the
+    query orders - for the list and for the counters."""
+    names = queryplan.Names(EVALUATE["names"]["tables"], EVALUATE["names"]["fields"])
+    writer = scene.scene.writer
+    checked = 0
+    for case in probes["cases"]:
+        if "text" not in case:
+            continue
+        for zone in ("UTC", "Pacific/Kiritimati", "Etc/GMT+12"):
+            found = _client_plan(case["text"], names)
+            same = _client_plan(case["same_as"], names)
+            assert found is not None, case["text"]
+            assert same is not None, case["same_as"]
+            got = _listed(scene, found[1].hub, zone, limit="200")
+            wanted = _listed(scene, same[1].hub, zone, limit="200")
+            ordered = "order" in found[1].hub
+            rows = [row["task_id"] for row in got["tasks"]]
+            expected = [row["task_id"] for row in wanted["tasks"]]
+            assert (rows if ordered else sorted(rows)) == (expected if ordered else sorted(expected)), case["text"]
+            counted = {key: value for key, value in found[1].hub.items() if key != "order"}
+            params = {"query": json.dumps(query_scene.real(scene, counted)), "tz": zone}
+            answer = writer.browser.get(f"/v1/orgs/{scene.org}/tasks/counts", params=params)
+            assert (answer.status_code, answer.json()["total"]) == (200, len(rows)), case["text"]
+        checked += 1
+    assert checked >= 20
+
+
+def test_a_registered_function_of_a_person_answers_for_whoever_asks(scene: Desk, probes: dict[str, Any]) -> None:
+    """A person as the argument of a registered list function, through the real route: `currentUser()` is the
+    person who asks - for a browser session, and for an agent, whose requests are its user's -; a user ID is taken
+    whoever it names - a member, nobody, a member of another organization - with the same shape of answer, so the
+    answer tells nothing of who exists."""
+    names = queryplan.Names(EVALUATE["names"]["tables"], EVALUATE["names"]["fields"])
+    writer, reader = scene.scene.writer, scene.scene.reader
+    path = f"/v1/workgroups/{scene.wg}/tasks"
+
+    def asked(client: Any, text: str) -> list[str]:
+        found = _client_plan(text, names)
+        assert found is not None, text
+        params = {"query": json.dumps(query_scene.real(scene, found[1].hub)), "limit": "200"}
+        response = client.get(path, params=params)
+        assert response.status_code == 200, response.text
+        assert set(response.json()) == {"tasks", "next_before", "readers"}
+        return sorted(row["task_id"] for row in response.json()["tasks"])
+
+    mine = asked(writer.browser, "assignee = currentUser()")
+    theirs = asked(reader.browser, "assignee = currentUser()")
+    assert mine
+    assert theirs
+    assert mine != theirs
+    assert asked(writer.browser, "task IN xWatchedBy(currentUser())") == mine
+    assert asked(reader.browser, "task IN xWatchedBy(currentUser())") == theirs
+    # an agent of the writer: its requests are authorised as its user, and so is its current user
+    agent = agent_client(scene.hub, UUID(writer.id))
+    assert asked(agent, "task IN xWatchedBy(currentUser())") == mine
+    assert asked(agent, "x_holder = currentUser()") == mine
+    # a user ID: a member, nobody, a member of another organization
+    assert asked(writer.browser, f"task IN xWatchedBy({query_scene.U2})") == theirs
+    elsewhere = Desk(Scene.build(scene.scene.world))
+    for person in ("0193a000-0000-7000-8000-00000000ffff", elsewhere.scene.writer.id):
+        assert asked(writer.browser, f"task IN xWatchedBy({person})") == []
+        assert asked(agent, f"x_holder = {person}") == []
 
 
 def test_the_registry_is_the_hub_part_of_the_field_lists() -> None:

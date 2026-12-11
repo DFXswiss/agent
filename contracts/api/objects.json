@@ -6804,9 +6804,27 @@
       ],
       "additionalProperties": false
     },
+    "query_person_call": {
+      "type": "object",
+      "description": "A person given as a function, as the argument of another function: a function that answers a person (currentUser) with no arguments - {fn, args: []} or {fn}. Nothing nests deeper.",
+      "properties": {
+        "fn": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]{0,31}$"
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "required": [
+        "fn"
+      ],
+      "additionalProperties": false
+    },
     "query_call": {
       "type": "object",
-      "description": "A function of the query language with its arguments (contracts/query/fields.json, functions): a duration, a task (its ID or {number}), a code, or a person - a user ID, or {fn} of a function without arguments that answers a person.",
+      "description": "A function of the query language with its arguments (contracts/query/fields.json, functions): a duration, a task (its ID or {number}), a code, or a person - a user ID, or a function that answers a person and is given no arguments (query_person_call). A function is always written {fn, args}; args may be left out when it is empty. Beyond this schema the hub checks that the function exists, is of the form and kind its place takes, and that each argument is of the kind the function declares.",
       "properties": {
         "fn": {
           "type": "string",
@@ -6829,7 +6847,7 @@
                 "$ref": "#/$defs/query_task"
               },
               {
-                "$ref": "#/$defs/query_call"
+                "$ref": "#/$defs/query_person_call"
               }
             ]
           }
@@ -6841,7 +6859,7 @@
       "additionalProperties": false
     },
     "query_value": {
-      "description": "what the field's kind takes (contracts/query/fields.json): an ID, a code, a calendar day YYYY-MM-DD or an instant in the API's time form as a string; an integer; a task as its ID or {number}; now moved by a duration as {duration}; a function of one value as {fn, args}",
+      "description": "what the field's kind takes (contracts/query/fields.json): an ID, a code, a calendar day YYYY-MM-DD or an instant in the API's time form as a string - a day and an instant of the calendar in the years 1900 to 2999, which the hub checks beyond this schema; an integer; a task as its ID or {number}; now moved by a duration as {duration}; a function of one value as {fn, args}",
       "anyOf": [
         {
           "type": "string",

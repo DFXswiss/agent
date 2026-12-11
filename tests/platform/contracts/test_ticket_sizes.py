@@ -191,6 +191,10 @@ def test_the_largest_filter_profile_stays_below_the_limit(contracts: Contracts) 
     body = largest_filter_profile()
     contracts.validate("events/filter.profile.json", body)
     assert (len(body["name"]), len(body["query"])) == (100, tasksearch.QUERY_MAX)
+    # the contract's pattern of a name is the client's rule of its form (a pattern cannot say \"characters only\")
+    stated = OBJECTS["body_filter_profile"]["properties"]["name"]
+    assert stated["pattern"] == f"^{tasksearch.NAME_RE.pattern}$"
+    assert "half of a surrogate pair" in stated["description"]
     assert tasksearch.stored_filter(body) == body
     assert _sealed(body) <= _limit("filter.profile") * MARGIN, _sealed(body)
     longer = {**body, "query": body["query"] + WORST}

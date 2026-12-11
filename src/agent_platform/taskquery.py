@@ -72,6 +72,11 @@ _DURATION = re.compile(r"[+-]?[0-9]+[dwhm]")
 _NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 _KEY = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
 _SYMBOLS = ("!=", "!~", "<=", ">=", "=", "<", ">", "~", "(", ")", ",", "[", "]")
+SEPARATORS = " \t\r\n"
+"""The characters that separate the tokens of a query: space, tab, carriage return and line feed - nothing else.
+Every other character a language calls white space (a no-break space, a line separator, a form feed, a byte order
+mark) is no character of the grammar outside a string and is refused as `character`, so that every parser reads the
+same tokens whatever its language's own notion of white space."""
 WORD, STRING, SYMBOL, HANDLE, END = "word", "string", "symbol", "handle", "end"
 Token = tuple[str, str, int]
 """`(kind, text, position)`."""
@@ -121,7 +126,7 @@ def tokens(text: str) -> list[Token]:
     index = 0
     while index < len(text):
         char = text[index]
-        if char.isspace():
+        if char in SEPARATORS:
             index += 1
         elif char == '"':
             value, after = _string(text, index)
