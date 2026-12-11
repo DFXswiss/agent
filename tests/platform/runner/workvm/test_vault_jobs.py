@@ -22,7 +22,7 @@ from agent_runner.mac import manager as mac_manager
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vaultuse import vm as vault_vm
-from agent_runner.workvm import jobs, testrun
+from agent_runner.workvm import jobs, journal, testrun
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import OLD_HELPER, CallFailed, WorkVms
 
@@ -167,6 +167,30 @@ def test_a_vm_of_an_older_work_image_places_nothing(world: World, placed: list[A
     assert (failed.error, failed.message) == ("unavailable", OLD_HELPER)
     assert placed == []
     assert world.started == []
+
+
+@pytest.mark.parametrize(
+    ("value", "valid"),
+    [
+        (VAULT, True),
+        ([{"item": ITEM, "name": "A", "as": "file"}] * journal.MAX_VAULT_ITEMS, True),
+        ([], False),
+        ([{"item": ITEM, "name": "A"}] * (journal.MAX_VAULT_ITEMS + 1), False),
+        ("A", False),
+        (["A"], False),
+        ([{"item": ITEM}], False),
+        ([{"item": ITEM, "name": "A", "value": SECRET}], False),
+        ([{"item": "not-an-id", "name": "A"}], False),
+        ([{"item": 7, "name": "A"}], False),
+        ([{"item": ITEM, "name": "1A"}], False),
+        ([{"item": ITEM, "name": 1}], False),
+        ([{"item": ITEM, "name": "A", "as": "argv"}], False),
+    ],
+)
+def test_the_journal_checks_the_items_of_a_call(value: Any, valid: bool) -> None:
+    """The runner's formal check of a `workvm.call` (`journal.RULES`): the shape of `vault`, never a value."""
+    rules, _required = journal.RULES["workvm_exec"]
+    assert rules["vault"](value) is valid
 
 
 def test_the_helper_version_answer_is_checked() -> None:

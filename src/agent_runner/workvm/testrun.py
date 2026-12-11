@@ -4,7 +4,9 @@
 
 1. **Checks** (the operation fails, nothing ran): credit on a platform device (`credit_exhausted`), size cap of the
    one VM, a ready work image and boundary (`workvm_unavailable`); no number of VMs per organization or owner - the
-   run VM waits in the queue until the free resources admit it (ADR-075 addendum 2).
+   run VM waits in the queue until the free resources admit it (ADR-075 addendum 2). Vault items of the run (`vault`,
+   ADR-904 stage S1c) are asked from the hub before the run VM is obtained (`_vault`): a refusal fails the operation
+   with its reason; in a run VM whose helper cannot place them the run ends `error` (`start_failed`) unstarted.
 2. **Workspace**: the guest exports the session workspace; its digest (SHA-256 over the export manifest: each file's
    content and, HOT-62, execute bit) together with `kind`, `command`, `cwd`, `size` and `timeout_seconds` is the
    **duplicate key**: a request of the same session with the same key while a run is queued, starting or running joins
