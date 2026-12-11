@@ -436,8 +436,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   a check, as the line of a category counts them), the next release, and how many are only to look at. Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
   (the visible label "Time range"), side by side on a wide screen (from `lg`; stacked, the page measured 1817 px at
-  1470 × 923, over C2) and one below the other on a phone, there with a sparkline per line, as before. The owner, 2026-12-11, on the page as
-  it was (charts closed below the list): „Die Diagramme sind ja das Spannende. Die müssen nach oben. Die will ich
+  1470 × 923, over C2) and one below the other on a phone, there with a sparkline per line, as before. The owner,
+  2026-12-11, on the page as it was (charts closed below the list): „Die Diagramme sind ja das Spannende. Die müssen nach oben. Die will ich
   sehen. Und irgendwelche Listen, die kannst du verstecken." Below the charts, only when there are some, the
   subscriptions that ask their owner for a login or a check – the ones the figure "Action needed" counts
   (`asksOwner`), with their button "Log in now" or "Check now" – the first three in the hub's order, under "Waiting
