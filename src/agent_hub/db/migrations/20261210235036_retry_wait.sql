@@ -12,6 +12,11 @@
 ALTER TABLE hub.session ADD COLUMN retry_wait_until timestamptz NULL;
 ALTER TABLE hub.session ADD COLUMN retry_wait_at timestamptz NULL;
 
+-- `hub.access_observation.retry_after`: the provider's `Retry-After` of a `429` in seconds (the item's
+-- `retry_after`; NULL: none was sent). A wait longer than the streak window marks the access used up until
+-- `at + retry_after` (`agent_hub.models.limits`), so the session leaves it at once.
+ALTER TABLE hub.access_observation ADD COLUMN retry_after integer NULL CHECK (retry_after >= 0);
+
 DROP TRIGGER session_history ON hub.session;
 CREATE TRIGGER session_history AFTER UPDATE OR DELETE ON hub.session
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('session', 'id', 'id', '', 'device_id,vm_id,estimate_ms,placed_at,wait_until,wait_at,github_wait_until,github_wait_at,not_before,retry_wait_until,retry_wait_at,release_requested_at,release_closed_at,release_target,release_cut,release_event_id,release_outcome,release_need_mib,outside_claimed_at,outside_claim_position', '');

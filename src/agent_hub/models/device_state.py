@@ -4,7 +4,8 @@ section 4 `<area>/device_state.py:SECTION`).
 - `model_fallback: {api: 4}` for every active device: this hub accepts the items `operator_quota`, `dfx_key_*`, the
   field `limited` of `quota`, the wait of `session_transition` and the audit action `session.model_switched` (1), with
   the causes `renewed` and `model_unavailable` (2, HOT-26), the cause `github_quota` of `session_wait` (3, HOT-52) and
-  its cause `model_retry` (4, FIX-02 amendment 2026-12-11: when the platform continues a turn a model error ended);
+  its cause `model_retry` (4, FIX-02 amendment 2026-12-11: when the platform continues a turn a model error ended)
+  and `retry_after` of a `429` in `access_observation`;
   a runner sends them only when it sees the field and version (the per-session `fallback` and `model_consent` come
   with `sessions`).
 - `dfx_keys` only for the elected issuer (`agent_hub.models.dfx.issuer_state`, headroom capped by

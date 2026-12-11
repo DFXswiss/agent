@@ -188,6 +188,43 @@ def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_sessio
     assert keys.rows("SELECT count(*) FROM hub.access_observation WHERE session_id = %s", session) == [(6,)]
 
 
+def test_a_long_retry_after_uses_the_subscription_up_at_once_and_moves_its_session(keys: Keys) -> None:
+    """Review 2 of #903: the runner continues a turn a rate limit ended not before the provider's `Retry-After`, so a
+    wait longer than the streak window never lets three `429` come together within it, and the access would be left
+    only after the next quota reading (every 900 s). Such a wait marks the access used up until it ends at once, and
+    the hub decides again for its session; a short wait only counts towards the streak, as before."""
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    _wait(keys, 60)
+    # a short wait (within the streak window): only the deferral, as for a 429 without a wait
+    assert _observe(keys, session, "429", retry_after=37) == ("ok", None)
+    deferred = _now(keys) + timedelta(seconds=300)
+    assert _held(keys, first) == [("deferred", deferred, None)]
+    assert _current(keys, session)[3] == first
+    # exactly the window is no longer wait either
+    assert _observe(keys, session, "429", retry_after=300) == ("ok", None)
+    assert [row[0] for row in _held(keys, first)] == ["deferred"]
+    # a wait of an hour: used up until it ends, at once - the session moves to the other subscription
+    assert _observe(keys, session, "429", retry_after=3600) == ("ok", None)
+    until = _now(keys) + timedelta(seconds=3600)
+    assert _held(keys, first) == [("deferred", deferred, None), ("exhausted", until, None)]
+    assert _effects(keys, session) == ["deferred", "counted", "counted"]
+    assert keys.rows("SELECT retry_after FROM hub.access_observation WHERE session_id = %s ORDER BY at", session) == [
+        (37,),
+        (300,),
+        (3600,),
+    ]
+    current = _current(keys, session)
+    assert current[:4] == (2, "subscription", SHARED, second)
+    assert current[5]["former"] == {"access": "operator", "why": "exhausted", "until": format_time(until)}
+    # an access marked already is not marked again, neither by a long wait nor by a streak (a late answer of the
+    # request sent under the first order)
+    assert _observe(keys, session, "429", seq=1, retry_after=7200) == ("ok", None)
+    assert [row[0] for row in _held(keys, first)] == ["deferred", "exhausted"]
+
+
 def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)
@@ -581,10 +618,16 @@ def test_only_the_content_of_an_item_refuses_it(keys: Keys, monkeypatch: pytest.
         {**body, "status": "429", "seq": "1"},
         {**body, "status": "429", "at": "2026-02-31T12:00:00.000Z"},
         {"session_id": session, "status": "429", "at": body["at"]},
+        # the provider's wait goes only with a 429, as whole seconds (FIX-02 amendment 2026-12-11)
+        {**body, "status": "401", "retry_after": 37},
+        {**body, "status": "429", "retry_after": None},
+        {**body, "status": "429", "retry_after": -1},
+        {**body, "status": "429", "retry_after": "37"},
+        {**body, "status": "429", "retry_after": True},
     ):
         assert keys.raw_status("access_observation", wrong, keys.device) == ("rejected", "request_invalid"), wrong
     assert keys.rows("SELECT count(*) FROM hub.access_observation") == [(0,)]
-    assert [row["item_kind"] for row in keys.bill.meter.outbox.rejected_audit()] == ["access_observation"] * 12
+    assert [row["item_kind"] for row in keys.bill.meter.outbox.rejected_audit()] == ["access_observation"] * 17
     # the device's time never counts later than the hub's
     ahead = {**body, "status": "429", "at": format_time(_now(keys) + timedelta(days=1))}
     assert keys.status("access_observation", ahead, keys.device) == ("ok", None)
@@ -601,7 +644,7 @@ def test_only_the_content_of_an_item_refuses_it(keys: Keys, monkeypatch: pytest.
     assert failed.status_code == 503
     monkeypatch.undo()
     assert keys.rows("SELECT count(*) FROM hub.access_observation") == [(1,)]
-    assert keys.rows("SELECT count(*) FROM hub.outbox_receipt WHERE item_kind = 'access_observation'") == [(13,)]
+    assert keys.rows("SELECT count(*) FROM hub.outbox_receipt WHERE item_kind = 'access_observation'") == [(18,)]
 
 
 def test_a_record_whose_token_expired_is_no_choice(keys: Keys) -> None:

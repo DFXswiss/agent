@@ -17,7 +17,7 @@ import pytest
 
 from agent_runner import registry
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.model import merge, retry, usage
+from agent_runner.model import merge, orders, retry, usage
 from agent_runner.model.catalog import load_catalog
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.journal import JournalRecordInvalid
@@ -81,6 +81,8 @@ async def consume(found: Kit, reader: VmJournal) -> None:
     stopping.set()
     await task
 
+
+SID = "01a2627a-0000-7000-8000-000000000001"
 
 TOKENS = {"input_tokens": 1000, "output_tokens": 200, "cache_read_tokens": 5000, "cache_write_tokens": 100}
 
@@ -212,6 +214,27 @@ def test_records_of_unknown_sessions_are_skipped(store_dsn: str) -> None:
         assert isinstance(found.guest.records[-1], JournalRecord)
 
     run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("record", "wait", "expected"),
+    [
+        ({"status": 429, "retry_after": 3600}, True, {"status": "429", "retry_after": 3600}),
+        ({"status": 429, "retry_after": 3600}, False, {"status": "429"}),  # a hub before `model_fallback.api` 4
+        ({"status": 429}, True, {"status": "429"}),
+        ({"status": 401, "retry_after": 30}, True, {"status": "401"}),  # only a 429 carries the wait
+        ({"status": 429, "retry_after": True}, True, {"status": "429"}),
+        ({"status": 429, "retry_after": -1}, True, {"status": "429"}),
+        ({"status": 429, "retry_after": "60"}, True, {"status": "429"}),
+    ],
+)
+def test_the_providers_retry_after_goes_with_the_observation_of_a_429(
+    record: dict[str, Any], wait: bool, expected: dict[str, Any]
+) -> None:
+    """Review 2 of #903: the hub decides from the provider's wait whether the access is used up (E-71), so the
+    observation of a `429` carries it towards a hub that takes it (`orders.WAIT_API`)."""
+    body = orders.observation(SID, 3, record, "2026-12-11T10:00:00.000Z", wait=wait)
+    assert body == {"session_id": SID, "seq": 3, "at": "2026-12-11T10:00:00.000Z", **expected}
 
 
 def test_the_providers_retry_after_reaches_the_continuation(store_dsn: str) -> None:

@@ -149,8 +149,18 @@ was due, so the idle session looked stuck and was pushed by hand. Changed:
   `BACKOFF_S[0]` = 10 s (60 s before) instead of a fixed minute; the later waits are unchanged and never shorter than
   the provider's time either (`runner.turn_retry.not_before`, migration `20261210235037_retry_not_before`). The time
   is kept in memory until the turn ends; after a daemon restart the continuation follows its own wait alone.
-- **The class** - a `StopFailure` without a known `error` class whose `error_details` or `last_assistant_message` names
-  an HTTP `429` (the text above) is `rate_limit` as well, so the continuation never depends on the class alone.
+- **The next subscription** (review 2 of #903) - a continuation that waits for a `Retry-After` longer than the hub's
+  streak window (3 × `429` within 300 s) never lets such a streak come together, so the hub would mark the access
+  used up only through its next quota reading (every 900 s) and the session would move to the next subscription
+  much later than before. The `access_observation` of a `429` therefore carries the provider's wait (`retry_after`,
+  to a hub with `model_fallback.api` 4), and the hub marks the access used up until `at + retry_after` when that
+  is longer than the window (`agent_hub.models.limits`, `hub.access_observation.retry_after`): the hub decides
+  again at once, and the next continuation runs on the next subscription. A shorter wait counts towards the
+  streak as before. The hub decides; the device only reports the provider's value (E-71).
+- **The class** - a `StopFailure` without a known `error` class is `rate_limit` as well when the body names an HTTP
+  `429`: a status field (`status`, `status_code`) of 429, or `HTTP 429`, `(429)` or `429 Too Many` in
+  `error_details` or `last_assistant_message` (the text above) - never the digits inside another token - so the
+  continuation never depends on the class alone.
 - **A platform prompt** that takes the turn on (the wake of a finished subagent) and ends on the rate limit again is
   continued like any other turn: the test `test_a_platform_prompt_that_hits_the_rate_limit_again_is_continued_as_well`
   feeds that order.

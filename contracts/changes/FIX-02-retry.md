@@ -12,9 +12,15 @@ ADR-027 section 3 (additive). Decision: `docs/platform/decisions/FIX-02.md`, sec
   a model rate limit, an overload or a server error ended (null: no such continuation is due any more), kept apart from
   the model-quota wait and the GitHub wait; `dfx_choice` is then false. A runner sends it only to a hub with
   `model_fallback.api` 4 or more.
+- `body_access_observation` gains a third form `{session_id, seq, status: "429", retry_after, at}`: the provider's
+  `Retry-After` of that `429` in whole seconds (review 2 of #903). The hub keeps it
+  (`hub.access_observation.retry_after`) and marks the access used up until `at + retry_after` when that is longer
+  than its streak window. A runner sends it only to a hub with `model_fallback.api` 4 or more; an older hub
+  refuses the field.
 
 ## API
-- `device-state.response.json`: `model_fallback.api` 4 - the hub accepts the cause `model_retry` in `session_wait`.
+- `device-state.response.json`: `model_fallback.api` 4 - the hub accepts the cause `model_retry` in `session_wait`
+  and `retry_after` of a `429` in `access_observation`.
 - `enums/attention.json`: `working/model_retry` (appended). `attention_row.wait_until` (unchanged form) is also on
   `model_retry` (`api/objects.json`, description). Clients show an unknown reason with the generic text of its category,
   so devices and clients update in any order. Fixture: `fixtures/api/orgs-attention.response/valid/model-retry.json`.

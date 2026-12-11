@@ -569,7 +569,17 @@ REJECTED_429 = (
         ({"error": "unknown", "last_assistant_message": REJECTED_429}, "rate_limit"),
         ({"last_assistant_message": REJECTED_429}, "rate_limit"),
         ({"error": "something_new", "error_details": "429 Too Many Requests"}, "rate_limit"),
-        ({"error": 429, "error_details": "429"}, "rate_limit"),
+        ({"error": "unknown", "error_details": "HTTP 429"}, "rate_limit"),
+        ({"error": "unknown", "error_details": "http 429"}, "unknown"),
+        # a status field of 429
+        ({"error": 429, "status": 429}, "rate_limit"),
+        ({"status_code": "429"}, "rate_limit"),
+        ({"status": True, "status_code": 4290}, "unknown"),
+        # the digits alone, or inside another token, are no HTTP 429
+        ({"error": 429, "error_details": "429"}, "unknown"),
+        ({"error": "unknown", "last_assistant_message": "request req_429 failed (4290)"}, "unknown"),
+        ({"error": "unknown", "last_assistant_message": "HTTP 4290 or XHTTP 429 or 1429 Too Many"}, "unknown"),
+        ({"error": "unknown", "last_assistant_message": "id-429 Too Many"}, "unknown"),
         # a known class keeps its own meaning, and a number that only contains 429 is no 429
         ({"error": "overloaded", "last_assistant_message": REJECTED_429}, "overloaded"),
         ({"error": "unknown", "last_assistant_message": "API Error: 4290 tokens over the limit"}, "unknown"),

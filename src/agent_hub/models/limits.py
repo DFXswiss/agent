@@ -31,7 +31,12 @@ of it as `effect`):
   new login), a token file until a reading of it taken after the block (`read`) - the hub knows no identity of a
   file's content, and only a working content is read;
 - a **streak** of `STREAK` counted `429` within `STREAK_WINDOW` without a success in between marks the access
-  `exhausted` until `at + PROBE`, unless it is marked already. A success is an answered request of a session on the
+  `exhausted` until `at + PROBE`, unless it is marked already;
+- a counted `429` (`deferred` or `counted`) whose provider asks for a wait longer than `STREAK_WINDOW` (`retry_after`,
+  FIX-02 amendment 2026-12-11) marks the access `exhausted` until `at + retry_after` at once, unless it is marked
+  already: the continuations of the runner follow that wait, so no streak would come together within the window, and
+  the session would leave the access only after the next quota reading. A shorter wait counts towards the streak as
+  before. A success is an answered request of a session on the
   access (`success`, from its `usage` item; kept as a row only while a streak is open).
 
 `at` is the device's time, never later than the hub's (`agent_hub.models.outbox` bounds it).
@@ -250,6 +255,8 @@ class Observed:
     model: str | None
     at: datetime
     provisioned: datetime
+    retry_after: int | None = None
+    """The provider's `Retry-After` of a `429` in seconds, else None."""
 
 
 _ORDERED = (
@@ -323,8 +330,8 @@ def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
 
 _OBSERVED = (
     "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, model, effect,"
-    " at, received_at) VALUES (%(id)s, %(session)s, %(seq)s, %(org)s, %(device)s, %(key)s, %(status)s, %(model)s,"
-    " %(effect)s, %(at)s, %(now)s)"
+    " at, received_at, retry_after) VALUES (%(id)s, %(session)s, %(seq)s, %(org)s, %(device)s, %(key)s, %(status)s,"
+    " %(model)s, %(effect)s, %(at)s, %(now)s, %(retry_after)s)"
 )
 _LIMITED = (
     "INSERT INTO hub.access_limit (id, access_key, kind, model, identity, at, until, org_id, session_id, device_id,"
@@ -363,14 +370,27 @@ def _limit(connection: Connection, seen: Observed, kind: str, until: datetime | 
     connection.execute(_LIMITED, values)
 
 
+def _marked(connection: Connection, key: str, at: datetime) -> bool:
+    """The access is marked used up already at `at`."""
+    return any(limit.kind == EXHAUSTED for limit in active(connection, [key], at).get(key, []))
+
+
 def _streak(connection: Connection, seen: Observed) -> bool:
     """The counted `429` of the access make a streak (module docstring) and it is not marked used up already."""
     key = seen.key
     assert key is not None  # only an access with a key counts
     row = connection.execute(_STREAK, {"key": key, "since": seen.at - STREAK_WINDOW}).fetchone()
     assert row is not None  # an aggregate
-    marked = any(limit.kind == EXHAUSTED for limit in active(connection, [key], seen.at).get(key, []))
-    return int(row[0]) >= STREAK and not marked
+    return int(row[0]) >= STREAK and not _marked(connection, key, seen.at)
+
+
+def _long_wait(connection: Connection, seen: Observed) -> datetime | None:
+    """The end of the provider's wait of a counted `429` when it is longer than the streak window and the access is
+    not marked used up already (module docstring), else None."""
+    wait = None if seen.retry_after is None else timedelta(seconds=seen.retry_after)
+    if wait is None or wait <= STREAK_WINDOW or seen.key is None or _marked(connection, seen.key, seen.at):
+        return None
+    return seen.at + wait
 
 
 def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
@@ -388,13 +408,19 @@ def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
         "effect": effect,
         "at": seen.at,
         "now": now,
+        "retry_after": seen.retry_after,
     }
     connection.execute(_OBSERVED, values)
     made = [effect] if effect in (EXHAUSTED, BLOCKED, DEFERRED, REFUSED_MODEL) else []
     for kind in made:
         _limit(connection, seen, kind, until, now)
-    if effect in (DEFERRED, COUNTED) and _streak(connection, seen):
-        _limit(connection, seen, EXHAUSTED, seen.at + PROBE, now)
+    if effect not in (DEFERRED, COUNTED):
+        return made
+    ends = _long_wait(connection, seen)
+    if ends is None and _streak(connection, seen):
+        ends = seen.at + PROBE
+    if ends is not None:
+        _limit(connection, seen, EXHAUSTED, ends, now)
         made.append(EXHAUSTED)
     return made
 
@@ -432,6 +458,7 @@ def success(connection: Connection, session: UUID, now: datetime) -> bool:
         "effect": SUCCESS,
         "at": now,
         "now": now,
+        "retry_after": None,
     }
     connection.execute(_OBSERVED, values)
     return True

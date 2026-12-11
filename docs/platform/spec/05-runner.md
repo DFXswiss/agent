@@ -2408,7 +2408,9 @@ What stays on the runner is execution, its own check, measurement and reporting:
   status of the gateway's `usage` records feeds no pool: `401`, `403`, `429`, `402` and a model not in the plan go
   to the hub as `access_observation` (§10.1), and the hub blocks, defers and marks the access used up
   (`hub.access_limit`: the 60 s grace after a provisioning, one session against at most one subscription per 10 min,
-  the deferral of 300 s for new placements only; ADR-818 §6). The runner moves no session to another file; the
+  the deferral of 300 s for new placements only; ADR-818 §6). A `429` carries the provider's `Retry-After` of the
+  record (`retry_after`) to a hub with `model_fallback.api` 4: a wait longer than the hub's streak window marks the
+  access used up until it ends, so the next continuation runs on the next access at once (FIX-02, 2026-12-11). The runner moves no session to another file; the
   session's next order does.
 - No credential (it is memory only in `agent-guest-api`; a restart loses it): journal `guest.error
   credential_missing` and hold the request without a model slot, polling every 0.2 s, until the runner provisions
