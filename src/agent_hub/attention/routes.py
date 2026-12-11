@@ -1,6 +1,7 @@
 """Routes of the attention area (03-api.md section 4.6, ADR-076): `GET /v1/orgs/{org}/attention`,
 `GET /v1/orgs/{org}/attention/summary` and `GET /v1/me/attention/summary` (the counters of every org of the caller and
-their sums, right `user`; rule E-58).
+their sums, right `user`; rule E-58; with `subscription_requests`, the caller's subscriptions that ask their owner to
+act, `agent_hub.subscriptions.summary.owner_requests`).
 
 The two routes of an org need `org:member` (`404 not_found` for an unknown org, a malformed ID and a non-member
 alike); all three answer only records of the workgroups the caller reads (`agent_hub.attention.read`). Query values
@@ -28,6 +29,8 @@ from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
+from agent_hub.orgs.logs import platform_state
+from agent_hub.subscriptions.summary import owner_requests
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -116,8 +119,12 @@ async def attention_summary(
 
 
 def _summary_across(context: HubContext, user: UUID, since: datetime | None) -> dict[str, Any]:
+    now = context.clock()
     with context.pool.connection() as connection:
-        return read.summary_across(connection, user, since, context.clock())
+        found = read.summary_across(connection, user, since, now)
+        # the subscriptions that ask their owner to act, counted from the database (owner rule 2026-12-10)
+        platform = platform_state(connection, context.config.platform_root_key)
+        return {**found, "subscription_requests": owner_requests(connection, user, platform, now)}
 
 
 @router.get("/v1/me/attention/summary", auth="browser", right="user", read_resource="me.attention.summary")

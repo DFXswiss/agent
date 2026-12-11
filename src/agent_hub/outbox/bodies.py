@@ -1053,8 +1053,9 @@ class Continued(Strict):
 
 
 class CiJob(Strict):
-    """`ci.job` (spec 16 section 18.1): one step of the platform's own checks of a pull request head; IDs and closed
-    codes only."""
+    """`ci.job` (spec 16 section 18.1): one step of the platform's own checks of a pull request head, or of the image
+    build of a branch head for a build rule (ADR-865 section 2, spec 16 section 18.8: event `push`, basis
+    `repository_task`, under the repository's fixed task); IDs and closed codes only."""
 
     stage: Literal["accepted", "refused", "ended"]
     event: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,64}$")]

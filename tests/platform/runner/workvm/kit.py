@@ -14,9 +14,10 @@ from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from agent_runner import sealfile
+from agent_runner.ci.build import COPY_SCRIPT
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
@@ -280,8 +281,10 @@ class FakeHelper:
         stdin: bytes | Path | None,
         timeout: float,
         limit: int,
-        out: Path | None = None,
+        out: Path | BinaryIO | None = None,
     ) -> ShellResult:
+        if list(argv[:5]) == ["sudo", "-n", "/bin/sh", "-c", COPY_SCRIPT]:
+            return await self._copy(vm, argv, limit, out)
         if list(argv[:3]) in (["sudo", "-n", browser_helper.HELPER], ["sudo", "-n", "/bin/sh"]):
             return await self.world.browser(vm, argv, stdin=stdin)
         if argv[0] == "tail":  # the CPU probe of the monitoring (CPU-HEALTH)
@@ -351,7 +354,7 @@ class FakeHelper:
             self.applied.append((args[0], sealfile.read_bytes(stdin)))
             return ShellResult(0, b'{"files": 1, "bytes": 1, "deleted": 0}', False)
         assert command in ("pack", "packfile")
-        assert out is not None
+        assert isinstance(out, Path)
         if command == "packfile":
             self.world.packed.append(args[0])
             answer = self.world.packfile
@@ -359,6 +362,22 @@ class FakeHelper:
         else:
             sealfile.write_bytes(out, self.pack)
         return ShellResult(0, b"", False)
+
+    async def _copy(self, vm: WorkVm, argv: Sequence[str], limit: int, out: Path | BinaryIO | None) -> ShellResult:
+        """`cat` of a build's image archive (`World.built`) into the open file `out` (as `bulkio.FileSink` writes
+        through it), at most `limit` bytes."""
+        assert out is not None
+        assert not isinstance(out, Path)  # the area never lets the shell open the archive by its name
+        self.world.shell_calls.append((vm.id, "copy " + argv[-1]))
+        if self.world.on_copy is not None:
+            await self.world.on_copy()
+        found = self.world.built
+        if isinstance(found, ShellResult):
+            return found
+        if found is None:
+            return ShellResult(1, b"", False)
+        out.write(found[:limit])
+        return ShellResult(0, b"", len(found) > limit)
 
 
 def export_tar(
@@ -578,6 +597,12 @@ class World:
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
     packfile: bytes | None = None
     """The pack `workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
+    built: bytes | ShellResult | None = None
+    """What the copy of a build's image archive out of its VM finds (`ci.build.COPY_SCRIPT`, ADR-865): the archive's
+    bytes, written to the caller's file up to its limit (the rest cut, as the real shell does); a `ShellResult`; None:
+    no archive (`cat` fails)."""
+    on_copy: Callable[[], Awaitable[None]] | None = None
+    """Awaited before that copy answers (a copy that is still running)."""
     helper: FakeHelper = field(init=False)
 
     @property

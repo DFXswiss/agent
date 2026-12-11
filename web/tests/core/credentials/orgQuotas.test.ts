@@ -19,6 +19,8 @@ const subscription = (overrides: Record<string, unknown> = {}) => ({
   state: 'exhausted',
   readable: true,
   used_percent: 100,
+  free_percent: 0,
+  release_at: LATER,
   resets_at: LATER,
   limited_at: AT,
   until: LATER,
@@ -62,6 +64,8 @@ describe('operator subscriptions', () => {
       state: 'exhausted',
       readable: true,
       usedPercent: 100,
+      freePercent: 0,
+      releaseAt: ms(LATER),
       resetsAt: ms(LATER),
       limitedAt: ms(AT),
       until: ms(LATER),
@@ -93,19 +97,24 @@ describe('operator subscriptions', () => {
       state: 'usable',
       readable: false,
       usedPercent: null,
+      freePercent: null,
+      releaseAt: null,
       resetsAt: null,
       limitedAt: null,
       until: null,
       fetchedAt: null,
       fable: null,
     });
-    // what is left of the binding window (`freePercent`): free again once its reset has passed
-    const before = Date.parse(LATER) - 1;
-    expect(subscriptionShare(unreadable!, before)).toBeNull();
-    expect(subscriptionShare(operatorSubscription(subscription({ used_percent: 140 }))!, before)).toBe(0);
-    expect(subscriptionShare(operatorSubscription(subscription({ used_percent: 40 }))!, before)).toBe(0.6);
-    expect(subscriptionShare(operatorSubscription(subscription({ used_percent: 100 }))!, Date.parse(LATER))).toBe(1);
+    // what is left of the binding window is the hub's `free_percent` as it is (owner rule 2026-12-10): never computed
+    // from the used share on the browser's clock, also when the reset has passed meanwhile
+    expect(subscriptionShare(unreadable!)).toBeNull();
+    expect(subscriptionShare(operatorSubscription(subscription({ free_percent: 60 }))!)).toBe(0.6);
+    expect(subscriptionShare(operatorSubscription(subscription({ used_percent: 40, free_percent: null }))!)).toBeNull();
     for (const broken of [
+      subscription({ free_percent: -1 }),
+      subscription({ free_percent: 101 }),
+      subscription({ free_percent: '60' }),
+      subscription({ release_at: 'soon' }),
       'x',
       subscription({ label: 3 }),
       subscription({ label: '' }),

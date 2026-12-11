@@ -235,16 +235,14 @@ describe('the tab Details', () => {
     // a resync of the live channel (frames may have been lost) reads again
     act(() => applyFrame(t.store, 'resync', {}, 0, frameHandlers()));
     await waitFor(() => expect(reads()).toBe(3));
-    // a failed re-read keeps the total shown: no alert over a correct figure
+    // a failed re-read shows its failure: the total of an earlier read is not shown as current (owner rule 2026-12-10)
     t.client.on(`GET /v1/tasks/${TASK}/charges`, () => {
       throw new HubError('unavailable', 503);
     });
     act(() => applyFrame(t.store, 'resync', {}, 0, frameHandlers()));
     await waitFor(() => expect(reads()).toBe(4));
-    await act(async () => undefined);
-    expect(field('charges')).toHaveAttribute('data-state', 'ready');
-    expect(screen.getByTestId('task.details.charges.link')).toHaveTextContent('$3.00');
-    expect(within(field('charges')).queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(within(field('charges')).getByRole('alert')).toBeVisible());
+    expect(screen.queryByTestId('task.details.charges.link')).toBeNull();
   });
 
   it('shows the tab with the "being unlocked" line above it while the key of the workgroup is missing', async () => {

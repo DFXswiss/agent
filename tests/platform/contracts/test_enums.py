@@ -276,7 +276,8 @@ ATT01_AUDIT = "attachment.stored"
 ADR106_AUDIT = "vnc.connect vnc.close"
 # ADR-113 section 2 (contracts/changes/ADR-113.md): an admin set the workgroups of a company GitHub account.
 ADR113_AUDIT = "github.enablement"
-# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
+# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head (or, ADR-865, of the
+# image build of a branch head)
 CI01_AUDIT = "ci.job"
 # 03-api.md section 4.9 (contracts/changes/PWA-PUSH.md): a user stored or removed a push subscription; the reads come
 # from INDEX.json.

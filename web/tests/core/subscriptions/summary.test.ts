@@ -110,7 +110,7 @@ describe('the query', () => {
     );
   });
 
-  it('names the records that do not verify, the ones not loaded now and the keys of the names it opened', async () => {
+  it('sends only the keys of the names it opened, never what it could not open or load (owner rule 2026-12-10)', async () => {
     const rows = [
       row(id(1), { name: 'Team' }),
       row(id(2), { status: 'unverifiable', code: 'author_not_writer' }),
@@ -124,13 +124,10 @@ describe('the query', () => {
     const query = new URLSearchParams(target.split('?')[1]);
     expect(target.startsWith(`${SUMMARY}?`)).toBe(true);
     expect(Object.fromEntries(query)).toEqual({
-      skip: `${id(2)},${id(4)}`,
-      unloaded: id(3),
       names: `${id(1)}:ca8b22d0db83a22d,${id(5)}:a960335d314304e1`,
     });
-    // the keys of the names only where the hub can use them (`operatorOrgs`): never else
-    const without = new URLSearchParams((await summaryTarget(rows, null, false)).split('?')[1]);
-    expect(Object.fromEntries(without)).toEqual({ skip: `${id(2)},${id(4)}`, unloaded: id(3) });
+    // the keys of the names only where the hub can use them (`operatorOrgs`): never else - and then nothing at all
+    expect(await summaryTarget(rows, null, false)).toBe(SUMMARY);
   });
 
   it('asks for the course of the window of the chosen range', async () => {
