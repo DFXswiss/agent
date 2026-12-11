@@ -1,13 +1,14 @@
-# The required check of every pull request (.github/pr-guard.json, ADR-863): the pull-request lifecycle marks a pull
-# request ready only when each of its required workflows has a green run for the head. It checks out the head without
-# credentials and checks that the repository's JSON configuration files parse, in seconds; the light check of the
-# change itself is platform-static.yml (its paths), which the lifecycle waits for as well when it runs. The heavy suites
-# (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an explicit manual start.
+# The required check of every pull request (.github/pr-guard.json, ADR-863): auto-merge (ADR-695) merges a pull request
+# only when each workflow `lifecycle.required_workflows` names has a green run for the head; no guard or lifecycle
+# sets Ready here any more (ADR-871 phase 3). It checks out the head without credentials and checks that the
+# repository's JSON configuration files parse, in seconds; the light check of the change itself is platform-static.yml
+# (its paths). The heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an
+# explicit manual start.
 #
 # No CI before Review 1 (ADR-902, CONTRIBUTING.md): an ordinary pull request never starts it by an event of its own.
 # The gate ci-after-review-1.yml dispatches it for every pull request once a Review 1 comment names its current head (a
 # draft also needs the label `ci`); a dispatch whose head moved fails in its first step, and its check run
-# lands on exactly that commit, where the lifecycle and branch protection find it. Every push to develop, staging and
+# lands on exactly that commit, where auto-merge and branch protection find it. Every push to develop, staging and
 # main runs it, and so does the release pull request develop -> staging or staging -> main from this repository's own
 # branch (no review comments by the repository's rule). A newer commit on a branch cancels a dispatched run at once
 # (ci-cancel-platform-pr-check.yml, the same group). No label starts it.

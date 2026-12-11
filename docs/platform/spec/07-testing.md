@@ -238,7 +238,9 @@ Rules:
   the gate; the gate must be reached by unit/integration tests.
 - Enforcement: the CI jobs of §8 fail below 100 % (on a pull request over the platform modules it changed, on `develop`
   over everything); `make platform-ci` fails locally; the A38 local CI report
-  (`.github/a38.json` style) lists the platform jobs, so the PR guard cannot mark a PR ready without them.
+  (`.github/a38.json` style) lists the platform jobs, so a report without them fails the A38 judgment (in this
+  repository the approval gate's own assessment since ADR-871 phase 3; in the other repositories of the rule the
+  guard's).
 
 ### 3.1 Volume gate (KOR-35, ADR-086 §4)
 
@@ -426,7 +428,8 @@ tests of every test file on one shard, the files dealt out by their measured sec
 `shard-times.json`), a shard and the other test jobs have at most 9 minutes (the legacy shards and `timing` of `test`
 at most 7)
 and the job after them at most 2, and a newer run of the same pull request (a newer head) or of the
-same branch cancels the older run in the same workflow, because only the newest state counts. The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md).
+same branch cancels the older run in the same workflow, because only the newest state counts. The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md). This repository itself runs no guard since ADR-871
+phase 3; that sentence holds for the repositories of the rule that install it.
 
 No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light check
 starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
@@ -443,7 +446,10 @@ no schedule starts them or a gate job of them ([ADR-863](../adr/863-heavy-suites
 held, so nothing is released: `scripts/review_hold.py` only answers `released=false` to a workflow file from before
 ADR-863 that still runs its gate.
 
-The pull-request lifecycle (`.github/pr-guard.json`) requires `platform-pr-check` alone: it reports a required
+Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, the approval
+gate's `agent/approval` judges A38, and auto-merge (ADR-695) requires the workflows and checks that `lifecycle` of
+`.github/pr-guard.json` names; the rest of this paragraph describes the guard's lifecycle as the repositories of the
+rule that install it run it. The pull-request lifecycle (`.github/pr-guard.json`) requires `platform-pr-check` alone: it reports a required
 workflow without a run for the head as missing, and the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform paths its script lists, while a release pull request runs it on every commit that leaves it without a merge conflict, so it cannot be the
 required one. A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the defect-free Review 1 comment of its head, so the lifecycle marks a
 draft ready only after both (the flow: label `ci`, defect-free Review 1 comment, light checks, Ready). The light

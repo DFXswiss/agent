@@ -628,5 +628,11 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
   every failing status of a head keeps `agent/approval` red, so such a head needs a new push. A branch from before the
   merge still carries the two workflow files: until it takes `develop`, the gate refuses it with "unclassified
   workflow job" (the policy at the tip no longer classifies them, limit 1 of the addendum above).
+- **Until the release reaches STG and production.** The default branch is `develop`, so the guard stops posting
+  `A38 / report (develop)` the moment this merges, while STG and production run the code and policy of `staging` and
+  `main` (ADR-758), whose auto-merge facts still read the guard's status. From the merge until its release through
+  `staging` to `main`, auto-merge of this repository's pull requests reports `guard` `missing` there and pauses (fail
+  closed); the gate itself runs only where its environment switch is on (`dev` today). The release pull requests
+  follow the merge as usual.
 - **Rollback** (section 9): revert this pull request; the guard workflows, their exclusions and the demanded status
   come back together.
