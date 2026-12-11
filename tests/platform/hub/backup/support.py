@@ -74,6 +74,8 @@ class Estate:
     """The ID of the writer's personal rules of a workgroup (ADR-478)."""
     bot: str = "01930028-0000-7000-8000-0000000000c5"
     """The ID of the writer's `telegram_bot` record (mirrored in `telegram_bot_use`)."""
+    vault_item: str = "01930028-0000-7000-8000-0000000000c6"
+    """The ID of an item of the writer's personal vault collection (ADR-904 S1a)."""
 
     @property
     def org(self) -> str:
@@ -643,6 +645,27 @@ class Estate:
             (
                 "INSERT INTO hub.mailbox_use (credential_id, owner_id, wgs, set_at) VALUES (%s, %s, %s, %s)",
                 (self.mailbox, writer.id, Jsonb([org]), now),
+            ),
+            # an item of the writer's personal vault collection, released to the default workgroup (ADR-904 S1a)
+            (
+                "INSERT INTO hub.vault_item (id, scope, scope_id, org_id, kind, version, epoch, header_text, ct, sig,"
+                " expires_at, policy_wgs, policy_tasks, policy_tools, policy_set_at, policy_set_by, created_at,"
+                " created_by, updated_at, updated_by) VALUES (%s, 'cred', %s, NULL, 'api_key', 1, 1, '{}', %s, %s,"
+                " NULL, %s, NULL, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    self.vault_item,
+                    writer.id,
+                    secrets.token_bytes(40),
+                    secrets.token_bytes(64),
+                    Jsonb([org]),
+                    Jsonb(["web_request"]),
+                    now,
+                    writer.id,
+                    now,
+                    writer.id,
+                    now,
+                    writer.id,
+                ),
             ),
             # the writer's personal rules of a workgroup (ADR-478 section 3)
             (

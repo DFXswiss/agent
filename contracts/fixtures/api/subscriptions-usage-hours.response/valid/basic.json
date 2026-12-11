@@ -15,5 +15,22 @@
       "start": "2026-12-01T14:00:00.000Z",
       "tokens": 37
     }
+  ],
+  "lines": [
+    {
+      "category": "workspace",
+      "provider": "claude",
+      "tokens": [1200, 0, 30]
+    },
+    {
+      "category": "view",
+      "provider": "claude",
+      "tokens": [0, 0, 0]
+    },
+    {
+      "category": "other",
+      "provider": "claude",
+      "tokens": [50, 0, 7]
+    }
   ]
 }

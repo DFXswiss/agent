@@ -4305,6 +4305,30 @@
             }
           ]
         },
+        "free_percent": {
+          "description": "what is left of the fullest window at the time of the answer, computed by the hub (owner rule 2026-12-10: the client computes no figure); null without a window; absent from an older hub",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "release_at": {
+          "description": "the time the page names: an exhausted one's release (until), else the reset of its fullest window; null when unknown; absent from an older hub",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "resets_at": {
           "anyOf": [
             {
@@ -4840,7 +4864,8 @@
             "token_expiring",
             "token_expired",
             "token_refused",
-            "renewal_failed"
+            "renewal_failed",
+            "unreadable"
           ]
         },
         "blocker": {
@@ -5830,6 +5855,150 @@
         "closed"
       ],
       "description": "contracts/changes/PR-LINKS.md: what became of a linked pull request (hub.pr_link.outcome)"
+    },
+    "vault_policy": {
+      "type": "object",
+      "description": "who may use a vault item (ADR-101 decision 4): wgs the workgroups whose tasks may use it, tasks the tasks of those workgroups (null: every task), tools the tools (null: every tool)",
+      "properties": {
+        "wgs": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        "tasks": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "minItems": 0,
+              "maxItems": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/vault_tool"
+              },
+              "minItems": 0,
+              "maxItems": 7
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "wgs",
+        "tasks",
+        "tools"
+      ],
+      "additionalProperties": false
+    },
+    "vault_item": {
+      "type": "object",
+      "description": "an item of the agent vault: the routing metadata the hub sees (ADR-003) and the sealed record (04-crypto.md section 4.4a); name, purpose, tags and fields stay inside the record",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "scope": {
+          "$ref": "../common.json#/$defs/vault_scope"
+        },
+        "scope_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "../common.json#/$defs/vault_kind"
+        },
+        "version": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy": {
+          "$ref": "#/$defs/vault_policy"
+        },
+        "policy_set_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "updated_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "revoked_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "record": {
+          "$ref": "../common.json#/$defs/vault_record"
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "scope_id",
+        "org_id",
+        "kind",
+        "version",
+        "epoch",
+        "expires_at",
+        "policy",
+        "policy_set_at",
+        "created_at",
+        "created_by",
+        "updated_at",
+        "updated_by",
+        "revoked_at",
+        "record"
+      ],
+      "additionalProperties": false
     }
   }
 }

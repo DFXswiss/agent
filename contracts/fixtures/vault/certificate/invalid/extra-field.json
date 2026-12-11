@@ -1,0 +1,7 @@
+{
+  "name": "Example",
+  "fields": {
+    "certificate": "FIXTURE-not-a-certificate",
+    "other": "x"
+  }
+}

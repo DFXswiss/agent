@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-revoke.request.json",
+  "title": "POST /v1/vault/items/{id}/revoke request",
+  "description": "Revoke an item the caller writes: a mark, never a delete (E-66); a repeat answers the first.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

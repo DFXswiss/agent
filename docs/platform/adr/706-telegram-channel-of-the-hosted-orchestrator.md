@@ -1,6 +1,6 @@
 # ADR-706: Telegram as a second channel of the hosted orchestrator's conversation – the user's own bot, explicitly linked accounts, text only, read and written by the executing device, the hub sees no content
 
-Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6)
+Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6); amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, and "typing…" while the orchestrator works (§5, §11)
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner decides (see "Deviation from E-62 / ADR-538 (open owner decision)"); whether the channel agrees with E-57 (the business agent's daily mail as the only written exception to content-free messages to persons outside the platform) is open for the owner (see "What this amends")
@@ -271,8 +271,9 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   instruction like any other.
 
 ### 5. Outbound: the mirror, and the end-to-end notice
-- The runner mirrors every assistant text of the orchestrator's main session to every linked chat (`sendMessage`, plain
-  text, split at 4096 UTF-16 code units), in order; a chat gets the messages written from its `linked_at` on. The
+- The runner mirrors every assistant text of the orchestrator's main session to every linked chat (`sendMessage`,
+  Telegram HTML rendered from the orchestrator's Markdown and split at 4096 UTF-16 code units, the part as written when
+  Telegram cannot parse it; §11), in order; a chat gets the messages written from its `linked_at` on. The
   mirror sends only with the cached record whose version `getMe` confirmed: a newer token, or the token of a record
   connected again, sends nothing before the runner checked it. It keeps
   one row per message and chat with the number of parts sent, stored after each part, so each part goes at least once
@@ -433,6 +434,46 @@ the two name different steps. `session_not_running` is for a named session that 
 (`agent-platform task prompt`); the hosted orchestrator is started only from the person's browser
 ([ADR-082](082-agent-own-identity.md) §6.4), so `no_orchestrator` sends the person to the page Orchestrator instead of
 naming a command an agent alone cannot carry out.
+
+### 11. Formatting and "typing…" (amendment of 2026-12-10)
+The owner, 2026-12-10: the Telegram chat must show "typing…" („schreibt …") for as long as the orchestrator works on a
+turn, and the answers must not show the orchestrator's Markdown literally; the bridge follows how the established
+open-source Telegram agent bridges do it, OpenClaw (`extensions/telegram`) and nanobot (`nanobot/channels/telegram`),
+both under the MIT License, whose notices `telegram/markup.py` keeps for the code adapted from them.
+
+- **Formatting** (`telegram.markup`): every assistant text is rendered from Markdown to Telegram HTML (`parse_mode`
+  `HTML`): code first and kept out of every other rule (fenced blocks with their language as OpenClaw, inline code),
+  tables as aligned text in `<pre>` (nanobot), then everything escaped (`&`, `<`, `>`), then headings (bold, nanobot),
+  quotes (`<blockquote>`, OpenClaw), links (only `http`, `https`, `tg`, `mailto`, `tel`, as OpenClaw; any other target
+  keeps its label), bold, italic (not inside a word), strikethrough and list items (`•`, indentation kept). The
+  orchestrator's text never becomes a tag of its own.
+- **Parts**: cut as before (4096 UTF-16 units, preferably at a blank line, a line break, a space), never inside a
+  fenced code block (closed at the end of a part and opened again with the same fence line, nanobot) and never inside a
+  tag: a part whose HTML is over the bound is cut again, smaller (nanobot). The parts depend on the text alone, so the
+  stored count of parts sent stays valid; a message whose parts went out partly before the runner changed to this
+  rendering may get the rest cut at other places.
+- **As written when Telegram cannot parse it** (the owner's order of 2026-12-10, as OpenClaw's
+  `withTelegramPlainFallback` and nanobot's `_send_text` do): when Telegram refuses a part's HTML with `400` "can't
+  parse entities" (OpenClaw's `PARSE_ERR_RE`), the same part goes at once as written, without a parse mode; every other
+  answer is handled as in §6. This is no choice between alternatives of the device's own (ADR-820): the content and the
+  chat are the same, only Telegram's representation of it; it is inventory item TG-14, which moves with the mirror
+  (WP-34).
+- **Link previews stay off** (open decision of the owner): OpenClaw and nanobot leave them on, but with them
+  Telegram's servers fetch every address of an answer, also a pre-signed or otherwise private one; they are not part
+  of the order of 2026-12-10.
+- **"typing…"**: while the served main session works on a turn (`prompt_delivering` or `working`: thinking, tools,
+  subagents - any turn, also one the web started or the orchestrator began on its own), the mirror's pass sends
+  `sendChatAction` `typing` to every linked chat after the messages it sent (at once after a pass that delivered one,
+  since a message ends the indicator), and renews it before Telegram stops
+  showing it (Telegram shows it for at most five seconds, `TYPING_SHOWN_S`, a fact of the protocol; with the mirror's
+  pass every 2 s that is every 4 s, the interval of OpenClaw and nanobot). It reads the session's local state the pass
+  reads anyway: no hub request is added. It stops with the turn, with the row no longer served or its record not
+  confirmed, and when the device stops serving the owner; Telegram ends the indicator within five seconds, or at once
+  with the next message. The bot's pause after a `429` sends none, a `429` sets the pause as every other call, a `401`
+  sets `token_revoked` as for a message, any other failure is logged by its kind only and the next renewal tries
+  again. A chat action carries no text; the times live in the daemon's memory.
+- No hub contract, migration or record changes, and no added working permission (§8): the client's methods grow by
+  `sendChatAction` only.
 
 ## Security
 

@@ -11,23 +11,28 @@ import secrets
 import threading
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto.encoding import b64u_decode, canonical, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.keys import Identity
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.models import access, choice, limits
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
+from agent_hub.subscriptions import summary
+from agent_hub.subscriptions.shared import usable_by
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
-from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.orgs.support import REGISTERED, Actor, new_id
 from tests.platform.hub.usage.support import window
 
 CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
@@ -324,17 +329,22 @@ def _further(
     fetched: datetime | None = None,
     orgs: list[str] | None = None,
     pool: bool = False,
+    forged: bool = False,
 ) -> str:
     """A further subscription of `owner` released for the organization (or `orgs`, or the pool) with a reading whose
-    five-hour window is `used` percent full (or with `windows`; without either: never read); its record ID."""
+    five-hour window is `used` percent full (or with `windows`; without either: never read); its record ID. The record
+    is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity, so it verifies by the
+    hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key instead."""
     record = uuid7()
+    header, ct, sig = _sealed(keys, record, owner, forged=forged)
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, 'user', %s, false)",
+        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, 'user', %s, false)",
         record,
         owner,
-        secrets.token_bytes(28),
-        secrets.token_bytes(64),
+        header,
+        ct,
+        sig,
         T0,
         T0,
     )
@@ -351,6 +361,27 @@ def _further(
     if windows is not None:
         _read(keys, record, owner, windows, fetched or T0)
     return record
+
+
+def _sealed(keys: Keys, record: str, owner: str, *, forged: bool) -> tuple[str, bytes, bytes]:
+    """The stored header text, ciphertext and signature of a subscription record of `owner` (`_further`), with the
+    owner's `CK` epoch 1 at the hub; `forged`: signed with a key that is no writer's of the owner."""
+    keys.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
+        " ON CONFLICT DO NOTHING",
+        owner,
+        T0,
+    )
+    signer = Identity.generate() if forged else REGISTERED[owner]
+    fields = credential_format.new_header(
+        id=record, owner=owner, kind="claude_subscription", version=1, epoch=1, author=owner, ts=format_time(T0)
+    )
+    sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", signer.sig)
+    return (
+        canonical(sealed["header"]).decode("ascii"),
+        b64u_decode(str(sealed["ct"])),
+        b64u_decode(str(sealed["sig"])),
+    )
 
 
 def _read(keys: Keys, record: str, owner: str, windows: list[Json], fetched: datetime) -> None:
@@ -770,6 +801,32 @@ def test_a_fable_session_is_ranked_by_the_figure_for_fable(keys: Keys) -> None:
     # a model the subscriptions do not run: the session runs their default there, the general figure counts
     _settings(keys, "auto", DEEPSEEK)
     assert _decide(keys, session, T0) == Order("subscription", SHARED, general)
+
+
+def test_a_record_the_hub_does_not_verify_is_no_candidate(keys: Keys) -> None:
+    """The decision follows the hub's verdict of "My subscriptions" (owner rule 2026-12-10): a record whose stored
+    signature is no writer's of its owner shows no figure there and is never placed on, however free its reading."""
+    writer = keys.bill.scene.writer.id
+    forged = _further(keys, writer, 5, forged=True)
+    signed = _further(keys, writer, 60)
+    session = _session(keys)
+    _settings(keys, "subscription")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, signed)
+    found = _candidates(keys, session)
+    assert (found[forged]["reason"], found[forged]["free"]) == ("not_eligible", None)
+    assert (found[signed]["reason"], found[signed]["free"]) == (None, pytest.approx(40.0))
+    # the rows another member reads of the owner's subscriptions carry the same verdict
+    with keys.hub.pool.connection() as connection:
+        reader = UUID(keys.bill.scene.reader.id)
+        rows = summary.shared_rows(connection, usable_by(connection, reader, None), T0, None)
+    verdicts = {row.key: (row.verdict, row.usage is None) for row in rows}
+    assert verdicts[forged] == ("unverifiable", True)
+    assert verdicts[signed] == ("verified", False)
+    # alone, the forged record leaves nothing to start on
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", signed)
+    decided = _decide(keys, session, T0)
+    assert decided is not None
+    assert decided.key is None
 
 
 def test_the_order_between_the_kinds_with_the_owners_own_accesses(keys: Keys) -> None:

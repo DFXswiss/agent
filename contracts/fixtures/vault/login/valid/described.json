@@ -1,0 +1,13 @@
+{
+  "name": "Example",
+  "purpose": "fixture",
+  "tags": [
+    "ci",
+    "web"
+  ],
+  "fields": {
+    "password": "FIXTURE-not-a-secret",
+    "username": "bot",
+    "url": "https://example.com/login"
+  }
+}

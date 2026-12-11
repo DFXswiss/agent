@@ -459,6 +459,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und [§16 Punkt 4](#k-16-b4) (in der Session selbst wird weiterhin nichts ausgeführt); ergänzt
   [Idee 27](#k-idee-27) und [Idee 28](#k-idee-28) ([A6](#a-6)).
 - **Umsetzung:** gebaut – [ADR-059](adr/059-work-vm-on-request.md) (KOR-29).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Einträge des Agenten-Tresors, die ihr Eigentümer einzeln erlaubt,
+  dürfen in eine Arbeits-VM – ausgeschaltet, bis er sie erlaubt, höchstens ein Task und 8 Stunden, protokolliert, nur
+  in Workgroups ohne anderen Schreibenden; Plattform-Zugangsdaten bleiben draussen
+  ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) Entscheid 3).
 
 <a id="e-09"></a>
 
@@ -789,7 +793,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26). Dazu sieht ein Nutzer jedes Abo eines anderen
   Inhabers, das seine Sessions verwenden dürfen (Pool des Operators, Freigaben seiner Organisationen), getrennt von den
   eigenen und in seinem Gesamtstand mitgezählt: dessen gemessenen Stand, seinen eigenen Verbrauch und seine Tasks darauf,
-  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03).
+  nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03; für die Abos seines Workspace geändert durch
+  [E-75](#e-75), 2026-12-10: jedes Mitglied sieht dort den ganzen Verbrauch mit Namen).
 - **Wortlaut:** „ich will das auf agent.dfx.swiss sehen können“ (zu einer Tabelle mit dem verbleibenden
   Wochenkontingent aller seiner Claude-Abos) · „nein, ich will es im agent dashboard“ · „wir haben im agent repo
   einmal ein schönes dashboard gebaut extra dafür, das will ich! und zwar zentral, und zwar für alle meine abos! ich
@@ -882,6 +887,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – Zielbild, Wahl und Abbaupfad [ADR-098](adr/098-working-modes.md) (KOR-72); gebaut wird in
   den dort in §9 genannten Paketen. Schritt 1 (Grundlage: Katalog, Wahl per Oberfläche, Werkzeug und Satz, Ausschalten,
   Treiber-Rahmen, nur ein Testmodus) in KOR-75, [spec/18-working-modes.md](spec/18-working-modes.md).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Die Zugänge des Auftraggebers zu Postfächern, Projektverwaltung,
+  Telegram und Browserwerkzeugen ziehen auf die Plattform, und die Laptop-Brücke von
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §4 darf auf dem Rechner eines Nutzers laufen,
+  der sie einrichtet.
 
 <a id="e-33"></a>
 
@@ -985,6 +994,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut für das Postfach – [ADR-099](adr/099-mailboxes-read-by-the-platform.md) (KOR-74,
   [Entscheidungen](decisions/KOR-74.md)): Operation `mail.find` ohne VM, das Passwort bleibt auf dem Gerät; E2E-74
   (`e2e/platform/specs/e2e-74-mailbox.spec.ts`).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Einträge des Agenten-Tresors, die ihr Eigentümer einzeln erlaubt,
+  dürfen als maskierte Umgebung oder Datei in eine Arbeits-VM – ausgeschaltet, bis er sie erlaubt, höchstens ein Task
+  und 8 Stunden, protokolliert, nur in Workgroups ohne anderen Schreibenden
+  ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) Entscheid 3).
 
 <a id="e-38"></a>
 
@@ -1000,7 +1013,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   eigenes)“ und zum vorgelegten Konzept: „nur als Konzept anlegen, noch nicht umsetzen“
 - **Bezug:** baut auf [E-37](#e-37) (eine Sitzung hält nie das Geheimnis, das sie nennt) und [E-33](#e-33) auf. Als
   Arbeitsweise nie Pflicht und nie von selbst an ([E-32](#e-32)).
-- **Umsetzung:** nicht beauftragt – Konzept [ADR-101](adr/101-agent-vault.md).
+- **Umsetzung:** offen – **beauftragt durch [E-74](#e-74)** (2026-12-10): Stufe 1 von
+  [ADR-101](adr/101-agent-vault.md) mit persönlichen Sammlungen und der SSH-Weiterleitung, als Stufe S1 von
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md); zuvor nicht beauftragt, nur Konzept.
 
 <a id="e-39"></a>
 
@@ -1306,6 +1321,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-73](#e-73)** (2026-12-08): Zentral liegt auch die Entscheidung, welches Abo und welchen
   Modellzugang eine Session nutzt; kein Gerät trifft sie für sich
   ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
+  **Geändert durch [E-74](#e-74)** (2026-12-10): Die Laptop-Brücke von
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §4 erreicht, was nur auf dem Laptop des
+  Nutzers liegt, und hält ihre Einstellungen dort; nur für den Nutzer, der sie einrichtet.
 
 <a id="e-51"></a>
 
@@ -1816,17 +1834,37 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   startet nur die schnellen Prüfungen (`platform-static`, `platform-web`) des aktuellen Heads neu. Ein Pull Request
   wird allein mit den schnellen Prüfungen bereit; Pflicht ist dafür nur noch die kleine Prüfung `platform-pr-check`. Der
   Guard startet nur noch auf das Pull-Request-Ereignis, nicht auf jeden fertigen CI-Lauf. Seit 2026-12-10
-  [ADR-889](adr/889-one-ci-start-rule.md) (Anordnung des Owners, verbindlich, ersetzt ADR-823): eine CI-Startregel für
+  [ADR-889](adr/889-one-ci-start-rule.md) (Anordnung des Owners, verbindlich, ersetzt ADR-823; ihre Startteile sind
+  durch ADR-902 ersetzt, siehe unten): eine CI-Startregel für
   GitHub Actions und die Plattform-Prüfungen auf agent.dfx.swiss - ein Entwurf ohne das Label `ci` startet keinen
   CI-Job; das Label `ci` oder ein Pull Request, der kein Entwurf ist, startet nur die leichten Prüfungen
   (`platform-static`, `platform-pr-check`; auf der Plattform `static`); aufwendige Prüfungen (auch `platform-web` und
   die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
-  sofort ab. Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen. Das
+  sofort ab. Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
+  ADR-902 ersetzt). Das
   Verlassen des Entwurfs („Ready for review“) startet auf GitHub nichts (gemeinsame CI-Startregel): die leichten
   Prüfungen eines Entwurfs startet das Label `ci`. Wo ein Guard Ready mit dem Token einer GitHub-App setzt, schickte ein
   davon gestarteter Lauf Pull Requests von Triage- und Fork-Autoren ohne Ende zurück in den Entwurf; der Guard dieses
   Repositories nutzt `GITHUB_TOKEN`, dessen Ereignisse keinen Lauf starten.
+- **Seit 2026-12-10 [ADR-902](adr/902-no-ci-before-review-1.md)** (Anordnung des Owners, verbindlich, „No CI before
+  Review 1“; ersetzt die Startteile von ADR-889: dass das Label `ci` oder ein Pull Request, der kein Entwurf ist, die
+  leichten Prüfungen startet, und dass die Plattform nur die aufwendigen Prüfungen bis zum Review 1 anhält): auf einem
+  Pull Request startet kein Lauf mit Runner, bevor ein Review-1-Kommentar seinen aktuellen Head nennt - keine leichte
+  Prüfung, kein Signal- oder Guard-Job, keine Prüfung der Plattform. Das Label `ci` hebt diese Sperre nicht auf, ein
+  neuer Commit setzt sie wieder, bis ein Review-1-Kommentar den neuen Head nennt. Danach startet der Workflow `ci after
+  review 1` die leichten Prüfungen (`platform-static`, `platform-pr-check`) für genau diesen Head, ein Entwurf nur mit
+  dem Label `ci`; der CI-Controller hält jede Prüfung eines Heads, leichte wie aufwendige, bis zu dessen
+  Review-1-Kommentar. Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
+  sofort ab. Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests. Zwei Grenzen: Erstens wirken eigene
+  Änderungen eines Pull Requests an Workflow-Dateien schon vor dem Review 1 (ein neuer oder geänderter Workflow mit
+  `pull_request`- oder `push`-Auslöser startet sofort, ein im Wettlauf gestarteter Lauf nutzt die Workflow-Datei des
+  neuen Heads); Änderungen an Workflow-Dateien brauchen deshalb das Review einer Person. Zweitens nutzen die
+  `pull_request`-Läufe eines Pull Requests die Workflow-Dateien des Merge-Commits, den GitHub für ihn berechnet hat;
+  dieser kann eine Zeit lang nach dem Eintreffen der Regel auf `develop` noch die alten Workflow-Dateien enthalten,
+  sodass ein Ereignis des Pull Requests eines Branches, der vor der Regel entstand, die alten Workflows starten kann,
+  bis GitHub den Merge-Commit neu berechnet (ein neuer Push auf den Branch oder `develop` übernommen); Abhilfe:
+  `develop` einmal in einen solchen Branch übernehmen.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
@@ -2254,6 +2292,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ohne Messung der letzten 30 Sekunden bekommt keine neue Session. Die Reihenfolge von ADR-626 und die eigene
   Ablehnung des Runners nach CPU- und Speichergrenzen sind entfernt. Offen bleibt der zweite Schritt der Umstellung
   ([Offene Abweichungen](#d-offen)).
+- **Ergänzt (2026-12-10, Entscheidung des Auftraggebers):** Arbeits-VMs sollen nicht 45 Minuten und mehr auf einem
+  vollen kleinen Gerät warten, während andere Geräte freie Plätze haben; ein Gerät mit einer langen Warteschlange
+  bekommt keine neuen Sessions, solange andere Platz haben. Wortlaut (englisch): „Session placement must weigh real
+  capacity: free VM slots, memory headroom and the device's queued work-VM demand, so a device with a long queue gets
+  no new sessions while others have room.“ Umgesetzt als achter Punkt der Ja-Nein-Frage vor der
+  Reihenfolge (ADR-819 §5) ([ADR-910](adr/910-a-strained-device-takes-no-new-session-while-another-has-room.md)): ein Gerät, auf
+  dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
+  aufnahmefähiges Gerät nichts davon hat. Die Reihenfolge bleibt die Auslastung allein.
 
 ### E-71 – Ein Gerät entscheidet nichts: es tut nur, was der Hub vorgibt
 
@@ -2365,6 +2411,60 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „netto frei“ (`agent_hub/models/explain.py`). Formen, die nur ein Runner vor ADR-818 sendet, bleiben zur
   Verträglichkeit in den Verträgen (ADR-818 §7); die Zeilen der Tabelle `runner.access_limit` räumt der Rückbau
   nach [ADR-538](adr/538-a-runner-is-only-hardware.md) §6 ab ([E-62](#e-62)).
+
+<a id="e-74"></a>
+
+### E-74 – Eine gehostete Session kann alles, was die lokale Session des Auftraggebers kann, auch Privates
+
+- **Datum:** 2026-12-10
+- **Regel:** Der Auftraggeber kann auf agent.dfx.swiss eine Session starten, die auf der Plattform läuft und dieselben
+  Ergebnisse erreichen kann wie seine lokale Claude-Code-Session auf dem Laptop, geschäftlich wie privat. Private
+  Sessions laufen in seiner privaten Organisation, geschäftliche in der Organisation DFX; er wählt die Organisation beim
+  Anlegen des Tasks. Die Session behält ihre Sandbox und erreicht die Ergebnisse mit Plattform-Operationen, ihrer
+  Arbeits-VM und dem Agenten-Tresor; was so nicht erreichbar ist, nennt
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §2. Die dreizehn Entscheide von ADR-904 §7
+  gelten wie dort empfohlen. Die frühere persönliche Regel des Auftraggebers, dass Privates nie auf agent.dfx.swiss
+  läuft, ist damit ersetzt.
+- **Wortlaut:** „ich will dass ich auf agent.dfx.swiss eine claude session starten kann die auf agent gehostet ist,
+  jedoch zu 100% die selben berechtigungen hat und alles tun kann, was du hier tun kannst“ – auf die Wahl zwischen
+  nur Geschäftlichem, Fernsteuerung der lokalen Session und allem: „Wirklich alles, auch Privates“ – zu den Entscheiden
+  von ADR-904: „ja, starte die Umsetzung“.
+- **Bezug:** ändert [E-32](#e-32) zweimal: Die Zugänge des Auftraggebers zu Postfächern, Projektverwaltung, Telegram
+  und Browserwerkzeugen ziehen trotz des letzten Satzes von E-32 auf die Plattform (ADR-904 Entscheide 2 und 8), und
+  die Laptop-Brücke von ADR-904 §4 darf auf seinem Rechner laufen (Entscheid 5). Ändert [E-50](#e-50) für die
+  Laptop-Brücke, die erreicht, was nur auf dem Laptop liegt, und ihre Einstellungen dort hält (Entscheid 5). Ändert
+  [E-37](#e-37) und den Satz von [E-08](#e-08), dass die Arbeits-VM keine Zugangsdaten enthält, für die Einträge, die
+  der Auftraggeber einzeln erlaubt – ausgeschaltet, bis er sie erlaubt, höchstens ein Task und 8 Stunden,
+  protokolliert, nur in Workgroups ohne anderen Schreibenden (Entscheid 3). Beauftragt [E-38](#e-38)
+  ([ADR-101](adr/101-agent-vault.md)) mit persönlichen Sammlungen unter dem Schlüssel `CK` des Nutzers und ändert
+  ADR-101 Entscheide 1 und 2 (Entscheide 2 und 3). Ändert [ADR-098](adr/098-working-modes.md) §5 für Nachrichten,
+  die Sessions des Auftraggebers in seinem Namen senden (Entscheid 8). Hält [E-11](#e-11) (jede Bestätigung
+  ist eine freiwillige Einstellung), [E-62](#e-62) (der zentrale Ausführungsdienst öffnet die Zugangsdaten und setzt sie ein; kein Runner-Gerät hält
+  sie) und
+  [E-72](#e-72) (persönliche Fähigkeiten nur in Workgroups, für die der Auftraggeber sie freigibt, Entscheid 13).
+- **Umsetzung:** offen – [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md), Stufen S1 bis S4
+  (§6), je ein Pull Request; die Laptop-Brücke zuletzt.
+
+<a id="e-75"></a>
+
+### E-75 – Jedes Mitglied eines Workspace sieht den ganzen Verbrauch seiner Abos, mit Namen
+
+- **Datum:** 2026-12-10
+- **Regel:** Ein Abo eines anderen Inhabers, das die Sessions eines Nutzers über eine seiner Organisationen verwenden
+  dürfen (Freigabe seiner Organisation, Pool des Operators für sie), gehört zu seinem Workspace. Jedes Mitglied sieht
+  alles vom Verbrauch der Abos seines Workspace durch die Sessions seiner Organisationen: den Gesamtverbrauch, den
+  Verbrauch je Person mit ihrem Namen und ihre Sessions. Das Diagramm „Tokenverbrauch pro Stunde“ zählt den Verbrauch
+  aller auf den Abos, die die Seite zeigt, je Kategorie. Für Abos ausserhalb seines Workspace bleibt es beim eigenen
+  Verbrauch; der Verbrauch der Sessions einer fremden Organisation auf einem Pool-Abo bleibt verborgen.
+- **Wortlaut:** „dass die Tabelle mit dem Diagramm, mit dem Verbrauch nur meinen eigenen Verbrauch anzeigt und gar
+  nicht den Gesamtverbrauch vom DFX Workspace.“ · auf die Frage, ob die Regeln dafür geändert werden: „alle workspace
+  mitglieder müssen alles aus diesem workspace sehen. alles, auch den namen“
+- **Bezug:** ändert [E-30](#e-30) („nichts vom Verbrauch anderer“, 2026-12-03) für die Abos des Workspace; ergänzt
+  [E-31](#e-31) und [E-61](#e-61) (der Verbrauch steht an einem Ort, „Wer hat wie viel genutzt“).
+- **Umsetzung:** umgesetzt – [ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md)
+  (`agent_hub.subscriptions.usage`, `hours`; Seite „Wer hat wie viel genutzt“, Diagramm auf „Meine Abos“,
+  `agent-platform subscriptions usage` und `hours`). Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
+  und zählen nicht mit.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

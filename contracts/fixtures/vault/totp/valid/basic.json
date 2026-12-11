@@ -1,0 +1,8 @@
+{
+  "name": "Example",
+  "fields": {
+    "seed": "FIXTUREFIXTURE",
+    "digits": 6,
+    "period": 30
+  }
+}

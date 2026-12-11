@@ -71,6 +71,7 @@ FORBIDDEN_GROUPS = {
     "workspace writes": ["github.commit", "github.push", "github.rebase", "github.merge_base"],
     "work VM, Mac, tests, scans": ["workvm.request", "mac.request", "test.run", "security.report"],
     "mail, dfx.debug, logs": ["mail.find", "dfx.debug", "loki.query"],
+    "vault items": ["web.request"],
     "other reads beyond code and pages": ["github.bundle", "github.list_identities", "github.request_connection"],
     "deployments": ["cloudflare.pages_deploy", "cloudflare.pages_rollback"],
     "subagents": ["subagent.request", "subagent.instruct", "subagent.stop"],
@@ -121,6 +122,14 @@ def test_the_orchestrator_allows_only_its_read_only_lookups() -> None:
     assert not any(CLASSES[name] in forbidden_classes for name in ORCHESTRATOR_LOOKUPS)
     # a child can never have more (ADR-094 section 1): every role is wider than the orchestrator
     assert not any(within(role, orchestrator) for name, role in BUILTIN.items() if name != model.ORCHESTRATOR)
+
+
+def test_a_web_request_with_a_vault_item_is_a_write() -> None:
+    """ADR-904 stage S1b: `web.request` may change things outside the platform (`POST`, `DELETE`), so it is of class
+    `write` - the development role has it, the read-only, review and merge roles do not."""
+    assert CLASSES["web.request"] == model.WRITE
+    assert "web.request" in BUILTIN["development"].operations
+    assert not any("web.request" in BUILTIN[name].operations for name in ("read_only", "review", "merge", "analysis"))
 
 
 def test_roles_are_derived_from_the_classes() -> None:

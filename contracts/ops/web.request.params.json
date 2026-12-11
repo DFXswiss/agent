@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/web.request.params.json",
+  "title": "operation web.request params",
+  "description": "Parameters of the operation type web.request (03-api.md section 9, ADR-904 stage S1b); additionalProperties false, integers without booleans.",
+  "$ref": "objects.json#/$defs/params_web_request"
+}

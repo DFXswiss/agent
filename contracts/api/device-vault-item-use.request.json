@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-vault-item-use.request.json",
+  "title": "POST /v1/device/vault/items/{id}/use request",
+  "description": "The sealed item for one use by the task of one session and one tool, asked by a valid central executor serving the session's workgroup for a session on a platform device (never the runner device it runs on, rule E-62) or by the device of an organization the session runs on (device:session; the session has not ended) (03-api.md section 6.1, ADR-101 decisions 2 and 4); a refusal is 403 forbidden with detail.reason, audited as vault.use.",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "tool": {
+      "$ref": "../common.json#/$defs/vault_tool"
+    }
+  },
+  "required": [
+    "session_id",
+    "tool"
+  ],
+  "additionalProperties": false
+}

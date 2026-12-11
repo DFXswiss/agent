@@ -3,11 +3,12 @@
 // erwarte von dir, dass du das nachguckst."). The page and its (i) show these figures as they are; the browser
 // computes none of its own:
 //
-// - the query (`summaryTarget`) brings what only the owner knows of the own records, as the browser found it when it
-//   opened them (`loadSubscriptions`): `skip` the records that do not verify (ADR-082 section 9.14), `unloaded` the ones
-//   it could not load now, `names` per opened record with a sealed name `<id>:<key>` (`nameKey`: the first 16 hex digits
-//   of the SHA-256 of the name in lower case) – so the hub matches a token file to the record of its name without
-//   learning the name – and, for the course, the window of the chart's range (`historyWindow`);
+// - the figures depend only on the database (owner rule 2026-12-10: "Das Frontend zeigt an, was in der Datenbank
+//   steht."): the hub decides itself which records verify; what the browser could open or load is never sent. The query
+//   (`summaryTarget`) brings the window of the chart's range (`historyWindow`) and, for the holder of the role
+//   `operator`, `names` per opened record with a sealed name `<id>:<key>` (`nameKey`: the first 16 hex digits of the
+//   SHA-256 of the name in lower case) – so the hub matches a token file to the record of its name without learning
+//   the name (an open case of the rule: the name is stored sealed only);
 // - the answer gives the figures twice, with the switch "Fable" off (`general`) and on (`fable`): per subscription its
 //   one figure, its counted windows (`factors`) and the ones that are no factor; the totals per category (`sections`)
 //   and provider, the orders of "Sort by" that follow a figure (`orders`), the preview of the next 7 days with its
@@ -111,7 +112,8 @@ export interface Factor extends QuotaWindow {
   readonly binds: boolean;
 }
 
-export type Verdict = 'verified' | 'unverifiable' | 'unloaded';
+/** The hub's verdict from the stored record and keys (`agent_hub.subscriptions.verdict`). */
+export type Verdict = 'verified' | 'unverifiable';
 
 /** One subscription as the hub counts it in one variant. */
 export interface Account {
@@ -234,10 +236,10 @@ export async function nameKey(name: string): Promise<string> {
   return toHex(await sha256(utf8(name.toLowerCase()))).slice(0, 16);
 }
 
-/** The target of the read (module comment): what the browser found of the own records and the course of `window`
- *  with a preview of `ahead` seconds for the chart; the keys of the names only with `withNames` (the hub matches token
- *  files by them, so they are sent only to the holder of the platform role `operator` with a granted organization,
- *  `operatorOrgs`). */
+/** The target of the read (module comment): the course of `window` with a preview of `ahead` seconds for the chart
+ *  and, only with `withNames`, the keys of the sealed names (the hub matches token files by them, so they are sent only
+ *  to the holder of the platform role `operator` with a granted organization, `operatorOrgs`). Never what the browser
+ *  could open or load: that changes no figure (owner rule 2026-12-10). */
 export async function summaryTarget(
   rows: readonly SubscriptionRow[],
   window: HistoryWindow | null,
@@ -248,18 +250,7 @@ export async function summaryTarget(
   const named = withNames ? records.filter((row) => !unverifiable(row) && !unloaded(row) && row.name !== null) : [];
   const names = await Promise.all(named.map(async (row) => `${row.key}:${await nameKey(row.name!)}`));
   const query = new URLSearchParams();
-  const add = (name: string, items: readonly string[]) => {
-    if (items.length > 0) query.set(name, items.join(','));
-  };
-  add(
-    'skip',
-    records.filter(unverifiable).map((row) => row.key),
-  );
-  add(
-    'unloaded',
-    records.filter(unloaded).map((row) => row.key),
-  );
-  add('names', names);
+  if (names.length > 0) query.set('names', names.join(','));
   if (window !== null) {
     query.set('since', formatTime(window.from));
     query.set('until', formatTime(window.to));
@@ -352,7 +343,7 @@ function figure(value: unknown): Figure | null | undefined {
   return ok ? { freePercent: value.free_percent, usable: value.usable, at } : undefined;
 }
 
-const VERDICTS: readonly string[] = ['verified', 'unverifiable', 'unloaded'];
+const VERDICTS: readonly string[] = ['verified', 'unverifiable'];
 const STATES: readonly (string | null)[] = ['usable', 'exhausted', 'other', null];
 
 const SOURCES: readonly Account['source'][] = ['record', 'operator', 'shared'];
