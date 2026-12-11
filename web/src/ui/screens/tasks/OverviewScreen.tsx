@@ -3,16 +3,21 @@
 // the user can read (from the verified membership logs; the others are never requested) – captured tasks without an
 // agent and agent tasks in the List | Table | Board view; the board's four columns are the attention overview groups
 // waiting, working, no agent and closed. Filters: organization, workgroup (only those lists are loaded), state, the
-// hub's nine situations (HOT-53), status, urgency (the priority), person and topic (hub side), "only mine", the title
+// hub's nine situations (HOT-53), status, urgency (the priority), person and topic and "My tasks" (hub side), the title
 // search and the GitHub organisation and repository (in the browser: sealed; bounded per request, `scan.ts`). Order:
 // latest activity, newest, or most urgent first. The closed "More filters and figures" card contains the counters per
 // situation, status and urgency (`TaskCounters.tsx`); a click on one filters. "Capture task"
 // records a task without an agent in a writable workgroup of the route's organization (E-41).
+// "All tasks | My tasks" (the app's one switch, `ToggleGroup`) narrows the dashboard with one click to the tasks the
+// reader created or is assigned to: the hub lists and counts them for the reader of the request (`mine=1`,
+// `core/tasks/filters.ts`), in every mode. While it is on, the counters per status and the order stand right below it
+// instead of in the closed card - once on the page, never twice.
 // Filters live in the screen's state, not in the URL: a search text in the address would reach the hub on a reload.
-// The one exception is the situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen,
-// the list shows exactly the tasks of that situation, as the hub's
-// attention list of the route's organization (across the readable workgroups, paged by the hub), and the other filters
-// give way to it.
+// The two exceptions name no content: "My tasks" (`?mine=1`; `?mine=0` switches it off against an applied view that
+// keeps it), so a reload and a shared link keep it - each reader sees their own tasks -, and the situation
+// (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen, the list shows exactly the tasks of
+// that situation, as the hub's attention list of the route's organization (across the readable workgroups, paged by
+// the hub), and the other filters give way to it.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
@@ -73,6 +78,10 @@ const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
 const SEVERAL = '*several';
 const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
 const NO_COLUMNS: ReadonlySet<string> = new Set();
+/** "My tasks" in the address: `1` on, `0` off (against an applied view that keeps it); absent: as the view says. */
+const MINE_PARAM = 'mine';
+/** The two sides of the switch "All tasks | My tasks". */
+const WHOSE = ['all', 'mine'] as const;
 
 interface Place {
   readonly org: string;
@@ -218,7 +227,11 @@ export function OverviewScreen() {
   const situation = isSituation(asked) ? asked : null;
   const [filter, setFilter] = useState<string | null>(null);
   const [chosen, setChosen] = useState<readonly string[]>([]);
-  const [mine, setMine] = useState(false);
+  // "My tasks": the address decides when it says so (`?mine=1|0`: a reload and a shared link keep the choice), else
+  // the applied saved view (`viewMine`, its filter `mine`)
+  const [viewMine, setViewMine] = useState(false);
+  const mineAsked = params.get(MINE_PARAM);
+  const mine = mineAsked === '1' ? true : mineAsked === '0' ? false : viewMine;
   const [search, setSearch] = useState('');
   const [tickets, setTickets] = useState<TicketFilterValues>(NO_FILTERS);
   const [order, setOrder] = useState<Order>('activity');
@@ -233,16 +246,28 @@ export function OverviewScreen() {
   // transition, and until then the old address must not apply its view again (`undefined`: no move under way)
   const [moving, setMoving] = useState<string | null | undefined>(undefined);
   if (moving !== undefined && moving === activeView) setMoving(undefined);
-  const setActiveView = (id: string | null) => {
+  const setActiveView = (id: string | null, applied = false) => {
     // the dashboard's settings are those of `id` now (a view applied or just saved as new); "No saved view": none, so
     // the next view in the address (also the same one, going back) is applied anew
     setAppliedId(id);
-    if (id === activeView) return;
     const changed = new URLSearchParams(params);
     if (id === null) changed.delete('view');
     else changed.set('view', id);
-    setMoving(id);
+    // "My tasks" in the address: a view chosen in the bar decides it itself (`applied`); without a view the address
+    // alone keeps what the dashboard shows, so a reload shows the same
+    if (id === null) setViewMine(false);
+    if (applied || (id === null && !mine)) changed.delete(MINE_PARAM);
+    else if (id === null) changed.set(MINE_PARAM, '1');
+    if (changed.toString() === params.toString()) return;
+    if (id !== activeView) setMoving(id);
     setParams(changed);
+  };
+  /** "My tasks" switched on or off: kept in the address unless the applied view says the same. */
+  const chooseMine = (next: boolean) => {
+    const changed = new URLSearchParams(params);
+    if (next === viewMine) changed.delete(MINE_PARAM);
+    else changed.set(MINE_PARAM, next ? '1' : '0');
+    setParams(changed, { replace: true });
   };
   const [dialog, setDialog] = useState(false);
   const labelsBy = useLabelsOf(all);
@@ -275,7 +300,7 @@ export function OverviewScreen() {
   const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
   // The board columns use each row's overview: suspend the stored situation filter so every column shows its tasks.
   const activeTickets = mode === 'board' ? { ...tickets, overview: '' } : tickets;
-  const key = hubKey(filter, activeTickets, listOrder);
+  const key = hubKey(filter, activeTickets, listOrder, mine);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the list
   // shows them with a button to clear each (`ActiveFilters`)
@@ -329,7 +354,8 @@ export function OverviewScreen() {
       githubRepo: chosenFilters.github_repo,
     });
     setLabels(chosenFilters.labels);
-    setMine(chosenFilters.mine);
+    // a view that kept "only mine" of an earlier version keeps working: its `mine` is "My tasks" now
+    setViewMine(chosenFilters.mine);
     // one search: the field above the list, or the title column's header while that column is shown (`search`); a view
     // of an earlier version may keep it as `title` (the title column's filter then), read as the search
     setSearch(chosenFilters.search !== '' ? chosenFilters.search : chosenFilters.title);
@@ -348,7 +374,7 @@ export function OverviewScreen() {
   /** A view chosen in the views bar: its settings, and its ID in the address. */
   const apply = (view: SavedView) => {
     applySettings(view);
-    setActiveView(view.id);
+    setActiveView(view.id, true);
   };
   // the applied view lives in the address (`?view=<id>`): a reload, going back or forward applies it again once the
   // views are read (state derived during render: the address names a view whose settings are not applied yet)
@@ -400,7 +426,7 @@ export function OverviewScreen() {
     setChosenOrgs([]);
     setFilter(null);
     setChosen([]);
-    setMine(false);
+    if (mine) chooseMine(false);
     setSearch('');
     setTickets(NO_FILTERS);
     setLabels([]);
@@ -529,6 +555,28 @@ export function OverviewScreen() {
       </main>
     );
   }
+  // the order of the list and the board (the table orders by its sort): in the closed card, or beside the status
+  // counters of "My tasks"
+  const orderSelect = mode !== 'table' && (
+    <div className={FIELD}>
+      <label htmlFor={orderId} className="text-sm">
+        {t('tasks.order.label')}
+      </label>
+      <select
+        id={orderId}
+        className={SELECT}
+        value={order}
+        onChange={(event) => setOrder(event.target.value as Order)}
+        data-testid="tasks.order"
+      >
+        {ORDERS.map((value) => (
+          <option key={value} value={value}>
+            {t(`tasks.order.${value}`)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
   const empty = filtered ? (
     <p className="text-gray-700">{t('tasks.overview.no-match')}</p>
   ) : (
@@ -629,16 +677,15 @@ export function OverviewScreen() {
             </select>
           </div>
         )}
-        <label className="flex min-h-11 items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="h-5 w-5"
-            checked={mine}
-            onChange={(event) => setMine(event.target.checked)}
-            data-testid="tasks.filter.mine"
-          />
-          {t('tasks.filter.mine')}
-        </label>
+        {/* one click narrows the dashboard to the reader's own tasks (the hub's filter `mine=1`), in every mode */}
+        <ToggleGroup
+          value={mine ? 'mine' : 'all'}
+          values={WHOSE}
+          label={t('tasks.whose.label')}
+          text={(whose) => t(`tasks.whose.${whose}`)}
+          onChange={(whose) => chooseMine(whose === 'mine')}
+          testId="tasks.whose"
+        />
         {filtered && (
           <button
             type="button"
@@ -649,6 +696,22 @@ export function OverviewScreen() {
             {t('tasks.filter.reset')}
           </button>
         )}
+        {/* "My tasks": their status at a glance (the hub's counters of the same set; a click filters) and the order */}
+        {mine && (
+          <div className="flex w-full flex-wrap items-end gap-x-4 gap-y-3" data-testid="tasks.mine">
+            <TaskCounters
+              part="status"
+              loaded={loaded}
+              overview=""
+              status={tickets.status}
+              urgency={tickets.urgency}
+              onOverview={(overview) => setTickets({ ...tickets, overview })}
+              onStatus={(status) => setTickets({ ...tickets, status })}
+              onUrgency={(urgency) => setTickets({ ...tickets, urgency })}
+            />
+            {orderSelect}
+          </div>
+        )}
       </div>
       <details className="rounded-lg border border-gray-200 bg-white" data-testid="tasks.filters.more">
         <summary className="flex min-h-11 cursor-pointer items-center px-4 py-2 font-medium">
@@ -656,6 +719,7 @@ export function OverviewScreen() {
         </summary>
         <div className="flex flex-col gap-4 border-t border-gray-200 p-4">
           <TaskCounters
+            part={mine ? 'others' : 'all'}
             loaded={loaded}
             overview={mode === 'board' ? '' : tickets.overview}
             overviewEnabled={mode !== 'board'}
@@ -668,26 +732,8 @@ export function OverviewScreen() {
           <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
             <SituationFilter value={null} onChange={chooseSituation} />
             <StateFilter value={filter} onChange={setFilter} />
-            {mode !== 'table' && (
-              <div className={FIELD}>
-                <label htmlFor={orderId} className="text-sm">
-                  {t('tasks.order.label')}
-                </label>
-                <select
-                  id={orderId}
-                  className={SELECT}
-                  value={order}
-                  onChange={(event) => setOrder(event.target.value as Order)}
-                  data-testid="tasks.order"
-                >
-                  {ORDERS.map((value) => (
-                    <option key={value} value={value}>
-                      {t(`tasks.order.${value}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            {/* the order stands beside the status counters while "My tasks" is on (one control, never both) */}
+            {!mine && orderSelect}
             {(labelOptions.length > 0 || labels.length > 0) && !inHeader.has('labels') && (
               <div className={FIELD}>
                 <span className="text-sm">{t('ticketing.labels.filter')}</span>
@@ -755,7 +801,6 @@ export function OverviewScreen() {
           listId="tasks.overview"
           wgs={wgs}
           state={key}
-          mine={mine ? userId : null}
           search={search}
           githubOrg={tickets.githubOrg}
           githubRepo={tickets.githubRepo}
@@ -772,7 +817,6 @@ export function OverviewScreen() {
           orgs={listOrgs}
           wgs={wgs}
           listKey={key}
-          mine={mine ? userId : null}
           search={search}
           onSearch={setSearch}
           workgroupFilter={viewWgs}

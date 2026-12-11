@@ -205,7 +205,7 @@ describe('bounded title search', () => {
     });
     mount(t, `/o/${t.org}/tasks`, <OverviewScreen />, '/o/:org/tasks');
     await waitFor(() => expect(shown()).toHaveLength(1));
-    fireEvent.click(screen.getByTestId('tasks.filter.mine'));
+    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'no such title' } });
     expect(await screen.findByTestId('tasks.error')).toBeInTheDocument();
     expect(pages(t)).toBe(1);
     expect(screen.queryByTestId('tasks.search.status')).toBeNull();

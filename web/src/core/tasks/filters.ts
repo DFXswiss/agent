@@ -2,8 +2,9 @@
 // and the ticket fields status, urgency, person (`assignee`: a user ID or `none`) and topic (a topic ID or `none`) of
 // `GET /v1/workgroups/{wg}/tasks`. A list of the `tasks` slice is keyed by one text (`filterKey`): null for every task,
 // the state alone for a state filter (the key of before), else the query of the set filters in a fixed order. Changed
-// rows are placed into the loaded lists whose filter they match (`matchesFilter`). No runtime imports: the store
-// slice uses it.
+// rows are placed into the loaded lists whose filter they match (`matchesFilter`). "My tasks" (`mine=1`) is a hub
+// filter too: the hub applies it for the reader of the request, completely, and counts the same set. No runtime
+// imports: the store slice uses it.
 import type { TaskRow } from '../store/slices/tasks';
 
 /** The filters the hub applies; null or absent: not filtered. `order` is the list's order (ADR-108 section 2;
@@ -17,10 +18,16 @@ export interface HubFilter {
   /** The situation of the open tasks (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `result`, `todo`,
    * `working`): the start page's tiles, read by the hub from the tasks' attention records (query `situation`). */
   readonly overview?: string | null;
+  /** "My tasks" (`MINE`: the tasks the reader created or is assigned to; the hub's query `mine=1`, which resolves the
+   * reader from the signed request - the key never names a person). */
+  readonly mine?: string | null;
   readonly order?: string | null;
 }
 
-const NAMES = ['state', 'status', 'urgency', 'assignee', 'topic', 'overview', 'order'] as const;
+const NAMES = ['state', 'status', 'urgency', 'assignee', 'topic', 'overview', 'mine', 'order'] as const;
+
+/** The value of `mine` in a filter ("My tasks" is on). */
+export const MINE = '1';
 
 /** The situations of the open tasks, the tiles of the start page (HOT-53, `agent_hub.attention.derive.SITUATIONS`). */
 export const OVERVIEWS = [
@@ -44,10 +51,16 @@ export type Overview = (typeof OVERVIEWS)[number];
 export const COARSE = ['waiting', 'no_agent'] as const;
 
 /**
- * Whether the list of `key` is filtered by the overview: a row does not carry its attention record, so a changed row
- * is not moved into or out of such a list here - the list loads again instead (`TaskTable`).
+ * Whether only the hub knows which rows the list of `key` holds: a list filtered by the overview - a row does not
+ * carry its attention record -, or "My tasks", whose tasks the hub chooses for the reader of the request (the owner or
+ * the person is the reader or an agent account of the reader); the client never works that out from a row (KONZEPT
+ * E-58). A changed row is not moved into such a list here: it keeps the rows it holds, takes no new one from a frame
+ * and loads again instead (`TaskTable`).
  */
-export const byOverview = (key: string | null): boolean => parseFilter(key).overview != null;
+export const hubDecides = (key: string | null): boolean => {
+  const filter = parseFilter(key);
+  return filter.overview != null || filter.mine != null;
+};
 
 /** The consumption figures a task list orders by, the largest first (ADR-477 sections 4 and 7): a row of such a list
  * carries them as `consumption`. */
@@ -101,7 +114,8 @@ export function rowStatus(row: TaskRow): string {
   return row.state === 'closed' ? 'completed' : 'inProgress';
 }
 
-/** Whether a row belongs to the list of `key`. */
+/** Whether a row belongs to the list of `key`, as far as the row says it: the overview and "My tasks" are the hub's
+ * alone (`hubDecides`). */
 export function matchesFilter(key: string | null, row: TaskRow): boolean {
   const filter = parseFilter(key);
   const id = (value: string | null | undefined, wanted: string) => (wanted === NONE ? value == null : value === wanted);

@@ -10,16 +10,15 @@
 //   shows a row in the wrong place and never skips one.
 // - "Load more" loads the next page of the list that holds the cut-off (the binding list) until at least one page more
 //   of merged rows is shown or no list has a further page.
-// - "Only mine" (the signed owner or an agent of the user, never the hub's `owner_id`) and the title search run in
-//   the browser over the merged rows, because titles are encrypted; so do the GitHub organisation and repository of
-//   a captured task (sealed in its `task.meta`, ADR-107 section 2). Status, urgency, person and topic are hub filters
-//   (the list key, `filters.ts`).
+// - The title search runs in the browser over the merged rows, because titles are encrypted; so do the GitHub
+//   organisation and repository of a captured task (sealed in its `task.meta`, ADR-107 section 2). Status, urgency,
+//   person, topic and "My tasks" (the tasks the reader created or is assigned to) are hub filters (the list key,
+//   `filters.ts`): the hub lists and counts them completely.
 import { type OrgState, WG } from '../log/state';
 import { workgroupOrder } from '../org/members';
-import { orgEntry } from '../store/slices/orgs';
 import { type TaskList, taskList, type TaskRow, type TasksState } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
-import { selectOwner, selectTitle } from './directory';
+import { selectTitle } from './directory';
 import { stripped } from './fields';
 import { comesAfter, orderOf } from './filters';
 import { selectMeta } from './tickets';
@@ -36,10 +35,9 @@ export interface OverviewQuery {
   readonly org: string;
   /** The workgroups to merge (readable ones only, see `readableWorkgroups`). */
   readonly wgs: readonly string[];
-  /** The state filter (hub side), null for all states. */
+  /** The hub filters as a list key (`filters.ts`: the state alone, or with the ticket fields and "My tasks"; null:
+   * every task). */
   readonly state: string | null;
-  /** Only tasks owned by this user (null: everyone's). */
-  readonly mine: string | null;
   /** Title search (case-insensitive part of the title; empty: no search). */
   readonly search: string;
   /** GitHub organisation of the sealed `task.meta` (case-insensitive, whole login; empty or absent: any; ADR-107). */
@@ -50,11 +48,10 @@ export interface OverviewQuery {
   readonly columns?: readonly ColumnFilter[];
 }
 
-/** Whether the browser-side filters of `query` are set (search, only mine, GitHub organisation or repository, columns). */
+/** Whether the browser-side filters of `query` are set (search, GitHub organisation or repository, columns). */
 export const clientFiltered = (
-  query: Pick<OverviewQuery, 'mine' | 'search' | 'githubOrg' | 'githubRepo' | 'columns'>,
+  query: Pick<OverviewQuery, 'search' | 'githubOrg' | 'githubRepo' | 'columns'>,
 ): boolean =>
-  query.mine !== null ||
   stripped(query.search) !== '' ||
   stripped(query.githubOrg ?? '') !== '' ||
   stripped(query.githubRepo ?? '') !== '' ||
@@ -65,7 +62,7 @@ export interface Overview {
   readonly status: 'loading' | 'ready';
   /** The rows in merged order up to the cut-off, before the browser-side filters (titles are pulled for these). */
   readonly merged: readonly TaskRow[];
-  /** The rows to show: `merged` after "only mine" and the title search. */
+  /** The rows to show: `merged` after the browser-side filters (the title search and the sealed columns). */
   readonly rows: readonly TaskRow[];
   /** A list has a further page (the binding list, null if none). */
   readonly binding: string | null;
@@ -74,14 +71,6 @@ export interface Overview {
   /** The workgroups whose list failed, with the error code of the first one. */
   readonly failed: readonly string[];
   readonly code: string | null;
-}
-
-/** The user a task belongs to: its owner, or the user of an owner that is an agent (null while unknown); in the row's
- * own organization (the dashboard merges several, ADR-108). */
-function mineOf(state: StoreState, row: TaskRow): string | null {
-  const owner = selectOwner(row.org_id, row.wg_id, row.task_id)(state);
-  const log = orgEntry(state.orgs, row.org_id).log;
-  return owner === null || log === null ? null : log.state.acting(owner);
 }
 
 /** A list that has not answered its first page yet. */
@@ -118,7 +107,6 @@ export function overview(state: StoreState, query: OverviewQuery): Overview {
   const org = stripped(query.githubOrg ?? '').toLowerCase();
   const repo = stripped(query.githubRepo ?? '').toLowerCase();
   const rows = merged.filter((row) => {
-    if (query.mine !== null && mineOf(state, row) !== query.mine) return false;
     if (org !== '' || repo !== '') {
       const meta = selectMeta(row.wg_id, row.task_id)(state);
       if (org !== '' && meta?.github_org.toLowerCase() !== org) return false;

@@ -1,6 +1,7 @@
 // U-WEB-ui-tasks (overview, KOR-32): the task overview of an organization in jsdom against the core test world – the
 // readable workgroups only (an unreadable one is never requested nor offered), the merged rows with their workgroup,
-// the filters (state, workgroup, only mine, title search), the empty states, errors with retry, "Load more", and the
+// the filters (state, workgroup, title search), "All tasks | My tasks" (the hub's filter `mine=1`, its status counters
+// and order in view, the address `?mine=1`), the empty states, errors with retry, "Load more", and the
 // fallback when the chosen workgroup is no longer readable. The Playwright spec runs the same screen against the hub.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -9,6 +10,7 @@ import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { setLog } from '../../src/core/store/slices/orgs';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -93,13 +95,20 @@ async function world() {
     [research]: [taskRow(t, { task_id: 'r1', wg_id: research, last_activity_at: at(3) })],
     [old]: [],
   };
+  // the hub's "My tasks" (`mine=1`): the tasks it chooses for the reader - here `d1`, and `r1`, which Ada created and
+  // assigned to Bob (the hub knows that; no row of the list says whose task it is)
+  const own = new Set(['d1', 'r1']);
   for (const [wg, rows] of Object.entries(pages)) {
-    t.client.on(`GET /v1/workgroups/${wg}/tasks`, () => ({ tasks: rows, next_before: null }));
+    t.client.on(`GET /v1/workgroups/${wg}/tasks`, (_body, target) => {
+      const asked = new URLSearchParams(target.split('?')[1]);
+      const kept = rows.filter((row) => asked.get('mine') !== '1' || own.has((row as { task_id: string }).task_id));
+      return { tasks: kept, next_before: null };
+    });
   }
   for (const scope of [t.org, t.wg, research, old]) {
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
   }
-  return { t, research, secret, old, before };
+  return { t, research, secret, old, before, own, pages };
 }
 
 const titles = () => screen.queryAllByTestId('tasks.row.title').map((node) => node.textContent);
@@ -359,7 +368,7 @@ describe('task overview', () => {
     for (const id of [
       'tasks.search',
       'tasks.filter.wg',
-      'tasks.filter.mine',
+      'tasks.whose',
       'tasks.filter.situation',
       'tasks.filter',
       'tasks.order',
@@ -418,20 +427,23 @@ describe('task overview', () => {
     ]);
   });
 
-  it('filters by workgroup, owner, title and state, and clears the filters', async () => {
+  it('filters by workgroup, "My tasks", title and state, and clears the filters', async () => {
     const { t, research } = await world();
-    mount(t);
+    const router = mount(t);
     await waitFor(() => expect(titles()).toHaveLength(3));
     fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'REPORT' } });
     expect(titles()).toEqual(['Weekly report', 'Market report']);
-    fireEvent.click(screen.getByTestId('tasks.filter.mine'));
-    expect(titles()).toEqual(['Weekly report']);
-    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: research } });
-    expect(screen.getByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
+    fireEvent.click(screen.getByTestId('tasks.whose.mine'));
+    await waitFor(() => expect(screen.getByTestId('tasks.whose.mine')).toHaveAttribute('aria-pressed', 'true'));
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Market report']));
+    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'invoice' } });
+    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
     fireEvent.click(screen.getByTestId('tasks.filter.reset'));
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('');
     expect(screen.getByTestId('tasks.search')).toHaveValue('');
-    expect(screen.getByTestId('tasks.filter.mine')).not.toBeChecked();
+    await waitFor(() => expect(screen.getByTestId('tasks.whose.all')).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.getByTestId('tasks.whose.mine')).toHaveAttribute('aria-pressed', 'false');
+    expect(router.state.location.search).toBe('');
     await waitFor(() => expect(titles()).toHaveLength(3));
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: research } });
     await waitFor(() => expect(titles()).toEqual(['Market report']));
@@ -502,7 +514,7 @@ describe('task overview', () => {
     expect(screen.queryByTestId('tasks.more')).toBeNull();
   });
 
-  it('loads older pages on its own (bounded) while the title search or "only mine" finds too few rows', async () => {
+  it('loads older pages on its own (bounded) while the title search finds too few rows', async () => {
     const t = await taskWorld();
     const pages: string[] = [];
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
@@ -598,5 +610,208 @@ describe('task overview', () => {
     expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'true');
     await act(async () => answer({ tasks: [], next_before: null }));
     await waitFor(() => expect(screen.queryByTestId('tasks.list-loading')).toBeNull());
+  });
+});
+
+describe('"My tasks" of the task overview', () => {
+  /** The world with the hub's counters: of every task, and of the reader's own (`mine=1`). */
+  async function ownWorld() {
+    const found = await world();
+    const counted: string[] = [];
+    found.t.client.on(`GET /v1/orgs/${found.t.org}/tasks/counts`, (_body, target) => {
+      counted.push(target.split('?')[1] ?? '');
+      const mine = new URLSearchParams(target.split('?')[1]).get('mine') === '1';
+      return {
+        by_status: mine ? { todo: 1, inProgress: 1, completed: 0 } : { todo: 2, inProgress: 1, completed: 4 },
+        by_urgency: { low: 0, normal: mine ? 2 : 7, high: 0, urgent: 0 },
+        by_situation: {
+          answer: 0,
+          person: 0,
+          merge: 0,
+          decision: 0,
+          stuck: 0,
+          paused: 0,
+          result: 0,
+          todo: 1,
+          working: 1,
+        },
+        total: mine ? 2 : 7,
+      };
+    });
+    return { ...found, counted };
+  }
+  const lists = (t: TaskWorld, wg: string) =>
+    t.client.calls
+      .filter((call) => call.target.startsWith(`/v1/workgroups/${wg}/tasks`))
+      .map((call) => {
+        // the filters and the order of the request, sorted by name (the page size left out)
+        const asked = new URLSearchParams(call.target.split('?')[1]);
+        asked.delete('limit');
+        asked.sort();
+        return asked.toString();
+      });
+
+  it('is one switch, pressed or not, in place of the checkbox, and opens calm', async () => {
+    const { t } = await ownWorld();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const group = screen.getByRole('group', { name: 'Whose tasks' });
+    expect(within(group).getAllByRole('button')).toHaveLength(2);
+    const [all, mine] = [screen.getByTestId('tasks.whose.all'), screen.getByTestId('tasks.whose.mine')];
+    expect([all.textContent, mine.textContent]).toEqual(['All tasks', 'My tasks']);
+    expect([all.getAttribute('aria-pressed'), mine.getAttribute('aria-pressed')]).toEqual(['true', 'false']);
+    // at least 44 px high, a real button (keyboard operable by itself)
+    expect(mine).toHaveClass('min-h-11');
+    expect(mine).toHaveAttribute('type', 'button');
+    // the checkbox is gone, and nothing of "My tasks" shows until it is chosen: the status stays in the closed card
+    expect(screen.queryByTestId('tasks.filter.mine')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByTestId('tasks.mine')).toBeNull();
+    expect(screen.queryByTestId('dashboard.counts.own')).toBeNull();
+    const more = screen.getByTestId('tasks.filters.more');
+    expect(more).not.toHaveAttribute('open');
+    expect(within(more).getByTestId('dashboard.counts.status')).toBeInTheDocument();
+    expect(within(more).getByTestId('tasks.order')).toBeInTheDocument();
+    expect(screen.queryByTestId('tasks.filter.reset')).toBeNull();
+  });
+
+  it('asks the hub for the tasks of the reader, complete, and counts the same set', async () => {
+    const { t, research, old, counted } = await ownWorld();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    await waitFor(() => expect(counted.at(-1)).toBe(''));
+    fireEvent.click(screen.getByTestId('tasks.whose.mine'));
+    // the hub lists them: the task Bob created and the one Ada assigned to him - no row says that, no scan finds it
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Market report']));
+    for (const wg of [t.wg, research, old]) expect(lists(t, wg).at(-1)).toBe('mine=1&order=activity');
+    // the request names no person
+    expect(t.client.calls.some((call) => call.target.includes(t.me.id))).toBe(false);
+    // nothing is searched in the browser: no bounded scan and no "Search further"
+    expect(screen.queryByTestId('tasks.search.status')).toBeNull();
+    expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
+    // the counters count the same set, and the status is in view at once
+    await waitFor(() => expect(counted.at(-1)).toBe('mine=1'));
+    const own = screen.getByTestId('dashboard.counts.own');
+    await waitFor(() =>
+      expect(within(own).getByTestId('dashboard.count.status.todo')).toHaveAttribute('data-count', '1'),
+    );
+    expect(within(own).getByTestId('dashboard.count.status.inProgress')).toHaveTextContent('Begun1');
+    expect(within(own).getByTestId('dashboard.count.status.completed')).toHaveAttribute('data-count', '0');
+    expect(within(own).getByRole('group', { name: 'Tasks by status' })).toBeInTheDocument();
+    // only the status and the order moved into view; each stands once on the page, the rest stays in the closed card
+    const more = screen.getByTestId('tasks.filters.more');
+    expect(more).not.toHaveAttribute('open');
+    expect(screen.getAllByTestId('dashboard.counts.status')).toHaveLength(1);
+    expect(within(more).queryByTestId('dashboard.counts.status')).toBeNull();
+    expect(screen.getAllByTestId('tasks.order')).toHaveLength(1);
+    expect(within(screen.getByTestId('tasks.mine')).getByTestId('tasks.order')).toBeInTheDocument();
+    expect(within(more).getByTestId('dashboard.counts.urgency')).toBeInTheDocument();
+    expect(within(more).getByTestId('dashboard.counts.overview')).toBeInTheDocument();
+    expect(within(more).getByTestId('dashboard.counts.total')).toHaveAttribute('data-count', '2');
+    expect(within(more).getByTestId('tickets.filter.assignee')).toBeInTheDocument();
+    expect(within(screen.getByTestId('tasks.mine')).queryByTestId('dashboard.counts.total')).toBeNull();
+    // one click on a status filters by it at the hub, a second one clears it; the order goes to the hub as well
+    fireEvent.click(within(own).getByTestId('dashboard.count.status.todo'));
+    await waitFor(() => expect(lists(t, t.wg).at(-1)).toBe('mine=1&order=activity&status=todo'));
+    expect(within(own).getByTestId('dashboard.count.status.todo')).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(counted.at(-1)).toBe('status=todo&mine=1'));
+    fireEvent.click(within(own).getByTestId('dashboard.count.status.todo'));
+    fireEvent.change(screen.getByTestId('tasks.order'), { target: { value: 'urgency' } });
+    await waitFor(() => expect(lists(t, t.wg).at(-1)).toBe('mine=1&order=urgency'));
+    // back to everyone's tasks: the status and the order return to the closed card
+    fireEvent.click(screen.getByTestId('tasks.whose.all'));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(screen.queryByTestId('tasks.mine')).toBeNull();
+    expect(within(more).getByTestId('dashboard.counts.status')).toBeInTheDocument();
+    expect(within(more).getByTestId('tasks.order')).toHaveValue('urgency');
+    await waitFor(() => expect(counted.at(-1)).toBe(''));
+  });
+
+  it('is the same switch in the list, the table and the board', async () => {
+    const { t } = await ownWorld();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.click(screen.getByTestId('tasks.whose.mine'));
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    for (const mode of ['board', 'table', 'list'] as const) {
+      fireEvent.click(screen.getByTestId(`tasks.mode.${mode}`));
+      await waitFor(() => expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', mode));
+      expect(screen.getAllByTestId('tasks.whose')).toHaveLength(1);
+      expect(screen.getByTestId('tasks.whose.mine')).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getAllByTestId('dashboard.counts.status')).toHaveLength(1);
+      // the table orders by its sort: no order beside it there
+      expect(screen.queryAllByTestId('tasks.order')).toHaveLength(mode === 'table' ? 0 : 1);
+      // every list the mode loads is the hub's "My tasks"
+      await waitFor(() => expect(lists(t, t.wg).at(-1)).toContain('mine=1'));
+    }
+    expect(lists(t, t.wg).filter((query) => !query.includes('mine=1'))).toHaveLength(1);
+  });
+
+  it('takes no row of a live frame into "My tasks" and asks the hub again, in the list and in the table', async () => {
+    const { t, own, pages } = await ownWorld();
+    mount(t, 'en', '?mine=1');
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Market report']));
+    const asked = lists(t, t.wg).length;
+    // Ada assigns her task to Bob: the frame names the person, whose task it is only the hub says
+    const assigned = { ...taskRow(t, { task_id: 'd2', last_activity_at: at(8) }), assignee_id: t.me.id } as TaskRow;
+    pages[t.wg] = [assigned, pages[t.wg]![0]];
+    own.add('d2');
+    act(() => putTasks(t.store, [assigned]));
+    await waitFor(() => expect(titles()).toEqual(['Invoice check', 'Weekly report', 'Market report']));
+    expect(lists(t, t.wg).length).toBeGreaterThan(asked);
+    expect(lists(t, t.wg).at(-1)).toBe('mine=1&order=activity');
+    // the table follows the same way: the person is taken away again, and the hub's list no longer holds the task
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(3));
+    const released = { ...assigned, assignee_id: null, last_activity_at: at(9) } as TaskRow;
+    pages[t.wg] = [released, pages[t.wg]![1]];
+    own.delete('d2');
+    act(() => putTasks(t.store, [released]));
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
+    expect(screen.getAllByTestId('table.row').map((row) => row.dataset.task)).not.toContain('d2');
+  });
+
+  it('keeps the choice in the address, so a reload and a shared link show it', async () => {
+    const { t } = await ownWorld();
+    const router = mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.click(screen.getByTestId('tasks.whose.mine'));
+    await waitFor(() => expect(router.state.location.search).toBe('?mine=1'));
+    // the switch replaces the entry: "Back" leaves the page instead of undoing a filter
+    expect(router.state.historyAction).toBe('REPLACE');
+    fireEvent.click(screen.getByTestId('tasks.whose.all'));
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it('opens with "My tasks" from the address, in German too, and ignores another value', async () => {
+    const first = await ownWorld();
+    mount(first.t, 'de', '?mine=1');
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Market report']));
+    expect(screen.getByRole('group', { name: 'Wessen Tasks' })).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.whose.mine')).toHaveTextContent('Meine Tasks');
+    expect(screen.getByTestId('tasks.whose.all')).toHaveTextContent('Alle Tasks');
+    expect(screen.getByTestId('tasks.whose.mine')).toHaveAttribute('aria-pressed', 'true');
+    expect(new Set(lists(first.t, first.t.wg))).toEqual(new Set(['mine=1&order=activity']));
+    expect(screen.getByTestId('dashboard.counts.own')).toBeInTheDocument();
+  });
+
+  it('ignores a value of the address that is neither on nor off', async () => {
+    const { t } = await ownWorld();
+    mount(t, 'en', `?mine=${t.ada.id}`);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(screen.getByTestId('tasks.whose.all')).toHaveAttribute('aria-pressed', 'true');
+    expect(new Set(lists(t, t.wg))).toEqual(new Set(['order=activity']));
+  });
+
+  it('says once that the counters could not be loaded, beside the status in view', async () => {
+    const { t } = await world();
+    mount(t, 'en', '?mine=1');
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    const own = screen.getByTestId('dashboard.counts.own');
+    expect(await within(own).findByTestId('dashboard.counts.error')).toHaveTextContent(
+      'The counts could not be loaded.',
+    );
+    expect(screen.getAllByTestId('dashboard.counts.error')).toHaveLength(1);
+    expect(within(own).getByTestId('dashboard.count.status.todo')).toHaveTextContent('To do–');
   });
 });

@@ -1,6 +1,7 @@
 // U-WEB-ui-tasks (overview, KOR-32): the readable workgroups from the verified log, the k-way merge of the workgroup
-// lists by latest activity with the cut-off of the lists that have further pages, the browser-side filters ("only
-// mine", title search), the stable selector, and the loads (first pages, refresh, further pages of the binding list).
+// lists by latest activity with the cut-off of the lists that have further pages, the browser-side filters (title
+// search, sealed columns; "My tasks" is the hub's, never the browser's), the stable selector, and the loads (first
+// pages, refresh, further pages of the binding list).
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
@@ -17,8 +18,7 @@ import {
   searchText,
   selectOverview,
 } from '../../../src/core/tasks/overview';
-import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
-import { actor, idOf } from '../log/world';
+import { idOf } from '../log/world';
 import { taskRow, taskWorld, type TaskWorld } from './world';
 
 const at = (second: number) =>
@@ -31,7 +31,6 @@ const query = (t: TaskWorld, wgs: string[], overrides: Partial<OverviewQuery> = 
   org: t.org,
   wgs,
   state: null,
-  mine: null,
   search: '',
   ...overrides,
 });
@@ -143,41 +142,28 @@ describe('merge', () => {
     expect(ids(view.rows)).toEqual(['a1', 'b1', 'a2']);
   });
 
-  it('filters by owner (signed author) and title in the browser', async () => {
+  it('filters by title in the browser, and leaves "My tasks" to the hub', async () => {
     const t = await taskWorld({ member: true });
-    listPage(t.store, {
-      wg: t.wg,
-      state: null,
-      rows: [row(t, 't1', t.wg, 3), row(t, 't2', t.wg, 2), row(t, 't3', t.wg, 1)],
-      nextBefore: null,
-      first: true,
-    });
+    const rows = [row(t, 't1', t.wg, 3), row(t, 't2', t.wg, 2), row(t, 't3', t.wg, 1)];
+    listPage(t.store, { wg: t.wg, state: null, rows, nextBefore: null, first: true });
     putEvents(t.store, t.wg, [
       meta(t, 1, t.wg, 't1', t.me.id, 'Quarterly Report'),
       meta(t, 2, t.wg, 't2', t.ada.id, 'Report draft'),
     ]);
     const view = (overrides: Partial<OverviewQuery>) =>
       ids(overview(t.store.getState(), query(t, [t.wg], overrides)).rows);
-    expect(view({ mine: t.me.id })).toEqual(['t1']);
-    // a task of the user's agent is the user's own (ADR-082)
-    const bot = await actor('overview bot');
-    const pub = bot.identity.public();
-    const certified = { agent: bot.id, pub, user: t.me.id, gen: 1 };
-    const cert = await signCert(t.me.identity.sig.privateKey, certified, CERT_VERSION_REPLACING);
-    t.world.add(bot);
-    await t.world.batch(bot, [{ type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen: 1, cert }], {
-      keys: t.world.ring(t.ada.id),
-    });
-    setLog(t.store, t.org, t.world.log!);
-    putEvents(t.store, t.wg, [meta(t, 3, t.wg, 't3', bot.id, 'Agent notes')]);
-    expect(view({ mine: t.me.id })).toEqual(['t1', 't3']);
-    expect(view({ mine: t.ada.id })).toEqual(['t2']);
     expect(view({ search: ' report ' })).toEqual(['t1', 't2']);
-    expect(view({ search: 'QUARTER', mine: t.me.id })).toEqual(['t1']);
-    expect(view({ search: 'draft', mine: t.me.id })).toEqual([]);
+    expect(view({ search: 'QUARTER' })).toEqual(['t1']);
     // a task without a decrypted title does not match a search
     expect(view({ search: 't3' })).toEqual([]);
     expect(overview(t.store.getState(), query(t, [t.wg], { search: 'x' })).merged).toHaveLength(3);
+    // "My tasks" is a list of its own that the hub filled (`mine=1`): the overview shows exactly its rows - also one
+    // whose signed author is someone else (assigned to the reader) - and drops none by the author of a row
+    listPage(t.store, { wg: t.wg, state: 'mine=1', rows: [rows[1]!, rows[2]!], nextBefore: null, first: true });
+    expect(view({ state: 'mine=1' })).toEqual(['t2', 't3']);
+    expect(view({ state: 'mine=1', search: 'draft' })).toEqual(['t2']);
+    // it is no browser filter: nothing is scanned for it
+    expect(clientFiltered(query(t, [t.wg], { state: 'mine=1' }))).toBe(false);
   });
 
   it('filters by the sealed GitHub organisation and repository in the browser (ADR-107)', async () => {
@@ -215,7 +201,6 @@ describe('merge', () => {
     expect(clientFiltered(query(t, [], { githubOrg: 'a' }))).toBe(true);
     expect(clientFiltered(query(t, [], { githubRepo: 'a/b' }))).toBe(true);
     expect(clientFiltered(query(t, [], { search: 'a' }))).toBe(true);
-    expect(clientFiltered(query(t, [], { mine: 'u' }))).toBe(true);
   });
 
   it('selects the same object while nothing shown changed', async () => {

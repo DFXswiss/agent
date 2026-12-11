@@ -718,7 +718,7 @@ describe('the dashboard of ADR-455', () => {
     expect(shown()).toEqual([A]);
   });
 
-  it('applies a list view with a workgroup, an order and a topic no longer known, then "only mine" in the table', async () => {
+  it('applies a list view with a workgroup, an order and a topic no longer known, then "My tasks" in the table', async () => {
     const { t } = await world();
     const PLAIN = '0190f000-0000-7000-8000-0000000000d2';
     putEvents(t.store, t.org, [
@@ -736,13 +736,16 @@ describe('the dashboard of ADR-455', () => {
         },
       ),
     ]);
-    // a third task, captured by another member: not the user's
+    // a third task, captured by another member: not the user's - the hub says so (`mine=1`), no row does
     const C = '0190f000-0000-7000-8000-00000000000c';
     const rowC = taskRow(t, { task_id: C, number: 3, status: 'todo', main_session_id: null }) as TaskRow;
     putEvents(t.store, t.wg, [event(t, t.wg, { kind: 'task.meta', task: C, author: OTHER }, { title: 'Pay rent' })]);
     const rowA = taskRow(t, { task_id: A, number: 1, topic_id: TOPIC, status: 'todo', main_session_id: null });
     const rowB = taskRow(t, { task_id: B, number: 2, status: 'todo', main_session_id: null });
-    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [rowA, rowB, rowC], next_before: null }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => ({
+      tasks: target.includes('mine=1') ? [rowA, rowB] : [rowA, rowB, rowC],
+      next_before: null,
+    }));
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(3));
     chooseView(PLAIN);
@@ -768,11 +771,77 @@ describe('the dashboard of ADR-455', () => {
     );
     const shown = () => screen.getAllByTestId('table.row').map((item) => item.dataset.task);
     await waitFor(() => expect(shown()).toHaveLength(3));
-    fireEvent.click(screen.getByTestId('tasks.filter.mine'));
-    await waitFor(() => expect(screen.getByTestId('tasks.filter.mine')).toBeChecked());
-    // only the tasks the user captured stay
+    fireEvent.click(screen.getByTestId('tasks.whose.mine'));
+    await waitFor(() => expect(screen.getByTestId('tasks.whose.mine')).toHaveAttribute('aria-pressed', 'true'));
+    // only the user's own tasks stay: the table's list is the hub's "My tasks", in the table's order
     await waitFor(() => expect(shown()).toHaveLength(2));
     expect([...shown()].sort()).toEqual([A, B]);
+    const asked = t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target;
+    expect(new URLSearchParams(asked.split('?')[1]).get('mine')).toBe('1');
+  });
+
+  it('applies a saved view that kept "only mine" as "My tasks", and keeps a change against it in the address', async () => {
+    const { t } = await world();
+    const OWN = '0190f000-0000-7000-8000-0000000000d4';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: OWN, author: OTHER },
+        // the body an earlier version wrote: the flag `mine`, then "only my tasks" of the browser
+        {
+          name: 'Mine, to do',
+          shared: true,
+          mode: 'list',
+          filters: { mine: true, status: 'todo' },
+          columns: [],
+          sort: DEFAULT_SORT,
+        },
+      ),
+    ]);
+    const lists = () =>
+      t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).map((call) => {
+        const asked = new URLSearchParams(call.target.split('?')[1]);
+        asked.delete('limit');
+        asked.sort();
+        return asked.toString();
+      });
+    const router = mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    chooseView(OWN);
+    // the hub applies it now, with the view's status
+    await waitFor(() => expect(lists().at(-1)).toBe('mine=1&order=activity&status=todo'));
+    expect(screen.getByTestId('tasks.whose.mine')).toHaveAttribute('aria-pressed', 'true');
+    expect(within(screen.getByTestId('tasks.mine')).getByTestId('dashboard.count.status.todo')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await waitFor(() => expect(router.state.location.search).toBe(`?view=${OWN}`));
+    // switched off against the view: the address says so, and a reload of that address shows everyone's tasks
+    fireEvent.click(screen.getByTestId('tasks.whose.all'));
+    await waitFor(() => expect(router.state.location.search).toBe(`?view=${OWN}&mine=0`));
+    await waitFor(() => expect(lists().at(-1)).toBe('order=activity&status=todo'));
+    expect(screen.queryByTestId('tasks.mine')).toBeNull();
+    // back on: the view says the same, so the address names the view alone again
+    fireEvent.click(screen.getByTestId('tasks.whose.mine'));
+    await waitFor(() => expect(router.state.location.search).toBe(`?view=${OWN}`));
+    // the reload of an address with the change against the view
+    cleanup();
+    const reloaded = mount(t, `?view=${OWN}&mine=0`);
+    await waitFor(() => expect(appliedView()).toBe(OWN));
+    expect(screen.getByTestId('tasks.whose.all')).toHaveAttribute('aria-pressed', 'true');
+    // "No saved view" keeps what the dashboard shows (everyone's tasks) and needs no word of the address for it
+    chooseView('');
+    await waitFor(() => expect(reloaded.state.location.search).toBe(''));
+    expect(screen.getByTestId('tasks.whose.all')).toHaveAttribute('aria-pressed', 'true');
+    // choosing the view in the bar applies it as stored: the address drops the change against it
+    chooseView(OWN);
+    await waitFor(() => expect(reloaded.state.location.search).toBe(`?view=${OWN}`));
+    expect(screen.getByTestId('tasks.whose.mine')).toHaveAttribute('aria-pressed', 'true');
+    // "No saved view" keeps what the dashboard shows: "My tasks" stays on, now named by the address
+    chooseView('');
+    await waitFor(() => expect(reloaded.state.location.search).toBe('?mine=1'));
+    expect(screen.getByTestId('tasks.whose.mine')).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('makes the workgroup column the one choice of workgroups, also for a view applied in the table', async () => {

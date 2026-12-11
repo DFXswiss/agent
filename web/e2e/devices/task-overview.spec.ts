@@ -1,6 +1,6 @@
 // Task overview of an organization (KOR-32) against the real hub: the "Tasks" entry directly below Home (sidebar on
 // the desktop, bottom bar on the phones), all tasks of the workgroups the user can read newest activity first with
-// their workgroup, the filters (workgroup, only mine, title search), a click opens the task, and the empty state says
+// their workgroup, the filters (workgroup, "My tasks" by the hub, title search), a click opens the task, and the empty state says
 // how a task is created. Two workgroups with different rights: a member reads "Research" but has no access to
 // "Secret" – Secret's tasks never appear, it is not offered as a filter and the browser never requests it.
 import { expect, type Page } from '@playwright/test';
@@ -115,7 +115,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   });
   const secret = await adaUser.createWorkgroup(ada.org, 'Secret', 'write', { assignDevices: true });
   await adaUser.createTasks(ada.org, secret, ['Salary list of the secret team']);
-  await adaUser.createTasks(ada.org, research, ['Market report for Switzerland']);
+  const [market] = await adaUser.createTasks(ada.org, research, ['Market report for Switzerland']);
 
   const requested: string[] = [];
   page.on('request', (request) => requested.push(new URL(request.url()).pathname));
@@ -144,10 +144,66 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   expect(requested).toContain(`/v1/workgroups/${research}/tasks`);
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);
 
-  // only mine, the title search and the workgroup filter
-  await page.getByTestId('tasks.filter.mine').check();
+  // "My tasks": one switch narrows the dashboard to the tasks Bob created or is assigned to - the hub's list and the
+  // hub's counters of the same set, the status in view; then the title search and the workgroup filter
+  const whose = page.getByRole('group', { name: 'Whose tasks' });
+  const mine = whose.getByRole('button', { name: 'My tasks' });
+  await expect(page.getByTestId('tasks.filter.mine')).toHaveCount(0);
+  await expect(page.getByTestId('tasks.mine')).toHaveCount(0);
+  await expect(mine).toHaveAttribute('aria-pressed', 'false');
+  expect((await mine.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const listed: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (/\/v1\/workgroups\/[0-9a-f-]{36}\/tasks$/.test(url.pathname)) listed.push(url.search);
+  });
+  // operable by the keyboard alone
+  await mine.focus();
+  await page.keyboard.press('Enter');
+  await expect(mine).toHaveAttribute('aria-pressed', 'true');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report for the team']);
-  await page.getByTestId('tasks.filter.mine').uncheck();
+  await expect(page).toHaveURL(/\/tasks\?mine=1$/);
+  expect(listed.length).toBeGreaterThan(0);
+  expect(listed.every((query) => new URLSearchParams(query).get('mine') === '1')).toBe(true);
+  // the request names no person: the hub knows the reader from the signed request
+  expect(listed.some((query) => query.includes(bobUser.userId))).toBe(false);
+  const own = page.getByTestId('dashboard.counts.own');
+  await expect(own.getByTestId('dashboard.count.status.inProgress')).toHaveAttribute('data-count', '1');
+  await expect(own.getByTestId('dashboard.count.status.todo')).toHaveAttribute('data-count', '0');
+  await expect(page.getByTestId('tasks.order')).toBeVisible();
+  await expect(page.getByTestId('tasks.filters.more')).not.toHaveAttribute('open', '');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // a task Ada created and assigns to Bob is his as well - in a workgroup he only reads
+  await adaUser.request('PUT', `/v1/tasks/${market}/fields`, { assignee_id: bobUser.userId });
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([
+    'Weekly report for the team',
+    'Market report for Switzerland',
+  ]);
+  await expect(own.getByTestId('dashboard.count.status.inProgress')).toHaveAttribute('data-count', '2');
+  // one click on a status filters by it; a second one clears it
+  await own.getByTestId('dashboard.count.status.todo').click();
+  await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
+  await own.getByTestId('dashboard.count.status.todo').click();
+  await expect(rows).toHaveCount(2);
+  // a reload of the address keeps the choice
+  await page.goto(`/o/${ada.org}/tasks?mine=1`);
+  await page.getByTestId('login.submit').click();
+  await expect(mine).toHaveAttribute('aria-pressed', 'true');
+  await expect(rows).toHaveCount(2);
+  // the same switch in the board and the table
+  for (const mode of ['board', 'table', 'list'] as const) {
+    await page.getByTestId(`tasks.mode.${mode}`).click();
+    await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', mode);
+    await expect(whose).toHaveCount(1);
+    await expect(mine).toHaveAttribute('aria-pressed', 'true');
+    await expect(own).toBeVisible();
+  }
+  await expect(rows).toHaveCount(2);
+  await whose.getByRole('button', { name: 'All tasks' }).click();
+  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(page.getByTestId('tasks.mine')).toHaveCount(0);
+  await expect(rows).toHaveCount(3);
+  await adaUser.request('PUT', `/v1/tasks/${market}/fields`, { assignee_id: null });
   await page.getByTestId('tasks.search').fill('report');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([
     'Weekly report for the team',
