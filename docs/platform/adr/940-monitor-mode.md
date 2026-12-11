@@ -125,8 +125,10 @@ For each reported hit the hub compares its `digest` with the monitor's hits that
   reports the clear without ❗.
 - A hit of severity `info` opens and clears like every other but never wakes the session. The task page shows it.
 - A run with `error` or `timeout` changes no hit: a broken check clears nothing.
-- A muted digest (`monitor.mute`, §8) is recorded and never wakes until its mute ends. The mute is carried into a new
-  opening of the same digest.
+- A muted hit (`monitor.mute`, §8) is quiet while its mute lasts: its changes and its clear wake nothing, and it counts
+  as told. The mute is carried into a new opening of the same digest, which then counts as told as well; after the
+  mute ended, only a change wakes the session again. An acknowledged hit wakes no more for a change; its clear is told.
+- A wake that is cancelled (the mode went off, the task was closed) told nothing: its hits are untold again.
 
 The hub keeps per hit when a wake told the session of it (`told_at`). A hit that wakes stays **untold** until a wake
 tells it: a new open hit, an open hit changed since it was told, a hit cleared after it was told. A quiet hit (`info`,

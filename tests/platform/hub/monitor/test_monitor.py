@@ -543,6 +543,35 @@ def test_hits_held_by_a_pause_are_told_after_the_resume(ops: Ops) -> None:
     assert counts == (1, 0, 0)
 
 
+def test_a_run_with_nothing_to_tell_is_no_wake_at_a_full_cap(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    assert _put(ops, task, {"wakes_per_hour": 1}).status_code == 200
+    first = _run(ops, task, now)
+    assert _report(ops, task, first, hits=[_hit("a")]).json()["wake_id"] is not None
+    second = _run(ops, task, now + timedelta(seconds=60))
+    assert _report(ops, task, second, hits=[_hit("a")]).json() == {"wake_id": None}
+    assert _state(ops, task) == ("running", None)
+    assert _alerts(ops, task) == []
+
+
+def test_a_cancelled_wake_leaves_its_hits_untold(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    first = _run(ops, task, now)
+    assert _report(ops, task, first, hits=[_hit("a")]).json()["wake_id"] is not None
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
+    _sweep(ops, now + timedelta(seconds=1))
+    assert ops.desk.rows("SELECT told_at FROM hub.monitor_hit WHERE task_id = %s", task) == [(None,)]
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    second = _run(ops, task, now + timedelta(seconds=60))
+    wake = _report(ops, task, second, hits=[_hit("a")]).json()["wake_id"]
+    [counts] = ops.desk.rows("SELECT new_hits, changed_hits, cleared_hits FROM hub.monitor_wake WHERE id = %s", wake)
+    assert counts == (1, 0, 0)
+
+
 def test_the_hub_clock_counts_for_success(ops: Ops) -> None:
     now = _now(ops)
     task, _session = _on(ops)
