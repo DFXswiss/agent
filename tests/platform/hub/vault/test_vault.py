@@ -633,6 +633,73 @@ def test_a_release_into_the_vms_needs_the_owner_alone(desk: Desk) -> None:
     assert _refused(_vm(writer, shared, None)) == (409, {"error": "conflict", "detail": {"reason": "revoked"}})
 
 
+def _team_wg(desk: Desk, *writers: Actor) -> str:
+    """A further workgroup of the scene's team organization written by `writers` and the admin who created it, the
+    scene's device assigned (key epoch 1)."""
+    scene = desk.scene
+    wg = uuid7()
+    scene.draft.add("wg_create", scene.admin, wg=wg, epoch=1)
+    for writer in writers:
+        scene.draft.add("grant", scene.admin, subject=writer.id, wg=wg, access="write")
+    scene.draft.add("device_assign", scene.admin, device=scene.device.id, wg=wg)
+    holders = [scene.admin, *writers, scene.device]
+    response = scene.draft.post(scene.admin, scene.draft.wraps(scene.admin, "wg", wg, 1, holders))
+    assert response.status_code == 200, response.text
+    return wg
+
+
+def _alone(desk: Desk, wg: str, writer: Actor) -> None:
+    """The admin who created the workgroup gives up its write access (it keeps the key as an admin of the
+    organization, ADR-058): `writer` is its only writer (key epoch 2)."""
+    scene = desk.scene
+    scene.draft.add("ungrant", scene.admin, subject=scene.admin.id, wg=wg)
+    scene.draft.add("rotate", scene.admin, scope="wg", scope_id=wg, epoch=2)
+    holders = [scene.admin, writer, scene.device]
+    response = scene.draft.post(scene.admin, scene.draft.wraps(scene.admin, "wg", wg, 2, holders))
+    assert response.status_code == 200, response.text
+
+
+def test_a_team_workgroups_item_reaches_the_vms_where_the_owner_alone_writes(desk: Desk) -> None:
+    """ADR-904 decision 3: a workgroup's (or organization's) item may be released into the VMs of a task wherever the
+    task's owner is the only writer of the task's workgroup and no write release to support exists - also in a team
+    organization; a personal item only in the owner's private organization (decision 13)."""
+    scene = desk.scene
+    writer, reader, admin, device = scene.writer, scene.reader, scene.admin, scene.device
+    solo, shared = _team_wg(desk, writer), _team_wg(desk, writer, reader)
+    item = _stored(writer, _record(writer, "wg", solo))
+    task, session = _placed(desk, solo, writer, device)
+    # the admin who created the workgroup still writes it: refused
+    assert _refused(_vm(writer, item, task)) == (403, {"error": "forbidden"})
+    _alone(desk, solo, writer)
+    assert _vm(writer, item, task).status_code == 200
+    assert _use(desk, device, item, session, "work_env").status_code == 200
+    # an organization's item, released by an admin who alone writes a workgroup of the organization and owns the task
+    company = _stored(admin, _record(admin, "org", scene.org, epoch=_org_epoch(desk, scene.org)))
+    assert _policy(admin, company, [solo]).status_code == 200
+    assert _refused(_vm(admin, company, task)) == (403, {"error": "forbidden"})  # the task is the writer's
+    # a write release to support makes another writer: refused at the release and at the use
+    _support_writes(desk, _Own(scene.draft, solo, device))
+    assert _refused(_vm(writer, item, task)) == (403, {"error": "forbidden"})
+    assert _refused(_use(desk, device, item, session, "work_env")) == VM_REFUSED
+    desk.fleet.execute("DELETE FROM hub.support_release WHERE wg_id = %s", solo)
+    assert _use(desk, device, item, session, "work_env").status_code == 200
+    # a workgroup with another writer: refused
+    other = _stored(writer, _record(writer, "wg", shared))
+    assert _refused(_vm(writer, other, _task(desk, shared, writer))) == (403, {"error": "forbidden"})
+    # a personal item stays bound to the owner's private organization
+    personal = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
+    assert _refused(_vm(writer, personal, task)) == (403, {"error": "forbidden"})
+    desk.fleet.execute("UPDATE hub.vault_item SET policy_wgs = %s::jsonb WHERE id = %s", json.dumps([solo]), personal)
+    desk.fleet.execute(
+        "UPDATE hub.vault_item SET vm_task_id = %s, vm_until = %s, vm_set_by = %s WHERE id = %s",
+        task,
+        desk.hub.clock() + timedelta(hours=1),
+        writer.id,
+        personal,
+    )
+    assert _refused(_use(desk, device, personal, session, "work_env"))[1]["detail"] == {"reason": "owner"}
+
+
 def test_a_personal_item_serves_only_where_its_owner_is_the_only_writer(desk: Desk) -> None:
     """ADR-904 decision 13: a personal item is released only to workgroups of a private organization in which its owner
     is the only member with write access, checked at the release and again at each use (`owner`)."""

@@ -140,6 +140,7 @@ def test_start_places_the_items_in_the_tmpfs_and_never_a_value_in_the_job(
         [{"name": "A", "value": "x", "as": "argv"}],
         [{"name": "A", "value": "x"}],
         [{"name": "A", "value": "x\x00y", "as": "env"}],
+        [{"name": "A", "value": "x\ud800y", "as": "file"}],
         [{"name": "A", "value": "x", "as": "env"}, {"name": "A", "value": "y", "as": "file"}],
         ["A"],
     ],
@@ -196,6 +197,28 @@ def test_a_unit_that_cannot_start_leaves_no_item_and_records_the_end(
     final = json.loads((directory / "state.json").read_text())
     assert (final["state"], final["reason"]) == ("killed", "not_started")
     assert TOKEN.encode() not in b"".join(path.read_bytes() for path in directory.iterdir())
+
+
+def test_items_that_cannot_be_written_leave_nothing_and_record_the_end(
+    job: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A value no file can hold (`UnicodeEncodeError` while the items are written): the part written goes, the job
+    ends `not_started`, and the error reaches the runner."""
+    systemd(monkeypatch, job)
+    placing = job.place_vault
+
+    def place(job_id: str, items: list[dict[str, str]]) -> None:
+        placing(job_id, items[:1])
+        raise UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates not allowed")
+
+    monkeypatch.setattr(job, "place_vault", place)
+    vault = [{"name": "T", "value": TOKEN, "as": "file"}, {"name": "U", "value": "u", "as": "file"}]
+    monkeypatch.setattr(job.sys, "stdin", io.StringIO(json.dumps({"command": "true", "vault": vault})))
+    with pytest.raises(UnicodeEncodeError):
+        job.cmd_start("j-00000000e031", "/", "0")
+    assert not (Path(job.VAULT_ROOT) / "j-00000000e031").exists()
+    final = json.loads((Path(job.ROOT) / "j-00000000e031" / "state.json").read_text())
+    assert (final["state"], final["reason"]) == ("killed", "not_started")
 
 
 def test_start_sweeps_the_items_of_a_job_whose_supervisor_never_ran(

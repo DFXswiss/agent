@@ -1005,7 +1005,9 @@ occurrence of the secret replaced by `[hidden]`. The policy must name the tool `
 
 An item can also reach the work and test VMs of one task (ADR-904 stage S1c, decision 3): `vault vm` releases it for
 that task for at most 8 hours (default 480 minutes; a new release replaces the old one, `--off` ends it), only for a
-task of yours in a workgroup where you are the only writer - the hub checks that again at each use. The session then
+task of yours in a workgroup where you are the only writer and no write release to support exists - also a workgroup
+of a team organization for a workgroup's or organization's item; a personal item only in your private organization.
+The hub checks that again at each use. The session then
 names the item in `workvm_exec` or `test.run` (`vault: [{item, name, as}]`): `as` `env` puts the value (an `api_key`'s
 key, a `login`'s password, a `secure_note`'s text) into the variable `name`, masked in every output; `as` `file`
 writes it into a file removed when the command ends, its path in `name` - for a tool that reads only a credential

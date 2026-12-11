@@ -27,7 +27,8 @@ plain value into its output, a log or an error (ADR-101 decision 5).
 - `vault vm --id --task [--minutes] | --off`: release an item into the work and test VMs of one of the user's tasks for
   at most 8 hours (default 480 minutes), or end the release (ADR-904 decision 3, stage S1c). Only one task per item; a
   new release replaces the old one. The hub allows it only for a task of a workgroup in which the user is the only
-  writer and checks that again at each use; sessions then name the item in `workvm_exec` or `test.run` (`vault`) and
+  writer and no write release to support exists (a personal item only in the user's private organization) and checks
+  that again at each use; sessions then name the item in `workvm_exec` or `test.run` (`vault`) and
   get it as a masked environment variable or a file - the policy must allow the tool (`work_env`, `test_env`,
   `vm_file`).
 

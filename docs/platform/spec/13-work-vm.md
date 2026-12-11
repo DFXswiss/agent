@@ -18,7 +18,7 @@
 
 Decision of the client of 2026-11-23 (ADR-059). A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
-credential. This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
+credential of the platform - the one exception, since ADR-904 stage S1c, are the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output) (§3). This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
 and web (`agent-core`). Stages: (a) request, commands, files, visibility in chat and terminal; (b) warm pool, start
 time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views, documentation, clean-up.
 
@@ -897,7 +897,7 @@ decision 3, §3), placed for that job only; what the session puts there itself i
 - Attack suite (`docs/platform/atk/WVM.md`): from inside a work VM – host loopback (the host address of Lima's user network (`host.lima.internal`, every port), including the
   other slots' SSH ports), the host's own addresses, LAN, other VMs, the link-local metadata address, gvisor's
   user-network gateway services (gateway and host address, port 80), mail port 25, a search for credentials **placed by the platform**
-  (environment, files, `/mnt/lima-cidata`; the session's own are its business), resource exhaustion (fork bomb, disk
+  (environment, files, `/mnt/lima-cidata`; the session's own are its business; the vault items the owner released for a running job - ADR-904 decision 3 - are expected, everything else still fails), resource exhaustion (fork bomb, disk
   fill bounded by the volume quota), request abuse (size, count, foreign task), egress address = Cloudflare, never the
   site address.
 

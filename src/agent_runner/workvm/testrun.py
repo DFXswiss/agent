@@ -11,7 +11,8 @@
    or a further writer during the queue wait is honoured (the run ends `error`, `vault_refused`, unstarted, the
    reason as its tail); a run VM whose helper cannot place them ends `error`, `vault_helper`, with `OLD_HELPER`.
 2. **Workspace**: the guest exports the session workspace; its digest (SHA-256 over the export manifest: each file's
-   content and, HOT-62, execute bit) together with `kind`, `command`, `cwd`, `size` and `timeout_seconds` is the
+   content and, HOT-62, execute bit) together with `kind`, `command`, `cwd`, `size`, `timeout_seconds` and `vault`
+   (the items as named, ADR-904 stage S1c) is the
    **duplicate key**: a request of the same session with the same key while a run is queued, starting or running joins
    that run (same `run_id`, same result). A finished run is never joined.
 3. **VM**: a fresh VM of scope `run` (`WorkVms.obtain`: warm pool, else the FIFO queue and a cold clone); a failed

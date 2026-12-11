@@ -77,7 +77,8 @@ WORDS = item.Words(
         ),
         "vm": (
             "The owner has not released this vault item into the VMs of this task, the release ended (at most 8"
-            " hours), or the task's workgroup has another writer now (ADR-904 decision 3); nothing was placed." + REMEDY
+            " hours), or the task's workgroup has a writer other than the task's owner or a write release to support"
+            " now (ADR-904 decision 3); nothing was placed." + REMEDY
         ),
         "kind": (
             "A vault item of this kind cannot be placed in a VM; nothing was placed. Use an item of kind api_key, login"

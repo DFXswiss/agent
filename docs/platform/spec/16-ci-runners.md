@@ -770,7 +770,7 @@ Today there is no dependency cache across runs (`13-work-vm.md` §12.2). Compari
 1.0 min hosted, 0.6 min in steady state [OPS].
 
 ### 9.6 Secrets per class
-- The platform puts no credential into work VMs ([ADR-059](../adr/059-work-vm-on-request.md)); CI hands over the JIT
+- The platform puts no credential into work VMs ([ADR-059](../adr/059-work-vm-on-request.md)), except the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output); CI hands over the JIT
   configuration, `GITHUB_TOKEN` and workflow secrets – a new data class.
 - U: never secrets – as a **requirement on the repository**, not as a property of the runner. GitHub withholds
   secrets only from fork PRs; workflows of PRs from the same repository and of pushes to unprotected branches receive

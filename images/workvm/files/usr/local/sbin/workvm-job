@@ -382,12 +382,22 @@ def vault_items(value: object) -> list[dict]:
             or not isinstance(entry["value"], str)
             or entry["as"] not in VAULT_FORMS
             or (entry["as"] == "env" and "\x00" in entry["value"])
+            or not encodable(entry["value"])
         ):
             die("invalid vault items")
         items.append(entry)
     if len({entry["name"] for entry in items}) != len(items):
         die("invalid vault items")
     return items
+
+
+def encodable(value: str) -> bool:
+    """A text that is valid UTF-8 (JSON may carry a lone surrogate, which no file, environment or mask can hold)."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def vault_dir(job_id: str) -> str:
@@ -555,7 +565,7 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
         if vault:
             place_vault(job_id, vault)
         start_unit(job_id, directory, spec_stdin)
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.CalledProcessError, UnicodeEncodeError):
         # nothing runs the job: its items go at once, and its end is recorded, so no reader waits for it
         clear_vault(job_id)
         lost(directory, {"started_at": spec["created_at"]}, "not_started")

@@ -32,10 +32,11 @@ workgroup (`request_invalid`).
 **Release into the VMs** (`set_vm`, ADR-904 decision 3, stage S1c): an item reaches a work or test VM (`VM_TOOLS`) only
 while the owner of the task released it for exactly that task, at most `MAX_VM_MINUTES` (8 hours) from the release.
 Only a writer of the item's collection who owns the task releases it, and only for a task of a workgroup where the
-caller is the only writer (`owner_only`, ADR-904 decision 13: a writer could have the session print the value) -
-`403 forbidden` otherwise; an unknown task is `404 not_found`. One release per item: a new one replaces the old one,
-`task_id` null ends it. No confirmation step (E-11). Audited as `vault.vm` (the task, the minutes or the end), never
-content.
+caller is the only member with write access and no write release to support exists (`vm_writer`: a writer could have
+the session print the value) - also in a team organization for a workgroup's or organization's item (`sole_writer`),
+only in the owner's private organization for a personal item (`owner_only`, decision 13) - `403 forbidden` otherwise;
+an unknown task is `404 not_found`. One release per item: a new one replaces the old one, `task_id` null ends it. No
+confirmation step (E-11). Audited as `vault.vm` (the task, the minutes or the end), never content.
 
 **Use** (`use`, ADR-101 decision 2): a device asks for an item for one session and one tool (`device:session`). Which
 device may ask follows rule E-62 (ADR-538 sections 1 and 4, ADR-904 section 3): for a session on a platform device
@@ -51,7 +52,7 @@ otherwise, like an unknown item, `404 not_found` - and `refusal` finds nothing: 
 of the owner's private organization - private, created by the owner, no other user a member - in which the owner is
 the only member with write access and that has no active write release to support - checked again at each use,
 ADR-904 decision 13) or `vm` (a tool of `VM_TOOLS` without a release of the item for the task that has not ended, set by
-the task's owner, while the task's workgroup is still one where the owner alone writes) or `kind` (a tool of `VM_TOOLS`
+the task's owner, while the task's workgroup still has no other writer, `vm_writer`) or `kind` (a tool of `VM_TOOLS`
 for a kind outside `VM_KINDS`).
 Every use is audited as `vault.use` with the tool and, for a refusal, its reason - never content.
 """
@@ -465,8 +466,21 @@ def owner_only(connection: Connection, wg: UUID | str, owner: UUID) -> bool:
     check of the hosted orchestrator: private, created by the owner, no other user a member) and the owner is the only
     one with write access there now (an unknown workgroup never): the owner writes it, and no active write release to
     support (ADR-096, `hub.support_release` with `write`, which gives the support people `wg:write`) exists."""
-    if not hosted.in_private_org(connection, owner, wg):
-        return False
+    return hosted.in_private_org(connection, owner, wg) and sole_writer(connection, wg, owner)
+
+
+def vm_writer(connection: Connection, found: Collection, wg: UUID | str, owner: UUID) -> bool:
+    """The writer rule of a release into the VMs of a task (ADR-904 decision 3): a personal item only in a workgroup of
+    the owner's private organization where the owner alone writes (`owner_only`, decision 13); a workgroup's or
+    organization's item wherever the owner alone writes the task's workgroup (`sole_writer`), also in a team
+    organization."""
+    return owner_only(connection, wg, owner) if found.scope == CRED else sole_writer(connection, wg, owner)
+
+
+def sole_writer(connection: Connection, wg: UUID | str, owner: UUID) -> bool:
+    """The owner is the only member with write access to the workgroup now and no active write release to support
+    exists (ADR-096) - in any organization; the release of a workgroup's or organization's item into the VMs of a task
+    needs it (ADR-904 decision 3), a personal item `owner_only` (decision 13)."""
     released = connection.execute(
         "SELECT 1 FROM hub.support_release WHERE wg_id = %s AND access = 'write'", (wg,)
     ).fetchone()
@@ -582,7 +596,7 @@ def set_vm(
     task = task_of(connection, task_id)
     if task is None:
         raise HubError("not_found")
-    if task.owner_id != user or not owner_only(connection, task.wg_id, user):
+    if task.owner_id != user or not vm_writer(connection, item.collection, task.wg_id, user):
         raise HubError("forbidden")
     release = VmRelease(task.id, now + timedelta(minutes=minutes), user)
     connection.execute(
@@ -622,7 +636,7 @@ def refusal(connection: Connection, item: Item, task: Task, tool: str, now: date
     one of the owner's private organization - private, created by the owner, no other user a member - in which the
     owner is the only member with write access now (`owner_only`, ADR-904 decision 13). A tool of `VM_TOOLS` needs the
     item's release for the task (`vm`, ADR-904 decision 3): it names the task, has not ended, was set by the task's
-    owner, and the task's workgroup is still one where the owner alone writes; and only for a kind of `VM_KINDS`
+    owner, and the task's workgroup still has no other writer (`vm_writer`); and only for a kind of `VM_KINDS`
     (`kind`)."""
     policy = item.policy
     checks: tuple[Callable[[], bool], ...] = (
@@ -640,7 +654,7 @@ def refusal(connection: Connection, item: Item, task: Task, tool: str, now: date
             and (
                 item.vm is None
                 or not item.vm.serves(task, now)
-                or not owner_only(connection, task.wg_id, task.owner_id)
+                or not vm_writer(connection, item.collection, task.wg_id, task.owner_id)
             )
         ),
         lambda: tool in VM_TOOLS and item.kind not in VM_KINDS,

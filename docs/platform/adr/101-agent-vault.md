@@ -173,15 +173,17 @@ rejected for every other item.
   set_vm`, hub migration `20261211035859_vault_vm_release`): a writer of the item's collection who owns the task
   releases the item into the VMs of exactly that task for 1 to 480 minutes (default 480), or ends the release
   (`task_id` null); a new release replaces the old one, so an item serves at most one task. Only for a task of a
-  workgroup where the caller is the only writer (`owner_only`, the check of decision 13 of ADR-904: the owner's private
-  organization, no other writer, no write release to support) - `403 forbidden` otherwise, `404` for an unknown task,
+  workgroup where the caller is the only member with write access and no write release to support exists
+  (`store.vm_writer`): for a workgroup's or organization's item in any organization, also a team organization
+  (`sole_writer`); for a personal item only in a workgroup of the owner's private organization (`owner_only`, decision
+  13 of ADR-904) - `403 forbidden` otherwise, `404` for an unknown task,
   `409 conflict` (`revoked`) for a revoked item. No confirmation step (E-11). Audited as `vault.vm` (`released`,
   `minutes`, the task) without content; the old values stay in `row_history`. The agent tool: `agent-platform vault vm
   --id --task [--minutes] | --off`; `vault list` shows the release.
 - **Which tool, which check.** Three tools of the policy: `work_env` (a `workvm_exec` job's environment), `test_env` (a
   test run's environment) and `vm_file` (a file in either). The hub refuses each of them at every use unless the item
   has a release that names the session's task, has not ended and was set by the task's owner, and the task's workgroup
-  is still one where the owner alone writes (reason `vm`, after the reasons of S1a). A further writer, a support write
+  still meets the writer rule of the release (reason `vm`, after the reasons of S1a). A further writer, a support write
   release or the end of the 8 hours ends the use at once; a job that started keeps what it got until it ends.
 - **How a session names them.** A parameter, after the pattern of `env`: `workvm_exec` and `test.run` take `vault` =
   1 to 16 items `{item, name, as}` (`contracts/common.json#/$defs/vault_vm_items`): `as` `env` (default) puts the value
@@ -219,7 +221,11 @@ rejected for every other item.
   `test_env` of S1a plus `vm_file`; one release per item (a new one replaces it) as the hub-side form of "at most one
   task"; the release also for a masked environment, not only for the file - the session can print an environment
   variable in a form the masking misses as easily as a file; the release needs the task's owner as the caller, also
-  for an item of a workgroup's or organization's collection; masking in the VM's helper, where every copy of the
+  for an item of a workgroup's or organization's collection; the writer rule of decision 3 read literally (decision
+  of the main agent of this stage): "only in tasks whose workgroup has no writer but the owner" - no other member with
+  write access and no write release to support, in any organization, so a business item of a team workgroup the
+  owner alone writes may reach that task's VMs - while a personal item keeps decision 13 (the owner's private
+  organization), as for every other use of it; masking in the VM's helper, where every copy of the
   output begins, instead of the runner, which would have to keep the values for the job's life; the items opened
   only right before the job starts - for `workvm_exec` after its mirror, for `test.run` in the run VM's turn after its
   helper check, never before a wait in the capacity queue, so the hub's decision is the one at the start and a

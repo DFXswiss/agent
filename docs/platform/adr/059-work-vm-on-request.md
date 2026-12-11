@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-23) · Decision of the client · Specification: `docs/platform/spec/13-work-vm.md` ·
 Threat model: `docs/platform/security/work-vm-threat-model.md`
+Amended by ADR-904 decision 3 (2026-12-10; stage S1c, [ADR-101](101-agent-vault.md)): decision 5 below - the platform puts no credential into the VM - keeps for every platform credential; the one exception are the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output).
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the guests of the work VMs get a boot key, and the parameters, results and workspace archives of `workvm.*` are sealed between the session's guest and the work VM's guest; the runner carries ciphertext and no longer reads the VM's output or re-packs its archives, which the guests bound and check (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10), [§11](../KONZEPT.md#k-11), [Idee 27](../KONZEPT.md#k-idee-27), [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [Idee 46](../KONZEPT.md#k-idee-46)
@@ -38,7 +39,7 @@ change.
 5. **Tight outside.** The VM reaches the internet only, and only **through Cloudflare** (Cloudflare's shared egress
    addresses, addendum 3), never with the public address of the site of the execution device (fail-closed: no
    Cloudflare path, no internet). It reaches neither the execution device, nor other VMs, nor private, link-local, loopback or metadata
-   addresses. The **platform** puts no credential into the VM: no model token, no GitHub token, no platform key; code
+   addresses. The **platform** puts no credential into the VM (amended by ADR-904 decision 3, see the status): no model token, no GitHub token, no platform key; code
    enters through the platform's checkout and the workspace mirror and leaves through the controlled GitHub
    operations. What the session itself stores or uses inside its VM (a token the user hands it, a login at a
    service) is its own business: no prevention, no monitoring, no scanning inside the VM (decision of the client,
