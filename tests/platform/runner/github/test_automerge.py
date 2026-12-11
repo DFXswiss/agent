@@ -698,6 +698,7 @@ def test_a_file_list_of_githubs_bound_or_one_that_does_not_read_is_protected() -
         (".github/pr-guard.json", "x/.github/pr-guard.json", False),
         ("src/agent_cli/a38_*.py", "src/agent_cli/a38_guard.py", True),
         ("src/agent_cli/a38_*.py", "src/agent_cli/sub/a38_guard.py", False),
+        ("src/*.py", "src/a/b.py", False),  # `*` stays within one path segment
         ("docs/a?.md", "docs/ab.md", True),
         ("docs/a?.md", "docs/a/.md", False),
         ("*.pem", "deep/key.pem", True),
