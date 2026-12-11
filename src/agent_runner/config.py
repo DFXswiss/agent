@@ -138,7 +138,7 @@ a context export."""
 
 # name: (default, minimum, maximum)
 _INTEGERS: dict[str, tuple[int, int, int]] = {
-    # the one size of every new workgroup VM (HOT-32: small and the same for all; more need means more VMs); a change
+    # the size of a new workgroup VM until the customer orders it (KONZEPT E-79, an open deviation); a change
     # applies to new VMs only, a running VM keeps its size and its sessions
     "VM_CPUS": (4, 1, 256),
     "VM_MEMORY_MIB": (8192, 1024, 4_194_304),

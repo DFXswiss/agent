@@ -211,6 +211,7 @@ ALLOWED: dict[str, str] = {
     "vm/lifecycle.py::VmManager._size_fallback": "the session VM a subagent passed over for its size",
     "workvm/firewall.py::check": "the missing firewall entries of the work VMs, listed in an error",
     "workvm/resources.py::choose": "the size of a work VM for a resource declaration",
+    "workvm/sshagent.py::Forwarding._decided": "the shortest validity of the hub's decisions on an SSH forwarding",
     "workvm/testrun.py::TestRuns.choose": "the size of a test run's VM for its resource declaration (ADR-390)",
     "workvm/sync.py::merge_from_vm": "the directories and files a work VM sync writes, parents first",
 }

@@ -551,11 +551,16 @@ def test_an_entitled_epoch_key_is_waited_for(rig: Rig) -> None:
             inbox = await ready(env, recorder)
             assert await inbox.pull_all() == 1
             assert [e.kind for e in recorder.seen] == ["org.profile"]
-            assert f"runner.inbox key_waiting scope={spec.default_wg} seq=1 epoch=2" in env.log()
+            waiting = f"runner.inbox key_waiting scope={spec.default_wg} seq=1 epoch=2"
+            assert waiting in env.log()
             assert await cursors(env) == {spec.org: 1}
+            for _ in range(3):  # every pull meets the waiting scope again: logged once, not per pull (2026-12-11)
+                assert await inbox.pull_all() == 0
+            assert env.log().count(waiting) == 1
             world.wraps.append(wrap_for("alice", "wg", spec.default_wg, 2))
             assert await inbox.pull_all() == 2
             assert [e.scope_seq for e in recorder.seen if e.kind == "prompt"] == [1, 2]
+            assert env.log().count(f"runner.inbox key_waiting_ended scope={spec.default_wg} repeated=3") == 1
 
     asyncio.run(body())
 

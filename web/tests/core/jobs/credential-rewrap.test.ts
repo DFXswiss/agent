@@ -41,6 +41,7 @@ import { createStore } from '../../../src/core/store';
 import { setProfile, setSession } from '../../../src/core/store/slices/me';
 import { blockOrg, ensureOrg, setLog, setPlatform } from '../../../src/core/store/slices/orgs';
 import { actor, type Actor, idOf, seed as seedOf, T0, World } from '../log/world';
+import { ITEM as VAULT_ITEM, VaultHub } from '../vault/vault-hub';
 import {
   API_KEY,
   credWorld,
@@ -365,6 +366,26 @@ describe('rotateCredentialKey', () => {
     again.client.on('GET /v1/me/github-identities', () => ({ identities: [], defaults: [] }));
     expect(await rotateCredentialKey(again.context)).toMatchObject({ status: 'rotated', epoch: 2 });
     expect(again.client.of('GET /v1/me/github-identities')).toHaveLength(1);
+  });
+
+  it('re-seals the personal vault items under the new CK right after the rotation (ADR-904 S1e)', async () => {
+    const t = await credWorld();
+    const hub = new VaultHub(t);
+    await seed(t, 'anthropic_api_key', API_KEY);
+    await hub.add(VAULT_ITEM);
+    await unassign(t);
+    t.clock.now = T0 + 3600_000;
+    expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', epoch: 2 });
+    const row = hub.rows.get(VAULT_ITEM)!;
+    expect(row).toMatchObject({ version: 2, epoch: 2 });
+    expect((row.record as { header: { author: string } }).header.author).toBe(t.me.id);
+    // a vault the hub cannot list leaves the rotation standing; the job vault-reseal repeats the re-sealing
+    const again = await credWorld();
+    new VaultHub(again).failList = new HubError('unavailable', 503);
+    await seed(again, 'anthropic_api_key', API_KEY);
+    await unassign(again);
+    again.clock.now = T0 + 3600_000;
+    expect(await rotateCredentialKey(again.context)).toMatchObject({ status: 'rotated', epoch: 2 });
   });
 
   it('re-encrypts a login token of the agent tool unchanged, with its expiry (ADR-056 section 7)', async () => {

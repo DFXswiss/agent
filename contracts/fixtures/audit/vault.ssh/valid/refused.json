@@ -1,0 +1,9 @@
+{
+  "job_id": "j-0123456789ab",
+  "scope": "cred",
+  "hosts": 0,
+  "connections": 3,
+  "signatures": 0,
+  "refused": 1,
+  "result": "refused"
+}

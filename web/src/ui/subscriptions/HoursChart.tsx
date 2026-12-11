@@ -1,4 +1,5 @@
-// The token use per hour on "My subscriptions", below the course of "net free" (SUB-HOURS, ADR-896,
+// The token use per hour on "My subscriptions", beside the course of "net free" on a wide screen and below it on a
+// phone (SUB-HOURS, ADR-896,
 // `core/subscriptions/hours.ts`): per hour of the range of the course's switch one bar per line of the course –
 // "DFX Workspace · Claude", "View only · Claude", in its colours and order – stacked, its height the tokens of
 // everybody's use of that line's subscriptions in that hour as the hub sums them, and the user's own use of

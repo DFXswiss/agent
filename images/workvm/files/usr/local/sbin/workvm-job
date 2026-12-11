@@ -3,8 +3,8 @@
 
 The runner runs every command of a session through this helper as root over Lima's SSH:
 
-  workvm-job start ID CWD TIMEOUT     stdin: {"command": str, "env": {name: value}, "vault"?: [{name, value, as}]};
-                                      TIMEOUT 0 = no limit
+  workvm-job start ID CWD TIMEOUT     stdin: {"command": str, "env": {name: value}, "vault"?: [{name, value, as}],
+                                      "ssh_agent"?: bool}; TIMEOUT 0 = no limit
   workvm-job wait ID OFFSET LIMIT WAIT  one JSON header line, then the output bytes (OFFSET -1 = the tail)
   workvm-job kill ID SIGNAL           TERM, INT, HUP or KILL to the job's process group
   workvm-job list                     the last 50 jobs as one JSON line
@@ -14,6 +14,7 @@ The runner runs every command of a session through this helper as root over Lima
   workvm-job pack ROOT                stdout: a pack tar of /workspace/ROOT (`workvm_sync from_vm`)
   workvm-job memory ID                the job's memory timeline as one JSON line (JOB-TIMELINE, below)
   workvm-job crypt SIZE_GIB           stdin: the task's volume key; opens the task volume (`cmd_crypt`), idempotent
+  workvm-job agent ID                 the relay of the job's SSH agent socket to the runner (stdin/stdout frames)
   workvm-job _run ID                  internal: the job's supervisor, started by systemd-run
 
 A job runs `/bin/bash -lc COMMAND` as root in its own process group inside the transient unit `workvm-job-ID`
@@ -98,6 +99,22 @@ forms. The masking guards against a value printed by accident; the job runs as r
 its own environment and files (ADR-904 decision 3 allows it only in a workgroup without another writer). With items,
 the output passes through a pipe of the supervisor: a background process that outlives the command keeps writing into
 the output through it, masked, while the supervisor waits for it after it recorded the end.
+
+SSH agent relay (ADR-904 stage S1d; helper version 7). An SSH key of the agent vault never enters the VM: the runner
+holds it and answers the SSH agent protocol itself (`agent_runner.vaultuse.ssh`). Before it starts a job whose spec
+names `ssh_agent` (true), it runs `agent ID` over its SSH channel as a long-lived process: the relay creates the socket
+`SSH_ROOT/ID/agent.sock` (directory 0700, socket 0600, a tmpfs) and answers the frame `(0, "ready")`; the job's
+command then gets `SSH_AUTH_SOCK` with that path. Every frame on stdin and stdout is `channel` (4 bytes), `length` (4
+bytes, big-endian) and the payload. Each client of the socket gets a channel from 1 on (at most `AGENT_CLIENTS` open
+at once, a further one is closed at once); each whole agent message of a
+client (a length of 1 to `AGENT_MAX` bytes, then the message) goes to the runner as one frame, the end of a client or a
+message beyond the bound as an empty frame. A frame of the runner goes to its client as one agent message; an empty one
+ends the client. The relay ends - closes every client and removes the directory - when the job reaches a final state,
+when the job has not started within `START_GRACE_MS`, when the runner ends its stream (the job did not start, the VM or
+the runner goes) or sends a frame outside the protocol. A relay killed before its cleanup leaves an empty directory with
+a dead socket - no secret; a reboot empties the tmpfs. Nothing of a key passes the relay: only the messages of the
+protocol, and the job's root can always use the agent while the job runs (ADR-904 decision 9 accepts that for the items
+the owner released).
 """
 
 from __future__ import annotations
@@ -109,9 +126,12 @@ import io
 import json
 import os
 import re
+import selectors
 import shutil
 import signal
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -135,13 +155,25 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
-HELPER_VERSION = 6
+HELPER_VERSION = 7
 """Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`); 3: the
 exit code `TOO_LARGE_EXIT` of `pack` (ADR-524); 4: `crypt` (ADR-776 section 4); 5: the command `memory`, the job's
 memory and CPU timeline (JOB-TIMELINE); 6: vault items of a job, placed in a tmpfs and masked in its output (ADR-904
-stage S1c)."""
+stage S1c); 7: `agent`, the relay of a job's SSH agent socket to the runner (ADR-904 stage S1d)."""
 VAULT_ROOT = "/run/workvm-vault"
 """Where `start` places the vault items of a job (module docstring "Vault items"): a tmpfs."""
+SSH_ROOT = "/run/workvm-ssh"
+"""Where `agent` keeps the agent socket of a job (module docstring "SSH agent relay"): a tmpfs, 0700."""
+AGENT_SOCKET = "agent.sock"
+AGENT_READY = b"ready"
+AGENT_MAX = 256 * 1024
+"""The longest agent message (OpenSSH's bound of the agent protocol; `agent_runner.vaultuse.ssh.MAX_MESSAGE`)."""
+AGENT_POLL = 0.5
+"""Seconds between two looks of the relay at the job's state."""
+AGENT_BACKLOG = 16
+AGENT_CLIENTS = 64
+"""The clients of a job's agent socket open at once (`agent_runner.workvm.sshagent.MAX_CHANNELS`); a further one is
+closed at once."""
 VAULT_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 VAULT_FORMS = ("env", "file")
 SECRETS = "secrets.json"
@@ -539,12 +571,179 @@ def pump(source: int, path: str, masker: Masker) -> None:
     os.close(source)
 
 
+# -- SSH agent relay (ADR-904 stage S1d) -------------------------------------------------------------------------
+
+
+def agent_dir(job_id: str) -> str:
+    if not ID_RE.match(job_id):
+        die("invalid job id")
+    return os.path.join(SSH_ROOT, job_id)
+
+
+def agent_socket(job_id: str) -> str:
+    """The job's agent socket (`SSH_AUTH_SOCK` of a job whose spec names `ssh_agent`)."""
+    return os.path.join(agent_dir(job_id), AGENT_SOCKET)
+
+
+def frame(channel: int, payload: bytes) -> bytes:
+    """One frame of the relay (module docstring "SSH agent relay")."""
+    return struct.pack(">II", channel, len(payload)) + payload
+
+
+def job_over(job_id: str, begun: float) -> bool:
+    """The job reached a final state, or it never started within `START_GRACE_MS` of the relay's start."""
+    directory = os.path.join(ROOT, job_id)
+    if not os.path.isdir(directory):
+        return (time.monotonic() - begun) * 1000 >= START_GRACE_MS
+    return state_of(directory).get("state") in FINAL
+
+
+class Relay:
+    """The relay of one job's agent socket (module docstring "SSH agent relay")."""
+
+    def __init__(self, job_id: str, source, sink) -> None:
+        self.job_id = job_id
+        self.source = source
+        self.sink = sink
+        self.clients: dict[int, socket.socket] = {}
+        self.channels: dict[socket.socket, int] = {}
+        self.pending: dict[int, bytes] = {}
+        self.inbound = b""
+        self.next_channel = 1
+        self.selector = selectors.DefaultSelector()
+
+    def send(self, channel: int, payload: bytes) -> None:
+        self.sink.write(frame(channel, payload))
+        self.sink.flush()
+
+    def close(self, channel: int, *, tell: bool) -> None:
+        client = self.clients.pop(channel, None)
+        self.pending.pop(channel, None)
+        if client is None:
+            return
+        self.channels.pop(client, None)
+        with contextlib.suppress(KeyError, ValueError):
+            self.selector.unregister(client)
+        client.close()
+        if tell:
+            self.send(channel, b"")
+
+    def accept(self, listener: socket.socket) -> None:
+        client, _address = listener.accept()
+        if len(self.clients) >= AGENT_CLIENTS:  # bounded from inside the VM: a further client is closed at once
+            client.close()
+            return
+        channel = self.next_channel
+        self.next_channel += 1
+        self.clients[channel] = client
+        self.channels[client] = channel
+        self.pending[channel] = b""
+        self.selector.register(client, selectors.EVENT_READ, "client")
+
+    def from_client(self, client: socket.socket) -> None:
+        """Whole agent messages of a client go to the runner; its end or a message beyond `AGENT_MAX` ends it. A client
+        the runner's part of the same `select` already closed (an empty frame, a failed send) is gone: its event is
+        skipped, never a `KeyError` that would end the relay."""
+        channel = self.channels.get(client)
+        if channel is None:
+            return
+        try:
+            data = client.recv(PUMP_CHUNK)
+        except OSError:
+            data = b""
+        if not data:
+            self.close(channel, tell=True)
+            return
+        buffer = self.pending[channel] + data
+        while len(buffer) >= 4:
+            size = struct.unpack(">I", buffer[:4])[0]
+            if size == 0 or size > AGENT_MAX:
+                self.close(channel, tell=True)
+                return
+            if len(buffer) < 4 + size:
+                break
+            self.send(channel, buffer[4 : 4 + size])
+            buffer = buffer[4 + size :]
+        self.pending[channel] = buffer
+
+    def from_runner(self) -> bool:
+        """The runner's answers to their clients; False at the end of its stream or for a frame outside the
+        protocol. A frame for a channel that is gone (its client ended, also earlier in the same `select`) is
+        dropped."""
+        data = os.read(self.source.fileno(), PUMP_CHUNK)
+        if not data:
+            return False
+        self.inbound += data
+        while len(self.inbound) >= 8:
+            channel, size = struct.unpack(">II", self.inbound[:8])
+            if size > AGENT_MAX or channel == 0:
+                return False
+            if len(self.inbound) < 8 + size:
+                break
+            payload, self.inbound = self.inbound[8 : 8 + size], self.inbound[8 + size :]
+            client = self.clients.get(channel)
+            if client is None:
+                continue
+            if not payload:
+                self.close(channel, tell=False)
+                continue
+            try:
+                client.sendall(struct.pack(">I", len(payload)) + payload)
+            except OSError:
+                self.close(channel, tell=True)
+        return True
+
+    def run(self, listener: socket.socket) -> None:
+        begun = time.monotonic()
+        self.selector.register(listener, selectors.EVENT_READ, "listener")
+        self.selector.register(self.source, selectors.EVENT_READ, "runner")
+        self.send(0, AGENT_READY)
+        while not job_over(self.job_id, begun):
+            for key, _events in self.selector.select(AGENT_POLL):
+                if key.data == "listener":
+                    self.accept(listener)
+                elif key.data == "runner":
+                    if not self.from_runner():
+                        return
+                else:
+                    self.from_client(key.fileobj)
+
+    def end(self) -> None:
+        for channel in list(self.clients):
+            self.close(channel, tell=False)
+        self.selector.close()
+
+
+def cmd_agent(job_id: str) -> None:
+    """The relay of the job's agent socket until the job ends, the runner ends its stream or the job never starts."""
+    directory = agent_dir(job_id)
+    os.makedirs(SSH_ROOT, mode=0o700, exist_ok=True)
+    os.chmod(SSH_ROOT, 0o700)
+    os.mkdir(directory, 0o700)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    relay = Relay(job_id, sys.stdin.buffer, sys.stdout.buffer)
+    try:
+        listener.bind(os.path.join(directory, AGENT_SOCKET))
+        os.chmod(os.path.join(directory, AGENT_SOCKET), 0o600)
+        listener.listen(AGENT_BACKLOG)
+        relay.run(listener)
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        relay.end()
+        listener.close()
+        shutil.rmtree(directory, ignore_errors=True)
+
+
 def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
     directory = job_dir(job_id)
     spec = json.load(sys.stdin)
     if not isinstance(spec, dict) or not isinstance(spec.get("command"), str):
         die("invalid job spec")
+    if not isinstance(spec.get("ssh_agent", False), bool):
+        die("invalid job spec")
     spec_stdin = spec.get("stdin")
+    spec_ssh = spec.get("ssh_agent", False)
     vault = vault_items(spec.get("vault"))
     os.makedirs(ROOT, mode=0o700, exist_ok=True)
     sweep_vault()
@@ -556,6 +755,8 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
         "timeout": int(timeout),
         "created_at": now_ms(),
     }
+    if spec_ssh:
+        spec["ssh_agent"] = True
     try:
         if vault:
             spec["vault"] = [{"name": entry["name"], "as": entry["as"]} for entry in vault]
@@ -635,6 +836,8 @@ def cmd_run(job_id: str) -> None:
         write_json(os.path.join(directory, "state.json"), {**final, "reason": "vault_missing"})
         return
     env = {**job_env(), **spec.get("env", {}), **secrets.get("env", {})}
+    if spec.get("ssh_agent"):  # the relay of the runner's agent (module docstring "SSH agent relay")
+        env["SSH_AUTH_SOCK"] = agent_socket(job_id)
     masker = Masker(secrets.get("mask") or []) if spec.get("vault") else None
     cwd = spec.get("cwd") or "/workspace"
     # The handlers come before the command starts (HOT-60 review): a SIGTERM between the start and the `running`
@@ -1670,9 +1873,10 @@ def main(argv: list[str]) -> None:
         "packfile": (cmd_packfile, 2),
         "memory": (cmd_memory, 1),
         "crypt": (cmd_crypt, 1),
+        "agent": (cmd_agent, 1),
     }
     if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
-        die("usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile|memory|crypt ...")
+        die("usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile|memory|crypt|agent ...")
     function, _count = commands[argv[0]]
     function(*argv[1:])
 

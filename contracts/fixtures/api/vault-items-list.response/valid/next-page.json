@@ -46,5 +46,9 @@
       }
     }
   ],
-  "next_before": "eyJhdCI6MSwiaWQiOiJ4In0"
+  "next_before": "eyJhdCI6MSwiaWQiOiJ4In0",
+  "counts": {
+    "items": 3,
+    "revoked": 0
+  }
 }

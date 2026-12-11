@@ -25,6 +25,9 @@
   (nothing sent, nothing kept), a hand-over of the same ``prompt_id`` that still runs ``state_conflict`` with the
   cause ``voice_in_progress``, a transcription of another voice message that still runs (one at a time)
   ``state_conflict`` with the cause ``transcriber_busy``
+* ``POST /v1/sessions/{id}/orchestrator/telegram/file`` (ADR-908) - as ``.../telegram`` for a picture or a file
+  ``{data, name, type, caption, album, prompt_id}`` (``data`` b64u, a body of at most ``FILE_MAX_BODY``); data that is
+  no canonical base64url ``request_invalid`` (``/data``)
 * ``POST /v1/relay/{id}/answer`` - ``{}``; answers a ``relay`` pending call only (``not_found`` for any other ID or
   kind, ``state_conflict`` for a second, different answer); bodies up to ``RELAY_ANSWER_MAX_BODY`` (the hub's answer
   of at most 8 MiB as b64u)
@@ -55,6 +58,10 @@ IMPORT_MAX_BODY = 2 * 1024 * 1024
 """An imported state of at most 1 MiB as b64u with its frame (``orchestrator.STATE_MAX_BYTES``)."""
 VOICE_MAX_BODY = 28 * 1024 * 1024
 """A voice message of at most ``transcribe.MAX_AUDIO_BYTES`` (20 MiB) as b64u (27962027 characters) with its frame."""
+FILE_MAX_BODY = VOICE_MAX_BODY
+"""A Telegram picture or file of at most 20 MiB as b64u with its name, type, caption and album (ADR-908): the frame
+around the bytes - the longest name and caption escaped as JSON, at most about 50 KiB - lies well within the room
+``VOICE_MAX_BODY`` leaves above 27962027 characters (a test holds it)."""
 
 
 def keys(context: ControlContext, request: Request) -> Response:
@@ -131,6 +138,20 @@ def telegram_voice(context: ControlContext, request: Request) -> Response:
     try:
         result = orchestrator.orchestrator(context).telegram_voice(
             request.params["id"], audio, request.data["prompt_id"]
+        )
+    except OrchestratorError as error:
+        raise HttpError(error.code, cause=error.cause) from None
+    return json_response(result)
+
+
+def telegram_file(context: ControlContext, request: Request) -> Response:
+    text = request.data["data"]
+    if not canonical_b64u(text):  # as for a voice message: the decoding never fails, and one file has one text
+        raise HttpError("request_invalid", detail=["/data"])
+    data = orchestrator.b64u_decode(text)
+    try:
+        result = orchestrator.orchestrator(context).telegram_file(
+            request.params["id"], data, request.data, request.data["prompt_id"]
         )
     except OrchestratorError as error:
         raise HttpError(error.code, cause=error.cause) from None
@@ -241,6 +262,14 @@ ROUTES = [
         request_schema="guest/orchestrator-telegram-voice.request.json",
         path_params=UUID,
         max_body=VOICE_MAX_BODY,
+    ),
+    Route(
+        "POST",
+        "/v1/sessions/{id}/orchestrator/telegram/file",
+        telegram_file,
+        request_schema="guest/orchestrator-telegram-file.request.json",
+        path_params=UUID,
+        max_body=FILE_MAX_BODY,
     ),
     Route(
         "POST",
