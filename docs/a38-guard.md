@@ -2,6 +2,10 @@
 
 dfx pr guard explains a repository's centrally defined [A38 rules](a38.md), checks the newest author report that meets the requirements, and maintains one friendly English/German comment. Adopters keep only their manifest, integration, and contributing pointer; this guide is not copied into consumer repositories. The guard never checks out or executes pull-request code. A valid report is a consistent author declaration, not cryptographic proof of execution.
 
+## The platform judges the same rules (ADR-871)
+
+agent.dfx.swiss approves a pull request with the check run `agent/approval` ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)). For a repository its approval policy names in `a38.inline` (today `DFXswiss/agent`), the platform makes this guard's assessment itself, read only, and `agent/approval` turns green only when it passes. It judges against the tip of the base branch now, not the base GitHub recorded when the head was pushed, so a policy error already repaired on the base branch does not block; a local CI report may name either of the two bases. Until the repository is also in `a38.guard_removed`, the guard's status `A38 / report (<base>)` stays required as well: both judge, and a disagreement shows as a red `agent/approval`.
+
 ## Installation
 
 The adopting repository's file checklist (manifest, `pr-guard.json`, contributing pointer, and what not to copy) is in [Adopting A38 in a repository](a38.md#adopting-a38-in-a-repository). This section is only the guard workflow.

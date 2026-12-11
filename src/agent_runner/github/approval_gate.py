@@ -6,7 +6,8 @@ run `agent/approval` (the policy's `check_name`) on the pull request's head comm
 GitHub App. The repositories' rulesets require that check from that App alone (`integration_id`), so it is the merge
 gate next to the review rules a person's approval keeps; the agent never submits an approving review (ADR-871
 section 2). With `a38.inline` the gate also makes the A38 guard's own assessment (`assess_sync`), so the guard
-workflows can go (ADR-871 section 7).
+workflows can go (ADR-871 section 7) - against the current tip of the base branch (`current_pull`), where the guard
+workflow takes the base GitHub recorded when the head was pushed, which stays behind when the base branch moves.
 
 **Where it runs** (`run`): only on a platform device whose operator switched it on (`APPROVAL_GATE=on`, the one
 central executor of an environment; refused on an organization's device), and only while the policy's switch is on

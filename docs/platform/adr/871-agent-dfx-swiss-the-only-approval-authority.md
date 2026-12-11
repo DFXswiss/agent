@@ -487,3 +487,37 @@ hardware.
   merges and approves belongs to the central executor only (E-62).
 - **An operation `github.approve` a session requests**: any session with the right could ask for an approval, which
   the owner's first requirement excludes.
+
+## Addendum (2026-12-11): phase 2 for this repository, judged against the current base
+
+Order of the owner (2026-12-11): A38 is fully part of agent.dfx.swiss; the platform releases a pull request only when
+every A38 rule holds, so the separate A38 run in GitHub Actions is no longer needed.
+
+- **Phase 2 for `DFXswiss/agent`** (section 7): `a38.inline` names it (pull request #932). The guard's status stays
+  required until phase 3, so both judge.
+- **The current base.** The guard workflow judges against the base GitHub recorded when the head was pushed
+  (`pull.base.sha`), which GitHub does not move when the base branch moves: a pull request stayed red on an
+  `a38.json` error already repaired on `develop`. The gate's own assessment (`approval_gate.current_pull`) judges
+  against the tip of the base branch now (`GET /git/ref/heads/{base}`): the A38 policy and the workflow and
+  configuration migrations are the base's of today. A local CI report may name that tip or the recorded base
+  (`PullSnapshot.report_bases`), so a report does not go stale whenever `develop` moves. The review rule reads the
+  merge base of the head and the tip (`PullSnapshot.review_base_sha`): its `REVIEW.md` there, and a review of an
+  earlier head covers later markdown-only commits when that head is after the merge base, which every commit of the
+  pull request is - also for a head behind `develop`, where the recorded base would cover nothing. A tip or merge base that cannot be read is a reason, never a pass. The guard
+  workflow itself is unchanged (`fetch_pull` sets neither field).
+- **Defect found on the way.** `assess_sync` passed no runtime revision, so on an installed runner (no Git worktree
+  of this repository, no `A38_RUNTIME_REVISION` in its environment) the guard refused every assessment ("A38 runtime
+  revision is unavailable"): phase 2 as shipped could not pass there. The revision only fills the links of the guard's comment, which the gate never posts; the gate now passes the
+  base tip it judges against. The owner's Review 2 waiver now also lifts the same reason in the gate's own assessment.
+- **Held runs** stay with the guard here: `release_held_runs` is one switch for every repository the policy serves, and
+  turning it on would make the gate a second approver of the adopters that still run the guard. This repository runs
+  no light check on a fork's pull request (ADR-902), so its guard has nothing to release; the switch moves with the
+  first adopter that needs it.
+- **Other adopters** (`app`, `wallet-api`, `front-api`, the API repository) stay in phase 1: section 8 asks a week of
+  both judging per repository first, and the gate has not judged any of them yet. Each moves in its own pull request.
+- **Live state, 2026-12-11.** No pull request of `DFXswiss/agent` carries a check run `agent/approval` (#914, #926,
+  #928 read): the gate does not run on the DEV central executor yet. It needs section 8 step 2 (the App's Checks and
+  Variables permissions and its webhook) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor),
+  both operator steps outside this repository.
+- **Phase 3** (`a38.guard_removed`, the removal of `a38-guard.yml`, `a38-pr-event.yml` and the review hold) follows in
+  its own pull request once phase 2 has judged real pull requests of this repository without disagreement.
