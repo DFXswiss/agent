@@ -999,6 +999,31 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("claimed", BOOL),
         ("removed_at", TS),
     ],
+    # the items of the agent vault with their routing metadata (migration 20261210225037_vault_items, ADR-904 S1a)
+    "vault_item": [
+        ("id", U),
+        ("scope", T),
+        ("scope_id", U),
+        ("org_id", U),
+        ("kind", T),
+        ("version", INT),
+        ("epoch", INT),
+        ("header_text", T),
+        ("ct", B),
+        ("sig", B),
+        ("expires_at", TS),
+        ("policy_wgs", J),
+        ("policy_tasks", J),
+        ("policy_tools", J),
+        ("policy_set_at", TS),
+        ("policy_set_by", U),
+        ("created_at", TS),
+        ("created_by", U),
+        ("updated_at", TS),
+        ("updated_by", U),
+        ("revoked_at", TS),
+        ("revoked_by", U),
+    ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
     "push_subscription": [
@@ -1975,9 +2000,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in ("task_pin", "session_access", "access_limit"):
+        elif table in ("task_pin", "session_access", "access_limit", "vault_item"):
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
-            # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions)
+            # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
+            # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,

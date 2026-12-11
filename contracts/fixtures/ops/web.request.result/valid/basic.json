@@ -1,0 +1,13 @@
+{
+  "status": 200,
+  "headers": [
+    [
+      "content-type",
+      "application/json"
+    ]
+  ],
+  "body": "{\"token\": \"Bearer [hidden]\"}",
+  "body_bytes": 52,
+  "truncated": false,
+  "masked": 1
+}

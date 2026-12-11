@@ -1,0 +1,582 @@
+"""The agent vault from the agent tool (ADR-101 decisions 1, 4 and 5; ADR-904 decisions 2 and 13; 03-api.md section
+4.8, 11-agent-access.md section 8.4; rules E-04, E-11).
+
+An item is a vault item record (04-crypto.md section 4.4a) sealed on this computer under the key of its collection and
+signed by the actor: the personal collection (no option; the user's newest `CK`), a workgroup's (`--wg`; its `WK` from
+the wraps of its organization's verified log) or an organization's (`--org`; its `OK`). The hub sees only ciphertext
+and routing metadata. The body is `{name, purpose?, tags?, fields}` (`contracts/vault/<kind>.json`); `fields` holds
+the kind's values (`FIELDS`), read as one JSON object from stdin and never printed - no command of this module puts a
+plain value into its output, a log or an error (ADR-101 decision 5).
+
+- `vault add --kind --name [--purpose] [--tag]... [--wg|--org] [--expires]`: a new item (UUIDv7, version 1).
+- `vault list [--wg|--org]`: every item of the collection (`listed`: page by page along the hub's cursor), opened
+  and checked (the header names the item, its collection and kind; the author is a writer of the collection - for
+  a personal item the user, the actor or another active agent of the user, never a device (04-crypto.md section
+  4.4a); for a workgroup's a writer of it and for an organization's an admin in a state of the verified log in which
+  the collection's epoch was the record's epoch, so an item stays readable after its author lost the right or was
+  replaced; the signature; the scope key of the record's epoch; a body of the contract): `name`, `purpose`, `tags`,
+  kind, version, expiry, revocation and policy. One that does not open is `unverifiable` with its code.
+- `vault rotate --id [--expires]`: the item opened, its `fields` replaced by stdin and sealed again as version + 1
+  under the collection's newest key; one retry after `version_conflict`/`epoch_stale`.
+- `vault revoke --id`: the revocation (a mark at the hub; no device gets the item again).
+- `vault policy --id [--wg]... [--no-wg] [--task]... [--any-task] [--tool]... [--any-tool]`: the workgroups, tasks
+  and tools that may use the item (ADR-101 decision 4); what is not given stays. A personal item is released only to
+  workgroups of the user's private organization - private, created by the user, no other user a member - in which
+  the user is the only member with write access (ADR-904
+  decision 13, E-72 point 1B; the hub refuses others and checks it again at each use).
+
+After a rotation of the user's `CK` (`credentials rotate`, `credkey.FURTHER`) `reseal_personal` seals every personal
+item again under the new epoch (`vault_resealed`, `vault_rewrap_error`), and re-signs every personal item a replaced
+agent of the user wrote (`resign.Resigner`, ADR-082 section 9.14, "never orphan"); `vault list` names such an item
+`author_not_writer` with the repair in `next`.
+
+No command asks for a confirmation (E-11).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import urlencode
+
+from agent_platform.account import Account, unverified
+from agent_platform.commands import Context, Tree
+from agent_platform.errors import PlatformError
+from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.hub import segment
+from agent_platform.orgs import seal_epoch
+from agent_platform.resign import Resigner
+from agent_runner.crypto import vault as vault_format
+from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json, parse_time
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.state import WRITE
+from agent_runner.crypto.log.verify import VerifiedLog
+
+CRED, WG, ORG = vault_format.SCOPES
+KINDS = vault_format.KINDS
+TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env")
+FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "login": (frozenset({"password"}), frozenset({"username", "url"})),
+    "api_key": (frozenset({"key"}), frozenset({"header", "url", "query", "prefix"})),
+    "mailbox": (
+        frozenset({"imap_host", "imap_user", "imap_password", "email"}),
+        frozenset({"imap_port", "smtp_host", "smtp_port"}),
+    ),
+    "ssh_key": (frozenset({"private_key"}), frozenset({"public_key", "user"})),
+    "totp": (frozenset({"seed"}), frozenset({"digits", "period", "algorithm"})),
+    "certificate": (frozenset({"certificate"}), frozenset({"private_key", "chain"})),
+    "secure_note": (frozenset({"text"}), frozenset()),
+}
+"""The required and the optional fields of each kind (`contracts/vault/<kind>.json`)."""
+NUMBERS = {"imap_port": (1, 65535), "smtp_port": (1, 65535), "digits": (6, 8), "period": (1, 3600)}
+"""The fields that are integers, with their bounds; every other field is a text of 1 to `MAX_FIELD` characters."""
+MAX_FIELD = 16384
+NAME_RE = re.compile(r"[ -~]{1,120}")
+TAG_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+MAX_TAGS = 20
+MAX_PURPOSE = 500
+MAX_POLICY_WGS = 50
+MAX_POLICY_TASKS = 100
+CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
+PAGE = 200
+"""Items per page of `GET /v1/vault/items` (its largest `limit`; ADR-086 section 2)."""
+
+
+class Unverifiable(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+# --- bodies ---
+
+
+def _field(name: str, value: object) -> bool:
+    if name in NUMBERS:
+        low, high = NUMBERS[name]
+        return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+    return isinstance(value, str) and 0 < len(value) <= MAX_FIELD
+
+
+def valid_fields(kind: str, fields: object) -> bool:
+    """`fields` is an object of exactly the kind's required and some of its optional fields, each of its form."""
+    required, optional = FIELDS[kind]
+    return (
+        isinstance(fields, dict)
+        and required <= set(fields) <= required | optional
+        and all(_field(name, value) for name, value in fields.items())
+    )
+
+
+def valid_body(kind: str, body: object) -> bool:
+    """A body of `contracts/vault/<kind>.json`."""
+    if not isinstance(body, dict) or not {"name", "fields"} <= set(body) <= {"name", "purpose", "tags", "fields"}:
+        return False
+    name, purpose, tags = body["name"], body.get("purpose", "-"), body.get("tags", [])
+    return (
+        isinstance(name, str)
+        and NAME_RE.fullmatch(name) is not None
+        and name.strip() != ""
+        and isinstance(purpose, str)
+        and 0 < len(purpose) <= MAX_PURPOSE
+        and isinstance(tags, list)
+        and len(tags) <= MAX_TAGS
+        and all(isinstance(tag, str) and TAG_RE.fullmatch(tag) for tag in tags)
+        and len(set(tags)) == len(tags)
+        and valid_fields(kind, body["fields"])
+    )
+
+
+def _fields(context: Context) -> object:
+    """The kind's fields: one JSON object on stdin (`invalid_argument` with reason `fields`, never its text)."""
+    try:
+        return json.loads(context.read_stdin())
+    except ValueError:
+        raise PlatformError("invalid_argument", reason="fields") from None
+
+
+# --- collections and keys ---
+
+
+@dataclass(frozen=True)
+class Collection:
+    """A collection: `cred` and the user, `wg` and a workgroup or `org` and an organization, with its organization."""
+
+    scope: str
+    scope_id: str
+    org: str | None
+
+
+def _org_of(account: Account, wg: str) -> str:
+    """The organization of a workgroup of the user (its verified log names it), `not_found` otherwise."""
+    for item in account.me().get("orgs", []):
+        org = str(item["org_id"])
+        if wg in account.org_log(org).state.workgroups:
+            return org
+    raise PlatformError("not_found", reason="wg")
+
+
+def collection(account: Account, args: Any) -> Collection:
+    """The collection of `--wg`, `--org` or, without either, the personal one."""
+    if args.wg is not None and args.org is not None:
+        raise PlatformError("invalid_argument", reason="collection")
+    if args.wg is not None:
+        wg = uuid_argument(args.wg)
+        return Collection(WG, wg, _org_of(account, wg))
+    if args.org is not None:
+        org = uuid_argument(args.org)
+        return Collection(ORG, org, org)
+    return Collection(CRED, account.user_id, None)
+
+
+def _sealing_key(account: Account, found: Collection) -> tuple[int, bytes]:
+    """The newest key epoch of the collection and its key."""
+    if found.org is None:
+        return account.cred_key()
+    epoch = seal_epoch(account.org_log(found.org).state, found.scope, found.scope_id)
+    key = account.keys(found.org).get((found.scope, found.scope_id, epoch))
+    if key is None:
+        raise PlatformError("hub_refused", reason="epoch_stale")
+    return epoch, key
+
+
+def _opening_key(account: Account, found: Collection, epoch: int) -> bytes | None:
+    if found.org is None:
+        return account.cred_keys().get(epoch)
+    return account.keys(found.org).get((found.scope, found.scope_id, epoch))
+
+
+def _author_key(
+    account: Account, found: Collection, header: Mapping[str, Any], resigner: Resigner | None = None
+) -> bytes:
+    """The key of a writer of the collection (module docstring), `author_not_writer` otherwise.
+
+    A personal item (04-crypto.md section 4.4a): the user, the actor or another active agent of the user (ADR-432) -
+    never a device, also not one entitled to the user's `CK`; with `resigner` also a replaced agent of the user within
+    its history (`agent_platform.resign`, ADR-082 section 9.14). A workgroup's or organization's item: a writer of the
+    collection (`_writer_key`)."""
+    author = header.get("author")
+    if found.org is None:
+        key = _own_key(account, author)
+        if key is None and resigner is not None:
+            key = resigner.key(author, header.get("ts"), header.get("epoch"))
+    else:
+        key = _writer_key(account.org_log(found.org), found, author, header.get("epoch"))
+    if key is None:
+        raise Unverifiable("author_not_writer")
+    return key
+
+
+def _own_key(account: Account, author: object) -> bytes | None:
+    """The user, the actor or another active agent of the user (the rule of `credentials._reader_key` without its
+    device branch)."""
+    if isinstance(author, str) and author in (account.user_id, account.actor):
+        return account.key_of(author)
+    return account.sibling_key(author)
+
+
+def _writer_key(log: VerifiedLog, found: Collection, author: object, epoch: object) -> bytes | None:
+    """The key of `author` from the newest state of the verified log in which it was a writer of the collection
+    (workgroup: `write` access; organization: an admin) while the collection's key epoch was the record's `epoch` - so
+    an item stays readable after its author lost the right or a new pairing replaced the agent that wrote it, as an
+    event is checked at its log position, and an author can never sign under an epoch it did not hold as a writer."""
+    for state in reversed(log.states):
+        principal = state.principals.get(str(author))
+        if principal is None or state.epoch(found.scope, found.scope_id) != epoch:
+            continue
+        if (
+            state.wg_access(principal.id, found.scope_id) == WRITE
+            if found.scope == WG
+            else state.is_admin(principal.id)
+        ):
+            return b64u_decode(principal.sig, 32)
+    return None
+
+
+def _from_meta(meta: Mapping[str, Any]) -> Collection:
+    org = meta.get("org_id")
+    return Collection(str(meta.get("scope")), str(meta.get("scope_id")), None if org is None else str(org))
+
+
+def open_item(
+    account: Account, meta: Mapping[str, Any], resigner: Resigner | None = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The checked header and body of an item of the hub's answer (module docstring), `Unverifiable` otherwise. Only
+    the re-seal after a rotation (`reseal_personal`) passes `resigner`."""
+    record = meta.get("record")
+    header = record.get("header") if isinstance(record, dict) else None
+    found = _from_meta(meta)
+    if (
+        not isinstance(header, dict)
+        or (header.get("id"), header.get("scope"), header.get("scope_id"), header.get("kind"))
+        != (meta.get("id"), found.scope, found.scope_id, meta.get("kind"))
+        or (found.scope == CRED) != (found.org is None)
+        or (found.scope == CRED and found.scope_id != account.user_id)
+    ):
+        raise Unverifiable("header_invalid")
+    key = _author_key(account, found, header, resigner)
+    try:
+        checked = vault_format.verify_item(record, key)
+        scope_key = _opening_key(account, found, int(str(checked["epoch"])))
+        if scope_key is None:
+            raise Unverifiable("epoch_stale")
+        body = parse_json(vault_format.open_item(scope_key, record, key))
+    except CryptoError as error:
+        raise Unverifiable(error.code) from None
+    if not isinstance(body, dict) or not valid_body(str(checked["kind"]), body):
+        raise Unverifiable("params_invalid")
+    return checked, body
+
+
+# --- the hub ---
+
+
+def _meta(item: object) -> dict[str, Any]:
+    if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not isinstance(item.get("policy"), dict):
+        raise unverified("response_invalid")
+    return item
+
+
+def listed(account: Account, scope: str, scope_id: str) -> list[dict[str, Any]]:
+    """Every item of a collection: `GET /v1/vault/items` page by page (`PAGE` items each) along `next_before` until
+    the hub names none; a cursor that is no text or repeats is `response_invalid` (a hub cannot keep the tool
+    looping)."""
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    query = {"scope": scope, "scope_id": scope_id, "limit": str(PAGE)}
+    while True:
+        answer = account.call("GET", f"/v1/vault/items?{urlencode(query)}")
+        items.extend(_meta(item) for item in rows_of(answer, "items"))
+        cursor = answer.get("next_before")
+        if cursor is None:
+            return items
+        if not isinstance(cursor, str) or cursor in seen:
+            raise unverified("response_invalid")
+        seen.add(cursor)
+        query["before"] = cursor
+
+
+def fetch(account: Account, item_id: str) -> dict[str, Any]:
+    """`GET /v1/vault/items/{id}`."""
+    return _meta(account.call("GET", f"/v1/vault/items/{segment(item_id)}"))
+
+
+def _expiry(text: str | None) -> str | None:
+    if text is None:
+        return None
+    try:
+        return format_time(parse_time(text))
+    except CryptoError:
+        raise PlatformError("invalid_argument", reason="expires") from None
+
+
+def _seal_put(
+    account: Account,
+    found: Collection,
+    item: tuple[str, str],
+    body: dict[str, Any],
+    *,
+    version: int,
+    expires: str | None,
+) -> dict[str, Any] | None:
+    """Seal `body` as version + 1 of the item `(id, kind)` and store it at `version`; None after a concurrent write."""
+    item_id, kind = item
+    epoch, key = _sealing_key(account, found)
+    fields = vault_format.new_header(
+        id=item_id,
+        scope=found.scope,
+        scope_id=found.scope_id,
+        kind=kind,
+        version=version + 1,
+        epoch=epoch,
+        author=account.actor,
+        ts=format_time(datetime.now(UTC)),
+    )
+    record = vault_format.seal_item(key, fields, body_json(body), account.signer.sig)
+    put: dict[str, Any] = {"record": record, "expected_version": version}
+    if expires is not None:
+        put["expires_at"] = expires
+    try:
+        stored = account.call("PUT", f"/v1/vault/items/{segment(item_id)}", put)
+    except PlatformError as error:
+        if error.fields.get("hub_error") in CONCURRENT:
+            return None
+        raise
+    return {"item_id": item_id, "version": stored.get("version")}
+
+
+# --- commands ---
+
+
+def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    found = collection(account, args)
+    expires = _expiry(args.expires)
+    body: dict[str, Any] = {"name": args.name, "fields": _fields(context)}
+    if args.purpose is not None:
+        body["purpose"] = args.purpose
+    if args.tag:
+        body["tags"] = list(args.tag)
+    if not valid_body(args.kind, body):
+        raise PlatformError("invalid_argument", reason="item")
+    item = (uuid7(), args.kind)
+    stored = _seal_put(account, found, item, body, version=0, expires=expires)
+    body.clear()
+    if stored is None:
+        raise PlatformError("hub_refused", hub_error="version_conflict")
+    return {**stored, "kind": args.kind, "name": args.name, "scope": found.scope, "scope_id": found.scope_id}
+
+
+def _entry(account: Account, meta: dict[str, Any], resigner: Resigner) -> dict[str, Any]:
+    entry = {
+        key: meta.get(key)
+        for key in ("id", "kind", "version", "scope", "scope_id", "expires_at", "revoked_at", "policy")
+    }
+    try:
+        _header, body = open_item(account, meta)
+    except Unverifiable as error:
+        personal = meta.get("scope") == CRED and error.code == "author_not_writer"
+        hint = resigner.hint(meta.get("record")) if personal else {}
+        return {**entry, "status": "unverifiable", "code": error.code, **hint}
+    shown = {"name": body["name"], "purpose": body.get("purpose"), "tags": body.get("tags", [])}
+    body.clear()
+    return {**entry, "status": "verified", **shown}
+
+
+def list_items(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    found = collection(account, args)
+    items = listed(account, found.scope, found.scope_id)
+    resigner = Resigner(account)  # reads the logs only for a personal item a former author wrote
+    entries = [_entry(account, item, resigner) for item in items]
+    return {"scope": found.scope, "scope_id": found.scope_id, "items": entries}
+
+
+def rotate(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    item_id = uuid_argument(args.id)
+    given = _expiry(args.expires)
+    new_fields = _fields(context)
+    for _attempt in range(2):
+        meta = fetch(account, item_id)
+        try:
+            header, body = open_item(account, meta)
+        except Unverifiable as error:
+            raise unverified(error.code) from None
+        kind = str(header["kind"])
+        body["fields"] = new_fields
+        if not valid_body(kind, body):
+            raise PlatformError("invalid_argument", reason="item")
+        expires = given if given is not None else meta.get("expires_at")
+        version = int(str(header["version"]))
+        stored = _seal_put(account, _from_meta(meta), (item_id, kind), body, version=version, expires=expires)
+        body.clear()
+        if stored is not None:
+            return stored
+    raise PlatformError("hub_refused", hub_error="version_conflict")
+
+
+def _resealable(
+    account: Account, meta: Mapping[str, Any], resigner: Resigner | None
+) -> tuple[dict[str, Any], dict[str, Any], bool] | None:
+    """The header and body of a personal item and whether it opens only through `resigner` (a replaced agent of the
+    user wrote it, ADR-082 section 9.14); None for one that does not open."""
+    try:
+        return (*open_item(account, meta), False)
+    except Unverifiable as error:
+        if resigner is None or error.code != "author_not_writer":
+            return None
+    try:
+        return (*open_item(account, meta, resigner), True)
+    except Unverifiable:
+        return None
+
+
+def reseal_personal(account: Account, resigner: Resigner | None) -> int:
+    """After a rotation of `CK` (`credkey.FURTHER`): every personal item that is not revoked and is sealed under an
+    older epoch than the user's newest `CK` - or that opens only through `resigner` because a replaced agent of the
+    user wrote it, also under the newest epoch (ADR-082 section 9.14, "never orphan") - is sealed again by the actor
+    under the newest `CK`, as version + 1 with the same ID, kind, body and expiry; the count. An item that does not
+    open is left as it is (`vault list` names it), and so is one a concurrent write changed
+    (`version_conflict`/`epoch_stale`: the next run sees it again); another refusal of the hub fails the step, which
+    runs again - raised once every other item was tried. The newest sealable epoch comes from `cred_epochs` and the
+    key is asked for only when an item needs sealing (`_seal_put`), as `mailboxes.resign_replaced` does: an account
+    without a sealable `CK` and nothing to re-seal counts 0."""
+    epoch = max((found for found, (_key, sealable) in account.cred_epochs().items() if sealable), default=None)
+    done = 0
+    failure: PlatformError | None = None
+    for meta in listed(account, CRED, account.user_id):
+        if meta.get("revoked_at") is not None:
+            continue
+        found = _resealable(account, meta, resigner)
+        if found is None:
+            continue
+        header, body, resigned = found
+        if header["epoch"] == epoch and not resigned:
+            body.clear()
+            continue
+        item = (str(header["id"]), str(header["kind"]))
+        try:
+            stored = _seal_put(
+                account,
+                _from_meta(meta),
+                item,
+                body,
+                version=int(str(header["version"])),
+                expires=meta.get("expires_at"),
+            )
+        except PlatformError as error:
+            failure = failure or error
+            continue
+        finally:
+            body.clear()
+        if stored is not None:
+            done += 1
+    if failure is not None:
+        raise failure
+    return done
+
+
+def revoke(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    item_id = uuid_argument(args.id)
+    answer = account.call("POST", f"/v1/vault/items/{segment(item_id)}/revoke", {})
+    return {"item_id": item_id, "revoked_at": answer.get("revoked_at")}
+
+
+def _ids(values: list[str] | None, bound: int, reason: str) -> list[str] | None:
+    if not values:
+        return None
+    found = sorted({uuid_argument(value) for value in values})
+    if len(found) > bound:
+        raise PlatformError("invalid_argument", reason=reason)
+    return found
+
+
+def policy(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    item_id = uuid_argument(args.id)
+    wgs, tasks = _ids(args.wg, MAX_POLICY_WGS, "wg"), _ids(args.task, MAX_POLICY_TASKS, "task")
+    tools = sorted(set(args.tool)) if args.tool else None
+    if (args.no_wg and wgs) or (args.any_task and tasks) or (args.any_tool and tools):
+        raise PlatformError("invalid_argument", reason="policy")
+    if not (wgs or tasks or tools or args.no_wg or args.any_task or args.any_tool):
+        raise PlatformError("invalid_argument", reason="nothing_to_change")
+    current = fetch(account, item_id)["policy"]
+    changed = {
+        "wgs": [] if args.no_wg else wgs if wgs is not None else current.get("wgs"),
+        "tasks": None if args.any_task else tasks if tasks is not None else current.get("tasks"),
+        "tools": None if args.any_tool else tools if tools is not None else current.get("tools"),
+    }
+    answer = account.call("PUT", f"/v1/vault/items/{segment(item_id)}/policy", {"policy": changed})
+    return {"item_id": item_id, "policy": answer.get("policy")}
+
+
+def _collection_options(sub: Any) -> None:
+    sub.add_argument("--wg", help="the collection of this workgroup (default: your personal collection)")
+    sub.add_argument("--org", help="the collection of this organization")
+
+
+def register(tree: Tree) -> None:
+    group = tree.group("vault", "the agent vault: items sessions use without seeing them (never a plain value)")
+    sub = tree.command(
+        group,
+        "list",
+        list_items,
+        "the items of a collection: name, purpose, tags, kind, expiry, revocation, policy (never a value)",
+        example="agent-platform vault list --wg <wg_id>",
+        words="tresor geheimnisse zugänge auflisten vault secrets items list overview",
+    )
+    _collection_options(sub)
+    sub = tree.command(
+        group,
+        "add",
+        add,
+        "add an item; its fields as one JSON object on stdin (never on the command line)",
+        writes=True,
+        example="printf '%s' \"$FIELDS_JSON\" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>",
+        words="tresor geheimnis hinzufügen speichern zugang vault add secret item store",
+    )
+    sub.add_argument("--kind", required=True, choices=KINDS)
+    sub.add_argument("--name", required=True, help="1 to 120 printable characters")
+    sub.add_argument("--purpose", help="what it is for (up to 500 characters)")
+    sub.add_argument("--tag", action="append", help="a tag [a-z0-9][a-z0-9_-]{0,31} (repeatable, up to 20)")
+    sub.add_argument("--expires", help="when it expires (YYYY-MM-DDTHH:MM:SS.mmmZ)")
+    _collection_options(sub)
+    sub = tree.command(
+        group,
+        "rotate",
+        rotate,
+        "replace the fields of an item (new values as one JSON object on stdin)",
+        writes=True,
+        example="printf '%s' \"$FIELDS_JSON\" | agent-platform vault rotate --id <item_id>",
+        words="tresor rotieren erneuern geheimnis ersetzen vault rotate renew secret replace",
+    )
+    sub.add_argument("--id", required=True)
+    sub.add_argument("--expires", help="the new expiry (default: the item's expiry stays)")
+    sub = tree.command(
+        group,
+        "revoke",
+        revoke,
+        "revoke an item at once: no session or device uses it again",
+        writes=True,
+        example="agent-platform vault revoke --id <item_id>",
+        words="tresor widerrufen sperren geheimnis vault revoke disable secret",
+    )
+    sub.add_argument("--id", required=True)
+    sub = tree.command(
+        group,
+        "policy",
+        policy,
+        "which workgroups, tasks and tools may use an item; what is not given stays",
+        writes=True,
+        example="agent-platform vault policy --id <item_id> --wg <wg_id> --tool web_request",
+        words="tresor freigeben richtlinie arbeitsgruppe werkzeug vault policy release workgroup tool task",
+    )
+    sub.add_argument("--id", required=True)
+    sub.add_argument("--wg", action="append", help="a workgroup whose tasks may use it (repeatable; replaces)")
+    sub.add_argument("--no-wg", action="store_true", help="no workgroup may use it")
+    sub.add_argument("--task", action="append", help="a task that may use it (repeatable; replaces)")
+    sub.add_argument("--any-task", action="store_true", help="every task of those workgroups")
+    sub.add_argument("--tool", action="append", choices=TOOLS, help="a tool that may use it (repeatable; replaces)")
+    sub.add_argument("--any-tool", action="store_true", help="every tool")

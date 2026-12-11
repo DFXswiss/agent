@@ -4103,6 +4103,113 @@
           "properties": {
             "action": {
               "type": "string",
+              "const": "vault.web_request"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action vault.web_request: a session made an HTTPS request with an agent vault item through the operation web.request (ADR-101 decision 2, ADR-904 stage S1b); the item is target_id (target_kind vault_item). The operation, the item's collection scope, the method, the host, the HTTP status (null without an answer), the bytes read and the outcome - never the secret, a header, the path, the query or the body. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "operation_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "scope": {
+                  "$ref": "../common.json#/$defs/vault_scope"
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "GET",
+                    "HEAD",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE"
+                  ]
+                },
+                "host": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9.-]{0,253}$"
+                },
+                "status": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 100,
+                      "maximum": 999
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1048576
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "ok",
+                    "params_invalid",
+                    "rights_denied",
+                    "not_found",
+                    "upstream_error",
+                    "timeout"
+                  ]
+                }
+              },
+              "required": [
+                "operation_id",
+                "scope",
+                "method",
+                "host",
+                "status",
+                "bytes",
+                "result"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
               "const": "session.context_fact"
             },
             "result": {
