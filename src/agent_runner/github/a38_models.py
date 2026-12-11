@@ -8,8 +8,9 @@ session's own task from the hub (`device_api.session_models`, the hub's `session
 pass lane:
 
 - `model_number`: the `model_id` of one of those sessions (a subagent session of this task ran with it; the hub
-  records no role of a session, so the check cannot tell the review subagent from another subagent of the task - a
-  subagent started without `model_id` has no recorded model and counts for nothing);
+  records no role of a session, so the check cannot tell the review subagent from another subagent of the task; a
+  subagent counts with the model the hub recorded once it started - the requested `model_id`, else the model the hub
+  or the runner chose for it - and one whose session has no recorded model counts for nothing);
 - `model`: that model's label in the packaged model catalog (`model.catalog.PACKAGED`, `models.<id>.label`);
 - `provider`: the provider of that model's family (`PROVIDERS`; a model of a family not listed there has none and is
   refused).
