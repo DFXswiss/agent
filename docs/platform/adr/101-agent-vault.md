@@ -134,12 +134,17 @@ section 12.3b, `agent_runner.vaultuse`). A session names an item by its ID and t
   `dfx.debug`. Until a central executor takes such operations (ADR-538 steps P2 and P4), a session on a platform device
   is executed by its runner device as every credential operation is today; the hub refuses that device the item, so the
   operation fails `rights_denied` with that sentence and nothing is sent. On a device of an organization it works now.
-- **Which items, where they go.** Kinds `api_key` (as a header - by default `Authorization: Bearer` or the item's own
-  `header` - or as a query parameter) and `login` (basic authentication). An item goes only to the origin (scheme,
-  host, port) its `url` field names; an item without `url` is never sent - so no session can send a key to a host of
-  its own choice. Every address the host resolves to must be public (no loopback, private, link-local or metadata
-  address), the connection goes to the checked address with the host as TLS server name, a redirect is not followed and
-  no environment proxy is used.
+- **Which items, where they go.** Kinds `api_key` and `login`. The owner fixes where the secret goes, in the item's
+  fields (`contracts/vault/api_key.json` gains `query` and `prefix`): an `api_key` in the header its `header` field
+  names (with its `prefix`, default `Bearer ` for `Authorization`) and/or in the query parameter its `query` field
+  names, `Authorization: Bearer` when it names neither; a `login` as basic authentication. A session never names the
+  header or parameter and may at most choose among the places the owner named - so it cannot put a key into a data
+  parameter that the endpoint would publish or echo in a form the masking misses. An item goes only to the origin
+  (scheme, host, port) its `url` field names; an item without `url` is never sent - so no session can send a key to a
+  host of its own choice. Every address the host resolves to must be public (no loopback, private, link-local,
+  metadata, NAT64, 6to4 or IPv4-compatible address), the connection goes to the checked address with the host as TLS
+  server name, a redirect is not followed, no environment proxy is used, and the body is asked for and read as stored
+  (`Accept-Encoding: identity`), so the read bound counts the bytes received.
 - **The answer.** Status, at most 50 headers and the body (UTF-8 text, at most 1 MiB read, at most 200 KiB returned),
   every occurrence of the secret - as it is, URL-encoded, Base64 (also `username:password`) and JSON-escaped -
   replaced by `[hidden]` before anything is cut, with the count of the replacements. The bounds are answer bounds

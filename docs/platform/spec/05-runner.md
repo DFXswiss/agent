@@ -3522,8 +3522,8 @@ the runner device; for a session on a device of an organization that device (the
 section 6). While no central executor serves the workgroup, the session's runner device asks and the hub refuses it the
 item (`403` without a reason): the operation fails `rights_denied` with that sentence and nothing is sent.
 - **Checks** (`vaultuse.web.check`, formal step 1): `url` https on a host name or IPv4 address, no user part, no
-  fragment; no `body` with `GET`/`HEAD`, no `name` with `basic`, no `prefix` with `query`/`basic`; no `Host`, framing
-  or hop-by-hop header and each header name once; `params_invalid` with a pointer to every field concerned.
+  fragment; no `body` with `GET`/`HEAD`; no `Host`, framing, `Accept-Encoding` or hop-by-hop header and each header
+  name once; `params_invalid` with a pointer to every field concerned.
 - **The item** (`vaultuse.item`): `POST /v1/device/vault/items/{id}/use` `{session_id, tool: "web_request"}`; the hub's
   `403` with `detail.reason` is `rights_denied` naming the reason and the owner's remedy, `403` without one the device
   rule, `404` `not_found`, `429`/`5xx` or no hub `hub_unreachable` (retried), any other refusal `upstream_error`. An item
@@ -3532,14 +3532,19 @@ item (`403` without a reason): the operation fails `rights_denied` with that sen
   the owner or an active agent of the owner, never a device; workgroup: a user with write access; organization: an
   admin - in a state of the verified log in which the collection's epoch was the record's); the signature verifies;
   the device holds the collection's key of that epoch; the fields fit the kind - else `not_found`, never used.
-- **Placement and origin** (`vaultuse.web.prepare`): `api_key` as a header (`name`, else the item's `header`, else
-  `Authorization`; `prefix`, else `Bearer ` for `Authorization`) or a query parameter; `login` as basic
-  authentication. The item's `url` must name the request's origin (scheme, host, port) - an item without `url` is
-  never sent (`rights_denied`) - and the secret's header or parameter must not be given twice.
+- **Placement and origin** (`vaultuse.web.prepare`): the item's owner fixes where the secret goes; the session may at
+  most choose with `place` among the places the owner named (`params_invalid` otherwise). `api_key`: in the header
+  of its `header` field with its `prefix` field (default `Bearer ` for `Authorization`), and/or in the query parameter
+  of its `query` field; an item naming neither goes in `Authorization: Bearer`. `login`: basic authentication. The
+  item's `url` must name the request's origin (scheme, host, port) - an item without `url` is never sent
+  (`rights_denied`) - and the secret's header or parameter must not be given by the session as well.
 - **The request** (`vaultuse.web.send`): every address of the host is public (`is_global`, no multicast; IPv4-mapped
-  addresses as IPv4), else `rights_denied`; the connection goes to the first checked address with the host as `Host`
-  and TLS server name (certificate verified), without an environment proxy and without following a redirect; one
-  deadline of `timeout_seconds` for everything; at most 1 MiB read. The answer's headers (at most 50, values at most
+  addresses as IPv4; NAT64, 6to4 and IPv4-compatible addresses refused), else `rights_denied`; the connection goes to
+  the first checked address with the host as `Host` and TLS server name (certificate verified with the process's TLS
+  context, `httpshare.tls_context`), without an environment proxy and without following a redirect; one deadline of
+  `timeout_seconds` for everything; `Accept-Encoding: identity` and the body read as received, at most 1 MiB - an
+  answer in another `Content-Encoding` is `upstream_error`, never decompressed; records of the HTTP client's logger
+  that hold a secret in flight are dropped. The answer's headers (at most 50, values at most
   1024 characters) and body (UTF-8, within 200 KiB) are masked before they are cut: the secret as it is, URL-encoded,
   Base64 (also `username:password`) and JSON-escaped becomes `[hidden]` (`masked` counts them); when the read stopped
   at its bound, the last bytes that could hold the start of a secret are dropped first. Any HTTP status is a result;

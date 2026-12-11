@@ -48,7 +48,7 @@ TARGET = "/v1/device/vault/items/{id}/use"
 MAX_FIELD = 16384
 """A field of an item body (`contracts/vault/<kind>.json`)."""
 FIELDS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
-    "api_key": (frozenset({"key"}), frozenset({"header", "url"})),
+    "api_key": (frozenset({"key"}), frozenset({"header", "url", "query", "prefix"})),
     "login": (frozenset({"password"}), frozenset({"username", "url"})),
 }
 """The required and optional fields of the kinds a tool of this area uses (`contracts/vault/<kind>.json`)."""

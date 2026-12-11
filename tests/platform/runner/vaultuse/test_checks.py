@@ -44,8 +44,6 @@ def test_a_web_request_passes_unchanged() -> None:
         "url": URL + "?page=2",
         "method": "PATCH",
         "place": "header",
-        "name": "X-Api-Key",
-        "prefix": "",
         "headers": {"Accept": "application/json"},
         "body": "{}",
         "timeout_seconds": 60,
@@ -61,8 +59,8 @@ def test_a_web_request_passes_unchanged() -> None:
         ({"url": ""}, "/params/url"),
         ({"method": "TRACE"}, "/params/method"),
         ({"place": "cookie"}, "/params/place"),
-        ({"name": "Bad Name"}, "/params/name"),
-        ({"prefix": "x" * 65}, "/params/prefix"),
+        ({"name": "X-Api-Key"}, "/params/name"),  # the owner names the header or parameter, never the session
+        ({"prefix": "Token "}, "/params/prefix"),
         ({"headers": {"A": "line\nbreak"}}, "/params/headers"),
         ({"body": 5}, "/params/body"),
         ({"timeout_seconds": 0}, "/params/timeout_seconds"),
@@ -77,6 +75,6 @@ def test_the_schema(change: dict[str, Any], pointer: str) -> None:
 def test_the_rules_between_the_fields_follow_the_schema() -> None:
     assert _pointers({"item": ITEM, "url": "http://api.example.com/"}) == ["/params/url"]
     assert _pointers({"item": ITEM, "url": URL, "body": "x"}) == ["/params/body"]
-    assert _pointers({"item": ITEM, "url": URL, "place": "basic", "name": "n"}) == ["/params/name"]
     assert _pointers({"item": ITEM, "url": URL, "headers": {"Content-Length": "1"}}) == ["/params/headers"]
+    assert _pointers({"item": ITEM, "url": URL, "headers": {"accept-encoding": "br"}}) == ["/params/headers"]
     assert _pointers({"url": URL}) == ["/params/item"]

@@ -918,7 +918,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     # ADR-904 stage S1b: one HTTPS request with an agent vault item placed by the device, no dedupe
     "web.request": (
-        "item url method place name prefix headers body timeout_seconds",
+        "item url method place headers body timeout_seconds",
         "status headers body body_bytes truncated masked",
         "",
         None,

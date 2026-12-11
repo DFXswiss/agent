@@ -3,8 +3,6 @@
   "url": "https://api.example.com/v1/accounts?page=2",
   "method": "POST",
   "place": "header",
-  "name": "X-Api-Key",
-  "prefix": "",
   "headers": {
     "Accept": "application/json",
     "Content-Type": "application/json"

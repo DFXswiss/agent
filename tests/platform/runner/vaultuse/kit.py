@@ -5,8 +5,8 @@ functions and the vector identities, the scope keys of the device and an address
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import AsyncIterator, Callable, Iterable
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -127,6 +127,18 @@ async def store_key(env: Env, scope: str, epoch: int = 1, key: bytes | None = No
 
 
 Handler = Callable[[httpx.Request], httpx.Response]
+CHUNK = 64 * 1024
+
+
+class Chunks(httpx.AsyncByteStream):
+    """A body that arrives in chunks, as it is (no decoding)."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for start in range(0, len(self.data), CHUNK):
+            yield self.data[start : start + CHUNK]
 
 
 def address(monkeypatch: Any, handler: Handler, addresses: tuple[str, ...] = (PUBLIC,)) -> list[httpx.Request]:
@@ -138,7 +150,10 @@ def address(monkeypatch: Any, handler: Handler, addresses: tuple[str, ...] = (PU
 
     def answer(request: httpx.Request) -> httpx.Response:
         sent.append(request)
-        return handler(request)
+        found = handler(request)
+        # as from a network: the body arrives as a stream the client reads (a body given whole is read by the mock)
+        raw = b"".join(cast(Iterable[bytes], found.stream))  # the bytes as given, never decoded
+        return httpx.Response(found.status_code, headers=found.headers, stream=Chunks(raw))
 
     monkeypatch.setattr(web, "resolve", resolve)
     monkeypatch.setattr(web, "TRANSPORT", httpx.MockTransport(answer))

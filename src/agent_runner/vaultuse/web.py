@@ -4,29 +4,36 @@
 **Parameters** (`contracts/ops/web.request.params.json`; `check` adds the rules between fields, `params_invalid` with
 pointers): `item` (the item's ID), `url` (`https`, a host name or IPv4 address, no user part, no fragment), `method`
 (`GET` by default, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`; no `body` with `GET` or `HEAD`), `place` (`header`,
-`query` or `basic`), `name` (the header or query parameter; not with `basic`), `prefix` (text before the secret in a
-header, not with `query` or `basic`), `headers` (at most `MAX_HEADERS` further headers; no hop-by-hop or framing header,
-each name once), `body` (text, at most `MAX_REQUEST_BODY` characters) and `timeout_seconds` (1 to `MAX_TIMEOUT`,
-default `DEFAULT_TIMEOUT`).
+`query` or `basic`: a choice among the places the item's owner named), `headers` (at most `MAX_HEADERS` further
+headers; no hop-by-hop, framing or `Accept-Encoding` header, each name once), `body` (text, at most `MAX_REQUEST_BODY`
+characters) and `timeout_seconds` (1 to `MAX_TIMEOUT`, default `DEFAULT_TIMEOUT`).
 
-**Placement** (`prepare`, with the opened item):
+**Placement** (`prepare`, with the opened item): the owner of the item fixes where its secret goes; the session never
+names a header or parameter for it and may at most choose among the places the owner named (`PLACE_ITEM` otherwise).
 
-- `api_key`: `header` (the default) - the header `name`, else the item's `header` field, else `Authorization`; the
-  `prefix`, else `Bearer ` for `Authorization` and nothing for any other header - or `query` (`name` required). The key
-  must be printable ASCII for a header.
+- `api_key`: in the header its `header` field names, with its `prefix` field before the key (default: `Bearer ` for
+  `Authorization`, nothing for any other header), and/or in the query parameter its `query` field names. An item that
+  names neither goes in `Authorization: Bearer`. With both, `place` chooses (default `header`). The header must be a
+  token and prefix and key printable ASCII, the query parameter a token (`UNUSABLE_FIELD` otherwise).
 - `login`: `basic` only (the default): HTTP basic authentication with the item's `username` (empty when it has none)
   and `password`.
 
 The secret goes only to the address the item names: the item's `url` must name the same origin (`https`, host, port) as
 the request - an item without `url` is never sent (`rights_denied`, `NO_ORIGIN`; `ORIGIN` for another origin). So a
-session can never send a key to a host of its own choice. The header the secret goes in must not be one of `headers`.
+session can never send a key to a host of its own choice. The header or query parameter the secret goes in must not be
+given by the session as well (`DOUBLE`).
 
 **The request** (`send`): the host is resolved on this device, and every address must be a public internet address
-(`ipaddress` `is_global`, no multicast; an IPv4-mapped IPv6 address counts as its IPv4 address) - else `rights_denied`
-(`PRIVATE`), so the executing device never reaches its own network, the hub or a metadata service. The connection goes
-to the first checked address (no second resolution), with the host as `Host` and as the TLS server name, whose
-certificate is verified. No environment proxy is used. A redirect is never followed: its answer (status, `Location`)
-is the result. At most `MAX_READ_BYTES` of the body are read within `timeout_seconds` in all.
+(`ipaddress` `is_global`, no multicast; an IPv4-mapped IPv6 address counts as its IPv4 address; NAT64, 6to4 and
+IPv4-compatible IPv6 addresses, which embed an IPv4 address, are refused) - else `rights_denied` (`PRIVATE`), so the
+executing device never reaches its own network, the hub or a metadata service. The connection goes to the first checked
+address (no second resolution), with the host as `Host` and as the TLS server name, whose certificate is verified
+with the process's one TLS context (`httpshare.tls_context`, HOT-63). No environment proxy is used. A redirect is
+never followed: its answer (status, `Location`) is the result. The request asks for the body as stored
+(`Accept-Encoding: identity`), and the body is read as it comes (`aiter_raw`), so `MAX_READ_BYTES` bounds the bytes
+received; an answer in another `Content-Encoding` is `upstream_error` (`ENCODED`), never decompressed. Everything ends
+within `timeout_seconds`. The records of the HTTP client's logger that hold a form of a secret of a request in flight
+are dropped (`_NoSecretRecords`), so a key in the query is never logged.
 
 **The answer** (`contracts/ops/web.request.result.json`): `status`, at most `MAX_ANSWER_HEADERS` headers (each value at
 most `MAX_HEADER_VALUE` characters), the body as text (UTF-8, invalid bytes replaced) within `MAX_ANSWER_BYTES`,
@@ -46,15 +53,19 @@ import asyncio
 import base64
 import ipaddress
 import json
+import logging
 import re
 import socket
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, quote, quote_plus, urlsplit
 
 import httpx
 
+from agent_runner.httpshare import tls_context
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse.item import Opened
 
@@ -65,7 +76,6 @@ PLACES = ("header", "query", "basic")
 MAX_URL = 2048
 MAX_HEADERS = 20
 MAX_HEADER_VALUE = 1024
-MAX_PREFIX = 64
 MAX_REQUEST_BODY = 65536
 DEFAULT_TIMEOUT = 30
 MAX_TIMEOUT = 60
@@ -92,19 +102,29 @@ FORBIDDEN_HEADERS = frozenset(
         "expect",
         "proxy-authorization",
         "proxy-connection",
+        "accept-encoding",
     }
 )
-"""Headers the session may not set: the device sets the host and the framing itself, hop-by-hop headers are not
-end to end."""
+"""Headers the session may not set: the device sets the host, the framing and the encoding itself (the body as
+stored, so the read bound holds), hop-by-hop headers are not end to end."""
 DEFAULT_HEADER = "Authorization"
 BEARER = "Bearer "
+IDENTITY = "identity"
+EMBEDDING_NETS = (
+    ipaddress.IPv6Network("64:ff9b::/96"),
+    ipaddress.IPv6Network("64:ff9b:1::/48"),
+    ipaddress.IPv6Network("2002::/16"),
+    ipaddress.IPv6Network("::/96"),
+)
+"""IPv6 networks that embed an IPv4 address (NAT64, local NAT64, 6to4, IPv4-compatible): never public here."""
 
 PLACE_KIND = "A vault item of kind {kind} goes only as {place}; choose place {place}."
-QUERY_NAME = "A key in the query needs name, the query parameter it goes in."
+PLACE_ITEM = "The vault item's owner named only {places} for its key; choose one of them or leave place out."
 UNUSABLE_FIELD = (
-    "The vault item's key or header name cannot be sent in a header; nothing was sent. The owner stores it again with"
-    " agent-platform vault rotate."
+    "The vault item's key, prefix, header or query parameter cannot be sent as named; nothing was sent. The owner"
+    " stores it again with agent-platform vault rotate."
 )
+ENCODED = "The address answered in an encoding it was not asked for; the answer was not read."
 DOUBLE = "The secret's {where} is also among headers or in the address; name it once."
 NO_ORIGIN = (
     "The vault item names no address (url) it may be sent to; nothing was sent. The owner adds the url with"
@@ -183,15 +203,10 @@ def _header_names(headers: Mapping[str, Any]) -> list[str]:
 def check(params: Mapping[str, Any]) -> None:
     """The rules between the fields of `web.request` (module docstring); `CheckFailed` `params_invalid`."""
     bad: list[str] = []
-    method, place = params.get("method", "GET"), params.get("place")
     if target(params["url"]) is None:
         bad.append(_pointer("url"))
-    if "body" in params and method in ("GET", "HEAD"):
+    if "body" in params and params.get("method", "GET") in ("GET", "HEAD"):
         bad.append(_pointer("body"))
-    if "name" in params and place == "basic":
-        bad.append(_pointer("name"))
-    if "prefix" in params and place in ("query", "basic"):
-        bad.append(_pointer("prefix"))
     names = _header_names(params.get("headers", {}))
     if any(name in FORBIDDEN_HEADERS for name in names) or len(set(names)) != len(names):
         bad.append(_pointer("headers"))
@@ -227,6 +242,23 @@ def _refused(message: str) -> CheckFailed:
     return CheckFailed("params_invalid", message=message)
 
 
+def places(fields: Mapping[str, str]) -> tuple[str, ...]:
+    """The places the owner of an `api_key` item named for its key (module docstring), `header` first."""
+    named = tuple(place for place in ("header", "query") if place in fields)
+    return named or ("header",)
+
+
+def _place(params: Mapping[str, Any], fields: Mapping[str, str]) -> str:
+    """The place of the key: the session's `place` when the owner named it, else the owner's first."""
+    named = places(fields)
+    place = params.get("place", named[0])
+    if place not in named:
+        if place == "basic":
+            raise _refused(PLACE_KIND.format(kind="api_key", place=" or ".join(named)))
+        raise _refused(PLACE_ITEM.format(places=" and ".join(named)))
+    return str(place)
+
+
 def prepare(params: Mapping[str, Any], item: Opened) -> Prepared:
     """The request with the secret in place (module docstring); `CheckFailed` when the item does not fit."""
     wanted = target(params["url"])
@@ -249,21 +281,18 @@ def prepare(params: Mapping[str, Any], item: Opened) -> Prepared:
         headers["Authorization"] = "Basic " + base64.b64encode(pair.encode()).decode("ascii")
         secrets: tuple[str, ...] = (password, pair)
     else:
-        place = params.get("place", "header")
-        key = fields["key"]
-        if place == "basic":
-            raise _refused(PLACE_KIND.format(kind=item.kind, place="header or query"))
+        key, place = fields["key"], _place(params, fields)
         if place == "query":
-            name = params.get("name")
-            if name is None:
-                raise _refused(QUERY_NAME)
+            name = fields["query"]
+            if TOKEN_RE.fullmatch(name) is None:
+                raise CheckFailed("not_found", message=UNUSABLE_FIELD)
             query = parse_qsl(path.partition("?")[2], keep_blank_values=True)
             if any(found == name for found, _value in query):
                 raise _refused(DOUBLE.format(where="query parameter"))
-            path += ("&" if "?" in path else "?") + f"{quote_plus(str(name))}={quote(key, safe='')}"
+            path += ("&" if "?" in path else "?") + f"{quote_plus(name)}={quote(key, safe='')}"
         else:
-            name = str(params.get("name") or fields.get("header") or DEFAULT_HEADER)
-            prefix = str(params.get("prefix", BEARER if name.lower() == "authorization" else ""))
+            name = fields.get("header", DEFAULT_HEADER)
+            prefix = fields.get("prefix", BEARER if name.lower() == "authorization" else "")
             if TOKEN_RE.fullmatch(name) is None or SECRET_HEADER_RE.fullmatch(prefix + key) is None:
                 raise CheckFailed("not_found", message=UNUSABLE_FIELD)
             if name.lower() in names:
@@ -280,6 +309,8 @@ def public(address: str) -> bool:
     found = ipaddress.ip_address(address)
     if isinstance(found, ipaddress.IPv6Address) and found.ipv4_mapped is not None:
         found = found.ipv4_mapped
+    if isinstance(found, ipaddress.IPv6Address) and any(found in net for net in EMBEDDING_NETS):
+        return False
     return found.is_global and not found.is_multicast
 
 
@@ -365,6 +396,32 @@ def answer(
 
 TRANSPORT: httpx.AsyncBaseTransport | None = None
 """The transport of the request client (None: httpx's own; a test sets a mock)."""
+_IN_FLIGHT: Counter[str] = Counter()
+"""Every form of the secrets of the requests in flight (module docstring), with how many requests hold it."""
+
+
+class _NoSecretRecords(logging.Filter):
+    """Drops the records of the `httpx` logger that hold a form of a secret in flight (httpx logs the request URL,
+    with its query, at INFO); every other record passes, and no logger's level changes (as `telegram.client`)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        text = record.getMessage()
+        return not any(form in text for form in list(_IN_FLIGHT))
+
+
+logging.getLogger("httpx").addFilter(_NoSecretRecords())
+
+
+@contextmanager
+def _in_flight(forms: list[str]) -> Iterator[None]:
+    held = Counter(forms)
+    _IN_FLIGHT.update(held)
+    try:
+        yield
+    finally:
+        _IN_FLIGHT.subtract(held)
+        for form in [form for form, count in _IN_FLIGHT.items() if count <= 0]:
+            del _IN_FLIGHT[form]
 
 
 def _url(found: str, wanted: Target) -> str:
@@ -373,8 +430,11 @@ def _url(found: str, wanted: Target) -> str:
 
 
 async def _read(response: httpx.Response) -> tuple[bytes, bool]:
+    """The body as received (no decoding: the bound counts the bytes on the wire) and whether the read stopped."""
+    if response.headers.get("content-encoding", "").strip().lower() not in ("", IDENTITY):
+        raise Failed("upstream_error", ENCODED)
     data = bytearray()
-    async for chunk in response.aiter_bytes():
+    async for chunk in response.aiter_raw():
         data += chunk
         if len(data) > MAX_READ_BYTES:
             return bytes(data[:MAX_READ_BYTES]), True
@@ -386,29 +446,33 @@ async def send(prepared: Prepared) -> dict[str, Any]:
     wanted = prepared.target
     headers = dict(prepared.headers)
     headers["Host"] = wanted.host if wanted.port == 443 else f"{wanted.host}:{wanted.port}"
+    headers["Accept-Encoding"] = IDENTITY
+    forms = variants(prepared.secrets)
     try:
         async with asyncio.timeout(prepared.timeout):
             connect = await address(wanted)
-            async with (
-                httpx.AsyncClient(
-                    timeout=httpx.Timeout(prepared.timeout),
-                    follow_redirects=False,
-                    trust_env=False,
-                    transport=TRANSPORT,
-                ) as client,
-                client.stream(
-                    prepared.method,
-                    _url(connect, wanted),
-                    headers=headers,
-                    content=prepared.body or None,
-                    extensions={"sni_hostname": wanted.host},
-                ) as response,
-            ):
-                body, stopped = await _read(response)
-                found = list(response.headers.multi_items())
-                status = response.status_code
+            with _in_flight(forms):
+                async with (
+                    httpx.AsyncClient(
+                        timeout=httpx.Timeout(prepared.timeout),
+                        follow_redirects=False,
+                        trust_env=False,
+                        verify=tls_context(trust_env=False),  # one per process, not one per client (HOT-63)
+                        transport=TRANSPORT,
+                    ) as client,
+                    client.stream(
+                        prepared.method,
+                        _url(connect, wanted),
+                        headers=headers,
+                        content=prepared.body or None,
+                        extensions={"sni_hostname": wanted.host},
+                    ) as response,
+                ):
+                    body, stopped = await _read(response)
+                    found = list(response.headers.multi_items())
+                    status = response.status_code
     except (TimeoutError, httpx.TimeoutException):
         raise Failed("timeout", SLOW) from None
     except httpx.HTTPError:
         raise Failed("upstream_error", UNREACHABLE) from None
-    return answer(status, found, body, stopped=stopped, forms=variants(prepared.secrets))
+    return answer(status, found, body, stopped=stopped, forms=forms)

@@ -93,7 +93,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-904 stage S1b
     "web.request": (
         {"item", "url"},
-        {"method", "place", "name", "prefix", "headers", "body", "timeout_seconds"},
+        {"method", "place", "headers", "body", "timeout_seconds"},
     ),
 }
 MANDATORY = [

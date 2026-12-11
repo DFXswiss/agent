@@ -4931,7 +4931,7 @@
     },
     "params_web_request": {
       "type": "object",
-      "description": "web.request (ADR-101 decision 2, ADR-904 stage S1b): one HTTPS request with an agent vault item placed by the executing device - the central executor for a session on a platform device (rule E-62), never the session or a work VM. The item (kind api_key: header or query; kind login: basic) goes only to the origin its url field names; the answer comes back with every occurrence of the secret masked. The runner checks the rules between the fields (params_invalid with pointers): no body with GET or HEAD, no name with basic, no prefix with query or basic, no host, framing or hop-by-hop header and each header name once.",
+      "description": "web.request (ADR-101 decision 2, ADR-904 stage S1b): one HTTPS request with an agent vault item placed by the executing device - the central executor for a session on a platform device (rule E-62), never the session or a work VM. The item (kind api_key: header or query; kind login: basic) goes only to the origin its url field names; the answer comes back with every occurrence of the secret masked. The runner checks the rules between the fields (params_invalid with pointers): no body with GET or HEAD, no host, framing, encoding or hop-by-hop header and each header name once.",
       "properties": {
         "item": {
           "$ref": "../common.json#/$defs/uuid"
@@ -4956,22 +4956,12 @@
         },
         "place": {
           "type": "string",
-          "description": "where the secret goes: header (default of api_key), query (api_key) or basic (login, its default)",
+          "description": "where the secret goes, a choice among the places the item's owner named: header or query (api_key; the header and the query parameter are the item's header and query fields, Authorization with 'Bearer ' when it names neither) or basic (login, its only place); default the owner's first",
           "enum": [
             "header",
             "query",
             "basic"
           ]
-        },
-        "name": {
-          "type": "string",
-          "description": "the header (default: the item's header field, else Authorization) or the query parameter (required for query)",
-          "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$"
-        },
-        "prefix": {
-          "type": "string",
-          "description": "text before the secret in its header (default: 'Bearer ' for Authorization, else none)",
-          "pattern": "^[ -~]{0,64}$"
         },
         "headers": {
           "type": "object",

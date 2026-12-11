@@ -2,23 +2,30 @@
 the one HTTPS request and its masked answer (`agent_runner.vaultuse.web`).
 
 - the address is https on a host name or IPv4 address, without a user part or fragment;
-- the secret goes only to the origin the item names, in the place its kind allows, never twice;
-- every address the host resolves to is public, the request goes to the first one with the host as TLS server name;
-- a redirect is not followed, any status is an answer, and every form of the secret is masked before anything is cut.
+- the secret goes only to the origin the item names, in the place its owner named (the session at most chooses among
+  them), never twice;
+- every address the host resolves to is public, the request goes to the first one with the host as TLS server name,
+  with the process's TLS context;
+- the body is asked for and read as stored, so the read bound counts the bytes received;
+- a redirect is not followed, any status is an answer, and every form of the secret is masked before anything is cut;
+  no record of the HTTP client's logger holds a secret in flight.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import gzip
 import inspect
 import json
+import logging
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 import pytest
 
+from agent_runner import httpshare
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse import web
 from agent_runner.vaultuse.item import Opened
@@ -76,26 +83,17 @@ def test_anything_else_is_no_target(url: object) -> None:
 
 
 def test_the_rules_between_the_fields() -> None:
-    web.check(_params(method="POST", body="{}", place="header", name="X-Key", prefix="Token ", headers={"A": "b"}))
-    web.check(_params(place="query", name="key"))
+    web.check(_params(method="POST", body="{}", place="header", headers={"A": "b"}))
+    web.check(_params(place="query"))
     refused = _refused(
         web.check,
-        _params(
-            url="http://api.example.com",
-            body="x",
-            place="basic",
-            name="n",
-            prefix="p",
-            headers={"Host": "h", "Accept": "a", "accept": "b"},
-        ),
+        _params(url="http://api.example.com", body="x", headers={"Host": "h", "Accept": "a", "accept": "b"}),
     )
-    assert (refused.code, refused.pointers) == (
-        "params_invalid",
-        ["/params/url", "/params/body", "/params/name", "/params/prefix", "/params/headers"],
-    )
+    assert (refused.code, refused.pointers) == ("params_invalid", ["/params/url", "/params/body", "/params/headers"])
     assert _refused(web.check, _params(method="HEAD", body="")).pointers == ["/params/body"]
-    assert _refused(web.check, _params(place="query", prefix="p")).pointers == ["/params/prefix"]
     assert _refused(web.check, _params(headers={"Accept": "a", "ACCEPT": "b"})).pointers == ["/params/headers"]
+    # the device asks for the body as stored: the session cannot ask for a compressed one
+    assert _refused(web.check, _params(headers={"Accept-Encoding": "gzip"})).pointers == ["/params/headers"]
 
 
 @pytest.mark.parametrize(
@@ -124,22 +122,39 @@ def test_an_api_key_goes_as_a_bearer_header_by_default() -> None:
     assert KEY not in repr(prepared)
 
 
-def test_the_header_of_the_item_or_the_request() -> None:
-    item = Opened("item", "wg", "api_key", {"key": KEY, "url": ORIGIN, "header": "X-Api-Key"})
-    assert dict(web.prepare(_params(), item).headers) == {"X-Api-Key": KEY}
-    named = web.prepare(_params(name="X-Other", prefix="Key ", timeout_seconds=5), item)
-    assert (dict(named.headers), named.timeout) == ({"X-Other": f"Key {KEY}"}, 5.0)
-    assert dict(web.prepare(_params(name="authorization", prefix=""), API).headers) == {"authorization": KEY}
+def _api(**fields: str) -> Opened:
+    return Opened("item", "wg", "api_key", {"key": KEY, "url": ORIGIN, **fields})
 
 
-def test_an_api_key_in_the_query() -> None:
-    prepared = web.prepare(_params(place="query", name="api key"), API)
-    assert prepared.target.path == f"/v1/accounts?page=2&api+key={quote(KEY, safe='')}"
-    bare = web.prepare(_params(url=ORIGIN, place="query", name="k"), API)
+def test_the_owner_names_the_header_and_its_prefix() -> None:
+    item = _api(header="X-Api-Key")
+    prepared = web.prepare(_params(timeout_seconds=5), item)
+    assert (dict(prepared.headers), prepared.timeout) == ({"X-Api-Key": KEY}, 5.0)
+    assert dict(web.prepare(_params(), _api(header="X-Api-Key", prefix="Key ")).headers) == {"X-Api-Key": f"Key {KEY}"}
+    assert dict(web.prepare(_params(), _api(header="authorization")).headers) == {"authorization": f"Bearer {KEY}"}
+    assert dict(web.prepare(_params(), _api(prefix="Token ")).headers) == {"Authorization": f"Token {KEY}"}
+
+
+def test_the_owner_names_the_query_parameter() -> None:
+    item = _api(query="api_key")
+    prepared = web.prepare(_params(), item)  # the owner's only place
+    assert prepared.target.path == f"/v1/accounts?page=2&api_key={quote(KEY, safe='')}"
+    assert dict(prepared.headers) == {}
+    bare = web.prepare(_params(url=ORIGIN, place="query"), _api(query="k"))
     assert (bare.target.path, dict(bare.headers)) == (f"/?k={KEY}", {})
-    assert _refused(web.prepare, _params(place="query"), API).message == web.QUERY_NAME
-    double = _refused(web.prepare, _params(place="query", name="page"), API)
+    double = _refused(web.prepare, _params(), _api(query="page"))
     assert (double.code, double.message) == ("params_invalid", web.DOUBLE.format(where="query parameter"))
+
+
+def test_the_session_chooses_only_among_the_owners_places() -> None:
+    both = _api(header="X-Api-Key", query="key")
+    assert web.places(both.fields) == ("header", "query")
+    assert dict(web.prepare(_params(), both).headers) == {"X-Api-Key": KEY}  # header first
+    assert web.prepare(_params(place="query"), both).target.path.endswith(f"&key={KEY}")
+    for item, place, named in ((API, "query", "header"), (_api(query="key"), "header", "query")):
+        refused = _refused(web.prepare, _params(place=place), item)
+        assert (refused.code, refused.message) == ("params_invalid", web.PLACE_ITEM.format(places=named))
+    assert web.places(API.fields) == ("header",)
 
 
 def test_a_login_goes_as_basic_authentication() -> None:
@@ -156,7 +171,19 @@ def test_a_login_goes_as_basic_authentication() -> None:
     [
         (LOGIN, {"place": "header"}, "params_invalid", web.PLACE_KIND.format(kind="login", place="basic")),
         (LOGIN, {"headers": {"Authorization": "x"}}, "params_invalid", web.DOUBLE.format(where="header")),
-        (API, {"place": "basic"}, "params_invalid", web.PLACE_KIND.format(kind="api_key", place="header or query")),
+        (API, {"place": "basic"}, "params_invalid", web.PLACE_KIND.format(kind="api_key", place="header")),
+        (
+            Opened("i", "wg", "api_key", {"key": KEY, "url": ORIGIN, "query": "bad name"}),
+            {},
+            "not_found",
+            web.UNUSABLE_FIELD,
+        ),
+        (
+            Opened("i", "wg", "api_key", {"key": KEY, "url": ORIGIN, "prefix": "a\tb"}),
+            {},
+            "not_found",
+            web.UNUSABLE_FIELD,
+        ),
         (API, {"headers": {"AUTHORIZATION": "x"}}, "params_invalid", web.DOUBLE.format(where="header")),
         (Opened("i", "wg", "api_key", {"key": KEY}), {}, "rights_denied", web.NO_ORIGIN),
         (
@@ -214,6 +241,10 @@ METADATA = _v4(169, 254, 169, 254)
         (f"::ffff:{PUBLIC}", True),
         (_v4(224, 0, 0, 1), False),
         ("ff02::1", False),
+        (f"64:ff9b::{METADATA}", False),  # NAT64 reaches the IPv4 address it embeds
+        ("64:ff9b:1::1", False),
+        ("2002:a00:5::1", False),  # 6to4
+        (f"::{PUBLIC}", False),  # IPv4-compatible
     ],
 )
 def test_only_public_addresses(found: str, *, public: bool) -> None:
@@ -289,6 +320,7 @@ def test_the_request_goes_to_the_checked_address_with_the_host_as_server_name(mo
     assert str(request.url) == f"https://{PUBLIC}/v1/accounts?page=2"
     assert request.headers["host"] == "api.example.com"
     assert request.extensions["sni_hostname"] == "api.example.com"
+    assert request.headers["accept-encoding"] == "identity"
     assert (request.method, request.content) == ("POST", b'{"a": 1}')
     assert result["status"] == 201
     assert ["x-echo", "Bearer [hidden]"] in result["headers"]
@@ -296,6 +328,69 @@ def test_the_request_goes_to_the_checked_address_with_the_host_as_server_name(mo
     assert (result["masked"], result["truncated"]) == (3, False)
     assert result["body_bytes"] == len(json.dumps({"seen": f"Bearer {KEY}", "quoted": KEY}).encode())
     assert KEY not in json.dumps(result)
+
+
+def test_a_compressed_answer_is_never_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bound counts the bytes received: an answer in an encoding the device did not ask for is refused before its
+    body is read or decompressed (a small gzip body could unpack to far more than the bound)."""
+    bomb = gzip.compress(b"\0" * (4 * web.MAX_READ_BYTES))
+    address(monkeypatch, lambda _request: httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=bomb))
+    with pytest.raises(web.Failed) as failed:
+        _send(web.prepare(_params(), API))
+    assert (failed.value.code, failed.value.message) == ("upstream_error", web.ENCODED)
+    address(monkeypatch, lambda _request: httpx.Response(200, headers={"Content-Encoding": "Identity "}, content=b"ok"))
+    assert _send(web.prepare(_params(), API))["body"] == "ok"
+
+
+def test_the_bound_counts_the_bytes_received(monkeypatch: pytest.MonkeyPatch) -> None:
+    address(monkeypatch, lambda _request: httpx.Response(200, content=b"z" * (web.MAX_READ_BYTES + 10)))
+    result = _send(web.prepare(_params(), API))
+    assert (result["body_bytes"], result["truncated"]) == (web.MAX_READ_BYTES, True)
+
+
+def test_the_client_uses_the_process_tls_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    address(monkeypatch, lambda _request: httpx.Response(204))
+    seen: list[Any] = []
+    original = httpx.AsyncClient.__init__
+
+    def init(self: httpx.AsyncClient, **options: Any) -> None:
+        seen.append(options["verify"])
+        original(self, **options)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", init)
+    _send(web.prepare(_params(), API))
+    assert seen == [httpshare.tls_context(trust_env=False)]
+
+
+def test_no_record_of_the_client_logger_holds_a_secret_in_flight(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    logger = logging.getLogger("httpx")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        logger.info("HTTP Request: GET %s", request.url)  # as httpx logs a request, with its query
+        logger.info("another request")
+        return httpx.Response(204)
+
+    address(monkeypatch, handler)
+    with caplog.at_level(logging.INFO, logger="httpx"):
+        _send(web.prepare(_params(), _api(query="k")))
+        _send(web.prepare(_params(), _api(query="k")))
+    assert [record.getMessage() for record in caplog.records] == ["another request", "another request"]
+    assert dict(web._IN_FLIGHT) == {}
+    with caplog.at_level(logging.INFO, logger="httpx"):
+        logger.info("after the request: %s", KEY)  # nothing in flight: the filter drops nothing
+    assert caplog.records[-1].getMessage() == f"after the request: {KEY}"
+
+
+def test_a_secret_stays_in_flight_while_another_request_holds_it() -> None:
+    with web._in_flight(["a", "b"]), web._in_flight(["a"]):
+        assert dict(web._IN_FLIGHT) == {"a": 2, "b": 1}
+    assert dict(web._IN_FLIGHT) == {}
+    with web._in_flight(["a"]):
+        with web._in_flight(["a"]):
+            pass
+        assert dict(web._IN_FLIGHT) == {"a": 1}
 
 
 def test_another_port_and_an_ipv6_address(monkeypatch: pytest.MonkeyPatch) -> None:

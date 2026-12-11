@@ -62,7 +62,7 @@ KINDS = vault_format.KINDS
 TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env")
 FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "login": (frozenset({"password"}), frozenset({"username", "url"})),
-    "api_key": (frozenset({"key"}), frozenset({"header", "url"})),
+    "api_key": (frozenset({"key"}), frozenset({"header", "url", "query", "prefix"})),
     "mailbox": (
         frozenset({"imap_host", "imap_user", "imap_password", "email"}),
         frozenset({"imap_port", "smtp_host", "smtp_port"}),

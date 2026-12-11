@@ -579,8 +579,6 @@ TYPES: Mapping[str, TypeRules] = {
             "url": _text(1, web.MAX_URL),
             "method": _one_of(*web.METHODS),
             "place": _one_of(*web.PLACES),
-            "name": _matches(web.TOKEN_RE),
-            "prefix": _matches(re.compile(rf"[ -~]{{0,{web.MAX_PREFIX}}}")),
             "headers": web.headers_valid,
             "body": _text(0, web.MAX_REQUEST_BODY),
             "timeout_seconds": _range(1, web.MAX_TIMEOUT),
