@@ -1,5 +1,5 @@
 """The owner's Telegram account (`telegram.find`, `telegram.send`; ADR-904 stage S2b, rows 2d and 2e; 05-runner.md
-section 12.3c): the account of an opened vault item, the hub's hold, the MTProto client and what it reads and sends.
+section 12.3e): the account of an opened vault item, the hub's hold, the MTProto client and what it reads and sends.
 
 **The account** (`account`, from an opened item of kind `telegram_account`, `contracts/vault/telegram_account.json`):
 `api_id` (decimal), `api_hash` (32 hex digits) and `session` - the signed-in session in the StringSession form of the
@@ -32,7 +32,8 @@ messages (a member joined, a title changed) and empty messages are left out.
 Its length counts UTF-16 code units, as Telegram does (`utf16_length`, at most `MAX_TEXT`; the formal check refuses a
 longer one). A failure before the request left the device - no connection, the sign-in refused, the chat not found -
 is `NotSent`: nothing was sent. Once the request left, a connection that breaks or a time that runs out may have sent
-it, and that is said and never retried (`Unsure`).
+it, and the executor says so and never retries it (`UNSURE`). The forms of the fields and the formal checks live in
+`agent_runner.vaultuse.telegramform`, which imports no client library.
 
 **Failures** (`failure`): Telegram's refusals by their class and name - a signed-out or revoked session
 (`rights_denied`, sign in again), a chat that may not be written or read (`rights_denied`), an unknown chat, user or
@@ -43,12 +44,8 @@ message (`not_found`), a flood wait (`limit_exceeded`, with Telegram's seconds),
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
 import contextlib
-import ipaddress
 import re
-import struct
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -62,27 +59,19 @@ from agent_runner.crypto.encoding import format_time
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse import web
 from agent_runner.vaultuse.item import Opened
+from agent_runner.vaultuse.telegramform import API_HASH_RE, API_ID_RE, MAX_TEXT, session_address, utf16_length
 
-KIND = "telegram_account"
 TIMEOUT_SECONDS = 30
 """Transport bound of one operation's connection and requests (as the mail operations' 30 s per command)."""
-MAX_TEXT = 4096
-"""Telegram's longest message text (UTF-16 code units); a longer text of a message read is cut."""
-MAX_LIMIT = 50
-DEFAULT_LIMIT = 20
 MAX_DIALOGS = 100
 """The dialogs read to find a chat by an ID the client has not seen yet (Telegram answers at most 100 per request)."""
 MAX_ASK_AGAIN = 60
 """The longest wait before asking the hub again the contract allows (`retry_after_seconds`)."""
-API_ID_RE = re.compile(r"[1-9][0-9]{0,9}")
-API_HASH_RE = re.compile(r"[0-9a-f]{32}")
-SESSION_RE = re.compile(r"1[A-Za-z0-9_-]{340,380}={0,2}")
-CHAT_RE = re.compile(r"me|@[A-Za-z][A-Za-z0-9_]{3,31}|-?[1-9][0-9]{0,19}")
 CLIENT_OPTIONS: Mapping[str, Any] = {
     "receive_updates": False,
     "auto_reconnect": False,
     "connection_retries": 0,
-    "request_retries": 1,
+    "request_retries": 0,
     "flood_sleep_threshold": 0,
     "timeout": TIMEOUT_SECONDS,
 }
@@ -131,6 +120,21 @@ UNSURE = (
     " (telegram.find) before you send it again."
 )
 SLOW = "Telegram did not answer in time; nothing was changed. Try again later."
+GENERIC_ERRORS = frozenset(
+    {
+        "RPCError",
+        "InvalidDCError",
+        "BadRequestError",
+        "UnauthorizedError",
+        "ForbiddenError",
+        "NotFoundError",
+        "AuthKeyError",
+        "FloodError",
+        "ServerError",
+        "TimedOutError",
+    }
+)
+"""The library's classes of an error it does not know by name (`error_code` then reads the error's `message`)."""
 RPC_FAILURES = ((NOT_FOUND_ERRORS, "not_found", NO_CHAT), (TEXT_ERRORS, "params_invalid", TEXT))
 """Telegram's refusals by name that are no `upstream_error` (`failure`)."""
 NO_DECISION = (
@@ -157,51 +161,6 @@ class NotSent(Exception):
     def __init__(self, failed: CheckFailed) -> None:
         super().__init__(failed.code)
         self.failed = failed
-
-
-def find_check(params: Mapping[str, Any]) -> None:
-    """The rule between the fields of `telegram.find` (`agent_runner.operations.checks`, step 1): `query` and
-    `before_id` only with `chat` (`params_invalid` with pointers)."""
-    bad = [f"/params/{name}" for name in ("query", "before_id") if name in params and "chat" not in params]
-    query = params.get("query")
-    if isinstance(query, str) and any(ord(char) < 32 or ord(char) == 127 for char in query):
-        bad.append("/params/query")
-    if bad:
-        message = "telegram.find: query and before_id need a chat; no control character."
-        raise CheckFailed("params_invalid", pointers=bad, message=message)
-
-
-def send_check(params: Mapping[str, Any]) -> None:
-    """The rule of `telegram.send`'s text (`agent_runner.operations.checks`, step 1): at most `MAX_TEXT` UTF-16 code
-    units, no lone surrogate - a text Telegram could not take or UTF-8 could not carry (`params_invalid`)."""
-    text = str(params.get("text", ""))
-    if any(0xD800 <= ord(char) <= 0xDFFF for char in text) or utf16_length(text) > MAX_TEXT:
-        raise CheckFailed(
-            "params_invalid",
-            pointers=["/params/text"],
-            message=f"telegram.send: the text is at most {MAX_TEXT} UTF-16 code units, without a lone surrogate.",
-        )
-
-
-def utf16_length(text: str) -> int:
-    """The length of `text` in UTF-16 code units, as Telegram counts it."""
-    return len(text.encode("utf-16-le", "surrogatepass")) // 2
-
-
-def session_address(text: str) -> str | None:
-    """The server address of a StringSession text (module docstring), None for a text of another form."""
-    if SESSION_RE.fullmatch(text) is None:
-        return None
-    try:
-        raw = base64.urlsafe_b64decode(text[1:])
-    except (binascii.Error, ValueError):
-        return None
-    if len(raw) not in (263, 275):
-        return None
-    _dc, packed, port, key = struct.unpack(f">B{len(raw) - 259}sH256s", raw)
-    if port == 0 or not any(key):
-        return None
-    return ipaddress.ip_address(packed).compressed
 
 
 def account(found: Opened) -> Account:
@@ -233,6 +192,15 @@ def held(answer: Mapping[str, Any]) -> int | None:
     return again
 
 
+def error_code(error: errors.RPCError) -> str:
+    """Telegram's name of an error (`CHAT_WRITE_FORBIDDEN`): the library's class of a known error carries it in its
+    name (its `message` is the code class, `FORBIDDEN`), an unknown one in its `message`."""
+    name = type(error).__name__
+    if name in GENERIC_ERRORS:
+        return str(error.message)
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name.removesuffix("Error")).upper()
+
+
 def failure(error: Exception) -> CheckFailed:
     """The failure of an error of Telegram or of the client (module docstring); connection errors are the caller's."""
     if isinstance(error, errors.FloodWaitError):
@@ -241,7 +209,7 @@ def failure(error: Exception) -> CheckFailed:
         return CheckFailed("rights_denied", message=SIGNED_OUT)
     if not isinstance(error, errors.RPCError):
         return CheckFailed("not_found", message=NO_CHAT)  # the client's ValueError: an entity it cannot find
-    code = str(error.message)
+    code = error_code(error)
     if isinstance(error, errors.ForbiddenError) or code in REFUSED_ERRORS:
         return CheckFailed("rights_denied", message=FORBIDDEN.format(code=code))
     found = next(((kind, text) for names, kind, text in RPC_FAILURES if code in names), None)

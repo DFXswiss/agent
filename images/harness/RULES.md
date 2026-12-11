@@ -414,6 +414,17 @@ Operation types and parameter examples:
   SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
   `["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
   runs, and the key never enters the work VM. Reach production hosts only through the bastion and its rules.
+- `telegram.find` – read the task owner's own Telegram chats with the owner's account, an item of the agent vault
+  (kind `telegram_account`) that you never see: without `chat` the newest dialogs with their IDs; with `chat` (`me`,
+  `@username` or an ID of that list) its newest messages, older than `before_id`, containing `query`; `limit` at most
+  50. Only for an item whose policy names this task's workgroup, the task and the tool `telegram`:
+  `{"type": "telegram.find", "params": {"item": "0193002d-0000-7000-8000-0000000000c3", "chat": "@alice_example", "limit": 10}}`
+- `telegram.send` – send one plain-text message (at most 4096 characters, no formatting, optionally `reply_to` a
+  message ID) to a chat as the account's owner. A personal account writes only in its owner's own tasks; an account
+  whose owner asked to confirm every message answers `pending` until the owner confirmed it (within 15 minutes): tell
+  the person and do not request it again. Give every send an `idempotency_key`, so a repetition never sends twice; a
+  failure that says the message may have been sent is never repeated blindly - read the chat first:
+  `{"type": "telegram.send", "params": {"item": "0193002d-0000-7000-8000-0000000000c3", "chat": "@alice_example", "text": "Hello"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no

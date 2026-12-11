@@ -3688,6 +3688,36 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   device of an organization (ADR-538 section 6) that device holds the key in its runner process while the job runs -
   the residual of ADR-101 section S1d.
 
+### 12.3e The owner's Telegram account: `telegram.find`, `telegram.send` (ADR-904 stage S2b, decisions 8 and 13)
+
+`agent_runner.vaultuse.executors` (`telegram_find`, `telegram_send`), `vaultuse.telegram` (the client),
+`vaultuse.telegramform` (the forms, without the client library):
+- **Which item**: `item` names a vault item of kind `telegram_account` (the app's `api_id`, `api_hash` and a signed-in
+  MTProto session). **The hub decides** (rule E-76): the device asks the use route of §12.3b with the tool `telegram`
+  and the operation (`operation_id`) - refusals as there (`rights_denied` with the reason's sentence, `not_found`,
+  `hub_unreachable` retryable; `rate` is `limit_exceeded`); while the answer names `held_until` the device sends
+  nothing and asks again after the hub's `retry_after_seconds` (1-60; `agent_hub.vault.telegram.ASK_AGAIN_SECONDS`);
+  an answer of the tool without `held_until`, or one that holds without a valid `retry_after_seconds`, is
+  `upstream_error` with `decision_missing` (never a schedule of the device's own, ADR-820 §4).
+- **Before anything connects** (at the first answer, before a hold is waited for): the fields of the item - `api_id`
+  decimal, `api_hash` 32 hex digits, the session decoded (version `1`, data centre, address, port, a key that is not
+  all zero; `not_found` with the remedy otherwise) - and the session's address a public internet address
+  (`web.public`, as a web request; `rights_denied` otherwise).
+- **Mechanics**: Telethon (pinned, `pyproject.toml`), without updates, reconnects, own retries or flood sleeps
+  (`vaultuse.telegram.CLIENT_OPTIONS`), 30 s for the connection and the requests; a chat is `me`, `@username` (resolved
+  by Telegram) or an ID the newest 100 dialogs teach the client; a find answers at most 50 dialogs or messages (service
+  messages left out, texts cut to 4096 UTF-16 code units, `truncated`); a send is one plain-text message without
+  formatting or link preview.
+- **Failures**: a signed-out or revoked session `rights_denied` (the owner signs in again with `agent-platform vault
+  telegram --id`), a chat the account may not read or write `rights_denied`, an unknown chat `not_found`, Telegram's
+  flood wait `limit_exceeded` (its seconds named), a text Telegram refuses `params_invalid`, any other refusal
+  `upstream_error` with Telegram's error code; no connection `timeout` (retryable: nothing left the device, for a
+  find also a time that ran out); for a send, a connection that broke or a time that ran out after the request left
+  `timeout` without a retry ("it may have been sent"), and a `telegram.send` found `executing` after a restart ends
+  `timeout` without a retry (`pipeline.INTERRUPTED_TEXTS`).
+- **Audit**: the outbox item `audit` `vault.telegram` (target the item) with `{operation_id, scope, action, count,
+  result}` for every outcome after the item was opened - never a chat, a name, a username, a phone number or a text.
+
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
 `agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:

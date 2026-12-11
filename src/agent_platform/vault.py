@@ -37,6 +37,15 @@ plain value into its output, a log or an error (ADR-101 decision 5).
   never on by itself, E-11).
 - `vault confirm --id --session`: confirm one session of the released task for SSH forwarding while the release asks
   for it (the hub keeps the newest 16 confirmations of a release; a new release starts without any).
+- `vault telegram --name [--purpose] [--tag]... [--wg|--org] | --id` (ADR-904 stage S2b): the one-time sign-in of the
+  owner's Telegram account on this computer (`agent_platform.telegramlogin`: api_id, api_hash, phone number, then the
+  code Telegram sends and the two-step password where the account has one, one per line on stdin), stored as a new
+  item of kind `telegram_account` or as the new fields of one (`--id`, sign in again); sessions then use it with
+  `telegram.find` and `telegram.send` once its policy allows the tool `telegram`.
+- `vault send --id [--confirm]`: the owner's confirmation per message of `telegram.send` with the item, on or off
+  (ADR-904 decision 8; `PUT /v1/vault/items/{id}/send`); `vault held` lists the sends the hub holds for the user with
+  their chat and text, opened from the operation's sealed parameters and verified (`null` when none opens); `vault
+  decide --operation [--deny]` sends or declines one (`PUT /v1/vault/items/{id}/confirmations/{operation}`).
 
 After a rotation of the user's `CK` (`credentials rotate`, `credkey.FURTHER`) `reseal_personal` seals every personal
 item again under the new epoch (`vault_resealed`, `vault_rewrap_error`), and re-signs every personal item a replaced
@@ -69,10 +78,11 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WRITE
 from agent_runner.crypto.log.verify import VerifiedLog
+from agent_runner.vaultuse import telegramform
 
 CRED, WG, ORG = vault_format.SCOPES
 KINDS = vault_format.KINDS
-TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file")
+TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file", "telegram")
 MAX_VM_MINUTES = 480
 """The longest release of an item into the VMs of a task (ADR-904 decision 3; `agent_hub.vault.store`)."""
 FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
@@ -86,10 +96,17 @@ FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "totp": (frozenset({"seed"}), frozenset({"digits", "period", "algorithm"})),
     "certificate": (frozenset({"certificate"}), frozenset({"private_key", "chain"})),
     "secure_note": (frozenset({"text"}), frozenset()),
+    "telegram_account": (frozenset({"api_id", "api_hash", "session"}), frozenset()),
 }
 """The required and the optional fields of each kind (`contracts/vault/<kind>.json`)."""
 NUMBERS = {"imap_port": (1, 65535), "smtp_port": (1, 65535), "digits": (6, 8), "period": (1, 3600)}
 """The fields that are integers, with their bounds; every other field is a text of 1 to `MAX_FIELD` characters."""
+PATTERNS = {
+    "api_id": telegramform.API_ID_RE,
+    "api_hash": telegramform.API_HASH_RE,
+    "session": telegramform.SESSION_RE,
+}
+"""The text fields of a fixed form (`telegram_account`, ADR-904 stage S2b): their patterns of the contract."""
 MAX_FIELD = 16384
 NAME_RE = re.compile(r"[ -~]{1,120}")
 TAG_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
@@ -115,6 +132,8 @@ def _field(name: str, value: object) -> bool:
     if name in NUMBERS:
         low, high = NUMBERS[name]
         return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+    if name in PATTERNS:
+        return isinstance(value, str) and PATTERNS[name].fullmatch(value) is not None
     return isinstance(value, str) and 0 < len(value) <= MAX_FIELD
 
 
@@ -551,6 +570,115 @@ def confirm(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     return {"item_id": item_id, "vm": answer.get("vm")}
 
 
+# --- the owner's Telegram account (ADR-904 stage S2b) ---
+
+MESSAGE_FIELDS = ("chat", "text", "reply_to")
+
+
+def telegram(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """`vault telegram`: sign in to the owner's Telegram account on this computer (`agent_platform.telegramlogin`) and
+    store it as a new `telegram_account` item (`--name`, as `vault add`) or as the new fields of one (`--id`, as
+    `vault rotate`); the fields are never printed."""
+    if (args.id is None) == (args.name is None) or (args.id is not None and (args.wg or args.org or args.tag)):
+        raise PlatformError("invalid_argument", reason="telegram")
+    from agent_platform import telegramlogin  # noqa: PLC0415 - the client library loads only for this command
+
+    if args.id is not None:
+        item_id = uuid_argument(args.id)
+        header, body = _verified(account, fetch(account, item_id))
+        body.clear()
+        if str(header["kind"]) != telegramform.KIND:
+            raise PlatformError("invalid_argument", reason="kind")
+    else:
+        found = collection(account, args)
+    fields = telegramlogin.sign_in(context)
+    if args.id is not None:
+        return _replaced(account, item_id, fields)
+    body: dict[str, Any] = {"name": args.name, "fields": fields}
+    if args.purpose is not None:
+        body["purpose"] = args.purpose
+    if args.tag:
+        body["tags"] = list(args.tag)
+    if not valid_body(telegramform.KIND, body):
+        raise PlatformError("invalid_argument", reason="item")
+    stored = _seal_put(account, found, (uuid7(), telegramform.KIND), body, version=0, expires=None)
+    body.clear()
+    if stored is None:
+        raise PlatformError("hub_refused", hub_error="version_conflict")
+    return {**stored, "kind": telegramform.KIND, "name": args.name, "scope": found.scope, "scope_id": found.scope_id}
+
+
+def _verified(account: Account, meta: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The header and body of an item that opens, `unverified` with its code otherwise (as `rotate`)."""
+    try:
+        return open_item(account, meta)
+    except Unverifiable as error:
+        raise unverified(error.code) from None
+
+
+def _replaced(account: Account, item_id: str, fields: dict[str, str]) -> dict[str, Any]:
+    """The item's fields replaced and sealed as version + 1 (as `rotate`; one retry after a concurrent write)."""
+    for _attempt in range(2):
+        meta = fetch(account, item_id)
+        header, body = _verified(account, meta)
+        body["fields"] = dict(fields)
+        version = int(str(header["version"]))
+        item = (item_id, telegramform.KIND)
+        stored = _seal_put(account, _from_meta(meta), item, body, version=version, expires=meta.get("expires_at"))
+        body.clear()
+        if stored is not None:
+            return stored
+    raise PlatformError("hub_refused", hub_error="version_conflict")
+
+
+def send(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    """`vault send --id [--confirm]`: the owner's confirmation per message of `telegram.send` with the item, on (every
+    send then waits for this user) or off (ADR-904 decision 8; optional, never on by itself, E-11)."""
+    item_id = uuid_argument(args.id)
+    answer = account.call("PUT", f"/v1/vault/items/{segment(item_id)}/send", {"confirm": bool(args.confirm)})
+    return {"item_id": item_id, "send": answer.get("send")}
+
+
+def _message(account: Account, held: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The chat, text and reply of a held send, opened from its operation's sealed parameters in the task's events and
+    verified (`tasks.open_verified`, as `mailbox confirmations` of stage S2a); None when none opens."""
+    from agent_platform.reader import scope_events  # noqa: PLC0415 - only the held sends read the events
+    from agent_platform.tasks import open_verified  # noqa: PLC0415
+
+    org, wg, task, ref = (str(held[key]) for key in ("org_id", "wg_id", "task_id", "operation_id"))
+    for event in scope_events(account, wg, {"kinds": "operation.params", "task": task, "ref": ref}):
+        opened = open_verified(account, org, wg, event)
+        body = None if opened is None or opened.get("task") != task else opened.get("body")
+        if not isinstance(body, dict) or body.get("operation_id") != ref or body.get("type") != "telegram.send":
+            continue
+        params = body.get("params")
+        if isinstance(params, dict) and params.get("item") == held.get("item_id"):
+            return {name: params[name] for name in MESSAGE_FIELDS if name in params}
+    return None
+
+
+def _held(account: Account) -> list[dict[str, Any]]:
+    answer = account.call("GET", "/v1/me/vault-confirmations")
+    return [entry for entry in rows_of(answer, "confirmations") if isinstance(entry, dict)]
+
+
+def held(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
+    """`vault held`: the sends the hub holds for the user's confirmation, each with its message (chat and text)."""
+    return {"confirmations": [{**entry, "message": _message(account, entry)} for entry in _held(account)]}
+
+
+def decide(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    """`vault decide --operation [--deny]`: send (or decline) one held message; the answer names it again."""
+    operation = uuid_argument(args.operation)
+    found = next((entry for entry in _held(account) if entry.get("operation_id") == operation), None)
+    if found is None:
+        raise PlatformError("not_found")
+    message = _message(account, found)
+    path = f"/v1/vault/items/{segment(str(found['item_id']))}/confirmations/{segment(operation)}"
+    answer = account.call("PUT", path, {"allow": not args.deny})
+    return {"confirmation": answer.get("confirmation"), "message": message}
+
+
 def _collection_options(sub: Any) -> None:
     sub.add_argument("--wg", help="the collection of this workgroup (default: your personal collection)")
     sub.add_argument("--org", help="the collection of this organization")
@@ -649,3 +777,49 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--id", required=True)
     sub.add_argument("--session", required=True, help="a session of the task the item is released for")
+    sub = tree.command(
+        group,
+        "telegram",
+        telegram,
+        "sign in to your Telegram account once and store it as an item (api_id, api_hash, phone, code on stdin)",
+        writes=True,
+        example="agent-platform vault telegram --name telegram",
+        words="tresor telegram konto anmelden code nachrichten vault telegram account sign in login messages",
+        then="agent-platform vault policy --id <item_id> --wg <wg_id> --tool telegram",
+    )
+    sub.add_argument("--id", help="sign in again into this telegram_account item (instead of --name)")
+    sub.add_argument("--name", help="a new item of this name, 1 to 120 printable characters")
+    sub.add_argument("--purpose", help="what it is for (up to 500 characters)")
+    sub.add_argument("--tag", action="append", help="a tag [a-z0-9][a-z0-9_-]{0,31} (repeatable, up to 20)")
+    _collection_options(sub)
+    sub = tree.command(
+        group,
+        "send",
+        send,
+        "every Telegram message sent with an account item waits for your confirmation (--confirm), or not",
+        writes=True,
+        example="agent-platform vault send --id <item_id> --confirm",
+        words="tresor telegram senden bestätigen nachricht vault telegram send confirm message",
+    )
+    sub.add_argument("--id", required=True)
+    sub.add_argument("--confirm", action="store_true", help="each telegram.send waits for you (without: off)")
+    tree.command(
+        group,
+        "held",
+        held,
+        "the Telegram messages sessions want to send that wait for your confirmation, with chat and text",
+        example="agent-platform vault held",
+        words="tresor telegram offene nachrichten bestätigungen vault held pending messages confirmations",
+        then="agent-platform vault decide --operation <operation_id>",
+    )
+    sub = tree.command(
+        group,
+        "decide",
+        decide,
+        "send a held Telegram message (or --deny: do not send it)",
+        writes=True,
+        example="agent-platform vault decide --operation <operation_id>",
+        words="tresor telegram nachricht senden ablehnen vault decide send deny message",
+    )
+    sub.add_argument("--operation", required=True, help="the telegram.send operation of vault held")
+    sub.add_argument("--deny", action="store_true", help="decline the message: it is not sent")

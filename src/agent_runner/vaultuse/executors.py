@@ -1,5 +1,5 @@
 """Executors of `web.request` (ADR-101 decision 2, ADR-904 stage S1b; 05-runner.md section 12.3b) and of
-`telegram.find` and `telegram.send` (ADR-904 stage S2b; 05-runner.md section 12.3c) (`<area>/executors.py:EXECUTORS`).
+`telegram.find` and `telegram.send` (ADR-904 stage S2b; 05-runner.md section 12.3e) (`<area>/executors.py:EXECUTORS`).
 
 **Telegram**: the device asks the hub for the `telegram_account` item with the tool `telegram` and the operation; the
 hub decides (rule E-76) and may hold a `telegram.send` for the owner's confirmation - the device then sends nothing and
@@ -32,7 +32,7 @@ from typing import Any
 from telethon import errors
 
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
-from agent_runner.vaultuse import item, telegram, web
+from agent_runner.vaultuse import item, telegram, telegramform, web
 
 TOOL = "web_request"
 """The tool of the item's policy (`agent_hub.vault.store.TOOLS`)."""
@@ -88,7 +88,7 @@ async def web_request(ctx: OperationContext) -> dict[str, Any]:
 # --- the owner's Telegram account (ADR-904 stage S2b) ---
 
 TELEGRAM_TOOL = "telegram"
-TELEGRAM_KINDS = frozenset({telegram.KIND})
+TELEGRAM_KINDS = frozenset({telegramform.KIND})
 TELEGRAM_WORDS = item.Words(
     reasons={
         **item.REASONS,
@@ -158,7 +158,7 @@ async def telegram_find(ctx: OperationContext) -> dict[str, Any]:
     """`telegram.find`: the owner's dialogs, or the messages of one chat (`telegram` module docstring)."""
     params = ctx.params
     found = await _telegram_account(ctx)
-    limit = int(params.get("limit", telegram.DEFAULT_LIMIT))
+    limit = int(params.get("limit", telegramform.DEFAULT_LIMIT))
     try:
         async with telegram.connected(found) as client, asyncio.timeout(telegram.TIMEOUT_SECONDS):
             if "chat" not in params:
