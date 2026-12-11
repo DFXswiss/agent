@@ -320,7 +320,12 @@ def test_a_zone_a_day_and_a_duration_of_a_text() -> None:
 
 def test_a_zone_name_out_of_form_never_reaches_the_zone_database(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[str] = []
-    monkeypatch.setattr(querydays, "ZoneInfo", lambda name: asked.append(name) or UTC)
+
+    def recorded(name: str) -> Any:
+        asked.append(name)
+        return UTC
+
+    monkeypatch.setattr(querydays, "ZoneInfo", recorded)
     for name in ("", "../etc/passwd", "/etc/localtime", "Europe//Zurich", "Europe/Zurich/", "x" * 33, "a/b/c/d/e"):
         assert querydays.zone_of(name) is None
     assert asked == []

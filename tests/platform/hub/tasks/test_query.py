@@ -520,7 +520,12 @@ def test_the_days_of_a_query_are_the_days_of_the_requests_zone(desk: Desk) -> No
 def test_a_zone_name_out_of_form_never_reaches_the_zone_database(monkeypatch: pytest.MonkeyPatch) -> None:
     """The form of the name is checked before the zone database is asked: no path, no empty part, no long text."""
     asked: list[str] = []
-    monkeypatch.setattr(days, "ZoneInfo", lambda name: asked.append(name) or UTC)
+
+    def recorded(name: str) -> Any:
+        asked.append(name)
+        return UTC
+
+    monkeypatch.setattr(days, "ZoneInfo", recorded)
     for name in ("", "../etc/passwd", "/etc/localtime", "Europe//Zurich", "Europe/Zurich/", "x" * 33, "a/b/c/d/e"):
         with pytest.raises(HubError) as refused:
             days.zone_of(name)
