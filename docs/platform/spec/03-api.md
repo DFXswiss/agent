@@ -59,7 +59,8 @@ the Cloudflare Access service token in front of the log store, sent as `CF-Acces
 URL and password, otherwise the hub does not start. `COMMIT` (the full SHA of the commit the hub image was built from,
 set in the image from its build argument, never in the environment file of a host): reported by `GET /v1/health`
 (§4.1); the one setting that never stops the start - unset or anything but 40 hex characters is reported as
-`unknown`. Any other `AGENT_HUB_*` name is refused (`AGENT_HUB_TEST_*` belongs to the test suites).
+`unknown`. A hub from before `COMMIT` refuses it like any unknown name, so an environment's image build sets it only
+once the environment's branch contains it (`../runbooks/platform-release.md` §0.1). Any other `AGENT_HUB_*` name is refused (`AGENT_HUB_TEST_*` belongs to the test suites).
 
 **Runner downloads (ADR-074 §7).** `GET /downloads/runner/{name}` (anon, outside `/v1/` like `/agents.md` and
 `/build-manifest.json`, not in `contracts/api/INDEX.json`) serves the files of `<DOWNLOADS_DIR>/runner/` unchanged; the

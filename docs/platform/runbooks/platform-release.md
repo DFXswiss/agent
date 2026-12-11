@@ -58,6 +58,14 @@ build, not of the hub - the hub serves normally, and the image build of the stac
 the same on every environment and release and says nothing about the commit; the `commit` of `/build-manifest.json`
 describes the web files, not the running hub process.
 
+**Order of the image build change, per environment.** A hub from before the setting `AGENT_HUB_COMMIT` refuses it like
+every unknown `AGENT_HUB_*` name and does not start (`… is not a hub setting`); step 2 does not see it (`migrate` reads
+no hub settings), so step 6 turns red and, after an applied migration, the restore of step 3 loses the writes since
+then. The image build of an environment therefore sets `AGENT_HUB_COMMIT` only once the environment's branch contains
+the setting: DEV after its merge into `develop`, STG and production only after their release pull requests brought it
+to `staging` and `main`. The image build of each environment changes on its own, never all three at once. A release
+back to a commit from before the setting needs the image build without it.
+
 ## 1. What one release does
 
 The table shows the release command, which still names a hub column: where the hub of an environment releases by
