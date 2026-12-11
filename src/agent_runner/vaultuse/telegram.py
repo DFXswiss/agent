@@ -111,7 +111,9 @@ FLOOD = "Telegram asks the account to wait {seconds} seconds before the next req
 TEXT = "Telegram refused the message's text ({code}); nothing was sent."
 REFUSED = "Telegram refused the request ({code}); nothing was read or sent."
 NOT_REACHED = "Telegram could not be reached; nothing was read or sent. Try again later."
-SERVER_FAILED = "Telegram failed internally before the request was carried out; nothing was read or sent. Try again later."
+SERVER_FAILED = (
+    "Telegram failed internally before the request was carried out; nothing was read or sent. Try again later."
+)
 READ_SERVER_FAILED = "Telegram failed internally while answering; nothing was changed. Try again later."
 MIGRATED = (
     "Telegram asks the account to move to another data centre, which the platform does not do for an account of the"
