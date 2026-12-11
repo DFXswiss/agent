@@ -252,6 +252,14 @@ RULES: tuple[TableRule, ...] = (
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
     TableRule("session_release", SESSION_ROWS, append_only=True),
+    # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
+    # append-only log of the decisions with their candidates; no foreign key, by their session and organization
+    TableRule("session_access", SESSION_ROWS),
+    TableRule("access_decision", ORG_ROWS, append_only=True),
+    # what the org's sessions observed of their model accesses and the limits the hub keeps from it (ADR-818 section
+    # 6): the append-only record of the observations, and the limits with their ends
+    TableRule("access_observation", ORG_ROWS, append_only=True),
+    TableRule("access_limit", ORG_ROWS),
     TableRule("vm", "wg_id = ANY(%(wgs)s) OR (wg_id IS NULL AND device_id = ANY(%(devices)s))"),
     TableRule("operation", ORG_ROWS),
     TableRule("operation_transition", OPERATION_ROWS, append_only=True),

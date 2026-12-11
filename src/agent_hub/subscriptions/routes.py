@@ -3,7 +3,7 @@
 | Route | Right |
 |---|---|
 | `GET /v1/me/subscriptions` | `user`: own subscriptions with reading and state (`store.rows_for`), `shared` (ADR-703) |
-| `GET /v1/me/subscriptions/usage` | `user`: who used how much of the own subscriptions (`usage.answer`, ADR-103) |
+| `GET /v1/me/subscriptions/usage` | `user`: who used how much (`usage.answer`, ADR-103, ADR-896) |
 | `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary`, ADR-091 §3e) |
 | `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour (`hours.answer`, SUB-HOURS) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
@@ -54,6 +54,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
+from agent_hub.models import occasions
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
@@ -118,6 +119,15 @@ async def _after(context: HubContext, change: records.Change, owner: UUID, accou
     await publish_rows_async(context, account)
 
 
+async def _decide_again(context: HubContext, owner: UUID, record_id: UUID) -> None:
+    """A further subscription was stored or removed: the hub decides the model access again for the sessions on it,
+    of its owner and those that wait where it is released (ADR-818 section 6; `agent_hub.models.occasions.credential`).
+    The record carries the sealed use, so this is also the occasion of a release that changed (ADR-788 section 4).
+    Called after the commit of the record's write, in a transaction of its own: the write holds the lock of the audit
+    chain, and a decision locks task rows first (`occasions.credential_stored`)."""
+    await asyncio.to_thread(occasions.credential_stored, context, owner, KIND, context.clock(), record=record_id)
+
+
 def _primary(connection: Any, record_id: UUID) -> bool:
     found = records.load_identity(connection, record_id, KIND)
     return found is not None and found.primary
@@ -152,7 +162,12 @@ async def get_subscriptions_usage(
     user, now = user_id(principal), context.clock()
     name, fixed = usage.checked(period, since, until, now)
     narrow = usage.narrowed(session, task)
-    return await _in_transaction(context, lambda c: usage.answer(c, user, name, fixed, now, narrow=narrow))
+
+    def work(connection: Any) -> dict[str, Any]:
+        platform = platform_state(connection, context.config.platform_root_key)
+        return usage.answer(connection, user, name, fixed, now, narrow=narrow, platform=platform)
+
+    return await _in_transaction(context, work)
 
 
 @router.get(
@@ -168,7 +183,12 @@ async def get_subscriptions_usage_hours(
 ) -> dict[str, Any]:
     user = user_id(principal)
     query = hours.checked(since, until, minute, context.clock())
-    return await _in_transaction(context, lambda c: hours.answer(c, user, query))
+
+    def work(connection: Any) -> dict[str, Any]:
+        platform = platform_state(connection, context.config.platform_root_key)
+        return hours.answer(connection, user, query, platform)
+
+    return await _in_transaction(context, work)
 
 
 @router.get("/v1/me/subscriptions/summary", auth="browser", right="user", read_resource="me.subscriptions.summary")
@@ -184,10 +204,11 @@ async def get_subscriptions_summary(
     step: str | None = None,
     ahead: str | None = None,
 ) -> dict[str, Any]:
+    # `skip` and `unloaded` of older clients stay declared - the pipeline refuses an undeclared parameter, and such a
+    # client must keep its page - but are never read (owner rule 2026-12-10: no client verdict changes a figure)
+    del skip, unloaded
     user, now = user_id(principal), context.clock()
     params = {
-        "skip": skip,
-        "unloaded": unloaded,
         "names": names,
         "since": since,
         "until": until,
@@ -231,10 +252,12 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         )
         if body.use is not None:
             store.set_use(connection, record_id, user, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
-        return change, account_change(connection, user, "credential_changed", now, target=KIND)
+        account = account_change(connection, user, "credential_changed", now, target=KIND)
+        return change, account
 
     change, account = await _in_transaction(context, work)
     await _after(context, change, user, account)
+    await _decide_again(context, user, record_id)
     return {"version": change.version}
 
 
@@ -248,10 +271,12 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         change = records.delete_identity(
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
-        return change, account_change(connection, user, "credential_changed", now, target=KIND)
+        account = account_change(connection, user, "credential_changed", now, target=KIND)
+        return change, account
 
     change, account = await _in_transaction(context, work)
     await _after(context, change, user, account)
+    await _decide_again(context, user, record_id)
     return {}
 
 
@@ -316,7 +341,7 @@ async def put_device_subscription(
         if not allowed or not is_eligible(connection, device, owner_id):
             raise HubError("forbidden")
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
-        return records.put_identity(
+        change = records.put_identity(
             connection,
             owner=records.Owner(owner_id, records.USER),
             record_id=record_id,
@@ -327,7 +352,9 @@ async def put_device_subscription(
             root_key=context.config.platform_root_key,
             kind=KIND,
         )
+        return change
 
     change = await _in_transaction(context, work)
-    notices.hint_devices(change.devices, owner_id)
+    await _after(context, change, owner_id, [])
+    await _decide_again(context, owner_id, record_id)
     return {"version": change.version}

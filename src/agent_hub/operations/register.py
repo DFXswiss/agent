@@ -64,9 +64,15 @@ registration runs in one transaction:
    `steps.on_behalf_of`, ADR-083 section 2, ADR-636 -, its `agent_profile` the snapshot of `child_profile`, ADR-094
    section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
    named a `child_profile` the child's effective profile (`child_profile`); `child_elsewhere: true` when the hub placed
-   the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`). A
-   `subagent.request` naming a `github_identity` passes the feature gate of the org first (`409 peer_outdated`, nothing
-   stored).
+   the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`). The
+   hub decides the model access of the child in the same transaction, for the model the registration names
+   (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
+   announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
+   while the hub made no decision) -, and with it `child_model` `{model_id, required}`: the model the hub decided that
+   access for - the registration's, else the task's, both required, else the owner's default -, so the child's runner
+   starts it on that model and as a required one where the hub says so, also when the request named none (ADR-641
+   section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org first (`409
+   peer_outdated`, nothing stored).
 
 5a. A `test.run` registered with `workspace_copy` (ADR-631 section 8, `agent_hub.handover.runs`): the copy is checked
    with the session (`400 request_invalid` at `/workspace_copy`) only for a new operation - a repeated registration
@@ -94,14 +100,16 @@ from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
-from agent_hub.auth.fields import B64u32, Strict, Uuid7
+from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
+from agent_hub.device.features import MODEL_ACCESS_ORDER, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.github import identities
 from agent_hub.handover import runs
+from agent_hub.models import access
 from agent_hub.operations import children, dedupe, limits, remote
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
@@ -160,6 +168,9 @@ class RegistrationRequest(Strict):
     github_identity: Uuid7 | None = None
     triggered_by: Uuid7 | None = None
     child_profile: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,39}$")] | None = None
+    child_model: ModelId | None = None
+    """For `subagent.request`: the model the request asked for (ADR-818 section 5); the hub decides the child's access
+    for it as a required model."""
     person_request: requests.PersonRequest | None = None
     workspace_copy: WorkspaceCopy | None = None
 
@@ -242,9 +253,12 @@ def _answer(
     child: UUID | None,
     *,
     with_profile: bool = False,
+    with_access: bool = False,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
-    named one (an older runner never does and would not know the field)."""
+    named one (an older runner never does and would not know the field), `child_access` (the child's access order,
+    null without a decision) and `child_model` (the model that order was decided for and whether it is required,
+    `access.model_of`) only with `with_access`: for a device whose runner obeys the orders."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
         body["error_code"] = error_code
@@ -266,6 +280,10 @@ def _answer(
         if with_profile:
             found = profiles.effective(connection, child)
             body["child_profile"] = None if found is None else found.as_json()
+        if with_access:
+            body["child_access"] = access.orders(connection, [child]).get(str(child))
+            # the model that order was decided for: the child starts on it, required where the hub says so
+            body["child_model"] = access.model_of(connection, child)
     return body
 
 
@@ -291,7 +309,7 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
     row = _one(
         connection,
         "SELECT session_id, task_id, wg_id, type, created_at, dedupe_epoch, dedupe_tag, params_event_id, duplicate_of,"
-        " github_identity, triggered_by FROM hub.operation WHERE id = %s",
+        " github_identity, triggered_by, device_id FROM hub.operation WHERE id = %s",
         (operation,),
     )
     decision = _one(
@@ -335,7 +353,15 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
     child = children.child_of(connection, operation)
-    body = _answer(connection, decision[0], decision[1], row[8], child, with_profile=request.child_profile is not None)
+    body = _answer(
+        connection,
+        decision[0],
+        decision[1],
+        row[8],
+        child,
+        with_profile=request.child_profile is not None,
+        with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
+    )
     captured = requests.request_task(connection, operation)
     if captured is not None:
         body["request_task_id"] = str(captured)
@@ -667,13 +693,20 @@ def register(
                     profile_model.Profile, profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
                 ),
             ),
+            requested_model=request.child_model,
             capacity_move=capacity_move,
         )
         if state == "accepted" and request.type == SUBAGENT_REQUEST
         else None
     )
     outcome.body = _answer(
-        connection, state, error_code, duplicate_of, child, with_profile=request.child_profile is not None
+        connection,
+        state,
+        error_code,
+        duplicate_of,
+        child,
+        with_profile=request.child_profile is not None,
+        with_access=announced(connection, device, MODEL_ACCESS_ORDER),
     )
     _announce_executor(outcome, executor)
     if copy is not None:

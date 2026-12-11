@@ -226,9 +226,10 @@ describe('carry over', () => {
     expect(carried.sessions[1]!.latest).toBeNull();
     expect(carried.summary).toEqual({ ...SUMMARY, unassigned: 2 });
     expect(carryOver(null, read)).toBe(read);
-    // an entity the old overview did not have, and one whose newest sample aged out at the hub
+    // an entity the old overview did not have, and one whose newest sample aged out at the hub: the read is shown as
+    // it is, the hub no longer reports a sample (owner rule 2026-12-10)
     const fresh = parseOverview({ ...body, vms: [], devices: [{ ...body.devices[0], latest: null }] });
-    expect(carryOver(old, fresh).devices[0]!.latest!.ts).toBe(iso(T0 + 15_000));
+    expect(carryOver(old, fresh).devices[0]!.latest).toBeNull();
     expect(carryOver(parseOverview({ ...body, sessions: [] }), read).sessions[0]!.latest!.ts).toBe(iso(T0 + 30_000));
   });
 

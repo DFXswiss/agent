@@ -22,12 +22,12 @@
 // - Last the link "Go to your AI subscriptions": the subscriptions are shown in one place only, the overview of the
 //   category "AI subscriptions" (rule E-61, ADR-642; until then the card "My subscriptions" repeated it here).
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { refreshAcross } from '../../../core/attention/load';
 import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
-import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
@@ -72,6 +72,11 @@ export function HomeScreen() {
     () => (subscriptions.rows === null ? null : withFiles(subscriptions.rows, summary.summary)),
     [subscriptions.rows, summary.summary],
   );
+  // the tile's count of them is the hub's (`subscription_requests` of the counters over every org): read it again
+  // whenever the list reloads, so tile and list follow the same reads (owner rule 2026-12-10)
+  useEffect(() => {
+    if (subscriptions.rows !== null) refreshAcross(app.tasks);
+  }, [app, subscriptions.rows]);
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -104,8 +109,9 @@ export function HomeScreen() {
   const wgName = (id: string) =>
     directory.workgroups.get(id) ?? (id === state.defaultWg ? t('home.wg.default') : t('home.wg.unnamed'));
   const list = tileList(show, userId, now);
-  // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile
-  const requests = owned === null ? 0 : ownerRequests(owned).length;
+  // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile – the
+  // number is the hub's, from the database (owner rule 2026-12-10), never a count of the rows this browser opened
+  const requests = across?.subscription_requests ?? 0;
   // the tile counts every org, the list only this one: where they differ the list names the split right at its head
   // (the subscriptions stand in both, so they count on both sides)
   const split = tileSplit(show, org, across, show === 'decision' ? requests : 0);

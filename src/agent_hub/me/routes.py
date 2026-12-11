@@ -46,9 +46,11 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
+from agent_hub.models import occasions
 from agent_hub.models.allowed import check
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.push.store import unread as unread_count
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
 
 router = HubRouter()
@@ -67,6 +69,8 @@ class BundlePut(Strict):
 
 DEFAULT_FALLBACK = (False, True)
 """`(own_to_dfx, operator_to_platform)` without stored settings (ADR-081 section 1)."""
+DEFAULT_ACCESS = "auto"
+"""`model_access` of a user without stored settings (the default of `hub.user_settings`)."""
 
 
 class Fallback(Strict):
@@ -279,10 +283,11 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
     now = context.clock()
     fallback = settings.fallback
     own, operator = (None, None) if fallback is None else (fallback.own_to_dfx, fallback.operator_to_platform)
+    effects, switches = Effects(), list[Notification]()
     with transaction(context.pool) as connection:
         before = connection.execute(
-            "SELECT fallback_own_to_dfx, fallback_operator_to_platform FROM hub.user_settings WHERE user_id = %s"
-            " FOR UPDATE",
+            "SELECT fallback_own_to_dfx, fallback_operator_to_platform, model_access, model_id"
+            " FROM hub.user_settings WHERE user_id = %s FOR UPDATE",
             (user_id,),
         ).fetchone()
         row = connection.execute(
@@ -297,9 +302,13 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
         ).fetchone()
         body = settings_body(cast(tuple[Any, ...], row))
         after = (body["fallback"]["own_to_dfx"], body["fallback"]["operator_to_platform"])
+        former = (*DEFAULT_FALLBACK, DEFAULT_ACCESS, None) if before is None else tuple(before)
+        if former != (*after, body["model_access"], body["model_id"]):
+            # the hub decides the model access of the owner's live sessions again (ADR-818 section 6)
+            occasions.settings(connection, user_id, now, config=context.config, effects=effects, notices=switches)
         devices = (
             []
-            if (DEFAULT_FALLBACK if before is None else tuple(before)) == after
+            if former[:2] == after
             else [
                 uuid.UUID(str(found[0]))
                 for found in connection.execute(
@@ -327,6 +336,8 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
         )
     for device in devices:  # the runners deliver the new fallback with the owner's sessions (KOR-50)
         hint(device, "reconcile")
+    effects.flush()
+    publish_rows(switches, context.pool)
     return body
 
 

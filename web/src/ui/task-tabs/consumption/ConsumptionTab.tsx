@@ -535,14 +535,10 @@ export function useConsumption(
   const [read, setRead] = useState<{ readonly task: string; readonly value: Read } | null>(null);
   useEffect(() => {
     let live = true;
-    // a failed re-read keeps the figures already shown; the alert is only for figures that are not known
+    // a failed re-read shows its failure: the figures of an earlier read are no longer what the database holds (owner
+    // rule 2026-12-10)
     const done = (value: Read) => {
-      if (live)
-        setRead((last) =>
-          value.status === 'error' && last?.task === taskId && last.value.status === 'ready'
-            ? last
-            : { task: taskId, value },
-        );
+      if (live) setRead({ task: taskId, value });
     };
     loadTaskConsumption(app.tasks, taskId).then(
       (found) => done({ status: 'ready', found }),

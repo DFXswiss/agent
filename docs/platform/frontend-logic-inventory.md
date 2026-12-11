@@ -33,8 +33,11 @@ end tracks them.
 - **"Abos" figures** (net free per subscription, headline, Fable variant, history curve, 7-day preview, "usable now x
   of y", next release, least-free order, token-file state): moved by pull request #637 (task `01a24219-07a5`). The hub
   computes them (`GET /v1/me/subscriptions/summary`, `agent_hub.subscriptions.summary`, ADR-091 §3e); the page and the
-  tool (`subscriptions summary`) show them as they are. Only "Model access and quotas" keeps `freePercent` of
-  `core/credentials/quotas.ts`, by the same rule (part of M4). Not duplicated here.
+  tool (`subscriptions summary`) show them as they are. "Model access and quotas" shows the hub's `free_percent` and
+  `release_at` of each token file since pull request #898 (owner rule 2026-12-10); `freePercent` of
+  `core/credentials/quotas.ts` is gone. Since #898 the hub also decides which subscription records verify, counts the
+  subscriptions of the tile "Needs a decision" (`subscription_requests`) and the totals of "Who started whom". Not
+  duplicated here.
 
 ## Areas
 
@@ -77,10 +80,10 @@ end tracks them.
 
 | Where (web) | What | Hub data | CLI twin | Target |
 |---|---|---|---|---|
-| `core/subscriptions/subscriptions.ts:110,114,891` `needStatus`, `asksOwner`, `ownerRequests` | status from `need`, "asks the owner", the decision list | `need` (`hub/subscriptions/need.py`) | `cli/subscriptions.py:340` | `need.status`, `need.asks_owner` per item |
-| `core/credentials/subscriptions.ts:272` `entryOf`, `:325` | a second status rule that ignores `need`; "most room" order | same | `cli/subscriptions.py:381` | the same `need.status`; hub order |
-| `core/credentials/quotas.ts:44` `quotaBars` | newest window across devices (the hub uses the newest device) | `GET /v1/me/quotas` | `cli/modelaccess.py:78`, `cli/inbox.py:134` | one row per window, hub rule |
-| `ui/settings/sections/model-quotas/index.tsx:43` | release of a token file (until vs resets) | org quotas | no | `release_at`, `release_kind` |
+| `core/subscriptions/subscriptions.ts:110,114,891` `needStatus`, `asksOwner`, `ownerRequests` | status from `need`, "asks the owner", the decision list (its count in the tile is the hub's `subscription_requests` since #898; the need of an unreadable reading is the hub's, `store.need_of`) | `need` (`hub/subscriptions/need.py`) | `cli/subscriptions.py:340` | `need.status`, `need.asks_owner` per item |
+| `core/credentials/subscriptions.ts:272` `entryOf`, `:325` | since #898 the status follows the hub's `need` (a blocker: login needed), no longer the reading; "most room" order stays | same | `cli/subscriptions.py:381` | `need.status` per item; hub order |
+| `core/credentials/quotas.ts:44` `quotaBars` | moved by #898: the browser picks no row (the database keeps one row per window, `hub.quota_snapshot`) | `GET /v1/me/quotas` | `cli/modelaccess.py:78`, `cli/inbox.py:134` | done |
+| `ui/settings/sections/model-quotas/index.tsx:43` | moved by #898: the release of a token file is the hub's `release_at`, what is left its `free_percent` | org quotas | no | done (`release_kind` not needed: the page names an exhausted one by its state) |
 | `core/credentials/model.ts:97` `modelChoices` | models for "auto" = intersection; the hub accepts the union (`hub/me/routes.py:257`) | `GET /v1/config` | no | `models.auto` on `/v1/config`, the list the hub enforces |
 | `core/credentials/model.ts:81` | a stored model the config no longer allows reads as default | `GET /v1/me` | no | `model_id_effective` |
 

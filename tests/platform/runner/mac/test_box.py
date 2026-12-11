@@ -130,6 +130,14 @@ def test_box_shell_reads_bounded_output_and_feeds_stdin(tmp_path: Path) -> None:
     process = FakeProcess(b"packed")
     result = asyncio.run(shell_with(process, seen)(["pack"], stdin=source, timeout=5, limit=100, out=out))
     assert (result.stdout, out.read_bytes(), len(process.stdin.written)) == (b"", b"packed", 70000)
+    with (tmp_path / "own").open("w+b") as handle:  # a file the caller opened is written through and stays open
+        process = FakeProcess(b"through")
+        assert (
+            asyncio.run(shell_with(process, seen)(["cat"], stdin=None, timeout=5, limit=100, out=handle)).stdout == b""
+        )
+        assert not handle.closed
+        handle.seek(0)
+        assert handle.read() == b"through"
     process = FakeProcess(b"x" * 200)
     assert asyncio.run(shell_with(process, seen)(["big"], stdin=None, timeout=5, limit=100)).truncated
     assert process.killed

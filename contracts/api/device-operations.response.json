@@ -41,6 +41,43 @@
           "const": true,
           "description": "subagent.request (ADR-631 section 7): the hub placed the child on another device with room; the requesting device keeps a record of the remote child and reaches it through the hub instead of starting it. Absent: the child starts on the requesting device as before"
         },
+        "child_access": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/access_order"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the access order of the child session (ADR-818 section 5), only for an accepted subagent.request of a device that announced the feature model.access_order: the child starts before the next device state lists it; null while the hub has made no decision for it"
+        },
+        "child_model": {
+          "type": "object",
+          "properties": {
+            "model_id": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/model_id"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the model the child runs: once the order bound the child (an order with an access, ADR-791, ADR-818 section 11) the model of its binding - the model the access was decided for (the registration's child_model, else the task's, else the model of the binding it takes over from its parent, else the owner's default) when the catalog of the ordered kind allows it, else the default of that kind (the platform default for DFX access, null for a subscription or an API key); while the order bound nothing (no access) the model the registration named, else the task's, else the owner's default, null when none of them names one"
+            },
+            "required": {
+              "type": "boolean",
+              "description": "the model is a required model: true for the model of the child's binding (also the owner's default or the parent's bound model, once the order bound the child to it), false when that binding names no model (model_id null); for a child the order bound nothing for (ADR-641 section 2) true for the registration's or the task's model, false for the owner's default, a preference"
+            }
+          },
+          "required": [
+            "model_id",
+            "required"
+          ],
+          "additionalProperties": false,
+          "description": "the model the child session starts on (ADR-818 section 5), with child_access and under the same condition: the hub decided the child's access for this model, so the runner starts the child on it - as a required model where required is true, also when the request named no model (the task's model is required for every session of the task)"
+        },
         "executor_id": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "an operation that needs a credential (ADR-538 section 4, step P1): the central executor the hub routed it to, only for a registering runner that announced central.handover; that device executes and reports the operation, the session's device does not. Absent: the session's device executes it as before"
