@@ -174,10 +174,11 @@ class PullSnapshot:
     # (ADR-871 section 7), so a report does not go stale whenever the base
     # branch moves.
     report_bases: tuple[str, ...] = ()
-    # The base the review rule measures "after the pull request base"
-    # against; empty: ``base_sha``. The approval gate gives the merge base of
-    # the head and the current tip, which every commit of the pull request
-    # is after.
+    # The base a covering review head must be after (the review rule's
+    # "after the pull request base"); empty: ``base_sha``. The approval gate
+    # gives the merge base of the head and the current tip, which every
+    # commit of the pull request is after. REVIEW.md still binds as
+    # ``base_sha`` holds it.
     review_base_sha: str = ""
 
 
@@ -3599,6 +3600,7 @@ def assess_pull(
         markdown_only=markdown_only,
         one_review_author=one_review_for(trusted.config, snap.author_login),
         record=review_record,
+        rules_base_sha=snap.base_sha,
     )
     report_body = author_comment.get("body") if author_comment is not None else None
     order_reason = (

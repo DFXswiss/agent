@@ -7482,17 +7482,18 @@ class A38CurrentBaseSnapshotTests(unittest.TestCase):
         fake = self._moved_base()
         api = fake.api()
         current = dataclasses.replace(fetch_pull(api, REPO, 1), base_sha=BASE2, report_bases=(BASE,))
-        seen: list[str] = []
+        seen: list[tuple[str, str]] = []
         real = a38_review.evaluate_review_gate
 
         def spy(*args: Any, **kwargs: Any) -> Any:
-            seen.append(kwargs["base_sha"])
+            seen.append((kwargs["base_sha"], kwargs["rules_base_sha"]))
             return real(*args, **kwargs)
 
         with mock.patch.object(a38_review, "evaluate_review_gate", spy):
             assess_pull(api, REPO, 1, dry_run=True, pull=current)
             assess_pull(api, REPO, 1, dry_run=True, pull=dataclasses.replace(current, review_base_sha=MERGE_BASE))
-        self.assertEqual(seen, [BASE2, MERGE_BASE])
+        # REVIEW.md binds as the judged base holds it, whatever base the ancestry is measured after
+        self.assertEqual(seen, [(BASE2, BASE2), (MERGE_BASE, BASE2)])
 
 
 if __name__ == "__main__":

@@ -330,7 +330,8 @@ without the A38 judgment:
    every assessment fails, never passes. The guard's status stays required as well, so both judge and any
    disagreement shows as a red `agent/approval` with the gate's reasons. In the same window `release_held_runs.enabled`
    turns on and the repository's `pr-guard.json` sets `workflow_approval.enabled` false, so held runs have exactly one
-   approver.
+   approver. (The addendum of 2026-12-11 records phase 2 for this repository: judged against the current base, held
+   runs left with the guard.)
 3. **Removal** (`a38.guard_removed` names the repository, which the policy refuses unless `a38.inline` names it too):
    the gate no longer demands the guard's status, and the repository's pull request deletes `a38-guard.yml` ("dfx pr
    guard", with its `schedule` and `workflow_run` triggers), `a38-pr-event.yml` ("a38 pr event") and, in this
@@ -500,10 +501,13 @@ every A38 rule holds, so the separate A38 run in GitHub Actions is no longer nee
   `a38.json` error already repaired on `develop`. The gate's own assessment (`approval_gate.current_pull`) judges
   against the tip of the base branch now (`GET /git/ref/heads/{base}`): the A38 policy and the workflow and
   configuration migrations are the base's of today. A local CI report may name that tip or the recorded base
-  (`PullSnapshot.report_bases`), so a report does not go stale whenever `develop` moves. The review rule reads the
-  merge base of the head and the tip (`PullSnapshot.review_base_sha`): its `REVIEW.md` there, and a review of an
-  earlier head covers later markdown-only commits when that head is after the merge base, which every commit of the
-  pull request is - also for a head behind `develop`, where the recorded base would cover nothing. A tip or merge base that cannot be read is a reason, never a pass. The guard
+  (`PullSnapshot.report_bases`), so a report does not go stale whenever `develop` moves; while the guard's status is
+  still required (phase 2), only a report on the recorded base satisfies both. `REVIEW.md` binds the review prompt as
+  the tip holds it (`evaluate_review_gate(rules_base_sha=…)`), so a branch older than `REVIEW.md` still needs the
+  reminder; only the ancestry of covering reviews is measured after the merge base of the head and the tip
+  (`PullSnapshot.review_base_sha`): a review of an earlier head covers later markdown-only commits when that head is
+  after the merge base, which every commit of the pull request is - also for a head behind `develop`, where the
+  recorded base would cover nothing. A tip or merge base that cannot be read is a reason, never a pass. The guard
   workflow itself is unchanged (`fetch_pull` sets neither field).
 - **Defect found on the way.** `assess_sync` passed no runtime revision, so on an installed runner (no Git worktree
   of this repository, no `A38_RUNTIME_REVISION` in its environment) the guard refused every assessment ("A38 runtime

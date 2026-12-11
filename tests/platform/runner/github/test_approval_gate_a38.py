@@ -19,7 +19,14 @@ import pytest
 
 from agent_cli.a38 import report_outcome_lines, report_table_lines
 from agent_cli.a38_guard import LOCAL_CI_BEGIN, LOCAL_CI_END, REVIEW1_LATER, REVIEW1_MISSING
-from agent_cli.a38_review import BLOCKING_REVIEW_REASON, SECOND_REVIEW_MISSING, render_review_record
+from agent_cli import a38_guard
+from agent_cli.a38_errors import GuardError
+from agent_cli.a38_review import (
+    BLOCKING_REVIEW_REASON,
+    COMPLIANCE_PROMPT,
+    SECOND_REVIEW_MISSING,
+    render_review_record,
+)
 from agent_cli.local_ci import parse_comment
 from agent_runner.github import approval_gate, approval_policy
 from agent_runner.github.client import GitHubError
@@ -293,15 +300,17 @@ class World:
 
 # -- the comments of a pull request that meets A38 ---------------------------------------------------------------------
 
-PROMPT = (
-    "Read CONTRIBUTING.md and REVIEW.md at the base revision. Review this pull request against those files and against"
-    " the linked issue. Do not change any files."
-)
+PROMPT = COMPLIANCE_PROMPT
+"""The lanes' prompt: the reminder a base with REVIEW.md asks for."""
+PLAIN_PROMPT = "Review this pull request for defects in its logic and its tests. Do not change any files."
+"""A lane prompt without that reminder."""
 
 
-def review_comment(*, run: str, head: str, at: str, comment_id: int, blocking: bool = False) -> dict[str, Any]:
+def review_comment(
+    *, run: str, head: str, at: str, comment_id: int, blocking: bool = False, prompt: str | None = None
+) -> dict[str, Any]:
     """A review comment of the author as the A38 review tools post it (`docs/a38.md`); `blocking`: a second run that
-    counts defects which block the merge (schema v2, `blocks_merge`)."""
+    counts defects which block the merge (schema v2, `blocks_merge`); `prompt`: the lanes' prompt (`PROMPT`)."""
     letter = "a" if run == "first" else "b"
     lanes = [{"id": f"{name}-{letter}", "result": "pass", "status": "complete"} for name in ("conformity", "logic")]
     declaration: dict[str, Any] = {"schema": "a38-review/v1", "head": head, "passes": 1, "defects": 0, "lanes": lanes}
@@ -334,6 +343,8 @@ def review_comment(*, run: str, head: str, at: str, comment_id: int, blocking: b
         + json.dumps(declaration)
         + "\n```\n<!-- /A38-REVIEW:v1 -->\n"
     )
+    if prompt is not None:  # the renderer refuses a prompt without the reminder; a hand-made record carries one
+        body = body.replace(PROMPT, prompt)
     return {"id": comment_id, "created_at": at, "updated_at": at, "user": AUTHOR, "body": body}
 
 
@@ -381,6 +392,7 @@ def meeting_a38(*, report_base: str = RECORDED) -> World:
             ".github/pr-guard.json": PR_GUARD.encode(),
             WORKFLOW: WORKFLOW_YAML,
             "src/app.py": b"one\n",
+            "REVIEW.md": b"# Review rules\n",
         },
         RECORDED: {"src/other.py": b"develop moved\n"},
         TIP: {"docs/note.md": b"develop moved again\n"},
@@ -635,3 +647,33 @@ def test_the_owner_waiver_lifts_review_2_in_the_inline_assessment_too() -> None:
     waiving = replace(RULE, waiver_accounts=frozenset({42}))
     asyncio.run(approval_gate.judge(world, gate, POLICY, waiving, repo=REPO, number=NUMBER))  # type: ignore[arg-type]
     assert world.verdict() == ("success", f"{APPROVED}\n{FOOTER}")
+
+
+REMINDER = "review prompt must check CONTRIBUTING.md and REVIEW.md read-only"
+
+
+def test_review_md_binds_as_the_judged_base_holds_it_not_the_older_merge_base() -> None:
+    """A branch made before REVIEW.md existed: the base it merges into has it, so its review lanes need the reminder,
+    although the merge base (which only the ancestry of covering reviews is measured after) has no REVIEW.md."""
+    world = meeting_a38()
+    del world.changes[ROOT]["REVIEW.md"]
+    world.changes[TIP] = {**world.changes[TIP], "REVIEW.md": b"# Review rules\n"}
+    world.comments[0] = review_comment(run="first", head=HEAD, at=REVIEW1_AT, comment_id=100, prompt=PLAIN_PROMPT)
+    world.comments[2] = review_comment(run="second", head=HEAD, at=REVIEW2_AT, comment_id=200, prompt=PLAIN_PROMPT)
+    reasons = refused(world)
+    assert f"- A38: {REMINDER}" in reasons
+    assert f"- review: {REMINDER}" in reasons
+    # where no base holds REVIEW.md, the same lanes need no reminder
+    del world.changes[TIP]["REVIEW.md"]
+    assert judged(world)[0] == "success"
+
+
+def test_the_gate_needs_no_git_worktree_of_the_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On an installed runner the guard cannot name its own revision (`resolve_runtime_revision` refuses); the gate
+    hands it one, so its assessment still runs."""
+
+    def installed(*_args: Any, **_kwargs: Any) -> str:
+        raise GuardError("A38 runtime revision is unavailable for this installed runtime")
+
+    monkeypatch.setattr(a38_guard, "resolve_runtime_revision", installed)
+    assert judged(meeting_a38())[0] == "success"

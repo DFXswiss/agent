@@ -347,6 +347,7 @@ def test_the_review_rule_is_the_guards_and_any_failure_of_it_never_passes(monkey
     assert approval_gate.reviews_sync(api, WAIVING, REPO, 5) == ((approval_gate.SECOND_REVIEW_MISSING,), True, HEAD)
     assert seen[0]["head"] == HEAD
     assert seen[0]["base_sha"] == OTHER
+    assert seen[0]["rules_base_sha"] == OTHER
     assert seen[0]["one_review_author"] is False
     guard_helpers(monkeypatch, reasons=[], fail=GuardError("pull request unavailable"))
     assert approval_gate.reviews_sync(api, WAIVING, REPO, 5) == (

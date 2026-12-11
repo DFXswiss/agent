@@ -369,6 +369,7 @@ def reviews_sync(
             comments=comments,
             markdown_only=markdown_only,
             one_review_author=one_review_for(trusted.config, snap.author_login),
+            rules_base_sha=snap.base_sha,  # REVIEW.md binds as the judged base holds it, never the older merge base
         )
     except Transient:
         raise
