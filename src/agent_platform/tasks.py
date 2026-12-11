@@ -106,6 +106,7 @@ from agent_platform.reader import newest_events, scope_events, scope_pages, scop
 from agent_platform.sessions import binding_of, runtime_seconds, search_text
 from agent_platform.waiting import annotate
 from agent_platform.workvm import latest_runs
+from agent_runner.crypto.attachment import MAX_ATTACHMENTS
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
@@ -239,8 +240,12 @@ def task_create(
     modes: list[str] | None = None,
     task: str | None = None,
     model_id: str | None = None,
+    blobs: list[attachments.Blob] | None = None,
 ) -> dict[str, Any]:
-    """A new task with its first prompt in workgroup `wg` (on the chosen device and VM and with the chosen GitHub
+    """A new task with its first prompt in workgroup `wg` (with the files in memory `blobs` attached to that prompt -
+    `attached`, ADR-908: the files the user sent the hosted orchestrator; sealed first, uploaded and committed before
+    the task is sent, so the first prompt never names an object the hub does not hold) (on the chosen device and VM and
+    with the chosen GitHub
     identity, working modes and model, if any - `model_id` None: the person's default, ADR-641; the answer names it;
     without a device choice an admin's workgroup without a device gets one first,
     `ensure_device`). `auto` names "automatic" instead of a device: the platform chooses and the workgroup default
@@ -255,7 +260,7 @@ def task_create(
     prompt = None if text is None else checked_prompt(text)
     if prompt is not None:
         fixed = derive_title(prompt) if title is None else title
-    elif title is None or analysis is not None:
+    elif title is None or analysis is not None or blobs:  # files go with the first prompt: none without one
         raise PlatformError("invalid_argument")
     else:
         fixed = title
@@ -265,10 +270,13 @@ def task_create(
         chosen["modes"] = mode_names(modes)
     model = model_choice(model_id)
     task = uuid7() if task is None else _id(task)  # checked like every argument before anything is written
+    sealed = _sealed_files(account, (org, wg), None, blobs)
     assigned = ensure_device(account, org, wg) if device is None else None
     events = [_seal(account, (org, wg, task), "task.meta", {"title": fixed})]
     if prompt is not None:
-        events.append(_seal(account, (org, wg, task), "prompt", {"attachments": [], "text": prompt}))
+        refs = [ref for ref, _object, _chunks in sealed]
+        events.append(_seal(account, (org, wg, task), "prompt", {"attachments": refs, "text": prompt}))
+    attachments.send(account, wg, sealed)
     body: dict[str, object] = {"task_id": task, "wg_id": wg, "events": events, **chosen}
     if prompt is None:
         body["start"] = True
@@ -404,11 +412,31 @@ def record_field(row: dict[str, Any], record: object, name: str) -> str | None:
     return None
 
 
-def task_prompt(account: Account, task: str, text: str, files: list[str] | None = None) -> dict[str, Any]:
-    """A further prompt to the task's session, with the given files attached (`agent_platform.attachments`). Every
-    file and the prompt are sealed first, so a refusal on this computer leaves nothing at the hub; then the files are
-    uploaded and committed, and only then the prompt names them."""
-    return send_prompt(account, task, text, files)[1]
+def task_prompt(
+    account: Account,
+    task: str,
+    text: str,
+    files: list[str] | None = None,
+    blobs: list[attachments.Blob] | None = None,
+) -> dict[str, Any]:
+    """A further prompt to the task's session, with the given files attached (`agent_platform.attachments`) and the
+    files in memory `blobs` (`attached`: attachments of other prompts passed on, ADR-908). Every file and the prompt
+    are sealed first, so a refusal on this computer leaves nothing at the hub; then the files are uploaded and
+    committed, and only then the prompt names them."""
+    return send_prompt(account, task, text, files, blobs=blobs)[1]
+
+
+def _sealed_files(
+    account: Account, place: tuple[str, str], files: list[str] | None, blobs: list[attachments.Blob] | None
+) -> list[attachments.Sealed]:
+    """The files of the paths `files` and the files in memory `blobs`, sealed for workgroup `place` = (org, wg) - at
+    most `MAX_ATTACHMENTS` together, all of them before anything is sent."""
+    org, wg = place
+    paths, held = files or [], blobs or []
+    if len(paths) + len(held) > MAX_ATTACHMENTS:
+        raise PlatformError("invalid_argument", reason="too_many_files")
+    sealed = attachments.seal(account, org, wg, paths) if paths else []
+    return sealed + (attachments.seal_blobs(account, org, wg, held) if held else [])
 
 
 def send_prompt(
@@ -419,6 +447,7 @@ def send_prompt(
     *,
     channel: str | None = None,
     event_id: str | None = None,
+    blobs: list[attachments.Blob] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """`task_prompt` with the ID of the prompt event it sent, the body's `channel` (`CHANNELS`, None for none; a prompt
     with one goes with `running_only`, so it never starts a main session or reopens the task) and the event's ID
@@ -429,7 +458,7 @@ def send_prompt(
     wg = str(row["wg_id"])
     org = find_org(account, wg)
     prompt = checked_prompt(text)
-    sealed = attachments.seal(account, org, wg, files) if files else []
+    sealed = _sealed_files(account, (org, wg), files, blobs)
     refs = [ref for ref, _object, _chunks in sealed]
     body: dict[str, object] = {"attachments": refs, "text": prompt}
     if channel is not None:
@@ -461,6 +490,95 @@ def task_attachment(account: Account, task: str, object_id: str, output: str) ->
         if ref.get("object") == _id(object_id):
             return {"task_id": task, **attachments.download(account, (org, wg), ref, output)}
     raise PlatformError("not_found")
+
+
+ATTACH_RE = re.compile(
+    r"(?:(?P<task>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):)?"
+    r"(?:[^:]*/)?(?P<event>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+    r"/(?P<number>[1-9][0-9]?)(?:-[^/]*)?"
+)
+"""`--attach REF` (ADR-908): a file attached to a prompt, named as the agent of the receiving session sees it -
+`attachments/<event id>/<n>-<name>` of its workspace (`agent_runner.prompts.attachments.with_note`), also with a leading
+directory, or just `<event id>/<n>` - optionally after `<task id>:`, the task whose prompt it is; without a task the
+user's hosted orchestrator's own task (`GET /v1/me/orchestrator`), whose prompts carry the files the user sent it over
+Telegram."""
+
+
+def _orchestrator_task(account: Account) -> str:
+    """The task of the user's hosted orchestrator (`invalid_argument` `attach_task_unknown` when the user has none)."""
+    answer = account.call("GET", "/v1/me/orchestrator")
+    found = answer.get("orchestrator") if isinstance(answer, dict) else None
+    task = found.get("task_id") if isinstance(found, dict) else None
+    if not isinstance(task, str) or not is_uuid7(task):
+        raise PlatformError("invalid_argument", reason="attach_task_unknown")
+    return task
+
+
+def attached(account: Account, references: list[str]) -> list[attachments.Blob]:
+    """The files `--attach` names (`ATTACH_RE`), opened in memory from the prompts that carry them: each prompt is
+    verified as the reader verifies it, and each file's chunks against that prompt's reference
+    (`attachments.opened`), so only a file the user may read and some author signed is passed on. A reference of
+    another form, or one that names no attachment of a readable prompt of that task, is `invalid_argument`
+    (`attach_invalid`, `attach_not_found`); at most `MAX_ATTACHMENTS`. Nothing is read from this computer's files: in
+    session mode the tool runs as the account that holds the agent's keys, so the hosted orchestrator passes on only
+    files that reached it as attachments (`relay.refused_in_session` refuses `--file` there)."""
+    if len(references) > MAX_ATTACHMENTS:
+        raise PlatformError("invalid_argument", reason="too_many_files")
+    blobs: list[attachments.Blob] = []
+    places: dict[str, tuple[str, str]] = {}
+    found: dict[tuple[str, str], dict[str, Any] | None] = {}
+    default: str | None = None
+    for reference in references:
+        match = ATTACH_RE.fullmatch(reference)
+        if match is None:
+            raise PlatformError("invalid_argument", reason="attach_invalid", file=reference)
+        task = match["task"]
+        if task is None:
+            default = _orchestrator_task(account) if default is None else default
+            task = default
+        if task not in places:
+            wg = str(_task_row(account, task)["wg_id"])
+            places[task] = (find_org(account, wg), wg)
+        org, wg = places[task]
+        if (task, match["event"]) not in found:
+            found[(task, match["event"])] = _prompt_event(account, (org, wg, task), match["event"])
+        ref = _attachment_ref(found[(task, match["event"])], int(match["number"]))
+        if ref is None:
+            raise PlatformError("invalid_argument", reason="attach_not_found", file=reference)
+        data = attachments.opened(account, (org, wg), ref)
+        blobs.append(attachments.Blob(str(ref["name"]), str(ref["type"]), data, reference))
+    return blobs
+
+
+ATTACH_PAGE = 50
+"""The prompts `attached` reads per page, newest first, while it looks for the one a reference names."""
+
+
+def _prompt_event(account: Account, place: tuple[str, str, str], event_id: str) -> dict[str, Any] | None:
+    """The verified prompt `event_id` of the task `place` = (org, wg, task), read from the newest page by page and no
+    further than to it (a hosted orchestrator's task has a long chat, and the file it passes on is recent; HOT-29);
+    None when no prompt of the task is that event."""
+    org, wg, task = place
+    ring = account.keys(org)
+    before: int | None = None
+    while True:
+        tail = newest_events(account, wg, {"kinds": "prompt", "task": task}, ATTACH_PAGE, before)
+        for event in _opened(account, place, tail.items, ring)[0]:
+            if event.get("id") == event_id:
+                return event
+        if tail.next_before is None:
+            return None
+        before = tail.next_before
+
+
+def _attachment_ref(event: dict[str, Any] | None, number: int) -> dict[str, Any] | None:
+    """The `number`-th (from 1) attachment reference of the verified prompt `event`, else None (no such prompt, a
+    locked one or fewer attachments)."""
+    body = event.get("body") if event is not None else None
+    refs = body.get("attachments") if isinstance(body, dict) else None
+    if isinstance(refs, list) and number <= len(refs) and isinstance(refs[number - 1], dict):
+        return cast(dict[str, Any], refs[number - 1])
+    return None
 
 
 QUEUE_FIELDS = ("event_id", "author_id", "via_agent", "state", "scope_seq", "received_at", "session_id", "device_id")

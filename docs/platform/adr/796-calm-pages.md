@@ -326,16 +326,22 @@ For this page only, therefore:
 
 1. The figures (C14) stay first. Directly below them stand the two charts of
    [ADR-091](091-subscriptions-at-a-glance.md) §3c and SUB-HOURS ("net free" over time and the token use per hour)
-   with their range switch, open, without a click and without a parameter; on a phone a sparkline per line, as
-   before. This is an exception to C6 for these two charts: on this page they are the main content, not a detail.
+   with their range switch, open, without a click and without a parameter: side by side on a wide screen, so both
+   stand in the first screen and the page keeps C2 (stacked it measured 1817 px at 1470 × 923), one below the other
+   on a phone, there with a sparkline per line, as before. This is an exception to C6 for these two charts: on this
+   page they are the main content, not a detail.
 2. The list of the ten least free subscriptions is closed behind one line "Show subscriptions (n)" (a disclosure,
    C6; its open state in the address, `?list=1`). The way to the full list `/subscriptions/all` ("Show all {n}", or
    the link to the categories and details for ten and fewer) stays in sight. The full list does not change.
-3. A subscription that offers its owner a login or a check (the button of its row) is not hunted for: when there
-   are some, the first three of them in the hub's order stand in the open below the charts, and the closed line then
-   reads "Show the other subscriptions (n)" and holds the others (a fourth one that needs an action among them), so
-   no row is shown twice. The figure "Action needed" counts every one. Three, not ten: the two open charts take most
-   of the height of C2, and a row is about 60 px on a desktop and 170 px on a phone.
+3. A subscription that asks its owner for a login or a check – one the figure "Action needed" counts (C14) – is not
+   hunted for: when there are some, the first three of them in the hub's order stand in the open below the charts,
+   a record with its button, an unreadable token file of the operator without one (the operator replaces it on the
+   device), and the closed line then reads "Show the other subscriptions (n)" and holds the others (a
+   fourth one that asks among them, and a further subscription that holds no token yet, with its "Log in now"), so
+   no row is shown twice. Three, not ten: the two open charts take most of the height of C2. The guard measures the
+   page without such a row (the volume data set has none: 1 310 px on the desktop, 1 552 px on the phone, measured
+   2026-12-11); each of the at most three adds its line (about 60 px on the desktop, 170 px on the phone), which this
+   amendment accepts as the price of point 3, a case that asks the owner to act.
 4. `?charts=1`, the address of the opened charts since section 5, is no longer read and nothing replaces it: the
    charts are always open, so an older link shows the page as it is.
 

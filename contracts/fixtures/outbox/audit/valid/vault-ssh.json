@@ -1,0 +1,17 @@
+{
+  "action": "vault.ssh",
+  "result": "ok",
+  "task_id": "0193001e-0000-7000-8000-00000000001e",
+  "session_id": "01930028-0000-7000-8000-000000000028",
+  "target_kind": "vault_item",
+  "target_id": "0193002d-0000-7000-8000-0000000000c3",
+  "detail": {
+    "job_id": "j-0123456789ab",
+    "scope": "cred",
+    "hosts": 2,
+    "connections": 3,
+    "signatures": 3,
+    "refused": 0,
+    "result": "ended"
+  }
+}

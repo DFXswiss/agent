@@ -78,6 +78,7 @@
       "WORKSPACE_TTL": "bound"
     },
     "agent_guest.orchestrator": {
+      "FILE_TOOL_TIMEOUT_SECONDS": "transport",
       "TOOL_TIMEOUT_SECONDS": "transport"
     },
     "agent_guest.profiler": {
@@ -181,6 +182,8 @@
       "CONTEXT_TIMEOUT_S": "transport",
       "DEFAULT_TIMEOUT_S": "transport",
       "FILES_TIMEOUT_S": "transport",
+      "FILE_TIMEOUT_S": "transport",
+      "FILE_TOOL_TIMEOUT_S": "transport",
       "JOURNAL_MARGIN_S": "transport",
       "JOURNAL_WAIT_MAX_S": "transport",
       "ORCHESTRATOR_TIMEOUT_S": "transport",
@@ -227,6 +230,9 @@
     "agent_runner.login.sandbox": {
       "CALL_TIMEOUT": "transport",
       "TLS_TIMEOUT": "transport"
+    },
+    "agent_runner.logrepeat": {
+      "REMIND_S": "bound"
     },
     "agent_runner.logstamp": {
       "CLOSE_S": "bound"
@@ -467,6 +473,9 @@
       "SYNC_TIMEOUT": "transport",
       "WAIT_LOG_S": "format",
       "_budget": "transport"
+    },
+    "agent_runner.workvm.sshagent": {
+      "READY_SECONDS": "transport"
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",

@@ -10,6 +10,7 @@ converted with that rule get these routes:
 | `/subscriptions/usage` | `/subscriptions/usage/all` (every subscription of the answer), `/subscriptions/usage/:subscription` (the people and sessions of one subscription) |
 | `/subscriptions/manage` | `/subscriptions/manage/all` (every subscription of the user with search, order and filters) |
 | `/platform/fleet` | `/platform/fleet/all` (every device), `/platform/fleet/:device` (one device with its VMs in groups) |
+| `/settings/connections` | `/settings/connections/vault` (every item of one collection of the agent vault, ADR-904 S1e; under the view type `settings`) |
 
 - `enums/ui-views.json`: the patterns of the sub-pages, each under the view type of its landing page (`settings` for
   the pages of "AI subscriptions", `platform-fleet` for the platform overview), so the UI health report names them instead of counting them as `other`. The list

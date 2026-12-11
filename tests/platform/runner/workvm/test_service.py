@@ -1026,6 +1026,36 @@ def test_report_memory_enqueues_a_job_memory_item_in_a_transaction(
     assert outbox.items == [(env.conn, "job_memory", {"job_id": "j-0a1b2c3d4e5f"})]
 
 
+def test_the_ssh_forwarding_audits_through_the_outbox_and_starts_its_relay_in_the_vm(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ADR-904 stage S1d: the end of a job's SSH agent connection is the audit row `vault.ssh` in the runner's outbox,
+    and its relay is a long-lived process over the slot's `limactl shell` (`browser_live.spawn_process`)."""
+    outbox = FakeOutbox()
+    env = FakeEnv(outbox=outbox)
+    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: SimpleNamespace(env=env))
+    started: list[tuple[Any, list[str]]] = []
+
+    async def spawn_process(shell: Any, argv: Any) -> str:
+        started.append((shell, list(argv)))
+        return "the relay"
+
+    monkeypatch.setattr(service, "spawn_process", spawn_process)
+    workvms = service.workvms_for(context(tmp_path))
+    assert workvms is not None
+    vm = workvm_row("wvm-0000000a", slot=1, state="running", memory_mib=8192)
+
+    async def send() -> Any:
+        assert workvms.deps.audit is not None
+        await workvms.deps.audit({"action": "vault.ssh"})
+        return await workvms.deps.spawn(vm, ["sudo", "-n", "workvm-job", "agent", "j-0a1b2c3d4e5f"])
+
+    assert asyncio.run(send()) == "the relay"
+    assert outbox.items == [(env.conn, "audit", {"action": "vault.ssh"})]
+    [(shell, argv)] = started
+    assert (shell.slot, shell.lima_name, argv[-1]) == (1, vm.lima_name, "j-0a1b2c3d4e5f")
+
+
 # -- free memory against the store -------------------------------------------------------------------------------
 
 
