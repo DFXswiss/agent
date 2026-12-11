@@ -148,7 +148,7 @@ async def session_models(context: Any, task_id: str) -> dict[str, str]:
     if not isinstance(raw, Mapping) or raw.get("task_id") != task_id or not isinstance(sessions, list):
         raise HUB_INVALID
     found: dict[str, str] = {}
-    for row in sessions[:MAX_SESSIONS]:
+    for row in sessions:  # every row: the hub lists the oldest first, so a cut would drop the newest subagents
         if not isinstance(row, Mapping):
             continue
         session_id, depth, model = row.get("session_id"), row.get("depth"), row.get("model_id")

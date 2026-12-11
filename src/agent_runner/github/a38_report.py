@@ -1,7 +1,8 @@
 """The A38 check of a local CI report before `github.comment` posts it (KONZEPT E-80, ADR-382).
 
-A comment that carries the report marker `DFX-LOCAL-CI:v1` outside code (`text_rules.kind` `REPORT`) is posted only
-when the A38 guard's own report gate would accept it as the author's report of the pull request now: the comment gate
+A comment that carries the report marker `DFX-LOCAL-CI:v1` anywhere, also inside code (`text_rules.kind` `REPORT`),
+is posted only when the A38 guard's own report gate would accept it as the author's report of the pull request now:
+the comment gate
 (`text_gate`) parsed its machine block and its visible shape before; this check runs, in a worker thread, the guard's
 code on the facts the guard reads (`agent_cli.a38_guard`: `fetch_pull`, `_active_policy` - the trusted
 `.github/a38.json` of the base, or of the head for an approved migration -, `readme_only.list_pull_files` and

@@ -196,6 +196,15 @@ def test_an_answer_without_the_task_or_its_sessions_is_invalid(monkeypatch: pyte
     assert failed.value is device_api.HUB_INVALID
 
 
+def test_the_newest_subagent_of_a_long_task_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the hub lists the sessions oldest first: a subagent after the hundredth session keeps its model (Review 2, 1)
+    old = [(f"01a26690-0000-7000-8000-{n:012d}", 1, OPUS) for n in range(device_api.MAX_SESSIONS + 5)]
+    answering(monkeypatch, hub_answer(*old, (OTHER, 1, FABLE)))
+    found = asyncio.run(device_api.session_models(None, TASK))
+    assert found[OTHER] == FABLE
+    assert len(found) == device_api.MAX_SESSIONS + 6
+
+
 def test_a_non_mapping_session_row_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
     answering(monkeypatch, {"task": {"task_id": TASK}, "sessions": ["x", {"session_id": CHILD, "depth": 1}]})
     assert asyncio.run(device_api.session_models(None, TASK)) == {}
@@ -425,6 +434,14 @@ FENCED_REVIEW = f"Done.\n\n```\n{REVIEW_BEGIN}\n{{}}\n{REVIEW_END}\n```"
 )
 def test_a_marker_inside_code_counts_as_the_guard_reads_it(text: str, kind: str) -> None:
     assert text_rules.kind(text, a38_review=False) == kind
+
+
+def test_a_text_that_only_names_the_report_is_told_what_to_write() -> None:
+    for text in ("Read the dfx-local-ci docs.", "The `DFX-LOCAL-CI` block is generated."):
+        broken = text_rules.shape(text, a38_review=False)
+        assert [item.code for item in broken] == ["local_ci_report_invalid"]
+        assert broken[0].text == text_rules.NAMED_REPORT
+    assert text_rules.shape("Read the local CI report docs.", a38_review=False) == []
 
 
 def test_a_fenced_report_or_review_does_not_pass_as_text() -> None:

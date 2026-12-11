@@ -187,6 +187,11 @@ _REPORTED = re.compile(rf"{_ONE_RUN}(?:{_JOIN}(?:{_ONE_RUN}|{_NUMBER_ONLY}))*{_L
 """A result that belongs to the run(s) named right before it: `Review 1: no defects`, `Review 1 (Model A) found 3
 findings`, `Review 1 and Review 2 found no defects`, `Reviews 1 and 2: no defects`, `First review approved`."""
 _ASIDE = re.compile(r"\([^)]*\)")
+NAMED_REPORT = (
+    "The text names DFX-LOCAL-CI, and the A38 guard reads every comment that does as a local CI report (KONZEPT E-80);"
+    " write \"local CI report\" instead of that name, or post the generated report.md unchanged."
+)
+"""The refusal of a text that only names the report's marker (no marker line): what to write instead."""
 GUARD_MIXED = "local CI report and review record must be separate comments"
 """The guard's reason for one comment with both marker pairs (`a38_review.check_comment`)."""
 GUARD_NO_MARKER = "review markers missing or duplicated"
@@ -665,6 +670,9 @@ def shape(body: str, *, a38_review: bool) -> list[Broken]:
         try:
             parse_comment(body)
         except LocalCiError as error:
+            if BEGIN_MARK not in body and END_MARK not in body:
+                # only the name: the guard reads such a comment as a report too (`looks_like_report`, KONZEPT E-80)
+                return [Broken("local_ci_report_invalid", NAMED_REPORT)]
             return [
                 Broken(
                     "local_ci_report_invalid",
