@@ -16,10 +16,11 @@ module only tells what a request is, so the runner can name it to the hub (`labe
     operation of a batch - holds `mutation` and `label` anywhere, in any case (label IDs are opaque);
   - any other write whose path names `issues` or `labels` in any case and in any reading - the path as
     sent and every decoding of its percent escapes, until nothing changes; a path still escaped after `DECODE_ROUNDS`
-    counts as naming them - and whose body sends labels that may name `ci` (`sends_ci`: `{"labels": ...}`, a plain list
-    or a single string; any other shape of labels counts) or names `ci` as `name` or `new_name` (a rename puts `ci` on
-    every issue that carries the label; creating a label `ci` counts as well, fail closed), or whose query string has
-    a value `ci` (`query_ci`).
+    counts as naming them - and whose body, at any depth, sends labels that may name `ci` (`sends_ci` on every
+    `labels` or `label` key: a list, a single string, any other shape counts; a body that is itself a list or a string
+    is one) or names `ci` as `name` or `new_name` (a rename puts `ci` on every issue that carries the label; creating
+    a label `ci` counts as well, fail closed) - the Issue Import API takes `{"issue": {"labels": [...]}}` -, or whose
+    query string has a value `ci` (`query_ci`).
   Removing a label (`DELETE`) is none.
 - `adds_ci_text(method, path, text)`: the same for a body given as text (`web.request`): JSON is judged as JSON; a
   body that is no JSON counts as naming `ci` on every such path (fail closed).
@@ -118,11 +119,28 @@ def readings(path: str) -> tuple[list[str], bool]:
     return found, unquote(found[-1]) != found[-1]
 
 
+LABEL_KEYS = frozenset({"labels", "label"})
+NAME_KEYS = frozenset({"name", "new_name"})
+
+
+def _nested(value: object) -> bool:
+    """Some object at any depth of `value` sends labels that may name `ci` (a key of `LABEL_KEYS`, any case) or names
+    `ci` under a key of `NAME_KEYS` - as the Issue Import API takes `{"issue": {"labels": [...]}}`."""
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            folded = str(key).casefold()
+            if (folded in LABEL_KEYS and sends_ci(item)) or (folded in NAME_KEYS and is_ci(item)) or _nested(item):
+                return True
+        return False
+    if isinstance(value, list | tuple):
+        return any(_nested(item) for item in value)
+    return False
+
+
 def _named(body: object) -> bool:
-    """The body sends labels that may name `ci`, or names `ci` as a label's name or new name (module docstring)."""
-    if isinstance(body, Mapping):
-        return sends_ci(body.get("labels")) or is_ci(body.get("new_name")) or is_ci(body.get("name"))
-    return sends_ci(body)
+    """The body sends labels that may name `ci`, or names `ci` as a label's name or new name, at any depth (module
+    docstring); a body that is itself a list or a string is a list of labels."""
+    return _nested(body) or (not isinstance(body, Mapping) and sends_ci(body))
 
 
 def adds_ci(method: str, path: str, body: object, query: str = "") -> bool:

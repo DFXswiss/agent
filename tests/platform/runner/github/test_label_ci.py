@@ -248,6 +248,15 @@ def test_other_shapes_of_labels_and_a_query_string_count() -> None:
     for body in ({"labels": {"0": "ci"}}, {"labels": [["ci"]]}, {"labels": 7}, [["ci"]]):
         assert label_names.adds_ci("POST", path, body), body
     assert not label_names.adds_ci("POST", path, {"labels": None})
+    # at any depth: the Issue Import API takes the labels inside `issue` (Review 1 of #983 at 42220d5)
+    imported = f"/repos/{REPO}/import/issues"
+    for name in SPELLINGS:
+        assert label_names.adds_ci("POST", imported, {"issue": {"title": "t", "body": "b", "labels": [name]}})
+        assert label_names.adds_ci("POST", imported, {"issues": [{"Label": name}]})
+        assert label_names.adds_ci("POST", imported, {"x": [{"y": {"new_name": name}}]})
+    text = json.dumps({"issue": {"title": "t", "body": "b", "labels": ["ci"]}})
+    assert label_names.adds_ci_text("POST", imported, text)
+    assert not label_names.adds_ci("POST", imported, {"issue": {"title": "ci", "labels": ["bug"]}, "comments": [1]})
     assert label_names.adds_ci("POST", path, None, "labels[]=ci")
     assert label_names.adds_ci("POST", path, None, "labels=bug,%20CI")
     assert label_names.adds_ci("POST", path, None, "labels=%2543%2549")  # escaped twice
