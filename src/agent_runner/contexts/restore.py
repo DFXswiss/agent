@@ -84,7 +84,11 @@ earlier start from this checkpoint failed), `model_family_changed` (the hub's `c
 conversation at once, `MODEL_FAMILY_LINE`; the same for a cached checkpoint of a session this device ended for that
 reason, `store.crossed`, or of one from before the binding whose model belongs to the other family than its access,
 whatever the hub offered, and for a conversation of the other family than the one the session is bound to,
-`_refuse`). Never silent.
+`_refuse`), `context_overflow` (the hub's `context_refused` names the reason `context_overflow`, ADR-064 section 1a;
+and on either path, whatever the hub offered or refused, no checkpoint of a session the entry names in
+`overflowed_sessions` - the task's sessions whose conversation no longer fit the model's context window - is restored,
+cached ones included, and no final checkpoint of such a source is waited for: when only such checkpoints were there,
+the session starts a new conversation, `CONTEXT_OVERFLOW_LINE`). Never silent.
 """
 
 from __future__ import annotations
@@ -136,12 +140,25 @@ REASONS = frozenset(
         "version_incompatible",
         "restore_failed",
         "model_family_changed",
+        "context_overflow",
     }
 )
+CONTEXT_OVERFLOW = "context_overflow"
+"""`context_refused.reason` and the fallback reason (ADR-064 section 1a): the checkpoint's session failed because its
+conversation no longer fit the model's context window, so the session starts a new conversation at once."""
+CONTEXT_OVERFLOW_LINE = (
+    "- The earlier conversation of this task grew too long for the model's context window and could not be compacted,"
+    " so this session starts a new conversation: your workspace is empty. When the task has a branch or pull request,"
+    " check it out (github.checkout) and continue from there and from the task's messages; keep your context short."
+)
+"""The harness line of the emergency path `context_overflow`, after `RESTART_LINE`."""
 MODEL_FAMILY = "model_family"
 """`context_refused.reason` (ADR-791): the checkpoint belongs to a session that was served across provider families."""
 MODEL_FAMILY_CHANGED = "model_family_changed"
 """The fallback reason of a session that starts without such a checkpoint, nor any cached one of its source."""
+REFUSED_FALLBACK = {MODEL_FAMILY: MODEL_FAMILY_CHANGED, CONTEXT_OVERFLOW: CONTEXT_OVERFLOW}
+"""The fallback reason of a session whose checkpoint the hub refused with a `context_refused.reason`; without one (a
+failed start) it is `restore_failed`."""
 MODEL_FAMILY_LINE = (
     "- The earlier conversation of this task belongs to another provider family, and a session keeps one family, so"
     " this session starts a new conversation on its own model: your workspace is empty. When the task has a branch or"
@@ -397,6 +414,7 @@ class Restorer:
         entry = listed(env.sessions, session.id)
         try:
             ref = parse_ref(None if entry is None else entry.get("context"))
+            skipped = overflowed_sessions(entry)
         except wire.ResponseInvalid:
             return await self.fallback(session, request, "context_invalid")
         source = _source(session, entry)
@@ -404,16 +422,17 @@ class Restorer:
         if failover is not None and failover.from_session != source:
             failover = None
         refused = refused_object(entry)
-        stale = False
+        stale = overflowed = False
         if refused is not None:
             # the hub refused the checkpoint after a failed start from it (on any device): no wait, no checkpoint the
             # hub holds (it offered its newest, so every other one is older) and no older one - only a cached
             # checkpoint of this session or of its source the hub does not hold (upload pending or refused), newer
             # than the refused one when this device has that one as well. The same for a checkpoint whose conversation
             # crossed provider families (ADR-791); a cached one of a crossed session or of the other family is left
-            # out by `_refuse` when it is chosen
-            crossed = refused_reason(entry) == MODEL_FAMILY
-            why = MODEL_FAMILY if crossed else "start_failed_at_hub"
+            # out by `_refuse` when it is chosen. No checkpoint of a session the entry names in `overflowed_sessions`
+            # (its conversation no longer fit, ADR-064 section 1a), on either path
+            reason = refused_reason(entry)
+            why = reason or "start_failed_at_hub"
             env.line(f"restore_skipped session_id={session.id} object_id={refused} reason={why}")
             found = await self.candidates(session, source, None)
             floor = max((item.key for item in found if item.object_id == refused), default=None)
@@ -424,20 +443,29 @@ class Restorer:
                     if item.cached is not None
                     and item.cached.state != "committed"
                     and item.cached.session_id in (session.id, source)
+                    and item.cached.session_id not in skipped
                     and (floor is None or item.key > floor)
                 ]
             )
             if chosen is None:
-                return await self.fallback(session, request, MODEL_FAMILY_CHANGED if crossed else "restore_failed")
+                return await self.fallback(session, request, REFUSED_FALLBACK.get(reason or "", "restore_failed"))
             ref = None
         else:
-            # a failed device uploads no final checkpoint; a session whose turn was cut for a move does (ADR-631)
-            if source is not None and (failover is None or failover.cut):
+            # a failed device uploads no final checkpoint; a session whose turn was cut for a move does (ADR-631); an
+            # overflowed source's final checkpoint holds the too-long conversation: no wait for it
+            if source is not None and source not in skipped and (failover is None or failover.cut):
                 ref, stale = await self.wait_final(session, source, ref)
-            chosen = choose(await self.candidates(session, source, ref))
+            found = await self.candidates(session, source, ref)
+            kept = [item for item in found if _session_of(item, ref) not in skipped]
+            chosen = choose(kept)
+            overflowed = len(kept) < len(found)
         if chosen is None:
-            earlier = session.state == "resuming" or await restarted(env.sessions, session, request)
-            return await self.fallback(session, request, "context_missing") if earlier else None
+            if overflowed:
+                # only checkpoints of overflowed sessions were there (a pending cached one of the source, say)
+                env.line(f"restore_skipped session_id={session.id} reason={CONTEXT_OVERFLOW}")
+            earlier = overflowed or session.state == "resuming" or await restarted(env.sessions, session, request)
+            reason = CONTEXT_OVERFLOW if overflowed else "context_missing"
+            return await self.fallback(session, request, reason) if earlier else None
         object_id = chosen.object_id
         try:
             restored = await self.restore_with_retry(session, chosen, ref)
@@ -496,6 +524,8 @@ class Restorer:
             self._add_line(request, RESTORE_FAILED_LINE)
         elif reason == MODEL_FAMILY_CHANGED:
             self._add_line(request, MODEL_FAMILY_LINE)
+        elif reason == CONTEXT_OVERFLOW:
+            self._add_line(request, CONTEXT_OVERFLOW_LINE)
         body = audit_body(
             action=FALLBACK, result="failed", task_id=session.task_id, session_id=session.id, detail={"reason": reason}
         )
@@ -845,12 +875,31 @@ def _crossed_unbound(catalog: Any, found: Access) -> bool:
     return family is not None and foreign(catalog, family, found[2])
 
 
+def overflowed_sessions(entry: Mapping[str, Any] | None) -> frozenset[str]:
+    """The desired entry's `overflowed_sessions`: the task's sessions none of whose checkpoints may be restored, cached
+    ones included, whatever the entry offers or refuses (ADR-064 section 1a); empty when absent (none, or an older
+    hub). A malformed list is `wire.ResponseInvalid`, like every malformed part of the desired state."""
+    value = None if entry is None else entry.get("overflowed_sessions")
+    if value is None:
+        return frozenset()
+    if not isinstance(value, list):
+        raise wire.ResponseInvalid("overflowed_sessions")
+    return frozenset(wire.uuid_text(item, "overflowed_sessions") for item in value)
+
+
+def _session_of(item: Candidate, ref: Ref | None) -> str | None:
+    """The session a candidate checkpoint belongs to: its cached copy's, else the hub's reference's."""
+    if item.cached is not None:
+        return item.cached.session_id
+    return ref.session_id if ref is not None and ref.object_id == item.object_id else None
+
+
 def refused_reason(entry: Mapping[str, Any] | None) -> str | None:
-    """The desired entry's `context_refused.reason` (ADR-791: `MODEL_FAMILY`), None when absent (a refusal after a
-    failed start, or an older hub) or of another value."""
+    """The desired entry's `context_refused.reason` (ADR-791: `MODEL_FAMILY`; ADR-064 section 1a: `CONTEXT_OVERFLOW`),
+    None when absent (a refusal after a failed start, or an older hub) or of another value."""
     found = None if entry is None else entry.get("context_refused")
     value = found.get("reason") if isinstance(found, Mapping) else None
-    return MODEL_FAMILY if value == MODEL_FAMILY else None
+    return str(value) if value in (MODEL_FAMILY, CONTEXT_OVERFLOW) else None
 
 
 def _source(session: LocalSession, entry: Mapping[str, Any] | None) -> str | None:

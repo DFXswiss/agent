@@ -319,6 +319,35 @@ def test_refusals_and_observations_go_only_to_a_hub_that_decides() -> None:
         assert orders.observation("s1", 1, nothing, at) is None
 
 
+@pytest.mark.parametrize(
+    ("fallback", "expected"),
+    [
+        ({"api": 4}, {"retry_after": 3600}),  # a hub that takes the provider's wait (FIX-02 amendment 2026-12-11)
+        ({"api": 3}, {}),
+        (None, {}),  # a hub that sends no `model_fallback`
+    ],
+)
+def test_the_providers_wait_goes_with_a_429_only_to_a_hub_that_takes_it(
+    fallback: dict[str, int] | None, expected: dict[str, int]
+) -> None:
+    """Review 2 of #903: `observed` sends `retry_after` of a `429` (the hub decides from it whether the access is used
+    up) only towards a hub with `model_fallback.api` 4; an older hub would refuse the item for the field."""
+    at = "2026-12-11T12:00:00.000Z"
+    desired = {key: value for key, value in obeying().items() if key != "model_fallback"}
+    if fallback is not None:
+        desired["model_fallback"] = fallback
+    env = SimpleNamespace(context=SimpleNamespace(), desired=desired, outbox=Outbox(), at=lambda: at)
+    orders.memory(env.context).held["s1"] = 4
+
+    async def main() -> None:
+        assert await orders.observed(env, None, "s1", {"status": 429, "retry_after": 3600, "model": OPUS}, at) is True
+
+    asyncio.run(main())
+    assert env.outbox.items == [
+        ("access_observation", {"session_id": "s1", "seq": 4, "at": at, "status": "429", **expected})
+    ]
+
+
 # --- a start on the ordered access ---
 
 

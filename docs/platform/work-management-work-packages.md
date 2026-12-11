@@ -1,6 +1,6 @@
 # Work management: the work packages WM-01 … WM-26
 
-The packages that build [ADR-906](adr/906-work-management.md) (rule [E-76](KONZEPT.md#e-76)). This list fixes what
+The packages that build [ADR-906](adr/906-work-management.md) (rule [E-77](KONZEPT.md#e-77)). This list fixes what
 each package is, what it depends on and who owns a function two packages could both claim. It fixes nothing a
 package settles itself: its routes, contracts, database changes, pages, commands and tests are written by the
 package, in its own pull request.
@@ -54,7 +54,7 @@ keeps the list of event kinds or a kind's body, and at the hub's switch gate for
 file, which is a reference to its body in `contracts/events/objects.json`, the copies of the kind table `KIND_RULES`
 in the hub, the runner and the web client, and `OTHER_KINDS` of `web/src/core/store/focus.ts`. Those places lie in
 the contracts, the hub, the runner and the web client, so this is the one thing a package changes outside its kind;
-the runner's copy is a check of the sealed log and decides nothing (E-62, E-71).
+the runner's copy is a check of the sealed log and decides nothing (E-62, E-76).
 
 | Package | Kind | Scope | ADR-906 |
 |---|---|---|---|
@@ -84,7 +84,7 @@ the runner's copy is a check of the sealed log and decides nothing (E-62, E-71).
 | WM-23 | web, hub (one setting of the person, with its command), agent tool (bulk edit) | Keyboard shortcuts with their central switch, the command palette, bulk edit in the web client and in the agent tool: the existing write of one task sent once per chosen task, the hub's result shown per task, no bulk route and no count of the client. | §10 |
 | WM-24 | web, agent tool (dashboards) | Dashboards and gadgets in the web client and the agent tool, with the sealed event kind that holds a dashboard; the label of the Home link to the task overview. | §7, §10 |
 | WM-25 | web, agent tool (list, history, import) | Tickets keep working: the existing table, its groups and filters, the history and the import know the new fields, in the web client and the agent tool; both clients' sorts, group counts and range filters over values the hub holds – the table's and those of the agent tool's list – (the number, creation and last activity with their day ranges among them) are sent to the hub as a query, and stay as today while the switch is off. | Context (the statements it changes), §12 (invariant 7) |
-| WM-26 | acceptance | The end-to-end flows of section 6, the check that every place of the web client that names a task shows its key, and to a reader who cannot open the organization's sealed events what invariant 16 of ADR-906 says, the final screenshots, rule E-76 and its documents marked built. | all |
+| WM-26 | acceptance | The end-to-end flows of section 6, the check that every place of the web client that names a task shows its key, and to a reader who cannot open the organization's sealed events what invariant 16 of ADR-906 says, the final screenshots, rule E-77 and its documents marked built. | all |
 
 ## 3. Dependencies
 
@@ -236,7 +236,7 @@ Only functions that two packages could both claim; everything else belongs to th
 | A key where a task is named | WM-03 builds the hub's resolution of a key, the agent tool's acceptance of a key in every command that names a task and the key in every object the tool answers for a task; WM-06 builds the shared part that names a task and applies it at every place of the web client that names one, and builds the key link and applies it in the renderers of sealed text; WM-08 makes the link form of the task page accept a key; what a reader who cannot open the organization's sealed events sees instead of a key, in a name and in a text, is invariant 16 of ADR-906, implemented in WM-06's shared parts alone; WM-26 checks that no place was left out, for both kinds of reader |
 | The setting of a person at the hub with its command (theme, shortcut switch) | the web package that needs it: WM-04, WM-23 |
 | The statements about a project level (ADR-906, D-906-1), if the owner decides for a project | WM-18 amends the requirements R-2.10 and R-12.2, the glossary entry "Task" of `00-overview.md`, the end-to-end case E2E-08 and the title of the test in `web/e2e/whiteboard.spec.ts`; the concept's part A keeps its wording, and the owner's decision is a rule of its part B |
-| Marking rule E-76 built: the KONZEPT entry, its row of open deviations, the requirement row | WM-26 |
+| Marking rule E-77 built: the KONZEPT entry, its row of open deviations, the requirement row | WM-26 |
 
 ## 5. Tests
 
@@ -262,4 +262,4 @@ with a real PostgreSQL, on desktop and phone, in an environment with the switch 
    deleted.
 
 It also runs every flow that has a command with the agent tool, attaches the final screenshots of every screen in
-light and dark, desktop and phone, and turns rule E-76 and its documents into the built state.
+light and dark, desktop and phone, and turns rule E-77 and its documents into the built state.

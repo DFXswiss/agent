@@ -1,6 +1,6 @@
 # ADR-906: Work management – workflows, issue types, keys, boards, sprints, a timeline, a query language, reports, automation, watchers and time logging on top of the captured tasks
 
-Status: Accepted (2026-12-10) as the design of rule E-76: its decisions and the boundaries of its work packages.
+Status: Accepted (2026-12-10) as the design of rule E-77: its decisions and the boundaries of its work packages.
 Not built. The packages WM-01 … WM-26 ([work-management-work-packages.md](../work-management-work-packages.md))
 build it behind the feature switch of section 11, and each of them settles its own routes, contracts, database
 changes, pages, commands and tests in its own pull request and amends its section here. Extends
@@ -9,7 +9,7 @@ changes, pages, commands and tests in its own pull request and amends its sectio
 superseded, and the statements of existing documents the design changes are listed at the end of the Context. The
 open decisions of the owner are section 14.
 
-- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-70](../KONZEPT.md#e-70), [E-71](../KONZEPT.md#e-71)
+- [KONZEPT](../KONZEPT.md): [E-77](../KONZEPT.md#e-77), [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
 - Summary: The captured tasks become a work management that a person who knows Jira finds their way around at once. This ADR fixes eleven decisions – workflows and statuses; issue types, hierarchy and keys; rank and boards; sprints; dates and the timeline; the query language; reports and dashboards; automation; watchers, notifications and time; navigation and design; the feature switch – and the invariants every package keeps. The hub holds IDs, codes, numbers and times and computes every figure; every name and text stays sealed; nothing is deleted; existing data and older clients keep working
 
@@ -21,7 +21,7 @@ amends the section with what it built.
 
 ## Context
 
-The owner ordered ([E-76](../KONZEPT.md#e-76)) that anyone who knows Jira finds their way around agent.dfx.swiss at
+The owner ordered ([E-77](../KONZEPT.md#e-77)) that anyone who knows Jira finds their way around agent.dfx.swiss at
 once – the same concepts, the same places, the same flows, with an agent that can execute any ticket as the extra –
 and that the platform builds on what it has and does not duplicate it.
 
@@ -51,7 +51,7 @@ them.
   answer.
 - **Nothing twice** ([E-67](../KONZEPT.md#e-67)) and **every view in one place** ([E-61](../KONZEPT.md#e-61)).
 - **Calm pages** ([E-70](../KONZEPT.md#e-70)): a board, a backlog and a timeline are pages like every other.
-- **A device is only hardware and decides nothing** ([E-62](../KONZEPT.md#e-62), [E-71](../KONZEPT.md#e-71)), and
+- **A device is only hardware and decides nothing** ([E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76)), and
   **everything is stored centrally** ([E-50](../KONZEPT.md#e-50)).
 - **Parity** ([E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26)): every function is reachable with the agent
   tool and the API, not only in the web client.
@@ -420,7 +420,7 @@ day answer one value.
   resolver and splitter and are tested against the same vector files, as the crypto vectors are. A package that
   adds a field to tasks adds the field to the language in the same change.
 - **No query is parsed on a device.** The session tool that lists tasks runs on a device and gets no query: parsing
-  and resolving are rules over sealed content ([E-71](../KONZEPT.md#e-71)); an agent uses the agent tool, which is
+  and resolving are rules over sealed content ([E-76](../KONZEPT.md#e-76)); an agent uses the agent tool, which is
   the user's client of the hub also where its copy runs in a guest
   ([ADR-820](820-a-device-decides-nothing.md), open decision D-820-6).
 - **Where a query is used:** on the task overview beside the simple filters, with completion of fields, operators,
@@ -710,7 +710,7 @@ pull request #914. The names below are that pull request's; they are on `develop
 - **The hub is the switch, and nothing else is.** The hub reads the file at its start (`agent_hub.features`); a file
   out of form stops the start. Its environment follows from the host of its public URL by the rule of ADR-758 §1
   (`environment_of`, the twin of the runner's function of the same name, both tested against one vector list). No
-  environment variable, no setting of a device and no client switches a feature (E-50, E-71). Because `local` is
+  environment variable, no setting of a device and no client switches a feature (E-50, E-76). Because `local` is
   on, production is off through its DNS host alone: a host that is no DNS name with a zone is the one kind that
   reads as `local`, and a production hub is never given one.
 - **A route** declares its feature; while the feature is off the hub's app is built without the route
@@ -799,7 +799,7 @@ one records the exception and its reason in its amendment of this ADR.
     switch was on, or by another environment's release, must stay valid when it is off.
 11. **A package that changes how an existing page, route or command behaves keeps the existing behaviour while the
     switch is off.** *Why:* "off in staging and production" means that those environments are unchanged.
-12. **Nothing parses or decides on a device** ([E-71](../KONZEPT.md#e-71)): no query, no rule, no transition check
+12. **Nothing parses or decides on a device** ([E-76](../KONZEPT.md#e-76)): no query, no rule, no transition check
     and no figure is computed by the device's own code, the runner and the guest agent. The agent tool is a client
     and no part of it, also where its copy runs in a guest (section 6).
 13. **Every new page is a calm page from the building blocks, with its one place**
@@ -920,7 +920,7 @@ Each has a recommendation; the packages build by it until the owner decides othe
 - **D-906-5 – A board column opens with a bounded beginning of its cards** and its full list one step away (C3). Is
   that the reading of E-70 the owner wants for a board? *Recommendation:* yes; the alternative is an explicit
   exception of the owner for work surfaces, which this design does not assume.
-- **D-906-6 – Rule [E-76](../KONZEPT.md#e-76)** was entered from the written order of the task, given in English
+- **D-906-6 – Rule [E-77](../KONZEPT.md#e-77)** was entered from the written order of the task, given in English
   through the owner's agent. Does the owner confirm the entry as a rule of the owner? *Recommendation:* confirm. If
   the owner declines, the entry and its requirement row are removed and this ADR cites E-41 alone.
 - **D-906-7 – As whom does a rule act?** With the rights of the person who last saved it (an admin under the

@@ -8,7 +8,8 @@
 //   subscription is used up (ADR-081 section 5), "Choose automatically" while a task pinned to a failed device waits
 //   for it (ADR-087 section 3), "Try again" only where a new attempt can help, nothing else ("Open task" is always
 //   offered);
-// - the text of a reason that continues by itself at a time (`quota_wait`, `quota_choice`, `github_wait`) names that time
+// - the text of a reason that continues by itself at a time (`quota_wait`, `quota_choice`, `github_wait`,
+//   `model_retry`) names that time
 //   (`reason-text.ts`, only for the lazily loaded view);
 // - the prompt of an approval: exactly `Approved.` or `Declined.` (English in every locale, so the agent reads the
 //   same), then a blank line and the comment when one was given;
@@ -49,8 +50,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the organization's skill source could not be used (ADR-433): an admin must fix it, "Open task" shows why
     'skills_unavailable',
   ],
-  // `github_wait`: an operation waits for the GitHub account's quota and goes on by itself at a time (HOT-52)
-  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait'],
+  // `github_wait`: an operation waits for the GitHub account's quota and goes on by itself at a time (HOT-52);
+  // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
+  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
   // `unstarted`: nobody started an agent on the task (HOT-53)
   done: ['idle', 'closed', 'unstarted'],
 };

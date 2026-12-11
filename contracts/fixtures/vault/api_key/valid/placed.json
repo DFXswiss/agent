@@ -1,0 +1,10 @@
+{
+  "name": "Example",
+  "fields": {
+    "key": "FIXTURE-not-a-secret",
+    "url": "https://api.example.com",
+    "header": "X-Api-Key",
+    "prefix": "Key ",
+    "query": "api_key"
+  }
+}

@@ -2186,6 +2186,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "version_incompatible",
                         "restore_failed",
                         "model_family_changed",
+                        "context_overflow",
                     ],
                 }
             ]
@@ -2272,6 +2273,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "skills_unavailable",
                         "model_not_allowed",
                         "access_order_missing",
+                        "context_overflow",
                     ],
                 }
             ],
@@ -2325,6 +2327,33 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["from_access", "to_access", "from_model", "to_model", "cause", "until"],
     },
     "session.orchestrator": {"properties": {}, "required": []},
+    "session.context_fact": {
+        "properties": {
+            "fact": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "overflow",
+                        "compaction_started",
+                        "compaction_finished",
+                        "turn_failed",
+                        "turn_finished",
+                        "answered",
+                    ],
+                }
+            ],
+            "at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["fact", "at"],
+    },
     "session.pr_missing": {
         "properties": {
             "since": [
@@ -2396,6 +2425,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "skills_unavailable",
                         "model_not_allowed",
                         "access_order_missing",
+                        "context_overflow",
                     ],
                 }
             ],
@@ -2446,6 +2476,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "skills_unavailable",
                         "model_not_allowed",
                         "access_order_missing",
+                        "context_overflow",
                     ],
                 }
             ],
@@ -2948,4 +2979,67 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             {"required": [], "closed": ["state", "refused", "blocked", "claimed"]},
         ],
     },
+    "vault.put": {
+        "properties": {
+            "scope": [{"type": "string", "enum": ["cred", "wg", "org"]}],
+            "kind": [
+                {
+                    "type": "string",
+                    "enum": ["login", "api_key", "mailbox", "ssh_key", "totp", "certificate", "secure_note"],
+                }
+            ],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+        },
+        "required": ["scope", "kind", "version"],
+    },
+    "vault.policy": {
+        "properties": {
+            "wgs": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "tasks": [{"type": "integer", "minimum": 0, "maximum": 100}, {"type": "null"}],
+            "tools": [{"type": "string", "pattern": "^([a-z_]{1,16}(,[a-z_]{1,16}){0,6})?$"}, {"type": "null"}],
+        },
+        "required": ["wgs", "tasks", "tools"],
+    },
+    "vault.revoke": {
+        "properties": {
+            "kind": [
+                {
+                    "type": "string",
+                    "enum": ["login", "api_key", "mailbox", "ssh_key", "totp", "certificate", "secure_note"],
+                }
+            ],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+        },
+        "required": ["kind", "version"],
+    },
+    "vault.use": {
+        "properties": {
+            "tool": [
+                {"type": "string", "enum": ["browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env"]}
+            ],
+            "reason": [{"type": "string", "enum": ["revoked", "expired", "workgroup", "task", "tool", "owner"]}],
+        },
+        "required": ["tool"],
+    },
+    "vault.web_request": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "scope": [{"type": "string", "enum": ["cred", "wg", "org"]}],
+            "method": [{"type": "string", "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]}],
+            "host": [{"type": "string", "pattern": "^[a-z0-9.-]{0,253}$"}],
+            "status": [{"type": "integer", "minimum": 100, "maximum": 999}, {"type": "null"}],
+            "bytes": [{"type": "integer", "minimum": 0, "maximum": 1048576}],
+            "result": [
+                {
+                    "type": "string",
+                    "enum": ["ok", "params_invalid", "rights_denied", "not_found", "upstream_error", "timeout"],
+                }
+            ],
+        },
+        "required": ["operation_id", "scope", "method", "host", "status", "bytes", "result"],
+    },
+    "read.vault.items": {"properties": {}, "required": []},
+    "read.vault.item": {"properties": {}, "required": []},
 }

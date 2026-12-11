@@ -57,6 +57,7 @@
     "task.mode": "write",
     "task.set_title": "write",
     "test.run": "run",
+    "web.request": "write",
     "workvm.release": "run",
     "workvm.request": "run"
   },

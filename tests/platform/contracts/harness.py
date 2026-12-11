@@ -50,6 +50,7 @@ ASSERTION_KEYWORDS = frozenset(
         "items",
         "minItems",
         "maxItems",
+        "uniqueItems",
         "minProperties",
         "maxProperties",
         "propertyNames",

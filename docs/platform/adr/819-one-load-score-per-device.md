@@ -7,7 +7,9 @@ step 2, the removal of the two old heartbeat counters from the contract, is the 
 Replaces the order of the devices in [ADR-471](471-platform-devices-serve-every-organization.md) §4 with its addendum
 of 2026-12-07 and in [ADR-075](075-resource-choice.md) §3. Amends [ADR-631](631-a-task-moves-off-a-device-short-of-room.md)
 §1 (its terms "short" and "room" were ADR-626's) and the CPU and reason parts of the contract changes DEVICE-CPU and
-CAPACITY-STATE.
+CAPACITY-STATE. Amended by [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md)
+(2026-12-10, the owner's decision): §5 gets point 8, a strained device is not eligible for a new session while
+another device has room for the session's work; the order is unchanged.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no
@@ -194,12 +196,18 @@ score:
    workgroup's one (`Candidate.refused`: sticky until another session of the workgroup is placed there, with level 4
    as its way out) becomes the same one-interval rule. There is no last resort: when no device is eligible the
    session waits and is placed with the next report that makes one eligible.
+8. **Room for the session's work while another device has it** (added by
+   [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md), the owner's decision of
+   2026-12-10; only for a new session, `core.choose`): a *strained* device (`Capacity.strain`: VMs wait in its queue,
+   no free slot after its pending sessions' new VMs and no ready pool VM, or its free or promisable RAM is short) is
+   not a candidate while a device that passed points 1-7 is not strained; when every such device is strained, all stay
+   candidates. The order is unchanged.
 
 **A chosen device** (`placement`, a pinned task): it is the only candidate, as today. It must be eligible like any
 other; its score is logged and decides nothing. With a chosen VM only that VM's room counts.
 
 Points 5 to 7 and the chosen device are simplifications this ADR decides; each is listed under the open decisions.
-There are no further exceptions.
+There are no further exceptions (point 8 is the owner's decision recorded in ADR-910).
 
 **No candidate.** The reasons of today stay (`device_offline`, `placement_offline`, `credit_exhausted`,
 `keys_pending`, `capacity_exhausted`, `placement_full`, `no_device`, `platform_access_required`). One is added,
@@ -410,7 +418,8 @@ scheduler.placed session=<id> device=<id> score=<n> new_vm=yes|no pinned=yes|no 
 - `candidates`: every eligible device with the score the decision used, in the order of the decision (lowest score
   first, then device ID); the first one is the chosen device. `-` never occurs here: a placement has at least one.
 - `not_eligible`: every other device of the workgroup with the first reason it failed on, in the order of section 5:
-  `offline`, `keys`, `unpaid`, `stale(<seconds>)`, `none` (never reported a score), `full`, `refused`; `-` for none.
+  `offline`, `keys`, `unpaid`, `stale(<seconds>)`, `none` (never reported a score), `full`, `refused`,
+  `strained(<strains joined by +>)` (point 8, ADR-910); `-` for none.
 - It replaces `level=`, `cpu=<reported>+<starts_pct>/<bound>`, `starting=`, `memory_free_mib=` and
   `passed_over=<device>:<key>`, and with them `KEY_NAMES`, `_cpu_text` and `explain` in their present form.
 - A session that is not placed changes the task's waiting reason as today; when the reason is `load_unknown` the hub

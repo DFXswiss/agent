@@ -1,0 +1,14 @@
+{
+  "name": "Example",
+  "purpose": "fixture",
+  "tags": [
+    "ci",
+    "web"
+  ],
+  "fields": {
+    "imap_host": "imap.example.com",
+    "imap_user": "bot",
+    "imap_password": "FIXTURE",
+    "email": "bot@example.com"
+  }
+}

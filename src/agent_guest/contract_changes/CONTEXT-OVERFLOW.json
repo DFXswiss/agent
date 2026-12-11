@@ -1,0 +1,7 @@
+{
+  "summary": "The guest reports the guest error context_overflow and, in usage, context_answered for the first accepted request of the agent's loop after it; the shared failure reasons gain context_overflow, which only the hub sets.",
+  "parts": [
+    "contracts/common.json#/$defs/session_failure_reason",
+    "contracts/guest/journal/record.json"
+  ]
+}
