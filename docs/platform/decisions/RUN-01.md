@@ -103,10 +103,13 @@ Small decisions of the runner-core package (05-runner.md §1.1–§1.4, 02-data-
     `bootstrap system <plist>`. Under pytest the plist goes to the runner home and launchctl is not called.
 26. `uninstall` needs root for the LaunchDaemon but the runner account for the store and the VMs (PostgreSQL refuses
     root; Lima state belongs to the account). As root it reads `UserName` and `EnvironmentVariables` from the
-    installed plist, unloads and removes the service and runs `sudo -u <account> -H -- /usr/bin/env -i <plist env>
-    <python> -m agent_runner uninstall [--keep-identity]`; the account step's output is relayed to stderr as
-    `runner.uninstall_step …`, a failure is `uninstall_failed runner_account`; without a valid plist it refuses
-    (`uninstall_as_root`). As the runner account it refuses while the system plist exists (`service_installed`),
+    installed plist, unloads and removes the service and runs `sudo -u <account> -H -- /usr/bin/env -i <env>
+    <python> -m agent_runner uninstall [--keep-identity]`, where `<env>` is the environment launchd gives the
+    daemon: the account's `HOME`, `USER`, `LOGNAME` and `SHELL` from the account database, the plist's variables over
+    them (since PR 905; `env -i` drops the `HOME` of `sudo -H`, the plist has none, and without it `limactl` stops, so
+    the VM cleaner failed). The account step's output is relayed to stderr as `runner.uninstall_step …`, a failure is
+    `uninstall_failed runner_account`; without a valid plist it refuses (`uninstall_as_root`), and an account the
+    database does not know is `service_user_invalid` before anything is removed. As the runner account it refuses while the system plist exists (`service_installed`),
     otherwise runs the cleaners with the store running, then deletes the store and the runner data (`pg`, `golden`,
     `log`, `tmp`, `vm`, the test plist); symbolic links are removed, never followed. Without `--keep-identity` the
     identity is deleted and the home removed when it is empty (foreign files stay). A failing cleaner aborts with
