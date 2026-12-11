@@ -5,7 +5,10 @@ The hub counts what failed to *start* on a device - not what a session or a job 
 - **sessions** that ended `failed` with a start cause (`START_CAUSES`: the VM, the sandbox, the agent or the guest
   did not come up, or the runner set the VM aside) before they ever worked (`first_working_at` NULL);
 - **work VM starts**: sessions with a `workvm.request` operation on the device that ended `failed` with
-  `workvm_unavailable` (the runner could not start the VM, or work VMs are not enabled or not ready there).
+  `upstream_error` - the runner's answer when the clone, boot or resume of the VM failed
+  (`agent_runner.workvm.manager`, where it also counts the start failure). `workvm_unavailable` does not count: the
+  runner answers it when it started nothing (work VMs not switched on, image or boundary not ready, the volume
+  away), a state of the device's setup the operator sees elsewhere, not a start that failed.
 
 `START_WINDOW_SECONDS` back from the hub's clock, each session at most once. Two consequences:
 
@@ -33,8 +36,8 @@ import psycopg
 Connection = psycopg.Connection[Any]
 START_CAUSES = ("vm_start_failed", "sandbox_failed", "agent_start_failed", "guest_unreachable", "vm_set_aside")
 """Session failure reasons of a start that did not come up (`contracts/enums/session-failure-reasons.json`)."""
-WORKVM_START_FAILED = "workvm_unavailable"
-"""The error code of a `workvm.request` whose VM the runner could not start."""
+WORKVM_START_FAILED = "upstream_error"
+"""The error code of a `workvm.request` whose VM the runner tried and failed to start (module docstring)."""
 START_WINDOW_SECONDS = 1800
 """How far back start failures count: long enough for a device that keeps failing, short enough for one that was
 repaired to take work again by itself."""
@@ -54,8 +57,8 @@ FAILURES_SQL = (
 """SQL of the start failures per device in the window (the partial indexes of migration
 `20261211210149_device_start_failures`, whose predicates are written as the same constants, so the planner uses them
 in every plan mode): one per session - a session whose start failed and whose work VM requests failed too, or that
-asked for a work VM several times, counts once (`UNION` of device and session), since the runner answers
-`workvm_unavailable` also while work VMs are not enabled or not ready and the session asks again later."""
+asked for a work VM several times after failed starts (the answer is `retryable`), counts once (`UNION` of device and
+session)."""
 PRESENT = "{column} IN (SELECT d.id FROM hub.device d WHERE d.state <> 'removed')"
 """The restriction of the textfile's count to devices that are not removed (their series ends with the removal)."""
 

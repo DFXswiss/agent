@@ -19,7 +19,7 @@ from agent_hub.storage.textfile import render
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.failover.test_sweep import operation
 from tests.platform.hub.orgs.support import Actor, World, new_id
-from tests.platform.hub.scheduler.test_core import NOW, A, B, C, dev
+from tests.platform.hub.scheduler.test_core import NOW, ROOT, A, B, C, dev
 from tests.platform.hub.tasks.support import CAPACITY, Desk
 
 FULL = {**CAPACITY, "vm_memory_used_mib": CAPACITY["vm_memory_budget_mib"], "vm_slots_free": 0, "pool_ready": 0}
@@ -245,11 +245,40 @@ def failed_request(desk: Desk, task: str, session: str, code: str = health.WORKV
     return found
 
 
+RUNNER_WORKVM = ROOT / "src" / "agent_runner" / "workvm" / "manager.py"
+
+
+def test_the_counted_code_is_what_the_runner_answers_for_a_failed_work_vm_start() -> None:
+    """Tied to the runner's code: every place where the work VM manager counts a failed start
+    (`self.start_times.failures += 1`) and answers an operation answers it with `health.WORKVM_START_FAILED` (the
+    warm pool counts its own failed starts too, but answers no operation: `return`), and nothing it raises as
+    `workvm_unavailable` counts a start failure (it started nothing)."""
+    lines = RUNNER_WORKVM.read_text(encoding="utf-8").splitlines()
+    counted = [index for index, line in enumerate(lines) if "self.start_times.failures += 1" in line]
+    answered = 0
+    for index in counted:
+        ends = [
+            line.strip() for line in lines[index : index + 10] if "raise OperationFailed(" in line or "return" in line
+        ]
+        assert ends, lines[index]
+        if ends[0].startswith("raise"):
+            assert f'OperationFailed("{health.WORKVM_START_FAILED}"' in ends[0]
+            answered += 1
+    assert answered >= 2
+    unavailable = [index for index, line in enumerate(lines) if 'OperationFailed("workvm_unavailable"' in line]
+    assert unavailable
+    for index in unavailable:
+        assert not any("start_times.failures" in line for line in lines[max(0, index - 10) : index])
+    assert health.WORKVM_START_FAILED != "workvm_unavailable"
+
+
 def test_a_failed_work_vm_start_counts_for_the_device_of_the_operation(two: Desk) -> None:
-    """The operation's own device counts (not where its session is now), once per session: a session that asks three
-    times while work VMs are not ready there counts once; another error code does not count."""
+    """The operation's own device counts (not where its session is now), once per session: a session whose work VM
+    failed to start three times counts once. A request the runner answered without starting anything
+    (`workvm_unavailable`: work VMs not switched on, not ready, the volume away) or refused does not count."""
     task, session = two.started()
     device = str(two.session(session)["device_id"])
+    failed_request(two, task, session, "workvm_unavailable")
     failed_request(two, task, session, "params_invalid")
     assert counts(two) == {}
     for _ in range(3):
