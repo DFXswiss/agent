@@ -96,7 +96,8 @@ export function SessionAccess({ session }: { readonly session: string }) {
       data-most-free={String(found.mostFree)}
     >
       {lines.join(' ')}{' '}
-      <Link className="text-blue-800 underline" to="/subscriptions" data-testid="session.access.link">
+      {/* a link at the end of the sentence, inside running text: an inline target (WCAG 2.5.8 exception, WEB-13) */}
+      <Link className="text-blue-800 underline" to="/subscriptions" data-testid="session.access.link" data-inline-link="">
         {t('shell.link.subscriptions')}
       </Link>
     </p>
