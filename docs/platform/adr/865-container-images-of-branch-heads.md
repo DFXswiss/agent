@@ -2,15 +2,15 @@
 
 Status: Accepted (2026-12-09; order of the task owner). Amends [spec 16](../spec/16-ci-runners.md) §1.2 and §5 (where
 the registry credential of an image build lives) and §18.5 (stage R4: the build of DEV and STG images). One more
-credential of the CI controller, the registry token of section 5, rests on the recorded exception of
+credential of the CI controller, the registry token of section 5, rested on the former exception of
 [ADR-538](538-a-runner-is-only-hardware.md) §6 "Registry token of the CI controller" (rule E-62) and in
 [KONZEPT part D](../KONZEPT.md#d-offen), row "[E-62] Registry-Token des CI-Controllers"; this ADR does not amend
 ADR-538. Related: [ADR-889](889-one-ci-start-rule.md) (one CI start rule; a build rule is a deploy step outside it,
 section 2).
 **Amended 2026-12-11 by rule E-78 of the owner** (runner devices are plain, interchangeable VM hosts, no exception):
 section 5 no longer applies - no registry token and no build rule is set up on a runner device -, and a build must be
-able to run on any device. Building images this way stays off until the CI controller and the publishing have left the
-devices (package P4 of ADR-538).
+able to run on any device. No new build is set up until the CI controller and the publishing have left the devices
+(package P4 of ADR-538); sections 4 and 5 describe what is built until then.
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-36](../KONZEPT.md#e-36), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -179,7 +179,7 @@ devices (package P4 of ADR-538).
   audit row, metric or log line names the token, the image or the tag.
 - **Why this is an exception of E-62.** Rule E-62 forbids a runner device to hold a credential, and the CI controller
   runs on a pool device. The task owner ordered the token "kept on the controller device". It joins the key of the
-  GitHub App "agent CI" (`app.pem`) under the same account and the same terms (ADR-538 §2): it rests on the recorded
+  GitHub App "agent CI" (`app.pem`) under the same account and the same terms (ADR-538 §2): it rested on the former
   exception of ADR-538 §6 "Registry token of the CI controller", whose bounds are those of this section and of
   section 1 (no rule on `main` or `master`), and **with package P4** the publisher of section 4 moves to the central
   executor with the App's GitHub calls - the pool device then builds the archive and hands it on, and the token becomes a record
@@ -207,7 +207,7 @@ devices (package P4 of ADR-538).
 
 - Spec 16 gets §18.8 (this flow) and the row R4 of §18.5 names the build of DEV and STG images as built; the runbook
   [ci-controller.md](../runbooks/ci-controller.md) gets the steps to create the token, run `agent-ci registry set`
-  and add the build rules. The exception of section 5 is recorded in ADR-538 §6 "Registry token of the CI
+  and add the build rules. The former exception of section 5 (withdrawn by E-78) is named in ADR-538 §6 "Registry token of the CI
   controller" and in [KONZEPT part D](../KONZEPT.md#d-offen), row "[E-62] Registry-Token des CI-Controllers" (after
   the row "[E-62] Geräte einer Organisation").
 - Metrics (closed labels only): `agent_ci_builds_total{outcome}` (`published`, `retagged`, `unchanged`, `failed`,

@@ -194,7 +194,7 @@ any case): write `build=develop>...`, never a ref.
 > **Not allowed any more** (rule [E-78](../KONZEPT.md#e-78), 2026-12-11): add no build rule and place no registry token.
 > The steps below only describe what is built, for its removal.
 
-**Legacy path until ADR-538 P4**, like the App key: the registry token lies on the pool device, in the controller's
+**Legacy path until ADR-538 P4**, like the App key: the registry token would lie on the pool device, in the controller's
 own account, under the withdrawn exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller" (rule
 E-62). Do not put it on any device.
 

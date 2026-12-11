@@ -9,7 +9,7 @@ The rule is the owner's and has no exceptions. This test keeps three things from
   in `DEVIATIONS`, so nobody records a new exception.
 
 `SERVICES` and `DEVIATIONS` only shrink: an entry that is no longer found fails as well. Only the owner's order may
-add one (REVIEW.md, "Runner devices are plain, interchangeable VM hosts"). The scan is a net, not a proof: the review
+add one, or a contradiction that already exists on the base branch (REVIEW.md, "Runner devices are plain, interchangeable VM hosts"). The scan is a net, not a proof: the review
 finds the rest.
 """
 
@@ -43,7 +43,7 @@ RULE_TEXTS = {
         "**Runner devices are plain, interchangeable VM hosts**",
         "no work tied to one device",
         "The hub makes every decision.",
-        "All private keys lie centrally at the hub.",
+        "All private keys lie centrally, never on a device.",
         "no VM is larger than fits on an M6 Mac mini with 32 GB",
     ),
     "CONTRIBUTING.md": (
@@ -57,11 +57,15 @@ RULE_TEXTS = {
         "## Runner devices are plain, interchangeable VM hosts (E-78)",
         "Each of these is a blocking defect",
         "Only the owner changes these rules.",
+        "on one or on all of them",
     ),
     "docs/platform/runbooks/ci-controller.md": ("**Stop: install nothing from this runbook on a device.**",),
     "docs/platform/runbooks/runner-installation.md": (
         "**Runner devices are plain, interchangeable VM hosts, without exception**",
+        "No further device gets them",
     ),
+    "docs/platform/runbooks/operator-subscriptions.md": ("**Set this up on no further device**",),
+    "docs/platform/runbooks/operator-github.md": ("**Set this up on no further device**",),
 }
 
 # The LaunchDaemons of a runner device. `swiss.dfx.agent-ci` is an open deviation (KONZEPT part D, row E-78) and goes

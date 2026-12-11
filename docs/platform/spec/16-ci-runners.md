@@ -467,6 +467,10 @@ unchecked. If the budget is exceeded in operation, admission stops **new** CI VM
 
 ### 7.2 Sizes
 
+> Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a CI run orders CPU cores
+> and RAM, up to what fits on an M6 Mac mini with 32 GB. What follows
+> is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
+
 | Size | CPU / RAM / disk | Source |
 |---|---|---|
 | standard | 4 / 8 GiB / 50 GiB | `13-work-vm.md` §2 |

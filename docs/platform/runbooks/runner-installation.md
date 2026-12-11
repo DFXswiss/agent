@@ -14,8 +14,9 @@ of its own. A device must be replaceable at any time by an empty one with the sa
 [ADR-538](../adr/538-a-runner-is-only-hardware.md)). It provides Lima VMs to the platform and nothing else; every
 credential function belongs to the central executor of the platform. Until that central path is live (ADR-538 P2–P4),
 the runner devices still carry the functions: the steps of this runbook that install Claude Code, the `login` extra or
-credential settings are marked as **legacy path**. A device installed before the strip follows them like the existing
-ones, so its sessions keep their model access; nothing beyond them is put on a device. They end with the strip (§7),
+credential settings are marked as **legacy path**. They keep the devices
+already in service running, also one that replaces such a device. **No further device gets them** (rule E-78): an
+additional device waits until the central path is live. They end with the strip (§7),
 and a platform device installed from the release of step P6 on gets none of them: no subscription, token, key file,
 mailbox or login program, and no `AGENT_RUNNER_*` setting that names a credential file (devices of an organization:
 the recorded exception of ADR-538 §6 until D-538-1). `agent-runner doctor` reports in `hardware_only` (§4) what of
