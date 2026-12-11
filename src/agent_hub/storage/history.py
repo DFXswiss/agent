@@ -317,7 +317,24 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # --- tasks and pull requests ---
         # a task is never deleted (its states are in task_transition, its field changes in the audit); the move marks
         # of 0103_task_move_marks are replaced by the next move or cleared by a new request without an audit row
-        "task": (Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE"),),
+        # the own status and the resolution are also changed by the row's trigger (a repair for a writer that knows
+        # only the status code) and by a change of configuration; every overwrite is kept (ADR-906 section 1)
+        "task": (
+            Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE"),
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("status_id", "resolution_id"),
+                events="UPDATE",
+                suffix="history_workflow",
+            ),
+        ),
+        # --- workflows, statuses, transitions and resolutions (ADR-906 section 1): archived, never deleted ---
+        "workflow": (Kept(ORG, ("id",)),),
+        "workflow_status": (Kept(ORG, ("id",)),),
+        "workflow_transition": (Kept(ORG, ("id",)),),
+        "resolution": (Kept(ORG, ("id",)),),
+        "topic_workflow": (Kept(ORG, ("topic_id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         "task_link": (Kept(ORG, ("id",)),),
         "hosted_orchestrator": (Kept(TASK, ("user_id",)),),

@@ -22,7 +22,8 @@ device, no client (KONZEPT E-50, E-71) - the hub reads the file at its start and
   A route declares its feature (`HubRouter`, `feature=`); the app is built without the routes of a feature that is
   off (`agent_hub.http.routing.served_routes`, `agent_hub.app.create_app`), so such a route does not exist for anybody
   and its path is answered like any unknown one (`404 not_found` for every method and whatever the query, or by a
-  later route that matches it). A task field declares its feature (`agent_hub.tasks.fields.TaskField`), and any other
+  later route that matches it). A task field declares its feature (`agent_hub.tasks.fields.TaskField`), a sealed
+  event kind is listed with its feature in `KIND_FEATURES`, and any other
   code asks `context.config.features.enabled(<feature>)`. `GET /v1/config` publishes the switches (`features`): the
   web client and the agent tool read them there and hold none of their own (the tool with its signed request, inside
   a session through the relay: `agent_platform.work`).
@@ -34,6 +35,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -44,6 +46,13 @@ ENVIRONMENTS = ("dev", "stg", "prd", LOCAL)
 WORK_MANAGEMENT = "work_management"
 FEATURES = (WORK_MANAGEMENT,)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
+KIND_FEATURES: Mapping[str, str] = MappingProxyType(
+    {"workflow.profile": WORK_MANAGEMENT, "resolution.profile": WORK_MANAGEMENT}
+)
+"""The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in
+the hub's environment the hub takes no new event of the kind and no read names it (`Switches.off_kinds`,
+`agent_hub.events.store.configure`); the events it stored while the feature was on stay stored and valid. The package
+whose scope names a sealed event kind adds its row here."""
 TOP_KEYS = frozenset({"schema", "features"})
 FEATURE_KEYS = frozenset({"environments"})
 
@@ -62,6 +71,10 @@ class Switches:
     def enabled(self, feature: str) -> bool:
         """Whether `feature` is on in this hub's environment (an unknown name is off)."""
         return feature in self.on
+
+    def off_kinds(self) -> frozenset[str]:
+        """The event kinds of `KIND_FEATURES` whose feature is off in this hub's environment."""
+        return frozenset(kind for kind, feature in KIND_FEATURES.items() if feature not in self.on)
 
     def published(self) -> dict[str, bool]:
         """`features` of `GET /v1/config`: every known feature with its switch."""

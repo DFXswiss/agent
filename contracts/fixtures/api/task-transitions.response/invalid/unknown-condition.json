@@ -1,0 +1,19 @@
+{
+  "task_id": "0193a000-0000-7000-8000-000000000019",
+  "workflow_id": "0193a000-0000-7000-8000-000000000010",
+  "category": "todo",
+  "status_id": "0193a000-0000-7000-8000-000000000011",
+  "transitions": [
+    {
+      "transition_id": "0193a000-0000-7000-8000-000000000015",
+      "to_status_id": "0193a000-0000-7000-8000-000000000014",
+      "category": "inProgress",
+      "blocked_by": [
+        {
+          "condition": "blockers_done",
+          "field": null
+        }
+      ]
+    }
+  ]
+}

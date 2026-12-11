@@ -252,6 +252,12 @@ ADR538_AUDIT = "platform_central.put"
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
 TICKETS_AUDIT = "task.link task.unlink"
+# ADR-906 section 1 (contracts/changes/WM-02.md): an admin wrote, archived or restored a workflow or a resolution, or
+# gave a topic another workflow; the reads come from INDEX.json.
+WM02_AUDIT = (
+    "workflow.put workflow.archive workflow.unarchive resolution.put resolution.archive resolution.unarchive"
+    " topic.workflow"
+)
 # ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
 ADR715_AUDIT = "task.pin task.unpin"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
@@ -345,6 +351,9 @@ SPEC_EVENT_MATRIX = [
     ("topic.fields", "org", "user", "org_member"),
     ("label.profile", "org", "user", "org_member"),
     ("view.profile", "org", "user", "org_member"),
+    # ADR-906 section 1 (contracts/changes/WM-02.md)
+    ("workflow.profile", "org", "user", "org_admin"),
+    ("resolution.profile", "org", "user", "org_admin"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -403,6 +412,7 @@ SPEC_EVENT_KINDS = (
     " rules.org rules.workgroup"  # ADR-478 section 2
     " topic.fields label.profile view.profile task.fields"  # ADR-455 (contracts/changes/TICKETS.md)
     " ci.check"  # ADR-691
+    " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
 )
 
 

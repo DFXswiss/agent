@@ -489,6 +489,23 @@ def _recheck(connection: Connection, item: _Checked) -> StoredEvent | None:
     return _replayed(item.header, item.event, found[1], found[2])
 
 
+_state: dict[str, frozenset[str]] = {}
+
+
+def configure(off_kinds: frozenset[str] = frozenset()) -> None:
+    """Set the event kinds this hub process does not take: the kinds of a feature that is off in its environment
+    (`agent_hub.features.Switches.off_kinds`; ADR-906 section 12, invariant 10). The app sets them when it is built
+    (`agent_hub.app.create_app`), for every way into `hub.event` at once; code that runs without an app takes every
+    kind of the matrix. An event of such a kind is refused like a kind the matrix does not have
+    (`kind_not_allowed`), before anything is stored or replayed; stored events of the kind stay as they are."""
+    _state["off_kinds"] = off_kinds
+
+
+def switched_off() -> frozenset[str]:
+    """The event kinds this hub process does not take (`configure`)."""
+    return _state.get("off_kinds", frozenset())
+
+
 def append_events(
     connection: Connection,
     events: Sequence[object],
@@ -528,6 +545,8 @@ def append_events(
             header = event_format.check_header(require_keys(event, EVENT_KEYS)["header"])
             if header["author"] != author:
                 raise HubError("forbidden")
+            if header["kind"] in switched_off():
+                raise HubError("kind_not_allowed")
             if flag and header["kind"] not in NOTIFY_ALLOWED:
                 raise HubError("request_invalid")
             event_id = cast(str, header["id"])

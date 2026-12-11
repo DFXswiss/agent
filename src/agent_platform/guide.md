@@ -448,6 +448,31 @@ agent-platform task unlink --task <task_id> --link <link_id>
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
 ```
 
+Workflows, statuses and resolutions (work management; where the hub has it switched off every command below ends with
+`work_management_off`). The three statuses `todo`, `inProgress`, `completed` are the categories of a status: a topic
+uses the built-in default workflow, whose statuses are the three categories, or a workflow of its own with further
+statuses, transitions and conditions, which the hub enforces. `task edit --status` moves a task to the default status
+of a category; `task move` to any status of the workflow of its topic.
+
+```sh
+agent-platform task transitions --task <task_id>   # the moves the task may take now and what blocks each
+agent-platform task move --task <task_id> --to "In review"            # a status by name or ID
+agent-platform task move --task <task_id> --to Done --resolution "Won't do"   # or --resolution none
+# refused: transition_not_allowed, or condition_failed with `conditions` (assignee_required, resolution_required)
+agent-platform workflow list --org <org_id>                           # --archived: the archived ones as well
+agent-platform workflow show --org <org_id> --workflow <workflow_id>
+# admins: a workflow as a JSON file {name, statuses: [{name, category, default?}], transitions: [{from, to, name?,
+# conditions?}]}; exactly one default status per category; --workflow writes the next version of a stored one
+agent-platform workflow save --org <org_id> --file workflow.json
+agent-platform workflow archive --org <org_id> --workflow <workflow_id>      # also: workflow unarchive
+agent-platform resolution list --org <org_id>
+agent-platform resolution save --org <org_id> --name "Won't do"       # --resolution <id> renames or moves one
+agent-platform resolution archive --org <org_id> --resolution <resolution_id>   # also: resolution unarchive
+agent-platform topic work --org <org_id> --topic <topic_id>           # the workflow a topic uses
+agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
+# --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
+```
+
 `task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are
 encrypted here; the hub sees only IDs, codes and the links between task IDs. A value of a unique field that another
 task of the topic holds is refused (`unique_taken`); while another task of the topic has values this tool cannot open,

@@ -811,6 +811,81 @@ stays.
   state both that old; not a model-quota wait or a credit or budget stop) is ended the same way, and the attempt takes
   the prompt at once, without the wait.
 
+#### 4.6.7 Workflows, statuses and resolutions (WM-02, ADR-906 §1)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off in the hub's
+environment the route does not exist (`404 not_found`), the two task fields below are `400 request_invalid` at their
+pointer, the two event kinds are `400 kind_not_allowed`, and a task row carries none of the three new fields. The hub
+holds IDs, codes, positions and times; the names are the sealed events `workflow.profile` and `resolution.profile`
+(§10). Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2).
+
+| Endpoint | Right | Body / response |
+|---|---|---|
+| `GET /v1/orgs/{org}/workflows` | org:member | `?archived=true` → `{workflows:[workflow_summary]}`: the live workflows, with `archived` the archived ones as well, newest first (`workflow_id` descending); at most 200, the stored bound, so the answer is whole. `workflow_summary {workflow_id, version, created_by, created_at, archived_at, live_statuses, live_transitions, topics}`: the three numbers are the hub's |
+| `GET /v1/orgs/{org}/workflows/{workflow}` | org:member | → `{workflow}`: the summary with `statuses:[{status_id, category, category_default, archived_at}]` and `transitions:[{transition_id, from_status_id\|null, to_status_id, conditions:[code], archived_at}]`, every stored one in its order (the place in the list is the position), archived ones with `archived_at` |
+| `PUT /v1/orgs/{org}/workflows/{workflow}` | org:admin | `{expected_version, statuses:[{status_id, category, category_default?, archived?, move_to?}], transitions:[{transition_id, from_status_id?:uuid\|null, to_status_id, conditions?, archived?}]}` → `{workflow}`: the whole workflow, with client-chosen UUIDv7 IDs. `expected_version` 0 creates it, otherwise it is the stored version (`409 version_conflict` with `detail.expected`, the stored version). Rules and refusals below |
+| `POST /v1/orgs/{org}/workflows/{workflow}/archive`, `…/unarchive` | org:admin | `{}` → `{workflow}`: a workflow a topic still uses is not archived (`409 conflict`, `detail.reason` `in_use`); a repetition changes nothing |
+| `GET /v1/orgs/{org}/resolutions` | org:member | `?archived=true` → `{resolutions:[{resolution_id, position, created_by, created_at, archived_at}]}` by position, then ID; at most 100, the stored bound. The built-in resolution has no row |
+| `PUT /v1/orgs/{org}/resolutions/{resolution}` | org:admin | `{position}` (0-9999) → `{resolution}`: a new resolution under the client-chosen UUIDv7, or the new position of a stored one |
+| `POST /v1/orgs/{org}/resolutions/{resolution}/archive`, `…/unarchive` | org:admin | `{}` → `{resolution}`: an archived resolution stays on the tasks that hold it and is offered no more |
+| `GET /v1/orgs/{org}/topics/work` | org:member | `?workflow=<id>&before=<topic_id>&limit=` (1-200, default 50) → `{topics:[topic_work], total}`: the topics that use an own workflow, newest first (`topic_id` descending), with `workflow` only those that use it; `total` is the hub's number of the topics the filter selects. A topic the list does not name uses the built-in default workflow |
+| `GET /v1/orgs/{org}/topics/{topic}/work` | org:member | → `{topic}`: `topic_work {topic_id, workflow_id\|null}`, what the hub holds about a topic (`404` for an unknown topic) |
+| `PUT /v1/orgs/{org}/topics/{topic}/workflow` | org:admin | `{workflow_id:uuid\|null, mapping?:{<status of the old workflow>: <status of the new one>}}` → `{topic}`: the topic uses a live workflow of the organization (`400` at `/workflow_id` otherwise) or, with null, the built-in default workflow. A `mapping` entry leads to a live status of the same category of the new workflow (`400` at `/mapping` otherwise) |
+| `GET /v1/tasks/{task}/transitions` | task:read | → `{task_id, workflow_id\|null, category, status_id\|null, transitions:[{transition_id\|null, to_status_id\|null, category, blocked_by:[{condition, field\|null}]}]}`: the moves the task may take now |
+
+**The status of a task.** `task_row.status` keeps its three codes and is the category of the task's status;
+`status_id` is an own status of the workflow of the task's topic, null the default status of the category - its one
+stored form, also under the built-in default workflow, in which every task without a topic and every task of a topic
+without an own workflow stands. `resolution_id` null on a completed task is the built-in resolution, on any other task
+none. `status_at` is the time of the last status change. A trigger of `hub.task` keeps the row valid for every writer
+(02-data-model.md §2.4.6).
+
+**A status change** is part of `PUT /v1/tasks/{task}/fields`, which takes two more fields: `status_id` (a live status
+of the workflow of the task's topic, `400` at `/status_id` otherwise; the category follows it, and a `status` of the
+same request that names another category is `400` at `/status`; null: the default status of the category) and
+`resolution_id` (a live resolution of the organization, or the one the task holds, for a task that is completed once
+the request is applied, `400` at `/resolution_id` otherwise; null: the built-in one). `status` alone means "the default
+status of that category". Under an own workflow the change needs a live transition from the task's status, or from
+every status, to the target whose conditions all hold for the task as the request leaves it: otherwise `409 conflict`
+with `detail.reason` `transition` (no transition leads there) or `condition` with `detail.conditions`, the codes that
+fail. Under the built-in default workflow every change is allowed, as before. A move to another topic keeps the
+category: a status that is a live status of the target topic's workflow in that category stays, any other becomes the
+default status there; no transition is checked for the move. While a change of the workflow or of the topic's workflow
+holds the workflow's row the request is `503 unavailable` with `Retry-After`. The hub's own status changes - the first
+prompt of a captured task, `POST /v1/tasks/{task}/close`, a reopening, a task booked as completed - pass no transition
+and no condition and leave the task in the default status of the target category (ADR-906, open decision D-906-10).
+
+**Conditions** are codes of a closed catalog the hub judges (`contracts/common.json`, `workflow_condition`):
+`assignee_required` (the task has a person) and `resolution_required` (the move names a resolution; the built-in one
+does not meet it). `blocked_by` of the transitions read names each failing condition with `field`, the field of the
+fields route whose value in the same request can satisfy it, so no client judges a transition. A transition carries
+at most 8.
+
+**A workflow written whole.** Exactly one status per category is `category_default`, named when the workflow is
+created; it is never archived. Set once: a status's `category` and `category_default`, a transition's two ends. A
+stored status or transition the body leaves out is refused; `archived: true` archives one, `archived: false` takes
+that back. Two live transitions between the same two statuses are `409 conflict` with `detail.reason` `exists`; a
+request for an archived workflow is `409 conflict` with `archived`; an ID stored under another workflow or
+organization is `409 id_conflict`. Everything else out of form is `400 request_invalid` with its pointer.
+
+**A status that goes** (ADR-906 §1; §12, invariant 1, the container rule). A request that archives a status may name
+`move_to`, a live status of the same category; else the default status of the category takes over. In the same
+transaction the hub moves every task that holds the status - also the tasks the admin cannot read or write - and
+archives the live transitions from and to it. A topic given another workflow hands its tasks over the same way:
+`mapping` names the status that takes over, a status it does not name is taken over by the default status of its
+category. Each moved task gets one audit row `task.fields` `{status_id, from_status_id, cause}` (`cause`
+`status_archived` or `workflow_change`) with the admin as its actor, and its `task` frame. The answer names no task
+and no number of tasks. A task's category never changes by configuration.
+
+**Bounds.** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization
+(`413 quota_exceeded`, `detail.quota` scope `org`); 30 live statuses and 200 live transitions per workflow
+(`413 quota_exceeded`, scope `workflow`, with the pointer of the list); 100 stored statuses and 400 stored transitions
+per workflow, the bounds of the request's lists. The stored bounds keep the sealed `workflow.profile` below the event
+size limit (§12).
+
+**Audit:** `workflow.put`, `workflow.archive`, `workflow.unarchive`, `resolution.put`, `resolution.archive`,
+`resolution.unarchive`, `topic.workflow` on the organization, target the workflow, resolution or topic.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation

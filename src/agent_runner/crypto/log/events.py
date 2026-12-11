@@ -128,6 +128,12 @@ KIND_RULES: tuple[KindRule, ...] = (
         KindRule(kind, "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"})
         for kind in ("topic.fields", "label.profile", "view.profile")
     ),
+    # the names of a workflow with its statuses and transitions and of a resolution, an admin's configuration
+    # (ADR-906 section 1)
+    *(
+        KindRule(kind, "org", (USER,), ORG_ADMIN, {"wg": "empty", "task": "empty", "ref": "set"})
+        for kind in ("workflow.profile", "resolution.profile")
+    ),
     *(
         rule
         for kind in ("whiteboard.entry", "whiteboard.edit", "whiteboard.delete")

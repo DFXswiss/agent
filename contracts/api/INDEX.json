@@ -4961,6 +4961,262 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-904"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/workflows",
+      "name": "org-workflows",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-workflows.request.json",
+      "response": "api/org-workflows.response.json",
+      "read_resource": "org.workflows",
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/workflows/{workflow}",
+      "name": "org-workflow-get",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "workflow": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-workflow-get.request.json",
+      "response": "api/org-workflow-get.response.json",
+      "read_resource": "org.workflow",
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/workflows/{workflow}",
+      "name": "org-workflow-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "workflow": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-workflow-put.request.json",
+      "response": "api/org-workflow-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/workflows/{workflow}/archive",
+      "name": "org-workflow-archive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "workflow": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-workflow-archive.request.json",
+      "response": "api/org-workflow-archive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/workflows/{workflow}/unarchive",
+      "name": "org-workflow-unarchive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "workflow": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-workflow-unarchive.request.json",
+      "response": "api/org-workflow-unarchive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/resolutions",
+      "name": "org-resolutions",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-resolutions.request.json",
+      "response": "api/org-resolutions.response.json",
+      "read_resource": "org.resolutions",
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/resolutions/{resolution}",
+      "name": "org-resolution-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "resolution": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-resolution-put.request.json",
+      "response": "api/org-resolution-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/resolutions/{resolution}/archive",
+      "name": "org-resolution-archive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "resolution": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-resolution-archive.request.json",
+      "response": "api/org-resolution-archive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/resolutions/{resolution}/unarchive",
+      "name": "org-resolution-unarchive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "resolution": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-resolution-unarchive.request.json",
+      "response": "api/org-resolution-unarchive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/work",
+      "name": "org-topics-work",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topics-work.request.json",
+      "response": "api/org-topics-work.response.json",
+      "read_resource": "org.topics.work",
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/work",
+      "name": "org-topic-work",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-work.request.json",
+      "response": "api/org-topic-work.response.json",
+      "read_resource": "org.topic.work",
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/topics/{topic}/workflow",
+      "name": "org-topic-workflow-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-topic-workflow-put.request.json",
+      "response": "api/org-topic-workflow-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-02"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/transitions",
+      "name": "task-transitions",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-transitions.request.json",
+      "response": "api/task-transitions.response.json",
+      "read_resource": "task.transitions",
+      "streaming": false,
+      "owner": "WM-02"
     }
   ]
 }

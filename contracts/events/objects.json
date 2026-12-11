@@ -21,7 +21,7 @@
         "name": {
           "type": "string",
           "description": "file name: no control character, no / or \\, not . or ..",
-          "pattern": "^(?:[^\u0000-\u001f/\\\\.][^\u0000-\u001f/\\\\]*|\\.[^\u0000-\u001f/\\\\.][^\u0000-\u001f/\\\\]*|\\.\\.[^\u0000-\u001f/\\\\]+)$",
+          "pattern": "^(?:[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.\\.[^\u0000-\u001f\u007f/\\\\]+)$",
           "minLength": 1,
           "maxLength": 255
         },
@@ -4197,6 +4197,63 @@
         "summary",
         "log"
       ]
+    },
+    "body_workflow_profile": {
+      "type": "object",
+      "description": "The names of a workflow of the organization and of its statuses and transitions (ADR-906 section 1); header ref = the workflow ID, the newest verified event of a ref wins. The hub holds the structure in IDs and codes (hub.workflow) and never a name. A status the newest profile does not name is shown by its category, a transition without a name by its target status. The bounds are the hub's stored bounds of a workflow, so the largest body stays below the event size limit.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-60 characters, single line",
+          "pattern": "^[^\r\n]{1,60}$"
+        },
+        "statuses": {
+          "type": "object",
+          "description": "status ID -> its name, at most 100: the stored statuses of a workflow, archived ones included",
+          "propertyNames": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "description": "1-60 characters, single line",
+            "pattern": "^[^\r\n]{1,60}$"
+          },
+          "maxProperties": 100
+        },
+        "transitions": {
+          "type": "object",
+          "description": "transition ID -> its name, at most 400: the stored transitions of a workflow, archived ones included",
+          "propertyNames": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "description": "1-60 characters, single line",
+            "pattern": "^[^\r\n]{1,60}$"
+          },
+          "maxProperties": 400
+        }
+      },
+      "required": [
+        "name",
+        "statuses"
+      ],
+      "additionalProperties": false
+    },
+    "body_resolution_profile": {
+      "type": "object",
+      "description": "The name of a resolution of the organization (ADR-906 section 1); header ref = the resolution ID, the newest verified event of a ref wins. The built-in resolution has no event: its name is the client's.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-60 characters, single line",
+          "pattern": "^[^\r\n]{1,60}$"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
     }
   }
 }

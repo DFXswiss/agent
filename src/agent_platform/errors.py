@@ -350,6 +350,20 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "
         "create one with `agent-platform topic create`."
     ),
+    ("hub_refused", "transition_not_allowed"): (
+        "The workflow of the task's topic has no transition from the task's status to that status; nothing was "
+        "changed. `agent-platform task transitions --task <task_id>` lists the moves the task may take now."
+    ),
+    ("hub_refused", "condition_failed"): (
+        "A transition leads to that status, but a condition of it fails for the task (`conditions` names the codes: "
+        "`assignee_required` needs a person, `resolution_required` a resolution given with the move, `--resolution`); "
+        "nothing was changed. `agent-platform task transitions --task <task_id>` shows what blocks each move."
+    ),
+    ("hub_refused", "workflow_in_use"): (
+        "A topic still uses the workflow, so it is not archived; nothing was changed. Give each topic another "
+        "workflow first: `agent-platform topic work --org <org_id> --workflow <workflow_id>` lists them, "
+        "`agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <id or default>` changes one."
+    ),
     ("not_found", "link_unknown"): "The link is not known: list the task's links with `agent-platform task links`.",
     ("hub_refused", "link_exists"): (
         "The two tasks are linked with this kind already, in this direction or the other way round (every kind refuses "
