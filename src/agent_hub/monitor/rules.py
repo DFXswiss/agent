@@ -7,7 +7,8 @@ Pure functions over plaintext figures: no database, no clock of their own.
   time limit of a run (`timeout_s`: half the interval, between `MIN_TIMEOUT_S` and `MAX_TIMEOUT_S`), the time after
   which an unreported run counts as lost (`lost_after`) and after which a monitor without any report is stale
   (`stale_after`: three intervals, at least `STALE_MIN_S`).
-- **Due** (`due`): a run is due once the interval passed since the last one started (at once before the first).
+- **Due** (`due`): a run is due once the interval passed since the last one started, and at once before the first and
+  after a person's resume that came after the last start (`cap_since`); the start time stays the true one.
 - **Classification** (`classify`) of the hits a successful run reported against the open ones: new (`opened`), changed
   (`changed`: a new fingerprint or severity of an open hit) and cleared (`cleared`: open, not reported). Each carries
   `quiet`: the session is not to be told of it - a hit of severity `info`, a muted one (an open hit's `muted_until`, or
@@ -52,9 +53,13 @@ def stale_after(interval_s: int) -> timedelta:
     return timedelta(seconds=max(3 * interval_s, STALE_MIN_S))
 
 
-def due(last_started_at: datetime | None, interval_s: int, now: datetime) -> bool:
-    """Whether the next run is due (module docstring)."""
-    return last_started_at is None or last_started_at + timedelta(seconds=interval_s) <= now
+def due(
+    last_started_at: datetime | None, interval_s: int, now: datetime, *, resumed_at: datetime | None = None
+) -> bool:
+    """Whether the next run is due (module docstring); `resumed_at` is a person's last resume (`cap_since`)."""
+    if last_started_at is None or (resumed_at is not None and resumed_at > last_started_at):
+        return True
+    return last_started_at + timedelta(seconds=interval_s) <= now
 
 
 @dataclass(frozen=True)

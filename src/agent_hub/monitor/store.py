@@ -10,7 +10,9 @@
   writes at most one notice (`monitor.alert`) for the task's owner: `degraded`, `stale`, `wake_cap`, `cost_cap`, and
   `recovered` when a successful run ends `degraded` or `stale`. A person's pause and resume send none. A person's
   pause replaces a pause of a cap (reason `person`), so the new UTC day does not resume it; a person's resume ends
-  every pause, orders the next run at once and starts the wake cap's window afresh (`cap_since`).
+  every pause, starts the wake cap's window afresh (`cap_since`), which also makes the next run due at once
+  (`rules.due`; `last_started_at` stays the true start of the last run) and, when the cost of the day reached the
+  daily cost cap, counts that cap afresh from the resume (`cost_base_micro_usd`).
 - **Runs** (`sweep`, `report`): the sweep orders a run of every monitor that should run (`running`, `degraded`,
   `stale`), whose check has a version, whose task has a live main session on a device and no run ordered, once its
   interval passed; an ordered run that was not reported within its time limit and `REPORT_GRACE_S` ends `timeout`
@@ -25,12 +27,14 @@
   not paused, one wake covers every untold hit - also those a pause or the wake cap held back - unless the wakes since
   `max(now - 1 h, cap_since)` reached `wakes_per_hour`: then the monitor pauses (`wake_cap`) and the hits stay untold.
   A wake is listed in the device state section until the device that serves the task's main session reports it
-  delivered (`delivered`).
+  delivered (`delivered`). Every telling is kept with the mark it replaced (`hub.monitor_tell`).
 - **Mode off or task closed**: a report is stored but classifies, degrades and wakes nothing; the job ends the runs
-  still ordered (`error`, `monitor_off`) and cancels the undelivered wakes of such tasks (`end_orphans`).
+  still ordered (`error`, `monitor_off`) and cancels the undelivered wakes of such tasks (`end_orphans`). A cancelled
+  wake told nothing: each hit it told gets back the newest mark no cancelled wake set (its last delivered or still
+  valid telling, a quiet mark, or none), walked back one telling at a time.
 - **The daily cost cap**: the cost of the task's sessions since the start of the UTC day (the task's total minus the
-  total taken at the day's first look, `cost_base_micro_usd`) pauses a monitor at its cap (`cost_cap`); a new UTC day
-  resumes a monitor that only the cap paused.
+  total taken at the day's first look, `cost_base_micro_usd`, or at a person's resume at the cap) pauses a monitor at
+  its cap (`cost_cap`); a new UTC day resumes a monitor that only the cap paused.
 - **Stale** (the monitor of the monitors): a monitor that should run (`running`, `degraded`) whose runs were not
   reported at all within `rules.stale_after` of its interval (counted from the last report, else from the time it
   entered its state) becomes `stale`. A check that keeps failing is reported and is therefore never stale.
@@ -42,7 +46,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -338,11 +342,15 @@ def update(
         current, notices = set_state(connection, task, current, PAUSED, PERSON, actor=actor, now=now, paused_by=user)
         changed["paused"] = True
     elif paused is False and current.state == PAUSED:
+        total = task_cost(connection, task.id)
+        if cost_today(current, total, now) >= current.daily_cost_cap_micro_usd:
+            connection.execute(
+                "UPDATE hub.monitor SET cost_day = %s, cost_base_micro_usd = %s WHERE task_id = %s",
+                (now.astimezone(UTC).date(), total, task.id),
+            )
         current, notices = set_state(connection, task, current, RUNNING, None, actor=actor, now=now)
-        connection.execute(
-            "UPDATE hub.monitor SET last_started_at = %s, cap_since = %s WHERE task_id = %s",
-            (now - timedelta(seconds=current.interval_s), now, task.id),
-        )
+        # the resume time makes the next run due at once (`rules.due`); `last_started_at` stays the true start
+        connection.execute("UPDATE hub.monitor SET cap_since = %s WHERE task_id = %s", (now, task.id))
         changed["paused"] = False
         current = cast(Monitor, load(connection, task.id))
     if changed:
@@ -384,16 +392,19 @@ def end_orphans(connection: Connection, now: datetime) -> int:
     ).rowcount
     cancelled = connection.execute(
         "UPDATE hub.monitor_wake w SET cancelled_at = %s FROM hub.task t WHERE t.id = w.task_id"
-        f" AND w.delivered_at IS NULL AND w.cancelled_at IS NULL AND NOT ({ACTIVE}) RETURNING w.task_id, w.id",
+        f" AND w.delivered_at IS NULL AND w.cancelled_at IS NULL AND NOT ({ACTIVE}) RETURNING w.task_id",
         (now,),
     ).fetchall()
-    for task_id, wake_id in cancelled:
-        # a cancelled wake told nothing: the hits it told get back the mark they had before it
-        connection.execute(
-            "UPDATE hub.monitor_hit SET told_at = told_before, told_wake = NULL, told_before = NULL"
-            " WHERE task_id = %s AND told_wake = %s",
-            (task_id, wake_id),
-        )
+    tasks = sorted({row[0] for row in cancelled})
+    # a cancelled wake told nothing: a hit whose mark is a cancelled wake's gets back the mark that wake replaced,
+    # one telling per step, until its mark is a delivered or still valid wake's, a quiet mark or none
+    while connection.execute(
+        "UPDATE hub.monitor_hit h SET told_at = t.before_at, told_wake = t.before_wake FROM hub.monitor_tell t"
+        " JOIN hub.monitor_wake w ON w.id = t.wake_id WHERE h.task_id = ANY(%s) AND t.wake_id = h.told_wake"
+        " AND t.hit_id = h.id AND w.cancelled_at IS NOT NULL",
+        (tasks,),
+    ).rowcount:
+        pass
     return runs + len(cancelled)
 
 
@@ -417,7 +428,7 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     wake, notices = _lose_overdue(connection, task, now)
     swept.notices += notices
     if wake is not None:
-        swept.devices += [device for device in [_wake_device(connection, task_id)] if device is not None]
+        swept.devices += [device for device in [wake_device(connection, task_id)] if device is not None]
     swept.notices += _stale(connection, task, now)
     ordered = _order_due(connection, task, now)
     if ordered is not None:
@@ -425,7 +436,8 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     return swept
 
 
-def _wake_device(connection: Connection, task_id: UUID) -> UUID | None:
+def wake_device(connection: Connection, task_id: UUID) -> UUID | None:
+    """The device that serves the task's live main session, which delivers its wakes (none without one)."""
     live = live_main_session(connection, task_id)
     return None if live is None else live[1]
 
@@ -435,7 +447,7 @@ def _order_due(connection: Connection, task: TaskRow, now: datetime) -> UUID | N
     monitor = cast(Monitor, load(connection, task.id))
     if monitor.state not in SHOULD_RUN or monitor.check_version is None:
         return None
-    if not rules.due(monitor.last_started_at, monitor.interval_s, now):
+    if not rules.due(monitor.last_started_at, monitor.interval_s, now, resumed_at=monitor.cap_since):
         return None
     pending = connection.execute(
         "SELECT 1 FROM hub.monitor_run WHERE task_id = %s AND state = 'ordered'", (task.id,)
@@ -528,10 +540,16 @@ def _order_wake(
         (wake, task.id, run_id, kind, *counts, now),
     )
     if hits:
+        # each telling is kept with the mark it replaced, so a cancellation can give it back (`end_orphans`)
         connection.execute(
-            "UPDATE hub.monitor_hit SET told_before = told_at, told_at = %s, told_wake = %s"
-            f" WHERE task_id = %s AND ({UNTOLD})",
-            (now, wake, task.id),
+            "INSERT INTO hub.monitor_tell (wake_id, hit_id, task_id, before_at, before_wake, told_at)"
+            f" SELECT %s, id, task_id, told_at, told_wake, %s FROM hub.monitor_hit WHERE task_id = %s AND ({UNTOLD})",
+            (wake, now, task.id),
+        )
+        connection.execute(
+            "UPDATE hub.monitor_hit h SET told_at = %s, told_wake = %s FROM hub.monitor_tell t"
+            " WHERE t.wake_id = %s AND t.hit_id = h.id",
+            (now, wake, wake),
         )
     connection.execute("UPDATE hub.monitor_run SET woke = true WHERE id = %s", (run_id,))
     detail: dict[str, Any] = {"wake_id": str(wake), "run_id": str(run_id), "kind": kind}
@@ -681,7 +699,7 @@ def delivered(connection: Connection, task: TaskRow, wake_id: UUID, device: UUID
     found = connection.execute(
         "SELECT task_id, delivered_at, cancelled_at FROM hub.monitor_wake WHERE id = %s FOR UPDATE", (wake_id,)
     ).fetchone()
-    if found is None or found[0] != task.id or found[2] is not None or _wake_device(connection, task.id) != device:
+    if found is None or found[0] != task.id or found[2] is not None or wake_device(connection, task.id) != device:
         raise HubError("not_found")
     if found[1] is not None:
         unchanged()
