@@ -925,11 +925,14 @@ async def _retire(rig: Rig) -> None:
     assert await poll(rig) == bridge.IDLE_S  # retired and refused again: nothing opened, nothing polled
     assert len(rig.bot.calls) == calls
     assert rig.hub.sessions[asked:] == [MAIN]
+    # the same refusal again is counted, not logged again (2026-12-11: every few seconds for the same owner)
+    assert rig.env.log().count(f"status_refused owner={ALICE} code=device_not_assigned") == 1
     # the hub takes the status again (its newer orchestrator closed, ADR-706 section 10): served again, polled
     assert await poll(rig) == 0.0
     found = await row(rig)
     assert (found.retired, found.served) == (False, True)
     assert rig.bot.calls[calls:].count("getUpdates") == 1
+    assert f"status_accepted owner={ALICE} repeated=1" in rig.env.log()
 
 
 def test_a_device_whose_session_moved_takes_no_update(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:

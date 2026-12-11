@@ -216,6 +216,9 @@
       "CALL_TIMEOUT": "transport",
       "TLS_TIMEOUT": "transport"
     },
+    "agent_runner.logrepeat": {
+      "REMIND_S": "bound"
+    },
     "agent_runner.logstamp": {
       "CLOSE_S": "bound"
     },
@@ -248,6 +251,10 @@
     },
     "agent_runner.metrics.session": {
       "RETENTION_S": "bound"
+    },
+    "agent_runner.metrics.tasks": {
+      "CANCEL_GRACE_S": "bound",
+      "ROUND_LIMIT_S": "bound"
     },
     "agent_runner.metrics.vm": {
       "GUEST_TIMEOUT_S": "transport"

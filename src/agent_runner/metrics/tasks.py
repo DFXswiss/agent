@@ -5,6 +5,17 @@ after the previous one started (a slow round shortens the wait, never below 0). 
 (`runner.metrics sample_failed error=<type>`, never a value) and the loop goes on: sampling never stops because one
 probe, the store or a sink failed, and it runs independently of the hub connection.
 
+A round that hangs is no failure: on 2026-12-11 both sinks of the round - the Prometheus textfile and the device
+report to the hub - stopped for 79 minutes on a loaded device without a single log line, because one await of the
+round never returned while the rest of the daemon went on. So every round runs under a watchdog (`one_round`): a round
+that has not ended after `ROUND_LIMIT_S` (four intervals, well inside the 120 s of the alert
+`agent-runner-textfile-stale`) is logged loudly with the place it waits at, `runner.alert metrics_stalled after_s=60
+at=<frames>`, cancelled, and the next round starts at once; the first round that ends again logs `runner.alert
+metrics_recovered stalled=<rounds>`. A round that does not even end within `CANCEL_GRACE_S` after its cancellation
+cannot be recovered inside the process: `runner.alert metrics_stuck after_s=10 at=<frames>`, and the daemon ends
+itself through `context.restart("metrics_stuck")` (`Supervisor.restart`, exit 75), so launchd starts a new process.
+The watchdog measures nothing and decides nothing about the device: it bounds the daemon's own loop.
+
 The task `loop-watch` (`loopwatch.py`, HOT-40) logs the frames of code that keeps the daemon's event loop from
 running for more than two seconds; the task `files-watch` (`agent_runner.files`, HOT-61) warns when the open
 descriptors pass 70 % of the limit; the task `threads-watch` (`agent_runner.threads`) warns when the process holds
@@ -16,6 +27,7 @@ context to inject the probe tools and the wall clock.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -28,7 +40,17 @@ from agent_runner.metrics.sampler import Sampler
 from agent_runner.registry import TaskSpec
 
 INTERVAL_S = 15.0
+ROUND_LIMIT_S = 4 * INTERVAL_S
+"""A round that has not ended after this long is stalled (module docstring)."""
+CANCEL_GRACE_S = 10.0
+"""How long a cancelled round may take to end before the daemon restarts itself (module docstring)."""
+FRAMES = 6
 SAMPLER_KEY = "_metrics_sampler"
+
+OK = "ok"
+FAILED = "failed"
+STALLED = "stalled"
+STUCK = "stuck"
 
 
 @dataclass
@@ -48,15 +70,94 @@ def sampler_for(context: Any) -> Sampler:
     return cast(Sampler, existing)
 
 
+def _children(item: Any) -> list[Any] | None:
+    """The children of an `asyncio.gather` (its private `_children`), None for anything else."""
+    found = getattr(item, "_children", None)
+    return found if isinstance(found, list) else None
+
+
+def _places(task: asyncio.Task[Any], places: list[str], depth: int) -> None:
+    """Append where `task` waits, outermost first: the frames of its chain of coroutines, then what the task's step
+    waits for (its private `_fut_waiter`): the first child of a gather that still runs, followed the same way, or the
+    type of the future (the one of a worker thread, for example)."""
+    item: Any = task.get_coro()
+    while (frame := getattr(item, "cr_frame", None)) is not None:
+        places.append(f"{loopwatch._short(frame.f_code.co_filename)}:{frame.f_lineno} {frame.f_code.co_name}")
+        item = getattr(item, "cr_await", None)
+    waiter = getattr(task, "_fut_waiter", None)
+    children = _children(waiter)
+    if children is None:
+        if waiter is not None:
+            places.append(type(waiter).__name__)
+        return
+    running = next((child for child in children if not child.done()), None)
+    if isinstance(running, asyncio.Task) and depth > 0:
+        _places(running, places, depth - 1)
+
+
+def waiting_at(task: asyncio.Task[Any], limit: int = FRAMES) -> str:
+    """Where a waiting task waits: the innermost `limit` places of its chain of awaits, innermost first
+    (`file:line function <- ...`, file paths as `loopwatch` shortens them), ending with the type of the future it waits
+    for (the `Future` of a worker thread, for example); `-` when nothing is known (a task that ended). Reading the chain
+    changes nothing: it only reads the suspended frames."""
+    places: list[str] = []
+    _places(task, places, 16)  # bounded: gathers are never nested that deep
+    return " <- ".join(reversed(places[-limit:])) or "-"
+
+
+def _settle(work: asyncio.Future[Any]) -> str | None:
+    """The outcome of an ended round: None when it ended well, else the type of its failure (retrieved, so asyncio
+    never reports it as unretrieved)."""
+    if work.cancelled():
+        return "CancelledError"
+    failure = work.exception()
+    return None if failure is None else type(failure).__name__
+
+
+async def one_round(
+    context: Any, sampler: Sampler, *, limit_s: float = ROUND_LIMIT_S, grace_s: float = CANCEL_GRACE_S
+) -> str:
+    """One `Sampler.tick()` under the watchdog of the module docstring: `OK`, `FAILED` (logged `sample_failed`),
+    `STALLED` (not ended within `limit_s`, cancelled) or `STUCK` (not ended within `grace_s` after its cancellation;
+    the daemon restarts). A cancellation of the caller cancels the round as well."""
+    work = asyncio.ensure_future(sampler.tick())
+    try:
+        done, _ = await asyncio.wait({work}, timeout=limit_s)
+    except asyncio.CancelledError:
+        work.cancel()
+        raise
+    if done:
+        failure = _settle(work)
+        if failure is None:
+            return OK
+        sampler.line(f"sample_failed error={failure}")
+        return FAILED
+    sampler.runner_line(f"alert metrics_stalled after_s={limit_s:g} at={waiting_at(work)}")
+    work.cancel()
+    ended, _ = await asyncio.wait({work}, timeout=grace_s)
+    if ended:
+        _settle(work)
+        return STALLED
+    sampler.runner_line(f"alert metrics_stuck after_s={grace_s:g} at={waiting_at(work)}")
+    restart = getattr(context, "restart", None)
+    if callable(restart):
+        restart("metrics_stuck")
+    return STUCK
+
+
 async def run(context: Any) -> None:
     sampler = sampler_for(context)
     clock, sleep = context.host.clock, context.host.sleep
+    stalled = 0
     while not context.stopping.is_set():
         started = clock()
-        try:
-            await sampler.tick()
-        except Exception as exc:
-            sampler.line(f"sample_failed error={type(exc).__name__}")
+        outcome = await one_round(context, sampler, limit_s=ROUND_LIMIT_S, grace_s=CANCEL_GRACE_S)
+        if outcome in (STALLED, STUCK):
+            stalled += 1
+            continue  # the next round at once: the sinks are behind already
+        if stalled:
+            sampler.runner_line(f"alert metrics_recovered stalled={stalled}")
+            stalled = 0
         await sleep(max(INTERVAL_S - (clock() - started), 0.0))
 
 
