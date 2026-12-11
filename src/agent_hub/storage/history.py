@@ -487,12 +487,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "monitor_run": (
             "kept",
             "never deleted; the outcome, the times, the counts and the sealed parts are set once by the report or the"
-            " sweep, `woke` once with the wake (20261211141500_monitor, monitor/store.py)",
+            " sweep, `woke` once with the wake (20261211141501_monitor, monitor/store.py)",
         ),
         "monitor_wake": (
             "kept",
             "never deleted; delivered_at and delivered_by are set once by the device's report, or cancelled_at once"
-            " when the mode went off or the task closed; the order is audited (monitor.wake; 20261211141500_monitor,"
+            " when the mode went off or the task closed; the order is audited (monitor.wake; 20261211141501_monitor,"
             " monitor/store.py)",
         ),
         "log_query": (

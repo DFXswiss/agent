@@ -1,5 +1,5 @@
 """The records of monitors and their writers (ADR-940 sections 3, 4, 6, 7 and 9; hub migration
-`20261211141500_monitor`).
+`20261211141501_monitor`).
 
 - **The monitor row** (`hub.monitor`) is written the first time a person changes the monitor (`ensure`, from
   `PUT /v1/tasks/{task}/monitor`) or the session publishes its check (the device route of `monitor.set_check`,
@@ -196,8 +196,12 @@ def wakes_in_window(connection: Connection, monitor: Monitor, now: datetime) -> 
     since = now - rules.CAP_WINDOW
     if monitor.cap_since is not None and monitor.cap_since > since:
         since = monitor.cap_since
+    return _wakes_since(connection, monitor.task_id, since)
+
+
+def _wakes_since(connection: Connection, task_id: UUID, since: datetime) -> int:
     found = connection.execute(
-        "SELECT count(*) FROM hub.monitor_wake WHERE task_id = %s AND ordered_at > %s", (monitor.task_id, since)
+        "SELECT count(*) FROM hub.monitor_wake WHERE task_id = %s AND ordered_at > %s", (task_id, since)
     ).fetchone()
     return int(cast(tuple[int], found)[0])
 
@@ -258,7 +262,7 @@ def as_json(connection: Connection, monitor: Monitor, *, on: bool, now: datetime
             }
             for row in hits
         ],
-        "wakes_last_hour": wakes_in_window(connection, monitor, now),
+        "wakes_last_hour": _wakes_since(connection, monitor.task_id, now - rules.CAP_WINDOW),
         "cost_today_micro_usd": cost_today(monitor, task_cost(connection, monitor.task_id), now),
     }
 
@@ -378,12 +382,17 @@ def end_orphans(connection: Connection, now: datetime) -> int:
         f" WHERE t.id = r.task_id AND r.state = 'ordered' AND NOT ({ACTIVE})",
         (MONITOR_OFF, now),
     ).rowcount
-    wakes = connection.execute(
+    cancelled = connection.execute(
         "UPDATE hub.monitor_wake w SET cancelled_at = %s FROM hub.task t WHERE t.id = w.task_id"
-        f" AND w.delivered_at IS NULL AND w.cancelled_at IS NULL AND NOT ({ACTIVE})",
+        f" AND w.delivered_at IS NULL AND w.cancelled_at IS NULL AND NOT ({ACTIVE}) RETURNING w.task_id, w.ordered_at",
         (now,),
-    ).rowcount
-    return runs + wakes
+    ).fetchall()
+    for task_id, ordered_at in cancelled:
+        # a cancelled wake told nothing: the hits it was to tell are untold again
+        connection.execute(
+            "UPDATE hub.monitor_hit SET told_at = NULL WHERE task_id = %s AND told_at = %s", (task_id, ordered_at)
+        )
+    return runs + len(cancelled)
 
 
 @dataclass
@@ -501,14 +510,15 @@ def _untold(connection: Connection, task_id: UUID) -> tuple[int, int, int]:
 def _order_wake(
     connection: Connection, task: TaskRow, monitor: Monitor, *, run_id: UUID, kind: str, now: datetime
 ) -> tuple[UUID | None, list[Notification]]:
-    """Order a wake that tells every untold hit, or pause the monitor at its wake cap (module docstring)."""
-    if wakes_in_window(connection, monitor, now) >= monitor.wakes_per_hour:
-        _current, notices = set_state(connection, task, monitor, PAUSED, WAKE_CAP, actor=HUB, now=now)
-        return None, notices
+    """Order a wake that tells every untold hit, or pause the monitor at its wake cap (module docstring); a run with
+    nothing to tell orders nothing and is no wake."""
     hits = kind == "hits"
     counts = _untold(connection, task.id) if hits else (0, 0, 0)
     if hits and counts == (0, 0, 0):
         return None, []
+    if wakes_in_window(connection, monitor, now) >= monitor.wakes_per_hour:
+        _current, notices = set_state(connection, task, monitor, PAUSED, WAKE_CAP, actor=HUB, now=now)
+        return None, notices
     wake = UUID(uuid7())
     connection.execute(
         "INSERT INTO hub.monitor_wake (id, task_id, run_id, kind, new_hits, changed_hits, cleared_hits, ordered_at)"
