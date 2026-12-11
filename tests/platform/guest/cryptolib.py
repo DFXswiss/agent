@@ -9,7 +9,11 @@ unit starts with the system interpreter without any site directory, both find th
 
 from __future__ import annotations
 
+import atexit
+import functools
 import importlib
+import shutil
+import tempfile
 from pathlib import Path
 
 MODULES = ("cryptography", "cffi", "pycparser", "_cffi_backend")
@@ -29,3 +33,13 @@ def library(directory: Path) -> str:
         if not link.is_symlink():
             link.symlink_to(source)
     return str(directory)
+
+
+@functools.cache
+def shared() -> str:
+    """One library directory for every control process a test process hosts outside the guest suite's fixtures (the
+    runner suites start real guests as stand-ins of VMs): made once per process and removed when it ends, so the
+    import path of the test process gets one entry, not one per guest."""
+    directory = Path(tempfile.mkdtemp(prefix="agent-guest-crypto-"))
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
+    return library(directory)
