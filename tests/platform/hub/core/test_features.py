@@ -1,4 +1,4 @@
-"""WM-HUB-switch (ADR-906 section 11, work package WM-01): the forms of the feature file, the switch of every
+"""U-HUB-features (ADR-906 section 11, work package WM-01): the forms of the feature file, the switch of every
 environment, the environment of a hub by its public URL, the hub configuration that reads the file at its start,
 `features` of `GET /v1/config` and the app that is built without the routes of a switched-off feature, so that their
 paths are `404 not_found` like any path no route serves, whatever the method and the query."""

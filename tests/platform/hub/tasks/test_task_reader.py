@@ -1,4 +1,4 @@
-"""WM-HUB-reader (ADR-906 section 11; work package WM-01): the object `task_reader` and the answer
+"""U-HUB-tasks (ADR-906 section 11; work package WM-01): the object `task_reader` and the answer
 fields `reader` of `GET /v1/tasks/{task}` and `readers` of `GET /v1/workgroups/{wg}/tasks` - there with this package
 alone (`{task_id}`), filled through the extension point `<area>/task_reader.py:FIELDS` for the caller, absent while
 the feature is off, and never part of a frame."""

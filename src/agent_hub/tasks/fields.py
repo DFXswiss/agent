@@ -95,7 +95,7 @@ class TaskField:
     audit: Callable[[Any], Any] = audit_text
     """The value in the detail of the audit row `task.fields`: codes, IDs and numbers only, never a text."""
     notifies: bool = False
-    """A change of the field notifies the task's watchers (`task.changed`, ADR-906 section 9; read by WM-16a)."""
+    """A change of the field notifies the task's watchers (ADR-906 section 9; WM-16a settles the kind)."""
     topic_move: Callable[[Connection, TaskRow, UUID | None], Any] | None = None
     """The field's value after a move of the task to another topic (or to none) that does not name the field itself;
     None: a move leaves the field as it is."""
