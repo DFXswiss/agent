@@ -1074,6 +1074,7 @@ covers that.
 | `src/agent_runner/github/approval_policy.py` | EB-01, EB-02 |
 | `src/agent_runner/github/archives.py` | GA-06 |
 | `src/agent_runner/github/artefacts.py` | GA-07 |
+| `src/agent_runner/github/automerge.py` | none - measures the facts of a pull request and carries out the merge the hub ordered (ADR-695 section 10; the hub decides) |
 | `src/agent_runner/github/branches.py` | GA-08 |
 | `src/agent_runner/github/bundle.py` | GA-09, GA-10 |
 | `src/agent_runner/github/checkout.py` | GA-09, GA-10, GA-11 |
