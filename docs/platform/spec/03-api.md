@@ -456,7 +456,8 @@ reason `slots`; `memory` - the reasons `memory` or `promised`) is no candidate w
 is not strained; when every such device is strained, all stay eligible; (8) **its starts do not keep failing while
 another device's do not** (rule E-78 point 6, `agent_hub.scheduler.health`): a device with at least three start
 failures in the last 30 minutes - main or child sessions that ended `failed` with `vm_start_failed`, `sandbox_failed`,
-`agent_start_failed`, `guest_unreachable` or `vm_set_aside` before they ever worked, and sessions with a
+`agent_start_failed`, `guest_unreachable`, `vm_set_aside` or `stalled` (the hub's watchdog ended a start that hung on
+the online device, §4.6.5) before they ever worked, and sessions with a
 `workvm.request` operation on the device that failed `upstream_error` (the runner's answer when the clone, boot or
 resume of the work VM failed, and its operation pipeline's answer to everything else that went wrong unexpectedly in
 the request: an executor exception that is no `OperationFailed` (for example `workvm_gone` when the scope's VM was

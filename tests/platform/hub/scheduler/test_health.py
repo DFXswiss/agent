@@ -13,6 +13,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.capacity import room
+from agent_hub.failover import watchdog
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import NoPlacement, Placement, choose
 from agent_hub.scheduler.reschedule import reschedule
@@ -454,6 +455,48 @@ def test_a_child_session_whose_start_failed_counts(two: Desk) -> None:
     two.transition(child, "resuming", device=actor)
     two.transition(child, "failed", "sandbox_failed", device=actor)
     assert counts(two) == {device: 1}
+
+
+def test_a_start_that_hangs_is_avoided_and_counted(two: Desk) -> None:
+    """The hub's watchdog ends a start that does not end on an online device `failed` `stalled`: before the session
+    ever worked that is a start failure - its attempt goes to the other device, and the device counts once."""
+    _task, first = two.started()
+    device = str(two.session(first)["device_id"])
+    two.walk(first, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", device=device_actor(two, device))
+    two.hub.clock.advance(watchdog.MAX_SECONDS["agent_starting"] + 1)
+    two.online(two.scene.device)
+    two.online(two.scene.other_device)
+    assert watchdog.run(two.hub.app.state.hub) == 1
+    assert (two.session(first)["state"], two.session(first)["state_reason"]) == ("failed", "stalled")
+    attempt = attempt_of(two, first)
+    with two.hub.pool.connection() as connection:
+        assert health.avoided(connection, attempt) == device
+    assert counts(two) == {device: 1}
+    two.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    two.online(two.scene.device)
+    two.online(two.scene.other_device)
+    assert place(two) == 1
+    assert str(two.session(attempt)["device_id"]) == other(two, device).id
+
+
+def test_a_stalled_resume_of_a_session_that_worked_is_no_start_failure(two: Desk) -> None:
+    """A session that worked and then hung in its resume: its attempt keeps the order of ADR-819 and the device does
+    not count."""
+    task, first = two.started()
+    device = str(two.session(first)["device_id"])
+    actor = device_actor(two, device)
+    two.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", "suspended", device=actor)
+    two.hub.clock.advance(1)
+    two.prompt(two.scene.writer, task)
+    two.transition(first, "resuming", device=actor)
+    two.hub.clock.advance(watchdog.MAX_SECONDS["resuming"] + 1)
+    two.online(two.scene.device)
+    two.online(two.scene.other_device)
+    assert watchdog.run(two.hub.app.state.hub) == 1
+    assert (two.session(first)["state"], two.session(first)["state_reason"]) == ("failed", "stalled")
+    with two.hub.pool.connection() as connection:
+        assert health.avoided(connection, attempt_of(two, first)) is None
+    assert counts(two) == {}
 
 
 def test_a_removed_device_has_no_count_in_the_textfile(two: Desk) -> None:

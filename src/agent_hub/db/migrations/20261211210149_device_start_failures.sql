@@ -1,7 +1,8 @@
 -- 20261211210149_device_start_failures: indexes of the start failures per device the scheduler counts on every placement (rule E-78 point 6)
 --
 -- `agent_hub.scheduler.health` counts, per candidate device and within the last 30 minutes, the sessions that ended
--- `failed` with a start cause before they ever worked and the sessions whose `workvm.request` failed `upstream_error`
+-- `failed` with a start cause (one the runner reports, or `stalled` from the hub's watchdog) before they ever worked
+-- and the sessions whose `workvm.request` failed `upstream_error`
 -- (the runner's answer when the clone, boot or resume of a work VM failed, or the request went wrong unexpectedly:
 -- an executor exception, or a code outside the closed list that the runner's pipeline replaces by it). It
 -- runs on every placement (`agent_hub.scheduler.load.candidates`) and every minute in the hub's textfile job; the
