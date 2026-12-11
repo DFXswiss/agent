@@ -339,6 +339,27 @@ describe('VaultSection', () => {
     expect(summary).toHaveTextContent('Only these tools: Web requests');
   });
 
+  it('says that no task and no tool may use an item whose policy names empty lists, and offers nothing to copy', async () => {
+    const { hub } = await page({ seed: (h) => h.add(ITEM).then(() => undefined) });
+    await screen.findByTestId(`vault.item.${ITEM}`);
+    choose(ITEM, 'policy');
+    const form = screen.getByTestId('vault.policy');
+    // "Every task" off with an empty ID field, "Every tool" off with no tool chosen: the form saves empty lists
+    fireEvent.click(within(form).getByTestId('vault.policy.any-task'));
+    fireEvent.click(within(form).getByTestId('vault.policy.any-tool'));
+    fireEvent.click(within(form).getByTestId('vault.policy.save'));
+    await waitFor(() => expect(screen.queryByTestId('vault.policy')).toBeNull());
+    expect(hub.rows.get(ITEM)!.policy).toEqual({ wgs: [], tasks: [], tools: [] });
+    await ready();
+    openDetails();
+    const summary = await screen.findByTestId('vault.policy.summary');
+    expect(within(summary).getByTestId('vault.policy.no-task')).toHaveTextContent('No task may use it.');
+    expect(within(summary).getByTestId('vault.policy.no-tool')).toHaveTextContent('No tool may use it.');
+    expect(summary).not.toHaveTextContent('Only the named tasks');
+    expect(summary).not.toHaveTextContent('Only these tools');
+    expect(within(summary).queryByTestId('vault.policy.task-ids')).toBeNull();
+  });
+
   it('releases an SSH key into the VMs of a task with a confirmation per session, confirms one and ends it', async () => {
     const { hub } = await page({ seed: (h) => h.add(ITEM, { kind: 'ssh_key', body: SSH }).then(() => undefined) });
     await screen.findByTestId(`vault.item.${ITEM}`);

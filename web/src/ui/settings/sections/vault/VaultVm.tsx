@@ -35,9 +35,7 @@ export function VmSummary({ vm }: { readonly vm: VmRelease | null }) {
       {vm.confirm ? (
         <div className="flex flex-wrap items-center gap-2">
           <p>{t('vault-view.vm.confirm.on')}</p>
-          {vm.sessions.length > 0 && (
-            <CopyIds ids={vm.sessions} label={t('vault-view.vm.sessions.copy')} testId="vault.vm.session-ids" />
-          )}
+          <CopyIds ids={vm.sessions} label={t('vault-view.vm.sessions.copy')} testId="vault.vm.session-ids" />
         </div>
       ) : (
         <p>{t('vault-view.vm.confirm.off')}</p>

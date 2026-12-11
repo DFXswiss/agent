@@ -29,7 +29,8 @@ const COPIED_MS = 3000;
 
 /** The IDs the hub stores - the named tasks of a policy, the confirmed sessions of a release - on demand only, by the
  *  shared copy control (ADR-796 C9: an ID is never on the page), one per line. The view counts none of them
- *  (CONTRIBUTING.md, "The frontend shows what the database holds"). */
+ *  (CONTRIBUTING.md, "The frontend shows what the database holds"). Without an ID there is no control: it would copy
+ *  an empty text. */
 export function CopyIds({
   ids,
   label,
@@ -40,6 +41,7 @@ export function CopyIds({
   readonly testId: string;
 }) {
   const { t } = useI18n();
+  if (ids.length === 0) return null;
   return (
     <CopyButton
       text={ids.join('\n')}
@@ -52,7 +54,9 @@ export function CopyIds({
   );
 }
 
-/** The policy in words (the workgroups by name, the named tasks by their IDs on demand, the tools by name). */
+/** The policy in words (the workgroups by name, the named tasks by their IDs on demand, the tools by name). An empty
+ *  list is no list to show: the hub lets no workgroup, no task or no tool use the item (03-api), and the summary says
+ *  so. */
 export function PolicySummary({ policy }: { readonly policy: Policy }) {
   const { t } = useI18n();
   const releasable = useReleasable();
@@ -75,19 +79,25 @@ export function PolicySummary({ policy }: { readonly policy: Policy }) {
       )}
       {policy.tasks === null ? (
         <p>{t('vault-view.policy.every-task')}</p>
+      ) : policy.tasks.length === 0 ? (
+        <p data-testid="vault.policy.no-task">{t('vault-view.policy.no-task')}</p>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <p>{t('vault-view.policy.tasks')}</p>
           <CopyIds ids={policy.tasks} label={t('vault-view.policy.tasks.copy')} testId="vault.policy.task-ids" />
         </div>
       )}
-      <p>
-        {policy.tools === null
-          ? t('vault-view.policy.every-tool')
-          : t('vault-view.policy.tools', {
-              tools: policy.tools.map((tool) => t(`vault-view.tool.${tool}`)).join(', '),
-            })}
-      </p>
+      {policy.tools?.length === 0 ? (
+        <p data-testid="vault.policy.no-tool">{t('vault-view.policy.no-tool')}</p>
+      ) : (
+        <p>
+          {policy.tools === null
+            ? t('vault-view.policy.every-tool')
+            : t('vault-view.policy.tools', {
+                tools: policy.tools.map((tool) => t(`vault-view.tool.${tool}`)).join(', '),
+              })}
+        </p>
+      )}
     </div>
   );
 }
