@@ -272,6 +272,114 @@ def test_a_client_that_fails_to_read_is_ended(job: Any, short: Path, monkeypatch
     relay.joined()
 
 
+class Batch:
+    """A `Relay` with one client on channel 1 whose `run` sees exactly one `select` with the runner's and the client's
+    events in a chosen order, then the job ends (Review 2 of #921: events of one `select` are handled in order)."""
+
+    def __init__(self, job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        reader, self.writer = os.pipe()
+        self.source = os.fdopen(reader, "rb", buffering=0)
+        self.sink = Sink()
+        self.relay = job.Relay(JOB, self.source, self.sink)
+        self.inside, self.outside = socket.socketpair()
+        self.relay.clients[1] = self.inside
+        self.relay.channels[self.inside] = 1
+        self.relay.pending[1] = b""
+        self.relay.next_channel = 2
+        self.relay.selector.register(self.inside, job.selectors.EVENT_READ, "client")
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        rounds = iter([False, True])
+        monkeypatch.setattr(job, "job_over", lambda _job_id, _begun: next(rounds))
+        self.job = job
+
+    def run(self, runner_first: bool) -> None:
+        def select(_timeout: float) -> list[tuple[Any, int]]:
+            keys = [self.relay.selector.get_key(self.source), self.relay.selector.get_key(self.inside)]
+            return [(key, self.job.selectors.EVENT_READ) for key in (keys if runner_first else keys[::-1])]
+
+        self.relay.selector.select = select
+        self.relay.run(self.listener)  # no KeyError: the relay ends with the job, not with an exception
+
+    def frames(self) -> list[tuple[int, bytes]]:
+        return [entry for entry in self.sink.frames() if entry[0] != 0]
+
+    def end(self) -> None:
+        self.relay.end()
+        for item in (self.outside, self.listener, self.source):
+            item.close()
+        os.close(self.writer)
+
+
+@pytest.mark.parametrize("runner_first", [True, False], ids=["runner-first", "client-first"])
+@pytest.mark.parametrize(
+    ("answer", "client_sends"),
+    [(b"", False), (b"", True), (b"\x05", False), (b"\x05", True)],
+    ids=["close-frame+client-ends", "close-frame+client-sends", "answer+client-ends", "answer+client-sends"],
+)
+def test_a_runner_frame_and_a_client_event_in_one_select_never_end_the_relay(
+    job: Any, monkeypatch: pytest.MonkeyPatch, runner_first: bool, answer: bytes, client_sends: bool
+) -> None:
+    """Review 2 of #921: the runner's part of a `select` may close a client (an empty frame, a send that fails because
+    the client went) before its own event of the same `select` is handled, and a client may end before the runner's
+    frame for it is read; the relay skips what is gone and goes on - it never dies with a `KeyError` and leaves the job
+    a dead `SSH_AUTH_SOCK`."""
+    batch = Batch(job, monkeypatch)
+    os.write(batch.writer, frame(1, answer))
+    if client_sends:
+        batch.outside.sendall(message(b"\x0b"))
+        if answer:  # the client went right after sending: the runner's answer cannot be written to it
+            original = socket.socket.sendall
+
+            def gone(self: socket.socket, data: Any, *args: Any) -> None:
+                if self is batch.inside:
+                    raise BrokenPipeError
+                original(self, data, *args)
+
+            monkeypatch.setattr(job.socket.socket, "sendall", gone)
+    else:
+        batch.outside.close()
+    batch.run(runner_first)
+    frames = batch.frames()
+    assert 1 not in batch.relay.clients
+    assert batch.inside not in batch.relay.channels
+    if runner_first:
+        # the runner's frame came first: a close frame closes the client untold, a failed answer closes it told;
+        # the client's own event of the same select is skipped (no message of it reaches the runner)
+        assert frames == ([] if not answer else [(1, b"")])
+    elif client_sends:
+        # the client's message came first and reached the runner; the runner's frame then closed it
+        assert frames[0] == (1, b"\x0b")
+        assert frames[1:] == ([] if not answer else [(1, b"")])
+    else:
+        # the client ended first and was told; the runner's frame for the gone channel is dropped
+        assert frames == [(1, b"")]
+    batch.end()
+
+
+def test_the_pieces_of_a_message_and_of_a_frame_wait_for_the_rest(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client's message whose length is read but whose body is not complete waits for the rest, and so does a
+    runner frame whose header is read but whose payload is not; closing a channel that is gone does nothing."""
+    batch = Batch(job, monkeypatch)
+    relay = batch.relay
+    whole = message(b"\x0dabcdef")
+    batch.outside.sendall(whole[:6])  # length and two bytes of the body
+    relay.from_client(batch.inside)
+    assert (batch.frames(), relay.pending[1]) == ([], whole[:6])
+    batch.outside.sendall(whole[6:])
+    relay.from_client(batch.inside)
+    assert batch.frames() == [(1, b"\x0dabcdef")]
+    answer = frame(1, b"\x0c\x00\x00\x00\x00")
+    os.write(batch.writer, answer[:10])  # the frame's header and two bytes of its payload
+    assert relay.from_runner() is True
+    assert relay.inbound == answer[:10]
+    os.write(batch.writer, answer[10:])
+    assert relay.from_runner() is True
+    assert batch.outside.recv(64) == message(b"\x0c\x00\x00\x00\x00")
+    relay.close(7, tell=True)  # no such channel: nothing happens, nothing is told
+    assert batch.frames() == [(1, b"\x0dabcdef")]
+    batch.end()
+
+
 def test_start_names_the_agent_and_the_command_gets_its_socket(
     job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

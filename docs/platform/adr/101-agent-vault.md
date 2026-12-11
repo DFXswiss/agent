@@ -299,7 +299,9 @@ on, no host key or alias names in public repositories.
   the host it talks to (`session-bind@openssh.com`), signed by the host's key over the session's ID. A key with hosts
   signs only when every bind of the connection verifies and names one of those host keys, the last bind is an
   authentication, and the data is an authentication request of exactly that session; a connection without a bind gets
-  no signature of such a key. Which hosts are production the platform does not know and does not list: the owner keeps
+  no signature of such a key. Only an item without the field signs for any host; a field that names no host (only
+  blank lines or comments) fails closed - the device refuses the key with its reason and forwards nothing (Review 2 of
+  #921). Which hosts are production the platform does not know and does not list: the owner keeps
   production hosts out of an item's hosts (and out of items released for forwarding), and production is reached only
   through the bastion with its existing rules (ADR-904 decision 9). Host keys and alias names live only in the owner's
   items, never in this repository.

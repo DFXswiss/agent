@@ -3648,7 +3648,9 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   unless the job runs in a work VM of scope `session` of its session (`ssh.still_allowed`, code `session_vm`). At most
   `sshagent.MAX_PER_VM` (8) forwardings run in one VM; a further job with SSH keys is `unavailable` (`manager.SSH_FULL`)
   before the hub is asked. A key whose item
-  names `hosts` signs only for an authentication request of a session bound, at every hop, to one of those host keys.
+  names `hosts` signs only for an authentication request of a session bound, at every hop, to one of those host keys;
+  a `hosts` field that names no host fails closed (the key is refused, `HOSTS_EMPTY`) - only an item without the field
+  signs for any host.
   The device decides no host and no kind: it carries out the hub's answer and the owner's entries in the item.
 - **The end**: the relay's stream ends by itself - `ended` when the job's state, asked from the VM
   (`WorkVms._job_over`, `workvm-job wait` without waiting), is final, `stopped` when the job still runs or the VM no

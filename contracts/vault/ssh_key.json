@@ -45,7 +45,7 @@
         },
         "hosts": {
           "type": "string",
-          "description": "optional: the hosts the key may sign in to (ADR-904 stage S1d), one known_hosts line per line - host patterns, key type and the host's public key; the agent connection signs only in an SSH session bound (session-bind@openssh.com) to one of these host keys, at every hop; without it the key signs for any host",
+          "description": "optional: the hosts the key may sign in to (ADR-904 stage S1d), one known_hosts line per line - host patterns, key type and the host's public key; the agent connection signs only in an SSH session bound (session-bind@openssh.com) to one of these host keys, at every hop. Only without the field does the key sign for any host; a present field that names no host (only blank lines or comments) fails closed - the device refuses the key and forwards nothing",
           "minLength": 1,
           "maxLength": 16384
         }
