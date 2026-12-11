@@ -597,12 +597,13 @@ class DfxKeyUsageBody(Strict):
 
 class SessionWaitBody(Strict):
     """`session_wait` (KOR-50, ADR-081 sections 3 and 4): the model-quota wait of a session (null clears it); with
-    `cause: github_quota` the GitHub quota wait of its operations (HOT-52)."""
+    `cause: github_quota` the GitHub quota wait of its operations (HOT-52); with `cause: model_retry` when the platform
+    continues a turn a model error ended (FIX-02 amendment 2026-12-11)."""
 
     session_id: Uuid7
     wait_until: Time | None
     dfx_choice: bool
-    cause: Literal["model_quota", "github_quota"] = "model_quota"
+    cause: Literal["model_quota", "github_quota", "model_retry"] = "model_quota"
     at: Time
 
 
@@ -615,13 +616,17 @@ class AccessObservationBody(Strict):
     seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
     status: Literal["401", "403", "429", "402", "model_not_in_plan"]
     model: ModelId | None = None
+    retry_after: Annotated[int, Field(ge=0, le=999_999_999, strict=True)] | None = None
+    """The provider's `Retry-After` of a `429` in seconds (FIX-02 amendment 2026-12-11), and only of a `429`."""
     at: Time
 
     @model_validator(mode="after")
     def _model_of_a_refused_model(self) -> AccessObservationBody:
-        _absent_not_null(self, ("model",))
+        _absent_not_null(self, ("model", "retry_after"))
         if (self.model is not None) != (self.status == "model_not_in_plan"):
             raise ValueError("model names the model of a refused model, and only that")
+        if self.retry_after is not None and self.status != "429":
+            raise ValueError("retry_after is the provider's wait of a 429, and only of that")
         return self
 
 

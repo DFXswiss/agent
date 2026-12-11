@@ -108,12 +108,13 @@ from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.inbox.pull import load_cursors
+from agent_runner.orchestrator import moves
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs import audit
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import attachments, hub_queue, queue, speaker
 from agent_runner.prompts.attachments import AttachmentFetcher
-from agent_runner.prompts.resume import RESUMED, Resumer, vm_running
+from agent_runner.prompts.resume import RESUMED, Resumer, listed, vm_running
 from agent_runner.prompts.verify import STALE, Opened, PromptRefused, check_route, open_prompt
 from agent_runner.reconcile import wire
 from agent_runner.sessions import records
@@ -213,6 +214,12 @@ def parse_delivered(desired: Mapping[str, Any]) -> dict[str, list[str]]:
         ]
         for session_id, event_ids in data.items()
     }
+
+
+def _orchestrator_kept(entry: Mapping[str, Any] | None) -> bool:
+    """The hub marks the session's entry `orchestrator_kept` (a suspend keeps its orchestrator, ADR-320 section 4); an
+    entry without it, of another value or no entry at all is not marked."""
+    return entry is not None and entry.get("orchestrator_kept") is True
 
 
 class Deliverer:
@@ -916,11 +923,21 @@ class Deliverer:
     async def pause(self, session_ids: Sequence[str]) -> dict[str, bool]:
         """Pause idle main sessions now, before their VM moves to the newest golden (`prompts/vm_retire.py`, HOT-38):
         the same suspend as after `SESSION_IDLE_SECONDS`, with the same exceptions (a session with an open prompt, the
-        main orchestrator's session, a session a person's terminal is attached to). True for a session that is
-        `suspended` afterwards."""
+        main orchestrator's session, a session a person's terminal is attached to) - except an orchestrator session the
+        hub marks `orchestrator_kept` (a hosted orchestrator's main session, whose orchestrator a suspend keeps:
+        `agent_hub.agents.hosted.keeps_on_suspend`) and whose orchestrator state this device keeps
+        (`orchestrator.moves.vouches`, the physical precondition of the move): it is paused too, the golden switch
+        moves the vouched session, and its new guest takes the same orchestrator (ADR-320 section 4). Without this its
+        VM never moved after a runner release (production 2026-12-10: `vm.golden_paused sessions=0 idle=1` every
+        minute, the old guest without the route `orchestrator/telegram`, every Telegram text `held` and then not
+        delivered). Any other orchestrator session stays: its suspend would revoke its orchestrator. True for a session
+        that is `suspended` afterwards."""
         env = self.env
         async with env.transaction() as conn:
-            busy = set(await queue.sessions_with_open_rows(conn)) | await orchestrator_store.session_ids(conn)
+            orchestrators = await orchestrator_store.session_ids(conn)
+            kept = {sid for sid in orchestrators & set(session_ids) if _orchestrator_kept(listed(env, sid))}
+            movable = await moves.vouches(conn, sorted(kept))
+            busy = set(await queue.sessions_with_open_rows(conn)) | (orchestrators - movable)
         busy |= attached.sessions()
         found: dict[str, bool] = {}
         for session_id in session_ids:

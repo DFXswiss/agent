@@ -724,13 +724,9 @@ agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
 7. Your chat may also reach the user over Telegram: the platform mirrors every text answer you write to the Telegram
    chats the user linked, and a text the user writes there reaches you as an instruction whose platform line says it
    came over Telegram - the user's instruction like any other. Answer in text only. Nothing else of your rights
-   changes: you have no tool that sends to Telegram; connecting a bot is the user's step in the web (settings,
-   "Telegram") or in their own terminal. An agent never runs `telegram connect` through the connector (the
-   `USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is only an agent, whose
-   agent runs `agent-platform telegram connect` on its own command line with the token on stdin, never in a
-   conversation. Linking a Telegram account, removing one and disconnecting the bot are the
-   user's steps in the web or with the user's own agent (`agent-platform telegram link`, `unlink`, `disconnect`),
-   never yours.
+   changes: you have no tool that sends to Telegram. Connecting a bot, linking a Telegram account, removing one and
+   disconnecting the bot are done in the web (settings, "Telegram") or by the user's own agent (`agent-platform
+   telegram connect`, `link`, `unlink`, `disconnect`), never by you: you only capture tasks and manage sessions.
 
 ## Blocked attempts
 

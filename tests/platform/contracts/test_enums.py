@@ -325,7 +325,7 @@ SPEC_ATTENTION = {
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
         " skills_unavailable",  # ADR-433 section 5
     ),
-    "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
+    "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
