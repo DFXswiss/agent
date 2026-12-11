@@ -133,6 +133,25 @@ def test_a_compaction_outside_a_turn_goes_out_without_a_tool_choice(
     assert errors(context) == []
 
 
+def test_a_window_request_with_a_lone_surrogate_escape_goes_out(
+    start_double: StartDouble, provision: Provision, api: Api, context: ControlContext, session: Session
+) -> None:
+    """Review finding: a conversation may carry a lone surrogate the client escaped (`\\ud800`, a cut emoji); the
+    window body is dumped again and must keep it as an escape instead of failing the encoding (`UnicodeEncodeError`)."""
+    started = start_double("platform", text_step("<summary>the work so far</summary>"))
+    provision("platform", started.url, models={DEEPSEEK: 200_000})
+    idle(context, session)
+    compaction(context, True)
+    raw = json.dumps(acting(tools=TOOLS)).replace('"content": "', '"content": "\\ud800', 1).encode("ascii")
+    assert b"\\ud800" in raw
+    answer = api.request("POST", MESSAGES, raw=raw)
+    assert answer.status == 200, answer.body
+    [request] = started.client.journal()
+    sent = json.loads(request["body"]) if isinstance(request["body"], str) else request["body"]
+    assert sent["tool_choice"] == {"type": "none"}
+    assert sent["messages"] == json.loads(raw)["messages"]
+
+
 @pytest.mark.parametrize("stream", [False, True], ids=["json", "events"])
 def test_a_window_request_to_another_upstream_sets_no_provider(
     *,
@@ -488,6 +507,10 @@ def test_the_window_body_of_each_upstream() -> None:
         "tool_choice": {"type": "none"},
         "provider": {"require_parameters": True},
     }
+    lone = {**data, "system": "cut \ud800 emoji"}
+    sent = window_body(lone, openrouter=False)
+    assert b"\\ud800" in sent
+    assert json.loads(sent)["system"] == "cut \ud800 emoji"
 
 
 def test_what_can_make_the_agent_act() -> None:

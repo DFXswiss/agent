@@ -509,11 +509,12 @@ def window_json(answer: dict[str, Any]) -> bytes:
 
 def window_body(data: dict[str, Any], *, openrouter: bool) -> bytes:
     """The body of a request forwarded in the compaction window (``Gateway._gate``): ``tool_choice`` ``none``, and for
-    an OpenRouter upstream ``provider.require_parameters``, so no provider drops that choice."""
+    an OpenRouter upstream ``provider.require_parameters``, so no provider drops that choice. ASCII JSON: a lone
+    surrogate the client escaped in its body (``\\ud800``) stays an escape instead of failing the encoding."""
     body: dict[str, Any] = {**data, "tool_choice": COMPACTION_CHOICE}
     if openrouter:
         body["provider"] = REQUIRE_PARAMETERS
-    return json.dumps(body, ensure_ascii=False).encode()
+    return json.dumps(body, ensure_ascii=True).encode("ascii")
 
 
 def can_act(data: dict[str, Any]) -> bool:

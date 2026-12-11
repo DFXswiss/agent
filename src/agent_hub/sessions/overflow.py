@@ -12,10 +12,13 @@ the hub's receive time of the newest of them (`context_fact_received_at`).
 `run(context)` (job `sessions.overflow`, every `INTERVAL_SECONDS` of `agent_hub.failover.jobs`) ends a session that
 
 - is `idle` on an online device and not marked interrupted,
-- had a failed turn at or after its newest overflow (`turn_failed_at >= overflow_at`),
-- has no compaction that finished after that overflow (`compaction_finished_at` absent or older) and no turn that
-  finished without a failure after it (`turn_finished_at` absent or older: the agent program got past that overflow,
-  so a later unrelated failed turn - a rate limit days later - ends nothing), and
+- had an overflow and its newest turn end is a failure (`turn_failed_at` set, `turn_finished_at` absent or older).
+  The failed turn may be older than the newest overflow: the agent program compacts after the failed turn, and when
+  the provider refuses its summary request as too long as well, the gateway reports a newer overflow without a new
+  turn end and without `PostCompact` - that conversation cannot be compacted,
+- has no compaction that finished after the newest overflow (`compaction_finished_at` absent or older) and no turn
+  that finished without a failure after it (`turn_finished_at` absent or older: the agent program got past that
+  overflow, so a later unrelated failed turn - a rate limit days later - ends nothing), and
 - got no fact for `GRACE_SECONDS` by the hub's clock (`context_fact_received_at`): the agent program compacts by itself
   right after such a turn ("Prompt is too long", then `PreCompact`, its summary request in the compaction window of the
   guest's gateway, `PostCompact`), and a compaction that finishes in time leaves the session alone - the next turn fits
@@ -62,7 +65,8 @@ INTERVAL_SECONDS = 30.0
 """How often `run` looks (`agent_hub.failover.jobs`)."""
 RECONCILE_HINT = "reconcile"
 DUE_SQL = (
-    "s.state = 'idle' AND s.overflow_at IS NOT NULL AND s.turn_failed_at >= s.overflow_at"
+    "s.state = 'idle' AND s.overflow_at IS NOT NULL AND s.turn_failed_at IS NOT NULL"
+    " AND (s.turn_finished_at IS NULL OR s.turn_finished_at < s.turn_failed_at)"
     " AND (s.compaction_finished_at IS NULL OR s.compaction_finished_at < s.overflow_at)"
     " AND (s.turn_finished_at IS NULL OR s.turn_finished_at < s.overflow_at)"
     " AND s.context_fact_received_at <= %s"

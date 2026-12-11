@@ -92,8 +92,10 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
   the hub stores each fact's guest time on the session row - so the facts keep the guest's order, also when one push
   carries several, and a late report of an older time never replaces a newer one - and its own receive time of the
   newest report.
-- The hub decides (`agent_hub.sessions.overflow`, job every 30 s): a session that is `idle`, had a failed turn at or
-  after its newest overflow, no compaction and no turn without a failure that finished after that overflow (the client
+- The hub decides (`agent_hub.sessions.overflow`, job every 30 s): a session that is `idle`, had an overflow and whose
+  newest turn end is a failure (that failed turn may be older than the newest overflow: when the provider refuses the
+  client's summary request as too long as well, the gateway reports a newer overflow, and no `PostCompact` and no new
+  turn end follow), no compaction and no turn without a failure that finished after its newest overflow (the client
   got past it, so a later unrelated failure such as a rate limit days later ends nothing), and from which no fact
   reached the hub for 600 s by the hub's clock, is ended `failed` with the reason `context_overflow` (actor the hub, its
   device told to reconcile). The grace lets the client compact after the failed turn, which it does: a compaction that

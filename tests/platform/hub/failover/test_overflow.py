@@ -104,6 +104,39 @@ def test_a_compaction_that_started_gets_its_own_grace(desk: Desk) -> None:
     assert run(desk) == 1  # it never finished
 
 
+def test_a_summary_request_refused_as_too_long_ends_the_session(desk: Desk) -> None:
+    """Review finding: the failed turn, then the agent program's compaction (`PreCompact`), whose summary request the
+    provider refuses as too long as well - the gateway reports a newer overflow, and no `PostCompact` and no new turn
+    end follows. That conversation cannot be compacted: the session is ended after the grace of that last fact."""
+    _task, first, at = too_long(desk)
+    desk.hub.clock.advance(5)
+    facts(desk, first, compaction_started_at=at + timedelta(seconds=5))
+    desk.hub.clock.advance(10)
+    facts(desk, first, overflow_at=at + timedelta(seconds=15))  # newer than the failed turn
+    desk.hub.clock.advance(GRACE - 1)
+    keep_online(desk)
+    assert run(desk) == 0  # the grace of the second overflow runs
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert desk.session(first)["state"] == "failed"
+
+
+def test_a_compaction_that_finished_after_a_second_overflow_leaves_the_session_alone(desk: Desk) -> None:
+    """The same order, but the agent program's retry of the summary fit: `PostCompact` after the second overflow."""
+    _task, first, at = too_long(desk)
+    facts(
+        desk,
+        first,
+        compaction_started_at=at + timedelta(seconds=5),
+        overflow_at=at + timedelta(seconds=15),
+        compaction_finished_at=at + timedelta(seconds=40),
+    )
+    desk.hub.clock.advance(GRACE * 3)
+    keep_online(desk)
+    assert run(desk) == 0
+
+
 def test_an_overflow_the_client_got_past_ends_nothing_later(desk: Desk) -> None:
     """Review finding: an overflow, then a turn that finished (the agent program got past it without compacting, or a
     `/clear`), then days later an unrelated failed turn (a rate limit): the old overflow ends nothing."""
@@ -124,14 +157,16 @@ def test_an_overflow_the_client_got_past_ends_nothing_later(desk: Desk) -> None:
 
 @pytest.mark.parametrize(
     "case",
-    ["compacted_before", "no_failed_turn", "working", "device_away"],
+    ["compacted_before", "no_failed_turn", "newest_turn_finished", "working", "device_away"],
 )
 def test_only_a_session_whose_conversation_stays_too_long_is_ended(desk: Desk, case: str) -> None:
     _task, first, at = too_long(desk)
     if case == "compacted_before":  # an older compaction does not count: the overflow came after it
         facts(desk, first, compaction_finished_at=at - timedelta(seconds=1))
-    elif case == "no_failed_turn":  # an overflow the agent program got over within its turn
-        facts(desk, first, turn_failed_at=at - timedelta(seconds=1))
+    elif case == "no_failed_turn":  # an overflow, but no turn of the session ever failed
+        facts(desk, first, turn_failed_at=None)
+    elif case == "newest_turn_finished":  # an old failed turn, then one that finished: the newest end is no failure
+        facts(desk, first, turn_failed_at=at - timedelta(seconds=2), turn_finished_at=at - timedelta(seconds=1))
     elif case == "working":
         desk.walk(first, "working", device=placed(desk, first))
     desk.hub.clock.advance(GRACE + 1)
