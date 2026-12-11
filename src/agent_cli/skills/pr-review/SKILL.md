@@ -81,6 +81,15 @@ missing issue is not a defect. The lane does not change files. Its prompt contai
 Further sentences may follow. They do not remove the task. The sentence is a
 reminder, not proof that the lane obeyed it.
 
+Both dimensions of both stages also judge the change against the general pull
+request quality rules of A38
+([Pull request quality rules](../../../../docs/a38.md#pull-request-quality-rules)):
+declared deviations, complete tests of every function the change adds or
+changes, real tests instead of fake tests, a self-contained pull request, and
+every bug found reported. A violation is a finding. The prompt of each lane
+contains this sentence as well:
+`Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent).`
+
 A new endpoint, user-interface control, visible error text, clock or time
 window, or permission check is a finding when an existing element in that
 repository does the same job and the pull request does not name that element
