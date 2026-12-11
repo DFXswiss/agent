@@ -48,7 +48,7 @@ from agent_runner.ci.controller import (
     write_metrics,
 )
 from agent_runner.ci.definition import Check
-from agent_runner.ci.github import GitHubUnavailable, Order, Pull
+from agent_runner.ci.github import Commands, GitHubUnavailable, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
 
@@ -88,11 +88,13 @@ def _by_hand(control: Controller, github: FakeGitHub) -> None:
         if raw == DEFINITION:
             github.files[ref] = HEAVY_DEFINITION
 
-    async def commands(repository: Repository) -> list[Order]:
-        return [
-            Order(int(pull.head_sha[:6], 16) * 1000 + pull.number, pull.number, pull.head_sha, (), 2_000_000.0)
-            for pull in github.open
-        ]
+    async def commands(repository: Repository) -> Commands:
+        return Commands(
+            tuple(
+                Order(int(pull.head_sha[:6], 16) * 1000 + pull.number, pull.number, pull.head_sha, (), 2_000_000.0)
+                for pull in github.open
+            )
+        )
 
     control.commands = commands
 

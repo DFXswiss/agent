@@ -1464,7 +1464,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    does: the controller's ledger (`open-heads.json`) keeps every handled command (comment ID, head and names) as long
    as the read of the newest 100 comments returns it, and every command not applied yet, and a restarted controller
    skips the comments it names; a ledger without handled commands (written before #895) makes the first read after the
-   deploy mark the commands it returns handled without applying them. A heavy check queued or running at the restart comes back from the ledger's heads
+   deploy mark the commands it returns handled without applying them; a read with a comment it cannot judge
+   (`ci.order_unjudged`) applies its other commands but forgets nothing and, while the repository is still seeding,
+   applies nothing and ends no seeding. A heavy check queued or running at the restart comes back from the ledger's heads
    (`Controller._resume`), also on an unlabelled draft, which is followed again for exactly that; for one that had
    ended, the restarted controller's `agent/ci` counts the light checks alone and may turn `success` under the same
    digest, and what keeps a failed heavy check blocking the merge is its own `agent/<name>` from before the restart,

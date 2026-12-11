@@ -601,6 +601,10 @@ requires only `agent/ci` in its GitHub branch protection does not see that `agen
 that head is the head again, as above. A ledger that was lost or unreadable (`ci.ledger_invalid`) knows no handled
 command: then the commands among the newest 100 comments apply once more. A command posted while the controller was
 stopped takes effect at its next poll if it is still among the newest 100 comments; otherwise post it again.
+`ci.order_unjudged comment=<id>` (once per comment and start; `unknown` for a comment without an ID) names a comment
+among the newest 100 whose fields do not have GitHub's shape (for example `user: null`): the controller cannot tell
+whether it is a command, so while it is read, the other commands still apply, but no handled command is forgotten and
+a repository still seeding stays seeding and applies nothing; it clears by itself once 100 newer comments push it out.
 
 **The first start after the deploy of #900** finds a ledger without `orders` (written before #895): the first read of
 the comments of each repository marks every command it returns handled without applying it (`ci.orders_seeded

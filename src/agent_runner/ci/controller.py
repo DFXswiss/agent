@@ -164,7 +164,9 @@ restarts under its new key) or its pull request closes, gets a newer head or is 
 one that does not fit is logged (`ci.ledger_invalid`) and overwritten. A ledger without `orders` (written before
 #895) makes the first read of each repository's commands mark them handled without applying them (`seeding`,
 `ci.orders_seeded`), so the deploy replays none; the repositories still seeding are kept in the ledger until their
-first successful read, also across further restarts.
+first successful and complete read, also across further restarts. A read with a comment that cannot be judged
+(`ci.order_unjudged comment=<id>`, once per comment) applies its judged commands but forgets no handled one and ends
+no seeding; a seeding repository applies nothing from it.
 
 Which of these statuses reach GitHub is the repository's setting `statuses` (`repos.py`, `aggregate.py`): the
 statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
@@ -250,7 +252,7 @@ from agent_runner.ci.area import (
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.definition import NAME, PATH, Check, DefinitionError, parse, stamped, version_of
-from agent_runner.ci.github import VENDOR_NAMES, GitHubUnavailable, Order, Pull
+from agent_runner.ci.github import VENDOR_NAMES, Commands, GitHubUnavailable, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.publish import (
@@ -936,7 +938,7 @@ class Controller:
     """Makes the publisher of a registry (None: `Publisher` with the credential file of the configuration)."""
     publishers: dict[str, Publisher] = field(default_factory=dict)
     """The publisher of each registry host, made once (it keeps its bearer tokens in memory)."""
-    commands: Callable[[Repository], Awaitable[Sequence[Order]]] | None = None
+    commands: Callable[[Repository], Awaitable[Commands]] | None = None
     """Reads the manual commands of a repository (`AppGitHub.orders`, ADR-889; None: no manual start)."""
     seen: dict[int, None] = field(default_factory=dict)
     """The comments of manual commands already handled (at most `ORDERS_SEEN_MAX`); those of `handled` also after a
@@ -944,6 +946,9 @@ class Controller:
     dropped: dict[int, None] = field(default_factory=dict)
     """Comments of manual commands that named no current head when they were read (logged once, at most
     `ORDERS_SEEN_MAX`): read again on every poll, so one whose head is listed later still applies."""
+    unjudged: dict[int | None, None] = field(default_factory=dict)
+    """Comments the read of the commands could not judge (`Commands.unjudged`, logged once, at most
+    `ORDERS_SEEN_MAX`; None: every comment without a numeric ID)."""
     seeding: set[str] = field(default_factory=set)
     """Repositories whose next successful read of the commands only marks them handled (`_orders`): set when the ledger
     was written by a start without `orders`, so the first start after the deploy of #900 replays no command. Kept in
@@ -1377,20 +1382,23 @@ class Controller:
         once: the ledger keeps every handled one (`handled`) for as long as the read of the newest comments still
         returns it - also while its head is not the current head, since a pull request that is closed and reopened, or a
         head pushed over and pushed back, makes it current again - so a restart never applies one again (module
-        docstring, step 2a). A handled command the read no longer returns can never be read again and is forgotten; a
-        failed read forgets nothing. The checks start through `_grow` once the head is followed."""
+        docstring, step 2a). A handled command a complete read no longer returns can never be read again and is
+        forgotten; a failed read forgets nothing. An incomplete read (`Commands.complete` False: a comment could not be
+        judged, logged once with `ci.order_unjudged`) forgets nothing either and ends no seeding, but its judged
+        commands apply - `seen` and `handled` keep any of them from applying twice - except while the repository is
+        seeding, where nothing applies. The checks start through `_grow` once the head is followed."""
         if self.commands is None:
             return
         try:
-            found = await self.commands(repository)
+            read = await self.commands(repository)
         except GitHubUnavailable as error:
             self.metrics.github["orders"] += 1
             self.log(f"ci.github_failed call=orders error={error.kind}")
             return
+        self._log_unjudged(read)
+        found = read.orders
         heads = {pull.number: pull.head_sha for pull in pulls}
-        self._forget(repository, {order.comment_id for order in found})
-        if repository.key in self.seeding:
-            self._seed(repository, found)
+        if not self._reconcile(repository, read):
             return
         for order in sorted(found, key=lambda order: order.comment_id):
             if order.comment_id in self.seen:
@@ -1417,6 +1425,27 @@ class Controller:
             names |= set(order.names) or {ALL_HEAVY}
             self.pending[key] = (order.sha, names)
             self.log(f"ci.order number={order.number} checks={len(order.names) or 'heavy'}")
+
+    def _reconcile(self, repository: Repository, read: Commands) -> bool:
+        """Bring the handled commands of the repository in line with a successful read (`_orders`): a complete read
+        forgets the handled ones it no longer returns (`_forget`) and, while the repository is seeding, seeds (`_seed`);
+        an incomplete one does neither. True when the read's new commands apply now: never while seeding."""
+        if read.complete:
+            self._forget(repository, {order.comment_id for order in read.orders})
+        if repository.key not in self.seeding:
+            return True
+        if read.complete:
+            self._seed(repository, read.orders)
+        return False
+
+    def _log_unjudged(self, read: Commands) -> None:
+        """Log each comment the read could not judge once (`ci.order_unjudged`, `unjudged`)."""
+        for ident in read.unjudged:
+            if ident not in self.unjudged:
+                self.unjudged[ident] = None
+                while len(self.unjudged) > ORDERS_SEEN_MAX:
+                    del self.unjudged[next(iter(self.unjudged))]
+                self.log(f"ci.order_unjudged comment={'unknown' if ident is None else ident}")
 
     def _forget(self, repository: Repository, returned: set[int]) -> None:
         """Forget the handled commands of the repository that a successful read of its newest comments no longer

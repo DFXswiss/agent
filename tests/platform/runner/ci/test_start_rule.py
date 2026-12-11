@@ -18,7 +18,7 @@ import pytest
 from agent_runner.ci.area import TIME
 from agent_runner.ci.controller import HELD, PAUSED, TICK_S, Controller, Orphan, light_allowed
 from agent_runner.ci.definition import parse
-from agent_runner.ci.github import COMMAND, AppGitHub, GitHubUnavailable, Order, Pull, order_of
+from agent_runner.ci.github import COMMAND, AppGitHub, Commands, GitHubUnavailable, Order, Pull, order_of
 
 from .kit import FIXED, PR_OWNER, REPO, SHA, config, config_data
 from .test_controller import NEW, FakeLink, _controller, _statuses, _tick, tick_order  # noqa: F401 - fixture
@@ -42,8 +42,8 @@ def _mixed(tmp_path: Path, **changes: Any) -> tuple[Controller, Any, Any, list[f
     github.files["main"] = MIXED
     orders: list[Order] = []
 
-    async def commands(repository: Any) -> list[Order]:
-        return list(orders)
+    async def commands(repository: Any) -> Commands:
+        return Commands(tuple(orders))
 
     control.commands = commands
     return control, link, github, clock, logs, orders
@@ -590,7 +590,7 @@ def test_the_seeding_survives_a_restart_before_its_first_read(tmp_path: Path) ->
     first = _restart(control)
     reader = first.commands
 
-    async def failing(repository: Any) -> list[Order]:
+    async def failing(repository: Any) -> Commands:
         raise GitHubUnavailable("server_error")
 
     first.commands = failing
@@ -790,7 +790,7 @@ def test_a_handled_command_is_forgotten_once_the_read_no_longer_returns_it(tmp_p
     assert list(control.handled) == [1]  # its head may come back (a push back, a reopen)
     reader = control.commands
 
-    async def failing(repository: Any) -> list[Order]:
+    async def failing(repository: Any) -> Commands:
         raise GitHubUnavailable("server_error")
 
     control.commands = failing
@@ -1047,7 +1047,7 @@ def test_a_failed_read_of_the_commands_and_the_bound_of_the_handled_ones(
     control, link, github, _clock, logs, orders = _mixed(tmp_path)
     github.open = [Pull(7, SHA, "develop")]
 
-    async def failing(repository: Any) -> list[Order]:
+    async def failing(repository: Any) -> Commands:
         raise GitHubUnavailable("rate_limited")
 
     reader = control.commands
@@ -1138,7 +1138,7 @@ WRONG_SHAPES: dict[str, object] = {
 @pytest.mark.parametrize("shape", sorted(WRONG_SHAPES))
 def test_a_comment_of_the_wrong_shape_cannot_be_judged(shape: str) -> None:
     """Review 2 of #900 at f6aa0dd7: a comment `order_of` cannot judge - it may be a command - raises instead of
-    reading as no command, so the read of the commands is no read."""
+    reading as no command, so the read of the commands is incomplete (`Commands.unjudged`)."""
     with pytest.raises(ValueError, match="comment"):
         order_of(WRONG_SHAPES[shape])
 
@@ -1192,12 +1192,24 @@ def test_the_app_reads_the_commands_and_the_write_access_of_their_authors() -> N
     app = AppGitHub(settings, lambda: PEM, transport=httpx.MockTransport(handler), wall=lambda: NOW, sleep=sleep)
     repository = settings.repositories[0]
     found = asyncio.run(app.orders(repository))
-    assert [(order.comment_id, order.number, order.sha, order.names) for order in found] == [
+    assert [(order.comment_id, order.number, order.sha, order.names) for order in found.orders] == [
         (1, 7, SHA, ("suite",)),
         (4, 7, SHA, ("suite",)),
         (5, 7, SHA, ("suite",)),
     ]
+    assert found.complete
     assert asked == ["sort=created&direction=desc&per_page=100", "writer", "reader", "stranger", "admin"]
+    # a comment that cannot be judged fails only itself (Review 1 of #900 at b4030829)
+    answer["comments"] = [
+        {**comment(9, "writer"), "user": None},
+        comment(8, "writer"),
+        "not an object",
+        {**comment(10, "writer"), "id": True},  # no numeric ID: named as None
+    ]
+    found = asyncio.run(app.orders(repository))
+    assert [order.comment_id for order in found.orders] == [8]
+    assert found.unjudged == (9, None, None)
+    assert not found.complete
     answer["comments"] = [comment(7, "broken")]
     with pytest.raises(GitHubUnavailable):
         asyncio.run(app.orders(repository))
@@ -1215,10 +1227,11 @@ PERMISSIONS: dict[str, object] = {
 
 @pytest.mark.parametrize("broken", ["comments not a list", "comment without its author", *PERMISSIONS])
 def test_an_answer_of_the_wrong_shape_forgets_and_seeds_nothing(tmp_path: Path, broken: str) -> None:
-    """Review 2 of #900 at 566c352a and f6aa0dd7: a 2xx answer of the comments that is no list, a command comment
-    without its author's login, or an author's permission that is no object with a `permission` text, is no read
-    (`invalid_response`): the handled command stays in the ledger and the repository stays seeding, so no restart
-    applies an old command again."""
+    """Review 2 of #900 at 566c352a and f6aa0dd7: a 2xx answer of the comments that is no list, or an author's
+    permission that is no object with a `permission` text, is no read (`invalid_response`); a command comment without
+    its author's login makes the read incomplete (`ci.order_unjudged`, Review 1 of #900 at b4030829). Either way the
+    handled command stays in the ledger and the repository stays seeding, so no restart applies an old command
+    again."""
     from .test_github import NOW, PEM, _github  # noqa: PLC0415
 
     control, _link, github, _clock, logs, orders = _mixed(tmp_path)
@@ -1254,4 +1267,79 @@ def test_an_answer_of_the_wrong_shape_forgets_and_seeds_nothing(tmp_path: Path, 
     assert list(control.handled) == [1]
     assert control.seeding == {REPO}
     assert _ledger(control)["seeding"] == [REPO]
-    assert "ci.github_failed call=orders error=invalid_response" in logs
+    if broken == "comment without its author":
+        assert "ci.order_unjudged comment=1" in logs
+    else:
+        assert "ci.github_failed call=orders error=invalid_response" in logs
+
+
+def _reading(control: Controller, read: list[Commands]) -> None:
+    """The controller's read of the commands answers `read[0]` (the test changes it between ticks)."""
+
+    async def commands(repository: Any) -> Commands:
+        return read[0]
+
+    control.commands = commands
+
+
+def test_a_comment_that_cannot_be_judged_stops_no_other_command_and_forgets_nothing(tmp_path: Path) -> None:
+    """Review 1 of #900 at b4030829: a comment the read cannot judge (GitHub's schema allows `user: null`) fails only
+    itself. A newer well-formed command still applies; the handled command the incomplete read no longer returns is
+    not forgotten; each such comment is logged once. Only a complete read forgets."""
+    control, link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert list(control.handled) == [1]
+    read = [Commands((Order(3, 7, SHA, ("e2e",), WALL + 3),), unjudged=(2, None))]
+    _reading(control, read)
+    for _ in range(3):
+        _tick(control)
+    assert [name for _number, _sha, name in _started(link)] == ["lint", "suite", "e2e"]
+    assert sorted(control.handled) == [1, 3]  # 1 is not forgotten: the read was incomplete
+    assert logs.count("ci.order_unjudged comment=2") == 1
+    assert logs.count("ci.order_unjudged comment=unknown") == 1
+    read[0] = Commands((Order(3, 7, SHA, ("e2e",), WALL + 3),))
+    _tick(control)
+    assert list(control.handled) == [3]  # a complete read forgets what it no longer returns
+
+
+def test_the_unjudged_comments_keep_their_bound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """At most `ORDERS_SEEN_MAX` unjudged comments are remembered, oldest out first; a forgotten one is logged again."""
+    from agent_runner.ci import controller as module  # noqa: PLC0415
+
+    monkeypatch.setattr(module, "ORDERS_SEEN_MAX", 2)
+    control, _link, github, _clock, logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    read = [Commands(unjudged=(1, 2, 3))]
+    _reading(control, read)
+    _tick(control)
+    assert list(control.unjudged) == [2, 3]
+    _tick(control)
+    assert logs.count("ci.order_unjudged comment=1") == 2  # 1 had left the bound
+
+
+def test_a_seeding_repository_applies_nothing_from_an_incomplete_read_and_keeps_seeding(tmp_path: Path) -> None:
+    """Review 1 of #900 at b4030829: while a repository is seeding, a read with a comment it cannot judge applies no
+    command and ends no seeding (the unjudged comment may be an old command); the next complete read seeds."""
+    control, link, github, _clock, logs, _orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    _tick(control)
+    control.seeding = {REPO}
+    read = [Commands((Order(3, 7, SHA, ("suite",), WALL + 3),), unjudged=(2,))]
+    _reading(control, read)
+    for _ in range(3):
+        _tick(control)
+    assert "suite" not in [name for _number, _sha, name in _started(link)]
+    assert control.seeding == {REPO}
+    assert _ledger(control)["seeding"] == [REPO]
+    assert control.handled == {}
+    assert not any(line.startswith("ci.orders_seeded") for line in logs)
+    assert logs.count("ci.order_unjudged comment=2") == 1
+    read[0] = Commands((Order(3, 7, SHA, ("suite",), WALL + 3),))
+    _tick(control)
+    _tick(control)
+    assert control.seeding == set()
+    assert list(control.handled) == [3]
+    assert "suite" not in [name for _number, _sha, name in _started(link)]

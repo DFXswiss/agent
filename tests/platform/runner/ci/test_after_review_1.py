@@ -15,7 +15,7 @@ import pytest
 
 from agent_runner.ci.controller import HELD, Controller, Head, Metrics, Run
 from agent_runner.ci.definition import HEAVY, LIGHT, Check
-from agent_runner.ci.github import Order, Pull
+from agent_runner.ci.github import Commands, Order, Pull
 
 from .kit import SHA, config, config_data
 from .test_controller import NEW, _controller, _statuses, _tick
@@ -139,8 +139,8 @@ def test_a_light_check_a_command_names_waits_for_review_1_as_well(tmp_path: Path
     control, link, github, _logs = _light(tmp_path)
     orders = [Order(1, 7, SHA, ("lint",), WALL + 1)]
 
-    async def commands(repository: Any) -> list[Order]:
-        return list(orders)
+    async def commands(repository: Any) -> Commands:
+        return Commands(tuple(orders))
 
     control.commands = commands
     github.open = [Pull(7, SHA, "develop", draft=True)]

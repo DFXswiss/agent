@@ -204,6 +204,8 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    over, because a reopen or a push back makes that head current again; a failed read forgets nothing - and every
    command not applied yet (`pending`); a ledger without `orders` (written before #895) makes the first read of each
    repository's comments mark the commands it returns handled without applying them, so the deploy replays none.
+   A comment the read cannot judge (`ci.order_unjudged`) makes the read incomplete: its other commands apply, but it
+   forgets no handled command, and a repository still seeding applies nothing and stays seeding.
    A restarted controller skips every comment the ledger names, so a heavy check that had ended is not
    started again - also when the runner no longer joins its key (it keeps a key for `KEEP_S`, one hour, and forgets it
    when it restarts), so a flaky failure never comes back `success`. A heavy check that was queued or running at the

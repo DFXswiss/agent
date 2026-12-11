@@ -52,11 +52,14 @@ written anywhere and never leave the controller.
   nothing changed) -> every comment with a line `/agent-ci run <40-hex head sha> [<check> ...]` (`COMMAND`) whose
   author is a person's account (`user.type` `User`, never a bot or an app) with write access to the repository
   (`GET /repos/{repo}/collaborators/{login}/permission` answers `admin` or `write`; Metadata read) as
-  `Order(comment_id, number, sha, names, created_at)`. The login is used for that one read and kept nowhere. An
-  answer that does not have GitHub's shape is `invalid_response`, no read - comments that are no list, a comment that
-  `order_of` cannot judge (no object or no `body` text; with the command: no numeric `id`, no issue in `issue_url`,
-  no `created_at` time, no `user` with `login` and `type` texts), a permission that is no object with a `permission`
-  text: the controller forgets handled commands and ends its seeding only on a successful read (Review 2 of #900).
+  `Order(comment_id, number, sha, names, created_at)`, together in `Commands`. The login is used for that one read and
+  kept nowhere. An answer that does not have GitHub's shape is `invalid_response`, no read - comments that are no list,
+  a permission that is no object with a `permission` text (Review 2 of #900). A single comment that `order_of` cannot
+  judge (no object or no `body` text; with the command: no numeric `id`, no issue in `issue_url`, no `created_at`
+  time, no `user` with `login` and `type` texts - GitHub sends `user: null` for some accounts) fails only itself: the
+  read goes on and names it in `Commands.unjudged`, so the read is incomplete (`Commands.complete` False). The
+  controller applies the judged commands of an incomplete read, but forgets no handled command and ends no seeding
+  with it (Review 1 of #900 at b4030829).
 
 Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write, Checks write. Every
 failure is
@@ -192,12 +195,27 @@ class Order:
     """When the comment was posted (Unix seconds)."""
 
 
+@dataclass(frozen=True)
+class Commands:
+    """One read of the manual commands of a repository (module docstring, `orders`)."""
+
+    orders: tuple[Order, ...] = ()
+    """The commands of persons with write access among the comments that could be judged."""
+    unjudged: tuple[int | None, ...] = ()
+    """The IDs of the comments `order_of` could not judge (None: a comment without a numeric ID)."""
+
+    @property
+    def complete(self) -> bool:
+        """Every comment of the read was judged: only then can a command missing from it never be read again."""
+        return not self.unjudged
+
+
 def order_of(item: object) -> tuple[Order, str] | None:
     """`(order, author login)` of a repository issue comment that carries the command (`COMMAND`) and was posted by a
     person's account (`user.type` `User`); None for a comment without the command or of a bot or an app. A comment
     whose fields do not have GitHub's shape - no object, no `body` text, or with the command but without a numeric
     `id`, an `issue_url` of an issue, a `created_at` time, or a `user` with `login` and `type` texts - raises
-    `ValueError`: it may be a command, so the read is no read (`AppGitHub.orders`)."""
+    `ValueError`: it may be a command, so the read is incomplete (`AppGitHub.orders`, `Commands.unjudged`)."""
     body = item.get("body") if isinstance(item, dict) else None
     if not isinstance(item, dict) or not isinstance(body, str):
         raise ValueError("comment")
@@ -640,10 +658,10 @@ class AppGitHub:
         found: str | None = await self._call(repository, read)
         return found
 
-    async def orders(self, repository: Repository) -> list[Order]:
+    async def orders(self, repository: Repository) -> Commands:
         """The manual starts of checks among the newest comments of the repository (module docstring, `orders`)."""
 
-        async def read(client: GitHubClient) -> list[Order]:
+        async def read(client: GitHubClient) -> Commands:
             answer = await client.request(
                 "GET",
                 f"/repos/{repository.repo}/issues/comments",
@@ -653,12 +671,15 @@ class AppGitHub:
                 # no read: the controller forgets handled commands and ends seeding only on a successful one
                 raise GitHubError("invalid_response", status=answer.status)
             found: list[Order] = []
+            unjudged: list[int | None] = []
             allowed: dict[str, bool] = {}
             for item in answer.data:
                 try:
                     parsed = order_of(item)
                 except ValueError:
-                    raise GitHubError("invalid_response", status=answer.status) from None
+                    ident = item.get("id") if isinstance(item, dict) else None
+                    unjudged.append(ident if type(ident) is int else None)
+                    continue
                 if parsed is None:
                     continue
                 order, login = parsed
@@ -679,10 +700,10 @@ class AppGitHub:
                         allowed[login] = level in WRITE
                 if allowed[login]:
                     found.append(order)
-            return found
+            return Commands(tuple(found), tuple(unjudged))
 
-        orders: list[Order] = await self._call(repository, read)
-        return orders
+        commands: Commands = await self._call(repository, read)
+        return commands
 
     async def released(self, repository: Repository, ref: str, directory: str) -> migration_numbers.Released:
         found: migration_numbers.Released = await self._call(
