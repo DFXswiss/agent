@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/vault/totp.json",
+  "title": "vault item body totp",
+  "description": "Plaintext body of a vault item of kind totp inside the record ciphertext (04-crypto.md section 4.4a, ADR-101 decision 1): the seed of one-time codes. name, purpose and tags describe the item; fields hold its values, which no output of the agent tool, the hub or a log shows (ADR-101 decision 5).",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^ *[!-~][ -~]*$",
+      "maxLength": 120
+    },
+    "purpose": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "tags": {
+      "type": "array",
+      "description": "each tag at most once (the agent tool refuses a repeated one)",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+      },
+      "maxItems": 20,
+      "uniqueItems": true
+    },
+    "fields": {
+      "type": "object",
+      "properties": {
+        "seed": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "digits": {
+          "type": "integer",
+          "minimum": 6,
+          "maximum": 8
+        },
+        "period": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "algorithm": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        }
+      },
+      "required": [
+        "seed"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "name",
+    "fields"
+  ],
+  "additionalProperties": false
+}

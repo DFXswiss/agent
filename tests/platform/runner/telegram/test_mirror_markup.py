@@ -369,7 +369,7 @@ def test_a_revoked_token_on_typing_is_revoked(store_dsn: str, monkeypatch: pytes
 
 @pytest.mark.parametrize(
     "failure",
-    [refusal(403, "Forbidden: bot was blocked by the user"), refusal(400), refusal(500), "unreachable"],
+    [refusal(400), refusal(500), "unreachable"],
 )
 def test_another_failure_of_typing_is_logged_and_the_other_chats_get_it(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, failure: Any
@@ -383,5 +383,29 @@ def test_another_failure_of_typing_is_logged_and_the_other_chats_get_it(
         rig.env.clock.now += 4
         assert await once(rig) == 2.0  # the next renewal tries every chat again
         assert rig.bot.actions[1:] == [(CHAT, "typing"), (SECOND_CHAT, "typing")]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_chat_that_blocked_the_bot_gets_no_typing_for_the_rest_of_the_turn(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`403`: logged once, that chat is left out of every renewal of this turn, the other chat goes on; the next turn
+    tries it again."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, BOTH, state="working")
+        rig.bot.scripted["sendChatAction"] = [refusal(403, "Forbidden: bot was blocked by the user"), NORMAL]
+        assert await once(rig) == 2.0
+        for _ in range(3):
+            rig.env.clock.now += 4
+            assert await once(rig) == 2.0
+        assert rig.bot.actions == [(SECOND_CHAT, "typing")] * 4
+        assert rig.env.log().count("typing_failed") == 1
+        await rig.state(MAIN, "idle")
+        assert await once(rig) == 2.0
+        await rig.state(MAIN, "working")
+        assert await once(rig) == 2.0
+        assert rig.bot.actions[-2:] == [(CHAT, "typing"), (SECOND_CHAT, "typing")]
 
     run(store_dsn, monkeypatch, body)

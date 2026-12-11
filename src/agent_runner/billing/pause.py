@@ -280,7 +280,7 @@ async def _continue(
         await model_pauses.end(conn, env, session_id)  # one continuation for both pauses
         if audit is not None:
             # it continues a turn a model rate limit ended as well: that retry is not handed over again
-            await retry.handed_over(conn, session_id, now)
+            await retry.handed_over(env, conn, session_id, now)
             await env.outbox.enqueue(conn, "audit", audit)
 
 

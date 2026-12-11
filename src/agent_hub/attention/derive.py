@@ -21,6 +21,11 @@
    item `session_wait` with `cause: github_quota`, HOT-52) → `working/github_wait` with the earliest `wait_until`: the
    platform goes on with it by itself, so the task is "In progress" and its text names the time; a time that has
    passed counts as no wait (`store.read_inputs`: a runner restarted during a wait never reports its end);
+3d. task `working` or `idle` and the platform continues by itself a turn of a live session of the task that a model
+   rate limit, an overload or a server error ended (the item `session_wait` with `cause: model_retry`, FIX-02
+   amendment 2026-12-11) → `working/model_retry` with the earliest such time: the session is idle, but nobody needs
+   to write to it, so the task is "In progress" and its text names the time; a time that has passed counts as no wait,
+   as in 3c;
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;
@@ -100,7 +105,10 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "skills_unavailable",
             ),
         ),
-        WORKING: (DESCENDING, ("queued", "starting", "working", "operation", "subagents", "github_wait")),
+        WORKING: (
+            DESCENDING,
+            ("queued", "starting", "working", "operation", "subagents", "github_wait", "model_retry"),
+        ),
         DONE: (DESCENDING, ("idle", "closed", "unstarted")),
     }
 )
@@ -194,6 +202,8 @@ QUOTA_WAIT: Outcome = (BLOCKED, "quota_wait")
 """No agent works while the main session waits for model quota: never "In progress" (2026-12-01)."""
 GITHUB_WAIT: Outcome = (WORKING, "github_wait")
 """An operation of the task waits for the GitHub account's quota and goes on by itself at `wait_until` (HOT-52)."""
+MODEL_RETRY: Outcome = (WORKING, "model_retry")
+"""The platform continues by itself at `wait_until` a turn a model error ended (FIX-02 amendment 2026-12-11)."""
 RUNNING_OPERATION_STATES = ("accepted", "executing")
 WG_WIDE = frozenset({"device_missing", "device_unreachable", "no_capacity", "device_failed"})
 """Reasons that concern a whole workgroup (one notification per owner, workgroup and reason, ADR-076 section 5)."""
@@ -443,6 +453,9 @@ class Inputs:
     """The person a task with status `todo` is assigned to when that is not its owner (ADR-351), else None."""
     github_wait_until: datetime | None = None
     """The earliest end of the GitHub quota waits of the task's live sessions (HOT-52), else None."""
+    retry_until: datetime | None = None
+    """The earliest time the platform continues a turn of a live session of the task that a model rate limit, an
+    overload or a server error ended (FIX-02 amendment 2026-12-11), else None."""
     pulls_open: bool = False
     """A pull request the task opened is neither merged nor closed (HOT-53, rule 6)."""
 
@@ -539,6 +552,17 @@ def _by_state(inputs: Inputs) -> Attention:
     return _idle(inputs)
 
 
+def _timed(inputs: Inputs) -> Attention | None:
+    """Rules 3c and 3d: the task goes on by itself at a time."""
+    if inputs.task_state not in ("working", "idle"):
+        return None
+    if inputs.github_wait_until is not None:
+        return Attention(*GITHUB_WAIT, wait_until=inputs.github_wait_until)
+    if inputs.retry_until is not None:
+        return Attention(*MODEL_RETRY, wait_until=inputs.retry_until)
+    return None
+
+
 def derive(inputs: Inputs) -> Attention:
     """The attention record of a task (module docstring)."""
     if inputs.task_state == "closed":
@@ -551,6 +575,4 @@ def derive(inputs: Inputs) -> Attention:
     asked = _last_turn(inputs)
     if asked is not None:
         return asked
-    if inputs.github_wait_until is not None and inputs.task_state in ("working", "idle"):
-        return Attention(*GITHUB_WAIT, wait_until=inputs.github_wait_until)
-    return _by_state(inputs)
+    return _timed(inputs) or _by_state(inputs)

@@ -2,24 +2,24 @@
 
 The CI start rule of [ADR-889](../adr/889-one-ci-start-rule.md) and its follow-ups #895 and #900 put new decisions
 into the CI controller (`agent-ci`, a device program of ADR-820 section 1) without an item of this inventory: the
-post-merge reviews of #889 and #895 named them under `REVIEW.md` "A device decides nothing (E-71)". ADR-889 places the
-start rule in the controller for now; every item below has the verdict "moves". ED-01 to ED-04 belong to WP-20, whose
-central side holds the open heads and hands a device single jobs; ED-05, the merge gate's reading of the heavy checks
+post-merge reviews of #889 and #895 named them under `REVIEW.md` "A device decides nothing (E-76)". ADR-889 places the
+start rule in the controller for now; every item below has the verdict "moves". EE-01 to EE-04 belong to WP-20, whose
+central side holds the open heads and hands a device single jobs; EE-05, the merge gate's reading of the heavy checks
 (post-merge Review 2 of #895), belongs to WP-29 with the other items of `merge.py`. None of the names below has the shape the guard's scan flags, so
 no allow-list of `tests/platform/runner_decisions/` changes. Line numbers refer to `develop` bc19cef with the change
 of the pull request that added this file.
 
 ## Modules
 
-`src/agent_runner/ci/controller.py` | ED-01, ED-02, ED-03, ED-04
-`src/agent_runner/ci/definition.py` | ED-02
-`src/agent_runner/ci/github.py` | ED-03
-`src/agent_runner/ci/area.py` | ED-04
-`src/agent_runner/github/merge.py` | ED-05
+`src/agent_runner/ci/controller.py` | EE-01, EE-02, EE-03, EE-04
+`src/agent_runner/ci/definition.py` | EE-02
+`src/agent_runner/ci/github.py` | EE-03
+`src/agent_runner/ci/area.py` | EE-04
+`src/agent_runner/github/merge.py` | EE-05
 
 ## Items
 
-### ED-01  The controller decides from a pull request's draft state and labels whether its light checks run, and stops them
+### EE-01  The controller decides from a pull request's draft state and labels whether its light checks run, and stops them
 - where: `src/agent_runner/ci/controller.py` `light_allowed` (316), `CI_LABEL` (304), `PAUSED` (307), `Head.light`, `Head.held` (475), `Head.paused` (480), `Head.unstarted` (499), `Head.summary` (505), `Controller._followed` (1610), `Controller._pause` (1630)
 - names: `agent_runner.ci.controller:light_allowed`, `agent_runner.ci.controller:Head.paused`, `agent_runner.ci.controller:Head.unstarted`, `agent_runner.ci.controller:Controller._pause`
 - kind: admit, policy-check
@@ -32,12 +32,12 @@ of the pull request that added this file.
 - adr538: none
 - risk: high
 
-### ED-02  The device decides which checks of a definition are heavy and which a head runs
+### EE-02  The device decides which checks of a definition are heavy and which a head runs
 - where: `src/agent_runner/ci/definition.py` `LIGHT, HEAVY` (50), `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1711), `Controller._grow_runs` (1734)
 - names: `agent_runner.ci.definition:Check.heavy`, `agent_runner.ci.controller:posts_check`, `agent_runner.ci.controller:Controller._grow`, `agent_runner.ci.controller:Controller._grow_runs`
 - kind: admit, policy-check, fallback
-- decides: that a check without `kind` is heavy (the fallback of ADR-889); that a head queues its light checks by itself (ED-01) and a heavy check only when a person's command named it or named no check (`ALL_HEAVY`); that a check that already has a run on the head is not queued again, and a command marks an open run ordered; and that a heavy check posts its own `agent/<name>` in every setting of the repository's `statuses` (`posts_check`), which the merge gate reads (`merge.ran_of`).
-- inputs: the base's `.agent/ci.json`, the head's runs, the pending commands (ED-03).
+- decides: that a check without `kind` is heavy (the fallback of ADR-889); that a head queues its light checks by itself (EE-01) and a heavy check only when a person's command named it or named no check (`ALL_HEAVY`); that a check that already has a run on the head is not queued again, and a command marks an open run ordered; and that a heavy check posts its own `agent/<name>` in every setting of the repository's `statuses` (`posts_check`), which the merge gate reads (`merge.ran_of`).
+- inputs: the base's `.agent/ci.json`, the head's runs, the pending commands (EE-03).
 - hub knows today: the audit rows of the checks that started; not the kinds nor why a check did not start.
 - two devices differ: a controller of another version reads a definition without `kind` otherwise, or queues a heavy check on its own, and the head runs other checks and gets other statuses.
 - verdict: moves
@@ -45,7 +45,7 @@ of the pull request that added this file.
 - adr538: none
 - risk: high
 
-### ED-03  The controller decides which comments start checks, who may give them and which are applied again after a restart
+### EE-03  The controller decides which comments start checks, who may give them and which are applied again after a restart
 - where: `src/agent_runner/ci/github.py` `COMMAND` (149), `WRITE` (152), `ORDER_PAGE` (147), `order_of` (219), `AppGitHub.orders` (667); `src/agent_runner/ci/controller.py` `ORDERS_SEEN_MAX` (311), `Controller.seen` (958), `Controller.dropped` (961), `Controller.handled` (972), `Controller.pending` (976), `Controller._load_commands` (1165), `Controller._orders` (1398), `Controller._reconcile` (1448), `Controller._forget` (1469), `Controller._seed` (1476), `Controller._take_orders` (1490)
 - names: `agent_runner.ci.github:order_of`, `agent_runner.ci.github:AppGitHub.orders`, `agent_runner.ci.controller:Controller._orders`, `agent_runner.ci.controller:Controller._reconcile`, `agent_runner.ci.controller:Controller._forget`, `agent_runner.ci.controller:Controller._seed`
 - kind: admit, policy-check, local-state, threshold
@@ -58,7 +58,7 @@ of the pull request that added this file.
 - adr538: none
 - risk: high
 
-### ED-04  A restarted controller decides from its own ledger which heads it follows again and how their checks continue
+### EE-04  A restarted controller decides from its own ledger which heads it follows again and how their checks continue
 - where: `src/agent_runner/ci/controller.py` `Controller._entry` (1186), `Controller._settle` (1243), `Controller._resume` (1273), `Controller._orphaned` (1597), `Controller._adopt` (1723), `Orphan.live`; `src/agent_runner/ci/area.py` `NOT_JOINED`, `Area._check`
 - names: `agent_runner.ci.controller:Controller._orphaned`, `agent_runner.ci.controller:Controller._settle`, `agent_runner.ci.controller:Controller._resume`, `agent_runner.ci.controller:Controller._adopt`, `agent_runner.ci.area:NOT_JOINED`
 - kind: local-state, admit, retry-policy
@@ -71,7 +71,7 @@ of the pull request that added this file.
 - adr538: none
 - risk: medium
 
-### ED-05  The merge gate decides from the statuses on the head which heavy checks are required
+### EE-05  The merge gate decides from the statuses on the head which heavy checks are required
 - where: `src/agent_runner/github/merge.py` `ran_of` (383), `failed_earlier` (513), `_decide` (318-322)
 - names: `agent_runner.github.merge:ran_of`, `agent_runner.github.merge:failed_earlier`
 - kind: admit, policy-check

@@ -1,0 +1,10 @@
+{
+  "name": "Example",
+  "fields": {
+    "text": "FIXTURE"
+  },
+  "tags": [
+    "ops",
+    "ops"
+  ]
+}

@@ -83,6 +83,21 @@ def test_a_report_of_the_orchestrator_renders_every_element() -> None:
         ("`x<y`", "<code>x&lt;y</code>"),
         ("`**not bold**`", "<code>**not bold**</code>"),
         ("###### klein", "<b>klein</b>"),
+        ("# C#", "<b>C#</b>"),
+        ("## Titel ##", "<b>Titel</b>"),
+        ("***wichtig***", "<b><i>wichtig</i></b>"),
+        ("___auch___", "<b><i>auch</i></b>"),
+        ("see https://example.com/_foo_/bar*x*", "see https://example.com/_foo_/bar<i>x</i>"),
+        ("see https://a.com/blob/`main`/x and more", "see https://a.com/blob/<code>main</code>/x and more"),
+        ("https://a.com/```x```", "https://a.com/<code>x</code>"),
+        ("**PR https://github.com/o/r/pull/1** done", "<b>PR https://github.com/o/r/pull/1</b> done"),
+        ("_see https://example.com/a_", "<i>see https://example.com/a</i>"),
+        ("see https://example.com/a.", "see https://example.com/a."),
+        ("****x****", "<b>**x</b>**"),
+        ("[a](https://x.com/?u,https://y.com)", '<a href="https://x.com/?u,https://y.com">a</a>'),
+        ("[see https://y.com/_a_](https://x.com)", '<a href="https://x.com">see https://y.com/_a_</a>'),
+        ("https://a.com/x_y_z and _it_", "https://a.com/x_y_z and <i>it</i>"),
+        ("[https://a.com/_b_](https://a.com/_b_)", '<a href="https://a.com/_b_">https://a.com/_b_</a>'),
         ("#hashtag ohne Leerzeichen", "#hashtag ohne Leerzeichen"),
         ("- a\n* b\n+ c", "• a\n• b\n• c"),
         ("- a\n  - b\n    - c", "• a\n  • b\n    • c"),
@@ -299,6 +314,8 @@ PIECES = (
     "~~~\n",
     "x < y & z\n",
     "[l](https://e.com/a?b=1&c=2) ",
+    "https://e.com/x_y`k`/z ",
+    "**https://e.com/b** ",
     "| a | b |\n|---|---|\n| 1 | 2 |\n",
     "\N{GRINNING FACE}",
     "ä",
@@ -319,11 +336,22 @@ def test_random_markdown_gives_parts_telegram_accepts(seed: int) -> None:
         assert units(part.plain) <= limit
         if part.html is not None:
             assert units(part.html) <= limit
+            assert "\x00" not in part.html  # no placeholder of held code is left
             shown = telegram_html(part.html)
             assert shown is None or shown.strip()  # unparsable goes as written (the mirror's fallback)
     joined = "".join(part.plain for part in found)
     for letter in ("w", "b", "x", "y", "z", "l", "ä", "\N{GRINNING FACE}"):
         assert joined.count(letter) >= text.count(letter)
+
+
+def test_a_backtick_fence_line_with_a_further_backtick_opens_no_block() -> None:
+    """As CommonMark reads it: such a line is inline code, so no block opens and nothing is closed for it."""
+    assert markup._fence("```a`b") is None
+    assert markup._fence("~~~a`b") == ("~~~", "a`b")
+    assert markup._open_fence("```a`b\nmore\n") is None
+    found = markup.split_markdown("```a`b\n" + "z " * 30, limit=20)
+    assert found[0] == "```a`b\n"  # cut at its line break like any text: no closing fence added
+    assert "".join(found) == "```a`b\n" + "z " * 30
 
 
 def test_a_fence_line_cut_before_its_end_opens_no_block() -> None:

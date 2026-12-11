@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-put.response.json",
+  "title": "PUT /v1/vault/items/{id} response",
+  "description": "The stored version.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "$ref": "../common.json#/$defs/positive"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false
+}

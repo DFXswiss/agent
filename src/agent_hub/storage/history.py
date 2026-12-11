@@ -161,6 +161,8 @@ SESSION_PLACEMENT = (
     "github_wait_until",
     "github_wait_at",
     "not_before",
+    "retry_wait_until",
+    "retry_wait_at",
 )
 SESSION_RELEASE = (
     "release_requested_at",
@@ -279,6 +281,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "invite": (Kept((("=scope", "org_id"),), ("id",), excluded=("package_ct",)),),
         "mailbox_use": (Kept(_user("owner_id"), ("credential_id",)),),
         "personal_rules_use": (Kept(_user("owner_id"), ("credential_id",)),),
+        # an item of the agent vault belongs to its collection (`cred`: the owner), its sealed body is a secret
+        "vault_item": (Kept((("=scope", "scope_id"),), ("id",), excluded=("ct",)),),
         # a company GitHub App belongs to the owner of its record (the org, as GITHUB_APP_ROWS of the export)
         "github_app": (Kept((("credential", "identity_id"),), ("identity_id",)),),
         "github_default": (Kept((("=scope", "scope_id"),), ("scope", "scope_id")),),

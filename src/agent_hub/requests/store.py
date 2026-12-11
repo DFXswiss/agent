@@ -76,6 +76,7 @@ from agent_hub.credentials.records import device_key, identity_key
 from agent_hub.crypto import request as request_format
 from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.device.features import TELEGRAM, outdated_devices
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.orgs import rights
 
@@ -329,9 +330,15 @@ def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID) -> UU
     closed), where its Telegram channel runs (`403 device_not_assigned`
     for any other device, as for a device that cannot serve the user). The sender is the user or the user's own agent
     as for every request; the hosted orchestrator's agent never reaches this route (`POST /v1/device-requests` is not
-    in `agent_hub.agents.scope.ORCHESTRATION_WRITES`: `403 forbidden` at the gate)."""
+    in `agent_hub.agents.scope.ORCHESTRATION_WRITES`: `403 forbidden` at the gate). A device whose runner has not
+    announced the Telegram bridge (`agent_hub.device.features.TELEGRAM`) is `409 peer_outdated` with that device: its
+    runner would answer the link `upstream_error` at once and never read the bot (production 2026-12-10, devices left
+    on an older runner after the hub's release)."""
     if hosted.newest_main_device(connection, user_id) != device_id:
         raise HubError("device_not_assigned")
+    outdated = outdated_devices(connection, [str(device_id)], TELEGRAM)
+    if outdated:
+        raise HubError("peer_outdated", detail={"devices": outdated})
     return user_id
 
 

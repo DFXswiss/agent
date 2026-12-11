@@ -265,6 +265,12 @@
       "source": "src/agent_hub/crypto/signed.py"
     },
     {
+      "adaptations": [],
+      "copy": "src/agent_runner/crypto/vault.py",
+      "sha256": "bc1e6bdf202776578c90f8648caf868f5f6e370655e0cd28a7e8a7cd4f08fb11",
+      "source": "src/agent_hub/crypto/vault.py"
+    },
+    {
       "adaptations": [
         {
           "copy": "- `agent_runner/crypto/<area>/vectors.py` with a module attribute `SECTIONS` (e.g.\n  `agent_runner.crypto.log.vectors`), and\n",
@@ -442,6 +448,12 @@
       "copy_sha256": "d0ddbdc6eb94224d76dbb29d9c9d70a89021b6b4f917fd384db3d183eea15d98",
       "sha256": "ed2288d25fa03112ac4311a0d082a113210ba5982eb0830039593abc8ab8d712",
       "source": "tests/platform/hub/crypto/test_runlog.py"
+    },
+    {
+      "copy": "tests/platform/runner/crypto/test_vault.py",
+      "copy_sha256": "419ee1d712dabbf8e8a632df494bcb252b8080788c36941a09f2d18afab19d6d",
+      "sha256": "87ab9739c501b6ea9ac6d772c8b99b016cb09b20330b6cf7224fc3dcdb3bb462",
+      "source": "tests/platform/hub/crypto/test_vault.py"
     },
     {
       "copy": "tests/platform/runner/crypto/test_vectors.py",
