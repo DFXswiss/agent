@@ -45,6 +45,9 @@ is the way from Telegram to such a prompt, and from the orchestrator's prompt to
   of the form `[A-Za-z0-9_-]{1,64}`, else not named). The orchestrator keeps them together: one task with every file.
   The runner does not join an album into one prompt (ADR-835's reason stands: a buffer and a window on the runner).
 - Replies stay text (the mirror of ADR-706 §5 is unchanged; outgoing files are not part of this decision).
+- ADR-706 §12: a picture or file the orchestrator took gets the receipt reaction like a text, each message of an album
+  on its own; its caption carries no reply context (`with_reply` is for a text prompt only), so the caption's bound
+  of 4096 characters in the guest contract holds as it is.
 - A guest without the change `ADR-908` (an older golden) still answers a file with ADR-835's fixed text, once per album;
   a file handed over before with an unknown outcome gets "may not have arrived" instead.
 
