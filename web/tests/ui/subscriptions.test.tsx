@@ -1560,6 +1560,33 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(router.state.location.pathname).toBe('/subscriptions');
   });
 
+  it('shows an unreadable token file among the open ones that need an action, without a button', async () => {
+    const t = await needWorld();
+    summary(
+      t,
+      answer(
+        NOW,
+        variant(NOW, [
+          sub('operator:night-file', {
+            source: 'operator',
+            measured_at: iso(NOW - 30 * H),
+            unreadable: true,
+            entry: entry('night-file', { readable: false, fetched_at: iso(NOW - 30 * H) }),
+          }),
+        ]),
+      ),
+    );
+    await operator(t);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const acting = await screen.findByTestId('subscriptions.acting.list');
+    // the figure "Action needed" counts it, so it stands in the open; the operator replaces a token file on the device
+    // (`rowAction`), so its row has no button
+    const file = acting.querySelector<HTMLElement>('[data-key="operator:night-file"]')!;
+    expect(file).not.toBeNull();
+    expect(within(file).queryByTestId('subscriptions.row.login')).toBeNull();
+    expect(screen.getByTestId('subscriptions.overview.figure.asking')).not.toHaveTextContent(/Action needed0$/);
+  });
+
   it('lists the subscriptions that ask their owner for "Needs your decision", token files of the summary too', async () => {
     const t = await needWorld();
     summary(

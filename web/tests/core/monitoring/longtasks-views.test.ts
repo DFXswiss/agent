@@ -48,6 +48,7 @@ describe('viewOf', () => {
     ['/subscriptions/usage/0190f000-0000-7000-8000-000000000501', '?period=week', 'settings'],
     ['/subscriptions/usage/all/extra', '', 'other'],
     ['/subscriptions/manage/all', '?state=login_needed', 'settings'],
+    ['/settings/connections/vault', '?collection=cred%3Ax', 'settings'],
     ['/subscriptions/all', '?fable=1', 'settings'],
     ['/subscriptions/elsewhere', '', 'other'],
     ['/notifications', '?tab=chat', 'notifications'],

@@ -41,6 +41,7 @@ export const VIEW_PATTERNS = {
     '/settings',
     '/settings/preferences',
     '/settings/connections',
+    '/settings/connections/vault',
     '/subscriptions',
     '/subscriptions/all',
     '/subscriptions/usage',

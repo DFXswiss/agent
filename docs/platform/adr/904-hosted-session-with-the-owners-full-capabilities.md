@@ -80,6 +80,9 @@ outcome cannot be reached that way, section 2 says so.
   owner chooses, never a default the platform imposes. A chosen confirmation uses the existing `human.approval`
   operation or the laptop's own dialog; a stage that adds a new waiting code adds its row to
   [15-prerequisites.md](../spec/15-prerequisites.md).
+  Note (2026-12-11, stage S1d): the owner's confirmation per session of SSH forwarding (decision 9) is a switch of
+  the vault release that the hub decides at every use (rule E-76), not a `human.approval`, whose text the guest seals;
+  the deviation and its reason are recorded in [ADR-101](101-agent-vault.md), stage S1d, "Decisions recorded here".
 
 ### 2. Capability map
 
