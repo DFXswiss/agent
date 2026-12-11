@@ -211,7 +211,9 @@ whose Review 1 comment was found, ADR-817), `agent_ci_poll_age_seconds`,
 `agent_ci_builds_total{outcome}` (`BUILD_OUTCOMES`), `agent_ci_build_seconds_sum` (from the start of a build's VM to
 its end), `agent_ci_builds_waiting` (heads of build rules that wait) and `agent_ci_publish_errors_total{call}`
 (`publish.CALLS`); and `agent_ci_build_info{commit}` (always 1), the commit the controller runs (`running_commit`: the
-commit `install --source <commit>` built its program environment from, `unknown` for any other program). The first
+commit `install --source <commit>` built its program environment from; `unknown` when pip did not build the program
+environment from a git commit: a checkout, an editable install, or a `--program` whose environment was built another
+way). The first
 log line of every start names the same commit, `ci.started commit=<sha>`, so a controller that an update left behind
 on a device is seen in its log and in its metrics.
 
@@ -734,8 +736,8 @@ def running_commit(read: Callable[[], str | None] = _direct_url) -> str:
     `install --source <commit>` builds the program environment with `pip install 'dfx-agent[platform] @
     git+<url>@<commit>'`, and pip records that commit in the distribution's `direct_url.json` (`vcs_info.commit_id`,
     PEP 610). The record of install (`/var/db/agent-ci/install.json`) is root's alone, so the controller's account
-    reads the environment's own note instead. `UNKNOWN_COMMIT` for every other program: a checkout (`--source
-    <path>`), an editable install or `--program`."""
+    reads the environment's own note instead. `UNKNOWN_COMMIT` when pip did not build the program environment from a
+    git commit: a checkout, an editable install, or a `--program` whose environment was built another way."""
     try:
         data = json.loads(read() or "null")
     except ValueError:

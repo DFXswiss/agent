@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import importlib.metadata
 import json
 import os
 import re
@@ -1776,6 +1777,15 @@ def test_the_running_commit_comes_from_the_install_of_its_program_environment() 
     assert running_commit(lambda: "{not json") == UNKNOWN_COMMIT
     actual = running_commit()  # this test environment's own install: an editable one, or a built one
     assert actual == UNKNOWN_COMMIT or re.fullmatch(r"[0-9a-f]{40}", actual)
+
+
+def test_a_program_without_the_distribution_runs_an_unknown_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(name: str) -> Any:
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "distribution", missing)
+    assert controller_module._direct_url() is None
+    assert running_commit() == UNKNOWN_COMMIT
 
 
 def test_the_service_logs_the_commit_it_runs_at_its_start(tmp_path: Path) -> None:

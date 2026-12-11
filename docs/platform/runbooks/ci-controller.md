@@ -338,9 +338,9 @@ sudo grep 'ci.started' /var/agent-ci/log/agent-ci.log | tail -1
 
 The first prints `agent_ci_build_info{commit="<sha>"} 1`, the second the first line of the newest start,
 `ci.started commit=<sha>`. Both must name `<release commit>`; another commit means the device still runs an older
-controller: run the update above. `commit="unknown"` (and `commit=unknown`) means the program environment recorded no
-commit (a program from `--source <checkout>` or `--program`, or one built before install provisioned its own): update
-with `--source <release commit>`. A controller older than this check writes neither line; its missing
+controller: run the update above. `commit="unknown"` (and `commit=unknown`) means pip did not build the program
+environment from a git commit: a checkout, an editable install, or a `--program` whose environment was built another
+way: update with `--source <release commit>`. A controller older than this check writes neither line; its missing
 `agent_ci_build_info` is itself the sign that it is stale.
 
 A program environment that was made by hand before install provisioned its own (for example a virtual environment
