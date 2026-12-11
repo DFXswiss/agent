@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import importlib.metadata
 import json
 import os
 import re
@@ -20,6 +21,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_runner.ci import aggregate
+from agent_runner.ci import controller as controller_module
 from agent_runner.ci.area import DEFERRED, NOT_READY, TARGET, TIME
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.controller import (
@@ -34,6 +36,7 @@ from agent_runner.ci.controller import (
     PRIORITY_RELEASE,
     PRIORITY_UNBLOCKS,
     TICK_S,
+    UNKNOWN_COMMIT,
     Controller,
     Head,
     Leftover,
@@ -43,6 +46,7 @@ from agent_runner.ci.controller import (
     describe,
     main,
     priority_of,
+    running_commit,
     serve,
     target_of,
     write_metrics,
@@ -1746,6 +1750,59 @@ def test_metrics_carry_codes_only(tmp_path: Path) -> None:
     assert Head(repository, 7, SHA, None).done
 
 
+def test_the_metrics_name_the_commit_the_controller_runs() -> None:
+    # a stale controller on a device is seen: the gauge names the commit of its program environment
+    assert f'agent_ci_build_info{{commit="{SHA}"}} 1' in Metrics(commit=SHA).render([], 0.0)
+    assert 'agent_ci_build_info{commit="unknown"} 1' in Metrics().render([], 0.0)
+    assert UNKNOWN_COMMIT == "unknown"
+
+
+def test_the_running_commit_comes_from_the_install_of_its_program_environment() -> None:
+    def direct_url(data: object) -> Any:
+        return lambda: json.dumps(data)
+
+    built = {"url": "https://github.com/DFXswiss/agent", "vcs_info": {"vcs": "git", "commit_id": SHA}}
+    assert running_commit(direct_url(built)) == SHA  # `install --source <commit>`: pip's direct_url.json (PEP 610)
+    assert running_commit(direct_url({**built, "vcs_info": {"vcs": "git", "commit_id": SHA.upper()}})) == SHA
+    for other in (
+        {"url": "file:///srv/agent", "dir_info": {}},  # `install --source <checkout>`
+        {"url": "file:///srv/agent", "dir_info": {"editable": True}},  # an editable install
+        {"url": "x", "vcs_info": {"vcs": "hg", "commit_id": SHA}},
+        {"url": "x", "vcs_info": {"vcs": "git", "commit_id": "abc"}},
+        {"url": "x", "vcs_info": "git"},
+        [SHA],
+    ):
+        assert running_commit(direct_url(other)) == UNKNOWN_COMMIT
+    assert running_commit(lambda: None) == UNKNOWN_COMMIT  # no direct_url.json, or no distribution at all
+    assert running_commit(lambda: "{not json") == UNKNOWN_COMMIT
+    actual = running_commit()  # this test environment's own install: an editable one, or a built one
+    assert actual == UNKNOWN_COMMIT or re.fullmatch(r"[0-9a-f]{40}", actual)
+
+
+def test_a_program_without_the_distribution_runs_an_unknown_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(name: str) -> Any:
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "distribution", missing)
+    assert controller_module._direct_url() is None
+    assert running_commit() == UNKNOWN_COMMIT
+
+
+def test_the_service_logs_the_commit_it_runs_at_its_start(tmp_path: Path) -> None:
+    control, _link, _github, _clock, logs = _controller(tmp_path)
+    control.metrics.commit = SHA
+
+    async def run_once() -> None:
+        stopping = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.02, stopping.set)
+        await serve(control, stopping=stopping, textfile_dir=tmp_path, tick_s=0.005)
+
+    asyncio.run(run_once())
+    assert logs[0] == f"ci.started commit={SHA}"
+    assert sum(line.startswith("ci.started") for line in logs) == 1  # once per start, not per tick
+    assert f'agent_ci_build_info{{commit="{SHA}"}} 1' in (tmp_path / "agent_ci.prom").read_text(encoding="utf-8")
+
+
 def test_metrics_are_written_atomically(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write_metrics(tmp_path, "x 1\n")
     assert (tmp_path / "agent_ci.prom").read_text(encoding="utf-8") == "x 1\n"
@@ -1824,7 +1881,7 @@ def test_the_service_with_an_unwritable_textfile(tmp_path: Path) -> None:
 
 
 def test_main_refuses_a_bad_configuration_and_starts_the_service(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     broken = tmp_path / "broken.json"
     broken.write_text("{}", encoding="utf-8")
@@ -1854,9 +1911,13 @@ def test_main_refuses_a_bad_configuration_and_starts_the_service(
         asyncio.run(stopped())
         ran.append(True)
 
+    monkeypatch.setattr(controller_module, "running_commit", lambda: SHA)
     assert main(["--config", str(good), "--textfile-dir", str(tmp_path)], run=run) == 0
     assert ran == [True]
-    assert "ci.github_failed call=open_pulls error=unreachable" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "ci.github_failed call=open_pulls error=unreachable" in out
+    assert out.splitlines()[0] == f"ci.started commit={SHA}"
+    assert f'agent_ci_build_info{{commit="{SHA}"}} 1' in (tmp_path / "agent_ci.prom").read_text(encoding="utf-8")
 
 
 # -- the page of a head (ADR-691) ----------------------------------------------------------------------------------

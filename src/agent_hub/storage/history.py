@@ -340,7 +340,13 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         # a hit of a monitor: a changed fingerprint or severity, an acknowledgement, a mute and a wake overwrite it
-        "monitor_hit": (Kept(TASK, ("id",), watched=("fingerprint", "severity", "acked", "muted_until", "told_at")),),
+        "monitor_hit": (
+            Kept(
+                TASK,
+                ("id",),
+                watched=("fingerprint", "severity", "acked", "muted_until", "told_at", "told_wake", "told_before"),
+            ),
+        ),
         "task_link": (Kept(ORG, ("id",)),),
         "hosted_orchestrator": (Kept(TASK, ("user_id",)),),
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
@@ -354,6 +360,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "pr_link_notice": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # auto-merge (ADR-695 section 10, 20261211124936_auto_merge): the workgroup switch, the setting of a link and
+        # the hub's decision state; each is overwritten by its next change (automerge/store.py)
+        "auto_merge_release": (Kept(WG, ("wg_id",)),),
+        "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # --- the community (hub-wide, ADR-069) ---
         "community_member": (Kept(HUB, ("user_id",), watched=("muted_at", "muted_by")),),

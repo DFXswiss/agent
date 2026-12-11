@@ -59,6 +59,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
+  // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request
+  // (its line and settings, a part of the one row of a link)
+  AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
+  AutoMergeBlock: 'src/ui/pulls/PullRow.tsx',
   TaskBoard: 'src/ui/screens/tasks/TaskTable.tsx',
   TaskBoardCard: 'src/ui/screens/tasks/TaskTable.tsx',
   // a device once, as its card on the page "Devices", with its VMs below it (ADR-760); the monitoring page links there

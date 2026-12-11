@@ -1,0 +1,304 @@
+"""Auto-merge per task and per pull request (ADR-695 sections 1 and 10, contracts/changes/ADR-695.md) in the agent
+tool: `task create --auto-merge` (the working mode `auto_merge`), `pr auto-merge` on the task's link, the link's
+`auto_merge` in `pr show` and `pr list` as the hub decided it, and `wg auto-merge` (the workgroup's switch and merge
+account) - against the hub double of `fakes/pulls.py`."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from agent_platform import automerge, pulls
+from agent_platform.errors import PlatformError
+from agent_runner.crypto.ids import uuid7
+
+from .conftest import Tool
+from .fakes.pulls import device_link, index
+from .hubfake import HubFake, User
+from .seeding import default_wg, new_task
+
+MERGE = {
+    "setting": "on",
+    "conditions": None,
+    "effective": True,
+    "state": "waiting",
+    "reason": "checks",
+    "refusals": 0,
+    "updated_at": "2026-12-11T10:00:00.000Z",
+}
+
+
+def bodies(hub: HubFake, method: str, suffix: str) -> list[Any]:
+    """The bodies of the requests `method` whose path ends with `suffix`, oldest first."""
+    found = [r for r in hub.requests if r.method == method and r.path.endswith(suffix)]
+    return [json.loads(r.raw) if r.raw else None for r in found]
+
+
+def created_modes(hub: HubFake) -> Any:
+    return bodies(hub, "POST", "/v1/tasks")[-1].get("modes")
+
+
+# --- task create --auto-merge ---
+
+
+def test_with_auto_merge() -> None:
+    assert automerge.with_auto_merge(None, False) is None
+    assert automerge.with_auto_merge(["a38"], False) == ["a38"]
+    assert automerge.with_auto_merge(None, True) == ["auto_merge"]
+    assert automerge.with_auto_merge(["a38"], True) == ["a38", "auto_merge"]
+    assert automerge.with_auto_merge(["auto_merge", "a38"], True) == ["auto_merge", "a38"]
+
+
+def test_task_create_auto_merge_is_the_mode_and_nothing_else(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    code, created = tool.run("task", "create", "--wg", wg, "--text", "Hello", "--auto-merge")
+    assert code == 0, created
+    assert created_modes(hub) == ["auto_merge"]
+    tool.run("task", "create", "--wg", wg, "--text", "Two", "--mode", "a38", "--auto-merge")
+    assert created_modes(hub) == ["a38", "auto_merge"]
+    tool.run("task", "create", "--wg", wg, "--text", "Once", "--mode", "auto_merge", "--auto-merge")
+    assert created_modes(hub) == ["auto_merge"]
+    # never on by default
+    tool.run("task", "create", "--wg", wg, "--text", "Plain")
+    assert created_modes(hub) is None
+    assert "--auto-merge" in tool.run("task", "create", "--help")[1]["help"]
+
+
+# --- the link's auto_merge ---
+
+
+def test_valid_auto_merge_and_conditions() -> None:
+    assert pulls.valid_auto_merge(MERGE)
+    conditions = {"github_approvals": 10, "checks": ["lint", "unit tests"], "quiet_minutes": 1440}
+    assert pulls.valid_auto_merge({**MERGE, "conditions": conditions, "updated_at": None, "state": None})
+    assert pulls.valid_auto_merge({**MERGE, "reason": None, "state": "merged", "refusals": 3})
+    for reason in pulls.AUTO_MERGE_REASONS:
+        assert pulls.valid_auto_merge({**MERGE, "reason": reason})
+    for wrong in (
+        "x",
+        {**MERGE, "extra": 1},
+        {key: value for key, value in MERGE.items() if key != "reason"},
+        {**MERGE, "setting": "auto"},
+        {**MERGE, "conditions": "x"},
+        {**MERGE, "effective": 1},
+        {**MERGE, "state": "done"},
+        {**MERGE, "reason": "unknown"},
+        {**MERGE, "refusals": -1},
+        {**MERGE, "refusals": True},
+        {**MERGE, "refusals": "1"},
+        {**MERGE, "updated_at": 5},
+    ):
+        assert not pulls.valid_auto_merge(wrong), wrong
+    assert pulls.valid_conditions(None)
+    assert pulls.valid_conditions({})
+    wrong_conditions: object
+    for wrong_conditions in (
+        [],
+        {"other": 1},
+        {"github_approvals": 11},
+        {"github_approvals": -1},
+        {"github_approvals": True},
+        {"quiet_minutes": 1441},
+        {"checks": "lint"},
+        {"checks": ["lint"] * 21},
+        {"checks": [""]},
+        {"checks": [" lint"]},
+        {"checks": ["x" * 201]},
+        {"checks": [1]},
+    ):
+        assert not pulls.valid_conditions(wrong_conditions), wrong_conditions
+
+
+def test_auto_merge_line_shows_the_hubs_answer() -> None:
+    assert pulls.auto_merge_line(None) is None
+    assert pulls.auto_merge_line(MERGE) == "Auto-merge: waiting - checks"
+    assert pulls.auto_merge_line({**MERGE, "state": "stopped", "reason": "stopped", "refusals": 3}) == (
+        "Auto-merge: stopped - stopped (refusals: 3)"
+    )
+    off = {**MERGE, "setting": "inherit", "effective": False, "state": None, "reason": "workgroup_off"}
+    assert pulls.auto_merge_line(off) == "Auto-merge: inherit (not in effect) - workgroup_off"
+    assert pulls.auto_merge_line({**MERGE, "state": None, "reason": None}) == "Auto-merge: on (in effect)"
+
+
+def test_pr_show_and_list_carry_the_links_auto_merge(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    task = new_task(tool, wg)
+    device_link(hub, account, task, "Octo/Repo", 5)
+    device_link(hub, account, task, "Octo/Other", 6)
+    # a hub before ADR-695 sends no field: null
+    listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]["links"]
+    assert [(i["auto_merge"], i["auto_merge_line"]) for i in listed] == [(None, None), (None, None)]
+    index(hub).rows[0]["auto_merge"] = MERGE
+    shown = tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]
+    assert (shown["links"][0]["auto_merge"], shown["links"][0]["auto_merge_line"]) == (
+        MERGE,
+        "Auto-merge: waiting - checks",
+    )
+    listed = tool.run("pr", "list", "--task", task, "--no-status")[1]["links"]
+    assert [i["auto_merge"] for i in listed] == [None, MERGE]
+    # a link whose auto_merge is of another form is left out and counted
+    index(hub).rows[0]["auto_merge"] = {**MERGE, "reason": "because"}
+    listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
+    assert ([i["number"] for i in listed["links"]], listed["unverified"]) == ([6], 1)
+
+
+# --- pr auto-merge ---
+
+
+def test_pr_auto_merge_sets_the_link(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    task = new_task(tool, wg)
+    device_link(hub, account, task, "Octo/Repo", 5)
+    code, done = tool.run(
+        "pr",
+        "auto-merge",
+        "--task",
+        task,
+        "--pr",
+        "https://github.com/octo/repo/pull/5",
+        "on",
+        "--approvals",
+        "1",
+        "--check",
+        "lint",
+        "--check",
+        "lint",
+        "--check",
+        "unit",
+        "--quiet-minutes",
+        "30",
+    )
+    assert code == 0, done
+    conditions = {"github_approvals": 1, "checks": ["lint", "unit"], "quiet_minutes": 30}
+    assert bodies(hub, "PUT", "/auto-merge")[-1] == {"setting": "on", "conditions": conditions}
+    assert (done["task_id"], done["wg_id"], done["repo"], done["number"]) == (task, wg, "Octo/Repo", 5)
+    assert done["auto_merge"]["conditions"] == conditions
+    # the workgroup's switch is off: the hub has it not in effect, and the tool says so as the hub decided
+    assert (done["auto_merge"]["effective"], done["auto_merge_line"]) == (
+        False,
+        "Auto-merge: on (not in effect) - workgroup_off",
+    )
+    stored = index(hub).rows[0]
+    assert (done["epoch"], done["tag"]) == (stored["epoch"], stored["tag"])
+    # switched on for the workgroup with a merge account: in effect, waiting; a bare number names the task's link
+    assert tool.run("wg", "auto-merge", "--wg", wg, "--on", "--identity", uuid7())[0] == 0
+    done = tool.run("pr", "auto-merge", "--task", task, "--pr", "5", "on")[1]
+    assert bodies(hub, "PUT", "/auto-merge")[-1] == {"setting": "on"}
+    assert (done["auto_merge"]["effective"], done["auto_merge_line"]) == (True, "Auto-merge: waiting - guard")
+    assert tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]["links"][0]["auto_merge"] == done["auto_merge"]
+    for setting in ("off", "inherit"):
+        done = tool.run("pr", "auto-merge", "--task", task, "--pr", "Octo/Repo#5", setting)[1]
+        assert (done["auto_merge"]["setting"], done["auto_merge"]["effective"]) == (setting, False)
+
+
+def test_pr_auto_merge_finds_only_the_tasks_link(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    task = new_task(tool, wg)
+    other = new_task(tool, wg, "Other")
+    device_link(hub, account, other, "Octo/Repo", 7)
+
+    def refused(*argv: str) -> dict[str, Any]:
+        return tool.run("pr", "auto-merge", "--task", task, *argv)[1]
+
+    assert refused("--pr", "Octo/Repo#9", "on")["error"] == "pr_not_linked"
+    assert refused("--pr", "9", "on")["error"] == "pr_not_linked"
+    elsewhere = refused("--pr", "Octo/Repo#7", "on")
+    assert (elsewhere["error"], elsewhere["reason"], elsewhere["tasks"]) == (
+        "invalid_argument",
+        "linked_elsewhere",
+        [other],
+    )
+    assert refused("--pr", "7", "on")["error"] == "pr_not_linked"  # a bare number names only the task's own links
+    device_link(hub, account, task, "Octo/Repo", 5)
+    device_link(hub, account, task, "Octo/Other", 5)
+    ambiguous = refused("--pr", "5", "on")
+    assert (ambiguous["reason"], ambiguous["repos"]) == ("ambiguous", ["Octo/Other", "Octo/Repo"])
+    assert refused("--pr", "nonsense", "on")["reason"] == "pull_request"
+    assert refused("--pr", "0", "on")["reason"] == "pull_request"
+    assert refused("--pr", "2147483648", "on")["reason"] == "pull_request"
+    assert tool.run("pr", "auto-merge", "--task", "x", "--pr", "5", "on")[1]["error"] == "invalid_argument"
+    assert tool.run("pr", "auto-merge", "--task", task, "--pr", "5", "maybe")[0] != 0
+    for option, value in (("--approvals", "11"), ("--approvals", "-1"), ("--quiet-minutes", "1441")):
+        assert refused("--pr", "Octo/Repo#5", "on", option, value)["reason"] == "conditions", option
+    many = [word for number in range(21) for word in ("--check", f"c{number}")]
+    assert refused("--pr", "Octo/Repo#5", "on", *many)["reason"] == "conditions"
+    assert not [r for r in hub.requests if r.method == "PUT" and r.path.endswith("/auto-merge")]
+
+
+def test_pr_auto_merge_refusals_of_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    task = new_task(tool, wg)
+    link = device_link(hub, account, task, "Octo/Repo", 5)
+    path = f"/v1/workgroups/{wg}/pr-links/{link['epoch']}/{link['tag']}/auto-merge"
+    hub.hooks[("PUT", path)] = lambda body, request: (403, {"error": "forbidden"})
+    refused = tool.run("pr", "auto-merge", "--task", task, "--pr", "Octo/Repo#5", "on")[1]
+    assert (refused["error"], refused["hub_error"]) == ("hub_refused", "forbidden")
+    hub.hooks[("PUT", path)] = lambda body, request: (200, {**MERGE, "reason": "because"})
+    assert tool.run("pr", "auto-merge", "--task", task, "--pr", "Octo/Repo#5", "on")[1]["reason"] == "response_invalid"
+    with pytest.raises(PlatformError) as caught:
+        automerge.pr_auto_merge(None, task, "5", "auto", None)  # type: ignore[arg-type]
+    assert caught.value.fields["reason"] == "setting"
+
+
+def test_conditions_of() -> None:
+    assert automerge.conditions_of(None, None, None) is None
+    assert automerge.conditions_of(None, [], None) is None
+    assert automerge.conditions_of(0, None, 0) == {"github_approvals": 0, "quiet_minutes": 0}
+    assert automerge.conditions_of(None, ["b", "a", "b"], None) == {"checks": ["b", "a"]}
+
+
+# --- wg auto-merge ---
+
+
+def test_wg_auto_merge_shows_and_sets(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    shown = tool.run("wg", "auto-merge", "--wg", wg)[1]
+    assert shown == {"ok": True, "wg_id": wg, "enabled": False, "identity_id": None, "set_by": None, "set_at": None}
+    on = tool.run("wg", "auto-merge", "--wg", wg, "--on")[1]
+    assert (on["enabled"], on["identity_id"], on["set_by"]) == (True, None, account.id)
+    identity = uuid7()
+    named = tool.run("wg", "auto-merge", "--wg", wg, "--identity", identity)[1]
+    assert (named["enabled"], named["identity_id"]) == (True, identity)
+    off = tool.run("wg", "auto-merge", "--wg", wg, "--off")[1]
+    assert (off["enabled"], off["identity_id"]) == (False, identity)
+    both = tool.run("wg", "auto-merge", "--wg", wg, "--on", "--no-identity")[1]
+    assert (both["enabled"], both["identity_id"]) == (True, None)
+    assert bodies(hub, "PUT", f"/v1/workgroups/{wg}/auto-merge") == [
+        {"enabled": True, "identity_id": None},
+        {"enabled": True, "identity_id": identity},
+        {"enabled": False, "identity_id": identity},
+        {"enabled": True, "identity_id": None},
+    ]
+    # both values given: no read first
+    reads = len(bodies(hub, "GET", f"/v1/workgroups/{wg}/auto-merge"))
+    tool.run("wg", "auto-merge", "--wg", wg, "--off", "--identity", identity)
+    assert len(bodies(hub, "GET", f"/v1/workgroups/{wg}/auto-merge")) == reads
+
+
+def test_wg_auto_merge_refusals(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    assert tool.run("wg", "auto-merge", "--wg", "x")[1]["error"] == "invalid_argument"
+    assert tool.run("wg", "auto-merge", "--wg", wg, "--identity", "x")[1]["error"] == "invalid_argument"
+    assert tool.run("wg", "auto-merge", "--wg", wg, "--on", "--off")[0] != 0
+    assert tool.run("wg", "auto-merge", "--wg", wg, "--identity", uuid7(), "--no-identity")[0] != 0
+    with pytest.raises(PlatformError):
+        automerge.wg_auto_merge(None, wg, None, uuid7(), True)  # type: ignore[arg-type]
+    path = f"/v1/workgroups/{wg}/auto-merge"
+    hub.hooks[("PUT", path)] = lambda body, request: (403, {"error": "forbidden"})
+    refused = tool.run("wg", "auto-merge", "--wg", wg, "--on", "--no-identity")[1]
+    assert (refused["error"], refused["hub_error"]) == ("hub_refused", "forbidden")
+    for answer in (
+        {"enabled": "yes", "identity_id": None, "set_by": None, "set_at": None},
+        {"enabled": True, "identity_id": 1, "set_by": None, "set_at": None},
+        {"enabled": True, "identity_id": None, "set_by": 1, "set_at": None},
+        {"enabled": True, "identity_id": None, "set_by": None, "set_at": 1},
+        {"enabled": True},
+    ):
+
+        def served(body: Any, request: Any, answer: dict[str, Any] = answer) -> tuple[int, Any]:
+            return 200, answer
+
+        hub.hooks[("GET", path)] = served
+        assert tool.run("wg", "auto-merge", "--wg", wg)[1]["reason"] == "response_invalid", answer

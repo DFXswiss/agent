@@ -77,10 +77,20 @@ def test_needs_all_is_the_transitive_closure(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_offered_and_found_only_where_configured() -> None:
-    assert [entry["name"] for entry in catalog.offered(True)] == ["test", "monitor"]
-    assert catalog.offered(False) == []
+    assert [entry["name"] for entry in catalog.offered(True)] == ["test", "auto_merge", "monitor"]
+    assert [entry["name"] for entry in catalog.offered(False)] == ["auto_merge"]
     found = catalog.find("test", True)
     assert found is not None
     assert (found.name, found.version, found.needs, found.passes_on) == ("test", 1, (), True)
     assert catalog.find("test", False) is None
     assert catalog.find("a38", True) is None
+
+
+def test_auto_merge_is_offered_everywhere_and_passes_on_to_no_subtask() -> None:
+    """ADR-695 section 10 point 1: the mode `auto_merge` has no driver (the hub decides, ADR-820) and a subtask does not
+    inherit the merge of its parent's pull requests."""
+    for test in (True, False):
+        found = catalog.find("auto_merge", test)
+        assert found is not None
+        assert (found.name, found.version, found.needs, found.passes_on) == ("auto_merge", 1, (), False)
+        assert (found.entry["drivers"], found.entry["operations"], found.entry["test"]) == ([], [], False)

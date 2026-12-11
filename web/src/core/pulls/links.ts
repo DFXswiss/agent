@@ -14,7 +14,8 @@
 //   tag recomputed (`openPrLinkBody`, which also says whether the session adopted the pull request, CI-02): a hub can
 //   move a link to no other task, workgroup, origin or pull request. A row
 //   without a body (an older runner: `legacy`), without the epoch's key or whose body does not open keeps its
-//   metadata and shows "details unavailable" with its task.
+//   metadata and shows "details unavailable" with its task. A row may carry the link's `auto_merge` as the hub decided
+//   it (ADR-695, `core/pulls/autoMerge.ts`); a malformed one refuses the row like a malformed outcome.
 // - `findLinks`: the links of a pasted pull request under every epoch of the workgroup the browser holds (the tag of
 //   each epoch, `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`; `404` is none) – a pull request linked already is
 //   shown with its task, never moved silently (idea 40).
@@ -37,6 +38,7 @@ import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
 import type { PullRef } from './address';
+import { isAutoMergeField, parseAutoMerge } from './autoMerge';
 
 /** Links per page of a list (the hub's default; at most 200). */
 export const LIST_LIMIT = 100;
@@ -67,6 +69,8 @@ interface LinkRow {
   readonly created_at: string;
   readonly outcome: PullOutcome | null;
   readonly outcome_at: string | null;
+  /** The link's auto-merge (ADR-695); absent from a hub before it. */
+  readonly auto_merge?: unknown;
 }
 
 const nullableUuid = (value: unknown): boolean => value === null || value === undefined || isUuid7(value);
@@ -88,7 +92,8 @@ export function isLinkRow(value: unknown): value is LinkRow {
     nullableUuid(value.linked_by) &&
     ((value.session_id ?? null) !== null) !== ((value.linked_by ?? null) !== null) &&
     typeof value.created_at === 'string' &&
-    isOutcome(value.outcome, value.outcome_at)
+    isOutcome(value.outcome, value.outcome_at) &&
+    isAutoMergeField(value.auto_merge)
   );
 }
 
@@ -112,6 +117,7 @@ export async function openLink(
 ): Promise<PullLink> {
   const sessionId = row.session_id ?? null;
   const linkedBy = row.linked_by ?? null;
+  const autoMerge = parseAutoMerge(row.auto_merge);
   const base = {
     wg,
     epoch,
@@ -122,6 +128,7 @@ export async function openLink(
     createdAt: row.created_at,
     outcome: row.outcome,
     outcomeAt: row.outcome_at,
+    ...(autoMerge === null ? {} : { autoMerge }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };

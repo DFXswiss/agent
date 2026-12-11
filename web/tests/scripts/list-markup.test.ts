@@ -109,6 +109,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'one credential per supported kind (closed list)',
   },
   'src/ui/settings/sections/credentials/Mailbox.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
+  'src/ui/pulls/AutoMerge.tsx': {
+    count: 1,
+    reason: 'native <option>s of the three auto-merge settings of a link (on, off, as the task; ADR-695)',
+  },
   'src/ui/pulls/Involved.tsx': {
     count: 1,
     reason: 'the tasks of one pull request, one row each (at most 100, the bound of the hub, ADR-650), only on request',
@@ -171,6 +175,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/wg-settings/GithubDefault.tsx': {
     count: 1,
     reason: 'native <option>s of the company GitHub accounts of the org (each connected by an admin)',
+  },
+  'src/ui/screens/wg-settings/AutoMergeSection.tsx': {
+    count: 1,
+    reason: 'native <option>s of the company GitHub accounts of the org as merge account (ADR-695 D4)',
   },
   // captured tasks (E-41, ADR-107)
   'src/ui/screens/tasks/TicketForm.tsx': {
