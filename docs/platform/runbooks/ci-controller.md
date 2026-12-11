@@ -460,9 +460,12 @@ settings.
 ## 9. One status per head instead of one per check
 
 The controller reports the checks of a head to GitHub as one aggregated status `agent/ci` (spec 16 §18.1 step 6):
-`pending` while a check waits for Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than
-`passed` (the description names it), `success` only when every check passed, `error` "superseded by a newer head" when
-the head is superseded while a check was open. The checks keep running separately and in parallel; their detail stays
+`pending` while a check waits for Review 1, is queued or runs, and "N light not started" while a light check of the
+definition has no run on the head (`Head.unstarted`: a draft without the label `ci` on which a command ran only a heavy
+check), `failure`/`error` as soon as one check ended other than `passed` (the description names it), `success` only
+once every check that ran passed and every light check of the definition has a run that passed, `error` "superseded by
+a newer head" when the head is superseded while a check was open or while its checks had ended but a light check never
+ran. The checks keep running separately and in parallel; their detail stays
 on the platform. Per repository of the configuration, `statuses` decides what GitHub gets:
 
 | `statuses` | GitHub gets |
@@ -484,9 +487,10 @@ Preconditions before any repository is switched to `aggregate`:
   controller before the hub, "Update to the next release" above). Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
   checks and, after the end, "Open log". Until then a failed check shows only its name in the description of
   `agent/ci`, with no log behind it.
-- The merge gate accepts `agent/ci`: for every check of `.agent/ci.json` on the base branch it needs the app's newest
-  `agent/<name>` `success` under the digest of that file, or the app's `agent/ci` `success` under that digest, which
-  stands for every check (spec 16 §18.1 step 7). A repository switched to `aggregate` therefore passes the gate.
+- The merge gate accepts `agent/ci`: for every light check of `.agent/ci.json` on the base branch and every heavy one
+  that ran for the head (ADR-889) it needs the app's newest `agent/<name>` `success` under the digest of that file, or
+  the app's `agent/ci` `success` under that digest, which stands for every required check (spec 16 §18.1 step 7). A
+  repository switched to `aggregate` therefore passes the gate.
 - On a device whose merge gate (`merge_gate` in the runner's `ci/area.json`) names a repository, deploy the controller
   together with or before the runner. The gate counts only statuses of the app's own account, which the controller
   names to the runner on every tick (op `app`); a runner of this version next to an older controller refuses every
@@ -499,8 +503,8 @@ Then switch a repository to `aggregate` in this order:
 1. In the repository's GitHub settings (branch protection and rulesets of every protected branch), replace each
    required status check `agent/<name>` by `agent/ci`. Where none is required, nothing changes there.
 2. Where this device's merge gate (`merge_gate` in the runner's `ci/area.json`) names the repository, the gate needs
-   no change: the app's `agent/ci` `success` under the digest of the base's `.agent/ci.json` stands for every check
-   (preconditions above).
+   no change: the app's `agent/ci` `success` under the digest of the base's `.agent/ci.json` stands for every
+   required check (preconditions above).
 3. Set `"statuses": "aggregate"` on the repository's entry in `/var/agent-ci/config.json` - or run install again with
    `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
    controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` and, for each heavy
@@ -567,8 +571,8 @@ The first form starts every heavy check of the base's `.agent/ci.json` on that h
 another head starts nothing while that head is not the current one (`ci.order_dropped number=<n> reason=not_the_head`,
 logged once), but it is read again every poll and applies once that head is the head again (a push back, or a head
 pushed after the poll listed the pull requests); there is no bound other than the newest 100 comments. The account must be a person's
-(`user.type` `User`, never a bot or an app) with the collaborator permission `admin` or `write` (`maintain` answers
-`write`); other comments are ignored. The controller reads the newest 100 comments of each repository once per poll,
+(`user.type` `User`, never a bot or an app) with the collaborator permission `admin`, `maintain` or `write`; other
+comments are ignored. The controller reads the newest 100 comments of each repository once per poll,
 so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
 (push a new commit to run it again). A light check the command names runs also on a draft without the label `ci`, also
