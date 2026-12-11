@@ -18,8 +18,12 @@ its thread runs on in the default executor the whole daemon shares; rounds that 
 So `STALL_THRESHOLD` (3) stalled rounds in a row ask for one as well (`runner.alert metrics_restart stalled=3`,
 reason `metrics_stalled`). Both go through the daemon's check of itself (`selfcheck.tasks.ask`): logged `runner.alert
 self_restart`, stored and counted in `agent_runner_device_self_restarts_total{reason}`, at most
-`selfcheck.check.RESTARTS_PER_HOUR` an hour (beyond: `runner.alert self_restart_held`, the watchdog goes on cutting
-rounds), then `Supervisor.restart` ends the daemon with exit 75 and launchd starts a new process. A cancelled round
+`selfcheck.check.RESTARTS_PER_HOUR` an hour, then `Supervisor.restart` ends the daemon with exit 75 and launchd starts
+a new process; the task ends. When the bound holds the restart back (`runner.alert self_restart_held`, once per
+reason), the watchdog pauses (`runner.alert metrics_paused reason=<reason>`, once): it starts no new round - each
+could leave one more hung thread in the shared executor, so at most `STALL_THRESHOLD` are left - and asks again every
+`INTERVAL_S` until the bound lets the restart through. Meanwhile the textfile and the device report stay stale and
+the alert `agent-runner-textfile-stale` fires, which is what they should say then. A cancelled round
 that ends with an error of its own (in its cleanup) logs it: `runner.metrics sample_failed error=<type>
 after=stalled`. The watchdog bounds the daemon's own loop; its thresholds stay on the device (ADR-820 section 3.1,
 item MI-42 of the runner logic inventory).
@@ -130,7 +134,7 @@ async def one_round(
 ) -> str:
     """One `Sampler.tick()` under the watchdog of the module docstring: `OK`, `FAILED` (logged `sample_failed`),
     `STALLED` (not ended within `limit_s`, cancelled) or `STUCK` (not ended within `grace_s` after its cancellation;
-    the daemon restarts). A cancellation of the caller cancels the round as well."""
+    `run` asks for the restart). A cancellation of the caller cancels the round as well."""
     work = asyncio.ensure_future(sampler.tick())
     try:
         done, _ = await asyncio.wait({work}, timeout=limit_s)
@@ -152,7 +156,6 @@ async def one_round(
             sampler.line(f"sample_failed error={failure} after=stalled")
         return STALLED
     sampler.runner_line(f"alert metrics_stuck after_s={grace_s:g} at={waiting_at(work)}")
-    await selfcheck_tasks.ask(context, "metrics_stuck", limit_s + grace_s)
     return STUCK
 
 
@@ -163,17 +166,32 @@ async def run(context: Any) -> None:
     while not context.stopping.is_set():
         started = clock()
         outcome = await one_round(context, sampler, limit_s=ROUND_LIMIT_S, grace_s=CANCEL_GRACE_S)
-        if outcome in (STALLED, STUCK):
-            stalled += 1
-            if outcome == STALLED and stalled >= STALL_THRESHOLD:
-                # the threads of the cancelled rounds may still run in the shared executor (module docstring)
-                sampler.runner_line(f"alert metrics_restart stalled={stalled}")
-                await selfcheck_tasks.ask(context, "metrics_stalled", stalled * ROUND_LIMIT_S)
+        if outcome in (OK, FAILED):
+            if stalled:
+                sampler.runner_line(f"alert metrics_recovered stalled={stalled}")
+                stalled = 0
+            await sleep(max(INTERVAL_S - (clock() - started), 0.0))
+            continue
+        stalled += 1
+        if outcome == STALLED and stalled < STALL_THRESHOLD:
             continue  # the next round at once: the sinks are behind already
-        if stalled:
-            sampler.runner_line(f"alert metrics_recovered stalled={stalled}")
-            stalled = 0
-        await sleep(max(INTERVAL_S - (clock() - started), 0.0))
+        reason = "metrics_stuck" if outcome == STUCK else "metrics_stalled"
+        if outcome == STALLED:  # the threads of the cancelled rounds may still run in the shared executor
+            sampler.runner_line(f"alert metrics_restart stalled={stalled}")
+        if not await selfcheck_tasks.ask(context, reason, stalled * ROUND_LIMIT_S):
+            await _paused(context, sampler, reason, stalled * ROUND_LIMIT_S)
+        return  # the daemon restarts (module docstring)
+
+
+async def _paused(context: Any, sampler: Sampler, reason: str, failed: float) -> None:
+    """The hourly bound holds the restart back: no new round - each could leave one more hung thread in the shared
+    executor -, the restart is asked for again every interval until the bound lets it through or the daemon stops."""
+    sampler.runner_line(f"alert metrics_paused reason={reason}")
+    while not context.stopping.is_set():
+        await context.host.sleep(INTERVAL_S)
+        failed += INTERVAL_S
+        if await selfcheck_tasks.ask(context, reason, failed):
+            return
 
 
 TASKS = [

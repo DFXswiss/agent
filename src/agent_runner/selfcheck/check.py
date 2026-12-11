@@ -279,8 +279,9 @@ class SelfCheck:
     def ask(self, reason: str, failed: float) -> bool:
         """A restart another task asks for (`ASKED_REASONS`), `failed` seconds after its trouble began: decided under
         the same bound as the check's own; True when the daemon restarts (also when a restart was decided before). A
-        restart the bound holds back logs `self_restart_held` once per reason: the asking task asks again with every
-        round that stalls, and the held state of the probes (`held`) ends with their clean rounds, not with its."""
+        restart the bound holds back logs `self_restart_held` once per reason: the asking task asks again every interval
+        until the restart comes (`metrics.tasks` pauses meanwhile and never asks for a second episode in the same
+        daemon), and the held state of the probes (`held`) ends with their clean rounds, not with its."""
         if self.due is None:
             self.recent = [at for at in self.recent if self.wall() - at < HOUR_S]
             if len(self.recent) >= RESTARTS_PER_HOUR:

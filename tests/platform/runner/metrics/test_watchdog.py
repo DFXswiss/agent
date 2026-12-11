@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 
 from agent_runner.metrics import tasks
+from agent_runner.selfcheck.check import ATTRIBUTE as CHECK
+from agent_runner.selfcheck.check import SelfCheck
 
 
 class Rounds:
@@ -147,7 +149,9 @@ def test_a_round_that_ignores_its_cancellation_restarts_the_daemon(short: None) 
     assert "runner.alert self_restart reason=metrics_stuck failed_s=0" in context.log.getvalue()
 
 
-def test_a_stuck_round_without_restart_goes_on_with_the_next_round(short: None) -> None:
+def test_after_asking_for_the_restart_the_task_ends(short: None) -> None:
+    """Also without a supervisor (the restart is then only logged): the task takes no further round."""
+
     async def scenario() -> tuple[Any, Rounds]:
         context, rounds = context_with(["stubborn", "ok"], restart=False)
         await tasks.run(context)
@@ -155,13 +159,76 @@ def test_a_stuck_round_without_restart_goes_on_with_the_next_round(short: None) 
         return context, rounds
 
     context, rounds = asyncio.run(scenario())
-    assert rounds.rounds == 2
+    assert rounds.rounds == 1
     assert [line.split(" at=")[0] for line in rounds.lines] == [
         "runner.alert metrics_stalled after_s=0.05",
         "runner.alert metrics_stuck after_s=0.05",
-        "runner.alert metrics_recovered stalled=1",
     ]
+    assert "runner.alert self_restart reason=metrics_stuck" in context.log.getvalue()
+    assert context.sleeps == []
+
+
+def held_by_the_bound(context: Any) -> list[float]:
+    """The daemon restarted three times within the hour already; every sleep of the task moves the wall 20 minutes."""
+    wall = [500.0]
+    setattr(context, CHECK, SelfCheck(context.log, lambda: 0.0, lambda: wall[0], recent=[1.0, 2.0, 3.0]))
+    sleeps: list[float] = context.sleeps
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        wall[0] += 1200.0
+
+    context.host.sleep = sleep
+    return wall
+
+
+def test_while_the_bound_holds_the_restart_no_new_round_starts(short: None) -> None:
+    """Review of 2026-12-11: each new round could leave one more hung thread in the shared executor; while the hourly
+    bound holds the restart back the watchdog pauses, asks again every interval and restarts once the hour frees."""
+
+    async def scenario() -> tuple[Any, Rounds]:
+        context, rounds = context_with(["thread", "thread", "thread", "ok"])
+        held_by_the_bound(context)
+        try:
+            await tasks.run(context)
+        finally:
+            rounds.thread_release.set()
+        return context, rounds
+
+    context, rounds = asyncio.run(scenario())
+    assert rounds.rounds == 3  # no round while paused: at most three abandoned threads
+    assert [line.split(" at=")[0] for line in rounds.lines] == [
+        "runner.alert metrics_stalled after_s=0.05",
+        "runner.alert metrics_stalled after_s=0.05",
+        "runner.alert metrics_stalled after_s=0.05",
+        "runner.alert metrics_restart stalled=3",
+        "runner.alert metrics_paused reason=metrics_stalled",
+    ]
+    assert context.sleeps == [15.0, 15.0, 15.0]  # the hour frees after the third interval (wall 500 -> 4100)
+    log = context.log.getvalue()
+    assert log.count("runner.alert self_restart_held reason=metrics_stalled restarts_1h=3") == 1
+    assert "runner.alert self_restart reason=metrics_stalled" in log
+    assert context.restarts == ["metrics_stalled"]
+
+
+def test_a_paused_watchdog_ends_with_the_daemon(short: None) -> None:
+    async def scenario() -> tuple[Any, Rounds]:
+        context, rounds = context_with(["stubborn", "ok"])
+        held_by_the_bound(context)
+
+        async def sleep(seconds: float) -> None:
+            context.sleeps.append(seconds)
+            context.stopping.set()  # the daemon stops while the watchdog pauses
+
+        context.host.sleep = sleep
+        await tasks.run(context)
+        await asyncio.sleep(0.7)
+        return context, rounds
+
+    context, rounds = asyncio.run(scenario())
+    assert rounds.lines[-1] == "runner.alert metrics_paused reason=metrics_stuck"
     assert context.sleeps == [15.0]
+    assert context.restarts == []
 
 
 def test_rounds_that_stall_in_worker_threads_again_and_again_restart_the_daemon(short: None) -> None:
@@ -169,7 +236,7 @@ def test_rounds_that_stall_in_worker_threads_again_and_again_restart_the_daemon(
     daemon before the threads of the abandoned rounds fill the shared executor."""
 
     async def scenario() -> tuple[Any, Rounds]:
-        context, rounds = context_with(["thread", "thread", "thread"])
+        context, rounds = context_with(["thread", "thread", "thread", "ok"])
         try:
             await tasks.run(context)
         finally:
@@ -178,6 +245,7 @@ def test_rounds_that_stall_in_worker_threads_again_and_again_restart_the_daemon(
 
     context, rounds = asyncio.run(scenario())
     assert tasks.STALL_THRESHOLD == 3
+    assert rounds.rounds == 3  # the task ends with the restart: no fourth round
     assert [line.split(" at=")[0] for line in rounds.lines] == [
         "runner.alert metrics_stalled after_s=0.05",
         "runner.alert metrics_stalled after_s=0.05",

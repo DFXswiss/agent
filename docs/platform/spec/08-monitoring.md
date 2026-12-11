@@ -122,7 +122,10 @@ at once (`runner.alert metrics_recovered stalled=<n>` once a round ends again); 
 of its cancellation logs `runner.alert metrics_stuck`, and three stalled rounds in a row log `runner.alert
 metrics_restart` (the worker threads of cancelled rounds may still run); both ask the daemon's check of itself for a
 restart (05-runner.md §1.1: `runner.alert self_restart`, stored, counted in `agent_runner_device_self_restarts_total`
-with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it).
+with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it). While that
+bound holds the restart back the watchdog pauses (`runner.alert metrics_paused reason=<reason>`): no new round, so at
+most three cancelled rounds can leave a thread behind, and the restart is asked for again every 15 s; textfile and
+device report stay stale meanwhile and `agent-runner-textfile-stale` fires.
 
 ## 3. Sink A – Prometheus via the existing stack
 
@@ -345,8 +348,8 @@ VM waits because that VM has no room, with the reason `stay=`; no session is pla
 05-runner.md §3.3.1, ADR-364 addendum 1; formerly `vm_placed_full`, HOT-48), `vm_memory` (a VM entered a memory alarm,
 §1.1; also the alert `agent-runner-vm-memory` through its gauge), `vm_disk_low` (the free disk inside a workgroup VM
 fell below `VM_DISK_FREE_MIN_MIB`, ADR-539; `runner.metrics vm_disk_ok` when it is above again; also the alert
-`agent-runner-vm-disk-low` through its gauge), `metrics_stalled`, `metrics_stuck`, `metrics_restart` and
-`metrics_recovered` (the watchdog of the sampling round, §2; a restart it asks for also counts in
+`agent-runner-vm-disk-low` through its gauge), `metrics_stalled`, `metrics_stuck`, `metrics_restart`,
+`metrics_paused` and `metrics_recovered` (the watchdog of the sampling round, §2; a restart it asks for also counts in
 `agent_runner_device_self_restarts_total{reason="metrics_stalled"|"metrics_stuck"}` and so raises
 `agent-runner-self-check-failed`) -, some also outbox audit rows
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),
