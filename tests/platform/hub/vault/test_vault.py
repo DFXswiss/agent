@@ -601,7 +601,7 @@ def test_a_release_into_the_vms_needs_the_owner_alone(desk: Desk) -> None:
     shared = _stored(writer, _record(writer, "wg", own.wg))
     assert _vm(writer, shared, task).status_code == 200
     assert _use(desk, own.device, shared, session, "work_env").status_code == 200
-    # the hub decides which kinds a VM may take (rule E-71): an SSH key or a one-time-code seed never, though released
+    # the hub decides which kinds a VM may take (rule E-76): an SSH key or a one-time-code seed never, though released
     kind = (403, {"error": "forbidden", "detail": {"reason": "kind"}})
     for unplaceable in ("ssh_key", "totp", "certificate", "mailbox"):
         other = _stored(writer, _record(writer, "wg", own.wg, kind=unplaceable))

@@ -209,7 +209,7 @@ rejected for every other item.
   a value printed by accident; the command runs as root and can always read or transform its own environment and files
   - which is why decision 3 allows this only in a workgroup without another writer.
 - **Where the value travels (rule E-62, ADR-538).** The item is opened through the use route of S1a: the device asks
-  `POST /v1/device/vault/items/{id}/use` with the tool at each job and the hub decides (rule E-71). The work and test
+  `POST /v1/device/vault/items/{id}/use` with the tool at each job and the hub decides (rule E-76). The work and test
   VMs have no boot key before package P7 of ADR-538, so nothing can be sealed to them. The hub answers the item only to
   the device rule E-62 names: **for a session on a platform device the use is refused** (the central executor, not
   the runner, would open it, and it has no sealed path into a VM yet); it becomes possible when the central executor
@@ -276,7 +276,7 @@ on, no host key or alias names in public repositories.
   plainly:** that device's runner process holds the private key in memory while the job runs, as it holds every other
   credential of that device; the VM's root - the session - can use the agent (have it sign) while the job runs, but
   never read the key.
-- **The hub decides each use (rule E-71).** Each answer of the hub for the tool `ssh` says how long its decision holds
+- **The hub decides each use (rule E-76).** Each answer of the hub for the tool `ssh` says how long its decision holds
   (`valid_seconds`, `store.SSH_VALID_SECONDS` = 5); an answer without it is refused by the device (`decision_missing`).
   At the start of the job, and again before any message of an agent connection - a new one or one that stays open -
   is answered after that time, the device asks the hub for each key (`vault.use`, tool `ssh`); a refusal (a
@@ -322,7 +322,7 @@ on, no host key or alias names in public repositories.
   `ssh-agent` there, whose destination constraints treat a connection without a bind as local use and allow it;
   RSA signatures only with SHA-2; the host restriction as host keys in the item (a name cannot be verified); the
   release of S1c reused (tool `ssh` in `VM_TOOLS`) instead of a release kind of its own; the confirmation as a switch
-  of the release with confirmed sessions at the hub (one place decides, rule E-71), not as an approval of each
+  of the release with confirmed sessions at the hub (one place decides, rule E-76), not as an approval of each
   connection; no `test.run` (a test VM has no use for the owner's SSH keys; a later step may add it).
 - **Not in S1d.** SSH keys in test runs, a session-wide agent, the web client's view of the release and its
   confirmation, notifications on unusual use.

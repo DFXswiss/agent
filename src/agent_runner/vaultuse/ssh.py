@@ -2,7 +2,7 @@
 decision 9, stage S1d; 13-work-vm.md section 5, 05-runner.md section 12.3d).
 
 A session names up to `MAX_KEYS` items of kind `ssh_key` in `workvm_exec` (`ssh_keys`). The device that starts the job
-asks the hub for each item for the session and the tool `ssh` (`item.use`): the hub decides (rule E-71) - the item's
+asks the hub for each item for the session and the tool `ssh` (`item.use`): the hub decides (rule E-76) - the item's
 policy, the owner's release of the item for exactly this task (reason `vm`, the release of stage S1c), the kind (reason
 `kind`, `agent_hub.vault.store.SSH_KINDS`) and, when the owner switched it on, the owner's confirmation of the session
 (reason `confirm`, decision 9) - and only the device rule E-62 names gets the record. That device opens the key in its
@@ -304,7 +304,7 @@ def valid_seconds(answer: Mapping[str, Any]) -> int | None:
 
 
 async def still_allowed(context: Any, session_id: str, key: Key, *, own_vm: bool) -> str | None:
-    """The hub's decision on the key when its last one ran out (the hub decides each use, rule E-71): None while it
+    """The hub's decision on the key when its last one ran out (the hub decides each use, rule E-76): None while it
     allows it (its new validity kept in `key.valid_seconds`), else the code of its refusal (`rights_denied`,
     `not_found`, `hub_unreachable`, ...), `decision_missing` for an answer without `valid_seconds`, or `session_vm` when
     the answer says `session_vm_only` (the owner switched the release to a confirmation per session during the job) and
