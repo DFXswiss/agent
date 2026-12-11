@@ -212,32 +212,43 @@ def test_every_write_that_puts_ci_on_an_issue_is_named(name: str) -> None:
         ("POST", f"/repos/{REPO}/issues/5/x/%2e%2e/labels", [name]),
         ("PATCH", f"/repos/{REPO}/pulls/../issues/5", {"labels": [name]}),
         ("POST", "/GraphQL", {"query": "mutation { addLabelsToLabelable }"}),
+        # fail closed: a list body anywhere on an issue or label path, and a label named ci being created
+        ("PATCH", f"/repos/{REPO}/issues/5", [name]),
+        ("PATCH", f"/repos/{REPO}/labels/light", [name]),
+        ("POST", f"/repos/{REPO}/labels", {"name": name}),
     ]
     for method, path, body in writes:
         assert label_names.adds_ci(method, path, body), (method, path)
         assert label_names.adds_ci(method.lower(), path, body)
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        f"/repos/{REPO}/issues/5/x/../labels",
-        f"/repos/{REPO}/issues/5/./labels",
-        f"/repos/{REPO}/a/b/../../issues/5/labels",
-        f"/repos/{REPO}/issues/5/labels/.",
-        "/../repos/o/r/issues/5",
-    ],
-)
-def test_a_path_is_read_as_the_http_client_sends_it(path: str) -> None:
-    """`web.request` sends with httpx, which removes dot segments: the path judged is the path that goes out."""
-    assert label_names.normal_path(path) == httpx.Request("POST", f"https://api.github.com{path}").url.path.rstrip("/")
+@pytest.mark.parametrize("name", SPELLINGS)
+def test_a_path_is_never_read_by_github_s_routes(name: str) -> None:
+    """Escaped slashes, escaped dots and deep escapes (Review 1 of #983 at ad87710): a server routes on the raw path and
+    decodes a segment afterwards, so `%2F` stays inside a segment. The path is not matched against routes at all: every
+    write whose path names issues or labels in any reading counts when its body may name `ci`."""
+    for method, path, body in (
+        ("PATCH", f"/repos/{REPO}/labels/x%2Fy", {"new_name": name}),
+        ("POST", f"/repos/{REPO}/labels/x%2Fy", {"new_name": name}),
+        ("PATCH", f"/repos/{REPO}/issues/5%2Fx", {"labels": [name]}),
+        ("POST", f"/repos/{REPO}/issues/5%2Fx", {"labels": [name]}),
+        ("PATCH", f"/repos/{REPO}/issues/5%252Fx", {"labels": [name]}),
+        ("PATCH", f"/repos/{REPO}/issues/5%2F%2E%2E", {"labels": [name]}),
+        ("PATCH", f"/repos/{REPO}/issues/5%2f..", {"labels": [name]}),
+        ("PATCH", "/repos/o/r/%252569ssues/5", {"labels": [name]}),
+        ("PUT", f"/repos/{REPO}/issues/5/labels;x", [name]),
+    ):
+        assert label_names.adds_ci(method, path, body), (method, path)
 
 
-def test_escapes_are_decoded_up_to_three_times() -> None:
-    """A path that needs three decodes is read in full; a fourth level stays as it is (no server decodes that deep)."""
-    assert label_names.normal_path("/repos/o/r/%252569ssues/5") == "/repos/o/r/issues/5"
-    assert label_names.normal_path("/repos/o/r/%25252569ssues/5") == "/repos/o/r/%69ssues/5"
-    assert label_names.adds_ci("PATCH", "/repos/octo-org/hello/%252569ssues/5", {"labels": ["ci"]})
+def test_a_path_escaped_deeper_than_the_rounds_counts_as_a_label_path() -> None:
+    deep = "/repos/o/r/%" + "25" * label_names.DECODE_ROUNDS + "41/5"  # needs one decode more than the rounds
+    found, escaped = label_names.readings(deep)
+    assert escaped
+    assert len(found) == label_names.DECODE_ROUNDS + 1
+    assert label_names.adds_ci("PATCH", deep, {"labels": ["ci"]})
+    assert not label_names.adds_ci("PATCH", deep, {"labels": ["bug"]})
+    assert label_names.readings("/repos/o/r/%zz") == (["/repos/o/r/%zz"], False)
 
 
 def test_other_labels_removals_and_reads_are_not_named() -> None:
@@ -246,13 +257,12 @@ def test_other_labels_removals_and_reads_are_not_named() -> None:
         ("POST", f"/repos/{REPO}/issues", {"title": "ci"}),
         ("PATCH", f"/repos/{REPO}/issues/5", {"labels": ["bug"], "title": "ci"}),
         ("PATCH", f"/repos/{REPO}/issues/5", {"labels": []}),
-        ("PATCH", f"/repos/{REPO}/issues/5", ["ci"]),
         ("DELETE", f"/repos/{REPO}/issues/5/labels/ci", None),
+        ("DELETE", f"/repos/{REPO}/issues/5/labels", None),
         ("POST", f"/repos/{REPO}/issues/5/comments", {"body": "labels: ci"}),
-        ("POST", f"/repos/{REPO}/labels", {"name": "ci"}),  # a label of the repository puts it on nothing
         ("PATCH", f"/repos/{REPO}/labels/ci", {"new_name": "light"}),
-        ("PATCH", f"/repos/{REPO}/labels/light", ["ci"]),
-        ("PATCH", f"/repos/{REPO}/pulls/5", {"title": "ci"}),
+        ("PATCH", f"/repos/{REPO}/pulls/5", {"title": "ci", "labels": ["ci"]}),  # no issue, label or repository path
+        ("POST", f"/repos/{REPO}/statuses/{HEAD}", {"context": "ci"}),
         ("GET", f"/repos/{REPO}/issues/5", None),
         ("POST", "/graphql", {"query": "query { repository { labels { nodes { name } } } }"}),
         ("POST", "/graphql", {"query": pull_update.TO_READY}),
@@ -296,9 +306,11 @@ def test_a_text_body_is_judged_as_json_or_counts_on_every_label_write() -> None:
         ("PUT", f"{path}/labels"),
         ("PATCH", f"/repos/{REPO}/labels/light"),
         ("POST", "/graphql"),
+        ("POST", f"{path}/comments"),  # an issue path: no JSON counts there too (GitHub takes JSON only)
     ):
         assert label_names.adds_ci_text(method, target, "labels=cicd"), (method, target)
-    assert not label_names.adds_ci_text("POST", f"{path}/comments", "labels=CI")
+    assert not label_names.adds_ci_text("POST", f"/repos/{REPO}/pulls/5/reviews", "labels=CI")
+    assert not label_names.adds_ci_text("DELETE", f"{path}/labels/ci", "x")
     assert not label_names.adds_ci_text("PATCH", path, "")
 
 
@@ -743,7 +755,7 @@ def test_the_double_answers_the_permission_of_an_account(github: Double) -> None
         ({"url": f"{ISSUE_URL}abc", "method": "PATCH", "body": '{"labels":["ci"]}'}, True),
         ({"url": ISSUE_URL, "method": "PATCH", "body": "labels=ci"}, True),
         ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":[{"name":"bug"}]}'}, False),
-        ({"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '["CI"]'}, False),
+        ({"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '["CI"]'}, True),
         (
             {"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '{"labels":["CI"]}'},
             True,
