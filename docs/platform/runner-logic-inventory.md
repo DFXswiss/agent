@@ -752,6 +752,7 @@ covers that.
 | additions for device code develop changed up to 20cb08e | [additions-develop-4.md](runner-logic-inventory/additions-develop-4.md) | 1 |
 | additions for device code develop changed up to 57c8c4a | [additions-develop-5.md](runner-logic-inventory/additions-develop-5.md) | 2 |
 | additions for device code develop changed up to 35e617f | [additions-develop-6.md](runner-logic-inventory/additions-develop-6.md) | 17 |
+| additions for device code develop added up to bfd6583 | [additions-develop-7.md](runner-logic-inventory/additions-develop-7.md) | 2 |
 | additions for device code develop brought after the inventory | [additions-develop.md](runner-logic-inventory/additions-develop.md) | 4 |
 | additions for the names the guard flags (guest) | [additions-guest.md](runner-logic-inventory/additions-guest.md) | 4 |
 | additions of Review 2 | [additions-review.md](runner-logic-inventory/additions-review.md) | 12 |
