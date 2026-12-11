@@ -178,26 +178,34 @@ export const OWN_TOKENS: readonly OwnToken[] = [
   { name: 'chart-grid', light: 'rgba(0,0,0,0.07)', dark: 'rgba(255,255,255,0.12)', raw: true },
 ];
 
+const SOLID = 'a solid fill under white text or a mark in a status colour';
+const ON_DARK = 'light text on a surface that stays dark (toasts, tooltips, the dark task page, the landing page)';
+
 /**
- * Colour classes of the neutral, accent and status scales that are the same in both themes on purpose (module
- * comment): solid fills under white text and marks in a status colour, light text and lines on a surface that stays
- * dark. `tests/build/theme-tokens.test.ts` fails for a class of these scales in `src/` that is neither a token's nor
- * listed here, so a new colour is a decision: a token, or the same in both themes.
+ * The colour classes that are the same in both themes on purpose (module comment), each with its reason; a class is
+ * named without its variants and its opacity. `tests/build/theme-tokens.test.ts` runs `undecided` of
+ * `theme/classes.ts` over every source of `src/` and fails for a colour class – any colour utility of Tailwind with
+ * a step of any Tailwind scale or `white` or `black`, whatever its variant or opacity – that is neither a token's nor
+ * listed here, and for a colour utility with an arbitrary colour value. So a new colour is a decision: a token, or
+ * the same in both themes. The test also fails for an entry no source uses and for an entry a token draws.
  */
-export const SAME: readonly string[] = [
-  'bg-blue-700',
-  'bg-red-600',
-  'bg-red-700',
-  'bg-red-800',
-  'bg-green-600',
-  'bg-amber-500',
-  'bg-yellow-500',
-  'text-gray-50',
-  'text-gray-100',
-  'text-gray-200',
-  'text-gray-300',
-  'text-gray-400',
-];
+export const SAME: Readonly<Record<string, string>> = {
+  'bg-blue-700': SOLID,
+  'bg-red-600': SOLID,
+  'bg-red-700': SOLID,
+  'bg-red-800': SOLID,
+  'bg-green-600': SOLID,
+  'bg-amber-500': SOLID,
+  'bg-yellow-500': SOLID,
+  'text-gray-50': ON_DARK,
+  'text-gray-100': ON_DARK,
+  'text-gray-200': ON_DARK,
+  'text-gray-300': ON_DARK,
+  'text-gray-400': ON_DARK,
+  'text-white': 'text on a solid fill and on a surface that stays dark',
+  'border-white': 'a light line on the landing page and on the dark task page, which keep their own look',
+  'bg-black': 'the dimming backdrop behind a sheet (`ui/responsive/Sheet.tsx`), dark in both themes',
+};
 
 /** The surface of each theme as the browser's `theme-color` (`surface` of the list above, as hex). */
 export const THEME_COLOR = { light: '#ffffff', dark: '#111b2e' } as const;

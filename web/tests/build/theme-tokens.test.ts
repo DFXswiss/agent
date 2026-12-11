@@ -1,16 +1,28 @@
 // U-WEB-theme-tokens (06-web.md sections 12.3 and 12.3a; ADR-906 section 10, work package WM-04): the token list of
 // the theme. The light set is the look of the base, colour for colour; both sets keep the contrast of WCAG AA; every
-// colour class of the neutral, accent and status scales that a page uses is a token or is the same in both themes on
-// purpose; and Tailwind draws the classes with the tokens' custom properties.
+// colour class a source of `src/` names (`theme/classes.ts`: any colour utility of Tailwind, any scale, `white` and
+// `black`, any variant and opacity, and arbitrary colour values) is a token or is the same in both themes on purpose;
+// and Tailwind draws the classes with the tokens' custom properties.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import postcss from 'postcss';
 import tailwind from 'tailwindcss';
+import resolveConfig from 'tailwindcss/resolveConfig';
 import colors from 'tailwindcss/colors';
 import { describe, expect, it } from 'vitest';
 import { THEME_COLOR as APPLIED_THEME_COLOR } from '../../src/core/theme/theme';
 import { LIGHT } from '../../src/ui/charts/colors';
 import config from '../../tailwind.config';
+import {
+  arbitraryColours,
+  colourClasses,
+  COLOUR_UTILITIES,
+  isTokenClass,
+  PLAIN,
+  SCALES,
+  tokenUses,
+  undecided,
+} from '../../theme/classes';
 import {
   BASE_SCOPE,
   baseColor,
@@ -32,7 +44,6 @@ import {
   PALETTE_TOKENS,
   SAME,
   THEME_COLOR,
-  type Kind,
   type PaletteToken,
 } from '../../theme/tokens';
 
@@ -113,34 +124,8 @@ function sources(directory: string): string[] {
   });
 }
 
-const SCALES = 'gray|blue|red|amber|yellow|green|purple|indigo|pink|orange';
-const UTILITY: Readonly<Record<string, Kind>> = {
-  bg: 'bg',
-  text: 'text',
-  border: 'border',
-  divide: 'border',
-  outline: 'outline',
-  stroke: 'stroke',
-  fill: 'fill',
-  decoration: 'decoration',
-};
-const CLASS = new RegExp(
-  `(?<![\\w-])(bg|text|border|divide|outline|stroke|fill|decoration)(?:-[trblxy])?-((?:${SCALES})-[0-9]{2,3}|white)(?![\\w-])`,
-  'g',
-);
-
-/** `kind step` of every colour class of the scales in the sources of the app. */
-function usedClasses(): Map<string, string> {
-  const used = new Map<string, string>();
-  for (const path of sources('src')) {
-    for (const match of readFileSync(path, 'utf8').matchAll(CLASS)) {
-      // white is a surface only as a background; white text and white lines stand on what stays dark
-      if (match[2] === 'white' && match[1] !== 'bg') continue;
-      used.set(`${UTILITY[match[1]!]} ${match[2]}`, `${match[1]}-${match[2]}`);
-    }
-  }
-  return used;
-}
+/** The sources of the app, read once. */
+const SOURCES = sources('src').map((path) => readFileSync(path, 'utf8'));
 
 describe('the token list', () => {
   it('names every token once, with a dark value of six hex digits', () => {
@@ -261,19 +246,114 @@ describe('contrast (WCAG AA) in both themes', () => {
   });
 });
 
-describe('the classes of the app', () => {
-  it('draws every colour class of the scales with a token, or names it as the same in both themes', () => {
-    const tokens = new Set(PALETTE_TOKENS.flatMap((token) => usesOf(token).map(([kind, step]) => `${kind} ${step}`)));
-    const same = new Set(SAME);
-    const open = [...usedClasses()]
-      .filter(([use, name]) => !tokens.has(use) && !same.has(name))
-      .map(([, name]) => name);
-    expect(open).toEqual([]);
-    // the list of what stays the same names only classes the app uses, and nothing a token draws
-    const used = new Set(usedClasses().values());
-    expect(SAME.filter((name) => !used.has(name))).toEqual([]);
-    const drawnByToken = [...usedClasses()].filter(([use]) => tokens.has(use)).map(([, name]) => name);
-    expect(SAME.filter((name) => drawnByToken.includes(name))).toEqual([]);
+describe('the colour classes', () => {
+  it('knows every colour utility and every scale of the installed Tailwind', () => {
+    // a theme key that holds the colour palette is a colour utility: a new one of Tailwind fails here
+    const theme = resolveConfig({ content: [] }).theme as Record<string, unknown>;
+    const holdsThePalette = (value: unknown): boolean =>
+      typeof value === 'object' &&
+      value !== null &&
+      typeof (value as { red?: { 500?: unknown } }).red?.[500] === 'string';
+    const keys = Object.keys(theme).filter((key) => key !== 'colors' && holdsThePalette(theme[key]));
+    expect(keys.sort()).toEqual(Object.keys(COLOUR_UTILITIES).sort());
+    const prefixes = Object.values(COLOUR_UTILITIES).flat();
+    expect(new Set(prefixes).size).toBe(prefixes.length);
+    // every scale of `tailwindcss/colors` (its renamed ones are getters that warn and are left out)
+    const scales = Object.entries(Object.getOwnPropertyDescriptors(colors))
+      .filter(([, found]) => found.get === undefined && typeof found.value === 'object')
+      .map(([name]) => name);
+    expect(scales.sort()).toEqual([...SCALES].sort());
+    expect(PLAIN.every((name) => typeof (colors as unknown as Record<string, unknown>)[name] === 'string')).toBe(true);
+    // every kind of a token is one of these utilities
+    expect(Object.values(THEME_KEYS).every((key) => Object.hasOwn(COLOUR_UTILITIES, key))).toBe(true);
+  });
+
+  it('reads a class with any variant and any opacity, of every utility and every scale', () => {
+    const names = (text: string) => colourClasses(text).map((found) => found.name);
+    expect(colourClasses('hover:bg-white/90 md:border-l-amber-600')).toEqual([
+      { name: 'bg-white', themeKey: 'backgroundColor', step: 'white' },
+      { name: 'border-l-amber-600', themeKey: 'borderColor', step: 'amber-600' },
+    ]);
+    const every = Object.values(COLOUR_UTILITIES)
+      .flat()
+      .map((prefix) => `${prefix}-slate-500`);
+    expect(names(every.join(' '))).toEqual(every);
+    expect(names(SCALES.map((scale) => `text-${scale}-950`).join(' '))).toHaveLength(SCALES.length);
+    expect(names('ring-1 ring-gray-950 ring-offset-2 ring-offset-zinc-100 placeholder:text-slate-500')).toEqual([
+      'ring-gray-950',
+      'ring-offset-zinc-100',
+      'text-slate-500',
+    ]);
+    expect(
+      names('group-hover:from-blue-500 via-neutral-200/40 to-stone-50/[0.3] aria-[current=page]:text-black'),
+    ).toEqual(['from-blue-500', 'via-neutral-200', 'to-stone-50', 'text-black']);
+    expect(
+      names('shadow-gray-900 caret-blue-700 accent-red-600 placeholder-gray-400 decoration-white divide-black'),
+    ).toEqual([
+      'shadow-gray-900',
+      'caret-blue-700',
+      'accent-red-600',
+      'placeholder-gray-400',
+      'decoration-white',
+      'divide-black',
+    ]);
+    // no colour class: sizes and widths, the keywords, the landing page's scale, the tokens' namespace, other words
+    expect(
+      names(
+        'text-sm border-2 ring-1 shadow-lg outline-2 bg-transparent stroke-current text-inherit bg-dfx-navy ' +
+          'bg-theme-surface my-text-gray-500 text-gray-500x to-do from-the-hub',
+      ),
+    ).toEqual([]);
+    expect(
+      arbitraryColours('bg-[#fff] hover:text-[rgb(0_0_0)] fill-[hsl(0,0%,0%)] shadow-[0_0_0_1px_#0b1426]'),
+    ).toEqual(['bg-[#fff]', 'text-[rgb(0_0_0)]', 'fill-[hsl(0,0%,0%)]', 'shadow-[0_0_0_1px_#0b1426]']);
+    expect(arbitraryColours('text-[11px] border-[3px] bg-[url(x.svg)] w-[#fff]')).toEqual([]);
+  });
+
+  it('finds a class that is neither a token nor the same in both themes, whatever its utility, scale or variant', () => {
+    // what the pages use today is decided
+    expect(undecided('bg-white hover:bg-gray-100 text-gray-600 border-l-amber-600 divide-gray-100 text-white')).toEqual(
+      [],
+    );
+    expect(undecided('bg-black/40 border-white/10 bg-blue-700 outline-blue-700 stroke-gray-200')).toEqual([]);
+    // what nobody decided is found: a step no token has, a utility without tokens, another scale, an arbitrary colour
+    expect(undecided('ring-1 ring-gray-950 placeholder:text-slate-500 shadow-gray-900')).toEqual([
+      'ring-gray-950',
+      'text-slate-500',
+      'shadow-gray-900',
+    ]);
+    expect(undecided('text-gray-950 md:hover:bg-zinc-100/50 from-blue-500 caret-blue-700 text-black')).toEqual([
+      'text-gray-950',
+      'bg-zinc-100',
+      'from-blue-500',
+      'caret-blue-700',
+      'text-black',
+    ]);
+    expect(undecided('bg-white ring-white bg-[#123456] ring-white')).toEqual(['ring-white', 'bg-[#123456]']);
+    // a token draws the lines between items with its border colour, and nothing else of another utility
+    expect(isTokenClass({ name: 'divide-gray-200', themeKey: 'divideColor', step: 'gray-200' })).toBe(true);
+    expect(isTokenClass({ name: 'ring-gray-200', themeKey: 'ringColor', step: 'gray-200' })).toBe(false);
+    expect(tokenUses([{ name: 'x', uses: { border: ['red-500'], bg: ['white'] }, dark: '#000000' }])).toEqual(
+      new Set(['backgroundColor white', 'borderColor red-500', 'divideColor red-500']),
+    );
+    expect(undecided('text-red-500', new Set(['textColor red-500']), {})).toEqual([]);
+    expect(undecided('text-red-500', new Set(), { 'text-red-500': 'a reason' })).toEqual([]);
+  });
+
+  it('leaves no colour class of the app undecided', () => {
+    expect([...new Set(SOURCES.flatMap((text) => undecided(text)))]).toEqual([]);
+  });
+
+  it('lists as the same in both themes only what the app uses and no token draws, each with its reason', () => {
+    const used = SOURCES.flatMap((text) => colourClasses(text));
+    const names = new Set(used.map((found) => found.name));
+    expect(Object.keys(SAME).filter((name) => !names.has(name))).toEqual([]);
+    expect(
+      used.filter((found) => Object.hasOwn(SAME, found.name) && isTokenClass(found)).map((found) => found.name),
+    ).toEqual([]);
+    for (const [name, reason] of Object.entries(SAME)) expect(reason.length, name).toBeGreaterThan(20);
+    // every name is a colour class in the form the matcher reads
+    expect(Object.keys(SAME).filter((name) => colourClasses(name)[0]?.name !== name)).toEqual([]);
   });
 });
 

@@ -2887,9 +2887,19 @@ look of the client on a hub with the feature off.
 - **The same in both themes,** on purpose: a solid fill under white text (`bg-blue-700`, `bg-red-700`, …) and the
   marks in a status colour, and light text on a surface that stays dark (`text-white`, `text-gray-100` …
   `text-gray-400`). Toasts, tooltips and command blocks stay dark in both themes (`surface-inverse`, a step lighter
-  than the dark page so they stand out). `web/tests/build/theme-tokens.test.ts` fails for a colour class of the
-  neutral, accent or status scales in `src/` that is neither a token's nor on the list of what stays the same
-  (`SAME`), so a new colour is a decision.
+  than the dark page so they stand out). The backdrop behind a sheet (`bg-black/40`) and the light lines of the
+  parts that keep their look (`border-white/…`) are the same as well. Each such class stands on the list `SAME` of
+  `web/theme/tokens.ts` with its reason. `web/tests/build/theme-tokens.test.ts` reads every `.ts` and `.tsx` source of `src/` with
+  the matcher of `web/theme/classes.ts` and fails for a colour class that is neither a token's nor on `SAME`. A
+  colour class is there: a colour utility of Tailwind – `bg`, `text`, `border` and its sides, `divide`, `outline`,
+  `ring`, `ring-offset`, `shadow`, `from`/`via`/`to`, `caret`, `accent`, `placeholder`, `stroke`, `fill`,
+  `decoration`; the test compares this list with the theme keys of the installed Tailwind that hold the palette – with
+  a step of any Tailwind scale or `white` or `black`, behind any variant and with any opacity (`hover:`,
+  `placeholder:`, `/40`). The test fails as well for a colour utility with an arbitrary colour value (`bg-[#fff]`).
+  It does not look at: the keywords `transparent`, `current` and `inherit`, the landing page's scale `dfx`, the
+  namespace `theme`, and colours that are no class – a colour written into an SVG attribute, a style or a canvas
+  call, as the status marks and the terminal look have them. So a new colour class is a decision: a token, or the
+  same in both themes.
 - **What keeps its own look** takes no part in the theme: the public landing page (§2.4a, `.landing-page`), the page
   "Claude Code" of a task with its text protocol (KONZEPT E-43; `.claude-protocol` and the page's `theme-base`). These
   parts – and whatever names the class `theme-base` – carry the light set themselves, so every class inside them

@@ -717,8 +717,10 @@ bounds, pages and their routes, commands and options, tests.
 - *The tokens.* `web/theme/tokens.ts` is the one list. The existing pages keep their classes: a token names the
   palette steps it stands for and takes its light value from them, so the light theme is the base look colour for
   colour and only the dark values are new. Solid fills under white text, marks in a status colour and light text on
-  a surface that stays dark are the same in both themes; a test fails for a colour class of the neutral, accent and
-  status scales that is neither a token's nor on that list. New parts (WM-06 and later) draw with the namespace
+  a surface that stays dark are the same in both themes and stand on a list with their reasons; a test fails for a
+  colour class in the web client's sources – any colour utility of Tailwind with a step of any Tailwind scale or
+  `white` or `black`, behind any variant and with any opacity, or with an arbitrary colour value – that is neither a
+  token's nor on that list (what the test reads and what it does not: 06-web.md §12.3a). New parts (WM-06 and later) draw with the namespace
   `theme` (`bg-theme-surface`).
 - *What keeps its look.* The landing page, the page "Claude Code" with its text protocol, and whatever names the
   class `theme-base` carry the light set themselves. Toasts, tooltips and command blocks stay dark in both themes.
