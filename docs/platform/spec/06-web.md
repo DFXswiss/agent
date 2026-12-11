@@ -2600,9 +2600,9 @@ environment. The client holds no switch of its own – nothing in the build, in 
 off (`core/work/features.ts`). While the hub has a feature off the client shows none of its entry points: a route
 that names the feature in its `handle` (`handle: WORK_ROUTE`) is left out when the app builds its router
 (`servedRoutes` of `ui/router.tsx`), so its address shows the not-found screen (§2.4, route `*`) and its chunk is
-never requested; a navigation entry of it is hidden through its own `hidden` (`workManagementOff`, §2.4 navigation);
-a header action or another control asks `workManagementOn`. Work management is the first such feature; this package
-adds no route and no entry of it yet.
+never requested; a navigation entry of it is hidden through its own `hidden` (`workManagementOff`; `NavEntry.hidden`
+of `ui/nav.ts`); a header action or another control asks `workManagementOn`. Work management is the first such
+feature; this package adds no route and no entry of it yet.
 
 ### 10.5 Security page (`/security`)
 
