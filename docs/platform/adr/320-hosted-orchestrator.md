@@ -145,11 +145,8 @@ text of its main session to the Telegram chats its user linked explicitly, and a
 `prompt` of its task that the orchestrator's own agent tool signs (`telegram-prompt --session`, a command line of the
 guest, not of the model) – an instruction of its user like any other, marked as coming over Telegram. Nothing of this
 section changes: no operation, no tool, no route and no command of the model is added; the orchestrator cannot send
-to Telegram itself; connecting a bot is its user's step in the web or in their own terminal (an agent never runs
-`telegram connect` through the connector (the `USERS_OWN` refusal, reason `users_own_command`); the only exception is
-an account that is only an agent, whose agent runs `agent-platform telegram connect` on its own command line with the
-token on stdin, never in a conversation, ADR-706 §7), linking an account the
-user's step in the web or with the user's own agent (ADR-706 §8); the orchestrator can do neither. That the runner of its
+to Telegram itself; connecting a bot and linking an account are its user's steps in the web or those of the user's own
+agent (`agent-platform telegram connect`, `link`; ADR-706 §§7-8); the orchestrator can do neither. That the runner of its
 device opens the bot token and handles the texts in plaintext is the deviation from E-62 / ADR-538 named in ADR-706
 ("Deviation from E-62 / ADR-538 (open owner decision)"): ADR-538 already places the bridge, its token and
 `telegram.link` at the central executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits

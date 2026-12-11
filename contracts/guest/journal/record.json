@@ -518,6 +518,12 @@
             "model_not_in_plan"
           ],
           "description": "HOT-26: present only when the provider refused the request with an error whose message says that the subscription does not cover the requested model (for example 'Usage credits are required for this model'); the runner then treats the access as refused for this model, not as used up"
+        },
+        "retry_after": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999,
+          "description": "FIX-02 amendment 2026-12-11 (guest change RETRY-AFTER): present only on an error answer (status 400 or more) whose provider sent a Retry-After of whole seconds, those seconds; the runner continues a turn a rate limit ended not before that time after the answer"
         }
       },
       "required": [

@@ -87,6 +87,7 @@ BY_RECORD = {
     "working/operation": "working",
     "working/subagents": "working",
     "working/github_wait": "working",
+    "working/model_retry": "working",
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",

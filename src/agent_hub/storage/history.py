@@ -161,6 +161,8 @@ SESSION_PLACEMENT = (
     "github_wait_until",
     "github_wait_at",
     "not_before",
+    "retry_wait_until",
+    "retry_wait_at",
 )
 SESSION_RELEASE = (
     "release_requested_at",

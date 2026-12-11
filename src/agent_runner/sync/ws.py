@@ -87,6 +87,7 @@ FEATURES = (
     "terminal",
     "terminal.files",
     "task.model",
+    "telegram",
     "model.access_order",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
@@ -113,7 +114,10 @@ SSH (ADR-544), so the agent tool's window asks only such a device and says other
 window into the session's workspace (ADR-544 section "Files into the window"), so the window filters a dragged path or
 a pasted image only for such a device and passes every key on unchanged otherwise; `task.model` - it reads
 `model_required` of a desired session and runs the task's model as a required model from the session's first
-resolution, which binds it (ADR-791), counting the week of its model's family (ADR-641 sections 2 and 6);
+resolution, which binds it (ADR-791), counting the week of its model's family (ADR-641 sections 2 and 6); `telegram` -
+the Telegram bridge of the hosted orchestrator and its device request `telegram.link` (ADR-706), so the hub sends a
+link only to such a device and names an older one (`409 peer_outdated`) instead of letting it answer `upstream_error`
+(production 2026-12-10: the devices still ran a runner without the bridge after the hub's release);
 `model.access_order` - it carries out the access order of a session (`sessions[].access`, `child_access`;
 `model.ordered`) and chooses no model access itself towards a hub that decides it (ADR-818 section 5), so the hub
 counts an order for this device as a placement and answers `child_access` to it."""

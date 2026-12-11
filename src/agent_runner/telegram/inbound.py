@@ -31,6 +31,15 @@ else - another
 person, a group or supergroup, a `channel_post`, a bot, no `from`, any other update kind - gets no answer and is counted
 `refused`.
 
+The bridge's own commands and the reply context (ADR-706 section 12, the owner's order of 2026-12-10, as OpenClaw and
+nanobot do): `/help` and `/status` alone (`command`; with `@<name>` only for the bot's username of the record) of a
+linked account are answered with a fixed text (`texts.HELP`; `_status`: the session's state as this device holds it)
+and never handed over; with more text, or for another bot, they are prompts like any other text. The text of a prompt
+that replies to a message carries the part quoted, or that message's text or caption, in one line before it
+(`with_reply`) - not of a forwarded message, which another person wrote. A prompt or voice message the orchestrator
+took (`accepted`) gets the receipt reaction on its message (`receipts.mark`), which the mirror takes off once the next
+answer reached the chat.
+
 `handle(context, poll, bot, client, update)` - `SETTLED` when the update is settled (the poller confirms its offset),
 `LINKED` when it is settled and linked an account (the poller confirms it and ends the batch: the rest is judged at the
 next pass with the record that names the new account), `WAIT` when it must wait (the poller stops the batch there and
@@ -118,6 +127,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import math
+import re
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -135,15 +145,27 @@ from agent_runner.prompts.resume import RETRY, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.subagents import guest_features
-from agent_runner.telegram import linking, media, store, texts
+from agent_runner.telegram import linking, media, receipts, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
-from agent_runner.telegram.client import FileTooLarge, FileUnavailable, TelegramClient, TelegramError, integer
+from agent_runner.telegram.client import (
+    TEXT_MAX_UNITS,
+    FileTooLarge,
+    FileUnavailable,
+    TelegramClient,
+    TelegramError,
+    integer,
+)
 from agent_runner.telegram.store import Poll
 from agent_runner.vm import records as vm_records
 
 REFUSE, TEXT_ONLY, START, PROMPT, IGNORE = "refuse", "text_only", "start", "prompt", "ignore"
 VOICE, FILES = "voice", "files"
 """A voice message (a prompt whose text the guest transcribes) and a file (not accepted yet; ADR-835)."""
+HELP, STATUS = "help", "status"
+"""The bridge's own commands of a linked account (ADR-706 section 12): answered with a fixed text, never handed over."""
+_COMMAND_RE = re.compile(r"^/(help|status)(?:@([A-Za-z0-9_]{1,64}))?\s*$")
+WORKING = frozenset({"prompt_delivering", "working"})
+"""The session states of a turn in progress (`/status`)."""
 HANDED = frozenset({PROMPT, VOICE})
 """The verdicts whose update is handed over to the orchestrator."""
 TRANSCRIBER_UNAVAILABLE = "transcriber_unavailable"
@@ -270,6 +292,9 @@ class Verdict:
     album: str | None = None
     """The `media_group_id` of a `FILES` or `TEXT_ONLY` verdict's message, when it belongs to an album (photos and
     files, or videos): its fixed text goes once per album (`_once_per_album`)."""
+    message_id: int = 0
+    """The Telegram message of a `PROMPT` or `VOICE` verdict (0 when it names none): it gets the receipt reaction once
+    the orchestrator took it (`receipts.mark`)."""
 
 
 @dataclass(frozen=True)
@@ -435,12 +460,52 @@ def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
     account = bot.account(user_id)
     if account is None or account.chat_id != chat_id:
         return Verdict(REFUSE)
-    return _of_account(update, message, text, (user_id, chat_id))
+    return _of_account(update, message, text, (user_id, chat_id), bot.username)
 
 
-def _of_account(update: Mapping[str, Any], message: Mapping[str, Any], text: object, ids: tuple[int, int]) -> Verdict:
+def command(text: object, username: str | None) -> str | None:
+    """`HELP` or `STATUS` for `/help` or `/status` alone (also `/help@<name>` when `<name>` is the bot's username of the
+    record, compared without case as for `/start`), else None: a command with more text, or of another bot, is a
+    prompt like any other text."""
+    found = _COMMAND_RE.fullmatch(text) if isinstance(text, str) else None
+    addressee = None if found is None else found.group(2)
+    if found is None or (addressee is not None and (username is None or addressee.casefold() != username.casefold())):
+        return None
+    return HELP if found.group(1) == "help" else STATUS
+
+
+def with_reply(message: Mapping[str, Any], text: str) -> str:
+    """The prompt's text with the message it replies to (ADR-706 section 12, as nanobot's `_extract_reply_context`):
+    the part of it the person quoted (`quote.text`), else its text or caption, in one line `[Reply to ...: ...]` before
+    the text - its line breaks and runs of spaces made one space, cut at `client.TEXT_MAX_UNITS` characters (no
+    Telegram text is longer). A message of the bot is the orchestrator's, unless it is one of the bridge's own fixed
+    texts (`texts.ALL`). A reply to a message without text, or to a forwarded message (`forward_origin`: another person
+    wrote it, ADR-706 section 1), is the text alone."""
+    reply, quote = message.get("reply_to_message"), message.get("quote")
+    if not isinstance(reply, Mapping) or "forward_origin" in reply:
+        return text
+    whole = reply.get("text") if isinstance(reply.get("text"), str) else reply.get("caption")
+    quoted = quote.get("text") if isinstance(quote, Mapping) else None
+    if not isinstance(quoted, str) or not quoted.strip():
+        quoted = whole
+    if not isinstance(quoted, str) or not quoted.strip():
+        return text
+    line = " ".join(quoted.split())
+    if len(line) > TEXT_MAX_UNITS:  # longer than any Telegram text: cut there (nanobot cuts its reply context too)
+        line = line[:TEXT_MAX_UNITS] + "…"
+    sender = reply.get("from")
+    whose = "Reply to"
+    if isinstance(sender, Mapping) and sender.get("is_bot") is True:
+        whose = "Reply to the bridge" if whole in texts.ALL else "Reply to the orchestrator"
+    return f"[{whose}: {line}]\n\n{text}"
+
+
+def _of_account(
+    update: Mapping[str, Any], message: Mapping[str, Any], text: object, ids: tuple[int, int], username: str | None
+) -> Verdict:
     """What a message of a linked account in its own chat is (module docstring)."""
     user_id, chat_id = ids
+    message_id = integer(message.get("message_id")) or 0
     if any(name in message for name in SERVICE_FIELDS):
         return Verdict(IGNORE, user_id, chat_id)
     found = message.get("media_group_id")
@@ -450,12 +515,17 @@ def _of_account(update: Mapping[str, Any], message: Mapping[str, Any], text: obj
         return Verdict(TEXT_ONLY, user_id, chat_id, album=album)
     voice = media.voice_of(message)
     if voice is not None:
-        return Verdict(VOICE, user_id, chat_id, voice=voice)
+        return Verdict(VOICE, user_id, chat_id, voice=voice, message_id=message_id)
     if media.has_file(message):
         return Verdict(FILES, user_id, chat_id, album=album)
     if not isinstance(text, str) or not text.strip():  # a video, a sticker, ...: a video album gets one answer
         return Verdict(TEXT_ONLY, user_id, chat_id, album=album)
-    return Verdict(PROMPT, user_id, chat_id, text)
+    own = command(text, username)  # the bridge's own command, else a prompt with the message it replies to
+    return (
+        Verdict(own, user_id, chat_id)
+        if own is not None
+        else Verdict(PROMPT, user_id, chat_id, with_reply(message, text), message_id=message_id)
+    )
 
 
 def _as_start(update: Mapping[str, Any]) -> Verdict:
@@ -731,6 +801,7 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
         log_line(item.context, f"deliver_error owner={item.owner} error={type(exc).__name__}")
         return await _hold_handed(item, unknown=True)
     await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
+    await receipts.mark(item.context, item.owner, item.client, item.verdict.chat_id, item.verdict.message_id)
     return True
 
 
@@ -879,6 +950,7 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
     # handed over before: by this device after a lost answer, or by another device that served the bot
     if refused.error == "id_conflict" and refused.cause == PROMPT_TAKEN:
         await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
+        await receipts.mark(item.context, item.owner, item.client, item.verdict.chat_id, item.verdict.message_id)
         return True
     if refused.error in KEEP:
         return await _hold_handed(item)
@@ -970,6 +1042,7 @@ def forget(context: Any, owner: str) -> None:
         del waits[key]
     for album in [album for album in albums if album[0] == owner]:
         del albums[album]
+    receipts.forget(context, owner)
 
 
 def _albums(context: Any) -> dict[tuple[str, int, str, str], None]:
@@ -986,16 +1059,34 @@ async def _act(item: _Item, bot: Bot) -> bool:
     action = item.verdict.action
     if action == REFUSE:
         return await _settle(item.context, item.owner, item.update_id, store.REFUSED, refused=1)
-    if action == TEXT_ONLY:
-        return await _once_per_album(item, texts.TEXT_ONLY)
+    if action in (TEXT_ONLY, FILES):  # a file: the sealed upload waits for the owner's decision D-835-2 (ADR-835)
+        return await _once_per_album(item, texts.TEXT_ONLY if action == TEXT_ONLY else texts.FILES_NOT_YET)
     if action == IGNORE:  # a service message: nobody wrote it, so no answer and not counted `refused`
         return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
-    if action == FILES:  # the sealed upload waits for the owner's decision D-835-2 (ADR-835)
-        return await _once_per_album(item, texts.FILES_NOT_YET)
+    if action in (HELP, STATUS):
+        return await _answer(item, texts.HELP if action == HELP else await _status(item))
     voice = item.verdict.voice
     if voice is None:
         return await _prompt(item)
     return await _voice_prompt(item, voice)
+
+
+async def _status(item: _Item) -> str:
+    """The text of `/status`: the state of the orchestrator's session as this device holds it (no hub request) - not
+    running (ended, unknown here, or its orchestrator revoked), working on a turn, waiting for a message, paused (a
+    message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or starting."""
+    async with session(item.context.pool) as conn:
+        current = await records.get(conn, item.poll.session_id)
+        pairing = await orchestrator_store.get(conn, item.poll.session_id)
+    if current is None or current.state in ENDED:
+        return texts.NOT_RUNNING
+    if pairing is not None and pairing.state not in orchestrator_store.RELAYING:
+        return texts.NOT_RUNNING
+    if current.state in RESUMABLE:
+        return texts.STATUS_PAUSED
+    if pairing is None or current.state not in RUNNING | WORKING:
+        return texts.STATUS_STARTING
+    return texts.STATUS_WORKING if current.state in WORKING else texts.STATUS_WAITING
 
 
 async def _voice_prompt(item: _Item, voice: media.Voice) -> bool:

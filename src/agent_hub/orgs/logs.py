@@ -3,7 +3,7 @@
 The hub stores only entries it verified, but it never trusts its tables blindly: every rights decision that needs the
 log (appends, wraps, catch-up) replays the stored log with `agent_hub.log.verify` against the pinned founder key (the
 registered identity of the creator, L3) and the platform log against the configured platform root key. A verified log
-is cached per process under `(org, head seq, head hash)`: the hash chain fixes every entry up to the head, so a cached
+is cached per process, one per org at its head (`OrgLogs`): the hash chain fixes every entry up to the head, so a cached
 log can never disagree with the stored one (also not for an append that was rolled back). Certifications in the
 platform log never disappear, so a cached membership log stays valid while the platform log grows.
 
@@ -37,6 +37,45 @@ class StoredLogInvalid(RuntimeError):
     """A stored log does not verify (or its founder identity is missing); the message never holds log content."""
 
 
+class OrgLogs:
+    """The verified membership logs of this process: one entry per org, the log of its newest head seen here, replaced
+    when a log of another head is verified or appended (thread-safe).
+
+    Not an LRU of a fixed size: `GET /v1/device/state` (`agent_hub.device.access.device_view`) and the pull of a device
+    verify the log of every org the device is a member of, in the order of their IDs, and an LRU smaller than the orgs
+    such sweeps go through - those of one platform device, or of all devices together, since they share the cache -
+    evicts each log right before the next sweep needs it, so every sweep verified every log again (256 entries until
+    2026-12-10, the likely cause of the state request taking about 10 s on the two largest platform devices and 2 s
+    on a small one; read from the code, the orgs per device were not counted on production). Per org the cache holds
+    one log, so it grows with the orgs of the hub's own tables only and a log is verified again only after its head
+    moved. Only committed heads reach it (a stored log, or `remember` after the commit), so a log of an older head
+    than the cached one (a request that read the org row before an append committed) is returned to its caller but
+    does not replace the newer one; a hit always matches the asked head exactly."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._items: dict[UUID, VerifiedLog] = {}
+
+    def get(self, org_id: UUID, seq: int, entry_hash: str) -> VerifiedLog | None:
+        """The cached log of the org at exactly this head, else None."""
+        with self._lock:
+            found = self._items.get(org_id)
+        if found is None or (found.head.seq, found.head.hash) != (seq, entry_hash):
+            return None
+        return found
+
+    def put(self, org_id: UUID, log: VerifiedLog) -> None:
+        """Keep `log` for the org unless the cached one has a newer head."""
+        with self._lock:
+            found = self._items.get(org_id)
+            if found is None or found.head.seq <= log.head.seq:
+                self._items[org_id] = log
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
 class LogCache:
     """A small thread-safe LRU cache."""
 
@@ -64,7 +103,7 @@ class LogCache:
             self._items.clear()
 
 
-ORG_LOGS = LogCache()
+ORG_LOGS = OrgLogs()
 PLATFORM_LOGS = LogCache()
 
 
@@ -152,11 +191,10 @@ def entries(connection: Connection, org_id: UUID, after: int = -1, limit: int | 
 
 
 def verified_log(connection: Connection, org: OrgRow, platform: PlatformState | None) -> VerifiedLog:
-    """The stored log of `org`, verified (cached by head)."""
-    key = (org.id, org.head_seq, org.head_hash)
-    cached = ORG_LOGS.get(key)
+    """The stored log of `org`, verified (cached per org at its head, `OrgLogs`)."""
+    cached = ORG_LOGS.get(org.id, org.head_seq, org.head_hash)
     if cached is not None:
-        return cast(VerifiedLog, cached)
+        return cached
     founder = identity_keys(connection, org.created_by)
     if founder is None:
         raise StoredLogInvalid("the founder of a stored log has no registered identity")
@@ -167,13 +205,13 @@ def verified_log(connection: Connection, org: OrgRow, platform: PlatformState | 
         raise StoredLogInvalid("a stored membership log does not verify") from None
     if log.head.seq != org.head_seq or log.head.hash != org.head_hash:
         raise StoredLogInvalid("the stored head of an org does not match its log")
-    ORG_LOGS.put(key, log)
+    ORG_LOGS.put(org.id, log)
     return log
 
 
 def remember(org_id: UUID, log: VerifiedLog) -> None:
     """Cache a log the hub has just verified while appending to it."""
-    ORG_LOGS.put((org_id, log.head.seq, log.head.hash), log)
+    ORG_LOGS.put(org_id, log)
 
 
 def platform_access(org_id: UUID, private: bool, platform: PlatformState | None) -> bool:
