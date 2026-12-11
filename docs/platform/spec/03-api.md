@@ -819,7 +819,8 @@ device's `done {valid}` or `failed {code}` answer stay encrypted as device-reque
 only the stored personal key; it does not select a runtime or authenticate a ChatGPT account.
 An `openai_api_key`-only change notice and its `credentials` hint go only to an otherwise eligible device that
 positively announced `credential.openai`. A change containing older kinds still notifies legacy eligible devices for
-those kinds. A downgrade removes the feature on reconnect; stale OpenAI notices are hidden and pruned.
+those kinds. A downgrade removes the feature on reconnect; stale OpenAI notices are hidden, never
+deleted (E-66), and listed again once the device announces the feature.
 
 For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claude subscriptions of a user, reached through `/v1/subscriptions/{id}` and `/v1/device/subscriptions/{id}`) the endpoints `/v1/me/credentials[/{kind}]`, `/v1/device/credentials/{owner}/{kind}` and the rotation address the owner's **primary** record only, so clients and runners from before KOR-47 keep working with exactly the account they knew; further accounts and company accounts (owner = an organization) are reached through `/v1/github-identities/{id}` and `/v1/device/github-identities/{id}` (ADR-078). After the primary record was deleted the old endpoints answer `404` as after a disconnect.
 | `POST /v1/me/credentials/rotate` | user | `{epoch,wraps[],records[]}` → `{}` (CK rotation, all records re-encrypted atomically; non-primary `github` records may be left out and keep their epoch, a current client re-seals them, ADR-078 §1); records and wraps by the user or by the user's own-identity agent (ADR-082 §9.5) |
