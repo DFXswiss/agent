@@ -111,7 +111,7 @@ export function VaultItem({
       )}
       <Disclosure summary={t('vault-view.details')} testId={`vault.details.${meta.id}`}>
         <div className="flex flex-col gap-2 text-sm">
-          <PolicySummary policy={meta.policy} />
+          <PolicySummary meta={meta} />
           <VmSummary vm={meta.vm} />
         </div>
       </Disclosure>

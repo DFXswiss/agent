@@ -11,6 +11,7 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { createStore } from '../../src/core/store';
 import { setProfile } from '../../src/core/store/slices/me';
 import { section, LazyVaultSection } from '../../src/ui/settings/sections/vault';
+import { policyChoices } from '../../src/ui/settings/sections/vault/VaultPolicy';
 import { VaultAllPage, VaultSection } from '../../src/ui/settings/sections/vault/VaultView';
 import { blockOrg } from '../../src/core/store/slices/orgs';
 import type { CredWorld } from '../core/credentials/world';
@@ -21,14 +22,16 @@ import { mount } from './chat-world';
 const KEY = 'not-a-real-ssh-key';
 const SSH = { name: 'Deploy key', fields: { private_key: KEY } };
 
-/** Verified names of the organization and its default workgroup (what the pulled profiles give). */
-function names(t: CredWorld) {
+/** Verified names of the organization and its default workgroup (what the pulled profiles give), and of `more`
+ *  workgroups of the organization. */
+function names(t: CredWorld, more: readonly (readonly [string, string])[] = []) {
   putEvents(
     t.store,
     t.org,
     [
       { kind: 'org.profile', wg: '', body: { name: 'Acme' } },
       { kind: 'wg.profile', wg: t.wg, body: { name: 'Main' } },
+      ...more.map(([wg, name]) => ({ kind: 'wg.profile', wg, body: { name } })),
     ].map((item, i) => ({
       org: t.org,
       scopeId: t.org,
@@ -437,6 +440,72 @@ describe('VaultSection', () => {
     await waitFor(() => expect(screen.queryByTestId('vault.policy')).toBeNull());
     expect(hub.rows.get(id)!.policy).toEqual({ wgs: [], tasks: null, tools: null });
     noSecret();
+  });
+
+  it("names a policy's workgroups from the directory of the item's organization, in words otherwise, and offers only the workgroups its collection allows", async () => {
+    // two workgroups of the organization the user has no explicit access to: one named in the directory, one not
+    const OPS = '0190aaaa-0000-7000-8000-0000000000a1';
+    const GONE = '0190bbbb-0000-7000-8000-0000000000a2';
+    const PERSONAL = '0190f000-0000-7000-8000-0000000000c3';
+    const policy = (wgs: string[]) => ({ policy: { wgs, tasks: null, tools: null } });
+    const { t } = await page({
+      seed: async (h, w) => {
+        names(w, [[OPS, 'Ops']]);
+        await h.add(PERSONAL, { row: policy([GONE]) });
+        await h.add(ITEM, { scope: 'org', scopeId: w.org, row: policy([OPS, GONE]) });
+        await h.add(ITEM2, { scope: 'wg', scopeId: w.wg, row: policy([w.wg]) });
+      },
+    });
+    // a personal item's workgroup outside the user's release choices: no organization to name it from, words only
+    await screen.findByTestId(`vault.item.${PERSONAL}`);
+    fireEvent.click(screen.getByTestId(`vault.details.${PERSONAL}.toggle`));
+    expect(screen.getByTestId('vault.policy.summary')).toHaveTextContent('a workgroup (An organization)');
+    const select = screen.getByTestId('vault.collection');
+    fireEvent.change(select, { target: { value: `org:${t.org}` } });
+    await screen.findByTestId(`vault.item.${ITEM}`);
+    openDetails();
+    const summary = screen.getByTestId('vault.policy.summary');
+    expect(summary).toHaveTextContent('Ops (Acme)');
+    expect(summary).toHaveTextContent('a workgroup (Acme)');
+    choose(ITEM, 'policy');
+    const form = screen.getByTestId('vault.policy');
+    const offered = () =>
+      [...form.querySelectorAll('[data-testid^="vault.policy.wg."]')].map((box) =>
+        box.getAttribute('data-testid')!.slice('vault.policy.wg.'.length),
+      );
+    // an organization's collection: the organization's active workgroups and the ones the policy names already
+    expect(offered()).toEqual([t.wg, OPS, GONE]);
+    expect(within(form).getByTestId(`vault.policy.wg.${t.wg}`).closest('label')).toHaveTextContent('Main (Acme)');
+    expect(within(form).getByTestId(`vault.policy.wg.${OPS}`).closest('label')).toHaveTextContent('Ops (Acme)');
+    expect(within(form).getByTestId(`vault.policy.wg.${GONE}`).closest('label')).toHaveTextContent(
+      'a workgroup (Acme)',
+    );
+    // never a part of an ID on the page (ADR-796 C9)
+    for (const id of [OPS, GONE]) expect(document.body.textContent).not.toContain(id.slice(0, 8));
+    fireEvent.click(within(form).getByTestId('vault.policy.cancel'));
+    // a workgroup's collection: its own workgroup only
+    fireEvent.change(select, { target: { value: `wg:${t.wg}` } });
+    await screen.findByTestId(`vault.item.${ITEM2}`);
+    choose(ITEM2, 'policy');
+    expect(
+      [...screen.getByTestId('vault.policy').querySelectorAll('[data-testid^="vault.policy.wg."]')].map((box) =>
+        box.getAttribute('data-testid'),
+      ),
+    ).toEqual([`vault.policy.wg.${t.wg}`]);
+  });
+
+  it('offers in a policy only the workgroups the rule of its collection allows', () => {
+    const meta = (scope: 'cred' | 'org' | 'wg', wgs: string[]) => ({
+      scope,
+      scopeId: 'own',
+      policy: { wgs, tasks: null, tools: null },
+    });
+    const releasable = ['mine', 'other-org'];
+    const orgWorkgroups = ['a', 'b'];
+    expect(policyChoices(meta('wg', []), releasable, orgWorkgroups)).toEqual(['own']);
+    expect(policyChoices(meta('wg', ['own']), releasable, orgWorkgroups)).toEqual(['own']);
+    expect(policyChoices(meta('org', ['old']), releasable, orgWorkgroups)).toEqual(['a', 'b', 'old']);
+    expect(policyChoices(meta('cred', ['mine']), releasable, orgWorkgroups)).toEqual(['mine', 'other-org']);
   });
 
   it('says so when the user may name no workgroup in a policy', async () => {

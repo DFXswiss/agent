@@ -4,10 +4,11 @@
 // organization where the user alone writes and no write release to support exists; a tool that reaches a work or test
 // VM needs the release for one task as well (`VaultVm`). A refusal is shown with its reason.
 import { useState } from 'react';
+import { ORG, WG } from '../../../../core/log/state';
 import { requestErrorCode } from '../../../../core/requests/client';
 import {
   CRED,
-  type Policy,
+  type Meta,
   setPolicy,
   TOOLS,
   type VaultEntry,
@@ -16,8 +17,9 @@ import {
 } from '../../../../core/vault/items';
 import { CopyButton } from '../../../calm/CopyButton';
 import { useI18n } from '../../../i18n';
+import { useDirectory, useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
-import { useReleasable, WorkgroupLabel } from '../../ReleaseChoice';
+import { useReleasable } from '../../ReleaseChoice';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
 
@@ -54,13 +56,50 @@ export function CopyIds({
   );
 }
 
+/** The organization whose directory names a workgroup of the item's policy: the item's own for a workgroup or
+ *  organization collection (the hub takes only workgroups of it, `agent_hub.vault.store.check_policy`), for a personal
+ *  item the one the user can release the workgroup in (undefined outside it). */
+function useOrgOf(meta: Pick<Meta, 'scope' | 'org'>): (wg: string) => string | null | undefined {
+  const releasable = useReleasable();
+  return (wg) => (meta.scope === CRED ? releasable.get(wg) : meta.org);
+}
+
+/** A workgroup of a policy by name, from the directory of its organization (`useOrgOf`) - also a workgroup the user
+ *  has no explicit access to (an organization's admin, an archived workgroup); in words until the names are read or
+ *  when the organization is not known, never a part of its ID (ADR-796 C9). */
+function PolicyWorkgroup({ org, wg }: { readonly org: string | null | undefined; readonly wg: string }) {
+  const { t } = useI18n();
+  const directory = useDirectory(org ?? '', typeof org === 'string');
+  return (
+    <>
+      {t('vault-view.workgroup', {
+        workgroup: directory.workgroups.get(wg) ?? t('vault-view.collection.unnamed-wg'),
+        org: directory.orgName ?? t('vault-view.collection.unnamed-org'),
+      })}
+    </>
+  );
+}
+
+/** The workgroups the policy form offers, by the collection's rule (`agent_hub.vault.store.check_policy`): a workgroup
+ *  collection only its own workgroup, an organization's collection the active workgroups of that organization, a
+ *  personal item the workgroups the user can release to (the hub checks decision 13 on save); the ones the policy names
+ *  already stay, so they can be switched off. */
+export function policyChoices(
+  meta: Pick<Meta, 'scope' | 'scopeId' | 'policy'>,
+  releasable: readonly string[],
+  orgWorkgroups: readonly string[],
+): string[] {
+  const allowed = meta.scope === WG ? [meta.scopeId] : meta.scope === ORG ? orgWorkgroups : releasable;
+  return [...new Set([...allowed, ...meta.policy.wgs])];
+}
+
 /** The policy in words (the workgroups by name, the named tasks by their IDs on demand, the tools by name). An empty
  *  list is no list to show: the hub lets no workgroup, no task or no tool use the item (03-api), and the summary says
  *  so. */
-export function PolicySummary({ policy }: { readonly policy: Policy }) {
+export function PolicySummary({ meta }: { readonly meta: Meta }) {
   const { t } = useI18n();
-  const releasable = useReleasable();
-  const format = (workgroup: string, org: string) => t('vault-view.workgroup', { workgroup, org });
+  const orgOf = useOrgOf(meta);
+  const { policy } = meta;
   return (
     <div className="flex flex-col gap-1" data-testid="vault.policy.summary">
       {policy.wgs.length === 0 ? (
@@ -71,7 +110,7 @@ export function PolicySummary({ policy }: { readonly policy: Policy }) {
           <ul className="ml-4 list-disc">
             {policy.wgs.map((wg) => (
               <li key={wg}>
-                <WorkgroupLabel org={releasable.get(wg)} wg={wg} format={format} />
+                <PolicyWorkgroup org={orgOf(wg)} wg={wg} />
               </li>
             ))}
           </ul>
@@ -115,8 +154,11 @@ export function VaultPolicy({
   const { t } = useI18n();
   const reason = useReason();
   const releasable = useReleasable();
+  const orgOf = useOrgOf(item.meta);
+  const orgState = useOrgView(item.meta.org ?? '').state;
+  const orgWorkgroups = orgState === null ? [] : [...orgState.workgroups.keys()].filter((wg) => orgState.writable(wg));
   const { policy } = item.meta;
-  const shown = [...new Set([...releasable.keys(), ...policy.wgs])];
+  const shown = policyChoices(item.meta, [...releasable.keys()], orgWorkgroups);
   const [wgs, setWgs] = useState<readonly string[]>(policy.wgs);
   const [anyTask, setAnyTask] = useState(policy.tasks === null);
   const [tasks, setTasks] = useState((policy.tasks ?? []).join('\n'));
@@ -125,7 +167,6 @@ export function VaultPolicy({
   const [state, setState] = useState<{ kind: 'idle' | 'saving' } | { kind: 'error'; code: string }>({ kind: 'idle' });
   const toggle = <T,>(list: readonly T[], value: T): T[] =>
     list.includes(value) ? list.filter((other) => other !== value) : [...list, value];
-  const format = (workgroup: string, org: string) => t('vault-view.workgroup', { workgroup, org });
   const save = async () => {
     setState({ kind: 'saving' });
     try {
@@ -157,7 +198,7 @@ export function VaultPolicy({
               onChange={() => setWgs(toggle(wgs, wg))}
               data-testid={`vault.policy.wg.${wg}`}
             />
-            <WorkgroupLabel org={releasable.get(wg)} wg={wg} format={format} />
+            <PolicyWorkgroup org={orgOf(wg)} wg={wg} />
           </label>
         ))}
       </fieldset>
