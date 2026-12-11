@@ -14,6 +14,7 @@ import {
   type VaultTool,
   VM_TOOLS,
 } from '../../../../core/vault/items';
+import { CopyButton } from '../../../calm/CopyButton';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { useReleasable, WorkgroupLabel } from '../../ReleaseChoice';
@@ -23,7 +24,35 @@ import { useReason } from '../github/reason';
 /** The task IDs of their text: one per line (or separated by spaces or commas). */
 export const idsOf = (text: string): string[] => text.split(/[\s,]+/).filter((id) => id !== '');
 
-/** The policy in words (the workgroups by name, the tasks by count, the tools by name). */
+/** How long "Copied" stays beside the control. */
+const COPIED_MS = 3000;
+
+/** The IDs the hub stores - the named tasks of a policy, the confirmed sessions of a release - on demand only, by the
+ *  shared copy control (ADR-796 C9: an ID is never on the page), one per line. The view counts none of them
+ *  (CONTRIBUTING.md, "The frontend shows what the database holds"). */
+export function CopyIds({
+  ids,
+  label,
+  testId,
+}: {
+  readonly ids: readonly string[];
+  readonly label: string;
+  readonly testId: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <CopyButton
+      text={ids.join('\n')}
+      label={label}
+      status={{ copied: t('vault-view.copy.copied'), failed: t('vault-view.copy.failed') }}
+      resetMs={COPIED_MS}
+      className={BUTTON}
+      testId={testId}
+    />
+  );
+}
+
+/** The policy in words (the workgroups by name, the named tasks by their IDs on demand, the tools by name). */
 export function PolicySummary({ policy }: { readonly policy: Policy }) {
   const { t } = useI18n();
   const releasable = useReleasable();
@@ -44,11 +73,14 @@ export function PolicySummary({ policy }: { readonly policy: Policy }) {
           </ul>
         </>
       )}
-      <p>
-        {policy.tasks === null
-          ? t('vault-view.policy.every-task')
-          : t('vault-view.policy.tasks', { count: policy.tasks.length })}
-      </p>
+      {policy.tasks === null ? (
+        <p>{t('vault-view.policy.every-task')}</p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <p>{t('vault-view.policy.tasks')}</p>
+          <CopyIds ids={policy.tasks} label={t('vault-view.policy.tasks.copy')} testId="vault.policy.task-ids" />
+        </div>
+      )}
       <p>
         {policy.tools === null
           ? t('vault-view.policy.every-tool')

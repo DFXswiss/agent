@@ -18,10 +18,12 @@ import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
+import { CopyIds } from './VaultPolicy';
 
 const INPUT = 'min-h-11 rounded border border-gray-400 px-3';
 
-/** The VM release in words: none, or until when, with the confirmation per session and how many sessions it has. */
+/** The VM release in words: none, or until when, with the confirmation per session and - on demand, by the copy
+ *  control - the IDs of the sessions the hub stores as confirmed (no count of them). */
 export function VmSummary({ vm }: { readonly vm: VmRelease | null }) {
   const { t } = useI18n();
   if (vm === null) return <p data-testid="vault.vm.summary">{t('vault-view.vm.none')}</p>;
@@ -30,9 +32,16 @@ export function VmSummary({ vm }: { readonly vm: VmRelease | null }) {
       <p>
         {t('vault-view.vm.until')} <TimeLabel at={Date.parse(vm.until)} variant="until" testId="vault.vm.until" />
       </p>
-      <p>
-        {vm.confirm ? t('vault-view.vm.confirm.on', { count: vm.sessions.length }) : t('vault-view.vm.confirm.off')}
-      </p>
+      {vm.confirm ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p>{t('vault-view.vm.confirm.on')}</p>
+          {vm.sessions.length > 0 && (
+            <CopyIds ids={vm.sessions} label={t('vault-view.vm.sessions.copy')} testId="vault.vm.session-ids" />
+          )}
+        </div>
+      ) : (
+        <p>{t('vault-view.vm.confirm.off')}</p>
+      )}
     </div>
   );
 }

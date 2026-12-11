@@ -82,6 +82,22 @@ function choose(id: string, action: string) {
   fireEvent.click(within(screen.getByTestId(`vault.actions.${id}.menu`)).getByTestId(`vault.item.${action}`));
 }
 
+/** Opens the "Details" of the item `ITEM` unless they are open. */
+function openDetails() {
+  const details = screen.getByTestId(`vault.details.${ITEM}`);
+  if (details.dataset.open !== 'true') fireEvent.click(screen.getByTestId(`vault.details.${ITEM}.toggle`));
+}
+
+/** A clipboard that keeps what the copy controls write to it (the browser's own is not in the test DOM). */
+function clipboard(): string[] {
+  const written: string[] = [];
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (text: string) => void written.push(text) },
+  });
+  return written;
+}
+
 describe('VaultSection', () => {
   it('is the settings section "Agent vault" on the page "Connections", loaded on demand', async () => {
     expect(section).toMatchObject({ id: 'vault', page: 'connections', order: 68, titleKey: 'vault.title' });
@@ -312,7 +328,14 @@ describe('VaultSection', () => {
     if (details.dataset.open !== 'true') fireEvent.click(screen.getByTestId(`vault.details.${ITEM}.toggle`));
     const summary = await screen.findByTestId('vault.policy.summary');
     expect(summary).toHaveTextContent('Main (Acme)');
-    expect(summary).toHaveTextContent('Only the named tasks (1)');
+    // the named tasks: no count of the client, their IDs only on demand by the copy control (ADR-796 C9)
+    expect(summary).toHaveTextContent('Only the named tasks');
+    expect(summary).not.toHaveTextContent(/\(\d+\)/);
+    expect(summary).not.toHaveTextContent(TASK);
+    const copied = clipboard();
+    fireEvent.click(within(summary).getByTestId('vault.policy.task-ids'));
+    await waitFor(() => expect(copied).toEqual([TASK]));
+    expect(await within(summary).findByTestId('vault.policy.task-ids.status')).toHaveTextContent('Copied');
     expect(summary).toHaveTextContent('Only these tools: Web requests');
   });
 
@@ -344,6 +367,11 @@ describe('VaultSection', () => {
     await waitFor(() => expect(screen.queryByTestId('vault.vm')).toBeNull());
     expect(hub.writes.at(-1)!.body).toEqual({ task_id: TASK, minutes: 90, confirm: true });
     await ready();
+    // asked for a confirmation, none confirmed yet: no session IDs to copy, and no count
+    openDetails();
+    const asked = await screen.findByTestId('vault.vm.summary');
+    expect(asked).toHaveTextContent('SSH forwarding only for sessions you confirm');
+    expect(within(asked).queryByTestId('vault.vm.session-ids')).toBeNull();
     choose(ITEM, 'confirm');
     const confirm = screen.getByTestId('vault.confirm');
     expect(within(confirm).getByTestId('vault.confirm.save')).toBeDisabled();
@@ -352,10 +380,14 @@ describe('VaultSection', () => {
     await waitFor(() => expect(hub.rows.get(ITEM)!.vm!.sessions).toEqual([SESSION]));
     await waitFor(() => expect(screen.queryByTestId('vault.confirm')).toBeNull());
     await ready();
-    fireEvent.click(screen.getByTestId(`vault.details.${ITEM}.toggle`));
-    expect(await screen.findByTestId('vault.vm.summary')).toHaveTextContent(
-      'only for sessions you confirm (confirmed: 1)',
-    );
+    openDetails();
+    const vmSummary = await screen.findByTestId('vault.vm.summary');
+    expect(vmSummary).toHaveTextContent('SSH forwarding only for sessions you confirm');
+    expect(vmSummary).not.toHaveTextContent(/confirmed: \d|\(\d+\)/);
+    expect(vmSummary).not.toHaveTextContent(SESSION);
+    const copied = clipboard();
+    fireEvent.click(within(vmSummary).getByTestId('vault.vm.session-ids'));
+    await waitFor(() => expect(copied).toEqual([SESSION]));
     choose(ITEM, 'vm');
     expect(within(screen.getByTestId('vault.vm')).getByTestId('vault.vm.confirm')).toBeChecked();
     fireEvent.click(screen.getByTestId('vault.vm.end'));

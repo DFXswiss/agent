@@ -2514,7 +2514,9 @@ are the lazily added area `vault-view`, its title the area `vault` of the first 
   tasks in the private organization), shared (every reader opens it; the policy decides the sessions) or read-only.
 - **Items.** `GET /v1/vault/items` page by page (200 per page, along `next_before`), each record opened and checked in
   the browser (ADR-101 section S1e). A card per item: name, kind, version, expiry (relative, the exact time on demand),
-  revocation, purpose and tags; behind "Details" the policy and the VM release. The section is a calm overview
+  revocation, purpose and tags; behind "Details" the policy and the VM release (the IDs of the named tasks and of
+  the confirmed sessions only on demand through the shared copy control, C9 - never a count of them). The section is
+  a calm overview
   (ADR-796; it shares the page with three sections, and ten cards would exceed C2): two figures, the hub's `counts` of
   the list answer - every item of the collection and the revoked ones among them, counted by the hub over the whole
   collection on every page, never by the browser (C14; the VM release of an item stays in its "Details", no figure

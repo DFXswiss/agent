@@ -352,8 +352,10 @@ the routes of S1a-S1d only; no hub route is new.
   (`web/tests/core/crypto/vector-suite.ts`), so an item one writes opens in the others.
 - **What the view shows.** One collection at a time, chosen by name: the personal one, each organization the user is a
   member of and each workgroup the user reads (from the verified logs). Per item its name, kind, purpose, tags,
-  version, expiry and revocation; behind "Details" the policy (workgroups by name, tasks by count, tools by name) and
-  the VM release (until when, the confirmation per session and how many sessions it has). Never a value: the fields of
+  version, expiry and revocation; behind "Details" the policy (workgroups by name, the named tasks by their IDs on
+  demand through the shared copy control, tools by name) and the VM release (until when, the confirmation per session
+  and the IDs of the confirmed sessions on demand through the copy control) - the view counts neither (ADR-796 C9,
+  Review 1 of #922 at 0b40592). Never a value: the fields of
   an item leave the core only through "Show a value" below. An item that does not open is "not verifiable" with its code
   and the error catalog's text (ADR-082 section 9.14).
 - **What the view does**, each only where the user writes the collection (the hub's rule decides): "Add an item";
