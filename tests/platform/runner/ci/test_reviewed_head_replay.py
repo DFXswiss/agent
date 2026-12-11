@@ -1,4 +1,4 @@
-"""Replay of backend#6864 (ADR-902, "No CI before Review 1"): a non-draft pull request whose base defines `format` and
+"""Replay of the live case (ADR-902, "No CI before Review 1"): a non-draft pull request whose base defines `format` and
 `checks` light and `test` heavy. Head A gets its defect-free Review 1 comment from the pull request's author (a platform
 App), its light checks run and pass; then an empty commit B (the same tree) is pushed. The runner's record knows no
 Review 1 of B (`review` answers `first` False) and GitHub's comments still hold only A's Review 1 - which the A38
@@ -33,11 +33,11 @@ from .kit import REPO, config
 from .test_controller import TASK_URL, FakeGitHub, FakeLink
 from .test_github import PEM, _review
 
-A = "3b1007a1" + "a" * 32
-"""The reviewed head (backend#6864: 3b1007a1)."""
-B = "0ffb3eb6" + "b" * 32
-"""The empty commit pushed after it, with the same tree (backend#6864: 0ffb3eb6)."""
-BACKEND = json.dumps(
+A = "a" * 40
+"""The reviewed head."""
+B = "b" * 40
+"""The empty commit pushed after it, with the same tree."""
+PRODUCT = json.dumps(
     {
         "checks": [
             {"name": "format", "kind": "light", "command": "npm run format:check"},
@@ -46,7 +46,7 @@ BACKEND = json.dumps(
         ]
     }
 ).encode()
-"""`.agent/ci.json` of backend's develop: `format` and `checks` light, `test` heavy."""
+"""`.agent/ci.json` of the product repository's base: `format` and `checks` light, `test` heavy."""
 BOT = {"id": 4242, "login": "dfx-agent[bot]", "type": "Bot"}
 """The pull request's author, which posts its Review 1 comments as well."""
 AT = "2026-12-11T16:20:00Z"
@@ -62,7 +62,7 @@ class ReplayGitHub(FakeGitHub):
     def __init__(self, spool: Path, app: AppGitHub) -> None:
         super().__init__(spool)
         self.app = app
-        self.files = {"develop": BACKEND}
+        self.files = {"develop": PRODUCT}
         self.open = []
 
     async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
@@ -220,7 +220,7 @@ def _release_b(replay: Replay, *, runner: bool) -> None:
 def test_an_empty_commit_after_a_reviewed_head_stays_held_until_its_own_review_1(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: bool
 ) -> None:
-    """backend#6864 step by step: A reviewed, its light checks passed; the empty commit B on the same non-draft pull
+    """The live case step by step: A reviewed, its light checks passed; the empty commit B on the same non-draft pull
     request starts nothing until a Review 1 comment names B - neither A's runner record nor A's comment at GitHub,
     which the guard alone would count for B, releases it."""
     replay = Replay(tmp_path, monkeypatch)
@@ -231,7 +231,7 @@ def test_an_empty_commit_after_a_reviewed_head_stays_held_until_its_own_review_1
     assert replay.guarded[guarded:] == []  # A's comment never reached the guard's check for B (`_block_ok`)
     assert all(body["sha"] == B for body in replay.link.ops("review")[-TICKS:])
     _release_b(replay, runner=runner)
-    assert replay.started() == ["format@3b1007a1", "checks@3b1007a1", "format@0ffb3eb6", "checks@0ffb3eb6"]
+    assert replay.started() == [f"format@{A[:8]}", f"checks@{A[:8]}", f"format@{B[:8]}", f"checks@{B[:8]}"]
 
 
 def test_b_pushed_while_the_checks_of_a_still_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -292,11 +292,11 @@ class FastLink(FakeLink):
 
 def test_a_fast_light_check_of_b_still_waits_for_review_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A light check that passes within one tick: B's `format` gets `success` only after its own Review 1 comment, never
-    in the minutes after the push (backend#6864: `success` about 2.5 minutes after the push of the empty commit)."""
+    in the minutes after the push (the live case: `success` about 2.5 minutes after the push of the empty commit)."""
     replay = Replay(tmp_path, monkeypatch, link=FastLink())
     _run_a(replay)
     replay.push(B)
-    _assert_b_held(replay, ticks=5)  # 5 ticks of 61 s: well past the 2.5 minutes of backend#6864
+    _assert_b_held(replay, ticks=5)  # 5 ticks of 61 s: well past the 2.5 minutes of the live case
     before = len(replay.statuses(B, "agent/format"))  # all `pending` (`_assert_b_held`)
     replay.review_1(B, runner=False)
     replay.tick()
