@@ -6131,7 +6131,7 @@
     },
     "pr_link_auto_merge": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open and the hub has not stopped or merged it), the state (null before the first decision, for a link nothing wants any more and for a link whose pull request ended without the hub's merge; only the hub's own merged stays shown), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
+      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open and the hub has not stopped or merged it), the state (null for a link nothing wants and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown; a link its setting or its task's mode wants shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
       "properties": {
         "setting": {
           "type": "string",
