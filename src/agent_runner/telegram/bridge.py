@@ -443,8 +443,11 @@ def _voice(update: Mapping[str, Any], found: Bot) -> bool:
     """Whether the update is a voice message of a linked account that may be handed over (`inbound.classify`'s
     `VOICE`, not too long or too large by what Telegram names), whose download and hand-over can take minutes: the hub
     is asked again before every update after it (`_settle_updates`). A voice message of anybody else, or one answered
-    at once with its fixed text, takes no time, so no `serving` call follows it."""
+    at once with its fixed text, takes no time, so no `serving` call follows it. A picture or a file (ADR-908) is
+    downloaded and handed over the same way, so it counts as well."""
     verdict = inbound.classify(update, found)
+    if verdict.file is not None:
+        return media.file_too_large(verdict.file) is None
     return verdict.voice is not None and media.too_long_or_large(verdict.voice) is None
 
 

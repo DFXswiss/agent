@@ -3,6 +3,10 @@
 Status: Accepted in part (2026-12-09): the voice path (§1, §3–§5) with the coordinator's decisions D-835-1 (T1) and
 D-835-3 is built. The sealed attachments (§2: the audio of a voice message, documents, photos) are open until the owner
 decides D-835-2; until then files get a fixed text. This ADR amends ADR-706 §1 and §6; step 1 works without it.
+Amended by [ADR-908](908-telegram-pictures-and-files-as-attachments.md) (2026-12-10): the owner's directive decides
+D-835-2 for F1 - pictures and files become prompts with the file attached, and the orchestrator passes them on with
+`--attach`; `--file` stays refused in session mode, and the writes are not limited to the orchestrator's own workgroup
+(ADR-908 §4). A guest without the change `ADR-908` keeps the fixed text of §1.
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [§5 Punkt 2](../KONZEPT.md#k-5-b2)
 - Deviates from DESIGN.md: none beyond ADR-001; keeps the open deviation from E-62 / ADR-538 of ADR-706 and widens it by the audio bytes the runner downloads (§6)

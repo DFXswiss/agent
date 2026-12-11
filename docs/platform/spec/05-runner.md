@@ -4062,8 +4062,10 @@ only the session that is the **claimed** orchestrator (any other session `404 no
 claim; Claude Code never starts the tool. In session mode the tool runs only the guest's own command lines (`pair
 --session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and an allow-list of hub commands that print (`relay.SESSION_ALLOWED`:
 no local login, browser, pairing, registration, recovery or installation, no secret printed into the session, no
-long-running server), and refuses every option that writes a path (`--output`, `--config`): the session cannot make the
-account overwrite its own key store.
+long-running server), and refuses every option that writes or reads a path (`--output`, `--config`, and since ADR-908
+`--file`; also abbreviated, as the parser takes any unambiguous prefix, `relay.path_option`): the session cannot make the
+account overwrite its own key store, nor attach it to a prompt. It passes files on only with `--attach`, which names an
+attachment of a prompt (`tasks.attached`).
 
 ### 17.6 No context checkpoint, no idle suspend, the end
 
@@ -4127,7 +4129,8 @@ webhook – the runner has no inbound port; it asks only for the update kinds `m
 `parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`), `sendChatAction` (`typing` only, item 4), `setMessageReaction` (the receipt, ADR-706 §12),
 `setMyCommands` (the command menu, ADR-706 §12),
 `deleteWebhook` (`drop_pending_updates` false: only to remove
-a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835), `getFile` - and the
+a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835) or a picture or a
+file (ADR-908), `getFile` - and the
 download of a path `getFile` named (`GET <API>/file/bot<token>/<path>`, the path of plain segments only, read with a
 hard cap of `client.FILE_MAX_BYTES` = 20 MiB, Telegram's own download bound: a larger answer is `FileTooLarge`, its
 bytes not kept - one whose `Content-Length` names more is refused before any of its body is read). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
@@ -4255,11 +4258,20 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      (`client.DOWNLOAD_MAX_S`, 180 s, bounded as a whole), the hand-over (`guestlink.client.VOICE_TIMEOUT_S`, 580 s,
      bounded as a whole) and the fixed text after it (`sendMessage`, 30 s, bounded per phase of the request - connect,
      write, each read - not as a whole); the store's writes and the hub's status come on top. Every
-     other answer is that of a text. A document, a photo or an audio file of a linked account gets the fixed text that
-     files are not accepted yet (the sealed upload waits for the owner's decision D-835-2), once per album
-     (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`). A sticker,
+     other answer is that of a text. A document, a photo or an audio file of a linked account (ADR-908, the owner's
+     decision of D-835-2) takes the voice message's path - its size checked by what Telegram names, the download right
+     before each hand-over, the same holds and bounds, the hub asked again after it - to the guest route
+     `POST /v1/sessions/{id}/orchestrator/telegram/file` `{data, name, type, caption, album, prompt_id}` (the hand-over
+     bounded as a whole by `guestlink.client.FILE_TIMEOUT_S`, 610 s, so a file holds the batch behind it for about
+     850 s in the worst case), whose tool
+     attaches it to a prompt of the orchestrator's task (the caption after a fixed first line); its texts for a file
+     too large, not fetched or refused by the tool are `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_NOT_FETCHED` and
+     `ATTACHMENT_REFUSED`. A guest without the change `ADR-908` gets the fixed text that files are not accepted yet,
+     once per album (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`).
+     A sticker,
      an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
-     account gets the fixed text that only text and voice messages reach the orchestrator, once per album too (an
+     account gets the fixed text that only text and voice messages, pictures and files reach the orchestrator, once
+     per album too (an
      album of videos); a service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
      counted `refused`, as nobody wrote it.
@@ -4392,12 +4404,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    command menu (`setMyCommands`: `/status`, `/help`, the default and German) once per record version and start of
    the owner's bridge (`bridge._command_menu`; a failure logged, a `429` the pause, a `401` `token_revoked`). A linked
    account's `/help` or `/status` alone (`inbound.command`) is answered with a fixed text and never handed over;
-   `/status` reads the session's local state. A prompt or voice message the guest took gets the receipt 👀
-   (`setMessageReaction`, `receipts.mark`); when the mirror delivers a message to that chat (not one blocked or failed) the marks until then are
+   `/status` reads the session's local state. A prompt, a voice message or a picture or file (ADR-908; each message of
+   an album on its own) the guest took gets the receipt 👀 (`setMessageReaction`, `receipts.mark`); when the mirror delivers a message to that chat (not one blocked or failed) the marks until then are
    owed to come off (`receipts.answered`), and every pass takes off what is owed (`receipts.clear_owed`, also after a
-   pass the pause ended); best effort, the marks in the daemon's memory. A prompt that replies to a message carries the
-   quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096
-   characters; nothing for a forwarded message).
+   pass the pause ended); best effort, the marks in the daemon's memory. A text prompt that replies to a message carries
+   the quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096
+   characters; nothing for a forwarded message, and nothing for the caption of a picture or a file, ADR-908).
 5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
    of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
    `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,
@@ -4465,18 +4477,23 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
-German, in one message, without personal data, a host name or an address: only text and voice messages the user writes
-or speaks reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
+German, in one message, without personal data, a host name or an address: only text and voice messages, pictures and
+files the user sends reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the three texts of ADR-908
+for a picture or a file - too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not passed on
+(`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
 the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
 request a new code (to the sender of the right code when the record could not be written); and the five texts of
-ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, until the owner's decision D-835-2), the voice
+ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, since ADR-908 only from a guest without its
+change), the voice
 message is too large - Telegram lets the bot download at most 20 MB (`FILE_TOO_LARGE`), the voice message is too long -
 at most 10 minutes are transcribed (`VOICE_TOO_LONG`), the voice message could not be transcribed
 (`UNTRANSCRIBABLE`), and the voice message could not be fetched from Telegram - send it again (`NOT_FETCHED`). The runner tables hold IDs, offsets, states and counters, never a token, a text, audio or a
 transcript;
-Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile
-`orchestrator`, `relay_allowed` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8).
+Telegram texts are ordinary task events with the task's retention. The bridge adds no right but one: the profile
+`orchestrator` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8), and since ADR-908 `relay_allowed` (with the
+hub's `ORCHESTRATION_WRITES`) admits the upload and the commit of a prompt's attachments, so a Telegram picture or file
+reaches the orchestrator and goes on to the task it creates; `--file` stays refused in session mode.
 
 ## 18. Local sessions (removed from the runner; ADR-308 second revision; removed entirely by ADR-484)
 
