@@ -131,8 +131,8 @@ task without a topic, uses the built-in default workflow.
 import, a saved view, the existing counters and a previous hub release read and write. Writing a status code means
 "move to the default status of that category" and, under the default workflow, is exactly today's behaviour. A
 previous hub release that writes a status code on the new schema leaves a valid row: the hub repairs what such a
-write leaves behind and never refuses it. The new refusals can reach an older client only in a topic to which an
-admin gave an own workflow.
+write leaves behind and never refuses it. The new refusals can reach an older client only in a topic to which
+whoever may configure (D-906-2) gave an own workflow.
 
 **Archived, not deleted.** Workflows, statuses, transitions and resolutions are archived; a default status is never
 archived.
@@ -212,8 +212,9 @@ routes, commands and options, tests.
 - **A topic has a board without configuration:** a default board computed from its workflow. Configured boards are
   stored; a topic may have several.
 - **Swimlanes** group the cards by assignee, by epic, by priority, or not at all; the hub answers the lanes.
-- **WIP limits warn, they do not refuse.** A column over its limit is marked; refusing belongs to a workflow
-  condition, not to one board of several.
+- **WIP limits warn, they do not refuse.** A column over its limit is only marked; refusing belongs to a workflow
+  condition, not to one board of several. The count behind the mark is the hub's over all tasks of the column; the
+  mark shows no number of unreadable tasks beyond the column's count (invariant 2, the exception of a bound).
 - **Board configuration** holds the mode (Scrum or Kanban, section 4), the columns with their statuses and limits,
   the swimlane and quick filters, which are queries of section 6. The unit a board counts in is section 4's.
 - **The situation board stays its own view:** the third mode of the task overview (ADR-108), with its code in saved
@@ -358,7 +359,12 @@ the shared vectors of WM-10.
   evaluated by the **client** over the rows the hub answers, with the bounded scan of ADR-086 and its count of
   searched tasks. The client splits a query into the two parts: the hub part goes to the hub, and the client part
   is evaluated by the client. A query that cannot be split that way has no hub part: the client evaluates every
-  predicate of it over the scan, those over a value the hub holds included, which stands in clear in the rows.
+  predicate of it over the scan. **The client can evaluate a predicate over a value the hub holds only when the rows
+  the hub answers carry that value.** A query that cannot be split and holds a predicate over a hub-held value the
+  rows do not carry is refused by both parsers, with the query language's error for it. The package that adds a
+  field says in the field's description whether the rows carry it; WM-10 owns the rule and its shared vectors. For
+  watchers the rows carry the reader's own watching only, so a predicate about another person's watching is
+  hub-only.
 - **Names never reach the hub.** A name in a query (a status, a sprint, a person, a topic) is resolved by the client
   to its ID through the sealed profiles; the hub receives a tree of IDs and codes and never the query text.
 - **Functions** resolve against the reader (the current user, what the reader watches, the reader's day and week)
@@ -468,9 +474,10 @@ indexes, bounds, pages and their routes, commands and options, tests.
   that names the actor does nothing. The person named with an agent's act stays attribution in the audit and gives a
   rule nothing ([E-72](../KONZEPT.md#e-72), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)). For a change
   made by a rule the actor is that rule, never a person.
-- **A rule acts with the rights of the admin who last saved it** and changes nothing that admin may not write (open
-  decision D-906-7). Every change a rule makes goes through the same hub functions a person's change goes through
-  and is an audit row of the changed task that names the rule and the run.
+- **A rule acts with the rights of the person who last saved it** (an admin under the recommendation of D-906-2) and
+  changes nothing that person may not write (open decision D-906-7). Every change a rule makes goes through the same
+  hub functions a person's change goes through and is an audit row of the changed task that names the rule and the
+  run.
 - **A status in a rule of the whole organization is judged per topic, at run time,** against the workflow of the
   topic of the run's task: where that workflow does not have the status, the run is recorded as skipped. Saving the
   rule checks nothing against a topic.
@@ -488,7 +495,7 @@ indexes, bounds, pages and their routes, commands and options, tests.
 
 | Datum | Where | In clear for |
 |---|---|---|
-| a rule: topic, trigger, condition and action codes with IDs of statuses, types, sprints and people; the admin whose rights it acts with | hub table | the hub |
+| a rule: topic, trigger, condition and action codes with IDs of statuses, types, sprints and people; the person who last saved it, whose rights it acts with | hub table | the hub |
 | every run with its outcome; an offer and its answer | hub tables | the hub |
 | a rule's name and description | sealed event of the organization | members of the organization |
 
@@ -498,8 +505,8 @@ sees them as changes of a task like any other.
 **Archived, not deleted.** A rule is disabled or archived; runs and offers are only added.
 
 **Rejected.** *Rules run by a client or a device:* nothing runs while no browser is open, and a device decides
-nothing. *Rules that start an agent:* above. *The platform as the actor in every workgroup:* an admin could change
-through a rule what the admin may not write by hand. *A status checked when the rule is saved:* an organization rule
+nothing. *Rules that start an agent:* above. *The platform as the actor in every workgroup:* a person could change
+through a rule what that person may not write by hand. *A status checked when the rule is saved:* an organization rule
 would be refused for every topic whose workflow differs, or silently bound to the topics of that moment.
 
 Settled by the package WM-14 in its own pull request (the pages by WM-15): routes and their fields, rights per
@@ -659,26 +666,28 @@ one records the exception and its reason in its amendment of this ADR.
 1. **A task is changed only with `task:write` on it, except by the container rule.** An act over several tasks –
    planning into a sprint, ranking, a bulk edit, a rule's action – changes the tasks the acting person may write and
    leaves the others as they are. *Why:* the right is `wg:write` on the task's workgroup (03-api.md §3), and neither
-   planning nor a rule may widen it. **The container rule:** an act on a container – a status archived, a topic
-   given another workflow, a sprint completed or archived, a board archived or changed to Kanban – that would leave
-   tasks in a place that no longer takes them moves all those tasks, as an integrity change of the hub: also the
-   tasks the acting person may not write or cannot read. Where the tasks go is decided by the kind of container. For
-   a status that goes, the target is part of the workflow's configuration (section 1): the status that takes over,
-   named by whoever may configure the workflow, else the default status of the same category; that is configuration
-   of the container, not planning of tasks. For a sprint or a board, no person places tasks they may not write into
-   a sprint or other planning container of their choice: on completing or archiving a sprint and on archiving a
-   board or changing it to Kanban such tasks go to the backlog. Each move is kept and audited on its task, with the
-   act's actor and marked as the hub's consequence of that act. *Why:* an admin of the organization without
-   explicit access only reads a workgroup (`wg_access` of `src/agent_hub/log/state.py:222`,
-   [ADR-058](058-admins-read-every-workgroup.md)), and a task left in an archived status or in a sprint that is
-   closed would stand in no workflow and appear in no backlog.
-2. **Nothing reveals a task to a person who cannot read it.** No list, count, figure, refusal or notification tells
-   of such a task, and a request that names one is answered like one that names none; the answer and the pages of
-   an act under the container rule show the acting person no count and no ID of such tasks. *Why:* reading is a
-   right on the workgroup; a board, a sprint and a rule span workgroups. Two exceptions are decided here, each
-   telling one bare fact and no ID, count or content: a bound counted over a whole container – the capacity of a
-   sprint (section 4) – says that it is reached, because a bound per reader would be no bound; and a running
-   number – a key, like the existing `#<number>` – tells that other tasks were numbered before it.
+   planning nor a rule may widen it. **The container rule:** an act on a container – a status archived, a topic given
+   another workflow, a sprint completed or archived, a board archived or changed to Kanban – that would leave tasks in
+   a place that no longer takes them moves all those tasks, as an integrity change of the hub: also the tasks the
+   acting person may not write or cannot read. Where the tasks go is decided by the kind of container. For a status
+   that goes, the target is part of the workflow's configuration (section 1): the status that takes over, named by
+   whoever may configure the workflow, else the default status of the same category; that is configuration of the
+   container, not planning of tasks. For a sprint or a board, no person places tasks they may not write into a sprint
+   or other planning container of their choice: on completing or archiving a sprint and on archiving a board or
+   changing it to Kanban such tasks go to the backlog. Each move is kept and audited on its task, with the act's actor
+   and marked as the hub's consequence of that act. *Why:* whoever acts on a container need not write every workgroup
+   it spans – on the base even an admin of the organization without explicit access only reads a workgroup
+   (`wg_access` of `src/agent_hub/log/state.py:222`, [ADR-058](058-admins-read-every-workgroup.md)) –, and a task left
+   in an archived status or in a sprint that is closed would stand in no workflow and appear in no backlog.
+2. **Nothing reveals a task to a person who cannot read it.** No list, count, figure, refusal or notification tells of
+   such a task, and a request that names one is answered like one that names none; the answer and the pages of an act
+   under the container rule show the acting person no count and no ID of such tasks. *Why:* reading is a right on the
+   workgroup; a board, a sprint and a rule span workgroups. Two exceptions are decided here; each reveals a number and
+   no ID and no content of such a task. A key tells how many tasks of the topic were numbered before it, as
+   `#<number>` does for the organization today (the trigger `task_number` counts on the organization's row of
+   `task_counter`). And a refusal at a container's bound – the capacity of a sprint (section 4) – tells that the
+   container is full, from which a reader can tell how many of its tasks they do not see; a bound per reader would be
+   no bound. The count of a column against its WIP limit (section 3) falls under the same exception.
 3. **A tree lives in one workgroup, and a task's workgroup never changes.** A parent, its children and their epic
    are tasks of one workgroup. *Why:* whoever reads or writes a task then reads or writes its whole tree, so
    invariants 1 and 2 hold for every figure and act of a hierarchy without an exception. On the base the workgroup
@@ -808,9 +817,9 @@ Each has a recommendation; the packages build by it until the owner decides othe
 - **D-906-6 – Rule [E-76](../KONZEPT.md#e-76)** was entered from the written order of the task, given in English
   through the owner's agent. Does the owner confirm the entry as a rule of the owner? *Recommendation:* confirm. If
   the owner declines, the entry and its requirement row are removed and this ADR cites E-41 alone.
-- **D-906-7 – As whom does a rule act?** With the rights of the admin who last saved it (section 8), or in every
-  workgroup, as the platform. *Recommendation:* the admin's rights; an organization that wants a rule everywhere
-  has it saved by an admin who writes everywhere.
+- **D-906-7 – As whom does a rule act?** With the rights of the person who last saved it (an admin under the
+  recommendation of D-906-2; section 8), or in every workgroup, as the platform. *Recommendation:* that person's
+  rights; an organization that wants a rule everywhere has it saved by a person who writes everywhere.
 - **D-906-8 – One workgroup per tree** (invariant 3). The cost: work of one epic that is done in several workgroups
   needs an epic per workgroup; a topic, a board, a sprint and the timeline still span workgroups. The alternative,
   trees across workgroups, needs a view of every tree per reader and recorded exceptions to invariant 2.
