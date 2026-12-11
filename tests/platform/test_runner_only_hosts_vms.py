@@ -66,6 +66,7 @@ RULE_TEXTS = {
     ),
     "docs/platform/runbooks/operator-subscriptions.md": ("**Set this up on no further device**",),
     "docs/platform/runbooks/dedicated-mac.md": ("**Set this up on no further device**",),
+    "docs/platform/runbooks/model-access.md": ("**Set this up on no further device**",),
     "docs/platform/runbooks/operator-github.md": ("**Set this up on no further device**",),
 }
 

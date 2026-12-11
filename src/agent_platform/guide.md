@@ -316,13 +316,14 @@ provisional) until the person's own name replaces it, which happens by itself wh
 name with `org member-name`. An admitted account's open invitation is closed by `org admit` itself.
 
 Leave the choice of a device to the platform: a customer orders compute, never a certain device (rules E-78 and E-79
-of the platform). The commands and options below that still choose a device (`wg placement --device`, `--device` and
-`--vm` of a task) will go: use one only when your user asks for exactly that.
+of the platform). The commands and options of this guide that still choose one (`wg placement --device`, `--device` and
+`--vm` of a task) are going away: do not use them. Assigning devices to an organization or a workgroup is how the
+platform works today and is going away as well.
 
 A device given to the whole organization runs tasks of every workgroup, also of later ones, and therefore holds
 the keys of all of them: it can read their tasks, chats and whiteboards and the credentials of their members. Give a
-device to single workgroups (`--wg`) to keep the others off it. The platform picks a device and a VM by itself; to
-choose them for one task use `task create --wg <wg_id> --text <prompt> --device <device_id> [--vm <vm_id>]`
+device to single workgroups (`--wg`) to keep the others off it. The platform picks a device and a VM by itself; the
+form going away that chooses them for one task is `task create --wg <wg_id> --text <prompt> --device <device_id> [--vm <vm_id>]`
 (`device list` shows the IDs), and `task create … --auto` to let the platform choose for one task although the
 workgroup has a default device. A task is always created: when every device is full or none is assigned it waits
 (`task show` prints `waiting` with the reason, `diagnose --task` the next step) and starts by itself.

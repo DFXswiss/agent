@@ -4,7 +4,8 @@ Scope: installing `agent-runner` on a runner device (macOS arm64, Apple virtuali
 LaunchDaemon, checking it with `doctor`, and the faults that need an operator
 ([05 §1](../spec/05-runner.md#1-host-daemon-agent-runner), [§2.3](../spec/05-runner.md#23-outbox-pull-websocket),
 [00 §7](../spec/00-overview.md#7-coexistence-with-the-legacy-code), ADR-022, ADR-039). The legacy runner
-(`swiss.dfx.agent`, `~/.local/share/agent`) is independent and stays untouched.
+(`swiss.dfx.agent`, `~/.local/share/agent`) is independent; a runner device of the platform carries none
+(E-78), and one that is left over there is removed.
 
 **Runner devices are plain, interchangeable VM hosts, without exception** ([KONZEPT E-78](../KONZEPT.md#e-78)). Every
 runner device gets exactly the same installation. Put nothing further on one: no service, token, key or configuration
