@@ -325,7 +325,8 @@ def test_a_download_that_fails_for_now_keeps_the_update(
         assert "voice_download_failed owner=" in rig.env.log()
         line = next(line for line in rig.env.log().splitlines() if "held owner=" in line)
         assert line.startswith("runner.telegram held owner=")
-        assert " attempt=1 reason=download_" in line
+        kind = {"timeout": "unreachable"}.get(failure, failure)  # a timeout is a download that did not reach Telegram
+        assert line.endswith(f" attempt=1 reason=download_{kind}")
         rig.env.clock.now += 3
         if spaced:  # within the voice hold's wait: kept, not downloaded again
             assert await poll(rig) == inbound.VOICE_HOLD_S - 3
@@ -410,6 +411,7 @@ def test_a_failed_call_of_the_transcription_holds_the_voice_message(
         assert (rig.bot.calls.count("download"), len(delivery.env.voices)) == (1, 1)
         found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 2, False)]
+        assert f"{held.replace('attempt=1', 'attempt=2')} reason=voice_wait" in rig.env.log()  # that pass, logged too
         rig.env.clock.now += 1
         assert await poll(rig) == 0.0
         assert (await updates(rig))[1][0] == store.ACCEPTED
@@ -818,6 +820,9 @@ def test_a_restart_does_not_make_the_voice_hold_endless(store_dsn: str, monkeypa
         assert len(delivery.env.voices) == rig.bot.calls.count("download") == inbound.MAX_VOICE_HOLDS - 1
         assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
         assert (await updates(rig))[1][0] == store.UNCERTAIN
+        last = f"uncertain owner={ALICE} update_id=1 session_id={MAIN} attempts={inbound.MAX_VOICE_HOLDS}"
+        assert f"{last} reason=max_voice_holds" in rig.env.log()
+        assert "reason=guest_state_conflict_voice_in_progress" in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 

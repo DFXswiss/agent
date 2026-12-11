@@ -4177,7 +4177,9 @@ back polling, sending and linking until the central executor exists and ship onl
 **Client** (`agent_runner.telegram.client`): only eight Bot API methods - `getMe`, `getUpdates` (long polling; never a
 webhook – the runner has no inbound port; it asks only for the update kinds `message` and `edited_message` - a
 `channel_post` would only be refused, and one that arrives anyway is), `sendMessage` (plain text, or for the mirror
-`parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`), `sendChatAction` (`typing` only, item 4), `setMessageReaction` (the receipt, ADR-706 §12),
+`parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`; a fixed text that
+settles a prompt, a voice message or a file as a reply to it: `reply_parameters` `{"message_id": ...,
+"allow_sending_without_reply": true}`, ADR-706 §6), `sendChatAction` (`typing` only, item 4), `setMessageReaction` (the receipt, ADR-706 §12),
 `setMyCommands` (the command menu, ADR-706 §12),
 `deleteWebhook` (`drop_pending_updates` false: only to remove
 a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835) or a picture or a

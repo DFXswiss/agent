@@ -303,6 +303,9 @@ def test_not_orchestrator_gets_the_not_running_text_at_once(store_dsn: str, monk
         rig.bot.updates = [message(1, "first"), message(2, "second")]
         assert await poll(rig) == bridge.HOLD_S
         assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+        assert rig.bot.replies[0] == {"message_id": 1, "allow_sending_without_reply": True}
+        settled = f"not_running owner={ALICE} update_id=1 session_id={MAIN} attempts=1"
+        assert f"{settled} reason=guest_state_conflict_not_orchestrator" in rig.env.log()
         found = await updates(rig)
         assert found[1][0] == store.ANSWERED
         assert found[2] == (store.HELD, 1, inbound.prompt_id(bot_of(), message(2, "x")))
@@ -1033,6 +1036,7 @@ def test_a_settle_is_logged_only_once_it_is_sent_and_never_as_not_delivered_afte
             bot.pause_of(rig.context, ALICE, BOT_ID).hold(5)
             assert await inbound.handle(rig.context, current, found, client, message(1, "late")) == inbound.WAIT
             assert "not_delivered" not in rig.env.log()
+            assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=2 reason=bot_paused" in rig.env.log()
             assert rig.bot.sent == []
             rig.env.clock.now += 5
             assert await inbound.handle(rig.context, current, found, client, message(1, "late")) == inbound.SETTLED
@@ -1055,6 +1059,28 @@ def test_a_settle_is_logged_only_once_it_is_sent_and_never_as_not_delivered_afte
             rig.env.log()
         )
         assert rig.bot.replies[-1] == {"message_id": 3, "allow_sending_without_reply": True}
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_text_to_an_ended_session_logs_its_not_running_settle(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The orchestrator's session ended after the bridge took its owner: "not running" at once, as a reply to the
+    text, and logged with the state."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await poll(rig)  # the poller takes the owner's row with the running session
+        async with rig.env.pool.connection() as conn:
+            await records.update(conn, MAIN, state="stopped")
+        guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "still there?")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+        assert rig.bot.replies == [{"message_id": 1, "allow_sending_without_reply": True}]
+        line = f"not_running owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason=session_stopped"
+        assert line in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 

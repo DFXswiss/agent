@@ -19,6 +19,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.telegram import bridge, client, inbound, media, receipts, store, texts
 from agent_runner.telegram.bot import Account, Bot
 
+from ..credentials.kit import ALICE
 from .support import CHAT, EVENT, MAIN, USER, Rig, guest, message, ok, refusal, run
 from .test_inbound import poll, ready, row, updates
 
@@ -347,3 +348,30 @@ def test_classify_names_the_file_and_its_caption() -> None:
     assert found.download == found.file
     assert "mach dafür" not in repr(found)
     assert inbound.classify(message(1, "a text"), LINKED).download is None
+
+
+def test_a_file_whose_download_keeps_failing_ends_not_fetched_as_a_reply_and_logged(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file whose download fails for now (a server error) is held, each hold logged with the download's kind; after
+    `MAX_HOLDS` passes it gets the "could not be fetched" text of a file as a reply to its message, and the settle is
+    logged `not_fetched` with that reason."""
+    monkeypatch.setattr(inbound, "MAX_HOLDS", 2)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["d1"] = PDF
+        rig.bot.scripted["download"] = [httpx.Response(502, content=b"bad gateway")] * 2
+        rig.bot.updates = [document(7, file_name="plan.pdf", mime_type="application/pdf")]
+        assert await poll(rig) > 0
+        assert f"held owner={ALICE} update_id=7 session_id={MAIN} attempt=1 reason=download_server" in rig.env.log()
+        rig.env.clock.now += inbound.VOICE_HOLD_S
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.ATTACHMENT_NOT_FETCHED)]
+        assert rig.bot.replies == [{"message_id": 7, "allow_sending_without_reply": True}]
+        assert delivery.env.files == []
+        line = f"not_fetched owner={ALICE} update_id=7 session_id={MAIN} attempts=2 reason=download_server"
+        assert line in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)

@@ -131,10 +131,12 @@ offers it again):
   after the pause. The fixed text of a prompt, a voice message or a file replies to that message
   (`Verdict.message_id`), so a text that comes minutes late is never taken for the answer to a later one.
 - every hold of a prompt, a voice message or a file is logged with its reason and pass (`held ... attempt=N
-  reason=...`), and so is a settle with a fixed text after it waited or was refused (`not_delivered`,
-  `not_fetched` or `answered ... reason=...`; "may not have arrived" logs `uncertain`): the reasons are fixed words,
-  the session's state and the guest's checked codes (production 2026-12-11: texts were held for minutes and ended
-  "not delivered" without a line).
+  reason=...`; also a pass inside a voice wait, `voice_wait`, and a keep for the bot's pause, `bot_paused`), and so
+  is a settle with a fixed text after it waited or was refused (`not_delivered`, `not_fetched`, `not_running` or
+  `answered ... reason=...`; "may not have arrived" logs `uncertain` with the same fields): the reasons are fixed
+  words, the session's state and the guest's checked codes (production 2026-12-11: texts were held for minutes and
+  ended "not delivered" without a line). Settled means its text was sent, or given up after a failure that
+  `send_fixed` logged.
 
 The text of an update is never stored or logged; the rows hold IDs and states only.
 """
@@ -620,8 +622,10 @@ async def _fixed(item: _Item, state: str, text: str, *, unknown: bool, owed: str
     stays on the kept row (the "may not have arrived" text), and so does `owed` (the text a kept `/start` is owed).
     The text of a prompt, a voice message or a file replies to its message (`Verdict.message_id`): a text kept for
     minutes ends after later ones were sent, and the person sees which one it concerns (production 2026-12-11: the
-    "not delivered" of a text held since 15:28 was taken for the answer to the text of 15:34)."""
+    "not delivered" of a text held since 15:28 was taken for the answer to the text of 15:34). A prompt, voice
+    message or file kept for the pause logs its hold (`bot_paused`, `_held_for_pause`)."""
     if item.client.paused() > 0:
+        _held_for_pause(item)
         return await _keep(item, unknown=unknown, owed=owed)
     await _mark(item.context, item.owner, item.update_id, state)
     try:
@@ -634,8 +638,16 @@ async def _fixed(item: _Item, state: str, text: str, *, unknown: bool, owed: str
         await _keep(item, unknown=unknown, owed=owed)
         raise
     if outcome == LATER:
+        _held_for_pause(item)
         return await _keep(item, unknown=unknown, owed=owed)
     return True
+
+
+def _held_for_pause(item: _Item) -> None:
+    """The hold line of a prompt, voice message or file whose fixed text waits for the bot's pause (`_fixed`); the
+    other fixed texts (`/start`, the text-only answer) are no held message of the person and log none."""
+    if item.verdict.message_id:
+        _held(item, "bot_paused")
 
 
 async def _answer(item: _Item, text: str, *, owed: str | None = None) -> bool:
@@ -644,18 +656,29 @@ async def _answer(item: _Item, text: str, *, owed: str | None = None) -> bool:
     return await _fixed(item, store.ANSWERED, text, unknown=False, owed=owed)
 
 
-async def _final(item: _Item, text: str) -> bool:
+async def _final(item: _Item, text: str, reason: str | None = None) -> bool:
     """Settle an update with a fixed text, or with "may not have arrived" once any hand-over of it had an unknown
-    outcome (`item.unknown`): never a text that says it was not delivered for one that may have arrived."""
-    return await (_uncertain(item) if item.unknown else _answer(item, text))
+    outcome (`item.unknown`): never a text that says it was not delivered for one that may have arrived. With `reason`
+    (a prompt settled after it waited or was refused) the settle is logged (`_settled_line`, `_uncertain`)."""
+    if item.unknown:
+        return await _uncertain(item, reason)
+    settled = await _answer(item, text)
+    if settled and reason is not None:
+        _settled_line(item, _outcome(text), reason)
+    return settled
 
 
-async def _uncertain(item: _Item) -> bool:
+async def _uncertain(item: _Item, reason: str | None = None) -> bool:
     """Settle the update `uncertain` with "may not have arrived" (`_fixed`); False when it is kept for the bot's pause,
-    with `unknown` on its row."""
+    with `unknown` on its row. The log line `uncertain` names the session, the passes and `reason` when one is known."""
     settled = await _fixed(item, store.UNCERTAIN, texts.MAY_NOT_HAVE_ARRIVED, unknown=True)
     if settled:
-        log_line(item.context, f"uncertain owner={item.owner} update_id={item.update_id}")
+        named = "" if reason is None else f" reason={reason}"
+        log_line(
+            item.context,
+            f"uncertain owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
+            f" attempts={item.attempts + 1}{named}",
+        )
     return settled
 
 
@@ -749,7 +772,8 @@ async def _prompt(item: _Item) -> bool:
         current = await records.get(conn, item.poll.session_id)
         pairing = await orchestrator_store.get(conn, item.poll.session_id)
     if current is None or current.state in ENDED:
-        return await _final(item, texts.NOT_RUNNING)
+        ended = "session_unknown" if current is None else f"session_{current.state}"
+        return await _final(item, texts.NOT_RUNNING, ended)
     waiting = await _not_ready(item, deliverer, current, pairing)
     if waiting is not None:
         return waiting
@@ -767,7 +791,7 @@ async def _older_guest(item: _Item) -> bool:
     of a hand-over to a guest that had it)."""
     if item.verdict.file is None:
         return await _hold(item, reason="older_guest")
-    return await (_uncertain(item) if item.unknown else _once_per_album(item, texts.FILES_NOT_YET))
+    return await (_uncertain(item, "older_guest") if item.unknown else _once_per_album(item, texts.FILES_NOT_YET))
 
 
 def _change(verdict: Verdict) -> guest_features.Change:
@@ -792,7 +816,7 @@ async def _not_ready(
     if pairing is None:  # its orchestrator's keys are not registered yet
         return await _hold(item, reason="no_pairing")
     if pairing.state not in orchestrator_store.RELAYING:  # the orchestrator was revoked while the session goes on
-        return await _final(item, texts.NOT_RUNNING)
+        return await _final(item, texts.NOT_RUNNING, "pairing_revoked")
     return None
 
 
@@ -886,10 +910,13 @@ async def _voice_audio(
     Telegram for nothing: no download is tried and no pass counted); else the pass is counted before the download
     (`_count_pass`, the item returned says so). A downloaded voice message is handed over anew, so its wait is dropped
     here; `_voice_busy` puts it back, with its first budget, if that former hand-over still runs. (A wait that owes a
-    text never gets here: `_voice_prompt` sends that text first.)"""
+    text never gets here: `_voice_prompt` sends that text first.) Both keeps log their hold (`voice_wait`,
+    `bot_paused`)."""
     if waiting is not None and item.context.host.clock() < waiting.next_at:
+        _held(item, "voice_wait")
         return item, await _keep(item, unknown=waiting.unknown)
     if item.client.paused() > 0:
+        _held(item, "bot_paused")
         return item, await _keep(replace(item, counted=True))  # `counted`: this pass counts no attempt
     item = await _count_pass(item)
     fetched = await _audio(item, voice)
@@ -975,7 +1002,7 @@ async def _voice_text(item: _Item, text: str, *, unknown: bool = False, reason: 
     now = item.context.host.clock()
     owed = _VoiceWait(until=now, next_at=now, unknown=unknown, budget=False, owed=text, reason=reason)
     try:
-        settled = await (_uncertain(item) if unknown else _answer(item, text))
+        settled = await (_uncertain(item, reason) if unknown else _answer(item, text))
     except Revoked:
         _keep_wait(item, owed)
         raise
@@ -1046,19 +1073,19 @@ def _refusal_reason(refused: GuestRefused) -> str:
     return f"guest_{refused.error}" + ("" if refused.cause is None else f"_{refused.cause}")
 
 
-async def _final_handed(item: _Item, text: str) -> bool:
-    """`_final` after a hand-over; the text of a voice message or a file kept for the bot's pause is owed
-    (`_voice_text`)."""
+async def _final_handed(item: _Item, text: str, reason: str) -> bool:
+    """`_final` after a hand-over, its settle logged with `reason` (the guest's refusal); the text of a voice message
+    or a file kept for the bot's pause is owed (`_voice_text`)."""
     if item.verdict.download is not None:
-        return await _voice_text(item, text)
-    return await _final(item, text)
+        return await _voice_text(item, text, reason=reason)
+    return await _final(item, text, reason)
 
 
 async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None = None) -> bool:
     """The outcome of a refusal of the guest (module docstring); `former` is the voice message's wait before this
     hand-over (`_unavailable`)."""
     if refused.error == "state_conflict" and refused.cause == NOT_ORCHESTRATOR:  # the hub names no running orchestrator
-        return await _final_handed(item, texts.NOT_RUNNING)
+        return await _final_handed(item, texts.NOT_RUNNING, _refusal_reason(refused))
     # handed over before: by this device after a lost answer, or by another device that served the bot
     if refused.error == "id_conflict" and refused.cause == PROMPT_TAKEN:
         await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
@@ -1070,20 +1097,8 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
     if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
         return await _unavailable(item, former)
     if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
-        return await _invalid(item, refused)
+        return await _final_handed(item, _refused_text(item, refused), _refusal_reason(refused))
     return await _hold_handed(item, unknown=True, reason=_refusal_reason(refused))
-
-
-async def _invalid(item: _Item, refused: GuestRefused) -> bool:
-    """The guest's `request_invalid`: its fixed text (`_refused_text`), logged with the guest's code once settled -
-    "may not have arrived" after an unknown outcome logs its own line (`_uncertain`)."""
-    text = _refused_text(item, refused)
-    if item.verdict.download is not None:
-        return await _voice_text(item, text, reason=_refusal_reason(refused))
-    settled = await _final(item, text)
-    if settled and not item.unknown:
-        _settled_line(item, _outcome(text), _refusal_reason(refused))
-    return settled
 
 
 def _refused_text(item: _Item, refused: GuestRefused) -> str:
@@ -1122,12 +1137,15 @@ def _outcome(text: str) -> str:
         return "not_delivered"
     if text in (texts.NOT_FETCHED, texts.ATTACHMENT_NOT_FETCHED):
         return "not_fetched"
+    if text == texts.NOT_RUNNING:
+        return "not_running"
     return "answered"
 
 
 def _settled_line(item: _Item, outcome: str, reason: str) -> None:
     """The log line of a prompt, a voice message or a file settled with a fixed text after it waited or was refused;
-    written once the update is settled (a text kept for the bot's pause is not)."""
+    written once the update is settled - its text sent, or given up after a failure `send_fixed` logged
+    (`fixed_text_failed`) - never while the bot's pause keeps it."""
     log_line(
         item.context,
         f"{outcome} owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
@@ -1148,7 +1166,7 @@ async def _hold(item: _Item, *, reason: str, unknown: bool = False) -> bool:
     unknown = unknown or item.unknown
     if item.attempts + 1 >= MAX_HOLDS:
         if unknown:
-            return await _uncertain(item)
+            return await _uncertain(item, reason)
         settled = await _answer(item, texts.NOT_DELIVERED)
         if settled:
             _settled_line(item, "not_delivered", reason)

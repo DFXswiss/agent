@@ -324,6 +324,11 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   web (§5); the link failed - request a new code (to the sender of the right code when the record could not be
   written, §3; when the hub stored a write whose answer the device never got, the account is linked all the same, as
   the section "Telegram" and `telegram status` show once the device caught the record up, §6). A sender who is not linked, a group, a channel or a bot gets no answer at all (counted `refused`).
+  The fixed text that settles a prompt, a voice message or a file is sent as a reply to that message
+  (`reply_parameters` with `allow_sending_without_reply`), so a text held for minutes is never taken for the answer to
+  a later one (production 2026-12-11), and the runner logs every hold of such an update with its reason and every
+  settle after a wait or a refusal (`runner.telegram held|not_delivered|not_fetched|not_running|answered|uncertain`,
+  IDs, counts and fixed words only).
 - Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: the
   clients of one bot share one pause (in the runner's memory, per owner and bot), none of them calls Telegram
   meanwhile, and the poller ends its batch before the next update. The pause loses no fixed text: while it holds, an
