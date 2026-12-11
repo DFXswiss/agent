@@ -7,6 +7,10 @@ credential of the CI controller, the registry token of section 5, rests on the r
 [KONZEPT part D](../KONZEPT.md#d-offen), row "[E-62] Registry-Token des CI-Controllers"; this ADR does not amend
 ADR-538. Related: [ADR-889](889-one-ci-start-rule.md) (one CI start rule; a build rule is a deploy step outside it,
 section 2).
+**Amended 2026-12-11 by rule E-78 of the owner** (runner devices are plain, interchangeable VM hosts, no exception):
+section 5 no longer applies - no registry token and no build rule is set up on a runner device -, and a build must be
+able to run on any device. Building images this way stays off until the CI controller and the publishing have left the
+devices (package P4 of ADR-538).
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-36](../KONZEPT.md#e-36), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -154,6 +158,8 @@ section 2).
   6 h are deleted at the start, as the head archives of the spool.
 
 ### 5. The registry token stays with the controller (exception of rule E-62)
+
+**Withdrawn 2026-12-11 by rule [E-78](../KONZEPT.md#e-78).** What follows describes what is built; it is no permission.
 
 - **What it is.** One registry token per registry host, limited at the registry to the images the build rules name,
   with read and write and nothing else. For Docker Hub: an organization access token with only those repositories,

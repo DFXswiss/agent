@@ -6,6 +6,10 @@ LaunchDaemon, checking it with `doctor`, and the faults that need an operator
 [00 §7](../spec/00-overview.md#7-coexistence-with-the-legacy-code), ADR-022, ADR-039). The legacy runner
 (`swiss.dfx.agent`, `~/.local/share/agent`) is independent and stays untouched.
 
+**Runner devices are plain, interchangeable VM hosts, without exception** ([KONZEPT E-78](../KONZEPT.md#e-78)). Every
+runner device gets exactly the same installation. Put nothing further on one: no service, token, key or configuration
+of its own. A device must be replaceable at any time by an empty one with the same installation.
+
 **A runner device is only hardware** ([KONZEPT E-62](../KONZEPT.md#e-62),
 [ADR-538](../adr/538-a-runner-is-only-hardware.md)). It provides Lima VMs to the platform and nothing else; every
 credential function belongs to the central executor of the platform. Until that central path is live (ADR-538 P2–P4),

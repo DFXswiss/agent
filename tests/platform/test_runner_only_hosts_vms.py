@@ -1,0 +1,132 @@
+"""E-78: runner devices are plain, interchangeable VM hosts (KONZEPT E-78, with E-62 and E-76).
+
+The rule is the owner's and has no exceptions. This test keeps three things from changing unnoticed:
+
+- **the rule itself**: `KONZEPT.md`, `AGENTS.md`, `CONTRIBUTING.md` and `REVIEW.md` state it, and the runbooks an
+  operator follows on a device name it (`RULE_TEXTS`);
+- **what is installed on a device**: every LaunchDaemon the runner code names is in `SERVICES`;
+- **what contradicts the rule**: every row on E-62, E-76 and E-78 among the open deviations of KONZEPT part D is in
+  `DEVIATIONS`, so nobody records a new exception.
+
+`SERVICES` and `DEVIATIONS` only shrink: an entry that is no longer found fails as well. Only the owner's order may
+add one (REVIEW.md, "Runner devices are plain, interchangeable VM hosts"). The scan is a net, not a proof: the review
+finds the rest.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+KONZEPT = REPO_ROOT / "docs" / "platform" / "KONZEPT.md"
+RUNNER = REPO_ROOT / "src" / "agent_runner"
+
+# What each file must say, with every run of blanks and line breaks read as one space.
+RULE_TEXTS = {
+    "docs/platform/KONZEPT.md": (
+        "### E-78 \N{EN DASH} Runner-Geräte sind reine, austauschbare VM-Hoster: nichts Eigenes, keine Ausnahme",
+        "**Identisch und austauschbar.**",
+        "**Eine Software, sonst nichts.**",
+        "schreibt immer alles in ihre eigene lokale Datenbank",
+        "**Der Hub entscheidet alles.**",
+        "**Keine eigene Identität.**",
+        "**Keine Arbeit hängt an einem Gerät.**",
+        "**Keine Ausnahme.** Nur der Auftraggeber kann diese Regel ändern.",
+    ),
+    "AGENTS.md": (
+        "**Runner devices are plain, interchangeable VM hosts**",
+        "no work tied to one device",
+        "The hub makes every decision.",
+    ),
+    "CONTRIBUTING.md": (
+        "**Runner devices are plain, interchangeable VM hosts - no exception**",
+        "Never tie work to a device",
+        "writes everything to its own local database",
+        "only the owner changes the rule",
+    ),
+    "REVIEW.md": (
+        "## Runner devices are plain, interchangeable VM hosts (E-78)",
+        "Each of these is a blocking defect",
+        "Only the owner changes these rules.",
+    ),
+    "docs/platform/runbooks/ci-controller.md": ("**Stop: install nothing from this runbook on a device.**",),
+    "docs/platform/runbooks/runner-installation.md": (
+        "**Runner devices are plain, interchangeable VM hosts, without exception**",
+    ),
+}
+
+# The LaunchDaemons of a runner device. `swiss.dfx.agent-ci` is an open deviation (KONZEPT part D, row E-78) and goes
+# with package P4 of ADR-538.
+SERVICES = frozenset(
+    {
+        "swiss.dfx.agent-runner",
+        "swiss.dfx.agent-runner.maintenance",
+        "swiss.dfx.agent-runner.pf",
+        "swiss.dfx.agent-ci",
+    }
+)
+SERVICE_RE = re.compile(r"\bswiss\.dfx\.[a-z0-9-]+(?:\.[a-z0-9-]+)*")
+
+# The open deviations from E-62, E-76 and E-78: the first cell of each row without its links.
+DEVIATIONS = frozenset(
+    {
+        "E-62 Ein Runner ist nur Hardware",
+        "E-62 Geräte einer Organisation",
+        "E-62 Registry-Token des CI-Controllers",
+        "E-62 Telegram-Brücke des gehosteten Orchestrators",
+        "E-76 Ein Gerät entscheidet nichts",
+        "E-78 Runner-Geräte sind austauschbare VM-Hoster",
+    }
+)
+ROW_RE = re.compile(r"^\| ([^|]+) \|", re.MULTILINE)
+LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+RULE_RE = re.compile(r"\bE-(?:62|76|78)\b")
+
+
+def missing(text: str, wanted: tuple[str, ...]) -> list[str]:
+    """The texts of `wanted` that `text` does not hold (blanks and line breaks read as one space)."""
+    flat = " ".join(text.split())
+    return [item for item in wanted if item not in flat]
+
+
+def services(sources: dict[str, str]) -> set[str]:
+    """The LaunchDaemon labels the sources name."""
+    found = {label for text in sources.values() for label in SERVICE_RE.findall(text)}
+    return {label.removesuffix(".plist") for label in found}
+
+
+def deviations(text: str) -> set[str]:
+    """The rows of the open deviations that belong to E-62, E-76 or E-78."""
+    table = text.split('<a id="d-offen"></a>', 1)[1]
+    cells = {LINK_RE.sub(r"\1", cell).strip() for cell in ROW_RE.findall(table)}
+    return {cell for cell in cells if RULE_RE.search(cell)}
+
+
+@pytest.mark.parametrize("relative", sorted(RULE_TEXTS))
+def test_the_rule_is_stated(relative: str) -> None:
+    text = (REPO_ROOT / relative).read_text("utf-8")
+    assert missing(text, RULE_TEXTS[relative]) == []
+
+
+def test_a_device_has_no_further_service() -> None:
+    sources = {str(path): path.read_text("utf-8") for path in sorted(RUNNER.rglob("*.py"))}
+    assert services(sources) == SERVICES
+
+
+def test_no_new_deviation_is_recorded() -> None:
+    assert deviations(KONZEPT.read_text("utf-8")) == DEVIATIONS
+
+
+def test_the_checks_find_what_they_look_for() -> None:
+    assert missing("one\n  two", ("one two", "three")) == ["three"]
+    planted = {"a.py": 'LABEL = "swiss.dfx.agent-extra"', "b.py": '"swiss.dfx.agent-runner.plist"'}
+    assert services(planted) == {"swiss.dfx.agent-extra", "swiss.dfx.agent-runner"}
+    table = (
+        "| [E-62](#e-62) Vorher | a | b |\n"
+        '<a id="d-offen"></a>\n\n| Regel / Stelle | Stand | Schließt |\n|---|---|---|\n'
+        "| [E-11](#e-11) Anderes | a | b |\n| [E-34](#e-34), [E-78](#e-78) Neues | a | b |\n"
+    )
+    assert deviations(table) == {"E-34, E-78 Neues"}

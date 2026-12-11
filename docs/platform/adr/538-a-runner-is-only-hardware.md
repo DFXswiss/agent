@@ -6,7 +6,9 @@ ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, t
 receives the organization keys); section 10 lists each part.
 Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §3 - the hub decides which access a session runs on; the central model relay executes that order instead of picking. Amended 2026-12-09 (pull request #869, order of the task
 owner): the registry token of the CI controller's image builds is a recorded exception until package P4 (section 6,
-"Registry token of the CI controller").
+"Registry token of the CI controller"). **That exception is withdrawn by rule E-78 of the owner (2026-12-11,
+[KONZEPT](../KONZEPT.md#e-78)): runner devices are plain, interchangeable VM hosts without exception; no registry token is
+set up on a device.**
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -457,7 +459,8 @@ sentence names devices of an organization itself, that sentence holds.
   own sessions) and the host programs these need; the deletions, refused settings and removals below and the failure
   of `hardware_only` apply to platform devices only, and on a device of an organization `hardware_only` keeps warning.
   The exception is an open deviation in [KONZEPT part D](../KONZEPT.md#d-offen) and ends with the decision.
-- **Registry token of the CI controller** (recorded exception, order of the task owner of 2026-12-09, in translation:
+- **Registry token of the CI controller** (**withdrawn 2026-12-11 by rule [E-78](../KONZEPT.md#e-78)**: no token is set
+  up on a device any more; what follows only describes what is built until P4; recorded as an exception by the order of the task owner of 2026-12-09, in translation:
   "registry token scoped to the image repository, kept on the controller device, never available to PR checks"). The
   CI controller `agent-ci` on a pool device may hold one registry token per registry host, with which it publishes the
   container images of the heads of configured branches that its CI VMs build (`develop` and `staging`, never

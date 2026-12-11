@@ -154,7 +154,30 @@ it. No test of this repository catches these mistakes. Each of these is a defect
 
 ## A runner device is only hardware (E-62)
 
-A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform (the login VMs a central executor starts for its own logins do not make its host one, ADR-538) - a new way to hold, store, open, renew, measure or log in a subscription or credential, to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)). So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file. Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; changes that devices of an organization need under the recorded exception of ADR-538 §6 until D-538-1; the registry token of the CI controller's image builds and the code that holds and uses it, within the bounds of its recorded exception in ADR-538 §6, until package P4; and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
+A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform (the login VMs a central executor starts for its own logins do not make its host one, ADR-538) - a new way to hold, store, open, renew, measure or log in a subscription or credential, to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)). So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file. Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; changes that devices of an organization need under the recorded exception of ADR-538 §6 until D-538-1; and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
+
+## Runner devices are plain, interchangeable VM hosts (E-78)
+
+This is a rule of the owner without exceptions ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)). A runner device of the
+platform offers compute capacity: it runs the Lima VMs the hub orders, nothing else, and every one can be replaced by
+any other. Its only software is the runner, the same on every device: it carries out the hub's commands, writes
+everything to its own local database and synchronizes it completely with the hub in the background, so that a started
+task goes on while the hub is unreachable. Each of these is a blocking defect, whoever ordered the change and whatever an older ADR, spec or runbook says:
+
+- A change - code, installer, configuration, runbook or instruction to an operator - puts a service, program, account,
+  credential, token, key or setting on a runner device that is not part of the one installation every runner device
+  has.
+- A change keeps data on a device that the background synchronization does not bring to the hub (apart from VM disks
+  and sealed content the hub must not read), or makes a started task stop only because the hub is unreachable.
+- A change lets a device decide something while the hub is unreachable, instead of only finishing what the hub already
+  ordered.
+- A change ties a kind of work (a session, work VM, test, CI check, image build) to one device or to the device where
+  it began, or gives a device a role, task or right another one does not have.
+- A change adds or extends something the rows on E-62, E-76 and E-78 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen)
+  list as a deviation, or tells a person to set it up on a device. A fix that only keeps such a function working until
+  it is removed is no defect.
+- A change records an exception to E-62, E-76 or E-78, weakens their text, or adds an entry to the lists of
+  `tests/platform/test_runner_only_hosts_vms.py`. Only the owner changes these rules.
 
 ## A device decides nothing (E-76)
 

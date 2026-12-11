@@ -149,7 +149,9 @@ ORDERED_IMPORT_FILES = frozenset(
 # counts as a defect under it, so the review can enforce the criteria no test measures. A pull request does not review
 # itself with its own text: both files are read at the base revision. `REVIEW.md` may change as well; it also names the
 # defects of the owner's rule that a device decides nothing (KONZEPT E-76, ADR-820).
-ORDERED_RULE_FILES = frozenset({"REVIEW.md"})
+# `AGENTS.md`, which every agent reads first, names the owner's rule that runner devices are plain, interchangeable VM
+# hosts (KONZEPT E-78), and may change as well.
+ORDERED_RULE_FILES = frozenset({"AGENTS.md", "REVIEW.md"})
 # Tables of pyproject.toml that may gain keys; every key that exists on develop keeps its value.
 # Where whole new tables may appear (e.g. `[tool.mypy]`, `[tool.ruff]`).
 NEW_TABLE_PARENTS = ((), ("tool",))

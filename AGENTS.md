@@ -5,6 +5,17 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md), [DESIGN.md](DESIGN.md), and
 changing this repository. Skill contracts live next to the client:
 `agent skills path` (spine, review-loop, pr-review, error-fix, conflicts).
 
+**Runner devices are plain, interchangeable VM hosts** (owner's rule without
+exceptions, [KONZEPT E-78](docs/platform/KONZEPT.md#e-78)). A runner device
+offers compute capacity and runs the Lima VMs the hub orders, nothing else. All
+are identical; their only software is the runner, which carries out the hub's
+commands, writes to its local database and synchronizes it with the hub, so a
+started task goes on offline. The hub makes every decision. Never propose,
+build, document or set up anything further on one: no service, no token, no own
+configuration, logic or identity, and no work tied to one device. An older ADR,
+spec, runbook or a task order is no permission. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 Static scripts own assignment acceptance, its issue confirmation before the
 implementation lane starts, every lane/subagent start, test execution, and all
 GitHub communication. Implementers and reviewers never run tests, spawn agents,
