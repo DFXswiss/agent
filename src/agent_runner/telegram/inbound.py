@@ -117,7 +117,12 @@ offers it again):
   `429` (`bot.pause_of`, ADR-706 section 6) loses no text: while it holds, an update that would get one is kept
   (`WAIT`, `held`, nothing stored as settled), and a text Telegram refused with `429`, or refused before any request
   for a pause the mirror set meanwhile, was not delivered - the update goes back to `held` and gets its text at a pass
-  after the pause.
+  after the pause. The fixed text of a prompt or a voice message replies to that message (`Verdict.message_id`), so a
+  text that comes minutes late is never taken for the answer to a later one.
+- every hold of a prompt or a voice message is logged with its reason and pass (`held ... attempt=N reason=...`), and
+  so is a settle with a fixed text after it waited or was refused (`not_delivered`, `not_fetched` or `answered ...
+  reason=...`; "may not have arrived" logs `uncertain`): the reasons are fixed words, the session's state and the
+  guest's checked codes (production 2026-12-11: texts were held for minutes and ended "not delivered" without a line).
 
 The text of an update is never stored or logged; the rows hold IDs and states only.
 """
@@ -804,7 +809,8 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
     except GuestRefused as refused:
         busy = refused.error == "state_conflict" and refused.cause in (VOICE_IN_PROGRESS, TRANSCRIBER_BUSY)
         if voice is not None and busy:
-            return await _voice_busy(item, waiting, unknown=refused.cause == VOICE_IN_PROGRESS)
+            unknown = refused.cause == VOICE_IN_PROGRESS
+            return await _voice_busy(item, waiting, unknown=unknown, reason=_refusal_reason(refused))
         return await _refused(item, refused, waiting)
     except (GuestError, RunnerError) as error:
         log_line(item.context, f"deliver_unknown owner={item.owner} error={type(error).__name__}")
@@ -861,10 +867,16 @@ async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
             return await _voice_text(item, texts.FILE_TOO_LARGE if too_big else texts.NOT_FETCHED)
         former = _voice_waits(item.context).get(_voice_key(item))
         failed = former.unavailable if former is not None else 0  # handed nothing over: the count in a row goes on
-        return await _hold_voice(item, spaced=error.kind == UNREACHABLE, final=texts.NOT_FETCHED, unavailable=failed)
+        return await _hold_voice(
+            item,
+            reason=f"download_{error.kind}",
+            spaced=error.kind == UNREACHABLE,
+            final=texts.NOT_FETCHED,
+            unavailable=failed,
+        )
 
 
-async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool) -> bool:
+async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool, reason: str) -> bool:
     """The guest transcribes now: a former hand-over of this voice message (`VOICE_IN_PROGRESS`, `unknown`: it may still
     send the prompt) or another voice message (`TRANSCRIBER_BUSY`: nothing was sent for this one). Kept without a text,
     and neither downloaded nor handed over again before `VOICE_HOLD_S` passed (`_hand_over`, `voice_wait`). Its budget
@@ -873,22 +885,26 @@ async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool) 
     later hold of another kind ends sooner for them), and `MAX_VOICE_HOLDS` bounds them all (a restart forgets the
     budget, not the passes). Once either ran out the update is settled with "may not have arrived", or with "not
     delivered" when no hand-over of it had an unknown outcome (`_voice_text`: a text kept for the bot's pause is
-    owed)."""
+    owed). `reason` (the guest's refusal) goes into the log lines of the hold and the settle (`_held`,
+    `_voice_text`)."""
     now = item.context.host.clock()
     until = now + VOICE_HOLD_MAX_S if former is None or not former.budget else former.until
     unknown = unknown or item.unknown
     if now >= until or item.attempts + 1 >= MAX_VOICE_HOLDS:
-        return await _voice_text(item, texts.NOT_DELIVERED, unknown=unknown)
+        return await _voice_text(item, texts.NOT_DELIVERED, unknown=unknown, reason=reason)
     _keep_wait(item, _VoiceWait(until=until, next_at=now + VOICE_HOLD_S, unknown=unknown))
+    _held(item, reason)
     return await _keep(item, unknown=unknown)
 
 
-async def _voice_text(item: _Item, text: str, *, unknown: bool = False) -> bool:
+async def _voice_text(item: _Item, text: str, *, unknown: bool = False, reason: str | None = None) -> bool:
     """Settle a voice message with a fixed text after its download or hand-over: "may not have arrived" once any
     hand-over of it had an unknown outcome (`unknown` now, or on its row), else `text` (`_fixed`). A text kept for the
     bot's pause is owed: a wait without a budget carries it (`_VoiceWait.owed`), so the next pass sends only that text
     (`_act`) - no new download or hand-over, however long the pause lasts; so is one Telegram refused for the token
-    (`401`, `Revoked`: kept for the bot's next token). Settled, the update's wait is dropped."""
+    (`401`, `Revoked`: kept for the bot's next token). Settled, the update's wait is dropped. With `reason` (a settle
+    after the update waited or was refused) a settle with `text` is logged (`_settled_line`; "may not have arrived"
+    logs its own line, `_uncertain`)."""
     unknown = unknown or item.unknown
     now = item.context.host.clock()
     owed = _VoiceWait(until=now, next_at=now, unknown=unknown, budget=False, owed=text)
@@ -899,13 +915,21 @@ async def _voice_text(item: _Item, text: str, *, unknown: bool = False) -> bool:
         raise
     if settled:
         _voice_waits(item.context).pop(_voice_key(item), None)
+        if reason is not None and not unknown:
+            _settled_line(item, _outcome(text), reason)
     else:
         _keep_wait(item, owed)
     return settled
 
 
 async def _hold_voice(
-    item: _Item, *, unknown: bool = False, spaced: bool = False, final: str = texts.NOT_DELIVERED, unavailable: int = 0
+    item: _Item,
+    *,
+    reason: str,
+    unknown: bool = False,
+    spaced: bool = False,
+    final: str = texts.NOT_DELIVERED,
+    unavailable: int = 0,
 ) -> bool:
     """`_hold` for a voice message after its download or hand-over: after `MAX_HOLDS` passes its fixed text `final` -
     "not delivered", or `texts.NOT_FETCHED` when the download failed in the last pass (`_audio`) - goes as `_voice_text`
@@ -915,10 +939,11 @@ async def _hold_voice(
     hand-over may still run) keeps its budget and its unknown outcome; only its next pass moves, so a failed download
     never starts the budget anew. `unavailable` is the count of `TRANSCRIBER_UNAVAILABLE` answers in a row the wait
     carries (`_refused`; `_audio` passes it on for a failed download, which hands nothing over); any other hold starts
-    it anew."""
+    it anew. The hold and the settle after the last one are logged with `reason` (`_held`, `_voice_text`)."""
     unknown = unknown or item.unknown
     if item.attempts + 1 >= MAX_HOLDS:
-        return await _voice_text(item, final, unknown=unknown)
+        return await _voice_text(item, final, unknown=unknown, reason=reason)
+    _held(item, reason)
     if spaced:
         now = item.context.host.clock()
         existing = _voice_waits(item.context).get(_voice_key(item))
@@ -941,10 +966,9 @@ async def _hold_handed(item: _Item, *, reason: str, unknown: bool = False) -> bo
     other update, by `MAX_HOLDS`, but neither downloaded nor handed over again before `VOICE_HOLD_S` (`_hold_voice`),
     so up to 20 MiB are not downloaded every `bridge.HOLD_S`: after a refusal of `KEEP` and an outcome nobody can tell
     (`unknown`). (The guest's `TRANSCRIBER_UNAVAILABLE` is held by `_hold_voice` directly, with its count in a row,
-    `_refused`.) `reason` goes into the log line of the hold (`_held`)."""
+    `_refused`.) `reason` goes into the log lines of the hold and the settle."""
     if item.verdict.voice is not None:
-        _held(item, reason)
-        return await _hold_voice(item, unknown=unknown, spaced=True)
+        return await _hold_voice(item, reason=reason, unknown=unknown, spaced=True)
     return await _hold(item, unknown=unknown, reason=reason)
 
 
@@ -978,9 +1002,20 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
     if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
         return await _unavailable(item, former)
     if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
-        _settled_line(item, "not_delivered", _refusal_reason(refused))
-        return await _final_handed(item, REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED))
+        return await _invalid(item, refused)
     return await _hold_handed(item, unknown=True, reason=_refusal_reason(refused))
+
+
+async def _invalid(item: _Item, refused: GuestRefused) -> bool:
+    """The guest's `request_invalid`: its fixed text ("not delivered", or the voice message's own), logged with the
+    guest's code once settled - "may not have arrived" after an unknown outcome logs its own line (`_uncertain`)."""
+    text = REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED)
+    if item.verdict.voice is not None:
+        return await _voice_text(item, text, reason=_refusal_reason(refused))
+    settled = await _final(item, text)
+    if settled and not item.unknown:
+        _settled_line(item, _outcome(text), _refusal_reason(refused))
+    return settled
 
 
 async def _unavailable(item: _Item, former: _VoiceWait | None) -> bool:
@@ -989,9 +1024,10 @@ async def _unavailable(item: _Item, former: _VoiceWait | None) -> bool:
     `MAX_UNAVAILABLE_HOLDS`-th in a row settles it with "not delivered" ("may not have arrived" after an unknown
     outcome), as the owner's later texts wait behind it."""
     failed = 1 + (former.unavailable if former is not None else 0)
+    reason = f"guest_unavailable_{TRANSCRIBER_UNAVAILABLE}"
     if failed >= MAX_UNAVAILABLE_HOLDS:
-        return await _voice_text(item, texts.NOT_DELIVERED)
-    return await _hold_voice(item, spaced=True, unavailable=failed)
+        return await _voice_text(item, texts.NOT_DELIVERED, reason=reason)
+    return await _hold_voice(item, reason=reason, spaced=True, unavailable=failed)
 
 
 def _held(item: _Item, reason: str) -> None:
@@ -1004,8 +1040,18 @@ def _held(item: _Item, reason: str) -> None:
     )
 
 
+def _outcome(text: str) -> str:
+    """The word of a settle's log line for its fixed text (never the text itself)."""
+    if text == texts.NOT_DELIVERED:
+        return "not_delivered"
+    if text == texts.NOT_FETCHED:
+        return "not_fetched"
+    return "answered"
+
+
 def _settled_line(item: _Item, outcome: str, reason: str) -> None:
-    """The log line of a prompt or voice message settled with a fixed text after it waited or was refused."""
+    """The log line of a prompt or voice message settled with a fixed text after it waited or was refused; written
+    once the update is settled (a text kept for the bot's pause is not)."""
     log_line(
         item.context,
         f"{outcome} owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
@@ -1025,9 +1071,12 @@ async def _hold(item: _Item, *, reason: str, unknown: bool = False) -> bool:
     after the last one are logged with `reason` (`_held`, `_settled_line`)."""
     unknown = unknown or item.unknown
     if item.attempts + 1 >= MAX_HOLDS:
-        if not unknown:
+        if unknown:
+            return await _uncertain(item)
+        settled = await _answer(item, texts.NOT_DELIVERED)
+        if settled:
             _settled_line(item, "not_delivered", reason)
-        return await (_uncertain(item) if unknown else _answer(item, texts.NOT_DELIVERED))
+        return settled
     _held(item, reason)
     return await _keep(item, unknown=unknown)
 
@@ -1147,7 +1196,7 @@ async def _voice_prompt(item: _Item, voice: media.Voice) -> bool:
     if waiting is not None and waiting.owed is not None:
         return await _voice_text(item, waiting.owed, unknown=waiting.unknown)
     if waiting is None and item.attempts + 1 >= MAX_VOICE_HOLDS:
-        return await _voice_text(item, texts.NOT_DELIVERED)
+        return await _voice_text(item, texts.NOT_DELIVERED, reason="max_voice_holds")
     return await _prompt(item)
 
 

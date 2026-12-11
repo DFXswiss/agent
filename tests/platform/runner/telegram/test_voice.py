@@ -397,6 +397,8 @@ def test_a_failed_call_of_the_transcription_holds_the_voice_message(
         found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 1, False)]
         assert rig.bot.sent == []
+        held = f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1"
+        assert f"{held} reason=guest_unavailable_transcriber_unavailable" in rig.env.log()
         rig.env.clock.now += inbound.VOICE_HOLD_S - 1  # a pass before the wait ran out: nothing downloaded
         assert await poll(rig) == bridge.HOLD_S  # the poller's own pause is longer than the 1 s left
         assert (rig.bot.calls.count("download"), len(delivery.env.voices)) == (1, 1)
@@ -433,6 +435,9 @@ def test_a_transcription_that_keeps_failing_ends_after_its_failed_calls_in_a_row
         assert len(delivery.env.voices) == rig.bot.calls.count("download") == inbound.MAX_UNAVAILABLE_HOLDS
         assert rig.env.clock.now - start == (inbound.MAX_UNAVAILABLE_HOLDS - 1) * inbound.VOICE_HOLD_S
         assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
+        assert rig.bot.replies == [{"message_id": 1, "allow_sending_without_reply": True}]  # to the voice message
+        assert f"not_delivered owner={ALICE} update_id=1 session_id={MAIN} attempts=" in rig.env.log()
+        assert "reason=guest_unavailable_transcriber_unavailable" in rig.env.log().split("not_delivered")[-1]
         assert [text for _session, text in delivery.env.handed] == ["later"]
         found = await updates(rig)
         assert (found[1][0], found[2][0]) == (store.ANSWERED, store.ACCEPTED)

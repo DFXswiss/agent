@@ -978,6 +978,83 @@ def test_a_text_held_behind_a_resume_is_logged_and_its_answer_replies_to_it(
     run(store_dsn, monkeypatch, body)
 
 
+@pytest.mark.parametrize(
+    ("session", "options", "reason"),
+    [
+        ({"state": "starting"}, {}, "session_starting"),
+        ({"claimed": False}, {}, "no_pairing"),
+        ({}, {"vm": False}, "vm_not_running"),
+        ({}, {"current": False}, "older_guest"),
+        ({}, None, "no_deliverer"),
+    ],
+)
+def test_every_hold_before_the_hand_over_names_its_reason(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, session: dict[str, Any], options: Any, reason: str
+) -> None:
+    """Each hold of `_prompt` and `_not_ready` before a hand-over is logged with its own reason, nothing is handed over
+    and nothing is sent."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, **session)
+        if options is None:
+            monkeypatch.setattr(inbound, "deliverer_for", lambda _context: None)
+            handed: list[Any] = []
+        else:
+            handed = guest(rig, monkeypatch, **options).env.handed
+        rig.bot.updates = [message(1, "wait")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 reason={reason}\n" in rig.env.log()
+        assert (handed, rig.bot.sent) == ([], [])
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_settle_is_logged_only_once_it_is_sent_and_never_as_not_delivered_after_an_unknown_outcome(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The settle after the last hold is logged once the text went, not while the bot's pause keeps it; a
+    `request_invalid` after an unknown outcome settles "may not have arrived" and logs `uncertain`, never
+    `not_delivered`; one without logs `not_delivered` with the guest's code."""
+    monkeypatch.setattr(inbound, "MAX_HOLDS", 2)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "state_conflict")] * 2
+        async with rig.env.pool.connection() as conn:
+            await store.mark(conn, ALICE, 1, store.HELD)  # one pass so far: the next one is the last
+        current = await row(rig)
+        async with bot.opened(rig.context, ALICE) as (found, client):
+            # the bot's pause holds when the last pass's text is due: kept, nothing sent, nothing logged as settled
+            bot.pause_of(rig.context, ALICE, BOT_ID).hold(5)
+            assert await inbound.handle(rig.context, current, found, client, message(1, "late")) == inbound.WAIT
+            assert "not_delivered" not in rig.env.log()
+            assert rig.bot.sent == []
+            rig.env.clock.now += 5
+            assert await inbound.handle(rig.context, current, found, client, message(1, "late")) == inbound.SETTLED
+        assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
+        assert rig.env.log().count("not_delivered owner=") == 1
+        assert "update_id=1 session_id=" + MAIN + " attempts=" in rig.env.log()
+        # an unknown outcome, then `request_invalid`: "may not have arrived", logged `uncertain` only
+        rig.bot.updates = [message(2, "maybe")]
+        delivery.env.failures = [GuestUnreachable("orchestrator"), GuestRefused("orchestrator", 400, "request_invalid")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent[-1] == (CHAT, texts.MAY_NOT_HAVE_ARRIVED)
+        assert rig.env.log().count("not_delivered owner=") == 1
+        assert f"uncertain owner={ALICE} update_id=2" in rig.env.log()
+        # `request_invalid` alone: "not delivered", logged with the guest's code
+        rig.bot.updates = [message(3, "refused")]
+        delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid")]
+        assert await poll(rig) == 0.0
+        assert f"not_delivered owner={ALICE} update_id=3 session_id={MAIN} attempts=1 reason=guest_request_invalid" in (
+            rig.env.log()
+        )
+        assert rig.bot.replies[-1] == {"message_id": 3, "allow_sending_without_reply": True}
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_refusal_code_goes_into_the_log_only_as_a_word() -> None:
     """A guest's code that is no plain word never reaches the log line as it is."""
     assert inbound._refusal_reason(GuestRefused("orchestrator", 409, "state_conflict", cause="x y\nz")) == (
