@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
+from agent_runner.sync.backoff import Backoff
 from agent_runner.vaultuse import ssh
 from agent_runner.workvm import jobs, sshagent
 from agent_runner.workvm.jobs import WorkVmError
@@ -38,9 +39,12 @@ class Recorder:
     """The hub's re-check: answers in order (None: allowed), each allowed one valid for `valid` seconds (0 by default:
     every message asks again)."""
 
-    def __init__(self, answers: list[str | None] | None = None, *, valid: int = 0) -> None:
+    def __init__(
+        self, answers: list[str | None] | None = None, *, valid: int = 0, retry_after: int | None = None
+    ) -> None:
         self.answers = answers or []
         self.valid = valid
+        self.retry_after = retry_after
         self.asked: list[str] = []
         self.own_vm: list[bool] = []
         self.rows: list[dict[str, Any]] = []
@@ -51,12 +55,22 @@ class Recorder:
         self.asked.append(key.item_id)
         self.own_vm.append(own_vm)
         key.valid_seconds = self.valid
-        return self.answers.pop(0) if self.answers else None
+        code = self.answers.pop(0) if self.answers else None
+        key.retry_after = self.retry_after if code == "hub_unreachable" else None
+        return code
 
     async def audit(self, row: Any) -> None:
         self.rows.append(dict(row))
 
-    def link(self, relay: FakeRelay, *, audit: bool = True, clock: Any = None, job_over: Any = None) -> sshagent.Link:
+    def link(
+        self,
+        relay: FakeRelay,
+        *,
+        audit: bool = True,
+        clock: Any = None,
+        job_over: Any = None,
+        backoff: Any = Backoff,
+    ) -> sshagent.Link:
         async def spawn(vm: Any, argv: Any) -> FakeRelay:
             assert vm in (VM, OWN_VM)
             assert list(argv) == jobs.agent_argv(JOB)
@@ -69,6 +83,7 @@ class Recorder:
             log=self.logs.append,
             job_over=job_over,
             clock=clock or (lambda: 0.0),
+            backoff=backoff,
         )
 
 
@@ -148,23 +163,72 @@ def test_a_refused_key_is_dropped_and_no_key_left_ends_the_forwarding() -> None:
     assert relay.killed
 
 
-def test_a_hub_out_of_reach_closes_only_that_connection() -> None:
-    recorder, relay = Recorder(["hub_unreachable"]), FakeRelay()
+def steady() -> Backoff:
+    """The transport backoff without jitter: 1 s, 2 s, 4 s, ..."""
+    return Backoff(random=lambda: 0.5)
+
+
+def test_a_hub_out_of_reach_closes_the_connection_and_holds_for_the_transport_backoff() -> None:
+    """Review of #921: after the hub could not be reached, every further connection (and every message that would ask
+    it) is closed without asking the hub until the transport backoff has passed (1 s, then 2 s, ...); a flood from
+    inside the VM asks the hub at most once per hold, and an allowed answer ends the backoff."""
+    now = [0.0]
+    recorder, relay = Recorder(["hub_unreachable", "hub_unreachable", None]), FakeRelay()
     first = make_key("0193000c-0000-7000-8000-0000000000a1")
 
     async def body() -> None:
-        agents = await opened(recorder, relay, [first])
-        relay.feed(1, IDENTITIES)
-        relay.feed(1, IDENTITIES)  # after the close a frame of the channel is a new connection
-        relay.feed(2, IDENTITIES)
+        agents = await opened(recorder, relay, [first], clock=lambda: now[0], backoff=steady)
+        relay.feed(1, IDENTITIES)  # asks: out of reach, a hold of 1 s
+        for channel in range(2, 200):  # a flood within the hold: closed without asking
+            relay.feed(channel, IDENTITIES)
+        await asyncio.sleep(0.05)
+        assert recorder.asked == [first.item_id]
+        now[0] = 1.0
+        relay.feed(300, IDENTITIES)  # the hold passed: asks, out of reach again - a hold of 2 s
+        relay.feed(301, IDENTITIES)
+        await asyncio.sleep(0.05)
+        now[0] = 2.5  # within the second hold
+        relay.feed(302, IDENTITIES)
+        await asyncio.sleep(0.05)
+        now[0] = 3.0
+        relay.feed(303, IDENTITIES)  # allowed: served
         relay.end()
         await settle(agents)
 
     run(body)
-    assert frames_of(relay.written)[0] == (1, b"")
-    assert [channel for channel, _payload in frames_of(relay.written)] == [1, 1, 2]
-    assert recorder.rows[0]["detail"]["connections"] == 3
+    answers = frames_of(relay.written)
+    assert [channel for channel, payload in answers if payload] == [303]
+    assert [channel for channel, payload in answers if not payload] == [*range(1, 200), 300, 301, 302]
+    assert recorder.asked == [first.item_id] * 3
     assert recorder.rows[0]["detail"]["result"] == "ended"
+    assert first.private is None  # dropped at the end only
+
+
+def test_a_hub_out_of_reach_with_retry_after_holds_for_that_time() -> None:
+    """Review of #921: the hub's `Retry-After` of a `429` or `5xx` decides the hold instead of the backoff."""
+    now = [0.0]
+    recorder, relay = Recorder(["hub_unreachable", None], retry_after=7), FakeRelay()
+    first = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [first], clock=lambda: now[0], backoff=steady)
+        relay.feed(1, IDENTITIES)
+        await asyncio.sleep(0.05)
+        now[0] = 6.9
+        relay.feed(2, IDENTITIES)  # the backoff alone would have asked again: the hub said 7 s
+        await asyncio.sleep(0.05)
+        now[0] = 7.0
+        relay.feed(3, IDENTITIES)
+        relay.end()
+        await settle(agents)
+
+    run(body)
+    assert [(channel, bool(payload)) for channel, payload in frames_of(relay.written)] == [
+        (1, False),
+        (2, False),
+        (3, True),
+    ]
+    assert recorder.asked == [first.item_id] * 2
 
 
 @pytest.mark.parametrize(

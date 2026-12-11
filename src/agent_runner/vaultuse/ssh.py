@@ -211,6 +211,8 @@ class Key:
     VM of the session alone (ADR-904 decision 9, `SESSION_VM`)."""
     valid_seconds: int = 0
     """The hub's answer: how long its decision on the key holds before the device asks again (`valid_seconds`)."""
+    retry_after: int | None = None
+    """The hub's `Retry-After` seconds of its last answer when it could not be reached (`429`, `5xx`), else None."""
 
     def forget(self) -> None:
         """Drop the private key (the job ended, or the hub refused the item)."""
@@ -307,8 +309,12 @@ async def still_allowed(context: Any, session_id: str, key: Key, *, own_vm: bool
     `not_found`, `hub_unreachable`, ...), `decision_missing` for an answer without `valid_seconds`, or `session_vm` when
     the answer says `session_vm_only` (the owner switched the release to a confirmation per session during the job) and
     the job does not run in a work VM of scope `session` of this session (`own_vm` false)."""
+    key.retry_after = None
     try:
         answer = await item.ask(context, session_id, key.item_id, TOOL, WORDS)
+    except item.Unreachable as unreachable:
+        key.retry_after = unreachable.retry_after
+        return unreachable.code
     except CheckFailed as refused:
         return refused.code
     only, valid = answer.get("session_vm_only") is True, valid_seconds(answer)

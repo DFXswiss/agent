@@ -22,7 +22,10 @@ missing confirmation takes effect at the first message after the validity, also 
 no key is left the forwarding ends (`refused`). An answer that now says `session_vm_only` (the owner switched the
 release to a confirmation per session) drops the key like a refusal unless the job runs in a work VM of scope
 `session` of its session (`Forwarding.own_vm`). A hub that cannot be reached serves that connection no key (it is
-closed) and keeps the keys.
+closed) and keeps the keys; until the hub's `Retry-After` of a `429` or `5xx` has passed - without one, the transport
+backoff of the sync client (`agent_runner.sync.backoff.Backoff`, 1 s doubling to 30 s) - every new connection and every
+message of an open connection that would ask the hub is closed without asking it, so a loop in the VM cannot drive the
+hub while it fails.
 
 **The end, on every path.** The forwarding ends when the helper's stream ends - `ended` when the job reached its end
 (the relay stops by itself; asked from the VM, `Link.job_over`), `stopped` when it did not or the VM no longer answers
@@ -45,6 +48,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_runner.sync.backoff import Backoff
 from agent_runner.vaultuse import ssh
 from agent_runner.workvm import jobs
 from agent_runner.workvm.jobs import WorkVmError
@@ -92,6 +96,8 @@ class Link:
     """Whether the job reached its end (VM, job); False also for a VM that no longer answers. None: not known, the end
     of the relay's stream counts as the job's end."""
     clock: Callable[[], float] = time.monotonic
+    backoff: Callable[[], Backoff] = Backoff
+    """The transport backoff of a forwarding while the hub cannot be reached (`agent_runner.sync.backoff`)."""
 
 
 def _no_log(_line: str) -> None:
@@ -143,6 +149,10 @@ class Forwarding:
         self.connections = 0
         self.valid_until: float | None = None
         """Until when the hub's last decision on the keys holds (`Link.clock`); None: ask at the next message."""
+        self.hold_until: float | None = None
+        """After the hub could not be reached: until when no message asks it again (its `Retry-After`, else the
+        transport backoff); None: no hold."""
+        self.backoff = link.backoff()
         self.own_vm = vm.scope == "session" and vm.session_id == session.id
         """The job runs in a work VM of scope `session` of its session (the hub's `session_vm_only`)."""
         self.result: str | None = None
@@ -216,10 +226,15 @@ class Forwarding:
     async def _decided(self, channel: int) -> bool:
         """Whether a message of the connection may be answered: the hub's last decision on the keys is still valid
         (`valid_seconds` of its answers), or the hub decides each key again now - a refusal drops the key, no key left
-        ends the forwarding (`refused`), a hub out of reach closes the connection (False)."""
+        ends the forwarding (`refused`), a hub out of reach closes the connection (False) and holds every further
+        question until `hold_until` (its `Retry-After`, else the transport backoff): within the hold a message is
+        refused without asking the hub."""
         now = self.link.clock()
         if self.valid_until is not None and now < self.valid_until:
             return True
+        if self.hold_until is not None and now < self.hold_until:
+            await self._send(channel, b"")
+            return False
         unreachable = False
         for key in [key for key in self.keys if key.private is not None]:
             code = await self.link.allowed(self.context, self.session.id, key, own_vm=self.own_vm)
@@ -234,8 +249,12 @@ class Forwarding:
             return False
         if unreachable:
             self.valid_until = None
+            waits = [key.retry_after for key in usable if key.retry_after is not None]
+            self.hold_until = now + (max(waits) if waits else self.backoff.next())
             await self._send(channel, b"")
             return False
+        self.hold_until = None
+        self.backoff.reset()
         self.valid_until = now + min(key.valid_seconds for key in usable)
         return True
 

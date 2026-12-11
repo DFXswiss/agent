@@ -286,7 +286,10 @@ on, no host key or alias names in public repositories.
 - **Bounded from inside the VM.** At most 64 agent connections of a job are open at once (`sshagent.MAX_CHANNELS`,
   the helper's `AGENT_CLIENTS`; a further one is closed at once without asking the hub), each message at most 256 KiB,
   at most 16 binds per connection, each session ID at most 128 bytes (`ssh.MAX_BINDS`, `ssh.MAX_SESSION_ID`, OpenSSH's
-  own bounds), and a flood of connections asks the hub at most once per key while its decision holds. At most 8
+  own bounds), and a flood of connections asks the hub at most once per key while its decision holds. After the hub
+  could not be reached, the forwarding holds every further question - new connections and messages of open ones are
+  closed without asking - until the hub's `Retry-After` of a `429` or `5xx` has passed, without one for the transport
+  backoff of the sync client (`agent_runner.sync.backoff.Backoff`, 1 s doubling to 30 s, ADR-820 section 3.2). At most 8
   forwardings run at once in one VM (`sshagent.MAX_PER_VM`, a bound of the device's own relay processes); a further
   job with SSH keys is refused before the hub is asked (`manager.SSH_FULL`).
 - **The owner's hosts (field `hosts`, optional).** An item may name the hosts its key signs in to, as known_hosts lines

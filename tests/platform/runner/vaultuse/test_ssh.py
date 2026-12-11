@@ -206,6 +206,30 @@ def test_a_refusal_after_an_opened_key_drops_that_key(store_dsn: str, monkeypatc
     run(store_dsn, run_it)
 
 
+def test_a_hub_out_of_reach_leaves_its_retry_after_with_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #921: the re-check keeps the hub's `Retry-After` of a `429` or `5xx` with the key (the forwarding holds
+    for it); an answer of the hub clears it."""
+    found = key(ed25519.Ed25519PrivateKey.generate())
+    answers: list[Any] = [item.Unreachable(9), item.Unreachable(), {"valid_seconds": 5}]
+
+    async def ask(*_args: Any) -> dict[str, Any]:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return dict(answer)
+
+    monkeypatch.setattr(item, "ask", ask)
+
+    async def body() -> list[tuple[str | None, int | None]]:
+        seen = []
+        for _ in range(3):
+            code = await ssh.still_allowed("ctx", SESSION, found, own_vm=True)
+            seen.append((code, found.retry_after))
+        return seen
+
+    assert asyncio.run(body()) == [("hub_unreachable", 9), ("hub_unreachable", None), (None, None)]
+
+
 def test_an_answer_without_its_validity_opens_no_key(store_dsn: str) -> None:
     """Review 2 of #921: the hub's answer for the tool `ssh` says how long its decision holds (`valid_seconds`); without
     it the device forwards nothing and says so (`decision_missing`), also for a key opened before in the same job."""
