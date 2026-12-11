@@ -152,11 +152,18 @@ gate on that: the fault is older than the change, the reachability is not. Say
 which of the two you are gating on, because they are fixed differently — the
 author can undo the exposure without owning the fault.
 
+A pre-existing bug falls under rule 5 of the A38 pull request quality rules: the
+review reports it with its place and evidence, and decides in writing whether
+it is fixed in this pull request or deferred, with the reason under `Set aside:`.
+A bug left neither fixed nor granted a deferral is a defect.
+
 ## Coverage, handbook, contributing
 
 `coverage_ok` and `handbook_ok`: `ja` / `nein` / `n_a` only from the **target
 repository’s** written rules, with evidence. `n_a` only when that repository
-does not have the requirement.
+does not have the requirement. In a repository that adopts A38, the A38 pull
+request quality rules count as its written rules, so rule 2 sets the coverage
+requirement there.
 
 `contributing_ok` after the gates. `deviation_declared` and
 `deviation_granted` are separate. An undeclared or ungranted break stays
