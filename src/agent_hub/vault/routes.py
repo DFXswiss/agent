@@ -7,7 +7,7 @@
 | `PUT /v1/vault/items/{id}` | `user`: a version of an item in a collection the caller writes (`store.put_item`) |
 | `PUT /v1/vault/items/{id}/policy` | `user`: the policy of an item the caller writes (`store.set_policy`) |
 | `POST /v1/vault/items/{id}/revoke` | `user`: the revocation of an item the caller writes (`store.revoke`) |
-| `POST /v1/device/vault/items/{id}/use` | `device`: the sealed record for one task and tool (`store.use`) |
+| `POST /v1/device/vault/items/{id}/use` | `device:session`: the record for a session's task and tool (`store.use`) |
 
 Every answer carries only ciphertext and routing metadata (ADR-003). A refused use is audited before the refusal
 (`403 forbidden` with `detail.reason`), so the audit keeps it although the answer is an error.
@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.credentials.routes import user_author
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -71,7 +72,7 @@ class UseBody(BaseModel):
     """Body of `POST /v1/device/vault/items/{id}/use`."""
 
     model_config = ConfigDict(extra="forbid")
-    task_id: Uuid
+    session_id: Uuid
     tool: Tool
 
 
@@ -162,14 +163,21 @@ async def post_revoke(context: Context, principal: CurrentPrincipal, id: str, bo
     return {"revoked_at": await _in_transaction(context, work)}
 
 
-@router.post("/v1/device/vault/items/{id}/use", auth="device", right="device")
+@router.post("/v1/device/vault/items/{id}/use", auth="device", right="device:session")
 async def post_use(context: Context, principal: ActiveDevice, id: str, body: UseBody) -> dict[str, Any]:
     device, item_id, now = device_id(principal), _path(id), context.clock()
     root_key = context.config.platform_root_key
 
     def work(connection: Any) -> tuple[store.Item, str | None]:
         return store.use(
-            connection, item_id, device=device, task_id=UUID(body.task_id), tool=body.tool, now=now, root_key=root_key
+            connection,
+            item_id,
+            view=device_view(connection, device, root_key),
+            device=device,
+            session_id=body.session_id,
+            tool=body.tool,
+            now=now,
+            root_key=root_key,
         )
 
     item, reason = await _in_transaction(context, work)

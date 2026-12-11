@@ -27,13 +27,15 @@ named task must belong to a named workgroup (`request_invalid`).
 
 **Revocation** (`revoke`): a mark, never a delete (E-66); from then on no device gets the record and no write is taken.
 
-**Use** (`use`, ADR-101 decision 2): a device asks for an item for one task and one tool. It gets the sealed record
-only when it holds the collection's key (personal: `credentials.eligibility.holds`; workgroup: assigned to it;
-organization: a device of it) and serves the task (a session of the task on the device that has not ended,
-`serves`) - otherwise, like an unknown task or item, `404 not_found` - and `refusal` finds nothing: `revoked`,
-`expired`, `workgroup`, `task`, `tool` or `owner` (a personal item serves only its owner's tasks, and only while the
-owner has access to the task's workgroup now, E-72 point 1B). Every use is audited as `vault.use` with the tool and,
-for a refusal, its reason - never content.
+**Use** (`use`, ADR-101 decision 2): a device asks for an item for one of its sessions and one tool (`device:session`).
+The session must be the device's own: `contexts.store.own_session`, at any depth - an unknown session is
+`404 not_found`, a session of another device or in a workgroup the device is not assigned to `403 forbidden` - and it
+must not have ended (`404 not_found`, `session`). The item is asked for the session's task. The device gets the sealed
+record only when it holds the collection's key (personal: `credentials.eligibility.holds`; workgroup: assigned to it;
+organization: a device of it) - otherwise, like an unknown item, `404 not_found` - and `refusal` finds nothing:
+`revoked`, `expired`, `workgroup`, `task`, `tool` or `owner` (a personal item serves only its owner's tasks, and only
+while the owner has access to the task's workgroup now, E-72 point 1B). Every use is audited as `vault.use` with the
+tool and, for a refusal, its reason - never content.
 """
 
 from __future__ import annotations
@@ -49,13 +51,16 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.contexts.store import own_session
 from agent_hub.credentials.eligibility import holds
 from agent_hub.credentials.records import Author, record_json
 from agent_hub.crypto import vault as vault_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.sessions.derive import FINAL
 from agent_hub.wraps.rules import cred_epoch
 
 Connection = psycopg.Connection[Any]
@@ -498,14 +503,20 @@ def refusal(connection: Connection, item: Item, task: Task, tool: str, now: date
     return next((reason for reason, applies in zip(REASONS, found, strict=True) if applies), None)
 
 
-def serves(connection: Connection, device: UUID, task_id: UUID) -> bool:
-    """Whether a session of the task that has not ended runs on the device."""
-    row = connection.execute(
-        "SELECT 1 FROM hub.session WHERE task_id = %s AND device_id = %s AND state NOT IN ('stopped', 'failed')"
-        " LIMIT 1",
-        (task_id, device),
-    ).fetchone()
-    return row is not None
+def session(connection: Connection, view: DeviceView, device: UUID, session_id: str) -> Task:
+    """`device:session`: the task of the device's own session (`own_session`, any depth) that has not ended
+    (`404 not_found`; module docstring)."""
+    found = own_session(connection, view, device, session_id, main=False)
+    row = cast(
+        tuple[str, UUID],
+        connection.execute(
+            "SELECT s.state, t.owner_id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
+            (found.session_id,),
+        ).fetchone(),
+    )
+    if row[0] in FINAL:
+        raise HubError("not_found")
+    return Task(found.task_id, found.org_id, found.wg_id, row[1])
 
 
 def holds_key(connection: Connection, device: UUID, found: Collection, root_key: bytes) -> bool:
@@ -518,19 +529,21 @@ def holds_key(connection: Connection, device: UUID, found: Collection, root_key:
 
 
 def use(
-    connection: Connection, item_id: UUID, *, device: UUID, task_id: UUID, tool: str, now: datetime, root_key: bytes
+    connection: Connection,
+    item_id: UUID,
+    *,
+    view: DeviceView,
+    device: UUID,
+    session_id: str,
+    tool: str,
+    now: datetime,
+    root_key: bytes,
 ) -> tuple[Item, str | None]:
     """The item for one use and the reason of a refusal (None: allowed), audited as `vault.use` (module docstring)."""
-    row = connection.execute("SELECT org_id, wg_id, owner_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
+    task = session(connection, view, device, session_id)
     item = load(connection, item_id)
-    if (
-        row is None
-        or item is None
-        or not holds_key(connection, device, item.collection, root_key)
-        or not serves(connection, device, task_id)
-    ):
+    if item is None or not holds_key(connection, device, item.collection, root_key):
         raise HubError("not_found")
-    task = Task(task_id, row[0], row[1], row[2])
     reason = refusal(connection, item, task, tool, now)
     detail = {"tool": tool} if reason is None else {"tool": tool, "reason": reason}
     _audit(
@@ -545,6 +558,7 @@ def use(
         org_id=task.org_id,
         wg_id=task.wg_id,
         task_id=task.id,
+        session_id=UUID(session_id),
         device_id=device,
     )
     return item, reason

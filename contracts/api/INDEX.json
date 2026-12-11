@@ -4835,7 +4835,7 @@
       "section": "6.1",
       "auth": "device",
       "rights": [
-        "device"
+        "device:session"
       ],
       "path_params": {
         "id": "uuid"
