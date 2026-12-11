@@ -6,7 +6,12 @@ The hub counts what failed to *start* on a device - not what a session or a job 
   did not come up, or the runner set the VM aside) before they ever worked (`first_working_at` NULL);
 - **work VM starts**: sessions with a `workvm.request` operation on the device that ended `failed` with
   `upstream_error` - the runner's answer when the clone, boot or resume of the VM failed
-  (`agent_runner.workvm.manager`, where it also counts the start failure). `workvm_unavailable` does not count: the
+  (`agent_runner.workvm.manager`, where it also counts the start failure), and the runner's operation pipeline's
+  answer to every unexpected error of the work VM executor (`agent_runner.operations.pipeline`: an exception that is
+  no `OperationFailed`, for example `workvm_gone` when the scope's VM was found `starting` or being deleted). Both
+  count on purpose: either way the device did not give the session the work VM it asked for, the code cannot tell
+  them apart, and since a session counts once, a device is excluded only when three sessions met it within the
+  window. `workvm_unavailable` does not count: the
   runner answers it when it started nothing (work VMs not switched on, image or boundary not ready, the volume
   away), and also to a resume whose start failed while the volume of the slot homes was away or its instance could
   not be confirmed gone - then it keeps the VM stopped with its disk (`_start_stopped`, `_resume_held`). Both are a
@@ -40,7 +45,8 @@ Connection = psycopg.Connection[Any]
 START_CAUSES = ("vm_start_failed", "sandbox_failed", "agent_start_failed", "guest_unreachable", "vm_set_aside")
 """Session failure reasons of a start that did not come up (`contracts/enums/session-failure-reasons.json`)."""
 WORKVM_START_FAILED = "upstream_error"
-"""The error code of a `workvm.request` whose VM the runner tried and failed to start (module docstring)."""
+"""The error code of a `workvm.request` whose VM the runner tried and failed to start, or whose executor failed
+unexpectedly (module docstring)."""
 START_WINDOW_SECONDS = 1800
 """How far back start failures count: long enough for a device that keeps failing, short enough for one that was
 repaired to take work again by itself."""

@@ -458,7 +458,9 @@ another device's do not** (rule E-78 point 6, `agent_hub.scheduler.health`): a d
 failures in the last 30 minutes - main or child sessions that ended `failed` with `vm_start_failed`, `sandbox_failed`,
 `agent_start_failed`, `guest_unreachable` or `vm_set_aside` before they ever worked, and sessions with a
 `workvm.request` operation on the device that failed `upstream_error` (the runner's answer when the clone, boot or
-resume of the work VM failed; `workvm_unavailable` does not count - the answer when it started nothing because work
+resume of the work VM failed, and its operation pipeline's answer to every unexpected error of the work VM executor,
+for example `workvm_gone` when the scope's VM was found starting or being deleted - both count: the device did not
+give the session its work VM; `workvm_unavailable` does not count - the answer when it started nothing because work
 VMs are not switched on, not ready or their volume is away, and to a resume whose start failed while that volume was
 away or its instance could not be confirmed gone, which keeps the VM stopped with its disk; the runner's own alert
 `agent-runner-vm-start-failed` fires on that one); each session counts once, so a session that asks

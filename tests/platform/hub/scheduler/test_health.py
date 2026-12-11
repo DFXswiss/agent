@@ -293,6 +293,58 @@ def test_the_counted_code_is_what_the_runner_answers_for_a_failed_work_vm_start(
     assert health.WORKVM_START_FAILED != "workvm_unavailable"
 
 
+RUNNER_PIPELINE = ROOT / "src" / "agent_runner" / "operations" / "pipeline.py"
+RUNNER_ERRORS = ROOT / "src" / "agent_runner" / "workvm" / "jobs.py"
+
+
+def _raised_codes(function: ast.AST, name: str) -> set[str]:
+    return {
+        str(node.exc.args[0].value)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Raise)
+        and isinstance(node.exc, ast.Call)
+        and ast.unparse(node.exc.func) == name
+        and node.exc.args
+        and isinstance(node.exc.args[0], ast.Constant)
+    }
+
+
+def test_an_unexpected_error_of_the_work_vm_executor_counts_too() -> None:
+    """The decision pinned to the runner's code: the operation pipeline answers every executor exception that is no
+    `OperationFailed` with `health.WORKVM_START_FAILED`, and the work VM manager's `ensure_running` raises such an
+    exception (`WorkVmError("workvm_gone")`) when the scope's VM is starting or being deleted. Such a request counts
+    as a start failure of the device on purpose (module docstring of `agent_hub.scheduler.health`); a runner that
+    answers it with a code of its own makes this test fail, and the decision is taken again."""
+    pipeline = ast.parse(RUNNER_PIPELINE.read_text(encoding="utf-8"))
+    generic = [
+        handler
+        for handler in ast.walk(pipeline)
+        if isinstance(handler, ast.ExceptHandler)
+        and handler.type is not None
+        and ast.unparse(handler.type) == "Exception"
+        and any(
+            isinstance(node, ast.Call)
+            and ast.unparse(node.func) == "OperationFailed"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == health.WORKVM_START_FAILED
+            for node in ast.walk(handler)
+        )
+    ]
+    assert generic, "the pipeline no longer answers an unexpected executor error with the counted code"
+    manager = ast.parse(RUNNER_WORKVM.read_text(encoding="utf-8"))
+    [ensure] = [
+        node
+        for node in ast.walk(manager)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == "ensure_running"
+    ]
+    assert _raised_codes(ensure, "WorkVmError") == {"workvm_gone"}
+    assert _raised_codes(ensure, "OperationFailed") == set()
+    errors = ast.parse(RUNNER_ERRORS.read_text(encoding="utf-8"))
+    [error_class] = [node for node in ast.walk(errors) if isinstance(node, ast.ClassDef) and node.name == "WorkVmError"]
+    assert "OperationFailed" not in {ast.unparse(base) for base in error_class.bases}
+
+
 def test_a_failed_work_vm_start_counts_for_the_device_of_the_operation(two: Desk) -> None:
     """The operation's own device counts (not where its session is now), once per session: a session whose work VM
     failed to start three times counts once. A request the runner answered without starting anything

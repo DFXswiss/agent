@@ -267,7 +267,8 @@ smallest ID, so mostly on the device it had just failed on.
   a strained or failing device eligible (`agent_hub.scheduler.health.avoided`, `core.choose(avoid=...)`, the log line
   ends with `avoided=<device>`); with no other eligible device it takes the same device again rather than waiting.
 - A device with three or more sessions whose start failed (a start cause before they worked, or a work VM request
-  that failed `upstream_error`, the runner's answer to a failed clone, boot or resume - not `workvm_unavailable`,
+  that failed `upstream_error`, the runner's answer to a failed clone, boot or resume and to any unexpected error of
+  its work VM executor (both: the device did not give the session its work VM) - not `workvm_unavailable`,
   its answer when it started nothing or kept a VM whose resume failed stopped because its volume was away or its
   instance could not be confirmed gone; each session once) in the last 30 minutes takes no new session while another
   eligible device has fewer than three (`03-api.md` §4.6.2 point 8); the hub's textfile reports the count per device and the

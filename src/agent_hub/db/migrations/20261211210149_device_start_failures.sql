@@ -2,9 +2,10 @@
 --
 -- `agent_hub.scheduler.health` counts, per candidate device and within the last 30 minutes, the sessions that ended
 -- `failed` with a start cause before they ever worked and the sessions whose `workvm.request` failed `upstream_error`
--- (the runner's answer when the clone, boot or resume of a work VM failed). It runs on every placement
--- (`agent_hub.scheduler.load.candidates`) and every minute in the hub's textfile job; the hub keeps every row
--- (KONZEPT E-66), so both counts read through these partial indexes only the failures of a device in the window.
+-- (the runner's answer when the clone, boot or resume of a work VM failed, or its executor failed unexpectedly). It
+-- runs on every placement (`agent_hub.scheduler.load.candidates`) and every minute in the hub's textfile job; the
+-- hub keeps every row (KONZEPT E-66), so both counts read through these partial indexes only the failures of a device
+-- in the window.
 
 CREATE INDEX session_start_failed ON hub.session (device_id, ended_at)
   WHERE state = 'failed' AND first_working_at IS NULL;
