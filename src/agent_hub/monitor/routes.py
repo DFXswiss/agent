@@ -9,9 +9,10 @@
 | `PUT /v1/device/tasks/{task}/monitor/wakes/{wake}` | `device:wg`: the wake was delivered to the session |
 
 A person's read writes nothing: a task whose mode is on and that has no row yet is shown with the defaults
-(`store.virtual`). A person's write takes the row (`store.ensure`). Every change is audited (`monitor.update`,
-`monitor.state`, `monitor.wake`) and the notices it wrote go to the owner's browsers and installed apps after the
-commit; a write that ordered something tells the devices concerned (`reconcile {}`).
+(`store.virtual`). A person's write takes the row (`store.ensure`) only while the monitor may run (`store.active`:
+the mode on, the task not closed); otherwise it is `409 conflict` `monitor_off` and writes nothing. Every change is
+audited (`monitor.update`, `monitor.state`, `monitor.wake`) and the notices it wrote go to the owner's browsers and
+installed apps after the commit; a write that ordered something tells the devices concerned (`reconcile {}`).
 """
 
 from __future__ import annotations
@@ -175,9 +176,10 @@ async def put_task_monitor(
 
     def work(connection: Any) -> tuple[dict[str, Any], list[Notification], Effects]:
         row = task_for_write(connection, user, task_id)
+        # a monitor that may not run (the mode off, the task closed) takes no change and no record
+        if not store.active(connection, row):
+            raise HubError("conflict", detail={"reason": store.MONITOR_OFF})
         monitor = store.ensure(connection, row, now)
-        if monitor is None or not modes.is_on(connection, task_id, store.MODE):
-            raise HubError("conflict", detail={"reason": "monitor_off"})
         _monitor, notices = store.update(connection, row, monitor, changes, user=user, now=now)
         effects = Effects()
         _frame(effects, store.changed_frame(connection, row, monitor.state))

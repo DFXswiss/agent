@@ -688,6 +688,26 @@ def test_closing_the_task_ends_the_monitor_and_reopening_gives_it_back(ops: Ops,
     assert _monitor_frames(published, paused)[-1] == "paused"
 
 
+def test_a_closed_tasks_monitor_takes_no_change(ops: Ops) -> None:
+    virtual, _virtual = _on(ops)  # the mode on, no record yet
+    paused, _paused = _on(ops)
+    assert _put(ops, paused, {"paused": True}).status_code == 200
+    updates = len(audit_rows(ops.desk, "monitor.update"))
+    for task in (virtual, paused):
+        closed = ops.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"})
+        assert closed.json()["task"]["state"] == "closed"
+        for body in ({"paused": True}, {"paused": False}, {"interval_s": 300}):
+            refused = _put(ops, task, body)
+            assert (refused.status_code, refused.json()["detail"]) == (409, {"reason": "monitor_off"})
+    # nothing written: no record for the task without one, the paused record as it was, no audit row
+    assert ops.desk.rows("SELECT count(*) FROM hub.monitor WHERE task_id = %s", virtual) == [(0,)]
+    assert _state(ops, paused) == ("paused", "person")
+    [interval] = ops.desk.rows("SELECT interval_s FROM hub.monitor WHERE task_id = %s", paused)
+    assert interval == (rules.DEFAULT_INTERVAL_S,)
+    assert len(audit_rows(ops.desk, "monitor.update")) == updates
+    assert audit_rows(ops.desk, "monitor.state")[-1][3]["state"] == "paused"
+
+
 def test_a_stale_monitor_that_fails_is_degraded(ops: Ops) -> None:
     now = _now(ops)
     task, _session = _on(ops)

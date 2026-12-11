@@ -154,27 +154,26 @@ def virtual(task: TaskRow, now: datetime) -> Monitor:
     )
 
 
-def ensure(connection: Connection, task: TaskRow, now: datetime) -> Monitor | None:
-    """The task's monitor row, written with the defaults while the mode is on and none exists (module docstring);
-    None for a task that never had the mode on."""
-    if modes.is_on(connection, task.id, MODE):
-        connection.execute(
-            "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
-            " daily_cost_cap_micro_usd, state_at, created_at, updated_at) VALUES (%s, %s, %s, 'running', %s, %s, %s,"
-            " %s, %s, %s) ON CONFLICT (task_id) DO NOTHING",
-            (
-                task.id,
-                task.org_id,
-                task.wg_id,
-                rules.DEFAULT_INTERVAL_S,
-                rules.DEFAULT_WAKES_PER_HOUR,
-                rules.DEFAULT_COST_CAP_MICRO_USD,
-                now,
-                now,
-                now,
-            ),
-        )
-    return load(connection, task.id, lock=True)
+def ensure(connection: Connection, task: TaskRow, now: datetime) -> Monitor:
+    """The task's monitor row, locked, written with the defaults when none exists (module docstring); the caller checked
+    that the monitor may run (`active`), so a monitor that may not run never gets a record by a write."""
+    connection.execute(
+        "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
+        " daily_cost_cap_micro_usd, state_at, created_at, updated_at) VALUES (%s, %s, %s, 'running', %s, %s, %s,"
+        " %s, %s, %s) ON CONFLICT (task_id) DO NOTHING",
+        (
+            task.id,
+            task.org_id,
+            task.wg_id,
+            rules.DEFAULT_INTERVAL_S,
+            rules.DEFAULT_WAKES_PER_HOUR,
+            rules.DEFAULT_COST_CAP_MICRO_USD,
+            now,
+            now,
+            now,
+        ),
+    )
+    return cast(Monitor, load(connection, task.id, lock=True))
 
 
 def _time(value: datetime | None) -> str | None:
