@@ -11,6 +11,10 @@ Producer: the guest; consumer: the runner (`src/agent_guest/contract_changes/CON
 - `guest/journal/record.json` `guest.error` codes: `context_overflow` - the provider refused a model request of the
   session because its prompt is too long for the model's context window. It reaches the task as `session.error` (web
   text in `guest-error.*.json`). An older runner records the code only in its log.
+- `guest/journal/record.json` `usage`: the new optional `context_answered` (`true` only) - the session's first accepted
+  request of the agent's own loop (it carries tools, outside the compaction window) since the guest's API process
+  started and since the session's last `context_overflow`: the conversation fit again. An older runner ignores it.
+  Fixtures: `fixtures/guest/journal/usage/{valid/context-answered,invalid/context-answered-false}`.
 - `common.json#/$defs/session_failure_reason`, which the guest contracts reference: the new value below. The guest
   never reports it.
 
@@ -22,6 +26,7 @@ Producer: the runner; consumer: the hub.
   (group `runner`), `audit/session.context_fact.json`: the action `session.context_fact {fact, at}`, `fact` one of
   `overflow` (the guest error above), `compaction_started` / `compaction_finished` (a `session.hook` record of
   `PreCompact` / `PostCompact`), `turn_failed` / `turn_finished` (a `session.state idle` with / without `stop_error`),
+  `answered` (a `usage` with `context_answered`; fixture `fixtures/audit/session.context_fact/valid/answered`),
   `at` the time of the guest's record, by which the hub orders the facts. Never a message or content. An older hub rejects that one item (`outbox.rejected`); nothing else changes. Fixtures:
   `fixtures/audit/session.context_fact/`, `fixtures/outbox/audit/{valid/context-fact,invalid/context-fact-message}`.
 

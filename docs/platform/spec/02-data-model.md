@@ -156,7 +156,7 @@ The hub serves `outcome` and `outcome_at` on every link row and counts a task's 
 
 The facts of a conversation that no longer fits (ADR-064 section 1a, hub migration
 `20261210234751_context_overflow_fallback`): `session.overflow_at`, `compaction_started_at`, `compaction_finished_at`,
-`turn_failed_at` and `turn_finished_at` (timestamptz, nullable) - the newest guest time (`at`) of each fact of the audit
+`turn_failed_at`, `turn_finished_at` and `answered_at` (timestamptz, nullable) - the newest guest time (`at`) of each fact of the audit
 `session.context_fact`, and `context_fact_received_at`, the hub's receive time of the newest report; the audit rows
 keep every report. `agent_hub.sessions.overflow` ends a session from them.
 

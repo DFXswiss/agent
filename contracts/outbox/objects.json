@@ -4141,7 +4141,8 @@
                     "compaction_started",
                     "compaction_finished",
                     "turn_failed",
-                    "turn_finished"
+                    "turn_finished",
+                    "answered"
                   ]
                 },
                 "at": {

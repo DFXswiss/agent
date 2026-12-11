@@ -6,8 +6,9 @@ compact it, and every later turn - and every new session of the task, which rest
 the facts of its guest (audit `session.context_fact`, stored on the session row by `agent_hub.contexts.outbox` with the
 time of the guest's record, so they are ordered as the guest saw them, also when one push carries several) - the
 provider refused a request as too long (`overflow_at`), a compaction started (`compaction_started_at`) or finished
-(`compaction_finished_at`), a turn failed (`turn_failed_at`) or finished without a failure (`turn_finished_at`) - and
-the hub's receive time of the newest of them (`context_fact_received_at`).
+(`compaction_finished_at`), a turn failed (`turn_failed_at`) or finished without a failure (`turn_finished_at`), the
+provider accepted a request of the agent's own loop again (`answered_at`: the first such answer after an overflow or a
+restart of the guest's API process) - and the hub's receive time of the newest of them (`context_fact_received_at`).
 
 `run(context)` (job `sessions.overflow`, every `INTERVAL_SECONDS` of `agent_hub.failover.jobs`) ends a session that
 
@@ -15,10 +16,13 @@ the hub's receive time of the newest of them (`context_fact_received_at`).
 - had an overflow and its newest turn end is a failure (`turn_failed_at` set, `turn_finished_at` absent or older).
   The failed turn may be older than the newest overflow: the agent program compacts after the failed turn, and when
   the provider refuses its summary request as too long as well, the gateway reports a newer overflow without a new
-  turn end and without `PostCompact` - that conversation cannot be compacted,
-- has no compaction that finished after the newest overflow (`compaction_finished_at` absent or older) and no turn
-  that finished without a failure after it (`turn_finished_at` absent or older: the agent program got past that
-  overflow, so a later unrelated failed turn - a rate limit days later - ends nothing), and
+  turn end and without `PostCompact` - that conversation cannot be compacted. That failed turn end is at most
+  `TURN_SPAN_SECONDS` after the newest overflow: a turn that fails much later failed for another reason,
+- has no compaction that finished after the newest overflow (`compaction_finished_at` absent or older), no turn
+  that finished without a failure after it (`turn_finished_at` absent or older) and no accepted request of the agent's
+  own loop after it (`answered_at` absent or older): the agent program got past that overflow - a request refused as
+  too long that the agent program retried smaller ("input length and max_tokens exceed context limit"), a too-long
+  side request - so a later unrelated failure of that turn, or a rate limit days later, ends nothing, and
 - got no fact for `GRACE_SECONDS` by the hub's clock (`context_fact_received_at`): the agent program compacts by itself
   right after such a turn ("Prompt is too long", then `PreCompact`, its summary request in the compaction window of the
   guest's gateway, `PostCompact`), and a compaction that finishes in time leaves the session alone - the next turn fits
@@ -64,11 +68,17 @@ to a few minutes."""
 INTERVAL_SECONDS = 30.0
 """How often `run` looks (`agent_hub.failover.jobs`)."""
 RECONCILE_HINT = "reconcile"
+TURN_SPAN_SECONDS = 600
+"""The longest a failed turn end may come after the newest overflow and still count as its consequence (by the guest's
+times): the turn the provider refused as too long ends within seconds (`StopFailure`); a turn that fails much later
+failed for another reason (module docstring)."""
 DUE_SQL = (
     "s.state = 'idle' AND s.overflow_at IS NOT NULL AND s.turn_failed_at IS NOT NULL"
     " AND (s.turn_finished_at IS NULL OR s.turn_finished_at < s.turn_failed_at)"
+    f" AND s.turn_failed_at <= s.overflow_at + interval '{TURN_SPAN_SECONDS} seconds'"
     " AND (s.compaction_finished_at IS NULL OR s.compaction_finished_at < s.overflow_at)"
     " AND (s.turn_finished_at IS NULL OR s.turn_finished_at < s.overflow_at)"
+    " AND (s.answered_at IS NULL OR s.answered_at < s.overflow_at)"
     " AND s.context_fact_received_at <= %s"
 )
 """SQL over `hub.session s`: the session's conversation stays too long (module docstring); the parameter is

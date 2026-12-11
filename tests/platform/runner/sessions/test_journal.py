@@ -700,6 +700,34 @@ def test_the_facts_of_a_conversation_that_no_longer_fits_reach_the_hub(rig: Rig)
     run(rig, body)
 
 
+def test_an_answer_after_an_overflow_is_the_fact_answered(rig: Rig) -> None:
+    """Review finding: a `usage` with `context_answered` (the gateway's first accepted request of the agent's loop after
+    an overflow) becomes the fact `answered` with the record's time; a `usage` without it sends no fact."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        usage = {
+            "request_id": "r",
+            "model": "deepseek/deepseek-v4.1-flash-1017",
+            **dict.fromkeys(usage_module.USAGE_COUNTS, 0),
+            "context_window_tokens": 1,
+            "request_bytes": 0,
+            "response_bytes": 0,
+            "status": 200,
+        }
+        found.guest.emit(sid, "usage", usage)
+        found.guest.emit(sid, "usage", {**usage, "request_id": "s", "context_answered": True})
+        await consume(found, reader)
+        assert reader.skipped == 0, found.lines
+        facts = [item for item in await found.of_kind("audit") if item["action"] == "session.context_fact"]
+        assert [fact["detail"]["fact"] for fact in facts] == ["answered"]
+        assert facts[0]["detail"]["at"] == found.guest.records[-1].ts
+        assert (facts[0]["session_id"], facts[0]["result"]) == (sid, "ok")
+
+    run(rig, body)
+
+
 def test_a_normal_turn_end_is_the_fact_turn_finished(rig: Rig) -> None:
     """A turn that ends without an error tells the hub that the session got past an earlier overflow."""
 

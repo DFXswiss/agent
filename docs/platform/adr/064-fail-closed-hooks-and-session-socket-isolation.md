@@ -90,16 +90,21 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
   `guest.error context_overflow` for a provider answer that says the prompt exceeds the context window (section 5;
   the wordings of the Anthropic API and the subscriptions, "prompt is too long", "exceed context limit", and of
   OpenRouter, "maximum context length is"); the hooks journal `PreCompact`, `PostCompact` and the turn's
-  `StopFailure` (or `Stop`). The runner carries these facts as the audit `session.context_fact {fact, at}` (`overflow`,
-  `compaction_started`, `compaction_finished`, `turn_failed`, `turn_finished`; `at` the time of the guest's record);
+  `StopFailure` (or `Stop`); the `usage` of the session's first accepted request of the agent's own loop (it carries
+  tools, outside the compaction window) after each overflow and after the start of the guest's API process carries
+  `context_answered` - the conversation fit again (a request the client retried smaller, a too-long side request).
+  The runner carries these facts as the audit `session.context_fact {fact, at}` (`overflow`, `compaction_started`,
+  `compaction_finished`, `turn_failed`, `turn_finished`, `answered`; `at` the time of the guest's record);
   the hub stores each fact's guest time on the session row - so the facts keep the guest's order, also when one push
   carries several, and a late report of an older time never replaces a newer one - and its own receive time of the
   newest report.
 - The hub decides (`agent_hub.sessions.overflow`, job every 30 s): a session that is `idle`, had an overflow and whose
   newest turn end is a failure (that failed turn may be older than the newest overflow: when the provider refuses the
   client's summary request as too long as well, the gateway reports a newer overflow, and no `PostCompact` and no new
-  turn end follow), no compaction and no turn without a failure that finished after its newest overflow (the client
-  got past it, so a later unrelated failure such as a rate limit days later ends nothing), and from which no fact
+  turn end follow; a failed turn end more than 600 s after the newest overflow failed for another reason), no
+  compaction, no turn without a failure and no accepted request of the agent's own loop (`answered`) after its newest
+  overflow (the client got past it, so a later unrelated failure of that turn, or a rate limit days later, ends
+  nothing), and from which no fact
   reached the hub for 600 s by the hub's clock, is ended `failed` with the reason `context_overflow` (actor the hub, its
   device told to reconcile). The grace lets the client compact after the failed turn, which it does: a compaction that
   finishes in time leaves the session alone. `context_overflow` is a cause of the automatic attempt (ADR-371), which

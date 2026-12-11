@@ -138,6 +138,38 @@ def test_a_compaction_that_finished_after_a_second_overflow_leaves_the_session_a
     assert run(desk) == 0
 
 
+def test_an_answer_after_the_overflow_ends_nothing_later(desk: Desk) -> None:
+    """Review finding: the provider refused one request as too long (a side request, or one the agent program retried
+    smaller), then accepted the agent's next request (`answered`) - no compaction, no turn end in between - and that
+    turn failed later for another reason. The conversation fit again: nothing is ended. A newer overflow counts
+    again."""
+    _task, first, at = too_long(desk)
+    facts(desk, first, answered_at=at + timedelta(seconds=2), turn_failed_at=at + timedelta(seconds=90))
+    desk.hub.clock.advance(GRACE * 3)
+    keep_online(desk)
+    assert run(desk) == 0
+    later = at + timedelta(seconds=120)
+    facts(desk, first, overflow_at=later, turn_failed_at=later + timedelta(seconds=1))
+    desk.hub.clock.advance(GRACE + 1)
+    keep_online(desk)
+    assert run(desk) == 1
+
+
+def test_a_turn_that_fails_long_after_the_overflow_ends_nothing(desk: Desk) -> None:
+    """The failed turn end is not the overflow's consequence when it comes more than `TURN_SPAN_SECONDS` after it (an
+    overflow at 10:00, a failed turn end at 11:30); at the bound it still is."""
+    _task, first, at = too_long(desk)
+    span = timedelta(seconds=overflow.TURN_SPAN_SECONDS)
+    facts(desk, first, turn_failed_at=at + span + timedelta(milliseconds=1))
+    desk.hub.clock.advance(GRACE + 1)
+    keep_online(desk)
+    assert run(desk) == 0
+    facts(desk, first, turn_failed_at=at + span)  # an older report never replaces a newer one at the hub; set here
+    desk.hub.clock.advance(GRACE + 1)
+    keep_online(desk)
+    assert run(desk) == 1
+
+
 def test_an_overflow_the_client_got_past_ends_nothing_later(desk: Desk) -> None:
     """Review finding: an overflow, then a turn that finished (the agent program got past it without compacting, or a
     `/clear`), then days later an unrelated failed turn (a rate limit): the old overflow ends nothing."""

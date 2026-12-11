@@ -279,7 +279,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: low
 
 ### SE-13  The device classifies failures into the reason the hub acts on
-- where: `src/agent_runner/sessions/start.py` `Starter._failed` (356), `_check_guest` (423), `_ensure_vm` (407-413); `src/agent_runner/sessions/journal.py` `session_state` (201-225); `src/agent_runner/prompts/session_state.py` `_failed`; `src/agent_runner/sessions/events.py` `fail`
+- where: `src/agent_runner/sessions/start.py` `Starter._failed` (356), `_check_guest` (423), `_ensure_vm` (407-413); `src/agent_runner/sessions/journal.py` `session_state` (204-228); `src/agent_runner/prompts/session_state.py` `_failed`; `src/agent_runner/sessions/events.py` `fail`
 - names: agent_runner.sessions.start:Starter._failed, agent_runner.sessions.start:Starter._check_guest, agent_runner.sessions.start:UNEXPECTED, agent_runner.sessions.start:HEALTH_TIMEOUT_S, agent_runner.sessions.journal:UNREADABLE, agent_runner.sessions.journal:session_state, agent_runner.prompts.session_state:_failed, agent_runner.sessions.events:fail, agent_runner.sessions.events:reports_restore
 - kind: fallback, threshold, policy-check
 - decides: which closed failure reason a failed step becomes (any unexpected error is `agent_start_failed`, an unreadable guest report is `guest_unreachable`, a refused first prompt in the start chain fails the whole session `delivery_failed`), and that a failed start marks its checkpoint as not to be restored again.
@@ -357,7 +357,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-19  Which failure reasons a guest may claim
-- where: `src/agent_runner/sessions/journal.py` `_state_fields` (182-198)
+- where: `src/agent_runner/sessions/journal.py` `_state_fields` (185-201)
 - names: agent_runner.sessions.journal:_state_fields, agent_runner.sessions.journal:GUEST_FAILURES, agent_runner.sessions.journal:REFUSED_REASONS, agent_runner.sessions.journal:STATE_SPECIAL
 - kind: policy-check
 - decides: that a guest's `failed` report is accepted only with a reason of a closed list; a guest claiming `capacity_exhausted` or the like is refused (and the session then fails `guest_unreachable`).
@@ -370,7 +370,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: low
 
 ### SE-20  Whether a turn counts as a delivered prompt of a person
-- where: `src/agent_runner/sessions/journal.py` `turn_reason`, `platform_prompt`, `_apply_state` (239-344)
+- where: `src/agent_runner/sessions/journal.py` `turn_reason`, `platform_prompt`, `_apply_state` (243-349)
 - names: agent_runner.sessions.journal:turn_reason, agent_runner.sessions.journal:platform_prompt, agent_runner.sessions.journal:_apply_state, agent_runner.sessions.journal:PLATFORM_TURN, agent_runner.sessions.journal:TYPED_TURN, agent_runner.sessions.journal:TURN_ENDS, agent_runner.sessions.records:TERMINAL_WAKE
 - kind: policy-check, local-state
 - decides: the reason of each `working` transition (`platform_prompt`, `typed_prompt` or none), and that a session woken for a terminal becomes `idle` instead of entering the start chain.
@@ -383,7 +383,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-21  A lost gateway credential is provisioned again at once
-- where: `src/agent_runner/sessions/journal.py` `guest_error` (410-424)
+- where: `src/agent_runner/sessions/journal.py` `guest_error` (413-427)
 - names: agent_runner.sessions.journal:guest_error, agent_runner.model.gateways:credential_missing
 - kind: fallback
 - decides: that on the guest error `credential_missing` the session's credential is put into the VM again without asking anyone.

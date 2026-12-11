@@ -131,6 +131,9 @@ def test_a_compaction_outside_a_turn_goes_out_without_a_tool_choice(
     assert sent["provider"] == {"require_parameters": True}
     assert "<summary>the work so far</summary>" in answer.body.decode()
     assert errors(context) == []
+    # a compaction reports its end itself (`PostCompact`): its summary is no `context_answered`
+    [usage] = usages(context, 1)
+    assert "context_answered" not in usage
 
 
 def test_a_window_request_with_a_lone_surrogate_escape_goes_out(
@@ -438,6 +441,53 @@ def test_a_too_long_prompt_is_reported_as_an_overflow(
     assert api.request("POST", MESSAGES, acting(tools=TOOLS)).status == 400
     time.sleep(0.2)
     assert errors(context) == [{"code": "context_overflow"}]  # another invalid request is no overflow
+
+
+def usages(context: ControlContext, count: int) -> list[dict[str, Any]]:
+    """The session's `usage` bodies once `count` are journaled (the gateway journals after the answer went out)."""
+    deadline = time.monotonic() + 10
+    found: list[dict[str, Any]] = []
+    while time.monotonic() < deadline:
+        found = [body for session_id, body in journal_bodies(context, "usage") if session_id == SESSION_ID]
+        if len(found) >= count:
+            break
+        time.sleep(0.02)
+    return found
+
+
+def test_the_first_answer_after_an_overflow_is_reported(
+    start_double: StartDouble, provision: Provision, api: Api, context: ControlContext
+) -> None:
+    """Review finding: the hub must know when the provider accepted the agent's request again after an overflow, so a
+    later unrelated failure of the turn ends no healthy session. The `usage` of the session's first accepted request of
+    the agent's own loop - after the process started, and after each overflow - carries `context_answered`; later ones,
+    refused ones and side requests without tools do not."""
+    started = start_double(
+        "platform",
+        text_step("first"),
+        text_step("second"),
+        {"id": "long", "error": {"status": 400, "type": "invalid_request_error", "message": TOO_LONG}},
+        text_step("a title"),
+        text_step("fits again"),
+        text_step("and on"),
+    )
+    provision("platform", started.url, models={DEEPSEEK: 200_000})
+    assert api.request("POST", MESSAGES, acting(tools=TOOLS)).status == 200
+    assert api.request("POST", MESSAGES, acting(tools=TOOLS)).status == 200
+    assert api.request("POST", MESSAGES, acting(tools=TOOLS)).status == 400
+    assert wait_for_errors(context, 1) == [{"code": "context_overflow"}]
+    assert api.request("POST", MESSAGES, acting()).status == 200  # a side request without tools
+    assert api.request("POST", MESSAGES, acting(tools=TOOLS)).status == 200
+    assert api.request("POST", MESSAGES, acting(tools=TOOLS)).status == 200
+    found = usages(context, 6)
+    assert [(body["status"], body.get("context_answered")) for body in found] == [
+        (200, True),  # the first since the process started
+        (200, None),
+        (400, None),
+        (200, None),  # a side request is no sign that the conversation fits
+        (200, True),  # the first of the agent's loop after the overflow
+        (200, None),
+    ]
 
 
 def test_only_an_error_answer_saying_the_prompt_is_too_long_is_an_overflow() -> None:

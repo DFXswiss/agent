@@ -53,7 +53,9 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    answer of the provider whose message says the subscription does not cover the model ("Usage credits are required
    for this model", ``refusal_of``) adds ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota). An error answer
    whose message says the prompt is too long for the model's context window (``overflow_of``) is journaled as the fact
-   ``guest.error context_overflow``; the hub decides what follows (``agent_hub.sessions.overflow``).
+   ``guest.error context_overflow``; the hub decides what follows (``agent_hub.sessions.overflow``). The first
+   accepted request of the agent's own loop after it - and after the process started - carries
+   ``context_answered: true`` in its ``usage`` (``_first_answer``): the conversation fit again.
 
 ``count_tokens`` goes the same way but writes no ``usage`` (it bills nothing and would distort the context figure of
 the latest request, 05 §10.4). ``HEAD|GET /model/api/hello`` answers 200 locally without a token. Every other path under
@@ -572,6 +574,10 @@ class Gateway:
         self._active: frozenset[str] = frozenset()
         self._wait_lock = threading.Lock()
         self._waits: dict[str, list[Any]] = {}  # session -> [event of the waiting request, number of followers]
+        self._answered_lock = threading.Lock()
+        self._answered: set[str] = set()
+        """Sessions whose agent got an answer since this process started and since their last ``context_overflow``
+        (``_first_answer``)."""
         self.sleep = sleep
         self.monotonic = monotonic
 
@@ -869,7 +875,23 @@ class Gateway:
             self.store.journaled(charge, seq)
         if stream.meter.overflow and stream.upstream.status >= 400:
             # a fact for the runner and the hub (ADR-064 section 1a, `agent_hub.sessions.overflow`); nothing is decided
+            with self._answered_lock:
+                self._answered.discard(stream.call.session_id)
             self._append("guest.error", {"code": "context_overflow"}, stream.call.session_id)
+
+    def _first_answer(self, call: _Call, status: int) -> bool:
+        """The provider accepted a request of the agent's own loop (``acts``, outside the compaction window: a side
+        request without tools is no sign that the conversation fits, and a compaction reports its end itself), and it
+        is the session's first since this process started or since its last ``context_overflow``: the fact
+        ``usage.context_answered`` for the hub (ADR-064 section 1a), at most once per overflow and process start, so
+        the journal carries no more than that."""
+        if not 200 <= status < 300 or not call.acts or call.window:
+            return False
+        with self._answered_lock:
+            if call.session_id in self._answered:
+                return False
+            self._answered.add(call.session_id)
+            return True
 
     def _usage(self, call: _Call, status: int, response_bytes: int, meter: UsageMeter, *, outside: bool) -> int | None:
         """Journal ``usage``; its ``seq``, or None when nothing was journaled."""
@@ -896,6 +918,8 @@ class Gateway:
             body["cost_usd"] = meter.cost
         if meter.refusal is not None and status >= 400:
             body["refusal"] = meter.refusal
+        if self._first_answer(call, status):
+            body["context_answered"] = True
         return self._append("usage", body, call.session_id)
 
     def _append(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:

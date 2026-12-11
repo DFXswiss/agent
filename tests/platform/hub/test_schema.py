@@ -435,6 +435,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("compaction_finished_at", TS),
         ("turn_failed_at", TS),
         ("turn_finished_at", TS),
+        ("answered_at", TS),
         ("context_fact_received_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)

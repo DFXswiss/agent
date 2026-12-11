@@ -1054,7 +1054,7 @@ class ContextFact(Strict):
     guest - the provider refused a request as too long, a compaction started or finished, a turn failed or finished -
     and the time of the guest's record, by which the hub orders them; never the message or the conversation."""
 
-    fact: Literal["overflow", "compaction_started", "compaction_finished", "turn_failed", "turn_finished"]
+    fact: Literal["overflow", "compaction_started", "compaction_finished", "turn_failed", "turn_finished", "answered"]
     at: Time
 
 

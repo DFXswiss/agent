@@ -1518,7 +1518,9 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
   and the `PostCompact` hook (ADR-064 section 1a), where such a request without `mcp_servers` goes out with
   `tool_choice` `none` (OpenRouter: also `provider.require_parameters`) and its answer is passed on only without a
   tool call (else `502`, fail closed). A provider answer that the prompt is too long is the fact `guest.error
-  context_overflow`; the runner carries it, the compaction hooks and a failed turn as the audit `session.context_fact`,
+  context_overflow`, and the `usage` of the first accepted request of the agent's own loop after it (and after the
+  start of the API process) carries `context_answered`; the runner carries them, the compaction hooks and the turn ends
+  as the audit `session.context_fact`,
   and the hub ends a session whose conversation stays too long (`agent_hub.sessions.overflow`). A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
   `StopFailure`: fault, failed control call, exception, answer later than the hook timeout) ends the session with
   `failed hook_unavailable` - except a `UserPromptSubmit` whose check never reached the control process (§5.1:

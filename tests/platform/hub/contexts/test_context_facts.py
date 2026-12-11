@@ -7,7 +7,9 @@ when one push carries several) and its own receive time in `context_fact_receive
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from agent_hub.contexts import outbox as handlers
@@ -32,6 +34,14 @@ def stored(checkpoints: Checkpoints, session: str) -> dict[str, Any]:
     return {name: None if value is None else format_time(value) for name, value in zip(names, row, strict=True)}
 
 
+def test_every_fact_of_the_contract_has_its_column() -> None:
+    """Each fact the runner may carry (`contracts/audit/session.context_fact.json`, among them `answered`) is stored in
+    a column of its own, which `agent_hub.sessions.overflow` reads."""
+    schema = json.loads((Path(__file__).parents[4] / "contracts/audit/session.context_fact.json").read_text("utf-8"))
+    assert set(handlers.FACT_COLUMNS) == set(schema["properties"]["fact"]["enum"])
+    assert handlers.FACT_COLUMNS["answered"] == "answered_at"
+
+
 def test_each_fact_stores_the_guests_time_and_the_receive_time(checkpoints: Checkpoints) -> None:
     outbox, desk = checkpoints.outbox, checkpoints.outbox.desk
     _task, session = outbox.session()
@@ -45,7 +55,7 @@ def test_each_fact_stores_the_guests_time_and_the_receive_time(checkpoints: Chec
         {"fact": value, "at": LATER} for value in handlers.FACT_COLUMNS
     ]
     # a report of an older time that arrives late never replaces the newer one
-    outbox.statuses(fact(checkpoints, 6, session, "overflow", FIRST))
+    outbox.statuses(fact(checkpoints, len(handlers.FACT_COLUMNS) + 1, session, "overflow", FIRST))
     assert stored(checkpoints, session)["overflow_at"] == LATER
 
 

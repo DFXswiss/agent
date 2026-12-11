@@ -136,8 +136,8 @@
   },
   "context_overflow": {
     "title": "Conversation too long",
-    "body": "The conversation of the session no longer fit the model's context window, and compacting it did not help. The session was ended; the platform starts it again by itself with a new conversation from the task's branch and messages.",
-    "action": "Nothing to do: the platform continues the task by itself."
+    "body": "The conversation of the session no longer fit the model's context window, and compacting it did not help, so the platform ended the session. A main session is started again by the platform itself, within its limit of attempts, with a new conversation from the task's branch and messages.",
+    "action": "No action needed while the platform starts it again; if it does not, or that fails as well, write to the task again: its next session starts with a new conversation."
   },
   "counter_regressed": {
     "title": "Passkey possibly cloned",

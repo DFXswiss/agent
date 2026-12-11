@@ -2332,7 +2332,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "fact": [
                 {
                     "type": "string",
-                    "enum": ["overflow", "compaction_started", "compaction_finished", "turn_failed", "turn_finished"],
+                    "enum": [
+                        "overflow",
+                        "compaction_started",
+                        "compaction_finished",
+                        "turn_failed",
+                        "turn_finished",
+                        "answered",
+                    ],
                 }
             ],
             "at": [

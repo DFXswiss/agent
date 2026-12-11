@@ -47,7 +47,8 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   again at once (`model.gateways.credential_missing`; KOR-02).
 - Facts of a conversation that no longer fits (ADR-064 section 1a): `guest.error context_overflow` (the provider
   refused a request as too long), a `session.hook` of `PreCompact` (a compaction started) or `PostCompact` (it
-  finished) and a `session.state idle` with a `stop_error` (a failed turn) or without one (a finished turn) of a session
+  finished), a `session.state idle` with a `stop_error` (a failed turn) or without one (a finished turn), and a `usage`
+  with `context_answered` (the provider accepted the agent's request again, `agent_runner.model.usage`) of a session
   on this VM each also become the outbox audit `session.context_fact {fact, at}` (`CONTEXT_FACTS`; `at` the record's
   time, by which the hub orders them). The runner only carries them: the hub ends and starts
   again a session whose conversation stays too long (`agent_hub.sessions.overflow`, KONZEPT E-71).
@@ -81,6 +82,8 @@ CONTEXT_FACT = "session.context_fact"
 OVERFLOW = "overflow"
 TURN_FAILED = "turn_failed"
 TURN_FINISHED = "turn_finished"
+ANSWERED = "answered"
+"""The fact of a `usage` record with `context_answered` (`agent_runner.model.usage`)."""
 CONTEXT_FACTS = {"PreCompact": "compaction_started", "PostCompact": "compaction_finished"}
 """The `session.context_fact` of a `session.hook` record by its event."""
 # contracts `time`: YYYY-MM-DDTHH:MM:SS.mmmZ with valid field ranges
