@@ -710,7 +710,7 @@ def _decode_cursor(text: str, order: Sequence[tuple[str, bool]], forms: Sequence
     try:
         data = json.loads(b64u_decode(text))
         given, task = data["k"], UUID(data["id"])
-        if data["o"] != _signature(order) or not isinstance(given, list) or len(given) != len(forms):
+        if not isinstance(given, list) or len(given) != len(forms):
             raise ValueError("not a cursor of this order")
         values: list[Any] = []
         for value, form in zip(given, forms, strict=True):
@@ -724,6 +724,7 @@ def _decode_cursor(text: str, order: Sequence[tuple[str, bool]], forms: Sequence
                 raise ValueError("not a number")
             else:
                 values.append(EPOCH + timedelta(microseconds=value) if form == "time" else value)
+        # written again with the mark of this order: a cursor of another order, or one the hub did not write, differs
         if _encode_cursor(order, values, task) != text:
             raise ValueError("not a cursor")
     except (CryptoError, ValueError, TypeError, KeyError, OverflowError):

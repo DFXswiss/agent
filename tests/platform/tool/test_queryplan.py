@@ -318,6 +318,16 @@ def test_a_zone_a_day_and_a_duration_of_a_text() -> None:
         assert querydays.parse_duration(text) is None
 
 
+def test_a_zone_name_out_of_form_never_reaches_the_zone_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr(querydays, "ZoneInfo", lambda name: asked.append(name) or UTC)
+    for name in ("", "../etc/passwd", "/etc/localtime", "Europe//Zurich", "Europe/Zurich/", "x" * 33, "a/b/c/d/e"):
+        assert querydays.zone_of(name) is None
+    assert asked == []
+    assert querydays.zone_of("Europe/Zurich") is UTC
+    assert asked == ["Europe/Zurich"]
+
+
 def test_the_machine_names_its_zone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """`TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC - and only a zone that exists."""
     link, named, missing = tmp_path / "localtime", tmp_path / "timezone", tmp_path / "none"

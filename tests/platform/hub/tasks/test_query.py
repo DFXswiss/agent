@@ -84,7 +84,7 @@ def _leaf(field: str, op: str, **more: Any) -> Json:
 # --- the tree and its refusals ---
 
 BAD_TREES: list[tuple[Any, str]] = [
-    ("x" * (query.MAX_TEXT + 1), "/query"),
+    ("{}" + " " * (query.MAX_TEXT - 1), "/query"),  # a tree in form, one character over the bound
     ("{not json", "/query"),
     ("[" * 5000, "/query"),
     ("[]", "/query"),
@@ -224,6 +224,7 @@ def test_a_tree_in_form_parses_to_its_parts() -> None:
     plain = query.parse(json.dumps({"where": _leaf("task", "in", list={"fn": "linkedTasks", "args": [A_USER]})}))
     assert plain.reads_reader is False  # a rule may use a function of stored state (ADR-906 section 8)
     assert query.parse("{}") == query.Query()
+    assert query.parse("{}" + " " * (query.MAX_TEXT - 2)) == query.Query()  # exactly the bound
     assert query.Query().reads_reader is False
     assert query.condition(None, Reader(UUID(A_USER), NOW)) == ([], [])
     assert query.condition(query.Query(), Reader(UUID(A_USER), NOW)) == ([], [])
@@ -431,7 +432,9 @@ def test_a_cursor_belongs_to_its_order(desk: Desk) -> None:
     cursor = _list(desk, by_number, limit="1").json()["next_before"]
     closed_cursor = _list(desk, by_closed, limit="1").json()["next_before"]
     plain = _list(desk, limit="1").json()["next_before"]
-    for before in (closed_cursor, plain, "nope", "e30", cursor + "A"):
+    # the same field in the other direction: the same key forms, another order
+    descending = _list(desk, {"order": [{"field": "number", "dir": "desc"}]}, limit="1").json()["next_before"]
+    for before in (closed_cursor, descending, plain, "nope", "e30", cursor + "A"):
         _refused(_list(desk, by_number, limit="1", before=before, free=True), "/before")
     _refused(_list(desk, by_closed, limit="1", before=cursor, free=True), "/before")
     order = (("closed", False), ("number", True))
@@ -512,6 +515,19 @@ def test_the_days_of_a_query_are_the_days_of_the_requests_zone(desk: Desk) -> No
     counts = f"/v1/orgs/{desk.org}/tasks/counts"
     assert _get(desk.scene.writer, counts, query=json.dumps(today), tz="Europe/Zurich").json()["total"] == 1
     assert _get(desk.scene.writer, counts, query=json.dumps(today)).json()["total"] == 0
+
+
+def test_a_zone_name_out_of_form_never_reaches_the_zone_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The form of the name is checked before the zone database is asked: no path, no empty part, no long text."""
+    asked: list[str] = []
+    monkeypatch.setattr(days, "ZoneInfo", lambda name: asked.append(name) or UTC)
+    for name in ("", "../etc/passwd", "/etc/localtime", "Europe//Zurich", "Europe/Zurich/", "x" * 33, "a/b/c/d/e"):
+        with pytest.raises(HubError) as refused:
+            days.zone_of(name)
+        assert refused.value.detail == {"pointers": ["/tz"]}
+    assert asked == []
+    assert days.zone_of("Europe/Zurich") is UTC
+    assert asked == ["Europe/Zurich"]
 
 
 def test_the_zone_and_the_day_of_a_text() -> None:
