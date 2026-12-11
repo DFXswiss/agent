@@ -70,6 +70,10 @@ only the owner can open. Stage S1a builds the foundation; nothing of it uses an 
 - **Items and collections (decision 1).** A vault item record (`04-crypto.md` §4.4a, `agent_hub.crypto.vault` with
   its runner copy): the credential record's form with `scope`/`scope_id` - `cred` and the owner (personal), `wg` or
   `org` and that scope - sealed under the collection's current key epoch (`CK`, `WK`, `OK`) and signed by its author.
+  A reader accepts as author of a personal item the owner or the owner's own agents, never a device (04-crypto.md
+  §4.4a); of a workgroup's or organization's item a writer of it in the state of the verified log in which the
+  collection's epoch was the record's epoch, so an item stays readable after its author lost the right or a new
+  pairing replaced the agent that wrote it.
   Kinds: `login`, `api_key` (an API key or token), `mailbox`, `ssh_key`, `totp`, `certificate`, `secure_note`; the
   body `{name, purpose?, tags?, fields}` (`contracts/vault/<kind>.json`). The hub keeps the row in `hub.vault_item`
   (hub migration `20261210225037_vault_items`): the record as sent and only the routing metadata (collection, kind,
@@ -78,8 +82,9 @@ only the owner can open. Stage S1a builds the foundation; nothing of it uses an 
 - **Who may use what (decision 4).** Per item a policy: the workgroups whose tasks may use it, the tasks (or every
   task of those workgroups) and the tools (or every tool of `browser`, `mail`, `web_request`, `ssh`, `totp`,
   `test_env`, `work_env`). A workgroup's item is usable in its workgroup by default, every other item nowhere until
-  its policy names workgroups. A personal item is released only to workgroups of a private organization in which its
-  owner is the only member with write access and that has no active write release to support (ADR-096, which makes
+  its policy names workgroups. A personal item is released only to workgroups of the owner's private organization
+  (private, created by the owner, no other user a member: `agents.hosted.in_private_org`, the check of the hosted
+  orchestrator) in which the owner is the only member with write access and that has no active write release to support (ADR-096, which makes
   the support people writers), never to a workgroup of a team organization, and serves only the
   owner's own tasks there - the release of a personal capability of rule E-72 point 1B as ADR-904 decision 13 decides
   it (`agent_hub.vault.store.owner_only`, `403 forbidden` at the release).

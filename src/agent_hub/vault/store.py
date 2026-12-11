@@ -21,11 +21,11 @@ workgroup's item is usable in its workgroup, every other item nowhere until its 
 
 **Policy** (`set_policy`, ADR-101 decision 4): `wgs` the workgroups whose tasks may use the item, `tasks` the tasks
 (None: every task of those workgroups) and `tools` the tools (None: every tool of `TOOLS`). A personal item is released
-only to workgroups of a private organization in which its owner is the only member with write access now and that
-has no active write release to support (ADR-096) (`403 forbidden`; `owner_only`, ADR-904 decision 13, E-72 point
-1B): never to a workgroup of a team organization; a workgroup's item only to its workgroup and an organization's item
-only to the organization's workgroups (`request_invalid`); a named task must belong to a named workgroup
-(`request_invalid`).
+only to workgroups of the owner's private organization in which the owner is the only member with write access now
+and that has no active write release to support (ADR-096) (`403 forbidden`; `owner_only`, ADR-904 decision 13, E-72
+point 1B): never to a workgroup of a team organization; a workgroup's item only to its workgroup and an
+organization's item only to the organization's workgroups (`request_invalid`); a named task must belong to a named
+workgroup (`request_invalid`).
 
 **Revocation** (`revoke`): a mark, never a delete (E-66); from then on no device gets the record and no write is taken.
 
@@ -55,6 +55,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.agents import hosted
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
@@ -66,7 +67,6 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
-from agent_hub.github.identities import is_private
 from agent_hub.orgs import rights
 from agent_hub.sessions.derive import FINAL
 from agent_hub.wraps.rules import cred_epoch
@@ -408,11 +408,11 @@ def _insert(
 
 
 def owner_only(connection: Connection, wg: UUID | str, owner: UUID) -> bool:
-    """ADR-904 decision 13: the workgroup belongs to a private organization and its owner is the only one with write
-    access there now (an unknown workgroup never): no other member writes, and no active write release to support
-    (ADR-096, `hub.support_release` with `write`, which gives the support people `wg:write`) exists."""
-    org = rights.wg_org(connection, wg)
-    if org is None or not is_private(connection, org):
+    """ADR-904 decision 13: the workgroup belongs to the owner's private organization (`hosted.in_private_org`, the
+    check of the hosted orchestrator: private, created by the owner, no other user a member) and the owner is the only
+    one with write access there now (an unknown workgroup never): the owner writes it, and no active write release to
+    support (ADR-096, `hub.support_release` with `write`, which gives the support people `wg:write`) exists."""
+    if not hosted.in_private_org(connection, owner, wg):
         return False
     released = connection.execute(
         "SELECT 1 FROM hub.support_release WHERE wg_id = %s AND access = 'write'", (wg,)

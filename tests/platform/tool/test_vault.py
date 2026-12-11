@@ -7,17 +7,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
-from agent_platform import vault
+from agent_platform import devicereq, vault
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.resign import REPAIR, Resigner
 from agent_platform.state import Home
 from agent_runner.crypto import vault as vault_format
-from agent_runner.crypto.encoding import body_json, parse_json
+from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
 from agent_runner.crypto.log.state import ORG, WG
@@ -27,6 +28,7 @@ from .conftest import Tool
 from .fakes.vault import state_of, store_item
 from .hubfake import HubFake, Json, User, now_ms_text
 from .seeding import default_wg, private_org
+from .teams import join, team, wg_create
 
 SECRET = "VAULTCANARY-secret-0123"
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
@@ -393,6 +395,102 @@ def test_a_rotation_re_signs_the_personal_items_of_a_replaced_agent(
     finally:
         account_now.close()
     assert state_of(hub).items[newest]["record"]["header"]["author"] == account.id
+
+
+def test_a_personal_item_a_device_signed_does_not_open(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """04-crypto.md section 4.4a: only the owner or its own agents write a personal item - never a device, also not
+    one the verified logs entitle to the user's `CK` (the stub stands for such a device)."""
+    device, signer = uuid7(), Identity.generate()
+    monkeypatch.setattr(
+        devicereq, "device_keys", lambda _account, author: ("org", signer.sig_public()) if author == device else None
+    )
+    item = seeded(
+        hub,
+        account,
+        "cred",
+        account.id,
+        {"name": "x", "fields": {"key": "k"}},
+        key=account.cred_keys[1],
+        author=device,
+        signer=signer,
+    )
+    [entry] = tool.run("vault", "list")[1]["items"]
+    assert (entry["id"], entry["status"], entry["code"], "next" in entry) == (
+        item,
+        "unverifiable",
+        "author_not_writer",
+        False,
+    )
+
+
+def test_a_team_item_stays_readable_after_its_author_lost_the_workgroup(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """The author of a workgroup's item is checked at the record's epoch in the verified log (`_writer_key`): an item
+    a member's agent wrote stays readable after the member lost write access, while an item that member signs under an
+    epoch it never held as a writer does not open."""
+    org = team(tool)
+    wg = wg_create(tool, org)
+    bob_tool, bob = join(hub, tool, org, tmp_path, "Bob", "--wg", f"{wg}:write")
+    code, added = bob_tool.run(
+        "vault", "add", "--kind", "api_key", "--name", "team key", "--wg", wg, stdin=json.dumps(fields())
+    )
+    assert code == 0, added
+    item = added["item_id"]
+    author = state_of(hub).items[item]["record"]["header"]["author"]
+    assert author == bob.id  # Bob's computer wrote it
+
+    def statuses() -> dict[str, Any]:
+        return {entry["id"]: entry.get("code") for entry in tool.run("vault", "list", "--wg", wg)[1]["items"]}
+
+    assert statuses() == {item: None}
+    ungranted = tool.run("wg", "ungrant", "--wg", wg, "--user", bob.id)[1]
+    assert ungranted["changed"] is True, ungranted
+    assert statuses() == {item: None}
+    # an item under an epoch at which Bob's agent was no writer (one above every epoch of the log) does not open
+    epoch = hub.orgs[org].log.state.epoch(WG, wg)
+    body = {"name": "forged", "fields": {"key": "k"}}
+    key = hub.org_key(org, account, WG, wg)
+    forged = seeded(hub, account, "wg", wg, body, key=key, epoch=epoch + 1, author=author, signer=Identity.generate())
+    assert statuses() == {item: None, forged: "author_not_writer"}
+
+
+class _State:
+    """A state of an organization's log as `_writer_key` reads it: principals, epochs, workgroup access, admins."""
+
+    def __init__(self, epochs: dict[tuple[str, str], int], writers: set[str], principals: dict[str, Any]) -> None:
+        self.epochs, self.writers, self.principals = epochs, writers, principals
+
+    def epoch(self, scope: str, scope_id: str) -> int:
+        return self.epochs.get((scope, scope_id), 0)
+
+    def wg_access(self, principal: str, _wg: str) -> str | None:
+        return "write" if principal in self.writers else None
+
+    def is_admin(self, principal: str) -> bool:
+        return principal in self.writers
+
+
+def test_an_author_a_new_pairing_replaced_is_checked_at_the_records_epoch() -> None:
+    """ADR-082: a new pairing replaces an agent, which then writes nowhere any more. What it wrote into a workgroup's
+    or an organization's collection still opens: the author is checked in the newest state of the verified log in
+    which the collection's epoch was the record's epoch (`_writer_key`), never only in the current state; under an
+    epoch it did not hold as a writer, or for a principal the log never named, there is no key."""
+    agent, newer, wg, org = uuid7(), uuid7(), uuid7(), uuid7()
+    key = Identity.generate().sig_public()
+    principal = SimpleNamespace(id=agent, sig=b64u_encode(key))
+    epochs = {(WG, wg): 1, (ORG, org): 1}
+    written = _State(epochs, {agent}, {agent: principal})
+    replaced = _State(epochs, {newer}, {agent: principal, newer: SimpleNamespace(id=newer, sig="")})
+    rotated = _State({(WG, wg): 2, (ORG, org): 2}, {newer}, dict(replaced.principals))
+    log = cast(Any, SimpleNamespace(states=(written, replaced, rotated)))
+    shared, company = vault.Collection(WG, wg, org), vault.Collection(ORG, org, org)
+    assert vault._writer_key(log, shared, agent, 1) == key
+    assert vault._writer_key(log, company, agent, 1) == key
+    assert vault._writer_key(log, shared, agent, 2) is None
+    assert vault._writer_key(log, shared, uuid7(), 1) is None
 
 
 @pytest.mark.parametrize("kind", vault.KINDS)

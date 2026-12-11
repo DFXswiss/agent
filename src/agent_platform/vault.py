@@ -10,9 +10,11 @@ plain value into its output, a log or an error (ADR-101 decision 5).
 
 - `vault add --kind --name [--purpose] [--tag]... [--wg|--org] [--expires]`: a new item (UUIDv7, version 1).
 - `vault list [--wg|--org]`: every item of the collection, opened and checked (the header names the item, its
-  collection and kind; the author is a writer of the collection - for a personal item the user, the actor, another
-  active agent of the user or an entitled device, for a workgroup's a writer of it and for an organization's an admin
-  in the verified log; the signature; the scope key of the record's epoch; a body of the contract): `name`,
+  collection and kind; the author is a writer of the collection - for a personal item the user, the actor or another
+  active agent of the user, never a device (04-crypto.md section 4.4a); for a workgroup's a writer of it and for an
+  organization's an admin in a state of the verified log in which the collection's epoch was the record's epoch, so
+  an item stays readable after its author lost the right or was replaced; the signature; the scope key of the
+  record's epoch; a body of the contract): `name`,
   `purpose`, `tags`, kind, version, expiry, revocation and policy. One that does not open is `unverifiable` with its
   code.
 - `vault rotate --id [--expires]`: the item opened, its `fields` replaced by stdin and sealed again as version + 1
@@ -20,7 +22,7 @@ plain value into its output, a log or an error (ADR-101 decision 5).
 - `vault revoke --id`: the revocation (a mark at the hub; no device gets the item again).
 - `vault policy --id [--wg]... [--no-wg] [--task]... [--any-task] [--tool]... [--any-tool]`: the workgroups, tasks
   and tools that may use the item (ADR-101 decision 4); what is not given stays. A personal item is released only to
-  workgroups of a private organization of the user in which the user is the only member with write access (ADR-904
+  workgroups of the user's own private organization in which the user is the only member with write access (ADR-904
   decision 13, E-72 point 1B; the hub refuses others and checks it again at each use).
 
 After a rotation of the user's `CK` (`credentials rotate`, `credkey.FURTHER`) `reseal_personal` seals every personal
@@ -43,7 +45,6 @@ from urllib.parse import urlencode
 
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.credentials import author_key
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
@@ -54,6 +55,7 @@ from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, pa
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WRITE
+from agent_runner.crypto.log.verify import VerifiedLog
 
 CRED, WG, ORG = vault_format.SCOPES
 KINDS = vault_format.KINDS
@@ -190,26 +192,48 @@ def _opening_key(account: Account, found: Collection, epoch: int) -> bytes | Non
 def _author_key(
     account: Account, found: Collection, header: Mapping[str, Any], resigner: Resigner | None = None
 ) -> bytes:
-    """The key of a writer of the collection (module docstring); for a personal item with `resigner` also of a
-    replaced agent of the user within its history (`agent_platform.resign`, ADR-082 section 9.14); `author_not_writer`
-    otherwise."""
+    """The key of a writer of the collection (module docstring), `author_not_writer` otherwise.
+
+    A personal item (04-crypto.md section 4.4a): the user, the actor or another active agent of the user (ADR-432) -
+    never a device, also not one entitled to the user's `CK`; with `resigner` also a replaced agent of the user within
+    its history (`agent_platform.resign`, ADR-082 section 9.14). A workgroup's or organization's item: a writer of the
+    collection (`_writer_key`)."""
     author = header.get("author")
     if found.org is None:
-        key = author_key(account, author)
+        key = _own_key(account, author)
         if key is None and resigner is not None:
             key = resigner.key(author, header.get("ts"), header.get("epoch"))
     else:
-        state = account.org_log(found.org).state
-        principal = state.principals.get(author) if isinstance(author, str) else None
-        writes = principal is not None and (
-            state.wg_access(principal.id, found.scope_id) == WRITE
-            if found.scope == WG
-            else state.is_admin(principal.id)
-        )
-        key = b64u_decode(principal.sig, 32) if principal is not None and writes else None
+        key = _writer_key(account.org_log(found.org), found, author, header.get("epoch"))
     if key is None:
         raise Unverifiable("author_not_writer")
     return key
+
+
+def _own_key(account: Account, author: object) -> bytes | None:
+    """The user, the actor or another active agent of the user (the rule of `credentials._reader_key` without its
+    device branch)."""
+    if isinstance(author, str) and author in (account.user_id, account.actor):
+        return account.key_of(author)
+    return account.sibling_key(author)
+
+
+def _writer_key(log: VerifiedLog, found: Collection, author: object, epoch: object) -> bytes | None:
+    """The key of `author` from the newest state of the verified log in which it was a writer of the collection
+    (workgroup: `write` access; organization: an admin) while the collection's key epoch was the record's `epoch` - so
+    an item stays readable after its author lost the right or a new pairing replaced the agent that wrote it, as an
+    event is checked at its log position, and an author can never sign under an epoch it did not hold as a writer."""
+    for state in reversed(log.states):
+        principal = state.principals.get(str(author))
+        if principal is None or state.epoch(found.scope, found.scope_id) != epoch:
+            continue
+        if (
+            state.wg_access(principal.id, found.scope_id) == WRITE
+            if found.scope == WG
+            else state.is_admin(principal.id)
+        ):
+            return b64u_decode(principal.sig, 32)
+    return None
 
 
 def _from_meta(meta: Mapping[str, Any]) -> Collection:

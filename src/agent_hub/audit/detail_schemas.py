@@ -2965,7 +2965,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "wgs": [{"type": "integer", "minimum": 0, "maximum": 50}],
             "tasks": [{"type": "integer", "minimum": 0, "maximum": 100}, {"type": "null"}],
-            "tools": [{"type": "string", "pattern": "^[a-z_]{1,16}(,[a-z_]{1,16}){0,6}$"}, {"type": "null"}],
+            "tools": [{"type": "string", "pattern": "^([a-z_]{1,16}(,[a-z_]{1,16}){0,6})?$"}, {"type": "null"}],
         },
         "required": ["wgs", "tasks", "tools"],
     },

@@ -301,6 +301,9 @@ def test_the_policy_names_only_workgroups_and_tasks_of_the_collection(desk: Desk
     tools = {"error": "request_invalid", "detail": {"pointers": ["/policy/tools"]}}
     assert _refused(_policy(writer, personal, [own], None, ["ssh", "ssh"])) == (400, tools)
     assert _policy(writer, personal, [own], []).json()["policy"]["tasks"] == []
+    # no tool may use it: the audit names an empty list of tools (contracts/audit/vault.policy.json)
+    assert _policy(writer, personal, [own], None, []).json()["policy"]["tools"] == []
+    assert desk.audit("vault.policy")[-1][5] == {"wgs": 1, "tasks": None, "tools": ""}
     # a workgroup's item only to its workgroup; only its writers set it
     shared = _stored(writer, _record(writer, "wg", wg))
     assert _refused(_policy(writer, shared, [other_wg])) == (400, twice)
@@ -510,13 +513,32 @@ def test_a_personal_item_serves_only_where_its_owner_is_the_only_writer(desk: De
         assert (_policy(writer, personal, [own.wg, second]).status_code == 200) is allowed
         desk.fleet.execute("DELETE FROM hub.support_release WHERE wg_id = %s", own.wg)
     assert _use(desk, own.device, personal, session).status_code == 200
-    # another writer joins the default workgroup after the release: the hub refuses the next use there and a new
-    # release to it, while the workgroup the owner still writes alone keeps serving
+    # another user joins the organization after the release (a writer of the default workgroup): it is no longer the
+    # owner's private organization, so the hub refuses the next use and a new release in all its workgroups
+    session_second = _placed(desk, second, writer, own.device)[1]
+    assert _use(desk, own.device, personal, session_second).status_code == 200
     desk.world.join(draft, reader)
-    refused = _use(desk, own.device, personal, session)
-    assert _refused(refused) == (403, {"error": "forbidden", "detail": {"reason": "owner"}})
+    owner = (403, {"error": "forbidden", "detail": {"reason": "owner"}})
+    assert _refused(_use(desk, own.device, personal, session)) == owner
+    assert _refused(_use(desk, own.device, personal, session_second)) == owner
     assert _refused(_policy(writer, personal, [own.wg, second])) == forbidden
-    assert _use(desk, own.device, personal, _placed(desk, second, writer, own.device)[1]).status_code == 200
-    assert _policy(writer, personal, [second]).status_code == 200
+    assert _refused(_policy(writer, personal, [second])) == forbidden
     denied = desk.world.rows("SELECT detail FROM hub.audit WHERE action = 'vault.use' AND result = 'denied'")
-    assert denied == [({"tool": "web_request", "reason": "owner"},)] * 2
+    assert denied == [({"tool": "web_request", "reason": "owner"},)] * 3
+    # a private organization of another user is never the owner's own, even where the owner is its only writer: the
+    # owner of the organization grants the member write on a new workgroup and gives up its own access there
+    third = uuid7()
+    draft.add("wg_create", writer, wg=third, epoch=1)
+    draft.add("grant", writer, subject=reader.id, wg=third, access="write")
+    draft.add("device_assign", writer, device=own.device.id, wg=third)
+    response = draft.post(writer, draft.wraps(writer, "wg", third, 1, [writer, reader, own.device]))
+    assert response.status_code == 200, response.text
+    draft.add("ungrant", writer, subject=writer.id, wg=third)
+    draft.add("rotate", writer, scope="wg", scope_id=third, epoch=2)
+    response = draft.post(writer, draft.wraps(writer, "wg", third, 2, [writer, reader, own.device]))
+    assert response.status_code == 200, response.text
+    theirs = _stored(reader, _record(reader, "cred", reader.id, kind="api_key"))
+    assert _refused(_policy(reader, theirs, [third])) == forbidden
+    desk.fleet.execute("UPDATE hub.vault_item SET policy_wgs = %s::jsonb WHERE id = %s", json.dumps([third]), theirs)
+    refused = _use(desk, own.device, theirs, _placed(desk, third, reader, own.device)[1])
+    assert _refused(refused) == owner
