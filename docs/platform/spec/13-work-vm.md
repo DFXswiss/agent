@@ -667,7 +667,9 @@ machine-id at first boot (cloud-init new instance-id).
   quota, no session waiting), never by a fixed number - also browser VMs (§13) and test run VMs (§12); sessions come
   first - idle task and session VMs give way when a workgroup VM needs their RAM, running work is never ended for it.
 - Queue: requests wait FIFO per device; a freed slot wakes them at once, and a stopped VM waiting for its own slot
-  does not hold up the requests behind it (05-runner.md §3.7). No fixed share per organization (the former, never
+  does not hold up the requests behind it, nor does a request too large for the free RAM or disk hold up a smaller one
+  for the first 60 s of its wait: the smaller one starts when it fits, and once the large one's start is slow it holds
+  the others again (ADR-953, 05-runner.md §3.7). No fixed share per organization (the former, never
   built `WORKVM_ORG_RAM_SHARE` is dropped, ADR-075 addendum 2). A work VM still runs on the device of its session
   (ADR-059 decision 11), but since ADR-631 (behind the hub's `AGENT_HUB_CAPACITY_MOVE`) a start that waits on a
   device short of room no longer only waits while another device has room: the hub moves the task there - a turn that

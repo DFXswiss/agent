@@ -223,14 +223,18 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
 
 def test_doctor_fails_while_a_work_vm_request_waits_longer_than_a_minute(case: Case) -> None:
     """Owner, 2026-12-03 (the release's operational check): a work VM request that has waited longer than 60 s fails
-    `workvm_queue`; a younger one is `moving`; the holds of refused sessions do not count."""
+    `workvm_queue` unless a work VM was created in the last 900 s (then it is `busy`, ADR-953); a younger one is
+    `moving`; the holds of refused sessions do not count."""
     case.enroll()
     case.golden()
 
-    def queue(out: str) -> tuple[str, str, int, int]:
+    def numbers(out: str) -> tuple[str, str, dict[str, str]]:
         [(result, detail, value)] = check_map(out)["workvm_queue"]
-        waiting, oldest = (int(part.split("=")[1]) for part in str(value).split(","))
-        return result, detail, waiting, oldest
+        return result, detail, dict(part.split("=") for part in str(value).split(","))
+
+    def queue(out: str) -> tuple[str, str, int, int]:
+        result, detail, found = numbers(out)
+        return result, detail, int(found["waiting"]), int(found["oldest_s"])
 
     with psycopg.connect(case.dsn, autocommit=True) as conn:
         conn.execute(
@@ -251,11 +255,57 @@ def test_doctor_fails_while_a_work_vm_request_waits_longer_than_a_minute(case: C
     result, detail, waiting, oldest = queue(out)
     assert (code, result, detail, waiting) == (1, "fail", "stuck", 2)
     assert oldest >= 377
+    assert numbers(out)[2]["started_s"] == "none"  # the device never created a work VM: nothing moves
     assert out.splitlines()[-1] == "runner.doctor result=fail"
+
+    def created(seconds: int, number: int) -> None:
+        with psycopg.connect(case.dsn, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, requested_by, org_id, wg_id, size,"
+                " cpus, memory_mib, disk_gib, image, state, created_at, last_used_at) VALUES (%s, %s, %s, 'task',"
+                " gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'standard', 4, 8192, 50,"
+                " 'img', 'running', now() - make_interval(secs => %s), now())",
+                (f"wvm-0000000{number}", f"wq-{number}", number, seconds),
+            )
+
+    created(1000, 1)  # the newest start is older than a request's whole wait: the queue still does not move
+    code, out, _err = case.cli("doctor")
+    result, detail, found = numbers(out)
+    assert (code, result, detail) == (1, "fail", "stuck")
+    assert 1000 <= int(found["started_s"]) < 1060
+    created(120, 2)  # a work VM started two minutes ago: the queue moves at the host's pace - busy, no failure
+    code, out, _err = case.cli("doctor")
+    result, detail, found = numbers(out)
+    assert (code, result, detail) == (0, "warn", "busy")
+    assert (int(found["waiting"]), 120 <= int(found["started_s"]) < 180) == (2, True)
+    assert out.splitlines()[-1] == "runner.doctor result=warn"
+
+
+@pytest.mark.parametrize(
+    ("waiting", "started", "expected"),
+    [
+        ((0, 0), None, ("ok", "empty", "waiting=0,oldest_s=0")),
+        ((3, 60), None, ("ok", "moving", "waiting=3,oldest_s=60")),
+        ((3, 61), None, ("fail", "stuck", "waiting=3,oldest_s=61,started_s=none")),
+        ((3, 61), 900, ("warn", "busy", "waiting=3,oldest_s=61,started_s=900")),
+        ((3, 1798), 901, ("fail", "stuck", "waiting=3,oldest_s=1798,started_s=901")),
+        ((8, 1798), 0, ("warn", "busy", "waiting=8,oldest_s=1798,started_s=0")),
+    ],
+)
+def test_a_busy_queue_is_no_stuck_queue(
+    waiting: tuple[int, int], started: int | None, expected: tuple[str, str, str]
+) -> None:
+    """ADR-953: a request that waits longer than 60 s is `busy` (warn: normal load, the release's preflight goes on)
+    while the device created a work VM within `WORKVM_QUEUE_SECONDS` (900 s here), and `stuck` (fail) only when it
+    created none."""
+    found = checks.check_workvm_queue(
+        checks.StoreFacts(reachable=True, workvm_waiting=waiting, workvm_started_s=started), 900
+    )
+    assert (found.result, found.detail, found.value) == expected
 
 
 def test_the_work_vm_queue_check_without_the_store() -> None:
-    found = checks.check_workvm_queue(checks.StoreFacts())
+    found = checks.check_workvm_queue(checks.StoreFacts(), 900)
     assert (found.name, found.result, found.detail, found.value) == ("workvm_queue", "warn", "unknown", None)
 
 

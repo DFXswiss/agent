@@ -38,10 +38,13 @@
   pool entry). A stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
   free; a new VM prefers the free slot with the fewest stopped VMs. The queue (`queue`, mirrored in
   `runner.workvm_wait`) is FIFO: a request goes when every request before it is a stopped VM whose own slot another VM
-  holds; a slot that becomes free wakes the waiting requests at once (`_wake`), not only at the next poll. The accounts
-  only isolate: when every slot is held while the host has room, a ready pool entry or the least recently used idle VM
-  gives its slot back at once (`_free_a_slot`, stopped `idle`, disk kept) - a request never waits for a slot an idle VM
-  holds (owner, 2026-12-03). A VM taken up after a restart keeps its real last use (`_adopt`).
+  holds, or - for a smaller request - looked and found too little RAM or disk for itself (`_blocked`, ADR-953: a
+  request that does not fit holds no smaller one behind it back) and has waited at most `SLOW_QUEUE_SECONDS`; an older
+  one (a slow start) holds every request behind it again, so the freed room goes to it and a large request is not
+  starved; a slot that becomes free wakes the waiting requests at once (`_wake`), not only at the next poll. The
+  accounts only isolate: when every slot is held while the host has room, a ready pool entry or the least recently
+  used idle VM gives its slot back at once (`_free_a_slot`, stopped `idle`, disk kept) - a request never waits for a
+  slot an idle VM holds (owner, 2026-12-03). A VM taken up after a restart keeps its real last use (`_adopt`).
 - **release** (`workvm.release` executor) and `delete`: `limactl delete -f`, row `deleted`. A subagent releases only
   its own session VM, and a subagent's release (or a main session's release of its own scope) cancels the start of
   that scope still in flight too. The task VM stays while another session holds it (`_held_by`): a job of another live
@@ -294,6 +297,10 @@ WITHDRAWN = (
 """The message of a request taken out of the queue for the cut of its task's turn (`withdraw`, ADR-631 section 6)."""
 SLOT = "slot"
 """What held a request back: every slot account is held and no idle VM could give one back."""
+SIZE_REASONS = frozenset({MEMORY, DISK})
+"""What a look that found too little room for the request's own size names (`_held_back`): such a request lets a
+smaller one behind it look while it is young (`WorkVms._blocked`, ADR-953). `cpu` and `slot` hold every size alike,
+and `turn` (another request or kind goes first) is no lack of room."""
 RUN_COMMAND_LIMIT = 4096
 RUN_OUTPUT_LIMIT = 8192
 """Characters of a job's output its `workvm.run` event keeps (HOT-37: head and tail; a longer output is captured as a
@@ -1765,14 +1772,31 @@ class WorkVms:
         ones behind it while it boots: its row (`starting`) already holds its slot, RAM and disk, so the next start
         is judged on what is really left (HOT-42: before, every work VM waited for the boot of the one before it -
         5-6 minutes in the queue with 310 GiB free; owner, 2026-12-01: a wait for a place while the host has
-        reserves is a bug). A request a cut decision holds (`_held`) holds no one back either."""
+        reserves is a bug). A request a cut decision holds (`_held`) holds no one back either, nor does a young one that
+        found too little RAM or disk hold back a smaller one (`_blocked`, ADR-953: on a 32 GiB platform device one
+        standard request short by 10 to 130 MiB held seven behind it for up to 21 minutes, reason `queue`)."""
         before = [
-            other for other in self.queue[: self.queue.index(waiter)] if not other.granted and not self._held(other)
+            other
+            for other in self.queue[: self.queue.index(waiter)]
+            if not other.granted and not self._held(other) and not self._blocked(other, waiter)
         ]
         if any(other.slot is None for other in before):
             return False
         held = await records.vm_slots(self.deps.db) if before else set()
         return all(other.slot in held for other in before)
+
+    def _blocked(self, other: Waiter, waiter: Waiter) -> bool:
+        """`other`, before `waiter` in the queue, looked and found too little RAM or disk for itself (`Waiter.reason`
+        one of `SIZE_REASONS`), has waited at most `SLOW_QUEUE_SECONDS`, and `waiter` needs less (its admission
+        ticket's RAM): `waiter` may look past it - if it fits it starts, else it waits as before (ADR-953). A request
+        that has not looked yet, waits for its turn (`turn`), a slot or the CPU (they hold every size alike), or waited
+        longer than `SLOW_QUEUE_SECONDS` - a slow start, which raises the runner's alarm - holds the ones behind it
+        (FIFO): the room the ending VMs give back goes to it, so a large request is not starved. A request of its size
+        or larger never looks past it (it would only race it for the same room)."""
+        young = self.deps.admission.clock() - other.since <= SLOW_QUEUE_SECONDS
+        mine, theirs = waiter.admit, other.admit
+        smaller = mine is not None and theirs is not None and mine.memory_mib < theirs.memory_mib
+        return young and smaller and other.reason in SIZE_REASONS
 
     async def _pause(self, since: asyncio.Event) -> None:
         """Wait `QUEUE_POLL` seconds or until a slot, RAM or a place in the queue became free (`_wake`) - also when that
