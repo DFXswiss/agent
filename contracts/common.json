@@ -325,7 +325,9 @@
         "local_session_removed",
         "device_short",
         "skills_unavailable",
-        "model_not_allowed"
+        "model_not_allowed",
+        "access_order_missing",
+        "context_overflow"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -803,6 +805,41 @@
         "telegram_bot"
       ]
     },
+    "vault_scope": {
+      "type": "string",
+      "description": "the key a collection of the agent vault is sealed under: cred (a personal collection, the owner's CK), wg (WK) or org (OK) (04-crypto.md section 4.4a, ADR-904 decision 2)",
+      "enum": [
+        "cred",
+        "wg",
+        "org"
+      ]
+    },
+    "vault_kind": {
+      "type": "string",
+      "description": "the kind of a vault item (ADR-101 decision 1; api_key holds an API key or a token)",
+      "enum": [
+        "login",
+        "api_key",
+        "mailbox",
+        "ssh_key",
+        "totp",
+        "certificate",
+        "secure_note"
+      ]
+    },
+    "vault_tool": {
+      "type": "string",
+      "description": "a tool that uses a vault item without showing it (ADR-101 decision 2; work_env: ADR-904 question 3)",
+      "enum": [
+        "browser",
+        "mail",
+        "web_request",
+        "ssh",
+        "totp",
+        "test_env",
+        "work_env"
+      ]
+    },
     "request_kind": {
       "type": "string",
       "enum": [
@@ -1183,9 +1220,15 @@
                 "device_short",
                 "exists",
                 "bot_in_use",
-                "record_outdated"
+                "record_outdated",
+                "revoked",
+                "expired",
+                "workgroup",
+                "task",
+                "tool",
+                "owner"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706)"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706); conflict with `revoked`: a write or policy of a revoked vault item (ADR-904 S1a); forbidden with `revoked`, `expired`, `workgroup`, `task`, `tool` or `owner`: why POST /v1/device/vault/items/{id}/use refuses an item (revoked, expired, its policy names neither the task's workgroup, the task nor the tool, or a personal item asked for a task of another owner or in a workgroup that is not one of the owner's private organization - private, created by the owner, no other user a member - in which the owner is the only member with write access and that has no active write release to support now, ADR-904 decision 13, E-72 point 1B; ADR-101 decision 4)"
             }
           },
           "additionalProperties": false
@@ -3433,6 +3476,89 @@
       ],
       "additionalProperties": false
     },
+    "vault_header": {
+      "type": "object",
+      "description": "vault item record header, exact key set (04-crypto.md section 4.4a)",
+      "properties": {
+        "v": {
+          "type": "integer",
+          "const": 1
+        },
+        "alg": {
+          "type": "string",
+          "const": "A256GCM-HKDF"
+        },
+        "id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "scope": {
+          "$ref": "#/$defs/vault_scope"
+        },
+        "scope_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "kind": {
+          "$ref": "#/$defs/vault_kind"
+        },
+        "version": {
+          "$ref": "#/$defs/positive"
+        },
+        "epoch": {
+          "$ref": "#/$defs/epoch"
+        },
+        "author": {
+          "$ref": "#/$defs/uuid"
+        },
+        "ts": {
+          "$ref": "#/$defs/time"
+        },
+        "salt": {
+          "$ref": "#/$defs/b64u_32"
+        },
+        "nonce": {
+          "$ref": "#/$defs/b64u_12"
+        }
+      },
+      "required": [
+        "v",
+        "alg",
+        "id",
+        "scope",
+        "scope_id",
+        "kind",
+        "version",
+        "epoch",
+        "author",
+        "ts",
+        "salt",
+        "nonce"
+      ],
+      "additionalProperties": false
+    },
+    "vault_record": {
+      "type": "object",
+      "description": "encrypted vault item record (04-crypto.md section 4.4a): sealed under the scope key of its collection",
+      "properties": {
+        "header": {
+          "$ref": "#/$defs/vault_header"
+        },
+        "ct": {
+          "type": "string",
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
+          "minLength": 22,
+          "maxLength": 87382
+        },
+        "sig": {
+          "$ref": "#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "header",
+        "ct",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
     "device_request_header": {
       "type": "object",
       "description": "device request header, exact key set (04-crypto.md section 4.5)",
@@ -3767,14 +3893,15 @@
     },
     "context_fallback_reason": {
       "type": "string",
-      "description": "why a session continued with a new conversation instead of restoring its checkpoint (ADR-072 section 7; model_family_changed: the checkpoint's session was served across provider families, ADR-791)",
+      "description": "why a session continued with a new conversation instead of restoring its checkpoint (ADR-072 section 7; model_family_changed: the checkpoint's session was served across provider families, ADR-791; context_overflow: the checkpoint's session failed context_overflow, its conversation no longer fit the model's context window, ADR-064 section 1a)",
       "enum": [
         "context_missing",
         "context_invalid",
         "context_unavailable",
         "version_incompatible",
         "restore_failed",
-        "model_family_changed"
+        "model_family_changed",
+        "context_overflow"
       ]
     },
     "context_reason": {
@@ -3787,6 +3914,7 @@
         "version_incompatible",
         "restore_failed",
         "model_family_changed",
+        "context_overflow",
         "workspace_partial",
         "workspace_omitted",
         "golden_switch"
@@ -5031,6 +5159,256 @@
         "result_event_id"
       ],
       "additionalProperties": false
+    },
+    "access_order": {
+      "description": "the access order of a session (ADR-818 section 5): the model access the hub decided for it, which the runner carries out and never replaces by a choice of its own. seq grows with every new order of the session. The forms: no access (kind null; cause.reason says why); the owner's own record of the kind (source own); a further subscription (source shared, the record subscription_id); a token file of this device (source file, its name file); DFX platform access (kind platform, no source). wait is set while nothing the session may use is free: a main session with a kind starts on that access and waits until wait.until",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "#/$defs/positive"
+            },
+            "kind": {
+              "type": "null"
+            },
+            "wait": {
+              "$ref": "#/$defs/access_wait"
+            },
+            "cause": {
+              "$ref": "#/$defs/access_cause"
+            }
+          },
+          "required": [
+            "seq",
+            "kind",
+            "wait",
+            "cause"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "#/$defs/positive"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "subscription",
+                "api_key"
+              ]
+            },
+            "source": {
+              "type": "string",
+              "const": "own"
+            },
+            "wait": {
+              "$ref": "#/$defs/access_wait"
+            },
+            "cause": {
+              "$ref": "#/$defs/access_cause"
+            }
+          },
+          "required": [
+            "seq",
+            "kind",
+            "source",
+            "wait",
+            "cause"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "#/$defs/positive"
+            },
+            "kind": {
+              "type": "string",
+              "const": "subscription"
+            },
+            "source": {
+              "type": "string",
+              "const": "shared"
+            },
+            "subscription_id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "wait": {
+              "$ref": "#/$defs/access_wait"
+            },
+            "cause": {
+              "$ref": "#/$defs/access_cause"
+            }
+          },
+          "required": [
+            "seq",
+            "kind",
+            "source",
+            "subscription_id",
+            "wait",
+            "cause"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "#/$defs/positive"
+            },
+            "kind": {
+              "type": "string",
+              "const": "subscription"
+            },
+            "source": {
+              "type": "string",
+              "const": "file"
+            },
+            "file": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            },
+            "wait": {
+              "$ref": "#/$defs/access_wait"
+            },
+            "cause": {
+              "$ref": "#/$defs/access_cause"
+            }
+          },
+          "required": [
+            "seq",
+            "kind",
+            "source",
+            "file",
+            "wait",
+            "cause"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "#/$defs/positive"
+            },
+            "kind": {
+              "type": "string",
+              "const": "platform"
+            },
+            "wait": {
+              "$ref": "#/$defs/access_wait"
+            },
+            "cause": {
+              "$ref": "#/$defs/access_cause"
+            }
+          },
+          "required": [
+            "seq",
+            "kind",
+            "wait",
+            "cause"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "access_wait": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "until": {
+              "$ref": "#/$defs/time"
+            },
+            "dfx_choice": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "until",
+            "dfx_choice"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the wait of an access order (ADR-818 section 5; ADR-081 sections 3 and 4): null, or - while nothing the session may use is free - the earliest release until and dfx_choice (a DFX access would serve and only the crossing rule bars it)"
+    },
+    "access_cause": {
+      "type": "object",
+      "properties": {
+        "trigger": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]{0,31}$"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "former": {
+          "$ref": "#/$defs/access_former"
+        }
+      },
+      "required": [
+        "trigger",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "description": "why an access order was made (ADR-818 sections 5 and 6): the trigger of the decision (start, child, observation, reading, refusal, runner, setting, consent, model, credential, release, timer), for an order without an access or a child that would have to wait the reason (a session failure reason), and - for a session that ran on an access before this order - former: what it ran on and why it leaves it"
+    },
+    "access_former": {
+      "type": "object",
+      "properties": {
+        "access": {
+          "type": "string",
+          "enum": [
+            "subscription",
+            "api_key",
+            "operator",
+            "platform"
+          ]
+        },
+        "why": {
+          "type": "string",
+          "enum": [
+            "exhausted",
+            "removed",
+            "unusable",
+            "released",
+            "model"
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "access",
+        "why",
+        "until"
+      ],
+      "additionalProperties": false,
+      "description": "what a session ran on before an access order and why it leaves it (ADR-818 section 6): access is the access label (operator: a subscription of the organization), why one of exhausted (used up until until), removed (the owner's own record is gone), unusable (blocked, refused or no longer released), model (it does not cover the session's model) and released (it is free: the session moves back in the order of the kinds, or its wait ended); until is set only with exhausted. The runner renders the continuation sentence of ADR-081 section 5 from these fields"
     }
   }
 }

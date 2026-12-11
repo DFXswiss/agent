@@ -427,6 +427,19 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("moved_from", U),
         ("outside_claimed_at", TS),  # ADR-775 section 3, migration 0108_outside_claims (LOKI-02)
         ("outside_claim_position", BI),
+        # ADR-818 section 5, migration 20261210100511_access_orders: the model a subagent asked for
+        ("requested_model", T),
+        # ADR-064 section 1a, migration 20261210234751_context_overflow_fallback: the facts of a too-long conversation
+        ("overflow_at", TS),
+        ("compaction_started_at", TS),
+        ("compaction_finished_at", TS),
+        ("turn_failed_at", TS),
+        ("turn_finished_at", TS),
+        ("answered_at", TS),
+        ("context_fact_received_at", TS),
+        # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait: when a turn a model error ended goes on
+        ("retry_wait_until", TS),
+        ("retry_wait_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -548,6 +561,68 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("need_mib", INT),
         ("outcome", T),
         ("closed_at", TS),
+    ],
+    # the model access the hub decided for a session (ADR-818, migration 20261210100509_access_decisions): its current
+    # order,
+    # and the append-only log of the decisions with their candidates; IDs, keys, figures and times
+    "session_access": [
+        ("session_id", U),
+        ("seq", INT),
+        ("kind", T),
+        ("source", T),
+        ("key", T),
+        ("wait", J),
+        ("cause", J),
+        ("applied", BOOL),
+        ("decided_at", TS),
+        ("placed_at", TS),
+    ],
+    "access_decision": [
+        ("id", U),
+        ("session_id", U),
+        ("seq", INT),
+        ("org_id", U),
+        ("device_id", U),
+        ("trigger", T),
+        ("kind", T),
+        ("source", T),
+        ("chosen", T),
+        ("wait", J),
+        ("reason", T),
+        ("candidates", J),
+        ("applied", BOOL),
+        ("decided_at", TS),
+    ],
+    # what the runners observed of the model accesses and the limits the hub keeps from it (ADR-818 section 6,
+    # migration 20261210100510_access_limits): IDs, access keys, status codes, model IDs and times
+    "access_observation": [
+        ("id", U),
+        ("session_id", U),
+        ("seq", INT),
+        ("org_id", U),
+        ("device_id", U),
+        ("access_key", T),
+        ("status", T),
+        ("model", T),
+        ("effect", T),
+        ("at", TS),
+        ("received_at", TS),
+        ("retry_after", INT),  # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait
+    ],
+    "access_limit": [
+        ("id", U),
+        ("access_key", T),
+        ("kind", T),
+        ("model", T),
+        ("identity", T),
+        ("at", TS),
+        ("until", TS),
+        ("ended_at", TS),
+        ("org_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("created_at", TS),
+        ("reason", T),  # migration 20261210100511_access_orders: the reason of a runner's refusal (`access_refused`)
     ],
     "vm": [
         ("id", T),
@@ -927,6 +1002,31 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("device_id", U),
         ("claimed", BOOL),
         ("removed_at", TS),
+    ],
+    # the items of the agent vault with their routing metadata (migration 20261210225037_vault_items, ADR-904 S1a)
+    "vault_item": [
+        ("id", U),
+        ("scope", T),
+        ("scope_id", U),
+        ("org_id", U),
+        ("kind", T),
+        ("version", INT),
+        ("epoch", INT),
+        ("header_text", T),
+        ("ct", B),
+        ("sig", B),
+        ("expires_at", TS),
+        ("policy_wgs", J),
+        ("policy_tasks", J),
+        ("policy_tools", J),
+        ("policy_set_at", TS),
+        ("policy_set_by", U),
+        ("created_at", TS),
+        ("created_by", U),
+        ("updated_at", TS),
+        ("updated_by", U),
+        ("revoked_at", TS),
+        ("revoked_by", U),
     ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
@@ -1518,6 +1618,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
         ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0103_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
+        ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1603,6 +1704,18 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # ADR-715, migration 0096_task_pins: the open pins of a person in an organization, and the pins of a task
         ("task_pin", "(user_id, org_id, pinned_at DESC) WHERE (unpinned_at IS NULL)"),
         ("task_pin", "(task_id)"),
+        # ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an
+        # organization by time
+        ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
+        ("access_decision", "(org_id, decided_at)"),
+        # ADR-818 section 6, migration 20261210100510_access_limits: the observations of an access (its streak), of a
+        # session
+        # (the limit of the untrusted guest) and of an organization; the limits of an access and of an organization
+        ("access_observation", "(access_key, at) WHERE (access_key IS NOT NULL)"),
+        ("access_observation", "(session_id, at)"),
+        ("access_observation", "(org_id, received_at)"),
+        ("access_limit", "(access_key, at)"),
+        ("access_limit", "(org_id, created_at)"),
         # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
@@ -1685,6 +1798,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "version_incompatible",
                 "restore_failed",
                 "model_family_changed",  # ADR-791
+                "context_overflow",  # ADR-064 section 1a
                 "workspace_partial",
                 "workspace_omitted",
                 "golden_switch",  # KOR-70 (ADR-093 section 4)
@@ -1875,9 +1989,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in APPEND_ONLY or table == "market_price":
+        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
-            # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`)
+            # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
+            # the decisions of a session's model access (E-66; ADR-818 section 8, migration
+            # 20261210100509_access_decisions)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
@@ -1888,8 +2004,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table == "task_pin":
-            # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins)
+        elif table in ("task_pin", "session_access", "access_limit", "vault_item"):
+            # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
+            # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
+            # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,

@@ -1,6 +1,8 @@
 # ADR-788: One rule for the subscription list and the placement
 
-Status: Accepted (2026-12-08)
+Status: Accepted (2026-12-08); amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)
+(2026-12-08, rule E-73): §1, §3, §4 and §5 - the hub places a session on a released subscription and orders the move
+when a release ends; the runner's own check of the sealed use and "never keeps the token" stay
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no
@@ -38,7 +40,11 @@ nothing is widened; where the placement took a subscription the list left out, t
    - the duplicate check (`accounts`) through the same membership condition (`shared.OWNER_IN_ORG`).
    So for a session of organization O the subscriptions the hub releases are exactly those the list shows every
    member of O through O (or through the pool while O is granted) - all of them: the list is not cut (§2 l). The runner (`operator.Pool.allowed`) uses a shared
-   subscription for a session of O only when its row names O **and** its sealed use allows O.
+   subscription for a session of O only when its row names O **and** its sealed use allows O. (Amended by
+   [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 to §5, 2026-12-08: the hub asks the rule once
+   more, for the placement itself - it chooses the released subscription a session runs on and names it in the
+   session's access order; the runner makes this check for the ordered records and, while a gateway holds their
+   token, for the records its live sessions are bound to - for no other listed record.)
 2. **Every difference found, and its decision.**
 
    | # | Difference between the list and the placement before | Decision |
@@ -57,12 +63,19 @@ nothing is widened; where the placement took a subscription the list left out, t
    | l | The list's bound: the list named at most 100 subscriptions of other owners, the newest changes first (`MAX_SHARED`, ADR-086 §2), and said `shared_truncated` when it cut more; the release has no bound. | The owner's decision (2026-12-08): "A documented exception (A) would break that rule, so it is not acceptable as the end state" - the list is no longer cut. `shared` names every subscription the caller's sessions may use, `MAX_SHARED` and `shared_truncated` are gone (contract change SUB-SHARED-ALL), the page shows each group as a windowed list (`WindowedList`, list `subscriptions.shared`, ADR-086 §1) and the agent tool lists all of them; the contracts bound one answer to what fits the signed clients' 8 MiB, and the hub logs a caller above it instead of cutting (Consequences). These are subscriptions the owners validly release (the rule of §1), so showing them is what the rule asks. Cutting the placement instead could not follow the list: its cut was per person over all of their organizations, the placement's per organization of a session. |
 
 3. **The runner's own check of the sealed use stays** (ADR-090 §3: the runner trusts only the sealed body). It changes
-   in one point: it is applied in addition to the hub's `orgs` (`Pool._listed` and `Pool._sealed`), so the hub can only
+   in one point: it is applied in addition to the hub's `orgs` (`Pool.lists` and `Pool.seals`), so the hub can only
    narrow a release, never widen it. A row without valid `orgs` (a hub before this change) releases nothing.
+   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §5 and §9, 2026-12-08: the check is
+   made for the ordered records and, while a gateway holds their token, for the records its live sessions are bound
+   to - for no other listed record -, and a failed check of an order is reported to the hub, which decides again; the
+   runner takes no other record in its place.)
 4. **A running session whose subscription stops being released** (the owner leaves the organization, withdraws the
    release, the organization loses the pool's grant, the record is deleted, or the sealed use no longer names the
    organization - and, for one device, when that device loses the owner's key eligibility and so its row, §2 h):
    consistent with a withdrawn or exhausted subscription (ADR-090 §3, ADR-081 §4) and without a silent fallback.
+   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-08: the hub sees the end
+   of the release, decides the move, the pause or the failure below and sends a new access order; the runner executes
+   it at once and never keeps the token.)
    - The renewal of its gateway (every few seconds, `model.gateways.operator_target`) moves it in place to another
      usable entry of the pool that serves its organization and model (as for a withdrawn use or a used-up file).
    - When none can take it, the access is **withdrawn at once** (`ENDED`): the gateway gets a provisioning without
@@ -84,7 +97,10 @@ nothing is widened; where the placement took a subscription the list left out, t
    no granted organization. On a device that serves such a second organization - and for case (b) - they end only with
    the runner's update, which therefore follows the hub's at once. A runner of this change towards an older hub places
    no new session on a shared subscription (rows without `orgs`) until the hub is updated - never more than released
-   -, and a session already running on one keeps the former rules (no known end, §4).
+   -, and a session already running on one keeps the former rules (no known end, §4). (Amended by
+   [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §7, 2026-12-08: the same principle for the access
+   order - an older runner keeps choosing among the rows bounded by `orgs`; a runner without choice logic towards a
+   hub that sends no order starts no session on a model access and says so.)
 
 ## Consequences
 

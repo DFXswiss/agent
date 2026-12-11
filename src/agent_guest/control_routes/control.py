@@ -25,7 +25,8 @@ journaled by the hook itself (``session.hook``). ``stop_error`` is only allowed 
 one of ``policy.STOP_ERRORS``. For a subagent session (``depth`` > 0) the transition after a successful ``Stop`` also
 calls every ``SUBAGENT_STOP`` callback of the ``control_routes`` modules (``callback(context, session_id)``, module
 order, checked when called; a failing callback is logged and changes nothing): the completion hook of RUN-11 (05 §13:
-the first Stop ends a subagent). The op answers the session state after the call.
+the first Stop ends a subagent). The end of a turn also closes the session's compaction window (``turns.close``); a
+compaction the client starts after it sends its own ``PreCompact``. The op answers the session state after the call.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from typing import Any
 from agent_guest import contexts, delivery, registry, sessions, tmux
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import turns
 from agent_guest.policy import STOP_ERRORS
 from agent_guest.state import StateError
 
@@ -192,6 +194,7 @@ def turn_ended(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
         isinstance(claude_session_id, str) and _CLAUDE_ID_RE.fullmatch(claude_session_id)
     ):
         raise StateError("request_invalid")
+    turns.close(context, session_id)
     ended = mark_idle(context, session_id, claude_session_id, stop_error)
     if ended and not failed and _subagent(context, session_id):
         _subagent_stopped(context, session_id, subagent_stop_handlers())

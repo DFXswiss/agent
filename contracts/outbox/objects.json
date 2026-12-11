@@ -3573,11 +3573,11 @@
             },
             "target_id": {
               "type": "string",
-              "description": "the opaque keyed ID of a pull request head (ci:<24 hex>) or of one of its checks (ci:<24 hex>:<8 hex>), docs/platform/spec/16-ci-runners.md section 18.1; never a pull request number, commit or check name",
+              "description": "the opaque keyed ID of a pull request head (ci:<24 hex>) or of one of its checks (ci:<24 hex>:<8 hex>), docs/platform/spec/16-ci-runners.md section 18.1, or of a branch head a build rule builds (ci:<24 hex> of repository, branch and head, ADR-865); never a pull request number, commit or check name",
               "pattern": "^ci:[0-9a-f]{24}(:[0-9a-f]{8})?$"
             },
             "detail": {
-              "description": "detail of audit rows with action ci.job: one step of the platform's own checks of a pull request head, no GitHub Actions (docs/platform/spec/16-ci-runners.md section 18.1): accepted (the checks of the head run, with the basis of its task), refused (not checked, with the reason; written under the repository's fixed task) or ended (one check ended and its VM went, with the check's state as result and the reason). Metadata only (02-data-model.md section 2.9): no repository, branch, workflow or person names.",
+              "description": "detail of audit rows with action ci.job: one step of the platform's own checks of a pull request head, no GitHub Actions (docs/platform/spec/16-ci-runners.md section 18.1), or of the image build of a branch head for a build rule (ADR-865 section 2, docs/platform/spec/16-ci-runners.md section 18.8: event push, basis repository_task, written under the repository's fixed task; accepted when the build's CI VM is asked for, ended with the build's outcome as result): accepted (the checks of the head run, with the basis of its task), refused (not checked, with the reason; written under the repository's fixed task) or ended (one check ended and its VM went, with the check's state as result and the reason). Metadata only (02-data-model.md section 2.9): no repository, branch, workflow or person names.",
               "type": "object",
               "properties": {
                 "stage": {
@@ -4097,6 +4097,180 @@
             "detail"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "vault.web_request"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action vault.web_request: a session made an HTTPS request with an agent vault item through the operation web.request (ADR-101 decision 2, ADR-904 stage S1b); the item is target_id (target_kind vault_item). The operation, the item's collection scope, the method, the host, the HTTP status (null without an answer), the bytes read and the outcome - never the secret, a header, the path, the query or the body. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "operation_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "scope": {
+                  "$ref": "../common.json#/$defs/vault_scope"
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "GET",
+                    "HEAD",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE"
+                  ]
+                },
+                "host": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9.-]{0,253}$"
+                },
+                "status": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 100,
+                      "maximum": 999
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1048576
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "ok",
+                    "params_invalid",
+                    "rights_denied",
+                    "not_found",
+                    "upstream_error",
+                    "timeout"
+                  ]
+                }
+              },
+              "required": [
+                "operation_id",
+                "scope",
+                "method",
+                "host",
+                "status",
+                "bytes",
+                "result"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "session.context_fact"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action session.context_fact (ADR-064 section 1a): a fact of a session's conversation that the runner carries from its guest - overflow: the provider refused a model request because its prompt is too long for the model's context window; compaction_started / compaction_finished: the agent program began / finished compacting the conversation (its PreCompact / PostCompact hook); turn_failed / turn_finished: a turn ended failed (StopFailure) / ended without a failure; answered: the provider accepted a request of the agent's own loop again (a usage with context_answered); at = the time of the guest's record, by which the hub orders the facts. The hub ends and starts again a session whose conversation stays too long (agent_hub.sessions.overflow). Metadata only (02-data-model.md section 2.9): every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "fact": {
+                  "type": "string",
+                  "enum": [
+                    "overflow",
+                    "compaction_started",
+                    "compaction_finished",
+                    "turn_failed",
+                    "turn_finished",
+                    "answered"
+                  ]
+                },
+                "at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "fact",
+                "at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -4468,6 +4642,48 @@
             },
             "item_kind": {
               "type": "string",
+              "const": "access_observation"
+            },
+            "body": {
+              "$ref": "#/$defs/body_access_observation"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "access_refused"
+            },
+            "body": {
+              "$ref": "#/$defs/body_access_refused"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
               "const": "job_memory"
             },
             "body": {
@@ -4726,7 +4942,7 @@
     },
     "body_session_wait": {
       "type": "object",
-      "description": "the model-quota wait of a session (KOR-50, ADR-081 sections 3 and 4): when it continues by itself (null clears the wait) and whether DFX access would be available but the crossing rule bars it; the hub keeps the newest report by `at` and accepts it only from the device the session runs on. With cause github_quota (HOT-52, only towards a hub with model_fallback.api 3 or more) it is instead the earliest end of the GitHub quota waits of the session's operations, kept apart from the model-quota wait; dfx_choice is then false",
+      "description": "the model-quota wait of a session (KOR-50, ADR-081 sections 3 and 4): when it continues by itself (null clears the wait) and whether DFX access would be available but the crossing rule bars it; the hub keeps the newest report by `at` and accepts it only from the device the session runs on. With cause github_quota (HOT-52, only towards a hub with model_fallback.api 3 or more) it is instead the earliest end of the GitHub quota waits of the session's operations, kept apart from the model-quota wait; dfx_choice is then false. With cause model_retry (FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more) it is instead the time the platform continues by itself the turn a model rate limit, an overload or a server error ended (null: no such continuation is due any more: it was handed over, a prompt took the turn on or the platform gave up), kept apart from both other waits; dfx_choice is then false",
       "properties": {
         "session_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -4748,7 +4964,8 @@
           "type": "string",
           "enum": [
             "model_quota",
-            "github_quota"
+            "github_quota",
+            "model_retry"
           ],
           "description": "what the session waits for; absent: model_quota"
         },
@@ -4889,6 +5106,137 @@
           "additionalProperties": false
         }
       ]
+    },
+    "body_access_observation": {
+      "description": "what the gateway of a session observed of its model access (ADR-818 section 6): the provider's answer to a request the session sent on the access of its order seq - 401 or 403 (the credential was refused), 429 (a limit), 402 (the per-device DFX key reached its limit) or model_not_in_plan (the access does not cover the requested model, then with model). The runner reports the fact and marks nothing; the hub keeps the limits and decides again. at is the device time. A 429 may carry retry_after (the provider's Retry-After in seconds; FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more)",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "seq of the access order (sessions[].access) the request was sent under"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "401",
+                "403",
+                "402"
+              ]
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "session_id",
+            "seq",
+            "status",
+            "at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "seq of the access order (sessions[].access) the request was sent under"
+            },
+            "status": {
+              "type": "string",
+              "const": "429"
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "retry_after": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999999999,
+              "description": "FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more: the provider's Retry-After of this 429 in whole seconds (the guest's usage.retry_after); a wait longer than the hub's streak window marks the access used up until at + retry_after, at most 8 days (the longest limit of a subscription); a later reading that shows the access free ends that mark"
+            }
+          },
+          "required": [
+            "session_id",
+            "seq",
+            "status",
+            "at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "seq of the access order (sessions[].access) the request was sent under"
+            },
+            "status": {
+              "type": "string",
+              "const": "model_not_in_plan"
+            },
+            "model": {
+              "$ref": "../common.json#/$defs/model_id",
+              "description": "only with status model_not_in_plan: the model the access refused"
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "session_id",
+            "seq",
+            "status",
+            "model",
+            "at"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "body_access_refused": {
+      "description": "the runner's own check refused the access order seq of a session (ADR-818 section 5), so it provisioned nothing for it and takes no other access in its place: not_released (the list subscriptions.shared of the device state does not release the subscription for the session's organization, or the organization may not use the operator's token files), sealed_use (the sealed use of the record does not allow the organization), record_invalid (the record does not verify), token_expired, unreadable (the record does not open on the device, or the token file is not the runner's own or not readable), missing (no such record, file or key on the device), order_invalid (the order names nothing the runner can provision), model_not_served (the ordered access does not serve the session's model), logs_read (an order of DFX access for a task that has read production logs, or whose claim the hub refused, ADR-775 section 3). The hub keeps the refusal and decides again without that access",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "seq": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "seq of the access order (sessions[].access, child_access) the runner refused"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "not_released",
+            "sealed_use",
+            "record_invalid",
+            "token_expired",
+            "unreadable",
+            "missing",
+            "order_invalid",
+            "model_not_served",
+            "logs_read"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "seq",
+        "reason"
+      ],
+      "additionalProperties": false
     }
   }
 }

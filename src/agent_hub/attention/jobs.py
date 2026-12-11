@@ -10,8 +10,9 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 `attention.recheck` re-derives, every `INTERVAL_SECONDS`, the records of the tasks that wait for a device (task state
 `scheduling`): their category also depends on the workgroup's device assignments and the device's presence
 (`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks whose
-record is `working/github_wait` with a `wait_until` that has passed (HOT-52: a runner restarted during the wait never
-reports its end, and nothing else is written when the time passes; `store.read_inputs` takes such a time as none).
+record is `working/github_wait` or `working/model_retry` with a `wait_until` that has passed (HOT-52, FIX-02 amendment
+2026-12-11: a runner restarted during the wait never reports its end, and nothing else is written when the time
+passes; `store.read_inputs` takes such a time as none).
 A changed record is
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
@@ -26,7 +27,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_hub.attention import store
-from agent_hub.attention.derive import GITHUB_WAIT
+from agent_hub.attention.derive import GITHUB_WAIT, MODEL_RETRY
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
@@ -62,17 +63,17 @@ _RECHECK = (
     "SELECT t.id FROM hub.task t WHERE t.state = 'scheduling' OR EXISTS (SELECT 1 FROM hub.task_attention a"
     " WHERE a.task_id = t.id AND a.category = 'done' AND a.reason = 'idle')"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
-    " UNION SELECT task_id FROM hub.task_attention WHERE reason = %(github_wait)s AND wait_until <= %(now)s"
+    " UNION SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
     " ORDER BY 1"
 )
 
 
 def recheck(context: Any) -> int:
-    """Re-derive the records of the tasks waiting for a device and of the GitHub waits whose time has passed (module
-    docstring); how many were looked at."""
+    """Re-derive the records of the tasks waiting for a device and of the GitHub waits and model continuations whose
+    time has passed (module docstring); how many were looked at."""
     with context.pool.connection() as connection:
         with connection.transaction():
-            params = {"github_wait": GITHUB_WAIT[1], "now": context.clock()}
+            params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "now": context.clock()}
             found = connection.execute(_RECHECK, params).fetchall()
         for (task_id,) in found:
             effects = Effects()

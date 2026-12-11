@@ -294,7 +294,8 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   "127.0.0.1", proto: any, ignore: true}]`, no `param`, no credential.
 - Provisioning (`images/workvm/provision.sh`, once at image build, guard `/var/lib/workvm-image.done`): sshd on vsock
   port 22 (`sshd-vsock.socket`), `build-essential git curl wget ca-certificates unzip zip jq python3 python3-venv
-  python3-pip pipx docker.io docker-compose-v2 sqlite3 ripgrep fd-find tmux htop`, Node LTS from the pinned tarball,
+  python3-pip pipx docker.io docker-compose-v2 docker-buildx sqlite3 ripgrep fd-find tmux htop` (`docker-buildx` for the
+  image builds of ADR-865), Node LTS from the pinned tarball,
   Playwright with Chromium and its system dependencies (stage c), the helper `/usr/local/sbin/workvm-job` (§5),
   `/workspace` (root 0755). Nothing is restricted for root. No automatic package update (HOT-60): `apt-daily*` and
   `unattended-upgrades.service` masked, `APT::Periodic` 0, `unattended-upgrades` and `needrestart` removed (a
@@ -776,7 +777,9 @@ machine-id at first boot (cloud-init new instance-id).
   refill keep the hard bound. The device's heartbeat reports the RAM of its waiting work VMs (`memory_queued_mib`), and
   the hub leaves it out of the device's free RAM for the capacity warning only: the warning then names the queue
   (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free. The queue orders nothing: a new session goes
-  to the eligible device with the lowest load score (ADR-819 §4), whether a device has a queue or not.
+  to the eligible device with the lowest load score (ADR-819 §4). But a device with VMs in its queue (`vms_queued`
+  above 0 or the reason `queued`) is *strained* and gets no new session while another eligible device is not strained
+  (ADR-819 §5 point 8, ADR-910); the work of the tasks already on it stays there unless ADR-631 moves them.
 - Scale: one device holds as many work VMs as its measured room admits (ADR-364: the RAM above the reserve with the
   bounded overcommit, less what the workgroup VMs hold); more parallel agents need more execution devices (ADR-059
   decision 11).

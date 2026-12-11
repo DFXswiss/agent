@@ -1,0 +1,9 @@
+{
+  "origin_seq": 15,
+  "item_kind": "access_refused",
+  "body": {
+    "session_id": "01930028-0000-7000-8000-000000000028",
+    "seq": 1,
+    "reason": "token_expired"
+  }
+}

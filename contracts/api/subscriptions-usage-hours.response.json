@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-usage-hours.response.json",
   "title": "GET /v1/me/subscriptions/usage/hours response",
-  "description": "The tokens per hour of the usage overview (03-api.md section 4.8, SUB-HOURS): per hour of the span the sum of the four token counts of every use of the caller's own subscriptions and of the caller's own use of other owners' subscriptions, the `tokens` the usage overview counts. `since` is the start of the hour that holds the requested `since`, `until` the end of the span; every hour from `since` that begins before `until` is listed, oldest first, also one without use (`tokens` 0). Numbers only.",
+  "description": "The tokens per hour of the subscriptions \"My subscriptions\" lists (03-api.md section 4.8, SUB-HOURS, ADR-896): per hour of the span the sum of the four token counts of every use of the caller's own subscriptions, of the use of the caller's workspace subscriptions by the sessions of its workspace organizations and the caller, and of the caller's own use of other owners' subscriptions. `lines` splits them by the lines of the course \"net free\" (category and provider; `other`: the caller's own use of subscriptions the page does not list), one value per hour each; `hours[].tokens` is their sum. `since` is the start of the hour that holds the requested `since`, `until` the end of the span; every hour from `since` that begins before `until` is listed, oldest first, also one without use (`tokens` 0). Numbers only.",
   "type": "object",
   "properties": {
     "since": {
@@ -22,11 +22,24 @@
       },
       "minItems": 1,
       "maxItems": 2210
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/line"
+      },
+      "minItems": 0,
+      "maxItems": 3
     }
   },
-  "required": ["since", "until", "minute", "hours"],
+  "required": ["since", "until", "minute", "hours", "lines"],
   "additionalProperties": false,
   "$defs": {
+    "tokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
     "hour": {
       "type": "object",
       "properties": {
@@ -34,12 +47,34 @@
           "$ref": "../common.json#/$defs/time"
         },
         "tokens": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
+          "$ref": "#/$defs/tokens"
         }
       },
       "required": ["start", "tokens"],
+      "additionalProperties": false
+    },
+    "line": {
+      "type": "object",
+      "description": "one series of the chart: a category of the page (`workspace`, `view`) or `other`, and the provider; per hour of `hours`, in its order, the tokens",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": ["workspace", "view", "other"]
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["claude"]
+        },
+        "tokens": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tokens"
+          },
+          "minItems": 1,
+          "maxItems": 2210
+        }
+      },
+      "required": ["category", "provider", "tokens"],
       "additionalProperties": false
     }
   }

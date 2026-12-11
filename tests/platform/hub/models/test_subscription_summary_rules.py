@@ -21,7 +21,6 @@ from agent_hub.errors import HubError
 from agent_hub.subscriptions import history, summary
 from agent_hub.subscriptions.summary import (
     FULLEST,
-    UNLOADED,
     UNVERIFIABLE,
     VERIFIED,
     VIEW,
@@ -92,19 +91,17 @@ def entry(label: str, state: str = "usable", **fields: Any) -> dict[str, Any]:
 # --- the query ---
 
 
-def test_the_query_brings_the_verdicts_the_names_and_the_span() -> None:
+def test_the_query_brings_the_names_and_the_span_and_no_verdict_of_the_client() -> None:
     now = parse_time("2026-11-21T12:00:00.000Z")
+    # `skip` and `unloaded` of older clients are not read (owner rule 2026-12-10): not even checked
     found = summary.checked(
-        {"skip": ID, "unloaded": OTHER, "names": f"{ID}:{'a' * 16},{OTHER}:{'b' * 16}", "since": None}, now
+        {"skip": "not-an-id", "unloaded": OTHER, "names": f"{ID}:{'a' * 16},{OTHER}:{'b' * 16}", "since": None}, now
     )
-    assert (found.skip, found.unloaded, found.names, found.span) == (
-        frozenset({ID}),
-        frozenset({OTHER}),
-        {ID: "a" * 16, OTHER: "b" * 16},
-        None,
-    )
+    assert (found.names, found.span) == ({ID: "a" * 16, OTHER: "b" * 16}, None)
+    assert not hasattr(found, "skip")
+    assert not hasattr(found, "unloaded")
     empty = summary.checked({"skip": "", "names": None}, now)
-    assert (empty.skip, empty.unloaded, empty.names) == (frozenset(), frozenset(), {})
+    assert empty.names == {}
     span = summary.checked({"since": "2026-11-21T11:00:00.000Z", "step": "300"}, now).span
     assert span is not None
     assert (span.since, span.until, span.step) == (now - timedelta(hours=1), now, 300)
@@ -117,9 +114,7 @@ def test_the_query_brings_the_verdicts_the_names_and_the_span() -> None:
 @pytest.mark.parametrize(
     ("params", "pointer"),
     [
-        ({"skip": "not-an-id"}, "/skip"),
-        ({"unloaded": ID.upper()}, "/unloaded"),
-        ({"skip": ",".join([ID] * (MAX_SUBSCRIPTIONS + 1))}, "/skip"),
+        ({"names": ",".join([f"{ID}:{'a' * 16}"] * (MAX_SUBSCRIPTIONS + 1))}, "/names"),
         ({"names": ID}, "/names"),
         ({"names": f"{ID}:{'A' * 16}"}, "/names"),
         ({"names": f"x:{'a' * 16}"}, "/names"),
@@ -488,7 +483,7 @@ def _many(count: int, seed: int) -> list[Row]:
                 state=state,
                 release=NOW + chosen.randrange(-H, 8 * 24 * H) if state == "exhausted" else None,
                 category=chosen.choice([WORKSPACE, WORKSPACE, VIEW]),
-                verdict=chosen.choice([VERIFIED] * 8 + [UNVERIFIABLE, UNLOADED]),
+                verdict=chosen.choice([VERIFIED] * 8 + [UNVERIFIABLE]),
                 unreadable=chosen.random() < 0.05,
                 read=chosen.random() > 0.05,
             )
@@ -557,7 +552,7 @@ def test_a_row_as_it_was_at_a_time() -> None:
     named = row(OTHER, name=summary.name_key("Seat-A"))
     unnamed = row(OTHER)
     file = summary.file_row(entry("seat-a"))
-    found = rows_at(course, [record, named, unnamed, file, replace(record, verdict=UNLOADED)], NOW - 90 * 60_000)
+    found = rows_at(course, [record, named, unnamed, file], NOW - 90 * 60_000)
     # the newest sample before the time; a used-up state whose release passed is usable again
     assert found[0].reading.windows[0].used == 10  # type: ignore[union-attr]
     assert found[0].usage == Usage("usable", None, None)
@@ -566,7 +561,6 @@ def test_a_row_as_it_was_at_a_time() -> None:
     assert found[1].usage.binding == FULLEST  # type: ignore[union-attr]
     assert (found[2].reading, found[2].usage) == (None, None)
     assert found[3].reading.at == NOW - 2 * H  # type: ignore[union-attr]
-    assert (found[4].reading is not None, found[4].usage) == (True, None)
     # a file never read counts only without a read one
     only_unread = Course({}, {"seat-a": [_file(NOW - H, None)]})
     assert rows_at(only_unread, [file], NOW)[0].reading is None

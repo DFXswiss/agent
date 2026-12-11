@@ -30,22 +30,30 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
 - `subscription_id` (ADR-103), only towards a hub whose device state has `subscriptions.api >= 2`: the Claude
   subscription record that served the request (`model.served`); null for any other access.
 
-For a session bound to a token file of the operator's subscriptions the record's `status` is handed to the pool
-(`model.operator.observed`: `401`/`403` block the file the session was provisioned from, `429` defers it; KOR-23).
-The status of every session on an access that can run out (the owner's own subscription, an operator file, the DFX
-key of an org device) is handed to `model.exhaustion.observe` (KOR-50, ADR-081 section 2: a `429` starts the check
-whether the access is used up, a `402` of the DFX key marks it, a success ends a streak). The status of a main session
-on a `subscription` access also goes to `model.revocation.observe` (HOT-26: a `401` marks the access refused and holds
-the session's prompts until the step `model_fallback` continued it; a success ends the mark). A record with
-`refusal: "model_not_in_plan"` (the subscription does not cover the requested model) counts as neither a deferral nor
-an exhaustion: `model.revocation` remembers the model as refused for that access and moves the session. A `400` for
-a model of another provider family than the session's access (the gateway's `model_not_allowed`, ADR-791 section 5)
-marks the session; the renewal ends it with `model_not_allowed` (`model.gateways.misbound`).
+**The hub keeps the limits** (KONZEPT E-73, ADR-818 section 6): this device marks no access used up, blocked or
+deferred and moves no session - the pool's refusals and the exhaustion check, which did that here until ADR-818, are
+removed. What the provider answered goes to the hub as the outbox item `access_observation`
+(`model.orders.observed`: `401`, `403`, `429`, `402` or `model_not_in_plan` with the model, under the `seq` of the
+order the session's gateway holds; only towards a hub that sends orders); a success needs no item, the hub takes it
+from the `usage` item. The record of a main session on a `subscription` access also goes to
+`model.revocation.observe` (HOT-26): it holds the prompts of a session whose access was refused (`401`, or
+`model_not_in_plan` for its own model) until its gateway holds a valid one - which the renewed record or the hub's
+next order brings - and decides nothing about the access. The same record goes to `quota.after_limit.observe`: after
+a `429` the quota of that access is read at once and reported with the items of the quota polls - measurement, which
+stays on this device until ADR-538 P2 (ADR-818 section 10); it marks nothing either. A `400` for a model of another
+provider family than the session's access (the gateway's `model_not_allowed`, ADR-791 section 5) marks the session;
+the renewal ends it with `model_not_allowed` (`model.gateways.misbound`) - the runner's own check of what it serves,
+no choice of an access.
 
 A `provider` outside the catalog allow-list (the gateway flags `provider_outside_allowlist`) also writes the audit
 `model.provider_outside_allowlist` (metadata: provider and model), a fact line and counts it in the daemon counter
 `provider_outside_allowlist` (`counters`; 08-monitoring.md names no metric for it, so it is not exported); the request
 was not blocked.
+
+A record with `context_answered` (the session's first accepted request of the agent's own loop after a
+`context_overflow` or a restart of the guest's API process) also becomes the outbox audit `session.context_fact
+{fact: "answered", at}` (`agent_runner.sessions.journal.context_fact`, ADR-064 section 1a): the hub's
+`agent_hub.sessions.overflow` ends no session whose conversation fit again after its newest overflow.
 
 A record that cannot be turned into an item raises `JournalRecordInvalid` (skipped with a fact line by the journal
 loop).
@@ -64,9 +72,10 @@ from psycopg import AsyncConnection
 from agent_runner.billing import state as billing
 from agent_runner.credentials import acting
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.model import access, exhaustion, merge, operator, revocation, served
+from agent_runner.model import access, limits, merge, operator, orders, retry, revocation, served
 from agent_runner.prompts import hub_queue
-from agent_runner.sessions.journal import MAX_COUNT, JournalRecordInvalid
+from agent_runner.quota import after_limit
+from agent_runner.sessions.journal import ANSWERED, MAX_COUNT, JournalRecordInvalid, context_fact
 from agent_runner.sessions.records import LocalSession
 
 USAGE_COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
@@ -125,6 +134,18 @@ def _provider_cost(body: Mapping[str, Any]) -> int:
     if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not 0 <= cost < 1e9:
         raise JournalRecordInvalid("usage")
     return round(cost * 1_000_000)
+
+
+def _order_of(env: Any, session_id: str) -> int | None:
+    """The `seq` of the access order a request of the session was sent under: the order its gateway holds, else - the
+    gateway holds none known to this daemon, e.g. after a restart until the next provisioning - the session's newest
+    order the device state lists; None when neither is known (the provider's wait is then never released early,
+    `model.retry._released`)."""
+    held = None if env.context is None else orders.memory(env.context).held.get(session_id)
+    if held is not None or not orders.obeys(env.desired):
+        return held
+    listed = orders.listed(env.desired).get(session_id)
+    return None if listed is None else listed.seq
 
 
 def usage_item(session: LocalSession, body: Mapping[str, Any], catalog: Any, last: tuple[int, int] | None) -> Any:
@@ -188,25 +209,26 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
         item["subscription_id"] = await served.subscription(conn, session)
     await merge.add(conn, journal.env, item)
     remembered.last[session.id] = (item["context_used_tokens"], item["context_window_tokens"])
-    status, refusal = body.get("status"), body.get("refusal")
-    _foreign(journal.env, session, status, body.get("model"))
-    # a model the subscription does not cover is no limit of the access (HOT-26): neither a deferral nor a streak
-    counted = None if refusal == revocation.MODEL_NOT_IN_PLAN else status
-    bound: tuple[str, bool] | None = None
-    stamp: access.Stamp | None = None
-    provisioned: operator.Identity | None = None
+    _foreign(journal.env, session, body.get("status"), body.get("model"))
+    if body.get("context_answered") is True:
+        # a fact for the hub (ADR-064 section 1a): the conversation fit again; the runner only carries it
+        await context_fact(journal, conn, session, ANSWERED, record)
+    # the hub keeps the limits (ADR-818 section 6): the fact goes to it, and this device marks nothing
+    await orders.observed(journal.env, conn, session.id, body, record.ts)
+    # the provider's own time for a request it refused: the turn it ends is not continued before it while the session
+    # stays on the access of the order the gateway holds (`model.retry`); an answered request after it shows that the
+    # refusal did not end the turn, and its time is forgotten
+    retry.note(journal.env, session.id, body.get("retry_after"), _order_of(journal.env, session.id))
+    retry.answered(journal.env, session.id, body.get("status"), body.get("retry_after"))
     if session.model_access == "subscription":
         context = journal.env.context
         stamp = access.provisions(context).stamps.get(session.id) if context is not None else None
-        provisioned = stamp.operator[1] if stamp is not None and stamp.operator is not None else None
-        bound = await operator.observed(context, session.id, counted, provisioned, conn)
-    key = exhaustion.access_key(journal.env, session, None if bound is None else bound[0])
-    exhaustion.observe(journal.env, counted, key, True if bound is None else bound[1])
-    if session.model_access == "subscription":
-        assert key is not None  # a subscription can run out
-        label = access.OPERATOR if bound is not None else "subscription"
-        identity = None if provisioned is None else operator.identity_text(provisioned)
-        seen = revocation.Seen(status, stamp, label, key, identity, refusal, body.get("model"))
+        # the binding only names the entry the session's gateway was provisioned from
+        bound = await operator.bound(context, session.id, conn)
+        label = "subscription" if bound is None else access.OPERATOR
+        # measurement only: after a `429` the quota of this access is read at once and reported (ADR-818 section 10)
+        after_limit.observe(journal.env, body.get("status"), limits.access_key(journal.env, session, bound))
+        seen = revocation.Seen(body.get("status"), stamp, label, body.get("refusal"), body.get("model"))
         revocation.observe(journal.env, session, seen)
     provider = item["last_provider"]
     if body.get("provider_outside_allowlist") is True and provider is not None:

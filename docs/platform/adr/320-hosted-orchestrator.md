@@ -149,11 +149,8 @@ text of its main session to the Telegram chats its user linked explicitly, and a
 `prompt` of its task that the orchestrator's own agent tool signs (`telegram-prompt --session`, a command line of the
 guest, not of the model) – an instruction of its user like any other, marked as coming over Telegram. Nothing of this
 section changes: no operation, no tool, no route and no command of the model is added; the orchestrator cannot send
-to Telegram itself; connecting a bot is its user's step in the web or in their own terminal (an agent never runs
-`telegram connect` through the connector (the `USERS_OWN` refusal, reason `users_own_command`); the only exception is
-an account that is only an agent, whose agent runs `agent-platform telegram connect` on its own command line with the
-token on stdin, never in a conversation, ADR-706 §7), linking an account the
-user's step in the web or with the user's own agent (ADR-706 §8); the orchestrator can do neither. That the runner of its
+to Telegram itself; connecting a bot and linking an account are its user's steps in the web or those of the user's own
+agent (`agent-platform telegram connect`, `link`; ADR-706 §§7-8); the orchestrator can do neither. That the runner of its
 device opens the bot token and handles the texts in plaintext is the deviation from E-62 / ADR-538 named in ADR-706
 ("Deviation from E-62 / ADR-538 (open owner decision)"): ADR-538 already places the bridge, its token and
 `telegram.link` at the central executor (Summary, §1, §4), only their package step (a §2 row and an entry in P4) waits
@@ -307,6 +304,11 @@ Decision:
   with `model_quota_exhausted` only while every entry is used up, continued by itself at the earliest release; the
   pause rules of task 01a2421b apply as to every session of that organization. The renewal (`model.gateways`) and the
   used-up check (`model.fallback`) judge the bound session for that organization too (`hosted.org_for`).
+  (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2, §3 and §10, 2026-12-08, rule
+  E-73: the hub applies this rule unchanged and chooses the organization and, among its subscriptions, the one with
+  the most free quota (`agent_hub.models.access`); the runner chooses nothing - `hosted.pool_org_of`, `pool_org` and
+  `org_for` are removed - and only checks the ordered entry against the organizations the session may be served for
+  (`agent_runner.model.hosted.served_for`). Waits and their release are the hub's as well.)
 - **Billing** stays the task's (KOR-31): the usage is booked on the private organization (its origin is the pool,
   `operator`) and the private organization's credit rules hold the session as for every session of a platform device;
   the pool organization's grant decides only which subscriptions may serve the owner - as for the owner's own sessions

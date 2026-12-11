@@ -393,6 +393,15 @@ Operation types and parameter examples:
   `direction`, `step`. There is no write. Never sign in to the log store yourself, never run `logcli` in a work VM
   and never ask for a password:
   `{"type": "loki.query", "params": {"query": "{app=\"api\"} |= \"error\"", "since_minutes": 30, "limit": 50}}`
+- `web.request` – one HTTPS request with an item of the agent vault that you never see: name the item by its ID
+  (`agent-platform vault list` shows it to its owner) and the platform puts its secret in place on its own device,
+  where the item's owner named it: an `api_key` item in its header or query parameter (`place` chooses when the owner
+  named both; default `Authorization: Bearer`), a `login` item as basic authentication. Only for an item whose
+  policy names this task's workgroup, the task and the tool `web_request`, and only to the address its owner stored
+  with it. `method` (default `GET`), `headers`, `body` (text) and `timeout_seconds` (at most 60) are optional; a
+  redirect is not followed. The answer is the status, the headers and the body (at most 200 KiB), with every occurrence of the
+  secret replaced by `[hidden]`. Never ask for the secret and never put it into a prompt, a file or a work VM:
+  `{"type": "web.request", "params": {"item": "0193002d-0000-7000-8000-0000000000c3", "url": "https://api.example.com/v1/accounts", "method": "GET"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no
@@ -434,7 +443,8 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   logs and the re-run need a sign-in at GitHub, so never ask a person for them. Never re-run a run held for Review 1:
   the repository re-runs it itself once the Review 1 comment of its head exists, and only a few times. In
   DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there; only a person's manual start
-  does.
+  does. Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
+  comment starts its light checks, so a head without checks before it is no failure.
 - Building, trying things out and debugging a single test in the work VM stay allowed, also for a public repository.
 
 ## No vendor or model names on GitHub
@@ -461,23 +471,27 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
 - The full suite is `agent a38 run`, `agent a38 job`, the command of a job of the A38 manifest, a CI script that runs
   them under any file name, and the CI checks of the pull request. A whole test directory is no targeted test.
 - The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) until a
-  Review 1 comment of the head the task fetched with `github.bundle` was posted through `github.comment`. Its own heavy
-  CI checks of a pull request head are released by that comment, or by a defect-free first-run Review 1 comment of the
-  pull request's author on exactly that head that the A38 guard counts, whichever device posted it; its light checks
-  wait for no Review 1 comment. The A38 guard refuses a local CI report whose run started before that comment. Only the
-  release pull request of a repository's release rule (for example `develop` -> `main` from the repository's own
-  branch) has its CI checks run without that hold, because each of its commits was reviewed in its own pull request.
-- The CI start rule (DFXswiss/agent ADR-889, for its GitHub workflows and the platform checks of agent.dfx.swiss): a
-  draft without the label `ci` starts no CI job; the label `ci` (draft or not) or a pull request that is not a draft
-  starts only the light checks (format, lint, types, build, unit tests without services); heavy suites never start
-  automatically - no push, pull request event, label, ready for review or Review 1 comment starts one - only by hand
-  (`workflow_dispatch`, or the platform command `/agent-ci run <head sha> [<check> ...]` as a pull request comment);
-  a newer commit cancels the CI of the older one. A pull request becomes ready on its light checks alone; that a
-  heavy suite did not run is no failure and no defect of the change. Set the label `ci` on your draft after its
-  defect-free Review 1 comment; it starts only the light checks. Leaving draft starts no check: a draft marked ready
-  without the label `ci` keeps its skipped run, and a write hold of the guard may keep it ready; never merge or ask
-  for the merge of a pull request whose newest light checks are skipped - set `ci` first. Never set a label to start a heavy suite, and never
-  start one yourself: start it by hand, or post the platform command, only when a person asks you to.
+  Review 1 comment of the head the task fetched with `github.bundle` was posted through `github.comment`. Its own CI
+  checks of a pull request head, light and heavy, are released by that comment, or by a defect-free first-run Review 1
+  comment of the pull request's author on exactly that head that the A38 guard counts, whichever device posted it. The
+  A38 guard refuses a local CI report whose run started before that comment. Only the release pull request of a
+  repository's release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run
+  without that hold, because each of its commits was reviewed in its own pull request.
+- No CI before Review 1 (DFXswiss/agent ADR-902, for its GitHub workflows and the platform checks of agent.dfx.swiss):
+  on a pull request no run that takes a runner starts before a Review 1 comment names its current head - no light
+  check, no signal or guard job, no platform check; the label `ci` does not lift that, and a new commit voids it until a
+  Review 1 comment names the new head. Then only the light checks (format, lint, types, build, unit tests without
+  services) start automatically, a draft only with the label `ci`. On a draft, set the label `ci` first, then post the
+  Review 1 comment. If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand
+  (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again. The CI controller polls, so
+  for the checks of `.agent/ci.json` either order works. Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
+  `/agent-ci run <head sha> [<check> ...]` as a pull request comment). A newer commit cancels the CI of the older one.
+  Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
+  branch) keep their light checks without a Review 1 comment. A pull request becomes ready on its light checks alone;
+  that a heavy suite did not run is no failure and no defect of the change, and checks that wait for Review 1 are no
+  defect either. Never merge or ask for the merge of a pull request whose light checks did not pass on its head. Never
+  set a label to start a heavy suite, and never start one yourself: start it by hand, or post the platform command,
+  only when a person asks you to.
 - A pull request that changes only markdown files runs no suite at all.
 
 ## A task that changes a repository
@@ -698,13 +712,9 @@ agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
 7. Your chat may also reach the user over Telegram: the platform mirrors every text answer you write to the Telegram
    chats the user linked, and a text the user writes there reaches you as an instruction whose platform line says it
    came over Telegram - the user's instruction like any other. Answer in text only. Nothing else of your rights
-   changes: you have no tool that sends to Telegram; connecting a bot is the user's step in the web (settings,
-   "Telegram") or in their own terminal. An agent never runs `telegram connect` through the connector (the
-   `USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is only an agent, whose
-   agent runs `agent-platform telegram connect` on its own command line with the token on stdin, never in a
-   conversation. Linking a Telegram account, removing one and disconnecting the bot are the
-   user's steps in the web or with the user's own agent (`agent-platform telegram link`, `unlink`, `disconnect`),
-   never yours.
+   changes: you have no tool that sends to Telegram. Connecting a bot, linking a Telegram account, removing one and
+   disconnecting the bot are done in the web (settings, "Telegram") or by the user's own agent (`agent-platform
+   telegram connect`, `link`, `unlink`, `disconnect`), never by you: you only capture tasks and manage sessions.
 
 ## Blocked attempts
 

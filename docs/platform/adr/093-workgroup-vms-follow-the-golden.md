@@ -39,7 +39,7 @@ device builds its golden).
 | Work VMs (test, browser) of the session | not needed: separate Lima instances, not tied to the workgroup VM; the mirror is synchronised again by its manifest | `workvm.manager`, 13-work-vm.md |
 | Child sessions (subagents) | no checkpoint; a child is never moved from the VM it runs on (since ADR-075 addendum 9 that is not necessarily its parent's: a new child is placed by the rules of every session) | `prompts.resume` (child sessions), ADR-088 |
 | Whether a checkpoint was complete | the log line `checkpoint_taken … workspace=… omitted=…`, not stored; a request that ended without a checkpoint (`dropped`: transcript too large, export refused, eight failed attempts) left the older checkpoint in place as if it were current | `checkpoint.Checkpointer._checkpoint`, `store.drop_due` |
-| The main orchestrator session (ADR-082) | never checkpointed and never suspended while it is the orchestrator | `0031_orchestrator.sql`, `store._NOT_ORCHESTRATOR` |
+| The main orchestrator session (ADR-082) | never checkpointed and never suspended while it is the orchestrator (the hosted orchestrator's: paused for a move once its state is kept, ADR-320 §4) | `0031_orchestrator.sql`, `store._NOT_ORCHESTRATOR` |
 
 The reason "unsaved files of paused sessions would be lost" no longer holds for main sessions whose newest checkpoint
 is complete; it still holds for an incomplete workspace (too large, partly left out), a checkpoint that is due,
@@ -165,7 +165,9 @@ No VM with a running session is ever switched; nothing is deleted before the new
   subagents stays on its golden, visibly (`subagent`). Moving them needs checkpoints of child sessions with their own
   cache rule (the cache keeps the newest object per task, a child's object would push out its parent's); left to a
   later package.
-- The orchestrator session never pauses: its VM stays while it is the orchestrator (`session_active`).
+- The orchestrator session never pauses: its VM stays while it is the orchestrator (`session_active`). Exception
+  (2026-12-10, ADR-320 section 4): the hosted orchestrator's main session, which a suspend keeps, is paused once the
+  device keeps its orchestrator state, and moves.
 
 ## Consequences
 - A used workgroup reaches the newest golden at the latest one pass after all its sessions are paused with complete
@@ -299,8 +301,9 @@ kept its VM; a guest without the export route kept it until a member switched by
 ### Decision
 1. **Idle sessions do not hold** (section 1). `idle` counts as not working, like `suspended`. Once nothing else keeps
    an outdated VM, the switch pauses its idle main sessions (retire hook `pause`, `prompts/vm_retire.py`: the guest's
-   `suspend`, as after `SESSION_IDLE_SECONDS`; never a session with an open prompt, the main orchestrator's session or
-   a session a person's terminal is attached to, ADR-544),
+   `suspend`, as after `SESSION_IDLE_SECONDS`; never a session with an open prompt, the main orchestrator's session -
+   except, since 2026-12-10, the hosted orchestrator's one the hub marks `orchestrator_kept` whose state the device
+   keeps (ADR-320 section 4) - or a session a person's terminal is attached to, ADR-544),
    judges again, stops the VM with the final checkpoints of its main sessions and replaces it; the sessions continue
    on the new VM at their next prompt. A session that cannot be paused holds the VM as `session_active` (unchanged
    report); a working session is never touched and no session is ended. Child sessions hold as before.

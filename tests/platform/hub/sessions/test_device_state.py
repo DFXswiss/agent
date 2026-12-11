@@ -57,6 +57,13 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             "task_github_identity": None,
             "fallback": {"own_to_dfx": False, "operator_to_platform": True},
             "model_consent": False,
+            # the access order the hub made when it placed the session (ADR-818 section 5): the owner has no access
+            "access": {
+                "seq": 1,
+                "kind": None,
+                "wait": None,
+                "cause": {"trigger": "start", "reason": "model_access_unavailable"},
+            },
         }
     ]
     first = prompt_ids(desk, task)
@@ -317,6 +324,26 @@ def test_a_task_that_read_production_logs_says_so_after_its_close_and_on_another
     second = desk.prompt(desk.scene.writer, task).json()["session_id"]
     (moved,) = state(fleet, desk.scene.other_device)["sessions"]
     assert (moved["session_id"], moved["resume_from"], moved["logs_read"]) == (second, first, True)
+
+
+def test_the_main_session_of_a_hosted_orchestrator_says_a_suspend_keeps_it(world: World, fleet: Fleet) -> None:
+    """ADR-320 section 4 (2026-12-10): the main session of a hosted orchestrator's task carries `orchestrator_kept`
+    (`hosted.keeps_on_suspend`), so the runner's golden switch may pause it and move its VM to a new golden; the main
+    session of any other task carries nothing (absent means false)."""
+    desk = org_desk(world)
+    task, main = desk.started()
+    _other, other_main = desk.started()
+    found = {item["session_id"]: item for item in state(fleet, desk.scene.device)["sessions"]}
+    assert "orchestrator_kept" not in found[main]
+    desk.execute(
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)",
+        task,
+        desk.scene.writer.id,
+        desk.hub.clock(),
+    )
+    found = {item["session_id"]: item for item in state(fleet, desk.scene.device)["sessions"]}
+    assert found[main]["orchestrator_kept"] is True
+    assert "orchestrator_kept" not in found[other_main]
 
 
 def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fleet: Fleet) -> None:

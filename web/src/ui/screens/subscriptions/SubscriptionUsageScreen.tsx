@@ -192,7 +192,8 @@ function UsageDetail({
   const list = usage.invalid ? null : (usage.answer?.subscriptions ?? null);
   const found = list?.find((item) => item.subscriptionId === id) ?? null;
   const items = useMemo(
-    () => (found?.people ?? []).map((person): PersonItem => ({ person, name: names.person(person.userId) })),
+    () =>
+      found === null ? [] : found.people.map((person): PersonItem => ({ person, name: names.person(person.userId) })),
     [found, names],
   );
   const sorts = useMemo<readonly SortDef<PersonItem>[]>(

@@ -15,6 +15,7 @@ export const CONTEXT_REASONS = [
   'version_incompatible',
   'restore_failed',
   'model_family_changed',
+  'context_overflow',
 ] as const;
 
 export type ContextReason = (typeof CONTEXT_REASONS)[number] | 'unknown';

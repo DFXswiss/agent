@@ -12,6 +12,7 @@ from datetime import timedelta
 
 from agent_hub.agents import hosted
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import TELEGRAM
 from agent_hub.requests import store as requests_store
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.own import agent_actor, own_agent
@@ -19,7 +20,7 @@ from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.agents.test_orchestrator import execute, insert_session, orchestrator_of, refused
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
-from tests.platform.hub.telegram.support import LINK, NO_CONTRACT, Bot
+from tests.platform.hub.telegram.support import LINK, NO_CONTRACT, Bot, announce
 
 
 def test_the_owner_links_through_the_device_of_its_hosted_orchestrator(bot: Bot, published: MemoryPublisher) -> None:
@@ -122,6 +123,22 @@ def test_the_hosted_orchestrator_the_hub_names_serves_the_link(bot: Bot) -> None
         assert hosted.newest_main_device(connection, uuid.UUID(bot.user.id)) == uuid.UUID(newer.id)
     refused(bot.send(bot.link()), 403, "device_not_assigned")
     assert bot.send(bot.link(newer)).status_code == 200
+
+
+def test_a_device_whose_runner_has_no_telegram_bridge_is_named_outdated(bot: Bot) -> None:
+    """Production 2026-12-10: the hub served the Telegram routes while the device of the hosted orchestrator still ran a
+    runner without the bridge; it answered each link `failed upstream_error` 0.25 s after its creation (no handler for
+    the kind) and never checked the bot. The hub sends a link only to a device that announced `telegram` and names any
+    other one (`409 peer_outdated`), nothing stored; once its runner announces it, the link goes through."""
+    announce(bot.hub, bot.device, "log.admit", "task.model")  # a runner of before the bridge
+    response = bot.send(bot.link())
+    refused(response, 409, "peer_outdated")
+    assert response.json()["detail"] == {"devices": [bot.device.id]}
+    assert bot.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", bot.user.id) == [(0,)]
+    # its other requests are unchanged
+    assert bot.send(bot.link(kind="credential.check"), extensions=NO_CONTRACT).status_code == 200
+    announce(bot.hub, bot.device, "log.admit", "task.model", TELEGRAM)
+    assert bot.send(bot.link()).status_code == 200
 
 
 def test_an_owner_without_a_hosted_orchestrator_cannot_link(bot: Bot) -> None:

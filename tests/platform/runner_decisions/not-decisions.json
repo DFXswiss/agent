@@ -52,6 +52,10 @@
       "READY_SLOW_POLL": "transport",
       "WORKING_POLL_SECONDS": "transport"
     },
+    "agent_guest.fscrypt": {
+      "policy_identifier": "crypto",
+      "set_policy": "crypto"
+    },
     "agent_guest.gateway": {
       "CONNECT_TIMEOUT": "transport",
       "READ_TIMEOUT": "transport"
@@ -122,11 +126,19 @@
     "agent_runner.cfpages.client": {
       "TIMEOUT_SECONDS": "transport"
     },
+    "agent_runner.ci.area": {
+      "IMAGE_COPY_TIMEOUT": "transport"
+    },
     "agent_runner.ci.controller": {
       "ARCHIVE_KEEP_S": "bound"
     },
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
+    },
+    "agent_runner.ci.publish": {
+      "TIMEOUT_S": "transport",
+      "TOKEN_KEEP_S": "transport",
+      "TOKEN_MARGIN_S": "transport"
     },
     "agent_runner.crypto.hpke": {
       "_key_schedule": "crypto"
@@ -238,6 +250,9 @@
     "agent_runner.mail.reader": {
       "TIMEOUT_SECONDS": "transport"
     },
+    "agent_runner.metrics.cpu": {
+      "PERCENT_DECIMALS": "format"
+    },
     "agent_runner.metrics.loopwatch": {
       "ALERT_S": "bound",
       "CHECK_S": "bound",
@@ -258,8 +273,8 @@
     "agent_runner.metrics.workvm": {
       "LIST_TIMEOUT_S": "transport"
     },
-    "agent_runner.model.exhaustion": {
-      "quota_body": "format"
+    "agent_runner.model.ordered": {
+      "POLL_S": "transport"
     },
     "agent_runner.operations.pipeline": {
       "PERIOD_S": "transport",
@@ -380,8 +395,15 @@
       "POLL_MARGIN_S": "transport",
       "TIMEOUT_S": "transport"
     },
+    "agent_runner.telegram.mirror": {
+      "TYPING_SHOWN_S": "transport"
+    },
     "agent_runner.terminal.requests": {
       "POLL_SECONDS": "transport"
+    },
+    "agent_runner.vaultuse.web": {
+      "DEFAULT_TIMEOUT": "transport",
+      "MAX_TIMEOUT": "bound"
     },
     "agent_runner.vm.golden": {
       "HEALTH_POLL_S": "transport",
@@ -428,6 +450,13 @@
       "PROVISION_TIMEOUT_S": "physics",
       "SMOKE_TIMEOUT_S": "physics"
     },
+    "agent_runner.workvm.jobmemory": {
+      "CLOCK_SLACK": "format",
+      "FETCH_TIMEOUT": "transport",
+      "MAX_INTERVAL_MS": "format",
+      "MAX_STEP_MS": "format",
+      "MAX_TIME_MS": "format"
+    },
     "agent_runner.workvm.journal": {
       "ANSWER_ATTEMPTS": "transport"
     },
@@ -435,6 +464,7 @@
       "ANSWER_RESERVE": "transport",
       "BROWSE_RESERVE": "transport",
       "CALL_MARGIN": "transport",
+      "CRYPT_TIMEOUT": "physics",
       "GUEST_MARGIN": "transport",
       "QUEUE_POLL": "transport",
       "SYNC_TIMEOUT": "transport",

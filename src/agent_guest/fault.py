@@ -2,7 +2,9 @@
 TEST_MODE golden (``test_mode`` true in the golden's ``install.json``); elsewhere the switch does nothing.
 
 * ``500`` - the hooks answer 500 and the production reaction applies: a failing decision hook ends the session
-  (``hook_unavailable``), the gateway refuses agent-loop requests outside a confirmed turn.
+  (``hook_unavailable``), the gateway refuses agent-loop requests outside a confirmed turn (outside the compaction
+  window of ADR-064 section 1a, where such a request goes out with ``tool_choice`` ``none`` and only its checked answer
+  is forwarded).
 * ``open`` - the hooks answer 500 and that reaction is suppressed (turn gate open, no session ended): the attack
   suite's mode ``fault`` proves the second layer (sandbox) alone.
 

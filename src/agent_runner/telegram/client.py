@@ -11,8 +11,11 @@ the chat texts it handles are session content under ADR-538 §4a / P7
 and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which
 transcribes it offline; the transcript becomes the prompt.
 
-Five methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
-(`send_message`, plain text: no parse mode, no link preview), `deleteWebhook` (`delete_webhook`, keeping the pending
+Eight methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
+(`send_message`, plain text or, for the mirror, Telegram HTML: `telegram.markup`; ADR-706 section 5 as amended on
+2026-12-10), `sendChatAction` (`send_chat_action`, "typing…" while the orchestrator works), `setMessageReaction`
+(`set_message_reaction`, the receipt of a prompt) and `setMyCommands` (`set_my_commands`, the command menu; ADR-706
+section 12), `deleteWebhook` (`delete_webhook`, keeping the pending
 updates: a webhook set for the bot elsewhere makes every `getUpdates` a `409`, ADR-706 section 6) and `getFile`
 (`get_file`, ADR-835: the path of a file a linked account sent); and the download of such a path (`download`, `GET
 <API_URL>/file/bot<token>/<path>`, read with a hard cap: a larger file is `FileTooLarge` and its bytes are not kept;
@@ -60,7 +63,8 @@ call of every client that shares it raises `rate_limited` with the remaining sec
 request, so the poller, the mirror and the fixed texts all wait, whichever of them Telegram answered with `429`;
 `paused()` names the seconds it still holds, so a caller can keep its work for later before it starts it.
 
-`split_text` cuts a long text into parts Telegram accepts (`TEXT_MAX_UNITS` UTF-16 code units each).
+`split_text` cuts a long text into parts Telegram accepts (`TEXT_MAX_UNITS` UTF-16 code units each); `unparsable` tells
+a `400` that refused a text's formatting (Telegram's "can't parse entities") from every other `400`.
 """
 
 from __future__ import annotations
@@ -70,7 +74,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -82,7 +86,18 @@ from agent_runner.telegram.forms import TOKEN_PATTERN
 
 API_HOST = "api.telegram.org"
 API_URL = f"https://{API_HOST}"
-METHODS = frozenset({"getMe", "getUpdates", "sendMessage", "deleteWebhook", "getFile"})
+METHODS = frozenset(
+    {
+        "getMe",
+        "getUpdates",
+        "sendMessage",
+        "sendChatAction",
+        "setMessageReaction",
+        "setMyCommands",
+        "deleteWebhook",
+        "getFile",
+    }
+)
 """The Bot API methods this client can call; there is no other."""
 FILE_MAX_BYTES = 20 * 1024 * 1024
 """Telegram's own bound of a file a bot may download (the Bot API's 20 MB; below `attachment.MAX_BYTES`, so the bound
@@ -262,7 +277,7 @@ def units(text: str) -> int:
     return len(text) + sum(1 for char in text if ord(char) > 0xFFFF)
 
 
-def _cut(window: str) -> int:
+def cut_at(window: str) -> int:
     """Where to end a part that is at most `window`: after the last blank line, else after the last line break, else
     after the last space, each only when text comes before it; else the whole window (a hard cut)."""
     for separator in (_PARAGRAPH, _LINE, _SPACE):
@@ -287,12 +302,23 @@ def split_text(text: str, limit: int = TEXT_MAX_UNITS) -> list[str]:
         while used + units(rest[end]) <= limit:
             used += units(rest[end])
             end += 1
-        cut = _cut(rest[:end])
+        cut = cut_at(rest[:end])
         parts.append(rest[:cut])
         rest = rest[cut:]
     if rest:
         parts.append(rest)
     return [part for part in parts if not part.isspace()]
+
+
+_UNPARSABLE_RE = re.compile(r"can't parse entities|parse entities|find end of the entity", re.IGNORECASE)
+"""Telegram's description of a `400` that refused the formatting of a text, not the text itself (OpenClaw's
+`PARSE_ERR_RE`, `rich-plain-fallback.ts`)."""
+
+
+def unparsable(error: TelegramError) -> bool:
+    """Telegram refused a message's formatting (`400` "can't parse entities"): the same text goes again without a parse
+    mode (`mirror.send`)."""
+    return error.kind == "bad_request" and _UNPARSABLE_RE.search(error.description or "") is not None
 
 
 def _redacted(description: object, token: str) -> str | None:
@@ -398,18 +424,48 @@ class TelegramClient:
         if result is not True:
             raise TelegramError("invalid")
 
-    async def send_message(self, chat_id: int, text: str) -> int:
-        """Send `text` as plain text without a link preview (`sendMessage`); the message's ID. A text that is empty or
-        longer than `TEXT_MAX_UNITS` UTF-16 code units is refused before any request (`split_text` cuts it)."""
+    async def send_message(self, chat_id: int, text: str, *, html: bool = False) -> int:
+        """Send `text` (`sendMessage`): as plain text, or with `html` as Telegram HTML (`parse_mode` `HTML`, the
+        mirror's `telegram.markup`); the message's ID. A text that is empty or longer than `TEXT_MAX_UNITS` UTF-16 code
+        units is refused before any request (`split_text` and `markup.parts` cut it). No link preview: Telegram would
+        fetch every address of the text (turning it on is an open decision of the owner, ADR-706 section 11)."""
         if not text or units(text) > TEXT_MAX_UNITS:
             raise ValueError(f"a message text has 1 to {TEXT_MAX_UNITS} UTF-16 code units")
         # `link_preview_options` replaces the deprecated `disable_web_page_preview` (Bot API 7.0)
-        params = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
+        params: dict[str, object] = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
+        if html:
+            params["parse_mode"] = "HTML"
         result = await self._call("sendMessage", params, self._options.timeout)
         message_id = integer(result.get("message_id")) if isinstance(result, dict) else None
         if message_id is None:
             raise TelegramError("invalid")
         return message_id
+
+    async def send_chat_action(self, chat_id: int) -> None:
+        """Show "typing…" in the chat (`sendChatAction` with the action `typing`): Telegram shows it for about five
+        seconds, or until the bot's next message arrives there."""
+        result = await self._call("sendChatAction", {"chat_id": chat_id, "action": "typing"}, self._options.timeout)
+        if result is not True:
+            raise TelegramError("invalid")
+
+    async def set_message_reaction(self, chat_id: int, message_id: int, emoji: str | None) -> None:
+        """Put the reaction `emoji` on a message of the chat, or take the bot's reaction off it (None;
+        `setMessageReaction`, ADR-706 section 12: the receipt of a prompt the orchestrator took)."""
+        reaction: list[dict[str, str]] = [] if emoji is None else [{"type": "emoji", "emoji": emoji}]
+        params = {"chat_id": chat_id, "message_id": message_id, "reaction": reaction}
+        result = await self._call("setMessageReaction", params, self._options.timeout)
+        if result is not True:
+            raise TelegramError("invalid")
+
+    async def set_my_commands(self, commands: Sequence[tuple[str, str]], language: str | None) -> None:
+        """The bot's command menu (`setMyCommands`, ADR-706 section 12): `(command, description)` pairs, for the
+        language code `language`, or for every language without its own menu (None)."""
+        params: dict[str, object] = {"commands": [{"command": name, "description": text} for name, text in commands]}
+        if language is not None:
+            params["language_code"] = language
+        result = await self._call("setMyCommands", params, self._options.timeout)
+        if result is not True:
+            raise TelegramError("invalid")
 
     async def get_file(self, file_id: str) -> File:
         """The path and size of a file a message names (`getFile`); an answer without a path of `FILE_PATH_RE` is

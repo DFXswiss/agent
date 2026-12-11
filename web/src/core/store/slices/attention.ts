@@ -154,7 +154,8 @@ export interface AttentionRow {
   readonly subagents_total: number;
   readonly subagents_active: number;
   readonly updated_at: string;
-  /** When a `quota_wait` / `quota_choice` / `github_wait` record continues by itself (ADR-081 section 5, HOT-52);
+  /** When a `quota_wait` / `quota_choice` / `github_wait` / `model_retry` record continues by itself (ADR-081
+   *  section 5, HOT-52, FIX-02 amendment 2026-12-11);
    *  absent otherwise. */
   readonly wait_until?: string | null;
   /** What the hub derives of the record for every client (contracts/changes/ATTENTION-STATE.md): the one state word,
@@ -207,6 +208,9 @@ export interface AttentionAcross {
   readonly total: AttentionSummary;
   /** Newest org first, as `GET /v1/me`. */
   readonly orgs: readonly AcrossEntry[];
+  /** How many of the user's subscriptions ask their owner to act, counted by the hub (owner rule 2026-12-10); absent
+   *  from an older hub. */
+  readonly subscription_requests?: number;
 }
 
 export type GroupStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -333,7 +337,13 @@ const isAcrossEntry = (value: unknown): value is AcrossEntry =>
   isRecord(value) && isText(value.org_id) && isSummary(value.summary);
 
 export function isAcross(value: unknown): value is AttentionAcross {
-  return isRecord(value) && isSummary(value.total) && Array.isArray(value.orgs) && value.orgs.every(isAcrossEntry);
+  return (
+    isRecord(value) &&
+    isSummary(value.total) &&
+    Array.isArray(value.orgs) &&
+    value.orgs.every(isAcrossEntry) &&
+    (value.subscription_requests === undefined || isCount(value.subscription_requests))
+  );
 }
 
 // --- order ---

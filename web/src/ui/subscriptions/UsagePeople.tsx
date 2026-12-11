@@ -1,7 +1,8 @@
 // The people of one subscription on its page of "Who used how much" (`/subscriptions/usage/:subscription`, ADR-103,
 // calm pages ADR-796): what the page says about the subscription as a whole (`UsageFacts`: the span, the measured use
-// of its window with the time of the reading and of the reset, that another person's subscription shows the user's own
-// use only, the total) and one person as a row (`PersonRow`): name, tokens in total, the share of the tokens as a bar
+// of its window with the time of the reading and of the reset, that another person's subscription outside the
+// workspace shows the user's own use only and one of the workspace the use of every member of its organizations
+// (ADR-896), the total) and one person as a row (`PersonRow`): name, tokens in total, the share of the tokens as a bar
 // and the estimated share of the quota (always marked as estimated; the provider measures per subscription only).
 // Detail only on request: the tokens by kind (input, output, cache read, cache write, total) and the number of
 // sessions behind one disclosure, the person's sessions behind another (ADR-103 section 5) – the latest use first in
@@ -132,9 +133,15 @@ export function UsageFacts({
           </p>
         </div>
       )}
-      {!usage.own && (
+      {/* another owner's outside the workspace: the user's own use only; of the workspace every person (ADR-896) */}
+      {!usage.own && !usage.workspace && (
         <p className="text-sm text-gray-700" data-testid="subusage.foreign">
           {t('subusage.foreign.note')}
+        </p>
+      )}
+      {usage.workspace && (
+        <p className="text-sm text-gray-700" data-testid="subusage.workspace">
+          {t('subusage.workspace.note')}
         </p>
       )}
       {usage.people.length === 0 && (

@@ -703,7 +703,7 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, HOT-52, a github_wait record: an operation waits for the GitHub account's quota) continues by itself (null: unknown); absent for every other reason and from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, HOT-52, a github_wait record: an operation waits for the GitHub account's quota; FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself (null: unknown); absent for every other reason and from an older hub"
         },
         "agent_state": {
           "type": "string",
@@ -1103,6 +1103,17 @@
           ],
           "description": "the number of this automatic attempt in its row (ADR-371). Absent from older hubs."
         },
+        "recovery_not_before": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the time this automatic attempt continues by itself, while it still waits for it unplaced (ADR-371); null once a device has it and for every other session. Absent from older hubs."
+        },
         "agent_profile": {
           "anyOf": [
             {
@@ -1156,7 +1167,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-791: the provider family and model the session is bound to for its lifetime; null until its first transition that reported a model access (a hub of an older release sends none)"
+          "description": "ADR-791: the provider family and model the session is bound to for its lifetime; null until the hub's first order of a model access that a runner carries out (ADR-818 section 11), or - for a runner that chooses itself - its first transition that reported a model access (a hub of an older release sends none)"
         },
         "effective_profile": {
           "anyOf": [
@@ -1232,7 +1243,7 @@
     },
     "session_subscriptions": {
       "type": "object",
-      "description": "the Claude subscriptions that served one session (ADR-103 section 5, 03-api.md section 4.6; agent_hub.subscriptions.sessions): access is the session's model_access (only subscription is served by a subscription); served every record that served requests of it, the latest use first, with first_at/last_at exact to five minutes and token_share = its tokens over the session's tokens; current the record of the latest use while the access is subscription and the session has not ended, else null; unattributed_tokens the session's tokens no subscription row holds. Record IDs and figures only, never a name or a token",
+      "description": "the Claude subscriptions that served one session (ADR-103 section 5, 03-api.md section 4.6; agent_hub.subscriptions.sessions): access is the session's model_access (only subscription is served by a subscription); served every record that served requests of it, the latest use first, with first_at/last_at exact to five minutes and token_share = its tokens over the session's tokens; current the record of the latest use while the access is subscription and the session has not ended, else null; unattributed_tokens the session's tokens no subscription row holds. Record IDs and figures only, never a name or a token; decision (GET /v1/sessions/{session} only) is the hub's newest decision of the session's model access",
       "properties": {
         "access": {
           "anyOf": [
@@ -1335,6 +1346,17 @@
         },
         "unattributed_tokens": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/session_access_decision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "only in GET /v1/sessions/{session} (ADR-818 section 8): why the session runs on its model access; null for a session the hub never decided for. Absent in the session rows of GET /v1/tasks/{task}/consumption and from a hub before ADR-818"
         }
       },
       "required": [
@@ -1342,6 +1364,199 @@
         "current",
         "served",
         "unattributed_tokens"
+      ],
+      "additionalProperties": false
+    },
+    "session_access_decision": {
+      "type": "object",
+      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-73, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, null for platform and for an order without an access), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; most_free whether the session runs on the chosen one (it was eligible and the order has no wait), it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another one became freer, for a session that waits on a used-up subscription, for a chosen one without a figure and without a chosen one): the hub says it, no client compares figures; in_flight whether the starts in flight decided (ADR-818 section 4): most_free holds by the rank and another eligible candidate had a higher free figure, which the sessions placed on it since its reading put behind the chosen one; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice (the rank descending, ties by key, then those without a figure by the fewest placements), then the excluded ones. Every figure is the one the decision was made with: no client computes one",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "trigger": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]{0,31}$"
+        },
+        "decided_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "applied": {
+          "type": "boolean"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "subscription",
+                "api_key",
+                "platform"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "own",
+                "shared",
+                "file"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wait": {
+          "$ref": "../common.json#/$defs/access_wait"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "chosen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/session_access_candidate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "most_free": {
+          "type": "boolean"
+        },
+        "in_flight": {
+          "type": "boolean"
+        },
+        "candidates": {
+          "type": "array",
+          "maxItems": 6000,
+          "items": {
+            "$ref": "#/$defs/session_access_candidate"
+          }
+        }
+      },
+      "required": [
+        "seq",
+        "trigger",
+        "decided_at",
+        "applied",
+        "kind",
+        "source",
+        "wait",
+        "reason",
+        "chosen",
+        "most_free",
+        "in_flight",
+        "candidates"
+      ],
+      "additionalProperties": false
+    },
+    "session_access_candidate": {
+      "type": "object",
+      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source and figures only). eligible false names the reason it was excluded; free_percent is the figure \"net free\" of GET /v1/me/subscriptions/summary at the decision (figure.free_percent; the Fable variant for a Fable session; null without a figure), measured_at the time of the reading behind it, placements the sessions the hub had placed on it since that reading, rank the figure less 10 points per placement and until the release of a used-up one. Never an owner, a sealed name or a token",
+      "properties": {
+        "source": {
+          "enum": [
+            "shared",
+            "file"
+          ]
+        },
+        "subscription_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "eligible": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            "used_up",
+            "blocked",
+            "deferred",
+            "refuses_model",
+            "token",
+            "not_released",
+            "not_eligible",
+            "runner_refused",
+            null
+          ]
+        },
+        "free_percent": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "measured_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placements": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "rank": {
+          "anyOf": [
+            {
+              "type": "number",
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "eligible",
+        "reason",
+        "free_percent",
+        "measured_at",
+        "placements",
+        "rank",
+        "until"
       ],
       "additionalProperties": false
     },
@@ -4101,6 +4316,30 @@
             }
           ]
         },
+        "free_percent": {
+          "description": "what is left of the fullest window at the time of the answer, computed by the hub (owner rule 2026-12-10: the client computes no figure); null without a window; absent from an older hub",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "release_at": {
+          "description": "the time the page names: an exhausted one's release (until), else the reset of its fullest window; null when unknown; absent from an older hub",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "resets_at": {
           "anyOf": [
             {
@@ -4636,7 +4875,8 @@
             "token_expiring",
             "token_expired",
             "token_refused",
-            "renewal_failed"
+            "renewal_failed",
+            "unreadable"
           ]
         },
         "blocker": {
@@ -5626,6 +5866,150 @@
         "closed"
       ],
       "description": "contracts/changes/PR-LINKS.md: what became of a linked pull request (hub.pr_link.outcome)"
+    },
+    "vault_policy": {
+      "type": "object",
+      "description": "who may use a vault item (ADR-101 decision 4): wgs the workgroups whose tasks may use it, tasks the tasks of those workgroups (null: every task), tools the tools (null: every tool)",
+      "properties": {
+        "wgs": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        "tasks": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "minItems": 0,
+              "maxItems": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/vault_tool"
+              },
+              "minItems": 0,
+              "maxItems": 7
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "wgs",
+        "tasks",
+        "tools"
+      ],
+      "additionalProperties": false
+    },
+    "vault_item": {
+      "type": "object",
+      "description": "an item of the agent vault: the routing metadata the hub sees (ADR-003) and the sealed record (04-crypto.md section 4.4a); name, purpose, tags and fields stay inside the record",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "scope": {
+          "$ref": "../common.json#/$defs/vault_scope"
+        },
+        "scope_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "../common.json#/$defs/vault_kind"
+        },
+        "version": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy": {
+          "$ref": "#/$defs/vault_policy"
+        },
+        "policy_set_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "updated_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "revoked_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "record": {
+          "$ref": "../common.json#/$defs/vault_record"
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "scope_id",
+        "org_id",
+        "kind",
+        "version",
+        "epoch",
+        "expires_at",
+        "policy",
+        "policy_set_at",
+        "created_at",
+        "created_by",
+        "updated_at",
+        "updated_by",
+        "revoked_at",
+        "record"
+      ],
+      "additionalProperties": false
     }
   }
 }

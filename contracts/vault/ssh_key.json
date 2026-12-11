@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/vault/ssh_key.json",
+  "title": "vault item body ssh_key",
+  "description": "Plaintext body of a vault item of kind ssh_key inside the record ciphertext (04-crypto.md section 4.4a, ADR-101 decision 1): an SSH key (OpenSSH text form). name, purpose and tags describe the item; fields hold its values, which no output of the agent tool, the hub or a log shows (ADR-101 decision 5).",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^ *[!-~][ -~]*$",
+      "maxLength": 120
+    },
+    "purpose": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "tags": {
+      "type": "array",
+      "description": "each tag at most once (the agent tool refuses a repeated one)",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+      },
+      "maxItems": 20,
+      "uniqueItems": true
+    },
+    "fields": {
+      "type": "object",
+      "properties": {
+        "private_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "public_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "user": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        }
+      },
+      "required": [
+        "private_key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "name",
+    "fields"
+  ],
+  "additionalProperties": false
+}

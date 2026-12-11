@@ -1,0 +1,1080 @@
+"""U-HUB-models (KONZEPT E-73, ADR-818 sections 1 to 4 and 8): the hub decides the model access of a session - the
+kind by the order and the crossing rules that moved from the runner, and within the organization's subscriptions the
+one with the most free quota, less 10 points for each session placed on it since its reading, on any device - keeps
+the order per session and logs every decision with all candidates. Nothing is deleted."""
+
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+import threading
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto.encoding import b64u_decode, canonical, format_time, parse_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.keys import Identity
+from agent_hub.device.features import MODEL_ACCESS_ORDER
+from agent_hub.models import access, choice, limits
+from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
+from agent_hub.scheduler import settings
+from agent_hub.subscriptions import summary
+from agent_hub.subscriptions.shared import usable_by
+from tests.platform.hub.conftest import TEST_MODEL_CATALOG
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_choice import _record
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
+from tests.platform.hub.orgs.support import REGISTERED, Actor, new_id
+from tests.platform.hub.usage.support import window
+
+CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
+DEEPSEEK = CATALOG["access"]["platform"]["allowed"][0]
+FABLE, OPUS = "claude-fable-5-2", "claude-opus-4-8"
+T0 = parse_time("2026-12-08T12:00:00.000Z")
+LATER = T0 + timedelta(hours=3)
+
+
+# --- the order between the kinds (no database) ---
+
+
+def test_the_steps_of_a_preference_and_the_picker_walks_the_same() -> None:
+    assert access.plan("auto") == ("subscription", "api_key", OPERATOR, "platform")
+    assert access.plan("subscription") == ("subscription", OPERATOR)
+    assert access.plan("api_key") == ("api_key",)
+    assert access.plan("platform") == ("platform",)
+    assert access.plan("other") == ()
+    # the model picker walks the steps of the decision: the values it named by hand before ADR-818
+    walked, kinds = dict(choice.PREFERRED), dict(choice.CATALOG_KIND)
+    assert walked == {
+        "auto": frozenset({"subscription", "operator", "api_key", "platform"}),
+        "subscription": frozenset({"subscription", "operator"}),
+        "api_key": frozenset({"api_key"}),
+        "platform": frozenset({"platform"}),
+    }
+    assert kinds == {
+        "subscription": "subscription",
+        "operator": "subscription",
+        "api_key": "api_key",
+        "platform": "platform",
+    }
+
+
+def test_the_crossing_rules() -> None:
+    both, platform, none = access.DFX_STEPS, frozenset({"platform"}), frozenset[str]()
+    assert access.barred(Settings(), own=True, pool_used_up=False) == both
+    assert access.barred(Settings(own_to_dfx=True), own=True, pool_used_up=False) == none
+    assert access.barred(Settings(consent=True), own=True, pool_used_up=True) == none
+    assert access.barred(Settings(), own=False, pool_used_up=True) == none
+    assert access.barred(Settings(operator_to_platform=False), own=False, pool_used_up=True) == platform
+    assert access.barred(Settings(operator_to_platform=False), own=False, pool_used_up=False) == none
+    assert access.barred(Settings(own_to_dfx=True, operator_to_platform=False), own=True, pool_used_up=True) == platform
+
+
+def _walk(steps: dict[str, Step], preference: str = "auto", **options: Any) -> access.Outcome:
+    asked: list[str] = options.pop("asked", [])
+    allowed: frozenset[str] = options.pop("allowed", frozenset(steps))
+    duplicate: bool = options.pop("duplicate", False)
+    on: str | None = options.pop("on", None)
+
+    def look(step: str) -> Step:
+        asked.append(step)
+        return steps[step]
+
+    serves = allowed.__contains__
+    return access.walk(preference, Settings(**options), serves, look, duplicate=duplicate, on=on)
+
+
+STEPS = {
+    "subscription": Step(FREE),
+    "api_key": Step(FREE),
+    OPERATOR: Step(FREE, FILE, "operator:a", offered=True),
+    "platform": Step(FREE, offered=True),
+}
+
+
+def test_the_walk_takes_the_first_free_access_and_asks_no_further() -> None:
+    asked: list[str] = []
+    found = _walk(STEPS, asked=asked)
+    assert found.found == ("subscription", Step(FREE))
+    assert asked == ["subscription"]
+    assert found.releases == []
+    # an own record that is missing is skipped; without any own record the organization's subscriptions serve
+    missing = {**STEPS, "subscription": Step(MISSING), "api_key": Step(MISSING)}
+    assert _walk(missing).found == (OPERATOR, STEPS[OPERATOR])
+    assert _walk({**missing, OPERATOR: Step(MISSING)}).found == ("platform", STEPS["platform"])
+    # a duplicate own subscription is not even asked (HOT-39): the owner does not belong to `own` by it
+    asked = []
+    assert _walk({**STEPS, "api_key": Step(MISSING)}, asked=asked, duplicate=True).found == (OPERATOR, STEPS[OPERATOR])
+    assert asked == ["api_key", OPERATOR]
+    # nothing at all
+    nothing = dict.fromkeys(STEPS, Step(MISSING))
+    assert _walk(nothing) == access.Outcome()
+    assert _walk(STEPS, "other") == access.Outcome()
+
+
+def test_the_walk_keeps_inside_the_own_class_without_the_setting_or_the_consent() -> None:
+    used = {**STEPS, "subscription": Step(USED_UP, until=LATER), "api_key": Step(MISSING)}
+    found = _walk(used)
+    assert found.found is None
+    assert found.releases == [(LATER, "subscription", used["subscription"])]
+    assert found.choice is True  # a DFX access would serve: the session is offered the choice
+    assert _walk({**used, OPERATOR: Step(MISSING), "platform": Step(MISSING)}).choice is False
+    assert _walk(used, own_to_dfx=True).found == (OPERATOR, STEPS[OPERATOR])
+    assert _walk(used, consent=True).found == (OPERATOR, STEPS[OPERATOR])
+    # the own API key follows the used-up own subscription
+    assert _walk({**used, "api_key": Step(FREE)}).found == ("api_key", Step(FREE))
+    # an own record the device cannot open: the owner belongs to `own`, nothing to start on
+    closed = {**used, "subscription": Step(UNUSABLE, until=LATER)}
+    assert _walk(closed).releases == [(LATER, "subscription", None)]
+
+
+def test_a_refused_own_subscription_is_no_access_only_for_the_session_that_runs_on_it() -> None:
+    """The runner's walk kept the block of a `401`/`403` for token files only: a start was tried on the owner's own
+    subscription. The hub keeps that block (ADR-818 section 6), and it counts for the session that got the refusal."""
+    refused = {**STEPS, "subscription": Step(access.REFUSED), "api_key": Step(MISSING)}
+    # a start, and a session on any other access: the subscription is free
+    assert _walk(refused).found == ("subscription", Step(FREE))
+    assert _walk({**refused, "api_key": Step(FREE)}, on="api_key").found == ("subscription", Step(FREE))
+    # used up besides the refusal: they wait for its release, and may be offered the choice of DFX access
+    both = {**refused, "subscription": Step(access.REFUSED, until=LATER)}
+    waits, release = _walk(both), (LATER, "subscription", Step(USED_UP, until=LATER))
+    assert (waits.found, waits.releases, waits.choice) == (None, [release], True)
+    # the session that runs on it: no access and nothing to wait for - the owner still belongs to `own`
+    for steps in (refused, both):
+        held = _walk(steps, on="subscription")
+        assert (held.found, held.releases, held.choice) == (None, [], True)
+        assert _walk(steps, on="subscription", own_to_dfx=True).found == (OPERATOR, STEPS[OPERATOR])
+    # any other state is what it is for everybody
+    for step in (Step(FREE), Step(USED_UP, until=LATER), Step(UNUSABLE, until=LATER), Step(MISSING)):
+        assert access._unblocked(step) is step
+    # the own step a session runs on by its current order `(kind, source, key, wait, applied)`
+    wait = {"until": format_time(LATER), "dfx_choice": False}
+    assert access._on(("subscription", "own", None, None, True)) == "subscription"
+    assert access._on(("subscription", "own", None, wait, True)) == "subscription"
+    assert access._on(("api_key", "own", None, None, True)) == "api_key"
+    assert access._on(("subscription", "own", None, None, False)) is None  # no runner carried it out
+    assert access._on(("subscription", SHARED, "record", None, True)) is None
+    assert access._on(("platform", None, None, None, True)) is None
+    assert access._on(None) is None
+
+
+def test_platform_after_used_up_subscriptions_of_the_organization_only_with_the_setting() -> None:
+    pool = Step(USED_UP, SHARED, "record", LATER)
+    used = {**STEPS, "subscription": Step(MISSING), "api_key": Step(MISSING), OPERATOR: pool}
+    assert _walk(used).found == ("platform", STEPS["platform"])
+    barred = _walk(used, operator_to_platform=False)
+    assert (barred.found, barred.releases, barred.choice) == (None, [(LATER, OPERATOR, pool)], False)
+
+
+def test_a_required_model_takes_only_the_steps_whose_catalog_allows_it() -> None:
+    # the owner belongs to `own` by a subscription that cannot run the model: DFX access needs the crossing rule
+    asked: list[str] = []
+    found = _walk(STEPS, allowed=frozenset({"platform"}), asked=asked)
+    assert (found.found, found.releases, found.choice) == (None, [], True)
+    assert asked == ["subscription", "api_key", "platform"]
+    crossed = _walk(STEPS, allowed=frozenset({"platform"}), own_to_dfx=True)
+    assert crossed.found == ("platform", STEPS["platform"])
+    assert _walk(STEPS, allowed=frozenset()).found is None
+
+
+def test_the_walk_of_the_hosted_orchestrator() -> None:
+    assert access.pooled(lambda _step: True, STEPS.__getitem__).found == (OPERATOR, STEPS[OPERATOR])
+    assert access.pooled(lambda _step: False, STEPS.__getitem__) == access.Outcome()
+    waiting = Step(USED_UP, SHARED, "record", LATER)
+    assert access.pooled(lambda _step: True, {OPERATOR: waiting}.__getitem__).releases == [(LATER, OPERATOR, waiting)]
+
+
+def test_the_order_of_an_outcome() -> None:
+    def order(out: access.Outcome, depth: int = 0, exhausted: bool = False) -> Order:
+        return access.order_of(out, depth=depth, credit_exhausted=exhausted)
+
+    pool = Step(FREE, SHARED, "record", offered=True)
+    assert order(access.Outcome(found=("subscription", Step(FREE)))) == Order("subscription", "own")
+    assert order(access.Outcome(found=("api_key", Step(FREE)))) == Order("api_key", "own")
+    assert order(access.Outcome(found=(OPERATOR, pool))) == Order("subscription", SHARED, "record")
+    assert order(access.Outcome(found=("platform", Step(FREE, offered=True)))) == Order("platform")
+    assert order(access.Outcome()) == Order(reason=access.UNAVAILABLE)
+    # a wait: the earliest release, on the access with it; the first of the walk on a tie
+    own, used = Step(USED_UP, until=LATER), Step(USED_UP, FILE, "operator:b", T0)
+    waits = access.Outcome(releases=[(LATER, "subscription", own), (T0, OPERATOR, used)], choice=True)
+    assert order(waits) == Order("subscription", FILE, "operator:b", T0, True)
+    assert order(waits).wait() == {"until": format_time(T0), "dfx_choice": True}
+    assert order(waits, exhausted=True).dfx_choice is False  # never while the organization's credit is used up
+    tie = access.Outcome(releases=[(LATER, "subscription", own), (LATER, OPERATOR, used)])
+    assert order(tie) == Order("subscription", "own", None, LATER, False)
+    # a child session does not wait, and a record that does not open is nothing to start on
+    assert order(waits, depth=1) == Order(wait_until=T0, dfx_choice=True, reason=access.QUOTA)
+    closed = access.Outcome(releases=[(T0, "subscription", None)])
+    assert order(closed) == Order(wait_until=T0, reason=access.UNAVAILABLE)
+    assert order(access.Outcome(releases=[(T0, "subscription", None), (LATER, OPERATOR, used)])) == Order(
+        "subscription", FILE, "operator:b", T0, False
+    )
+    assert Order("platform").wait() is None
+
+
+def test_an_order_that_waits_and_binds_offers_only_a_dfx_access_of_its_family() -> None:
+    """The first order of a session binds it to the family of the access it waits on (`bind`): the choice of a DFX
+    access counts only for a barred DFX step of that family - the bound session never takes one of the other."""
+
+    def order(out: access.Outcome, binds: bool = True, depth: int = 0) -> Order:
+        return access.order_of(out, depth=depth, credit_exhausted=False, binds=binds)
+
+    used = {**STEPS, "subscription": Step(USED_UP, until=LATER), "api_key": Step(MISSING)}
+    # the organization's subscriptions and DFX access would both serve: the walk names both barred steps
+    both = _walk(used)
+    assert (both.choice, both.offers) == (True, [OPERATOR, "platform"])
+    assert order(both) == Order("subscription", "own", None, LATER, True)
+    # only DFX access would serve - the other family: the session waits on the Claude family and is offered nothing
+    other = _walk({**used, OPERATOR: Step(MISSING)})
+    assert (other.choice, other.offers) == (True, ["platform"])
+    assert order(other) == Order("subscription", "own", None, LATER, False)
+    assert order(other, binds=False) == Order("subscription", "own", None, LATER, True)
+    # only the organization's subscriptions would serve: the same family
+    same = _walk({**used, "platform": Step(MISSING)})
+    assert (same.choice, same.offers) == (True, [OPERATOR])
+    assert order(same) == Order("subscription", "own", None, LATER, True)
+    # nothing barred would serve, with and without the binding
+    none = _walk({**used, OPERATOR: Step(MISSING), "platform": Step(MISSING)})
+    assert (none.choice, none.offers) == (False, [])
+    assert order(none) == order(none, binds=False) == Order("subscription", "own", None, LATER, False)
+    # an order without an access binds nothing: a child session keeps the walk's answer
+    assert order(other, depth=1) == Order(wait_until=LATER, dfx_choice=True, reason=access.QUOTA)
+
+
+def test_the_choice_among_candidates() -> None:
+    def candidate(key: str, free: float | None, placements: int = 0, reason: str | None = None) -> access.Candidate:
+        return access.Candidate(key, SHARED, reason, free, None if free is None else T0, placements)
+
+    assert access.choose([]) is None
+    assert access.choose([candidate("a", 99.0, reason=USED_UP)]) is None
+    # the highest free figure, less 10 points per placement since the reading
+    assert access.choose([candidate("a", 60.0), candidate("b", 70.0)]) == candidate("b", 70.0)
+    assert access.choose([candidate("a", 60.0), candidate("b", 70.0, 2)]) == candidate("a", 60.0)
+    assert candidate("b", 70.0, 2).rank == 50.0
+    assert candidate("b", None, 2).rank is None
+    # ties by key; one without a figure after every one with a figure, the fewest live placements first
+    assert access.choose([candidate("b", 50.0), candidate("a", 60.0, 1)]) == candidate("a", 60.0, 1)
+    assert access.choose([candidate("u", None), candidate("a", 5.0, 3)]) == candidate("a", 5.0, 3)
+    assert access.choose([candidate("u", None, 2), candidate("v", None, 1)]) == candidate("v", None, 1)
+    assert access.choose([candidate("v", None, 1), candidate("u", None, 1)]) == candidate("u", None, 1)
+
+
+# --- the decision with the database ---
+
+
+def _obeys(keys: Keys, session: str, obeys: bool = True) -> None:
+    """The runner of the session's device announced (or not) that it carries the access orders out."""
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        [MODEL_ACCESS_ORDER] if obeys else [],
+        session,
+    )
+
+
+def _decide(keys: Keys, session: str, at: datetime, applied: bool | None = None, **options: Any) -> Order | None:
+    """Decide for a session; with `applied` its device's runner obeys the orders (or does not) from here on."""
+    hub = keys.hub
+    if applied is not None:
+        _obeys(keys, session, applied)
+    options.setdefault("trigger", access.START)
+    with hub.pool.connection() as connection, connection.transaction():
+        return access.decide(
+            connection, session, at, catalog=hub.config.model_catalog, root_key=hub.config.platform_root_key, **options
+        )
+
+
+def _session(keys: Keys, device: Actor | None = None, **columns: Any) -> str:
+    """A session of `writer` on `device` (default: the scene's device), with other columns of its row."""
+    _task, session = keys.bill.scene.start_session(device)
+    if columns:
+        changes = ", ".join(f"{name} = %s" for name in columns)
+        keys.execute(f"UPDATE hub.session SET {changes} WHERE id = %s", *columns.values(), session)
+    return str(session)
+
+
+def _child(keys: Keys, parent: str, device: Actor | None = None, **columns: Any) -> str:
+    """A child session of `parent` (its place below the main agent as the hub's trigger would give it)."""
+    return _session(keys, device, depth=1, parent_session_id=parent, agent_path="1", **columns)
+
+
+def _kind(keys: Keys, device: Actor, kind: str) -> None:
+    """Make a scene device a platform device or an org device again."""
+    owner = keys.org if kind == "org" else None
+    keys.execute("UPDATE hub.device SET kind = %s, owner_org = %s WHERE id = %s", kind, owner, device.id)
+
+
+def _task(keys: Keys, session: str, **columns: Any) -> None:
+    for name, value in columns.items():
+        keys.execute(
+            f"UPDATE hub.task SET {name} = %s WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)",
+            value,
+            session,
+        )
+
+
+def _further(
+    keys: Keys,
+    owner: str,
+    used: float | None = None,
+    *,
+    windows: list[Json] | None = None,
+    fetched: datetime | None = None,
+    orgs: list[str] | None = None,
+    pool: bool = False,
+    forged: bool = False,
+) -> str:
+    """A further subscription of `owner` released for the organization (or `orgs`, or the pool) with a reading whose
+    five-hour window is `used` percent full (or with `windows`; without either: never read); its record ID. The record
+    is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity, so it verifies by the
+    hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key instead."""
+    record = uuid7()
+    header, ct, sig = _sealed(keys, record, owner, forged=forged)
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, 'user', %s, false)",
+        record,
+        owner,
+        header,
+        ct,
+        sig,
+        T0,
+        T0,
+    )
+    keys.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, %s)",
+        record,
+        owner,
+        pool,
+        json.dumps([keys.org] if orgs is None else orgs),
+        T0,
+    )
+    if used is not None:
+        windows = [window("five_hour", used, format_time(LATER))]
+    if windows is not None:
+        _read(keys, record, owner, windows, fetched or T0)
+    return record
+
+
+def _sealed(keys: Keys, record: str, owner: str, *, forged: bool) -> tuple[str, bytes, bytes]:
+    """The stored header text, ciphertext and signature of a subscription record of `owner` (`_further`), with the
+    owner's `CK` epoch 1 at the hub; `forged`: signed with a key that is no writer's of the owner."""
+    keys.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
+        " ON CONFLICT DO NOTHING",
+        owner,
+        T0,
+    )
+    signer = Identity.generate() if forged else REGISTERED[owner]
+    fields = credential_format.new_header(
+        id=record, owner=owner, kind="claude_subscription", version=1, epoch=1, author=owner, ts=format_time(T0)
+    )
+    sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", signer.sig)
+    return (
+        canonical(sealed["header"]).decode("ascii"),
+        b64u_decode(str(sealed["ct"])),
+        b64u_decode(str(sealed["sig"])),
+    )
+
+
+def _read(keys: Keys, record: str, owner: str, windows: list[Json], fetched: datetime) -> None:
+    keys.execute(
+        "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+        " VALUES (%s, %s, %s, false, %s, %s) ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows,"
+        " fetched_at = EXCLUDED.fetched_at",
+        record,
+        owner,
+        json.dumps(windows),
+        fetched,
+        keys.device.id,
+    )
+
+
+def _files(keys: Keys, device: Actor, *entries: Json) -> None:
+    """The newest `operator_quota` snapshot of a device."""
+    keys.execute(
+        "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (device_id) DO UPDATE SET snapshot = EXCLUDED.snapshot",
+        device.id,
+        T0,
+        json.dumps(list(entries)),
+        T0,
+    )
+
+
+def _snapshot(keys: Keys, device: Actor) -> list[Json]:
+    """The entries of the newest `operator_quota` snapshot of a device."""
+    found: list[Json] = keys.rows("SELECT snapshot FROM hub.operator_quota WHERE device_id = %s", device.id)[0][0]
+    return found
+
+
+def _file(name: str, used: float | None = None, state: str = "usable", **fields: Any) -> Json:
+    windows = [] if used is None else [window("five_hour", used, format_time(LATER))]
+    fetched = None if used is None else format_time(T0)
+    return _subscription(name, state, windows=windows, **{"fetched_at": fetched, **fields})
+
+
+def _settings(keys: Keys, access_pref: str = "auto", model: str | None = None, **fallback: bool) -> None:
+    keys.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx,"
+        " fallback_operator_to_platform) VALUES (%s, %s, %s, 'en', %s, %s, %s) ON CONFLICT (user_id) DO UPDATE SET"
+        " model_access = EXCLUDED.model_access, model_id = EXCLUDED.model_id,"
+        " fallback_own_to_dfx = EXCLUDED.fallback_own_to_dfx,"
+        " fallback_operator_to_platform = EXCLUDED.fallback_operator_to_platform",
+        keys.bill.scene.writer.id,
+        access_pref,
+        model,
+        T0,
+        fallback.get("own_to_dfx", False),
+        fallback.get("operator_to_platform", True),
+    )
+
+
+def _limit(keys: Keys, key: str, kind: str, session: str, **columns: Any) -> None:
+    """A limit the hub keeps for an access (`hub.access_limit`), made an hour before `T0` on the scene's device
+    unless `columns` say otherwise."""
+    values = {
+        "at": T0 - timedelta(hours=1),
+        "until": None,
+        "model": None,
+        "identity": None,
+        "device_id": keys.device.id,
+    }
+    values.update(columns)
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, org_id, session_id, created_at, at, until, model,"
+        " identity, device_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        uuid7(),
+        key,
+        kind,
+        keys.org,
+        session,
+        values["at"],
+        *values.values(),
+    )
+
+
+def _log(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    return keys.rows(
+        "SELECT seq, trigger, kind, source, chosen, wait, reason, applied, candidates FROM hub.access_decision"
+        " WHERE session_id = %s ORDER BY seq",
+        session,
+    )
+
+
+def _candidates(keys: Keys, session: str) -> dict[str, Json]:
+    """The candidates of the session's newest decision, by key."""
+    return {item["key"]: item for item in _log(keys, session)[-1][8]}
+
+
+def _current(keys: Keys, session: str) -> tuple[Any, ...]:
+    [row] = keys.rows(
+        "SELECT seq, kind, source, key, wait, cause, applied, decided_at FROM hub.session_access WHERE session_id = %s",
+        session,
+    )
+    return row
+
+
+def test_the_subscription_with_the_most_free_quota_wins(keys: Keys, caplog: pytest.LogCaptureFixture) -> None:
+    writer = keys.bill.scene.writer.id
+    low = _further(keys, writer, 60)
+    high, tie = _further(keys, writer, 10), _further(keys, writer, 10)
+    never = _further(keys, writer)
+    session = _session(keys)
+    with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
+        order = _decide(keys, session, T0 + timedelta(minutes=1))
+    best = min(high, tie)  # equal figures: by key
+    assert order == Order("subscription", SHARED, best)
+    # the current order of the session: not applied, since no runner obeys it yet
+    assert _current(keys, session) == (
+        1,
+        "subscription",
+        SHARED,
+        best,
+        None,
+        {"trigger": "start", "reason": None},
+        False,
+        T0 + timedelta(minutes=1),
+    )
+    # the log holds every candidate with its figure, the time of its reading, the placements counted and its rank
+    [row] = _log(keys, session)
+    assert row[:8] == (1, "start", "subscription", SHARED, best, None, None, False)
+    assert [item["key"] for item in row[8]] == sorted([low, high, tie, never])
+    found = _candidates(keys, session)
+    assert found[low] == {
+        "key": low,
+        "source": SHARED,
+        "eligible": True,
+        "reason": None,
+        "free": pytest.approx(40.0),
+        "measured_at": format_time(T0),
+        "placements": 0,
+        "rank": pytest.approx(40.0),
+        "until": None,
+    }
+    assert (found[high]["free"], found[tie]["rank"]) == (pytest.approx(90.0), pytest.approx(90.0))
+    assert (found[never]["free"], found[never]["measured_at"], found[never]["rank"]) == (None, None, None)
+    # the log line of the decision, next to `scheduler.placed`
+    [line] = [record.getMessage() for record in caplog.records if "access.chosen" in record.getMessage()]
+    texts = {low: "40.0", high: "90.0", tie: "90.0", never: "unmeasured"}
+    assert line == (
+        f"access.chosen session={session} device={keys.device.id} trigger=start seq=1 kind=subscription source=shared"
+        f" key={best} wait=- reason=- applied=no candidates=" + ",".join(f"{key}={texts[key]}" for key in sorted(texts))
+    )
+
+
+def test_placements_since_the_reading_count_ten_points_on_any_device(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 25)  # 80 and 75 free
+
+    def start(n: int, device: Actor | None = None, applied: bool = True) -> tuple[str, str | None]:
+        session = _session(keys, device)
+        order = _decide(keys, session, T0 + timedelta(seconds=n), applied=applied)
+        assert order is not None
+        return session, order.key
+
+    one, key = start(1)
+    assert key == first
+    assert _current(keys, one)[6] is True
+    # the next start, on another device, counts the first: 80 - 10 against 75
+    assert start(2, keys.issuer)[1] == second
+    assert start(3)[1] == first  # 70 against 65
+    last, key = start(4, keys.issuer)  # 60 against 65
+    assert key == second
+    found = _candidates(keys, last)
+    assert (found[first]["placements"], found[first]["free"], found[first]["rank"]) == (2, 80.0, 60.0)
+    assert (found[second]["placements"], found[second]["rank"]) == (1, 65.0)
+    # an order that no runner carries out is no placement: it counts for no later choice (60 against 55, twice)
+    assert start(5, applied=False)[1] == first
+    assert start(6)[1] == first
+    # a session does not count itself when the hub decides for it again (50 against 55, without it 60)
+    assert _decide(keys, one, T0 + timedelta(seconds=7), applied=True) == Order("subscription", SHARED, first)
+    assert _candidates(keys, one)[first]["placements"] == 2
+    assert _current(keys, one)[0] == 2
+    # a session that ended still drew what no reading holds yet
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", one)
+    assert start(8)[1] == second  # 50 against 55
+    # a new reading holds every placement before it: the count starts again
+    _read(keys, first, writer, [window("five_hour", 30, format_time(LATER))], T0 + timedelta(minutes=10))
+    session, key = start(660)
+    assert key == first
+    assert (_candidates(keys, session)[first]["placements"], _candidates(keys, session)[first]["rank"]) == (0, 70.0)
+
+
+def test_a_burst_onto_subscriptions_without_a_reading_spreads(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    first, second = sorted([_further(keys, writer), _further(keys, writer)])
+    sessions: list[str] = []
+
+    def start(n: int) -> str | None:
+        sessions.append(_session(keys, keys.issuer if n % 2 else None))
+        order = _decide(keys, sessions[-1], T0 + timedelta(seconds=n), applied=True)
+        assert order is not None
+        return order.key
+
+    assert [start(1), start(2), start(3), start(4)] == [first, second, first, second]
+    assert start(5) == first  # two live sessions each: by key
+    # only live sessions count for a subscription without a reading
+    keys.execute("UPDATE hub.session SET state = 'failed' WHERE id = ANY(%s::uuid[])", [sessions[1], sessions[3]])
+    assert start(6) == second
+    assert _candidates(keys, sessions[-1])[first]["placements"] == 3
+    # a subscription with a figure ranks before every one without, however little is left of it
+    measured = _further(keys, writer, 99)
+    assert start(7) == measured
+    assert start(8) == measured
+
+
+def test_token_files_on_two_devices_are_one_subscription(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    one, two = keys.bill.platform(keys.device), keys.bill.platform(keys.issuer)
+    shared = _further(keys, writer, 70)  # 30 free
+    # not granted: the token files are no candidates
+    _files(keys, one, _file("max-01", 30))
+    session = _session(keys, one)
+    _settings(keys, "subscription")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, shared)
+    assert set(_candidates(keys, session)) == {shared}
+    _grant_operator_subscriptions(keys)
+    # the newest reading of a label counts on every device: 50 free, not the older 70
+    newer = format_time(T0 + timedelta(seconds=30))
+    _files(keys, two, _file("max-01", 50, fetched_at=newer), _file("max-02", 45))
+    assert _decide(keys, session, T0 + timedelta(minutes=1), applied=True) == Order(
+        "subscription", FILE, "operator:max-01"
+    )
+    found = _candidates(keys, session)
+    assert set(found) == {shared, "operator:max-01"}  # `max-02` is no file of this device
+    assert (found["operator:max-01"]["free"], found["operator:max-01"]["measured_at"]) == (50.0, newer)
+    assert found["operator:max-01"]["source"] == FILE
+    # the other device counts the placement of the first: 50 - 10 against 55
+    other = _session(keys, two)
+    assert _decide(keys, other, T0 + timedelta(minutes=2), applied=True) == Order(
+        "subscription", FILE, "operator:max-02"
+    )
+    assert _candidates(keys, other)["operator:max-01"]["rank"] == 40.0
+    third = _session(keys, two)
+    assert _decide(keys, third, T0 + timedelta(minutes=3), applied=True) == Order(
+        "subscription", FILE, "operator:max-02"
+    )
+    fourth = _session(keys, two)
+    assert _decide(keys, fourth, T0 + timedelta(minutes=4), applied=True) == Order(
+        "subscription", FILE, "operator:max-01"
+    )
+    # a device that is no platform device gets no token files, also in a granted organization
+    _kind(keys, one, "org")
+    plain = _session(keys, one)
+    assert _decide(keys, plain, T0 + timedelta(minutes=5)) == Order("subscription", SHARED, shared)
+    # a device without a snapshot has none either
+    _kind(keys, one, "platform")
+    keys.execute("DELETE FROM hub.operator_quota WHERE device_id = %s", one.id)
+    assert _decide(keys, plain, T0 + timedelta(minutes=6)) == Order("subscription", SHARED, shared)
+    assert set(_candidates(keys, plain)) == {shared}
+
+
+def test_two_simultaneous_starts_on_different_devices_see_each_other(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 25)  # 80 and 75 free
+    sessions = [_session(keys), _session(keys, keys.issuer)]
+    for session in sessions:
+        _obeys(keys, session)
+    hub = keys.hub
+    decided, go = threading.Event(), threading.Event()
+    orders: dict[int, Order | None] = {}
+
+    def start(n: int) -> None:
+        with hub.pool.connection() as connection, connection.transaction():
+            orders[n] = access.decide(
+                connection,
+                sessions[n],
+                T0 + timedelta(seconds=n + 1),
+                trigger=access.START,
+                catalog=hub.config.model_catalog,
+                root_key=hub.config.platform_root_key,
+            )
+            if n == 0:
+                decided.set()
+                assert go.wait(30)  # the placement is not committed yet
+
+    threads = [threading.Thread(target=start, args=(n,)) for n in (0, 1)]
+    threads[0].start()
+    assert decided.wait(30)
+    threads[1].start()
+    # the advisory locks of this test's database (other tests use the same server)
+    ours = "locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    waiting: list[tuple[Any, ...]] = []
+    for _ in range(600):
+        waiting = keys.rows(f"SELECT objid FROM pg_locks WHERE {ours} AND NOT granted")
+        if waiting:
+            break
+        threads[1].join(0.05)
+    # the second start waits for the first one's commit under the advisory locks: the first holds the lock of the
+    # audit chain and the lock of the choice, and the second waits for the audit chain's first - the order every
+    # transaction that places a session takes them in, so two placements never wait for each other
+    held = keys.rows(f"SELECT objid FROM pg_locks WHERE {ours} AND granted ORDER BY objid")
+    assert held == [(AUDIT_LOCK,), (access.ACCESS_LOCK,)]
+    assert waiting == [(AUDIT_LOCK,)]
+    assert 1 not in orders
+    go.set()
+    for thread in threads:
+        thread.join(30)
+    # ... and then counts it: 80 - 10 against 75
+    assert orders == {0: Order("subscription", SHARED, first), 1: Order("subscription", SHARED, second)}
+    assert _candidates(keys, sessions[1])[first]["placements"] == 1
+
+
+def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
+    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    device = keys.bill.platform(keys.device)
+    _grant_operator_subscriptions(keys)
+    _settings(keys, "subscription")
+    soon = T0 + timedelta(hours=1)
+    full = _further(keys, writer, 100)  # used up until LATER
+    fable_full = _further(keys, writer, windows=[window("weekly:Fable", 100, format_time(soon))])
+    refusing, refused = _further(keys, writer, 5), _further(keys, writer, 5)
+    foreign = _further(keys, reader, 5)
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", reader)
+    gone = uuid7()
+    _files(
+        keys,
+        device,
+        _file("ignored", state="ignored"),
+        _file("blocked", 5, "blocked"),
+        _file("deferred", 5, "deferred"),
+        _file("exhausted", 5, "exhausted", until=format_time(soon + timedelta(hours=1))),
+        _file("unknown", state="exhausted"),  # never read, used up without a known release
+    )
+    session = _session(keys, device)
+    keys.execute(
+        "INSERT INTO hub.session_access (session_id, seq, kind, source, key, cause, applied, decided_at)"
+        " VALUES (%s, 1, 'subscription', 'shared', %s, '{}', true, %s)",
+        session,
+        gone,
+        T0,
+    )
+    # what holds for this session only: a model the subscription refused, a refusal of this device's runner
+    _settings(keys, "subscription", OPUS)
+    for model in (OPUS, FABLE):
+        _limit(keys, refusing, "refused_model", session, model=model, until=LATER)
+    _limit(keys, refused, "runner_refused", session)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, fable_full)
+    found = _candidates(keys, session)
+    assert {key: item["reason"] for key, item in found.items()} == {
+        full: "used_up",
+        fable_full: None,
+        refusing: "refuses_model",
+        refused: "runner_refused",
+        foreign: "not_eligible",
+        gone: "not_released",
+        "operator:ignored": "token",
+        "operator:blocked": "blocked",
+        "operator:deferred": "deferred",
+        "operator:exhausted": "used_up",
+        "operator:unknown": "used_up",
+    }
+    assert {item["reason"] for item in found.values()} - {None} == set(access.REASONS)
+    assert all(item["eligible"] is (item["reason"] is None) for item in found.values())
+    assert (found[full]["until"], found[full]["free"]) == (format_time(LATER), 0.0)
+    assert found["operator:exhausted"]["until"] == format_time(soon + timedelta(hours=1))
+    # a file that was never read has no figure, also while its device names it used up
+    assert (found["operator:unknown"]["until"], found["operator:unknown"]["free"]) == (None, None)
+    assert (found[gone]["free"], found[gone]["source"]) == (None, SHARED)
+    assert (found["operator:deferred"]["free"], found["operator:ignored"]["free"]) == (0.0, None)
+    # a deferred one names the end of its deferral: without an end from its device the longest a deferral lasts
+    assert found["operator:deferred"]["until"] == format_time(T0 + limits.DEFER)
+    # the refusal of the runner and of the model name no release of the subscription's quota
+    assert (found[refused]["until"], found[refusing]["until"]) == (None, format_time(LATER))
+    # a token file the session ran on that its device no longer reports
+    keys.execute("UPDATE hub.session_access SET source = 'file', key = 'operator:gone' WHERE session_id = %s", session)
+    _decide(keys, session, T0)
+    assert _candidates(keys, session)["operator:gone"]["reason"] == "token"
+    # used up for the session's model: the week of Fable counts for a Fable session only
+    _settings(keys, "subscription", FABLE)
+    waits = _decide(keys, session, T0)
+    assert _candidates(keys, session)[fable_full]["reason"] == "used_up"
+    # nothing is eligible: the session waits for the earliest release - the end of the deferral of the deferred file
+    assert waits == Order("subscription", FILE, "operator:deferred", T0 + limits.DEFER, False)
+    # ... or, with a deferral its device reports to end later, on the used-up subscription with the earliest release
+    files = [entry for entry in _snapshot(keys, device) if entry["name"] != "deferred"]
+    _files(keys, device, *files, _file("deferred", 5, "deferred", until=format_time(LATER)))
+    waits = _decide(keys, session, T0)
+    assert _candidates(keys, session)["operator:deferred"]["until"] == format_time(LATER)
+    assert waits == Order("subscription", SHARED, fable_full, soon, False)
+    assert _current(keys, session)[4] == {"until": format_time(soon), "dfx_choice": False}
+    # no known release at all: no access
+    _settings(keys, "subscription")
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = ANY(%s::uuid[])", [full, fable_full, refusing])
+    _files(keys, device, _file("unknown", state="exhausted"))
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    assert _current(keys, session)[1:7] == (
+        None,
+        None,
+        None,
+        None,
+        {"trigger": "start", "reason": access.UNAVAILABLE},
+        False,
+    )
+
+
+def test_a_fable_session_is_ranked_by_the_figure_for_fable(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    later = format_time(LATER)
+    # 81 free in general, 9 free for Fable; and 50 free for both
+    general = _further(
+        keys,
+        writer,
+        windows=[window("five_hour", 10, later), window("seven_day", 10, later), window("weekly:Fable", 90, later)],
+    )
+    even = _further(keys, writer, 50)
+    session = _session(keys)
+    _settings(keys, "auto", OPUS)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, general)
+    assert _candidates(keys, session)[general]["free"] == pytest.approx(81.0)
+    _settings(keys, "auto", FABLE)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, even)
+    assert _candidates(keys, session)[general]["free"] == pytest.approx(9.0)
+    # a model the subscriptions do not run: the session runs their default there, the general figure counts
+    _settings(keys, "auto", DEEPSEEK)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, general)
+
+
+def test_a_record_the_hub_does_not_verify_is_no_candidate(keys: Keys) -> None:
+    """The decision follows the hub's verdict of "My subscriptions" (owner rule 2026-12-10): a record whose stored
+    signature is no writer's of its owner shows no figure there and is never placed on, however free its reading."""
+    writer = keys.bill.scene.writer.id
+    forged = _further(keys, writer, 5, forged=True)
+    signed = _further(keys, writer, 60)
+    session = _session(keys)
+    _settings(keys, "subscription")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, signed)
+    found = _candidates(keys, session)
+    assert (found[forged]["reason"], found[forged]["free"]) == ("not_eligible", None)
+    assert (found[signed]["reason"], found[signed]["free"]) == (None, pytest.approx(40.0))
+    # the rows another member reads of the owner's subscriptions carry the same verdict
+    with keys.hub.pool.connection() as connection:
+        reader = UUID(keys.bill.scene.reader.id)
+        rows = summary.shared_rows(connection, usable_by(connection, reader, None), T0, None)
+    verdicts = {row.key: (row.verdict, row.usage is None) for row in rows}
+    assert verdicts[forged] == ("unverifiable", True)
+    assert verdicts[signed] == ("verified", False)
+    # alone, the forged record leaves nothing to start on
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", signed)
+    decided = _decide(keys, session, T0)
+    assert decided is not None
+    assert decided.key is None
+
+
+def test_the_order_between_the_kinds_with_the_owners_own_accesses(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    hour = T0 + timedelta(hours=1)
+    # nothing at all: no access
+    session = _session(keys)
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    assert _log(keys, session)[0][8] == []
+    # a session that is not placed gets no decision
+    _task_id, waiting = keys.bill.scene.start_session(placed=False)
+    assert _decide(keys, waiting, T0) is None
+    assert keys.rows("SELECT count(*) FROM hub.session_access WHERE session_id = %s", waiting) == [(0,)]
+    # the owner's own subscription comes first
+    pooled = _further(keys, writer, 20)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
+    _record(keys, writer, "claude_subscription")
+    assert _decide(keys, session, T0) == Order("subscription", "own")
+    # used up: the session waits on it and is offered DFX access; never silently
+    keys.execute(
+        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
+        " VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s), (%s, 'weekly:Fable', 100, %s, NULL, %s, %s)",
+        writer,
+        hour,
+        T0,
+        keys.device.id,
+        writer,
+        LATER,
+        T0,
+        keys.device.id,
+    )
+    assert _decide(keys, session, T0) == Order("subscription", "own", None, hour, True)
+    # a child session does not wait
+    child = _child(keys, session)
+    assert _decide(keys, child, T0, trigger=access.CHILD) == Order(
+        wait_until=hour, dfx_choice=True, reason=access.QUOTA
+    )
+    assert _log(keys, child)[0][:8] == (
+        1,
+        "child",
+        None,
+        None,
+        None,
+        {"until": format_time(hour), "dfx_choice": True},
+        access.QUOTA,
+        False,
+    )
+    # no choice while the organization's credit is used up
+    keys.bill.add_prices()
+    keys.execute("INSERT INTO hub.credit_account (org_id, balance_micro_usd) VALUES (%s, 0)", keys.org)
+    assert _decide(keys, session, T0) == Order("subscription", "own", None, hour, False)
+    keys.execute("UPDATE hub.credit_account SET balance_micro_usd = 5000000 WHERE org_id = %s", keys.org)
+    # the task's consent or the owner's setting allows the organization's subscriptions
+    _task(keys, session, model_consent=True)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
+    _task(keys, session, model_consent=False)
+    _settings(keys, own_to_dfx=True)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
+    _settings(keys)
+    # the week of a model's family counts on the own subscription for a required model only (ADR-641 section 6)
+    keys.execute("UPDATE hub.quota_snapshot SET used_percent = 10 WHERE \"window\" = 'five_hour'")
+    _settings(keys, "auto", FABLE)
+    assert _decide(keys, session, T0) == Order("subscription", "own")
+    _task(keys, session, model_id=FABLE)
+    assert _decide(keys, session, T0) == Order("subscription", "own", None, LATER, True)
+    # a required model no subscription runs: the owner still belongs to `own`, DFX access needs the crossing rule
+    _task(keys, session, model_id=DEEPSEEK)
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    _task(keys, session, model_id=None)
+    _settings(keys)
+    keys.execute("UPDATE hub.quota_snapshot SET used_percent = 100 WHERE \"window\" = 'five_hour'")
+    # the own API key follows the used-up own subscription; alone it is the only step of its preference
+    _record(keys, writer, "anthropic_api_key")
+    assert _decide(keys, session, T0) == Order("api_key", "own")
+    _settings(keys, "api_key")
+    assert _decide(keys, session, T0) == Order("api_key", "own")
+    # an own record the device cannot open: tried again later, nothing to start on
+    _settings(keys, "subscription")
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", writer)
+    assert _decide(keys, session, T0) == Order(wait_until=T0 + access.RECHECK, reason=access.UNAVAILABLE)
+    assert _candidates(keys, session)[pooled]["reason"] == "not_eligible"
+
+
+def test_a_duplicate_own_subscription_serves_from_the_organizations(keys: Keys) -> None:
+    """HOT-39: the account of the owner's own subscription already is a subscription of one of the owner's
+    organizations, so the session takes that one without any crossing consent."""
+    writer = keys.bill.scene.writer.id
+    pooled = _further(keys, writer, 20)
+    _record(keys, writer, "claude_subscription")
+    session = _session(keys)
+    assert _decide(keys, session, T0) == Order("subscription", "own")
+    keys.execute(
+        "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
+        " SELECT id, owner_id, %s, %s, 'measured' FROM hub.credential WHERE owner_id = %s"
+        " AND kind = 'claude_subscription'",
+        "ab" * 32,
+        T0,
+        writer,
+    )
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
+
+
+def test_dfx_access_on_the_sessions_device(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "platform")
+    session = _session(keys)
+    # an org device without a per-device DFX key of the organization has none
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    keys.issuer_ready()
+    keys.bill.add_prices()
+    keys.issued()
+    assert _decide(keys, session, T0) == Order("platform")
+    # a platform device has the platform key
+    on_platform = _session(keys, keys.issuer)
+    assert _decide(keys, on_platform, T0) == Order("platform")
+    # after used-up subscriptions of the organization only with the owner's setting
+    used = _further(keys, writer, 100)
+    _settings(keys, "auto", operator_to_platform=False)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, used, LATER, False)
+    _settings(keys, "auto", operator_to_platform=True)
+    assert _decide(keys, session, T0) == Order("platform")
+    # a required model only DFX access runs, for an owner with an own access: with the crossing rule
+    _record(keys, writer, "anthropic_api_key")
+    _task(keys, session, model_id=DEEPSEEK)
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    _settings(keys, "auto", own_to_dfx=True)
+    assert _decide(keys, session, T0) == Order("platform")
+
+
+def _private_org(keys: Keys, device: Actor) -> str:
+    """A private organization of `writer` in which the device acts."""
+    org, writer = new_id(), keys.bill.scene.writer.id
+    keys.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, true, %s, %s, %s, 0, '')",
+        org,
+        new_id(),
+        writer,
+        T0,
+    )
+    keys.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 0),"
+        " (%s, %s, 'device', 'device', 0)",
+        org,
+        writer,
+        org,
+        device.id,
+    )
+    return org
+
+
+def test_the_hosted_orchestrator_runs_on_the_subscriptions_of_an_organization_of_its_owner(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    private = _private_org(keys, device)
+    _record(keys, writer, "claude_subscription")
+    profile = json.dumps(BUILTIN[ORCHESTRATOR].as_json())
+    session = _session(keys, device, org_id=private)
+    _task(keys, session, org_id=private, agent_profile=profile)
+    # no organization of the owner has subscriptions for the device: the walk of every session
+    assert _decide(keys, session, T0) == Order("subscription", "own")
+    # a further subscription released for an organization of the owner: never the own access
+    pooled = _further(keys, writer, 20)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
+    [row] = keys.rows(
+        "SELECT org_id::text FROM hub.access_decision WHERE session_id = %s AND chosen = %s", session, pooled
+    )
+    assert row == (private,)  # the decision belongs to the session's own organization
+    # a required model the subscriptions do not run: no access, never another model and never DFX access
+    _task(keys, session, model_id=DEEPSEEK)
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    _task(keys, session, model_id=None)
+    # the operator's subscriptions by the verified platform log serve it as well
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", pooled)
+    assert _decide(keys, session, T0) == Order("subscription", "own")
+    _grant_operator_subscriptions(keys)
+    _files(keys, device, _file("max-01", 10))
+    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    # a subscription the device may not open serves nobody
+    _kind(keys, device, "org")
+    foreign = _further(keys, keys.bill.scene.reader.id, 20)
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", keys.bill.scene.reader.id)
+    assert _decide(keys, session, T0) == Order("subscription", "own")
+    assert foreign not in _candidates(keys, session)
+    _kind(keys, device, "platform")
+    # only the main session of the built-in profile in the private organization of its owner
+    child = _child(keys, session, device, org_id=private)
+    _task(keys, child, org_id=private, agent_profile=profile)
+    assert _decide(keys, child, T0) == Order("subscription", "own")
+    other = json.dumps({**BUILTIN[ORCHESTRATOR].as_json(), "name": "review"})
+    _task(keys, session, agent_profile=other)
+    assert _decide(keys, session, T0) == Order("subscription", "own")
+    _task(keys, session, agent_profile=profile)
+    keys.execute("UPDATE hub.org SET private = false WHERE id = %s", private)
+    assert _decide(keys, session, T0) == Order("subscription", "own")
+    keys.execute("UPDATE hub.org SET private = true WHERE id = %s", private)
+    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    # an organization that is gone from the hub is nobody's private organization
+    keys.execute("UPDATE hub.session SET org_id = %s WHERE id = %s", new_id(), session)
+    assert _decide(keys, session, T0) == Order("subscription", "own")
+
+
+def test_the_placement_and_a_child_decide_and_nothing_is_deleted(keys: Keys, caplog: pytest.LogCaptureFixture) -> None:
+    desk, writer = keys.bill.meter.desk, keys.bill.scene.writer
+    pooled = _further(keys, writer.id, 20)
+    desk.online(keys.device)
+    # the placement of a new task's main session decides its access, in its transaction
+    with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
+        _task_id, session = desk.started()
+    lines = [record.getMessage() for record in caplog.records]
+    placed = next(n for n, line in enumerate(lines) if line.startswith(f"scheduler.placed session={session}"))
+    assert lines[placed + 1].startswith(f"access.chosen session={session} ")
+    row = _current(keys, session)
+    assert row[:7] == (1, "subscription", SHARED, pooled, None, {"trigger": "start", "reason": None}, False)
+    assert _log(keys, session)[0][:8] == (1, "start", "subscription", SHARED, pooled, None, None, False)
+    # the creation of a child session decides the child's
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    keys.bill.scene.sessions[session] = (_task_id, desk.wg)
+    child = keys.bill.meter.ops.decide(session, "subagent.request")[1]["child_session_id"]
+    assert _log(keys, child)[0][:8] == (1, "child", "subscription", SHARED, pooled, None, None, False)
+    # an order that is not applied is no placement: the child's subscription is the one of its parent's order
+    assert _candidates(keys, child)[pooled]["placements"] == 0
+    # every further decision adds a log row and replaces the current order; nothing is deleted
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
+    assert _decide(keys, session, T0 + timedelta(seconds=1)) == Order("subscription", SHARED, pooled)
+    assert [row[0] for row in _log(keys, session)] == [1, 2, 3]
+    assert _current(keys, session)[0] == 3
+    assert keys.rows("SELECT count(*) FROM hub.session_access") == [(2,)]
+    assert keys.rows("SELECT count(*) FROM hub.access_decision") == [(4,)]
+
+
+def test_without_a_bound_configuration_no_decision_is_made(keys: Keys, caplog: pytest.LogCaptureFixture) -> None:
+    hub = keys.hub
+    pooled = _further(keys, keys.bill.scene.writer.id, 20)
+    session = _session(keys)
+    settings.unbind()
+    assert settings.access() is None
+    with hub.pool.connection() as connection, connection.transaction():
+        assert access.decide_placed(connection, session, T0, trigger=access.START) is None
+    assert f"access.undecided session={session} trigger=start reason=unbound" in caplog.text
+    assert keys.rows("SELECT count(*) FROM hub.access_decision") == [(0,)]
+    settings.bind(hub.config)
+    known = settings.access()
+    assert known is not None
+    assert (known.root_key, known.catalog) == (hub.config.platform_root_key, hub.config.model_catalog)
+    assert "root_key" not in repr(known)
+    with hub.pool.connection() as connection, connection.transaction():
+        assert access.decide_placed(connection, session, T0, trigger=access.START) == Order(
+            "subscription", SHARED, pooled
+        )
+    settings.unbind()

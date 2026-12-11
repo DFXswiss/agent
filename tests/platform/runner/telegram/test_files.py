@@ -16,7 +16,7 @@ import httpx
 import pytest
 
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.telegram import bridge, client, inbound, media, store, texts
+from agent_runner.telegram import bridge, client, inbound, media, receipts, store, texts
 from agent_runner.telegram.bot import Account, Bot
 
 from .support import CHAT, EVENT, MAIN, USER, Rig, guest, message, ok, refusal, run
@@ -74,6 +74,7 @@ def test_a_photo_with_its_text_is_handed_over_with_the_file(store_dsn: str, monk
         assert (delivery.env.handed, delivery.env.voices, rig.bot.sent) == ([], [], [])
         assert (await updates(rig))[1] == (store.ACCEPTED, 1, EVENT)
         assert [call for call in rig.bot.calls if call in ("getFile", "download")] == ["getFile", "download"]
+        assert rig.bot.reactions == [(CHAT, 1, receipts.EMOJI)]  # taken, as a text or a voice message (ADR-706)
         assert "mach dafür" not in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
@@ -214,6 +215,7 @@ def test_a_file_the_tool_will_not_attach_gets_the_refused_text(store_dsn: str, m
         rig.bot.updates = [document(1)]
         assert await poll(rig) == 0.0
         assert rig.bot.sent == [(CHAT, texts.ATTACHMENT_REFUSED)]
+        assert rig.bot.reactions == []  # not taken: no receipt
         assert (await updates(rig))[1][0] == store.ANSWERED
 
     run(store_dsn, monkeypatch, body)

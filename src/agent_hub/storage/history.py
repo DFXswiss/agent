@@ -161,6 +161,8 @@ SESSION_PLACEMENT = (
     "github_wait_until",
     "github_wait_at",
     "not_before",
+    "retry_wait_until",
+    "retry_wait_at",
 )
 SESSION_RELEASE = (
     "release_requested_at",
@@ -279,6 +281,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "invite": (Kept((("=scope", "org_id"),), ("id",), excluded=("package_ct",)),),
         "mailbox_use": (Kept(_user("owner_id"), ("credential_id",)),),
         "personal_rules_use": (Kept(_user("owner_id"), ("credential_id",)),),
+        # an item of the agent vault belongs to its collection (`cred`: the owner), its sealed body is a secret
+        "vault_item": (Kept((("=scope", "scope_id"),), ("id",), excluded=("ct",)),),
         # a company GitHub App belongs to the owner of its record (the org, as GITHUB_APP_ROWS of the export)
         "github_app": (Kept((("credential", "identity_id"),), ("identity_id",)),),
         "github_default": (Kept((("=scope", "scope_id"),), ("scope", "scope_id")),),
@@ -303,6 +307,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "session": (
             Kept((("session", "id"),), ("id",), watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM),
         ),
+        # the current model access order of a session, replaced by its next order (ADR-818 section 5); the history
+        # keeps every order it replaced, with `cause` and `placed_at`, which the decision log does not hold
+        "session_access": (Kept((("session", "session_id"),), ("session_id",)),),
         "wg_placement": (Kept(WG, ("wg_id",)),),
         # the production-log release of a workgroup: a switch overwrites enabled, set_by and set_at (loki/release.py)
         "logs_release": (Kept(WG, ("wg_id",)),),
@@ -459,6 +466,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted; outcome, entries and finished_at are set once when the query ends, the attempt is also"
             " in the audit (loki.read; 0106_production_logs, loki/service.py)",
+        ),
+        "access_decision": (
+            "kept",
+            "never deleted or changed: the writer may only read and insert, every decision of the hub on the model"
+            " access of a session adds a row (20261210100509_access_decisions, models/access.py)",
+        ),
+        "access_observation": (
+            "kept",
+            "never deleted or changed: the writer may only read and insert, every fact a runner reports about a model"
+            " access adds a row (20261210100510_access_limits, models/limits.py)",
+        ),
+        "access_limit": (
+            "kept",
+            "never deleted; ended_at is set once by a newer fact (a reading, a new login), a new limit adds a row"
+            " (20261210100510_access_limits, models/limits.py)",
         ),
     }
 )

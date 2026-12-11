@@ -51,6 +51,8 @@ ITEM_KINDS = (
     "session_wait",
     "session_release",
     "child_prompt",
+    "access_observation",
+    "access_refused",
     "job_memory",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
@@ -91,6 +93,8 @@ OUTBOX_AUDIT_ACTIONS = (
     "runner.task_wiped",
     "cloudflare.pages",
     "session.skills",
+    "vault.web_request",
+    "session.context_fact",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -151,6 +155,8 @@ ItemKind = Literal[
     "session_wait",
     "session_release",
     "child_prompt",
+    "access_observation",
+    "access_refused",
     "job_memory",
 ]
 Time = Annotated[
@@ -591,13 +597,62 @@ class DfxKeyUsageBody(Strict):
 
 class SessionWaitBody(Strict):
     """`session_wait` (KOR-50, ADR-081 sections 3 and 4): the model-quota wait of a session (null clears it); with
-    `cause: github_quota` the GitHub quota wait of its operations (HOT-52)."""
+    `cause: github_quota` the GitHub quota wait of its operations (HOT-52); with `cause: model_retry` when the platform
+    continues a turn a model error ended (FIX-02 amendment 2026-12-11)."""
 
     session_id: Uuid7
     wait_until: Time | None
     dfx_choice: bool
-    cause: Literal["model_quota", "github_quota"] = "model_quota"
+    cause: Literal["model_quota", "github_quota", "model_retry"] = "model_quota"
     at: Time
+
+
+class AccessObservationBody(Strict):
+    """`access_observation` (ADR-818 section 6): the provider's answer to a request a session sent on the access of
+    its order `seq` - a refused credential (`401`, `403`), a limit (`429`), the limit of the per-device DFX key (`402`)
+    or a model the access does not cover (`model_not_in_plan`, then with `model`)."""
+
+    session_id: Uuid7
+    seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
+    status: Literal["401", "403", "429", "402", "model_not_in_plan"]
+    model: ModelId | None = None
+    retry_after: Annotated[int, Field(ge=0, le=999_999_999, strict=True)] | None = None
+    """The provider's `Retry-After` of a `429` in seconds (FIX-02 amendment 2026-12-11), and only of a `429`."""
+    at: Time
+
+    @model_validator(mode="after")
+    def _model_of_a_refused_model(self) -> AccessObservationBody:
+        _absent_not_null(self, ("model", "retry_after"))
+        if (self.model is not None) != (self.status == "model_not_in_plan"):
+            raise ValueError("model names the model of a refused model, and only that")
+        if self.retry_after is not None and self.status != "429":
+            raise ValueError("retry_after is the provider's wait of a 429, and only of that")
+        return self
+
+
+class AccessRefusedBody(Strict):
+    """`access_refused` (ADR-818 section 5): the runner's own check refused the access order `seq` of a session, so
+    it provisioned nothing for it. `reason`: `not_released` (the list of the device state does not release the
+    subscription for the session's organization), `sealed_use` (the sealed use of the record does not allow it),
+    `record_invalid` (the record does not verify), `token_expired`, `unreadable` (the record does not open on the
+    device, or the token file is not the runner's own or not readable), `missing` (no such record, file or key),
+    `order_invalid` (the order names nothing the runner can provision), `model_not_served` (the ordered access does
+    not serve the session's model) or `logs_read` (an order of DFX access for a task that has read production logs,
+    or whose claim the hub refused, ADR-775 section 3)."""
+
+    session_id: Uuid7
+    seq: Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)]
+    reason: Literal[
+        "not_released",
+        "sealed_use",
+        "record_invalid",
+        "token_expired",
+        "unreadable",
+        "missing",
+        "order_invalid",
+        "model_not_served",
+        "logs_read",
+    ]
 
 
 class SessionReleaseBody(Strict):
@@ -901,6 +956,7 @@ class ContextFallback(Strict):
         "version_incompatible",
         "restore_failed",
         "model_family_changed",
+        "context_overflow",
     ]
 
 
@@ -966,6 +1022,19 @@ class CloudflarePages(Strict):
     result: Literal["ok", "params_invalid", "not_found", "upstream_error", "timeout", "workvm_unavailable"]
 
 
+class VaultWebRequest(Strict):
+    """`vault.web_request` (ADR-904 stage S1b): a session made an HTTPS request with an agent vault item - the
+    item's scope, method, host, status, bytes read and outcome; never the secret, a header, the path or the body."""
+
+    operation_id: Uuid7
+    scope: Literal["cred", "wg", "org"]
+    method: Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
+    host: Annotated[str, StringConstraints(pattern=r"^[a-z0-9.-]{0,253}$")]
+    status: Annotated[int, Field(ge=100, le=999)] | None
+    bytes: Annotated[int, Field(ge=0, le=1_048_576)]
+    result: Literal["ok", "params_invalid", "rights_denied", "not_found", "upstream_error", "timeout"]
+
+
 class Continued(Strict):
     """`session.continued` (HOT-28): the runner continued an interrupted turn itself; the person of that turn."""
 
@@ -976,8 +1045,9 @@ class Continued(Strict):
 
 
 class CiJob(Strict):
-    """`ci.job` (spec 16 section 18.1): one step of the platform's own checks of a pull request head; IDs and closed
-    codes only."""
+    """`ci.job` (spec 16 section 18.1): one step of the platform's own checks of a pull request head, or of the image
+    build of a branch head for a build rule (ADR-865 section 2, spec 16 section 18.8: event `push`, basis
+    `repository_task`, under the repository's fixed task); IDs and closed codes only."""
 
     stage: Literal["accepted", "refused", "ended"]
     event: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,64}$")]
@@ -996,6 +1066,16 @@ class PrMissing(Strict):
     without a pull request its guest knew; `since` is that change - never a repository, branch or path."""
 
     since: Time
+
+
+class ContextFact(Strict):
+    """`session.context_fact` (ADR-064 section 1a): a fact of the session's conversation the runner carries from its
+    guest - the provider refused a request as too long, a compaction started or finished, a turn failed or finished,
+    or (answered) the provider accepted a request of the agent's own loop again (a usage with context_answered) - and
+    the time of the guest's record, by which the hub orders them; never the message or the conversation."""
+
+    fact: Literal["overflow", "compaction_started", "compaction_finished", "turn_failed", "turn_finished", "answered"]
+    at: Time
 
 
 class TaskWiped(Strict):
@@ -1057,9 +1137,11 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "mail.read": MailRead,
     "dfx.read": DfxRead,
     "cloudflare.pages": CloudflarePages,
+    "vault.web_request": VaultWebRequest,
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
+    "session.context_fact": ContextFact,
     "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
@@ -1110,6 +1192,8 @@ class AuditBody(Strict):
         "runner.task_wiped",
         "cloudflare.pages",
         "session.skills",
+        "vault.web_request",
+        "session.context_fact",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None
@@ -1145,6 +1229,8 @@ BODIES: dict[str, type[Strict]] = {
     "session_wait": SessionWaitBody,
     "session_release": SessionReleaseBody,
     "child_prompt": ChildPromptBody,
+    "access_observation": AccessObservationBody,
+    "access_refused": AccessRefusedBody,
     "job_memory": JobMemoryBody,
 }
 

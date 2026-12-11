@@ -1,0 +1,6 @@
+{
+  "summary": "The session failure reason access_order_missing, with which a runner that carries out the hub's access orders ends a session the hub sent no order for, and the definitions of the access order of the device state (ADR-818); the guest itself never writes the reason.",
+  "parts": [
+    "contracts/common.json#/$defs/session_failure_reason"
+  ]
+}

@@ -118,6 +118,10 @@ SPEC_SESSION_FAILURES = (
     " skills_unavailable"
     # ADR-791 section 5 (contracts/changes/ADR-791.md): the session was served across provider families
     " model_not_allowed"
+    # ADR-818 section 7 (contracts/changes/ADR-818.md): a runner that obeys the access orders got none for the session
+    " access_order_missing"
+    # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): the conversation no longer fit, even after compaction
+    " context_overflow"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -126,6 +130,8 @@ SPEC_OUTBOX_KINDS = (
     " operator_quota dfx_key_state dfx_key_issued dfx_key_usage session_wait"  # ADR-081 (contracts/changes/KOR-50.md)
     " session_release"  # ADR-631 sections 3 and 6 (contracts/changes/ADR-631.md)
     " child_prompt"  # ADR-631 section 7 (contracts/changes/ADR-631.md)
+    " access_observation"  # ADR-818 section 6 (contracts/changes/ADR-818.md)
+    " access_refused"  # ADR-818 section 5 (contracts/changes/ADR-818.md)
     " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
 )
 SPEC_OUTBOX_AUDIT = (
@@ -142,6 +148,8 @@ SPEC_OUTBOX_AUDIT = (
     " runner.task_wiped"  # ADR-776: a closed task wiped from a runner device (contracts/changes/ADR-776.md)
     " cloudflare.pages"  # ADR-524 section 6 (contracts/changes/CFP-01.md)
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
+    " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
+    " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -270,7 +278,8 @@ ATT01_AUDIT = "attachment.stored"
 ADR106_AUDIT = "vnc.connect vnc.close"
 # ADR-113 section 2 (contracts/changes/ADR-113.md): an admin set the workgroups of a company GitHub account.
 ADR113_AUDIT = "github.enablement"
-# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
+# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head (or, ADR-865, of the
+# image build of a branch head)
 CI01_AUDIT = "ci.job"
 # 03-api.md section 4.9 (contracts/changes/PWA-PUSH.md): a user stored or removed a push subscription; the reads come
 # from INDEX.json.
@@ -286,6 +295,10 @@ DEVICE_PAUSE_AUDIT = "device.pause device.resume"
 sessions or opened it again."""
 # ADR-776: a runner device wiped a closed task (or an attempt failed)
 TASK_WIPE_AUDIT = "runner.task_wiped"
+# ADR-904 stage S1a (contracts/changes/ADR-904.md): the agent vault of ADR-101
+ADR904_AUDIT = "vault.put vault.policy vault.revoke vault.use vault.web_request"
+"""ADR-904 stages S1a and S1b (contracts/changes/ADR-904.md): the agent vault of ADR-101 and its first use without
+seeing, the web request."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
@@ -309,7 +322,7 @@ SPEC_ATTENTION = {
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
         " skills_unavailable",  # ADR-433 section 5
     ),
-    "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
+    "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
@@ -444,6 +457,8 @@ def test_outbox_audit_actions() -> None:
     assert document["actions"] == expand(SPEC_OUTBOX_AUDIT)
 
 
+CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
+"""ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

@@ -1,4 +1,9 @@
 {
+  "access_order_missing": {
+    "title": "Kein Modellzugang zugewiesen",
+    "body": "Die Plattform hat dem Gerät nicht mitgeteilt, auf welchem Modellzugang diese Session läuft.",
+    "action": "Sende den Prompt noch einmal. Wenn es wieder passiert, melde dich mit dem Fehlercode beim Support."
+  },
   "account_code_invalid": {
     "title": "Kennung ungültig",
     "body": "Eine Kontokennung hat 12 Zeichen (Buchstaben und die Ziffern 2–7).",
@@ -128,6 +133,11 @@
     "title": "Merge offen",
     "body": "Der Merge passt nicht zur Vorbereitung.",
     "action": "Die KI löst ihn auf."
+  },
+  "context_overflow": {
+    "title": "Gespräch zu lang",
+    "body": "Das Gespräch der Session passte nicht mehr in das Kontextfenster des Modells, und das Zusammenfassen half nicht; die Plattform hat die Session beendet. Eine Haupt-Session startet die Plattform innerhalb ihrer Grenze an Versuchen von selbst neu, mit einem neuen Gespräch aus dem Branch und dem Verlauf der Aufgabe.",
+    "action": "Keine Aktion nötig, solange die Plattform sie neu startet; tut sie das nicht oder scheitert auch das, schreibe der Aufgabe noch einmal: Ihre nächste Session beginnt mit einem neuen Gespräch."
   },
   "counter_regressed": {
     "title": "Passkey möglicherweise kopiert",
@@ -706,8 +716,8 @@
   },
   "stalled": {
     "title": "Session hing fest",
-    "body": "Die Session blieb länger im Start, im Wiederaufnehmen oder im Anhalten, als die Plattform erlaubt; die Plattform hat sie beendet.",
-    "action": "Keine Aktion nötig, solange die Plattform sie neu startet; hilft auch das nicht, starte den Task noch einmal."
+    "body": "Die Session blieb länger im Start, im Wiederaufnehmen oder im Anhalten, als die Plattform erlaubt; die Plattform hat sie beendet. Eine Haupt-Session startet die Plattform selbst neu, mit ihrer unbeantworteten Anweisung, auch der eines Arbeitsschritts, den ihr Wiederaufnehmen abgeschnitten hat, im Rahmen ihrer Anzahl Versuche; ein beendeter Arbeitsschritt erneuert diese Anzahl.",
+    "action": "Keine Aktion nötig, solange die Plattform sie neu startet; tut sie es nicht oder scheitert auch das, starte den Task noch einmal."
   },
   "statement_invalid": {
     "title": "Anmeldeerklärung ungültig",

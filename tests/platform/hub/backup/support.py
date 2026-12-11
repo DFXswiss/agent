@@ -74,6 +74,8 @@ class Estate:
     """The ID of the writer's personal rules of a workgroup (ADR-478)."""
     bot: str = "01930028-0000-7000-8000-0000000000c5"
     """The ID of the writer's `telegram_bot` record (mirrored in `telegram_bot_use`)."""
+    vault_item: str = "01930028-0000-7000-8000-0000000000c6"
+    """The ID of an item of the writer's personal vault collection (ADR-904 S1a)."""
 
     @property
     def org(self) -> str:
@@ -278,6 +280,30 @@ class Estate:
                 " outcome) VALUES (%s, 1, 'requested', %s, %s, %s, false, 4096, NULL),"
                 " (%s, 2, 'answered', %s, %s, %s, false, 4096, 'busy')",
                 (self.session, now, now, device.id, self.session, now, now, device.id),
+            ),
+            (
+                # the model access the hub decided for the session, and its decision (ADR-818)
+                "INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at)"
+                " VALUES (%s, 1, 'subscription', 'file', 'operator:max-01', NULL, '{\"trigger\": \"start\"}', false,"
+                " %s)",
+                (self.session, now),
+            ),
+            (
+                "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source,"
+                " chosen, wait, reason, candidates, applied, decided_at) VALUES (%s, %s, 1, %s, %s, 'start',"
+                " 'subscription', 'file', 'operator:max-01', NULL, NULL, '[]', false, %s)",
+                (new_id(), self.session, org, device.id, now),
+            ),
+            (
+                # what the session's gateway observed of that access, and the limit the hub made of it (ADR-818)
+                "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status,"
+                " effect, at, received_at) VALUES (%s, %s, 1, %s, %s, 'operator:max-01', '429', 'deferred', %s, %s)",
+                (new_id(), self.session, org, device.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id,"
+                " created_at) VALUES (%s, 'operator:max-01', 'deferred', %s, %s, %s, %s, %s, %s)",
+                (new_id(), now, now + timedelta(minutes=5), org, self.session, device.id, now),
             ),
             (
                 "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib,"
@@ -619,6 +645,27 @@ class Estate:
             (
                 "INSERT INTO hub.mailbox_use (credential_id, owner_id, wgs, set_at) VALUES (%s, %s, %s, %s)",
                 (self.mailbox, writer.id, Jsonb([org]), now),
+            ),
+            # an item of the writer's personal vault collection, released to the default workgroup (ADR-904 S1a)
+            (
+                "INSERT INTO hub.vault_item (id, scope, scope_id, org_id, kind, version, epoch, header_text, ct, sig,"
+                " expires_at, policy_wgs, policy_tasks, policy_tools, policy_set_at, policy_set_by, created_at,"
+                " created_by, updated_at, updated_by) VALUES (%s, 'cred', %s, NULL, 'api_key', 1, 1, '{}', %s, %s,"
+                " NULL, %s, NULL, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    self.vault_item,
+                    writer.id,
+                    secrets.token_bytes(40),
+                    secrets.token_bytes(64),
+                    Jsonb([org]),
+                    Jsonb(["web_request"]),
+                    now,
+                    writer.id,
+                    now,
+                    writer.id,
+                    now,
+                    writer.id,
+                ),
             ),
             # the writer's personal rules of a workgroup (ADR-478 section 3)
             (

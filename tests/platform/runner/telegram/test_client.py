@@ -242,9 +242,81 @@ def test_send_message_sends_plain_text_without_a_link_preview() -> None:
     telegram = Telegram(ok({"message_id": 99, "chat": {"id": 42}, "text": "hello"}))
     assert call(telegram, send) == 99
     assert telegram.body() == {"chat_id": 42, "text": "hello", "link_preview_options": {"is_disabled": True}}
-    assert "parse_mode" not in telegram.body()
     assert telegram.requests[0].url.path == f"/bot{TOKEN}/sendMessage"
     assert telegram.requests[0].headers["content-type"] == "application/json"
+
+
+def test_send_message_with_html_names_the_html_parse_mode_without_a_link_preview() -> None:
+    telegram = Telegram(ok({"message_id": 7}))
+    assert call(telegram, lambda client: client.send_message(42, "<b>fett</b> &amp; mehr", html=True)) == 7
+    assert telegram.body() == {
+        "chat_id": 42,
+        "text": "<b>fett</b> &amp; mehr",
+        "link_preview_options": {"is_disabled": True},
+        "parse_mode": "HTML",
+    }
+
+
+def test_set_message_reaction_puts_and_takes_off_a_reaction() -> None:
+    telegram = Telegram(ok(True), ok(True))
+    assert call(telegram, lambda client: client.set_message_reaction(42, 7, "👀")) is None
+    assert telegram.body() == {"chat_id": 42, "message_id": 7, "reaction": [{"type": "emoji", "emoji": "👀"}]}
+    assert call(telegram, lambda client: client.set_message_reaction(42, 7, None)) is None
+    assert telegram.body(1) == {"chat_id": 42, "message_id": 7, "reaction": []}
+    assert telegram.requests[0].url.path == f"/bot{TOKEN}/setMessageReaction"
+
+
+def test_set_my_commands_for_every_language_and_for_one() -> None:
+    telegram = Telegram(ok(True), ok(True))
+    assert call(telegram, lambda client: client.set_my_commands([("help", "Hilfe")], None)) is None
+    assert telegram.body() == {"commands": [{"command": "help", "description": "Hilfe"}]}
+    assert call(telegram, lambda client: client.set_my_commands([("status", "Stand")], "de")) is None
+    assert telegram.body(1) == {"commands": [{"command": "status", "description": "Stand"}], "language_code": "de"}
+    assert telegram.requests[1].url.path == f"/bot{TOKEN}/setMyCommands"
+
+
+@pytest.mark.parametrize("result", [False, None, {"ok": True}])
+def test_a_reaction_or_a_menu_answered_other_than_true_is_invalid(result: object) -> None:
+    assert failure(Telegram(ok(result)), lambda client: client.set_message_reaction(42, 7, None)).kind == "invalid"
+    assert failure(Telegram(ok(result)), lambda client: client.set_my_commands([], None)).kind == "invalid"
+
+
+def test_send_chat_action_shows_typing() -> None:
+    telegram = Telegram(ok(True))
+    assert call(telegram, lambda client: client.send_chat_action(42)) is None
+    assert telegram.body() == {"chat_id": 42, "action": "typing"}
+    assert telegram.requests[0].url.path == f"/bot{TOKEN}/sendChatAction"
+
+
+@pytest.mark.parametrize("result", [False, None, {"ok": True}, 1])
+def test_send_chat_action_with_a_result_other_than_true_is_invalid(result: object) -> None:
+    assert failure(Telegram(ok(result)), lambda client: client.send_chat_action(42)).kind == "invalid"
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"), [(400, "bad_request"), (401, "unauthorized"), (403, "forbidden"), (429, "rate_limited")]
+)
+def test_send_chat_action_refusals_have_their_kind(status: int, kind: str) -> None:
+    answer = refused(status, parameters={"retry_after": 3} if status == 429 else None)
+    assert failure(Telegram(answer), lambda client: client.send_chat_action(42)).kind == kind
+
+
+@pytest.mark.parametrize(
+    ("kind", "description", "expected"),
+    [
+        ("bad_request", 'Bad Request: can\'t parse entities: Unsupported start tag "x" at byte offset 3', True),
+        ("bad_request", "Bad Request: Can't find end of the entity starting at byte offset 0", True),
+        ("bad_request", "Bad Request: CAN'T PARSE ENTITIES", True),
+        ("bad_request", "Bad Request: message is too long", False),
+        ("bad_request", None, False),
+        ("forbidden", "Forbidden: can't parse entities", False),
+        ("server", "can't parse entities", False),
+    ],
+)
+def test_unparsable_is_only_a_400_that_refused_the_formatting(
+    kind: str, description: str | None, expected: bool
+) -> None:
+    assert client_module.unparsable(TelegramError(kind, description=description)) is expected
 
 
 def test_send_message_takes_exactly_4096_utf16_units() -> None:
@@ -495,21 +567,35 @@ def test_no_other_method_can_be_called() -> None:
     assert telegram.requests == []
 
 
-def test_the_module_can_call_exactly_getme_getupdates_sendmessage_deletewebhook_and_getfile() -> None:
-    """Structural: every camelCase string of the module's code is one of the five methods, the client's public
-    callables are the five methods, the download of a file `getFile` named (ADR-835), `aclose` and `paused` (the
-    bot's shared pause, no call to Telegram), and nothing calls `raise_for_status`, sets a parse mode or sets a
-    webhook."""
+def test_the_module_can_call_exactly_its_eight_methods() -> None:
+    """Structural: every camelCase string of the module's code is one of the eight methods (`getMe`, `getUpdates`,
+    `sendMessage`, `sendChatAction`, `setMessageReaction`, `setMyCommands`, `deleteWebhook`, `getFile`), the client's
+    public callables are the eight methods,
+    the download of a file `getFile` named (ADR-835), `aclose` and `paused` (the bot's shared pause, no call to
+    Telegram), and nothing calls `raise_for_status`, sets a parse mode other than HTML or sets a webhook."""
     tree = ast.parse(Path(client_module.__file__).read_text(encoding="utf-8"))
     strings = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
     camel = {text for text in strings if text.isidentifier() and text[:1].islower() and text != text.lower()}
-    assert camel == set(METHODS) == {"getMe", "getUpdates", "sendMessage", "deleteWebhook", "getFile"}
+    assert camel == set(METHODS)
+    assert set(METHODS) == {
+        "getMe",
+        "getUpdates",
+        "sendMessage",
+        "sendChatAction",
+        "setMessageReaction",
+        "setMyCommands",
+        "deleteWebhook",
+        "getFile",
+    }
     names = [name for name in dir(TelegramClient) if not name.startswith("_")]
     public = {name for name in names if callable(getattr(TelegramClient, name))}
     assert public == {
         "get_me",
         "get_updates",
         "send_message",
+        "send_chat_action",
+        "set_message_reaction",
+        "set_my_commands",
         "delete_webhook",
         "get_file",
         "download",
@@ -518,7 +604,8 @@ def test_the_module_can_call_exactly_getme_getupdates_sendmessage_deletewebhook_
     }
     attributes = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
     assert "raise_for_status" not in attributes
-    assert "parse_mode" not in strings
+    assert "HTML" in strings
+    assert not strings & {"Markdown", "MarkdownV2"}
     assert "setWebhook" not in strings
 
 

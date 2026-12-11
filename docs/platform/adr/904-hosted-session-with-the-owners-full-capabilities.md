@@ -1,0 +1,302 @@
+# ADR-904: A hosted session with the capabilities of the owner's local session – what exists, what changes, what stays impossible
+
+Status: Accepted (2026-12-10, decision of the owner: "ja, starte die Umsetzung" - every recommendation of section 7
+is accepted as written; the stages of section 6 are ordered, the laptop bridge last). The owner's rule of 2026-12-10 is
+[E-74](../KONZEPT.md#e-74). With the answers of section 7 this decision amends:
+[E-32](../KONZEPT.md#e-32) twice - its last clause ("Dienste auf dem Rechner, die nicht aus dem Repository agent
+stammen, … werden weder aufgenommen noch umgezogen") for the owner's mailbox, tracker, Telegram and browser tools
+(section 2, questions 2 and 8), and its first sentence for the laptop bridge (section 4, question 5);
+[E-50](../KONZEPT.md#e-50) for the laptop bridge, which reaches what lies only on the laptop and keeps its own
+settings there (section 4, question 5); [ADR-101](101-agent-vault.md) decision 1 for personal collections sealed under
+the owner's credential key (section 3, question 2), and decision 2 with its rejected alternative "Secrets as files in
+work VMs" - and with it [E-37](../KONZEPT.md#e-37), on which that rejection rests, and the sentence of
+[E-08](../KONZEPT.md#e-08) that the work VM holds no credentials - for masked environment and per-item plain values in
+a work VM (section 3, question 3); and [ADR-098](098-working-modes.md) §5 for messages the owner's sessions send as the
+owner (question 8).
+
+- [KONZEPT](../KONZEPT.md): [E-74](../KONZEPT.md#e-74), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-38](../KONZEPT.md#e-38), [E-37](../KONZEPT.md#e-37), [E-08](../KONZEPT.md#e-08), [E-11](../KONZEPT.md#e-11), [E-72](../KONZEPT.md#e-72), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [A7](../KONZEPT.md#a-7), [§2 Punkt 3](../KONZEPT.md#k-2-b3)
+- Deviates from DESIGN.md: no
+- Summary: Design for a session the owner starts on agent.dfx.swiss that can do what the owner's local Claude Code session on the laptop does, business and private alike: every capability of the local session is mapped to "possible today", "possible with a named change" or "not possible"; the credentials move into the agent vault of ADR-101, sealed under the scope key of a collection of the owner's private organization or of a DFX workgroup (readable by that scope's key holders) or, for items only the owner should read, of a personal collection under the owner's credential key (decision 2), and put in place by the central executor (secrets under the hardware key are re-issued, never exported); acting on the laptop needs a new, opt-in laptop bridge of the owner's agent tool, and a laptop that is off answers at once; the owner's personal capabilities reach a task only where the owner released them (E-72); who can read private content is stated per party; thirteen numbered decisions of the owner, each with a recommendation, all accepted on 2026-12-10 (E-74); built stage by stage, the laptop bridge last
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner, 2026-12-10 (verbatim): "ich will dass ich auf agent.dfx.swiss eine claude session starten kann die auf
+agent gehostet ist, jedoch zu 100% die selben berechtigungen hat und alles tun kann, was du hier tun kannst". "Du hier"
+is the owner's local Claude Code session on the laptop. Asked to choose between business only, remote control of the
+local session, and everything including private matters, the owner chose the last: "Wirklich alles, auch Privates".
+That replaces the owner's earlier personal rule that private matters never run on agent.dfx.swiss. Where private and
+business sessions run is decided in question 12: private ones in the owner's private organization
+([§2 Punkt 3](../KONZEPT.md#k-2-b3)), business ones in the DFX organization.
+
+What the local session has today (inventory by kind, no names):
+
+1. Claude Code with the team plugin of the dfx marketplace, the owner's personal memory (about 200 rule files kept in a
+   private repository of the owner), own hooks, own status line, permission mode "bypass".
+2. MCP servers: two mailboxes (one business, one private), a project-tracking service, Telegram, the public Claude
+   documentation, browser developer tools against the local Chrome and against a remote Chrome, and a browser
+   extension that drives the local Chrome.
+3. A full shell on the laptop (macOS): local files, the owner's open Chrome window through AppleScript, the macOS
+   keychain, Finder and other apps.
+4. SSH to company hosts through tunnel aliases; the bastion rules apply to production.
+5. Command-line tools holding credentials: GitHub, `dfx-debug`, an accounting service, dashboards, uptime monitoring,
+   production logs, DNS/CDN, the operator's staff password manager, a cloud provider, the container runtime and
+   registry, the package registry, and `agent-platform` (keys in the keychain).
+6. Local secrets encrypted to a non-exportable key on a hardware security key plugged into the laptop.
+
+What a platform session is (binding today): Claude Code runs in a sandbox with the file tools on its workspace and the
+platform tools only; `Bash`, `WebFetch`, other MCP servers, own hooks and the bypass mode are denied by managed settings
+and by the operating system layer ([05-runner.md](../spec/05-runner.md) §4.1, §4.2; [ADR-045](045-final-attack-gate-hardening.md)).
+Everything that executes runs in the session's work VM, where everything is allowed ([E-08](../KONZEPT.md#e-08),
+[ADR-059](059-work-vm-on-request.md)); everything that needs a credential is a platform operation executed by the
+central executor ([E-62](../KONZEPT.md#e-62), [ADR-538](538-a-runner-is-only-hardware.md)); credentials are stored
+centrally ([E-50](../KONZEPT.md#e-50)); a session acts as the agent of its task, so every writer of the task reaches
+what the task may use ([E-72](../KONZEPT.md#e-72)); and nothing of agent runs on a user's computer except a Claude
+session that steers the platform ([E-32](../KONZEPT.md#e-32)).
+
+This decision keeps that model. "100 %" is therefore reached as **the same outcomes by the platform's means**, not as
+the same mechanism: the session keeps its sandbox and does its work through operations and its work VM. Where an
+outcome cannot be reached that way, section 2 says so.
+
+## Decision
+
+### 1. Kept as they are
+
+- **Model access only from the platform.** The session uses the subscriptions the platform manages
+  ([ADR-703](703-subscriptions-my-tasks-may-use.md), [ADR-538](538-a-runner-is-only-hardware.md) §3); never
+  `claude sync`, `claude connect` or `setup-token` from a session or a work VM. The model is chosen per task
+  ([ADR-641](641-choose-the-model-of-every-task.md)).
+- **Git and GitHub only through the platform operations**, as the owner's GitHub identity with signed commits
+  ([ADR-628](628-github-identity-of-the-task-owner.md), [ADR-078](078-github-identities.md),
+  [ADR-113](113-github-account-private-org-and-company.md): in the private organization every write uses the owner's
+  own connection).
+- **The session sandbox** ([05-runner.md](../spec/05-runner.md) §4): no shell, no foreign MCP server and no own hook in
+  the session itself. Every new capability below is a platform operation or a tool of the work VM.
+- **The hub stays blind** ([ADR-003](003-zero-knowledge-hub.md)), and the agent vault stays separate from the
+  operator's staff vault ([ADR-101](101-agent-vault.md) decision 7).
+- **No approval as a precondition** ([E-11](../KONZEPT.md#e-11)): every confirmation this design mentions (a
+  confirmation on the laptop, a `human.approval` before a message or a production session) is an optional setting the
+  owner chooses, never a default the platform imposes. A chosen confirmation uses the existing `human.approval`
+  operation or the laptop's own dialog; a stage that adds a new waiting code adds its row to
+  [15-prerequisites.md](../spec/15-prerequisites.md).
+
+### 2. Capability map
+
+Legend: **today** – possible on the platform now; **change** – possible with the named change (the stage of section 6
+that lists the row, or the question the row names); **no** – not possible, with the reason.
+
+| # | Local capability | Status | How on the platform |
+|---|---|---|---|
+| 1a | Claude Code with the strongest model | today | Model per task ([ADR-641](641-choose-the-model-of-every-task.md)); every session is a full Claude Code session. |
+| 1b | Team plugin of the dfx marketplace | today (skills) / no (hooks, commands, MCP of the plugin) | An admin of each organization names the plugin's repository as skill source ([ADR-433](433-organization-skill-sets.md)); the skills reach every session's harness (the repository needs the manifest of ADR-433, a step in that repository). The plugin's hooks, slash commands and MCP servers are not loaded: managed settings allow only the platform's ([05-runner.md](../spec/05-runner.md) §4.2). Rules of the plugin that must be enforced become hub gates (ADR-433, follow-up list). |
+| 1c | Personal memory (about 200 files) | today (index + reading on demand) / change (delivery at start) | Today: personal rules ([ADR-344](344-personal-harness-rules.md), level 4 of [ADR-478](478-harness-rules-on-four-levels.md), at most 20 000 characters) hold the index and the hard rules; the session reads the rest with `github.checkout` of the private memory repository into its workspace. Change (stage S3): a **personal knowledge source** - the owner names a repository and manifest once, pinned and delivered read-only at every start like ADR-433 at the personal level. Writing the memory is a signed commit to that repository through `github.commit` (today). |
+| 1d | Own hooks, own status line | no (as such) | Managed settings allow only the platform's hooks ([05-runner.md](../spec/05-runner.md) §4.2): an own hook would run code outside the sandbox. What a hook enforces becomes a personal rule or a platform gate; the status line is the platform's ([ADR-105](105-claude-code-view-as-task-default.md)). |
+| 1e | Permission mode "bypass" | no (in the session) / today (as outcome) | The bypass mode is disabled in the session (`disableBypassPermissionsMode`). The outcome - no question before an action - is the platform's default: the work VM allows everything, operations need no approval unless technically required ([E-11](../KONZEPT.md#e-11)). |
+| 2a | Two mailboxes, reading | today | Mailbox credentials released to the workgroup, read with `mail.find` ([ADR-099](099-mailboxes-read-by-the-platform.md)); the business mailbox in a DFX workgroup, the private one only in the private organization. Requires mailbox access by password (IMAP); a mailbox that allows only the provider's own sign-in needs stage S2. |
+| 2b | Mailboxes, drafting, sending, labels | change | New operations `mail.draft`, `mail.send`, `mail.label` on a released mailbox, executed by the central executor (stage S2, question 8). Today [ADR-098](098-working-modes.md) §5 keeps outside messages content-free and [ADR-640](640-business-agent.md) proposes only `report.mail`. |
+| 2c | Project-tracking service | change | Vault item of kind API key, used by the web-request tool of ADR-101 decision 2 (stage S1); a dedicated operation only if needed often. |
+| 2d | Telegram, sending | today (orchestrator channel) / change (as the owner) | The hosted orchestrator's conversation reaches the owner's linked chats ([ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md), [ADR-835](835-telegram-voice-messages-and-files.md)). Sending as the owner to other chats from any session: new operation `telegram.send` with the owner's credential from the vault (stage S2, question 8). |
+| 2e | Telegram, reading the owner's own chats | change | New read operation `telegram.find` with the owner's account credential from the vault, executed by the central executor like `mail.find` (stage S2). The orchestrator channel of ADR-706 reads only the chats linked to the owner's bot. |
+| 2f | Claude documentation | today | Web search where the model access has it, the platform browser ([ADR-085](085-browser-as-platform-operation.md)). |
+| 2g | Developer tools on the local Chrome; the browser extension | change | Laptop bridge (section 4, stage S4): the bridge proxies the local Chrome's developer protocol, so the session drives the owner's signed-in browser. Without the bridge: the platform browser with a fresh profile and VNC for a person ([ADR-106](106-vnc-when-a-human-is-needed.md)) - today. |
+| 2h | Developer tools on a remote Chrome | today (platform browser) / change (that Chrome) | Browsing is the platform browser today. That specific remote Chrome: its developer port reached from the work VM through the SSH forwarding of stage S1. |
+| 3a | Shell, files, builds, container runtime | today (Linux, macOS) / change (the laptop) | Linux, including the container runtime: the work VM ([E-08](../KONZEPT.md#e-08)). macOS with Xcode: a dedicated Mac ([ADR-325](325-dedicated-mac.md)). The laptop itself, its files: laptop bridge (section 4). |
+| 3b | The open Chrome window through AppleScript, Finder, apps | change | Laptop bridge (section 4), only while the owner is logged in on the laptop and macOS granted the bridge its Automation right. |
+| 3c | macOS keychain | no (as a credential source, and not through the bridge, decision 6) / change (its credentials re-issued into the vault, stage S1) | Credentials move to the vault ([E-50](../KONZEPT.md#e-50): nothing lies only on one device). Reading keychain items through the bridge stays off (decision 6). |
+| 4 | SSH to company hosts | change | Vault item of kind SSH key, forwarded into the work VM as an agent connection, never as a file (ADR-101 decision 2; its stage 2, brought forward into stage S1 here). The tunnel aliases become a non-secret configuration in the private memory repository or a secure note of the vault. Production only through the bastion; the bastion rules are unchanged (question 9). |
+| 5a | GitHub CLI | today | The `github.*` operations as the owner's identity ([ADR-628](628-github-identity-of-the-task-owner.md)); no token in the session or the work VM. |
+| 5b | `dfx-debug` | today | Operation `dfx.debug` with the sign-in the owner released ([ADR-110](110-dfx-debug-queries-by-the-platform.md)). |
+| 5c | Production logs | today | Operation `loki.query` ([ADR-775](775-production-logs-through-the-hub.md), built: [05-runner.md](../spec/05-runner.md) §12.3a), after an admin released the workgroup, and only for tasks whose sessions run on an Anthropic access. |
+| 5d | DNS/CDN | today (Pages) / change (other calls) | `cloudflare.pages_deploy` and `cloudflare.pages_rollback` ([ADR-524](524-cloudflare-pages-deployments-by-the-platform.md), built: [05-runner.md](../spec/05-runner.md) §12.4); every other call as a vault item through the web-request tool (stage S1). |
+| 5e | Accounting service, dashboards, uptime monitoring, cloud provider, container and package registries | change | Vault items: used without seeing through the web-request tool, or as masked environment of a test VM (ADR-101 decision 2) or of a work VM (amendment, question 3), for tools that cannot be driven otherwise; plain value only with the per-item permission of ADR-101 decision 3 (question 3). Stage S1. Short-lived credentials where the provider offers them come later, with ADR-101 stage 3. |
+| 5f | Staff password manager | no (by design) | ADR-101 decision 7 and its rejected alternative: the agent vault never synchronises with the staff vault. An item a session needs is copied into the agent vault by a person. |
+| 5g | `agent-platform` (acting as the owner on the platform) | today (reads, operations; tasks through the hosted orchestrator) / no (create and steer tasks in this session, decision 10) | Every session has the platform tools of its rights. Creating tasks and prompting other sessions stays the hosted orchestrator's alone ([ADR-320](320-hosted-orchestrator.md)); the session captures work through it (decision 10). |
+| 6 | Secrets under the non-exportable hardware key | no (the key) / change (the secrets) | The key cannot leave the hardware by design. Each secret a session needs is re-issued at its provider into the vault (section 3, decision 4 (a), stage S1); recovery material stays out of hosted sessions (decision 4 (c)); no decrypting through the bridge (decision 4: (b) not). |
+
+### 3. Credentials
+
+- **Where.** The agent vault of [ADR-101](101-agent-vault.md) is commissioned for this purpose (decision
+  2). Private items live in a personal collection of the owner (below) or in a collection of the owner's private
+  organization, business items in a collection of a DFX workgroup; a session uses only the items whose policy admits its workgroup, task and tool (ADR-101 decision 4). The
+  policy limits sessions and tools, not key holders: ADR-101 decision 1 seals an item under its collection's scope key,
+  so every holder of that key - the workgroup's members and the organization's admins by inherited keys
+  ([ADR-058](058-admins-read-every-workgroup.md)) - can open its value in the vault view. For items only the owner
+  should read, there are **personal collections** (decision 2), sealed under the owner's credential key `CK` like the
+  owner's other credential records (a change of ADR-101 decision 1, question 2). Either way the central executor opens
+  and puts them in place ([ADR-538](538-a-runner-is-only-hardware.md), "Target" line of ADR-101); section 5 says who can
+  read them.
+- **How they get there.** No credential is copied from the laptop's keychain or decrypted from the hardware key and
+  uploaded. Each one is **re-issued** at its provider (a new token, key or app password) and entered once in the vault
+  view or with the agent tool; then the old one is revoked where the provider allows it. Reason: the laptop copies stay
+  valid otherwise, and the hardware key exists precisely so that its secrets never exist elsewhere.
+- **How a session uses them.** Without seeing them (ADR-101 decision 2): web requests with the item as header, SSH
+  forwarding into the work VM, one-time codes, masked environment of a test VM. Two amendments of ADR-101, decided
+  with question 3: masked environment also in a work VM, and the plain value as a file in the work VM for a
+  command-line tool that only reads a credential file - per item, limited in time and audited (ADR-101 decision 3).
+  ADR-101 rejected secrets as files in work VMs because an image, a log or a compromised session would expose them;
+  the amendment accepts that risk for the items the owner names and only for their time limit.
+- **The hardware key** keeps the secrets that must never leave the owner's hands (for example recovery material).
+  Those stay laptop-only and are not available to a hosted session (decision 4 (c)).
+
+### 4. Laptop bridge (question 5: yes, stage S4, last)
+
+- **What.** A part of the owner's agent tool on the laptop (the paired agent of [ADR-056](056-delegated-agent-access.md)
+  with its own identity, [ADR-082](082-agent-own-identity.md)), run as a LaunchAgent in the owner's login session -
+  AppleScript, the owner's Chrome and the keychain are reachable only from there. It is no execution device: it holds no
+  platform key and no credential of the platform and runs no VM ([ADR-538](538-a-runner-is-only-hardware.md) §1 is not
+  touched).
+- **Operations** (new, class `run`, [ADR-094](094-rights-profiles-and-agent-roles.md)): `host.exec` (a command in the
+  owner's account, with working directory and timeout), `host.applescript`, `host.file` (read or write a file the
+  owner's account may), and `host.browser.*` (the local Chrome's developer protocol, the same tool shape as the platform
+  browser).
+- **What the laptop holds stays the laptop's.** A shell in the owner's account and the owner's signed-in browser reach
+  what lies only on the laptop: its GitHub and Git login, its local model login, its SSH keys, browser sign-ins. Using
+  them would bypass the rules of section 1 (GitHub and model access only through the platform) and
+  [E-50](../KONZEPT.md#e-50) (nothing only on one device). The design therefore states: the bridge is for acting on the
+  laptop itself (its files, apps and browser), never for GitHub, model access or SSH to company hosts, which keep their
+  platform paths; the harness rules of the platform say so to every session, and the bridge refuses commands of the
+  known credential tools (the GitHub CLI, `git push`, the model's own CLI, `ssh`, `security`) by a list kept in the
+  agent tool. That list is best effort: a shell can always find another way to a credential the account holds. The
+  owner accepts this residual - and the laptop-side settings below, which also live only on the laptop - as an
+  exception of E-50 with question 5.
+- **Who may use it ([E-72](../KONZEPT.md#e-72)).** A session acts as the agent of its task, so a prompt of any writer of
+  the task would reach the bridge. The bridge is therefore a personal connection like the owner's GitHub account under
+  E-72 point 1B: it serves a task only if the task is the owner's and the owner released the bridge to the task's
+  workgroup. The same applies to the owner's personal vault items, `mail.send` and `telegram.send` as the owner
+  (question 13).
+- **Content path and its residual.** The parameters and results are session content. The path that keeps them from
+  the runner process - sealed between the session's guest and the laptop agent's key - exists only once the guest has a
+  boot key (P3 of ADR-538) and the session content is sealed (P7, with the open decision D-538-3 of
+  [ADR-538](538-a-runner-is-only-hardware.md) §4a and §9). Until then the runner of a platform device sees every
+  command and output of the bridge in plaintext, as it sees the jobs of a work VM today. Decision 5: before P7 the bridge
+  serves only tasks on an own device of the private organization, where the runner is the owner's. The audit records type, time, outcome and duration, never a command or an output.
+- **The owner's control on the laptop.** The owner may choose (optional setting, [E-11](../KONZEPT.md#e-11)) a
+  confirmation per operation - a notification on the laptop with the command and Allow/Deny - or a standing permission
+  per task and category (shell, AppleScript, files, Chrome) for a limited time. A menu bar switch and
+  `agent-platform host off` stop the bridge at once. The categories "keychain" and "hardware key" do not exist
+  (decisions 6 and 4). These settings live on the laptop on purpose: a compromised hub or central executor
+  must not be able to open the owner's computer. [ADR-820](820-a-device-decides-nothing.md) and E-76 cover runner
+  devices and guests, not a person's agent tool; the bridge is the person's own gate, like a passkey, not a policy of
+  the platform.
+- **Laptop off, asleep, logged out or bridge stopped.** The operation answers `host_offline` at once (with the time the
+  bridge was last seen); the session carries on with everything else. With `wait_seconds` (at most 300) it waits for the
+  laptop, and the owner gets a push notification "a session wants your laptop". A command is **never** queued for later:
+  a command run hours after it was asked for may do harm in a changed state.
+- **What changes.** [E-32](../KONZEPT.md#e-32) allows on a user's computer only a Claude session that steers the
+  platform; the bridge is more, so E-32 gets a stated exception, opt-in per user. [ADR-484](484-cloud-task-window.md)
+  ("genau nicht auf meinem gerät") stays true for the session: the session runs on the platform, the laptop only answers
+  its operations while the owner lets it.
+
+### 5. Who can read what
+
+For each party, what it can read of a private session and its credentials, so the owner decides knowingly. "Platform
+devices" are the operator's runner devices and the central executor ([ADR-538](538-a-runner-is-only-hardware.md)).
+
+| Party | Private session content (prompts, answers, files, work VM, bridge commands) | Private credentials (vault items, mailbox, tokens) |
+|---|---|---|
+| Hub and whoever operates the hub host | Ciphertext and metadata only: IDs, times, sizes, operation types, audit actions, plaintext mirrors some features need (for example the release of a mailbox, [ADR-099](099-mailboxes-read-by-the-platform.md)) ([ADR-003](003-zero-knowledge-hub.md)). | Ciphertext only. |
+| Operator of the platform devices (people with administrator rights on runner hosts or the central executor's host) | **Yes, in plaintext**, while the session runs on a platform device: the device processes the content ([§5 Punkt 4](../KONZEPT.md#k-5-b4), [A7](../KONZEPT.md#a-7)); the runner process reads it until package P7 of ADR-538, and whoever controls a host can always read the memory and disk of its VMs ([ADR-538](538-a-runner-is-only-hardware.md) §4a and §8, residual). | **Yes**: the central executor opens every credential it puts in place and every item sealed for the platform key ([ADR-538](538-a-runner-is-only-hardware.md) §5); its host's administrators can therefore reach them. |
+| Admins of the private organization | Every workgroup of the organization, history included ([ADR-058](058-admins-read-every-workgroup.md)). If the owner is the only member and admin: nobody else. | Items of a collection of the private organization or its workgroups: **yes**, they hold the scope key (section 3). Items of a personal collection under the owner's `CK` and the owner's credential records (mailbox, GitHub): no. If the owner is the only admin: nobody else. |
+| Admins of the DFX organization | Nothing of the private organization. Business sessions in DFX: every DFX admin reads them (ADR-058). | Items of DFX collections: yes (scope key). Nothing of the private organization or of a personal collection. |
+| Administrators of an own device (if private sessions run there) | Everything the device runs, also afterwards ([ADR-074](074-own-device-without-terminal.md) §4). On the owner's own hardware that is the owner. | What the device holds under the recorded exception of ADR-538 §6 (until D-538-1). |
+| Writers of a workgroup the owner released personal capabilities to | The task's chat, results and files. | The values of items in that workgroup's collection (members hold its scope key); of personal items, not the values (a plain value in a work VM, which a writer could have the session print, is allowed only in workgroups without another writer, decisions 3 and 13). They can **act** with them by prompting the owner's task: use the released vault items, send as the owner, drive the laptop through the bridge ([E-72](../KONZEPT.md#e-72), question 13). |
+| Other members of the workgroup | The task's chat, results and files. | The values of items in that workgroup's collection (scope key); nothing of personal collections or of the owner's credential records. |
+| Model provider | The model requests, as with the local session. | Plain values a session reads (question 3) and any secret that appears in a tool or command output. |
+| GitHub, mailbox and Telegram providers | What the session writes there, as with the local session. | Their own credentials. |
+
+The difference to the local session: there only the model provider and the laptop's administrator (the owner) see the
+content. A private session on platform devices adds **the operator of the platform devices**. Decision 1 therefore
+runs private content on an own device of the owner's private organization
+([ADR-074](074-own-device-without-terminal.md)), where its administrator is the owner, and on platform devices only
+private work the owner does not mind the operator reading - with the open point that the model traffic of such an own
+device may pass the central relay depending on D-538-1 of ADR-538.
+
+### 6. Stages (each only after its decisions)
+
+| Stage | Content | Rows | Needs the answers to |
+|---|---|---|---|
+| S1 | ADR-101 stage 1 (items, collections, personal collections, web requests, masked environment, per-item plain value) plus SSH forwarding into the work VM (ADR-101 stage 2 brought forward); the re-issue of the laptop's credentials into the vault | 2c, 2h, 3c (credentials), 4, 5d, 5e, 6 (a) | 2; 3 for work VM environment and plain values; 4 (a) for the re-issued secrets; 9 for SSH; 13 for items used by released workgroups |
+| S2 | `mail.draft`, `mail.send`, `mail.label`, `telegram.send`, `telegram.find`; mailboxes that need the provider's own sign-in | 2a, 2b, 2d, 2e | 8; S1 (the Telegram and sign-in credentials are vault items); 13 |
+| S3 | Personal knowledge source | 1c | 7 (b) |
+| S4 | Laptop bridge | 2g, 3a (laptop), 3b | 5; 6 (keychain off); 4 (no hardware-key access); 13 |
+
+Each stage is its own pull request with its own ADR changes and tests. No new working mode or profile is added
+(decision 11 (a)).
+
+### 7. Decisions of the owner
+
+Decided 2026-12-10: every recommendation below is accepted as written ("ja, starte die Umsetzung").
+
+1. **Where private sessions run.** (a) Platform devices, readable by the operator of the platform devices (section 5);
+   (b) an own device of the private organization (ADR-074), readable only by its administrator; (c) private sessions
+   not at all. Recommendation: (b) for private content, platform devices for business; (a) only for private work the
+   owner does not mind the operator reading.
+2. **Commission the agent vault (ADR-101) for this**, which also takes over the owner's mailbox, tracker and Telegram
+   accesses against the last clause of E-32, and add personal collections sealed under the owner's `CK` (change of
+   ADR-101 decision 1). Recommendation: yes, stage S1 first; private items in a personal collection, business items
+   that colleagues may also use in a collection of a DFX workgroup.
+3. **Credentials in the work VM** (amendment of ADR-101 decision 2, of E-37 on which ADR-101's rejection rests, and of
+   E-08's "no credentials in the work VM" for the items the owner names): masked environment and, per item, the plain value as a file
+   for tools that read only a credential file (cloud provider, registries, accounting service). Recommendation: allowed
+   per item, off by default, at most one task and 8 hours, audited, and only in tasks whose workgroup has no writer but
+   the owner (a writer could have the session print the value).
+4. **Secrets under the hardware key.** (a) Re-issue each into the vault; (b) decrypt on the laptop through the bridge
+   with a touch of the key, only while the laptop is on; (c) leave them out of hosted sessions. Recommendation: (a) for
+   everything a session needs to work, (c) for recovery material; (b) not.
+5. **Build the laptop bridge** (section 4, exceptions of E-32 and of E-50: it reaches what lies only on the laptop,
+   with the best-effort refusal of the credential tools as the only guard, and its settings live on the laptop), and
+   whether it may start before P7 of ADR-538 with the residual that the runner of a platform device sees its commands
+   and outputs. Recommendation: yes, as stage S4 and
+   last; before P7 only for tasks on an own device of the private organization (question 1 (b)), where the runner is
+   the owner's; with the confirmation per operation switched on at first.
+6. **Keychain through the bridge.** Recommendation: no; credentials go to the vault (E-50).
+7. **Personal memory.** (a) Today's way: index in the personal rules, the rest read with `github.checkout`; (b) a
+   personal knowledge source delivered at every start (stage S3). Recommendation: (a) now, (b) when the index proves
+   too short.
+8. **Writing to outside people as the owner** (`mail.send`, `telegram.send`): this amends ADR-098 §5 (content-free
+   outside messages) for the owner's own mailboxes and accounts. Recommendation: allow it; the owner switches on a
+   confirmation per message (`human.approval`, optional setting under E-11) for the first weeks.
+9. **SSH to company hosts.** Recommendation: non-production hosts with SSH forwarding in S1; production only through
+   the bastion and its existing rules, with an optional confirmation per session the owner may switch on; no host key or
+   alias names in public repositories.
+10. **Task steering from this session** (create tasks, prompt other sessions, as `agent-platform` does locally).
+    Recommendation: no change; the session captures work through the owner's hosted orchestrator
+    ([ADR-320](320-hosted-orchestrator.md)), which already has exactly these tools.
+11. **How the session is chosen.** (a) Every session of the owner gets what its rights and the owner's settings allow,
+    no new mode; (b) a working mode "full capabilities" switched on per task ([E-32](../KONZEPT.md#e-32): never on by
+    default). Recommendation: (a): the capabilities are operations, vault policies and releases, which already decide
+    per task; a mode would add a switch and no protection.
+12. **Business or private per task.** Recommendation: the owner chooses the organization when the task is created (the
+    private organization or DFX); no automatic classification, and a private item is never shared into a DFX
+    collection.
+13. **Releases of personal capabilities** (E-72 point 1B applied to the bridge, personal vault items and messages as
+    the owner). Recommendation: release them only to workgroups of the private organization where the owner is the only
+    writer; in DFX workgroups only business items, never the bridge.
+
+## Consequences
+
+- Each stage of section 6 is its own pull request, built in that order with the laptop bridge last; section 6 names the
+  answers each stage builds on.
+- Not reachable even with every change: own hooks and status line and the bypass mode inside a session (sandbox), the
+  staff password manager (by design), the hardware key itself, and any laptop action while the laptop is off.
+- Private content on platform devices is readable by the operator of the platform devices; by decision 1 private
+  content runs on the owner's own device, and on platform devices only private work the owner does not mind the operator
+  reading.
+- The owner's earlier rule ("private matters never on agent.dfx.swiss") is replaced by the rule of 2026-12-10,
+  [E-74](../KONZEPT.md#e-74); the amendments of E-32, E-50, E-37 and E-08 named in the status are noted at those
+  entries, and E-38 (ADR-101) is commissioned.
+
+## Alternatives considered
+
+- **Remote control of the local session** (the owner's option b). Rejected by the owner's choice; it would also need the
+  laptop on for every step and keep the credentials on the laptop, against E-50.
+- **Lifting the session sandbox** (bash, own MCP servers, own hooks in the session). Rejected: every session of every
+  organization relies on the two layers of ADR-008 and the attack suite; the work VM gives the same execution with
+  isolation.
+- **Copying the keychain and the decrypted secrets into the platform.** Rejected: the laptop copies stay valid, and the
+  secrets under the hardware key were meant never to exist elsewhere; re-issuing is the clean way.
+- **Standing permissions of the bridge kept by the hub.** Rejected: then the hub or the central executor could open
+  the owner's computer; the gate stays with the owner on the laptop.
+- **A generic proxy for any MCP server in the work VM.** Deferred: it would need the credential in the work VM for every
+  server; dedicated operations (section 2) keep credentials central. It can be a later decision.

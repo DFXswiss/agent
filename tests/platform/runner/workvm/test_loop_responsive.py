@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 
@@ -64,7 +64,7 @@ class ApplyingHelper(FakeHelper):
         stdin: bytes | Path | None,
         timeout: float,
         limit: int,
-        out: Path | None = None,
+        out: Path | BinaryIO | None = None,
     ) -> ShellResult:
         if list(argv[3:4]) == ["apply"]:
             assert isinstance(stdin, Path)

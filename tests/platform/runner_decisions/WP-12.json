@@ -1,5 +1,5 @@
 {
-  "ceiling": 3,
+  "ceiling": 4,
   "names": {
     "agent_runner.modes.drivers": {
       "BUDGET_PER_HOUR": "MI-26",
@@ -7,6 +7,9 @@
     },
     "agent_runner.pings.send": {
       "KEEP_AFTER_END_S": "MI-17"
+    },
+    "agent_runner.pings.wake": {
+      "WINDOW_S": "ED-01"
     }
   },
   "settings": {}

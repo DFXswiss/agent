@@ -1,6 +1,6 @@
 # ADR-706: Telegram as a second channel of the hosted orchestrator's conversation – the user's own bot, explicitly linked accounts, text only, read and written by the executing device, the hub sees no content
 
-Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6)
+Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6); amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, and "typing…" while the orchestrator works (§5, §11); and a command menu with `/help` and `/status`, a receipt reaction on a prompt the orchestrator took and the reply context with a prompt (§12)
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner decides (see "Deviation from E-62 / ADR-538 (open owner decision)"); whether the channel agrees with E-57 (the business agent's daily mail as the only written exception to content-free messages to persons outside the platform) is open for the owner (see "What this amends")
@@ -43,7 +43,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 
 ### 1. One conversation, two channels
 - Telegram is a second channel of the hosted orchestrator's existing conversation: a text from a linked Telegram account
-  becomes an ordinary `prompt` event of the orchestrator's task, and every assistant text of the orchestrator's main
+  becomes an ordinary `prompt` event of the orchestrator's task (but the bridge's own `/help` and `/status` alone, which
+  get a fixed text, §12; a reply carries the replied-to text with it, §12), and every assistant text of the orchestrator's main
   session is mirrored to every linked chat. There is no second session, no second task and no separate history: the
   web chat shows the Telegram prompts (marked "via Telegram") and the answers, Telegram shows the answers to web
   prompts as well.
@@ -125,6 +126,11 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   `send`, `link`, the guide's "Secrets and codes") and never on stderr, for the user, who sends it to the bot from the
   Telegram account to link. Both give the deep link only while the state of §6 is `ok` (§7); in every other state the
   agent tool answers `link` null and only the line `send` (`/start <code>`).
+- Only a device whose runner announced the feature `telegram` (`agent_hub.device.features.TELEGRAM`, the runner's
+  `sync.ws.FEATURES`: the bridge and the handler of `telegram.link`) takes the request; for any other the hub answers
+  `409 peer_outdated` with `detail.devices` naming it, and nothing is stored. An older runner has no handler for the
+  kind and answered every link `failed upstream_error` at once, while the bot was never checked (production
+  2026-12-10: the hub ran the routes of this ADR, the devices a runner of 2026-12-07).
 - The user sends `/start <code>` to the bot in a private chat (the deep link `https://t.me/<bot>?start=<code>`). The
   runner compares the hash of the received code with `code_hash` in constant time; on a match it writes the record's
   next version with the account (`user_id`, `chat_id`, `linked_at`) added and answers the request. It writes that
@@ -273,8 +279,9 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   instruction like any other.
 
 ### 5. Outbound: the mirror, and the end-to-end notice
-- The runner mirrors every assistant text of the orchestrator's main session to every linked chat (`sendMessage`, plain
-  text, split at 4096 UTF-16 code units), in order; a chat gets the messages written from its `linked_at` on. The
+- The runner mirrors every assistant text of the orchestrator's main session to every linked chat (`sendMessage`,
+  Telegram HTML rendered from the orchestrator's Markdown and split at 4096 UTF-16 code units, the part as written when
+  Telegram cannot parse it; §11), in order; a chat gets the messages written from its `linked_at` on. The
   mirror sends only with the cached record whose version `getMe` confirmed: a newer token, or the token of a record
   connected again, sends nothing before the runner checked it. It keeps
   one row per message and chat with the number of parts sent, stored after each part, so each part goes at least once
@@ -304,7 +311,8 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   (`runner.telegram_notice`), after its first link.
 
 ### 6. Errors and status (metadata only)
-- Fixed texts (English, then German, in one message; the only texts the platform itself sends to a chat): only text
+- Fixed texts (English, then German, in one message; with the `/help` and `/status` texts of §12 the only texts the
+  platform itself sends to a chat): only text
   and voice messages the user writes or speaks reach the orchestrator (for a sticker, a location, an edit, a forwarded
   message, a video, an animation or any other message without text of a linked account, §1); the five texts of
   ADR-835 for files and voice messages (files are not accepted yet, the voice message is too large, too long, could
@@ -387,11 +395,12 @@ channel `telegram`; the `channel` field alone marks nothing, so a person cannot 
 it came through Telegram. Runner and web apply the same rule: the runner names Telegram only for a prompt the hub
 reports as `via_agent`, the web only for a prompt whose verified author kind is `agent`. The agent tool has the same steps as the commands
 `agent-platform telegram status|connect|link|unlink|disconnect` (parity, `11-agent-access.md` §8.4); the user's agent (not the hosted orchestrator) runs
-`status`, `link`, `unlink` and `disconnect`, while `connect` takes the token and is the user's own command, in the web or in their own terminal (the
-guide: the agent never asks for the token in the chat). An agent never runs `telegram connect` through the connector (the
-`USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is only an agent, whose agent
-runs `agent-platform telegram connect` on its own command line with the token on stdin, never in a conversation. So a
-token pasted into the chat never reaches the tool through the model. `telegram link` answers the code at once (a wait
+all five, `connect` too (owner rule of 2026-12-10: what the user can do on the platform, the user's own agent can do;
+a step only a person can do is a bug). The agent takes the token from its user in any way, also written in the chat,
+and passes it on stdin - on a command line or as the `stdin` of the connector's `run` -, never as an argument; the
+tool never prints it, never writes it to stderr or a log line. The notice stays an explicit step: the agent passes
+`--confirm-notice` only after its user agreed. (Before 2026-12-10 the guide forbade an agent to take a token from the
+chat and the connector refused `telegram connect` with `users_own_command`; both are removed.) `telegram link` answers the code at once (a wait
 before the answer would hold back the code the user must send); `telegram link --request <id> --wait N` follows the
 request, and `--wait` without `--request` is refused before anything is sent (`wait_needs_request`).
 `telegram disconnect` and `credentials delete telegram_bot` both delete the record (`DELETE
@@ -403,12 +412,10 @@ credential kind (ADR-642 §6).
 The profile `orchestrator` (no operation type), `ORCHESTRATION_WRITES`, the runner's `relay_allowed`, the tools the
 guest withholds and `relay.SESSION_ALLOWED` are unchanged. `telegram-prompt --session` is a command line of the guest
 like `pair --session`, never a command the model can run through the MCP server. The orchestrator has no tool to send
-to Telegram: the mirror is the runner's, of text the session wrote anyway. Connecting a bot is the user's step in the
-web or in their own terminal; an agent never runs `telegram connect` through the connector (the `USERS_OWN` refusal,
-reason `users_own_command`); the only exception is an account that is only an agent, whose agent runs `agent-platform
-telegram connect` on its own command line with the token on stdin, never in a conversation (§7). Linking or removing an account and
-disconnecting the bot the user's steps in the web or with the user's own agent (§7); the orchestrator can do none of
-them.
+to Telegram: the mirror is the runner's, of text the session wrote anyway. Connecting a bot, linking or removing an
+account and disconnecting the bot are the user's steps in the web or the steps of the user's own agent (§7); the
+orchestrator can do none of them. The one step at Telegram itself is `/start <code>` from the Telegram account to link
+(§3): Telegram names the bot only the account that sent it.
 
 ### 9. Retention
 Telegram messages become ordinary task events with the task's retention; the runner tables hold IDs, offsets and
@@ -431,11 +438,85 @@ the two name different steps. `session_not_running` is for a named session that 
 ([ADR-082](082-agent-own-identity.md) §6.4), so `no_orchestrator` sends the person to the page Orchestrator instead of
 naming a command an agent alone cannot carry out.
 
+### 11. Formatting and "typing…" (amendment of 2026-12-10)
+The owner, 2026-12-10: the Telegram chat must show "typing…" („schreibt …") for as long as the orchestrator works on a
+turn, and the answers must not show the orchestrator's Markdown literally; the bridge follows how the established
+open-source Telegram agent bridges do it, OpenClaw (`extensions/telegram`) and nanobot (`nanobot/channels/telegram`),
+both under the MIT License, whose notices `telegram/markup.py` keeps for the code adapted from them.
+
+- **Formatting** (`telegram.markup`): every assistant text is rendered from Markdown to Telegram HTML (`parse_mode`
+  `HTML`): code first and kept out of every other rule (fenced blocks with their language as OpenClaw, inline code),
+  tables as aligned text in `<pre>` (nanobot), then everything escaped (`&`, `<`, `>`), then headings (bold, nanobot),
+  quotes (`<blockquote>`, OpenClaw), links (only `http`, `https`, `tg`, `mailto`, `tel`, as OpenClaw; any other target
+  keeps its label), bold, italic (not inside a word), strikethrough and list items (`•`, indentation kept). The
+  orchestrator's text never becomes a tag of its own.
+- **Parts**: cut as before (4096 UTF-16 units, preferably at a blank line, a line break, a space), never inside a
+  fenced code block (closed at the end of a part and opened again with the same fence line, nanobot) and never inside a
+  tag: a part whose HTML is over the bound is cut again, smaller (nanobot). The parts depend on the text alone, so the
+  stored count of parts sent stays valid; a message whose parts went out partly before the runner changed to this
+  rendering may get the rest cut at other places.
+- **As written when Telegram cannot parse it** (the owner's order of 2026-12-10, as OpenClaw's
+  `withTelegramPlainFallback` and nanobot's `_send_text` do): when Telegram refuses a part's HTML with `400` "can't
+  parse entities" (OpenClaw's `PARSE_ERR_RE`), the same part goes at once as written, without a parse mode; every other
+  answer is handled as in §6. This is no choice between alternatives of the device's own (ADR-820): the content and the
+  chat are the same, only Telegram's representation of it; it is inventory item TG-14, which moves with the mirror
+  (WP-34).
+- **Link previews stay off** (open decision of the owner): OpenClaw and nanobot leave them on, but with them
+  Telegram's servers fetch every address of an answer, also a pre-signed or otherwise private one; they are not part
+  of the order of 2026-12-10.
+- **"typing…"**: while the served main session works on a turn (`prompt_delivering` or `working`: thinking, tools,
+  subagents - any turn, also one the web started or the orchestrator began on its own), the mirror's pass sends
+  `sendChatAction` `typing` to every linked chat after the messages it sent (at once after a pass that delivered one,
+  since a message ends the indicator), and renews it before Telegram stops
+  showing it (Telegram shows it for at most five seconds, `TYPING_SHOWN_S`, a fact of the protocol; with the mirror's
+  pass every 2 s that is every 4 s, the interval of OpenClaw and nanobot). It reads the session's local state the pass
+  reads anyway: no hub request is added. It stops with the turn, with the row no longer served or its record not
+  confirmed, and when the device stops serving the owner; Telegram ends the indicator within five seconds, or at once
+  with the next message. The bot's pause after a `429` sends none, a `429` sets the pause as every other call, a `401`
+  sets `token_revoked` as for a message, any other failure is logged by its kind only and the next renewal tries
+  again. A chat action carries no text; the times live in the daemon's memory.
+- No hub contract, migration or record changes, and no added working permission (§8): the client's methods grow by
+  `sendChatAction` only.
+
+### 12. Commands, receipts and reply context (amendment of 2026-12-10)
+The owner, 2026-12-10: the whole Telegram user experience of OpenClaw and nanobot is taken over, feature by feature,
+where no rule of the platform stands against it; what a rule stands against is an open decision of the owner (the
+inventory of pull request #907). This section takes over the parts that need no new right and no hub change:
+
+- **Command menu** (`setMyCommands`, `texts.COMMANDS`): `/status` and `/help`, for every language and in German, set by
+  the device that serves the owner after the hub took its status (§4), once per record version and start of the
+  owner's bridge; a failure is logged by its kind and not repeated for that version, except the bot's pause: while it
+  holds, and after a `429` (which sets it), the menu is not taken as set and the first pass after the pause sets it; a
+  `401` is `token_revoked`. `/start` is not listed: it carries the link code (§3).
+- **`/help` and `/status`** of a linked account, alone (`/help@<bot>` only for the record's username, as `/start`): a
+  fixed text in English and German, never a prompt; `/status` names the state of the orchestrator's session as the
+  serving device holds it - working on a turn, waiting for a message, paused (a message wakes it when it can be resumed), starting, or
+  not running (the fixed text of §6). With more text, or addressed to another bot, they are prompts like any text.
+  Strangers stay refused silently (§6).
+- **Receipt** (nanobot's `react_emoji`): a prompt or voice message the orchestrator took (`accepted`) gets the reaction
+  👀 on its message (`setMessageReaction`). When the mirror delivers a message to that chat (not one blocked or failed), the reactions of the
+  messages marked until then are owed to come off, and every pass of the mirror takes off what is owed - also after a
+  pass the bot's pause or a `429` ended, at the first pass after it. Best effort: a failure is logged by its kind and
+  not repeated, a `401` of taking one off is `token_revoked` (it stays owed for the next token); the marks live in the
+  daemon's memory, so after a restart a mark that was not taken off stays on its message.
+- **Reply context** (nanobot's `_extract_reply_context`, OpenClaw's quoted context): a prompt that replies to a message
+  carries the part the person quoted, else that message's text or caption, in one line `[Reply to …: …]` before its
+  text (line breaks made spaces, cut at 4096 characters; `[Reply to the orchestrator: …]` for the bot's message,
+  `[Reply to the bridge: …]` for one of the bridge's fixed texts, those of §6 and of this section). A reply to a forwarded message (`forward_origin`)
+  carries no context: another person wrote it, and §1 keeps it out. So nothing of another person reaches the
+  orchestrator.
+- The client's methods grow by `setMessageReaction` and `setMyCommands`; no hub contract, migration or record
+  changes, and no added working permission (§8).
+
 ## Security
 
 - **Zero knowledge kept.** The hub sees the kind `telegram_bot` with the record's metadata, the plaintext `bot_id`, the
   state and its counters, and the device request kind `telegram.link` (`04-crypto.md` §7) – never the token, an
   account, a chat ID, a code, a code hash or a text. Texts travel inside sealed `prompt` and session events as before.
+- **A token given to the user's own agent** (since 2026-12-10, §7): the tool takes it only on stdin and never prints or
+  logs it, but a token the user writes into the chat of their own agent is part of that conversation and reaches the
+  agent's model provider - residual risk by the user's choice ([KONZEPT E-69](../KONZEPT.md#e-69), amendment of 2026-12-10). A token
+  disclosed that way is revoked and replaced at @BotFather (`/revoke`), then connected again; the linked accounts stay.
 - **Authorization** is the explicit link of a numeric Telegram account by a one-time code that only the signed-in user
   sees, compared on the device in constant time, at most 5 attempts per Telegram account and 10 minutes. A message of
   any other account is
@@ -500,7 +581,8 @@ naming a command an agent alone cannot carry out.
 - Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` and `deleteWebhook` only - the last one only to
   remove a webhook set elsewhere, §6 -, closed error kinds; since [ADR-835](835-telegram-voice-messages-and-files.md)
   also `getFile` and the download of a linked account's voice message, whose audio the device carries in memory, for the
-  one hand-over only, to the orchestrator's guest, which transcribes it offline) and the bridge (a
+  one hand-over only, to the orchestrator's guest, which transcribes it offline; since §11 and §12 also
+  `sendChatAction`, `setMessageReaction` and `setMyCommands`) and the bridge (a
   reconcile step, the link, the inbound and the mirror; runner migration `0077_telegram`).
 - Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
 - Runner prompts: the sender line `VIA_TELEGRAM`.

@@ -1,0 +1,13 @@
+{
+  "name": "Example",
+  "purpose": "fixture",
+  "tags": [
+    "ci",
+    "web"
+  ],
+  "fields": {
+    "seed": "FIXTUREFIXTURE",
+    "digits": 6,
+    "period": 30
+  }
+}

@@ -48,6 +48,10 @@ def test_the_span_of_a_range_and_the_hours_of_the_hub(tool: Tool, hub: HubFake, 
             {"start": "2026-12-01T13:00:00.000Z", "tokens": 0},
             {"start": "2026-12-01T14:00:00.000Z", "tokens": 37},
         ],
+        "lines": [
+            {"category": "workspace", "provider": "claude", "tokens": [1200, 0, 30]},
+            {"category": "other", "provider": "claude", "tokens": [50, 0, 7]},
+        ],
     }
     code, found = tool.run("subscriptions", "hours", "--minute", "0")
     assert code == 0
@@ -64,16 +68,25 @@ def test_the_span_of_a_range_and_the_hours_of_the_hub(tool: Tool, hub: HubFake, 
         "minute": 0,
         "total": 1287,
         "hours": state.hours["hours"],
+        "lines": [
+            {"category": "workspace", "provider": "claude", "total": 1230, "tokens": [1200, 0, 30]},
+            {"category": "other", "provider": "claude", "total": 57, "tokens": [50, 0, 7]},
+        ],
     }
     # another range, hours beginning at half past (a zone at UTC+05:30)
     state.hours = None
     found = tool.run("subscriptions", "hours", "--range", "7d", "--minute", "30")[1]
     assert state.hours_queries[-1]["since"] == "2026-11-25T11:30:00.000Z"
-    assert (found["minute"], found["total"], found["hours"]) == (
+    assert (found["minute"], found["total"], found["hours"], found["lines"]) == (
         30,
         0,
         [{"start": "2026-11-25T11:30:00.000Z", "tokens": 0}],
+        [],
     )
+    # an older hub sends no lines
+    state.hours = {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": 3}]}
+    found = tool.run("subscriptions", "hours", "--minute", "0")[1]
+    assert (found["total"], found["lines"]) == (3, [])
     assert tool.run("subscriptions", "hours", "--range", "1y")[1]["reason"] == "range"
     assert tool.run("subscriptions", "hours", "--minute", "7")[1]["reason"] == "minute"
     assert tool.run("subscriptions", "hours", "--minute", "60")[1]["reason"] == "minute"
@@ -116,6 +129,17 @@ SPAN = {"since": "2026-12-01T12:00:00.000Z", "until": "2026-12-01T13:00:00.000Z"
         {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": True}]},
         {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": 1.5}]},
         {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": -1}]},
+        {**SPAN, "hours": [], "lines": "noise"},
+        {**SPAN, "hours": [], "lines": ["noise"]},
+        {**SPAN, "hours": [], "lines": [{"category": "pool", "provider": "claude", "tokens": []}]},
+        {**SPAN, "hours": [], "lines": [{"category": "workspace", "provider": 1, "tokens": []}]},
+        {**SPAN, "hours": [], "lines": [{"category": "workspace", "provider": "claude", "tokens": "noise"}]},
+        {**SPAN, "hours": [], "lines": [{"category": "workspace", "provider": "claude", "tokens": [1]}]},
+        {
+            **SPAN,
+            "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": 1}],
+            "lines": [{"category": "view", "provider": "claude", "tokens": [-1]}],
+        },
     ],
 )
 def test_a_malformed_answer_is_refused(tool: Tool, hub: HubFake, account: User, answer: dict[str, object]) -> None:

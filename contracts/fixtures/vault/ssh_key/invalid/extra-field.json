@@ -1,0 +1,7 @@
+{
+  "name": "Example",
+  "fields": {
+    "private_key": "FIXTURE-not-a-key",
+    "other": "x"
+  }
+}

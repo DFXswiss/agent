@@ -137,9 +137,10 @@ def test_an_album_of_files_gets_its_text_once(store_dsn: str, monkeypatch: pytes
         assert {state for state, _a, _e in (await updates(rig)).values()} == {store.ANSWERED}
         linked = Bot(version=1, bot_id=1, accounts=(Account(USER, CHAT, "2026-11-21T12:00:00.000Z"),))
         picture = media.File(file_id="p1", name="photo.jpg", type="image/jpeg", size=None, kind="photo")
-        found = inbound.Verdict(inbound.FILES, USER, CHAT, album="g1", file=picture)
+        found = inbound.Verdict(inbound.FILES, USER, CHAT, album="g1", message_id=1, file=picture)
         assert inbound.classify(photo(1, "g1"), linked) == found
-        assert inbound.classify(photo(1, ""), linked) == inbound.Verdict(inbound.FILES, USER, CHAT, file=picture)
+        plain = inbound.Verdict(inbound.FILES, USER, CHAT, message_id=1, file=picture)
+        assert inbound.classify(photo(1, ""), linked) == plain
 
     run(store_dsn, monkeypatch, body)
 

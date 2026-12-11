@@ -47,7 +47,9 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
 - `hub`: ok when a signed `GET /v1/device/state` verifies with the pinned hub key (value `active` or
   `pending_certification`); not enrolled: warn `not_enrolled` when `GET /v1/config` answers; fail with the closed code
   otherwise (`hub_unreachable`, `response_unsigned`, `key_revoked`, ...).
-- `clock`: ok for a skew against the hub's `hub_time` below 5 s; warn `no_hub_time`; fail `skew_seconds`.
+- `clock`: ok for a skew against the hub's `hub_time` below 5 s; warn `no_hub_time`; fail `skew_seconds`. The skew is
+  how far `hub_time` lies outside the round trip of the signed request (`round_trip_skew`): the hub stamps it before
+  it builds the desired state, so the time it builds and sends the answer is no skew.
 - `textfile`: ok when the textfile directory is writable or the sink is off; fail `textfile_unwritable`.
 - `operator_subscriptions` (KOR-23, ADR-052): ok `off` when `OPERATOR_SUBSCRIPTION_DIR` is not set; otherwise the
   directory is scanned like the daemon does (`model.operator.Pool`): ok `usable` with the number of usable token files
@@ -213,7 +215,8 @@ CREDENTIAL_TABLES = (
     "orchestrator_state",
 )
 """Store tables that hold credentials or the state of a credential function (tokens, records, bindings and origins of
-the operator pool, the operator's GitHub users, the seen mailbox records, used-up and blocked accesses, DFX keys, the
+the operator pool, the operator's GitHub users, the seen mailbox records, the used-up and blocked accesses a release
+before ADR-818 kept on the device (`access_limit`: no longer read or written, the hub keeps the limits), DFX keys, the
 state of a hosted orchestrator with its agent key sealed under the owner's `CK`); with them the `scope_key` rows of
 the scopes `cred` and `platform` (ADR-538 section 6)."""
 _MS_TIME_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z")
@@ -599,6 +602,7 @@ def check_hub(config: Config, identity: Identity | None, options: DoctorOptions)
     """The hub check and the clock check (from the same answer)."""
     if identity is None:
         return _anonymous(config, options), Check("clock", WARN, "no_hub_time")
+    sent = options.wall()
     try:
         answer = asyncio.run(_state(identity, options))
     except HubRefusal as refusal:
@@ -612,8 +616,22 @@ def check_hub(config: Config, identity: Identity | None, options: DoctorOptions)
     hub_time = _ms_time(answer.get("hub_time"))
     if hub_time is None:
         return hub, Check("clock", WARN, "no_hub_time")
-    skew = options.wall() - hub_time
+    skew = round_trip_skew(sent, options.wall(), hub_time)
     return hub, Check("clock", OK if abs(skew) < MAX_SKEW_S else FAIL, "skew_seconds", round(skew))
+
+
+def round_trip_skew(sent: float, received: float, hub_time: float) -> float:
+    """How far the device clock is off the hub's, judged against the round trip: the hub stamped `hub_time` somewhere
+    between the request leaving (`sent`, device clock) and its answer arriving (`received`), so only the distance
+    outside that window is skew. Positive: the device clock is ahead. The time the hub takes to build its answer and
+    the transfer are no skew. A device clock that is really off still lies outside the window by its skew less at most
+    the round trip: ahead less the time until the hub stamped `hub_time` (the request's way to the hub), behind less
+    the time after it (the hub's build and the answer's way back)."""
+    if hub_time < sent:
+        return sent - hub_time
+    if hub_time > received:
+        return received - hub_time
+    return 0.0
 
 
 def check_textfile(directory: Path | None) -> Check:

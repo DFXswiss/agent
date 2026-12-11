@@ -91,6 +91,7 @@ their vectors: [key model](../key-model.md)** (§11).
 | `k_event` | `HKDF(ikm=scope_key, salt=header.salt (32 B), info=P‖"event")` |
 | `dk_e` **(new)** | `HKDF(ikm=WK_e, info=P‖"dedupe")` |
 | `k_cred` **(new)** | `HKDF(ikm=CK_e, salt=header.salt, info=P‖"credential")` |
+| `k_vault` **(new, ADR-904 S1a)** | `HKDF(ikm=scope_key_e, salt=header.salt, info=P‖"vault-item")`: the key of one vault item record (§4.4a); `scope_key_e` = `CK_e` of the owner (personal collection), `WK_e` (workgroup) or `OK_e` (organization) of the record's epoch |
 | `k_ctx` **(new, KOR-33)** | `HKDF(ikm=WK_e, salt=manifest.salt (32 B random per object), info=P‖"context\0"‖object_id)`: the key of one context checkpoint (§4.11) |
 | `pk_e` **(new, KOR-33)** | `HKDF(ikm=WK_e, info=P‖"pr-link")`: the HMAC key of pull-request tags (§4.11) |
 | `k_frame` **(new, KOR-44)** | `HKDF(ikm=WK_e, salt=frame.salt (32 B random per frame), info=P‖"browser-frame\0"‖browser_id)`: the key of one live frame of a browser session (§4.13) |
@@ -106,7 +107,7 @@ their vectors: [key model](../key-model.md)** (§11).
 
 Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration proof, ADR-043), `invite-lookup\0`
 (lookup proof `lookup_sig = Ed25519_{sk_inv}(P‖"invite-lookup\0"‖invite_id)`, `03-api.md` §4.1), `bundle\0`, `wrap\0`, `event-sig\0`, `log\0`, `platform-log\0`
-**(new)**, `invite-package\0`, `credential-sig\0` **(new)**, `request-wrap\0` **(new)**, `request-sig\0`
+**(new)**, `invite-package\0`, `credential-sig\0` **(new)**, `vault-sig\0` **(new, ADR-904 S1a, §4.4a)**, `request-wrap\0` **(new)**, `request-sig\0`
 **(new)**, `dedupe\0` **(new)**, `recovery-proof\0` **(new)**, `enroll\0` **(new)**, `invite-identity\0`, `account-code\0` and
 `user-id\0` **(new, ADR-060)**; the agent labels of `11-agent-access.md` §3, among them `agent-account\0` and
 `agent-recover\0` **(new, ADR-071)**: the account of an agent alone proves possession with Ed25519 signatures instead
@@ -259,6 +260,27 @@ installations[{id, account}]}}` - **no `token` and no `signing_key`** (GitHub si
 written and read exactly like every company record above (KM-35); only an organization owns this form, and a record of
 a user that holds it does not open for an operation. Neither the private key nor a JWT or an installation token minted
 from it is stored, logged or sealed anywhere else; installation tokens live in the runner's memory only.
+
+### 4.4a Vault item record **(new, ADR-904 S1a, ADR-101 decision 1)**
+
+```json
+{"header":{"v":1,"alg":"A256GCM-HKDF","id":"<item id>","scope":"cred|wg|org","scope_id":"<user, wg or org>",
+           "kind":"login","version":2,"epoch":3,"author":"<user or agent>","ts":"…","salt":"…","nonce":"…"},
+ "ct":"<AES-GCM(k_vault, body, AAD=canonical(header))>","sig":"<Ed25519_author(P‖'vault-sig\\0'‖canonical(header)‖ct)>"}
+```
+
+The form of §4.4 with the collection in place of the owner (`agent_hub.crypto.vault`, copied to the runner): `scope`
+`cred` is a **personal collection** (`scope_id` the owner, sealed under the owner's `CK` like the owner's credential
+records; ADR-904 decision 2 changes ADR-101 decision 1 for it), `wg` the collection of a workgroup (`WK`), `org` that
+of an organization (`OK`); `epoch` is the scope's current epoch when the record is written (the hub refuses another,
+`epoch_stale`). `kind` ∈ {`login`, `api_key` (an API key or token), `mailbox`, `ssh_key`, `totp`, `certificate`,
+`secure_note`}. The body (`contracts/vault/<kind>.json`) is `{name, purpose?, tags?, fields}`: `fields` holds the
+kind's values, which no client output, hub answer, log or audit row shows (ADR-101 decision 5). `ct` is at most 64 KiB.
+Authors: a writer of the collection - the owner or its own-identity agent (personal), a writer of the workgroup, an
+admin of the organization; readers check the author against the verified log and refuse another
+(`author_not_writer`). The check order is the one of `agent_hub.crypto.signed`. The record has no test vector file
+yet: the web client's implementation comes with the vault view (a later stage of ADR-904 section 6); the Python
+reference and its runner copy are tested by `tests/platform/hub/crypto/test_vault.py`.
 
 ### 4.5 Device request and response **(new)**
 
@@ -1158,6 +1180,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 | Sign-in methods (ADR-563): which methods an account has (kind, ID, times, `method_sig`), the email handle of a password method in clear with its verification state and the hash of its open code, the OPAQUE records (password, passphrase) and their KSF parameters, whether a passkey has a passphrase, access-key public keys and fingerprints, the method that created each session, login and unlock attempt counters | sign-in, verification mail, limits, the method list |
 | Event headers (kind, scope, epoch, author, task, session, ref, ts, lh), sizes, receive times | sync, fan-out, audit |
 | Task state, owner, timestamps; session state, device, VM ID, parent session, depth, model access kind, model ID; the GitHub identity (record ID) chosen for a task or session (ADR-078) | countdown, status, limits, identity choice |
+| Model access decisions (ADR-818): per session the access the hub ordered (kind, source, the record ID of a further subscription or `operator:<label>` of a token file, a wait time), and per decision its trigger and every candidate subscription with the reason it was excluded, its free quota figure, the time of the reading, the placements counted and its rank; what a session's gateway observed of its access (the status `401`, `403`, `429`, `402` or `model_not_in_plan` with the model ID, the times) and the limits the hub keeps from it (access key, kind, model, record version, times); never a token or a name of a record | the hub's choice of the subscription, its log, the explanation on the session |
 | Main agents (ADR-095): the task's number in its organization (`task.number`), a child session's place below its main agent (`agent_path`), the ID of the newest `task.agent_name` event, and in audit rows the agent as actor and the person it acted for (`on_behalf_of`, a user ID) – counters and IDs; the name itself is sealed like the title | handles, responsibility view, audit actor |
 | Operation type, state, decision, error code, dedupe tag, timestamps, actor; the GitHub identity (record ID) an operation acted with and the human who triggered it (ADR-078) | duplicate protection, audit, limits, traceability |
 | Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; anonymous UI health counters per day, web client version and view type (`ui_health_daily`, ADR-081: no user, org, device or object ID) | monitoring, limits, display (KONZEPT §6, §7) |
@@ -1168,6 +1191,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 | The number of a user's Claude subscriptions and which one is primary; the time, device and quota windows of each subscription's newest reading, or that its token refuses the read (ADR-090); the plaintext mirror of a shared subscription's use (organizations, operator pool) that the owner's client sends; never a token, an address, a name or a note | overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use, listing a subscription to the other users whose sessions may use it (`shared` of `GET /v1/me/subscriptions`, ADR-703 §1: its measured use, of the owner only the user ID of an organization share both are active members of, ADR-754) |
 | Personal rules per workgroup (ADR-478 §3): the number of a user's `personal_rules` records, which one is the general record, and for every other one the workgroup it is for (`personal_rules_use`, the plaintext mirror the owner's client sends; audit `wg_id`) – which workgroups of a user have rules of their own, never their text; the rules of an organization and of a workgroup are events whose kind (`rules.org`, `rules.workgroup`) and header the hub sees like every event's | one record per user and workgroup, the device read of a workgroup's record |
 | User settings (model access preference, model choice, locale) | session start |
+| Agent vault (ADR-101, ADR-904 S1a): per item its collection (scope and ID, so the number of items of a user's personal collection), kind, version, key epoch, expiry, policy (workgroup and task IDs, tool names), revocation, who wrote, changed and revoked it and when; per use the device, task, workgroup, tool and the reason of a refusal (`vault.use`); per web request with an item (ADR-904 S1b, `vault.web_request`) the operation, the item's scope, the method, the host, the HTTP status and the bytes read; never the name, purpose, tags or a field, nor the path, query, headers or body of a request | routing, rights, policy, audit |
 | Admission (ADR-060): `user_certify` entries, the identity proof of a platform registration, the capabilities a device announced (`device.features`), which account looked up which identity or account code (read log); the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`) | direct admission without consent steps; the name of a device without a label |
 | Conflict watch of pull-request links (ADR-608): per link (opaque tag, epoch) the merge state the device last read (`clean`, `conflict`, `checking`, `merged`, `closed`), when it was read (`checked_at`) and reported (`polled_at`), since when the link has been in a conflict (`conflict_since`), the opaque conflict key (an HMAC under `k_conflict`, §4.11b; never a SHA), the key, time and session a session was told of (`told_*`), and at most one conflict notice sealed under `k_notice` of fixed length with its task (`hub.pr_link_notice`, §4.11b); in `GET /v1/device/pr-watch` the link's origin and the state of the task's newest main session; the audits `pr.conflict {epoch, event}` and `read.device.pr_watch`; never repository, number, branch, path or text | the order of the assignment, `pr list`/`pr show` without a device read (except `pr show` of a kept conflict), once per conflict, the notice for a session that ended (relayed to the task's next session) |
 | GitHub's webhooks (ADR-798 addendum 1): per hook the GitHub owner's login, the hub's own HMAC secret (made by the hub, answered once to the platform operator, never to a device), who created it and when, when it ends; per verified delivery its GitHub delivery ID, hook, event, action, the time the payload names and the receipt time, and the daily counts of received deliveries by event and refused ones by reason. The body of a delivery passes through the hub's memory while it verifies it (signature, owner) and is never stored; its repository, head commit, pull request number and state are stored only sealed for the platform key (§4.15) | verifying GitHub's deliveries, replay guard, the feed of the platform devices, monitoring |

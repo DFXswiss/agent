@@ -503,6 +503,18 @@
       "action": "Lade die Seite neu und versuche es noch einmal."
     }
   },
+  "context_overflow": {
+    "en": {
+      "title": "Conversation too long",
+      "body": "The conversation of the session no longer fit the model's context window, and compacting it did not help, so the platform ended the session. A main session is started again by the platform itself, within its limit of attempts, with a new conversation from the task's branch and messages.",
+      "action": "No action needed while the platform starts it again; if it does not, or that fails as well, write to the task again: its next session starts with a new conversation."
+    },
+    "de": {
+      "title": "Gespräch zu lang",
+      "body": "Das Gespräch der Session passte nicht mehr in das Kontextfenster des Modells, und das Zusammenfassen half nicht; die Plattform hat die Session beendet. Eine Haupt-Session startet die Plattform innerhalb ihrer Grenze an Versuchen von selbst neu, mit einem neuen Gespräch aus dem Branch und dem Verlauf der Aufgabe.",
+      "action": "Keine Aktion nötig, solange die Plattform sie neu startet; tut sie das nicht oder scheitert auch das, schreibe der Aufgabe noch einmal: Ihre nächste Session beginnt mit einem neuen Gespräch."
+    }
+  },
   "hook_unavailable": {
     "en": {
       "title": "Safety check unavailable",
@@ -1017,6 +1029,18 @@
       "title": "Modell nicht erlaubt",
       "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde.",
       "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter."
+    }
+  },
+  "access_order_missing": {
+    "en": {
+      "title": "No model access assigned",
+      "body": "The platform did not tell the device which model access this session runs on.",
+      "action": "Send the prompt again. If it happens again, contact support with the error code."
+    },
+    "de": {
+      "title": "Kein Modellzugang zugewiesen",
+      "body": "Die Plattform hat dem Gerät nicht mitgeteilt, auf welchem Modellzugang diese Session läuft.",
+      "action": "Sende den Prompt noch einmal. Wenn es wieder passiert, melde dich mit dem Fehlercode beim Support."
     }
   },
   "model_quota_exhausted": {
@@ -1910,13 +1934,13 @@
   "stalled": {
     "en": {
       "title": "Session stalled",
-      "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it.",
-      "action": "No action needed while the platform starts it again; if that does not help either, retry the task."
+      "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it. A main session is started again by the platform itself with its unanswered instruction, also the one of a turn its resume cut off, within its limit of attempts; a finished turn renews that limit.",
+      "action": "No action needed while the platform starts it again; if it does not, or that fails as well, retry the task."
     },
     "de": {
       "title": "Session hing fest",
-      "body": "Die Session blieb länger im Start, im Wiederaufnehmen oder im Anhalten, als die Plattform erlaubt; die Plattform hat sie beendet.",
-      "action": "Keine Aktion nötig, solange die Plattform sie neu startet; hilft auch das nicht, starte den Task noch einmal."
+      "body": "Die Session blieb länger im Start, im Wiederaufnehmen oder im Anhalten, als die Plattform erlaubt; die Plattform hat sie beendet. Eine Haupt-Session startet die Plattform selbst neu, mit ihrer unbeantworteten Anweisung, auch der eines Arbeitsschritts, den ihr Wiederaufnehmen abgeschnitten hat, im Rahmen ihrer Anzahl Versuche; ein beendeter Arbeitsschritt erneuert diese Anzahl.",
+      "action": "Keine Aktion nötig, solange die Plattform sie neu startet; tut sie es nicht oder scheitert auch das, starte den Task noch einmal."
     }
   },
   "recovering": {
