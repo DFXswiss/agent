@@ -57,11 +57,11 @@ brackets, and no package carries anything its kind does not name.
 | WM-07 | hub | Sprints with their states, start and completion; a task's sprint with the unit of a parent and its sub-tasks; story points; the backlog the hub computes; the board's estimate unit and sprint health. | §4 |
 | WM-08 | web | The task page in two columns: status button with the hub's transitions, type, parent picker, children with progress, key, epic colour. | §10, §1, §2 |
 | WM-09 | hub, web (the time zone in the shared read of the per-reader object) | Start and due date; the overdue state for the reader's day, for which it extends the time zone of a request to the per-reader object and puts it into the web's shared read; the timeline the hub computes with spans and dependencies. | §5, §12 |
-| WM-10 | hub | The query core: the grammar, the field lists and the shared vectors; the parser, resolver and splitter of the agent tool, with the rule which predicates a client can evaluate; the hub part of a query as a filter of the task list and the counters, with the time zone of a request on those routes and the functions of the reader's day resolved by it; the agent tool's search, which names the zone of its machine; saved filters. | §6, §12 |
+| WM-10 | hub | The query core: the grammar, the field lists and the shared vectors; the parser, resolver and splitter of the agent tool, with the rule which predicates a client can evaluate; the hub part of a query as a filter of the task list and the counters, the count of a query's result per value of a hub field and the order of the task list by a hub field, with the time zone of a request on those routes and the functions of the reader's day resolved by it; the agent tool's search, which names the zone of its machine; saved filters. | §6, §12 |
 | WM-11 | web | The query language in the web client: its parser against the shared vectors, the query field with completion beside the simple filters, which sends the reader's time zone with a query, saved filters, the query in the header search. | §6, §10 |
 | WM-12 | hub | The projections of the audit rows and the five reports computed from them. | §7 |
 | WM-13 | web | The report pages of a topic. | §7, §10 |
-| WM-14 | hub | Automation rules: the catalogs of triggers, conditions and actions; running rules with the author's rights; the record of every run; loop protection; the offer to start an agent. | §8 |
+| WM-14 | hub | Automation rules: the catalogs of triggers, conditions and actions; running rules with the rights of the person who last saved them; the record of every run; loop protection; the offer to start an agent. | §8 |
 | WM-15 | web | Automation in the web client: the rules of a topic and of the organization with their templates, the runs, the offer on the task page. | §8, §10 |
 | WM-16a | hub | Watchers; the new notification kinds with a person's preferences; mentions named to the hub. | §9 |
 | WM-16b | hub | Time logging with voided and replaced logs; the original and remaining estimate; the sums of a task and its children. | §9 |
@@ -146,12 +146,14 @@ A package depends on another when it cannot be built or tested without what the 
 | WM-23 | WM-08, WM-18 | shortcuts act on the task page and the lists |
 | | WM-17, WM-21, WM-22 | the palette and bulk edit offer watch, log work, sprint, points and dates |
 | | WM-13, WM-20 | the shortcuts that lead to the reports and the board |
-| WM-24 | WM-11 | a gadget is a saved filter or a query |
+| WM-24 | WM-10 | a gadget's figure is the hub's count of a query, also per value of a hub field |
+| | WM-11 | a gadget is a saved filter or a query |
 | | WM-13, WM-20 | a gadget links to a report or a board, its one place |
 | | WM-21 | the gadget of sprint health links to its one place on the board |
 | | WM-18 | the navigation |
 | WM-25 | WM-02, WM-03, WM-07, WM-09, WM-16a, WM-16b | the fields whose columns, groups, history entries and import columns it adds |
 | | WM-06 | icon, key link and lozenge of the new columns |
+| | WM-10 | the table's sorts and group counts over a hub value are the hub's orders and grouped counts |
 | | WM-11 | a table filter over a hub value without a simple filter is sent as a query |
 | WM-26 | all | |
 
@@ -184,6 +186,7 @@ Only functions that two packages could both claim; everything else belongs to th
 | The per-reader object | WM-01 owns the mechanism; each part is added by the hub package of its data |
 | A transition condition that needs another package's data (children done, points given, due date given) | the package of the data adds it to WM-02's catalog |
 | The query field of a task column | the hub package that adds the column, for the hub and the agent tool; the web parser reads the same field lists (WM-11) |
+| The hub's count per value of a hub field and its order of the task list by a hub field | WM-10 owns the mechanism; the package that adds a hub field registers it for grouping and ordering with the field's description; WM-24 (gadgets) and WM-25 (the table) use it |
 | A board's quick filters | stored with the board by WM-05, edited by WM-19, applied by WM-20 |
 | The label of the existing situation board, so that "Board" names one thing | WM-20, when the status board exists |
 | Sprint health | computed by WM-07; shown on the board by WM-21, its one place; a gadget of WM-24 links there |
