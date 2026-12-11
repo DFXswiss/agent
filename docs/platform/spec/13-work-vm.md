@@ -356,7 +356,8 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   the variables, removes the files when the command ends, and passes the output through a pipe that masks every value -
   as it is, Base64, URL-encoded and JSON-escaped, also split across reads - before it reaches the output file
   (`[hidden]`); a background process that outlives the command keeps writing through it. `start` sweeps the items of
-  jobs that ended or are gone.
+  jobs that ended or are gone. A job whose items are gone before its command runs never runs: it ends `killed` with
+  reason `vault_missing`.
 - `wait ID OFFSET LIMIT WAIT` → one JSON line `{state, exit_code, output_bytes, output_start, duration_ms}` followed by
   the raw output bytes (blocks until new output, the end of the job or `WAIT`).
 - `kill ID SIGNAL`, `list`, `version`.
@@ -392,7 +393,7 @@ login session and its user manager. Its unit refuses a manual stop and restart (
 of its processes does not stop it (`OOMPolicy=continue`: the command decides, the end names `out_of_memory`), and
 `_run` runs a job once. The answers decide from the state file and the supervisor's PID with its start time (recorded in the state
 file), never from one `systemctl` call; a supervisor gone without a final state is recorded `killed` once. An end that
-is not the job's own (`kill`, `timeout`, `stopped`, `out_of_memory`, `signal`, `supervisor_lost`, `not_started`) is
+is not the job's own (`kill`, `timeout`, `stopped`, `out_of_memory`, `signal`, `supervisor_lost`, `not_started`, `vault_missing`) is
 `reason` in the state file and the last line of the output, `[workvm-job] <sentence>`.
 The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
 against a closed schema and treats any other answer as `unavailable`.
