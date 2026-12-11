@@ -325,6 +325,24 @@ An install from before the program was recorded (`service_program` in `/var/db/a
 with its first run of this version; until then a run without `--source` and `--program` keeps the recorded program
 environment, as before.
 
+#### Check the running commit
+
+The controller is updated by hand on each device, and the runner's update (`scripts/release/runner_update.py`) does not
+touch it, so check after every update - and on every pool device whenever a release changes the controller's rules -
+that the controller runs `<release commit>`:
+
+```sh
+sudo grep agent_ci_build_info /var/agent-ci/metrics/agent_ci.prom
+sudo grep 'ci.started' /var/agent-ci/log/agent-ci.log | tail -1
+```
+
+The first prints `agent_ci_build_info{commit="<sha>"} 1`, the second the first line of the newest start,
+`ci.started commit=<sha>`. Both must name `<release commit>`; another commit means the device still runs an older
+controller: run the update above. `commit="unknown"` (and `commit=unknown`) means the program environment recorded no
+commit (a program from `--source <checkout>` or `--program`, or one built before install provisioned its own): update
+with `--source <release commit>`. A controller older than this check writes neither line; its missing
+`agent_ci_build_info` is itself the sign that it is stale.
+
 A program environment that was made by hand before install provisioned its own (for example a virtual environment
 below `/var/agent-ci`) is not in the record: once `sudo launchctl print system/swiss.dfx.agent-ci` shows the service
 running from `<env>`, remove it by hand. Root never runs an interpreter below `/var/agent-ci`, which the controller's
@@ -404,7 +422,8 @@ no live log. Who may read the task reads the page; nobody else.
 
 - `sudo launchctl print system/swiss.dfx.agent-ci` shows `state = running`.
 - `/var/agent-ci/metrics/agent_ci.prom` is rewritten every 10 s; `agent_ci_poll_age_seconds` stays below the poll
-  interval and `agent_ci_github_errors_total` does not grow.
+  interval and `agent_ci_github_errors_total` does not grow; `agent_ci_build_info{commit="<release commit>"} 1` names
+  the commit the controller runs ("Check the running commit", step 6).
 - For a pull request a platform session opened on another pool device, the first polls may show
   `ci.head_unattributed number=<n> wait_s=1800` until that device registered the pull request at the hub.
 - A draft without the label `ci` shows nothing in the log and gets no status (§11). For a pull request a platform

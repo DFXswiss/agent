@@ -210,7 +210,10 @@ whose Review 1 comment was found, ADR-817), `agent_ci_poll_age_seconds`,
 `agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`; of the builds
 `agent_ci_builds_total{outcome}` (`BUILD_OUTCOMES`), `agent_ci_build_seconds_sum` (from the start of a build's VM to
 its end), `agent_ci_builds_waiting` (heads of build rules that wait) and `agent_ci_publish_errors_total{call}`
-(`publish.CALLS`).
+(`publish.CALLS`); and `agent_ci_build_info{commit}` (always 1), the commit the controller runs (`running_commit`: the
+commit `install --source <commit>` built its program environment from, `unknown` for any other program). The first
+log line of every start names the same commit, `ci.started commit=<sha>`, so a controller that an update left behind
+on a device is seen in its log and in its metrics.
 
 The controller never stores a token or the app key; its log lines carry IDs and codes only. The target of an audit row
 is an opaque keyed ID of the head or check (`target_of`); only the controller's own log lines `ci.audit` and
@@ -222,6 +225,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import importlib.metadata
 import json
 import os
 import re
@@ -270,6 +274,7 @@ from agent_runner.ci.publish import (
 from agent_runner.ci.repos import Build, CiConfig, Registry, Repository
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
+from agent_runner.install.release import COMMIT_RE
 from agent_runner.metrics.textfile import Metric, render
 
 TICK_S = 10.0
@@ -277,6 +282,8 @@ ARCHIVE_KEEP_S = 6 * 3600.0
 ENDING_KEEP_S = 900.0
 """How long the last reports of a head that ended are asked again (the runner keeps a check's log for up to 300 s)."""
 METRICS_FILE = "agent_ci.prom"
+UNKNOWN_COMMIT = "unknown"
+"""The commit of `ci.started` and `agent_ci_build_info` when the program environment named none (`running_commit`)."""
 DEFINITION_CONTEXT = aggregate.CONTEXT
 NEWER_HEAD = aggregate.SUPERSEDED
 NEW_DEFINITION = f"superseded by a changed {PATH} on the base"
@@ -711,6 +718,34 @@ def command_of(value: object) -> Command | None:
     return repo.lower(), number, sha, tuple(names)
 
 
+def _direct_url() -> str | None:
+    """`direct_url.json` of the installed distribution (PEP 610), None without the distribution or the file."""
+    from agent_runner.ci.install import DISTRIBUTION  # noqa: PLC0415 - install's constants, not its code at import
+
+    try:
+        return importlib.metadata.distribution(DISTRIBUTION).read_text("direct_url.json")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def running_commit(read: Callable[[], str | None] = _direct_url) -> str:
+    """The commit the controller runs, for `ci.started` and `agent_ci_build_info` (module docstring, "Metrics").
+
+    `install --source <commit>` builds the program environment with `pip install 'dfx-agent[platform] @
+    git+<url>@<commit>'`, and pip records that commit in the distribution's `direct_url.json` (`vcs_info.commit_id`,
+    PEP 610). The record of install (`/var/db/agent-ci/install.json`) is root's alone, so the controller's account
+    reads the environment's own note instead. `UNKNOWN_COMMIT` for every other program: a checkout (`--source
+    <path>`), an editable install or `--program`."""
+    try:
+        data = json.loads(read() or "null")
+    except ValueError:
+        return UNKNOWN_COMMIT
+    vcs = data.get("vcs_info") if isinstance(data, dict) else None
+    commit = vcs.get("commit_id") if isinstance(vcs, dict) and vcs.get("vcs") == "git" else None
+    text = commit.lower() if isinstance(commit, str) else ""
+    return text if COMMIT_RE.fullmatch(text) else UNKNOWN_COMMIT
+
+
 @dataclass
 class Metrics:
     accepted: int = 0
@@ -729,6 +764,8 @@ class Metrics:
     build_seconds: float = 0.0
     publish_errors: Counter[str] = field(default_factory=Counter)
     """Failed calls at a registry, by call (`publish.CALLS`)."""
+    commit: str = UNKNOWN_COMMIT
+    """The commit the controller runs (`running_commit`), the label of `agent_ci_build_info`."""
     polled_at: float | None = None
     started_at: float | None = None
     """When the controller started (its clock): before its first complete poll the poll age counts from here, so a
@@ -775,7 +812,10 @@ class Metrics:
         )
         since = self.polled_at if self.polled_at is not None else self.started_at
         age = 0.0 if since is None else now - since
+        build_info = Metric("agent_ci_build_info", "gauge", "The commit the controller runs (unknown: not recorded).")
+        build_info.add((("commit", self.commit),), 1)
         metrics = [
+            build_info,
             counter("agent_ci_heads_accepted_total", "Pull request heads whose checks run.", None, self.accepted),
             counter("agent_ci_heads_refused_total", "Heads not checked, by reason.", "reason", self.refused),
             counter("agent_ci_definitions_invalid_total", f"Heads with an invalid {PATH}.", None, self.invalid),
@@ -2481,7 +2521,8 @@ async def serve(
     tick_s: float = TICK_S,
 ) -> None:
     """Poll every `poll_seconds` and advance every `tick_s` until `stopping`; a tick that fails is a log line and the
-    next tick tries again."""
+    next tick tries again. The first line of each start names the commit the controller runs (`ci.started`)."""
+    controller.log(f"ci.started commit={controller.metrics.commit}")
     polled: float | None = None
     while not stopping.is_set():
         try:
@@ -2685,7 +2726,13 @@ def main(  # noqa: PLR0911 - one return per command
 
     github = AppGitHub(config, config.key_file.read_bytes)
     controller = Controller(
-        config, RunnerLink(config.socket), github, line, app=github.app_slug, commands=github.orders
+        config,
+        RunnerLink(config.socket),
+        github,
+        line,
+        metrics=Metrics(commit=running_commit()),
+        app=github.app_slug,
+        commands=github.orders,
     )
     controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
 
