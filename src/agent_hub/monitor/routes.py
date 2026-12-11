@@ -193,7 +193,8 @@ def listed(connection: Any, user: UUID, now: datetime) -> dict[str, Any]:
     """The answer of `GET /v1/monitors`: the newest `LIST_MAX` monitors of the tasks the user reads, the `total` of
     those monitors, their number per state (`by_state`, the state as `read` names it) and `truncated` when the list
     leaves some out - all from the database at request time, with one readability rule for the items and the figures
-    (`task:read` on the task's workgroup, asked once per workgroup)."""
+    (`task:read` on the task's workgroup, asked once per workgroup). The caller reads it in one `REPEATABLE READ`
+    transaction, so the figures and the items come from one snapshot."""
     wgs = connection.execute(
         "SELECT DISTINCT t.wg_id FROM hub.monitor m JOIN hub.task t ON t.id = m.task_id ORDER BY t.wg_id"
     ).fetchall()
@@ -218,7 +219,9 @@ async def list_monitors(context: Context, principal: CurrentPrincipal) -> dict[s
     user, now = cast(UUID, principal.principal_id), context.clock()
 
     def run() -> dict[str, Any]:
-        with context.pool.connection() as connection:
+        # one snapshot: the figures and the items see the same commits, so they never disagree in one answer
+        with context.pool.connection() as connection, connection.transaction():
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             return listed(connection, user, now)
 
     return await asyncio.to_thread(run)

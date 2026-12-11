@@ -13,7 +13,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.monitor import jobs, rules, store
+from agent_hub.monitor import jobs, routes, rules, store
 from agent_hub.monitor.routes import LIST_MAX
 from agent_hub.notifications import view
 from agent_hub.stream.publish import MemoryPublisher
@@ -264,6 +264,29 @@ def test_the_task_row_names_the_state_of_its_monitor(ops: Ops) -> None:
     for task in (virtual, paused, off):
         assert states[task] == _monitor(ops, task, ops.scene.reader.browser).json()["monitor"]["state"]
     assert ops.scene.reader.browser.get(f"/v1/tasks/{paused}").json()["task"]["monitor_state"] == "paused"
+
+
+def test_the_figures_and_the_items_come_from_one_snapshot(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = ops.scene.new_task()
+    _monitor_rows(ops, [first], "stale")
+    late = ops.scene.new_task()
+    original = routes.listed
+    seen: list[str] = []
+
+    def racing(connection: Any, user: uuid.UUID, now: datetime) -> dict[str, Any]:
+        seen.append(connection.execute("SHOW transaction_isolation").fetchone()[0])
+        connection.execute("SELECT 1 FROM hub.monitor LIMIT 1").fetchall()  # the snapshot is taken here
+        _monitor_rows(ops, [late], "stale")  # committed by another connection after the snapshot
+        return original(connection, user, now)
+
+    monkeypatch.setattr(routes, "listed", racing)
+    body = ops.scene.reader.browser.get("/v1/monitors").json()
+    assert seen == ["repeatable read"]
+    # the monitor committed meanwhile is in neither the items nor the figures
+    assert ([item["task_id"] for item in body["monitors"]], body["total"], body["truncated"]) == ([first], 1, False)
+    assert body["by_state"]["off"] == 1
+    monkeypatch.undo()
+    assert ops.scene.reader.browser.get("/v1/monitors").json()["total"] == 2
 
 
 def test_the_list_says_when_it_is_cut(ops: Ops) -> None:
