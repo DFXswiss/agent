@@ -510,7 +510,7 @@
 - risk: low
 
 ### GU-29  Guest settings that switch a protection
-- where: `src/agent_guest/config.py` `load_config` (120); `src/agent_guest/peer.py` `peer_uid` (60); `src/agent_guest/fault.py` `fault_mode` (35)
+- where: `src/agent_guest/config.py` `load_config` (120); `src/agent_guest/peer.py` `peer_uid` (60); `src/agent_guest/fault.py` `fault_mode` (37)
 - names: `agent_guest.config:DEFAULTS` (`PEER_TABLE`, `FAULT_HOOKS`), `agent_guest.peer:peer_uid`, `agent_guest.fault:fault_mode`, `agent_guest.fault:guard_suppressed`, `agent_guest.fault:golden_test_mode`
 - kind: local-state
 - decides: an empty `AGENT_GUEST_PEER_TABLE` switches the binding of a session token to its UID off; `AGENT_GUEST_FAULT_HOOKS=open` in a TEST_MODE golden suppresses the fail-closed reaction.

@@ -6,7 +6,7 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§6](../KONZEPT.md#k-6), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
-- Summary: Hooks fail closed: the gateway forwards agent-loop requests only during a confirmed turn, a failed decision hook ends the session (`hook_unavailable`); sessions cannot bind, listen or autobind sockets; guest errors become `session.error` events
+- Summary: Hooks fail closed: the gateway forwards agent-loop requests only during a confirmed turn (outside the compaction window of section 1a, where such a request goes out with `tool_choice` `none` and only its checked answer is forwarded), a failed decision hook ends the session (`hook_unavailable`); sessions cannot bind, listen or autobind sockets; guest errors become `session.error` events
 
 ## Context
 - Hooks block forbidden actions before they run, and the sandbox enforces the bans a second time
@@ -37,9 +37,10 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
 - Every model request of a session goes through the guest's gateway (nftables let only the gateway out, 05 §4.3). The
   gateway forwards a `POST /v1/messages` that **can make the agent act** - its body has a non-empty `tools`, a
   `tool_choice` or an `mcp_servers` - only while the session's turn is confirmed (api.sock op `turn.check` of the
-  control process; a failing op refuses as well). `count_tokens` and requests without tools (title generation and
+  control process; a failing op refuses as well) - or, in the compaction window of section 1a, with `tool_choice`
+  `none`, passing on only its checked answer. `count_tokens` and requests without tools (title generation and
   similar side requests of Claude Code) pass as before.
-- An unconfirmed request is answered `403 permission_error` and journaled as `guest.error turn_unconfirmed` (it reaches
+- An unconfirmed request outside that window is answered `403 permission_error` and journaled as `guest.error turn_unconfirmed` (it reaches
   the task history, §5). The refusal alone does not end the session: an interrupt that Claude Code absorbed, or a
   background request after `Stop`, is refused without harming a healthy session. Without tools the model cannot act,
   so a prompt the hook did not confirm - forged, or taken while the hook was down - never makes the agent act.
@@ -186,8 +187,9 @@ TEST_MODE golden: one function `fault_mode(config)` reads the switch together wi
 the hook handler, the gateway and the control process use only it. The attack suite's mode `fault` uses `open`: it
 proves the second layer alone, as before. ATK-38 adds the run `outage` (`500`): the failing hook of the registered
 prompt ends the session with `hook_unavailable` before any request with tools reaches the model. The turn gate itself
-(a request with tools outside a confirmed turn) is proven by the gateway's tests against the real control process and
-the model double.
+(a request with tools outside a confirmed turn; in the compaction window of section 1a with `tool_choice` `none` and
+only its checked answer forwarded) is proven by the gateway's tests against the real control process and the model
+double.
 
 ### 4. Sessions cannot offer sockets to each other
 - Loopback TCP and UDP between sessions are already closed: nftables let session UIDs reach only `127.0.0.1:7700`
