@@ -487,9 +487,10 @@ Preconditions before any repository is switched to `aggregate`:
   controller before the hub, "Update to the next release" above). Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
   checks and, after the end, "Open log". Until then a failed check shows only its name in the description of
   `agent/ci`, with no log behind it.
-- The merge gate accepts `agent/ci`: for every check of `.agent/ci.json` on the base branch it needs the app's newest
-  `agent/<name>` `success` under the digest of that file, or the app's `agent/ci` `success` under that digest, which
-  stands for every check (spec 16 §18.1 step 7). A repository switched to `aggregate` therefore passes the gate.
+- The merge gate accepts `agent/ci`: for every light check of `.agent/ci.json` on the base branch and every heavy one
+  that ran for the head (ADR-889) it needs the app's newest `agent/<name>` `success` under the digest of that file, or
+  the app's `agent/ci` `success` under that digest, which stands for every required check (spec 16 §18.1 step 7). A
+  repository switched to `aggregate` therefore passes the gate.
 - On a device whose merge gate (`merge_gate` in the runner's `ci/area.json`) names a repository, deploy the controller
   together with or before the runner. The gate counts only statuses of the app's own account, which the controller
   names to the runner on every tick (op `app`); a runner of this version next to an older controller refuses every
@@ -502,8 +503,8 @@ Then switch a repository to `aggregate` in this order:
 1. In the repository's GitHub settings (branch protection and rulesets of every protected branch), replace each
    required status check `agent/<name>` by `agent/ci`. Where none is required, nothing changes there.
 2. Where this device's merge gate (`merge_gate` in the runner's `ci/area.json`) names the repository, the gate needs
-   no change: the app's `agent/ci` `success` under the digest of the base's `.agent/ci.json` stands for every check
-   (preconditions above).
+   no change: the app's `agent/ci` `success` under the digest of the base's `.agent/ci.json` stands for every
+   required check (preconditions above).
 3. Set `"statuses": "aggregate"` on the repository's entry in `/var/agent-ci/config.json` - or run install again with
    `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
    controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` and, for each heavy

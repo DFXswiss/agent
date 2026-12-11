@@ -532,9 +532,10 @@ def failed_earlier(statuses: tuple[Status, ...], login: str, version: str) -> fr
 
 
 AGGREGATE = "agent/ci"
-"""The aggregate status of all checks of a head (`ci.aggregate.CONTEXT`): `success` only when every check of the
-definition it is stamped with passed, so under the base's current digest it stands for every required check (a
-repository whose setting `statuses` is `aggregate` posts no `agent/<name>`)."""
+"""The aggregate status of all checks of a head (`ci.aggregate.CONTEXT`): `success` only when every check that
+ran passed and every light check of the definition it is stamped with has a run that passed
+(`controller.Head.summary`), so under the base's current digest it stands for every required check (a repository whose
+setting `statuses` is `aggregate` posts no `agent/<name>`)."""
 GATE = (
     "This repository's merges need green checks of agent CI on head_sha, and they are {state}; wait for the checks or"
     " fix them."
