@@ -444,10 +444,12 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (`asksOwner`), a record with its button "Log in now" or "Check now", an unreadable token file of the operator
   without one, as the operator replaces it on the device – the first three in the hub's order, under "Waiting
   for your login or check", so the action is not hunted for; further ones are in the closed list, and so is a further
-  subscription that holds no token yet, with its "Log in now". Each such row adds its line to the height the guard
-  measures without one (C2). Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other
-  subscriptions (n)" below the ones that need an action; each row is shown once), the way to the full list beside
-  it, its open state in the address (`?list=1`); opened, at
+  subscription that holds no token yet, with its "Log in now". The page keeps C2 also with all three open
+  (owner, 2026-12-11, ADR-796 §8 point 5): the table "When free again – without further use" below the course is
+  folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
+  Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other
+  subscriptions (n)" below the ones that need an action; each row is shown once), the way to the full list and
+  "Add subscription" beside it on the same row, its open state in the address (`?list=1`); opened, at
   most ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
   subscription by its owner or "Shared subscription", its ID behind the copy control), one word about its use
   ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
