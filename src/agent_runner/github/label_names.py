@@ -12,18 +12,20 @@ module only tells what a request is, so the runner can name it to the hub (`labe
   request. It does not follow GitHub's routes, which accept more spellings than any list keeps up with (`POST` as well
   as `PATCH`, `/repositories/{id}`, issue numbers like `5abc` or `+5`, escaped slashes, dot segments, API prefixes); it
   fails closed instead:
-  - a GraphQL request (the path names `graphql`) whose body - every decoded text of it: query, variables, every
-    operation of a batch - holds `mutation` and `label` anywhere, in any case (label IDs are opaque);
+  - a GraphQL request (the path names `graphql`) whose body or query string - every decoded text of them: query,
+    variables, every operation of a batch, and the texts of every text that is itself JSON (`graphql_texts`) - holds
+    `mutation` and `label` anywhere, in any case (label IDs are opaque), or cannot be read to the end;
   - any other write whose path names `issues` or `labels` in any case and in any reading - the path as
     sent and every decoding of its percent escapes, until nothing changes; a path still escaped after `DECODE_ROUNDS`
     counts as naming them - and whose body, at any depth, sends labels that may name `ci` (`sends_ci` on every
     `labels` or `label` key: a list, a single string, any other shape counts; a body that is itself a list or a string
     is one) or names `ci` as `name` or `new_name` (a rename puts `ci` on every issue that carries the label; creating
     a label `ci` counts as well, fail closed) - the Issue Import API takes `{"issue": {"labels": [...]}}` -, or whose
-    query string has a value `ci` (`query_ci`).
+    query string (split on `&` and `;`) has a value `ci` (`query_ci`).
   A body nested deeper than `MAX_DEPTH` counts on such a path (fail closed). Removing a label (`DELETE`) is none.
 - `adds_ci_text(method, path, text)`: the same for a body given as text (`web.request`): JSON is judged as JSON; a
-  body that is no JSON counts as naming `ci` on every such path (fail closed).
+  body that is no JSON, or names a key of an object twice (which one a server keeps is unknown), counts as naming `ci`
+  on every such path (fail closed).
 """
 
 from __future__ import annotations
@@ -98,12 +100,20 @@ def _strings(value: object) -> list[str]:
     return []
 
 
+_SEPARATORS = re.compile(r"[&;]")
+
+
+def params(query: str) -> list[tuple[str, str]]:
+    """The keys and values of a query string, split on `&` and on `;` (which some servers take as well)."""
+    return [pair for part in _SEPARATORS.split(query) for pair in parse_qsl(part, keep_blank_values=True)]
+
+
 def query_ci(query: str) -> bool:
     """A query string that may name `ci`: a parameter value (in any decoding, also one of a comma list) that is `ci`."""
     found, escaped = readings(query)
     if escaped:
         return True
-    values = (value for reading in found for _key, value in parse_qsl(reading, keep_blank_values=True))
+    values = (value for reading in found for _key, value in params(reading))
     return any(is_ci(part) for value in values for part in value.split(","))
 
 
@@ -174,12 +184,64 @@ def adds_ci(method: str, path: str, body: object, query: str = "") -> bool:
     if too_deep(body):
         return True
     if graphql:
-        # every decoded text of the body - query, variables, every operation of a batch - since label IDs may come as
-        # variables and the keyword may follow a newline; no word boundary (fail closed)
-        text = " ".join(_strings(body))
+        # every decoded text of the body and the query string - query, variables (also as a JSON text), every operation
+        # of a batch - since label IDs may come as variables and the keyword may follow a newline; no word boundary
+        texts = graphql_texts(body, query)
+        if texts is None:
+            return True
+        text = " ".join(texts)
         if _MUTATION.search(text) and _LABEL.search(text):
             return True
     return labelled and (_named(body) or query_ci(query))
+
+
+JSON_ROUNDS = 4
+"""A text holding JSON is read at most this often in a row (a JSON text inside a JSON text ...); deeper counts."""
+
+
+class DuplicateKeyError(ValueError):
+    """A JSON object names a key twice: which one a server keeps is unknown, so the text is unreadable."""
+
+
+def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    keys = [key for key, _value in pairs]
+    if len(set(keys)) != len(keys):
+        raise DuplicateKeyError(keys)
+    return dict(pairs)
+
+
+def load(text: str) -> object:
+    """`json.loads` that refuses an object with a key twice (`DuplicateKeyError`, a `ValueError`)."""
+    return json.loads(text, object_pairs_hook=_pairs)
+
+
+def graphql_texts(body: object, query: str) -> list[str] | None:
+    """Every text a GraphQL request may carry its operation in: the texts of the body (`_strings`), the keys and
+    values of every reading of the query string, and the texts of every one of them that is itself JSON, for
+    `JSON_ROUNDS` rounds. None when it cannot be read to the end (fail closed): escapes left in the query string, JSON
+    nested deeper than `MAX_DEPTH` or `JSON_ROUNDS`, or with a key twice."""
+    found, escaped = readings(query)
+    if escaped:
+        return None
+    texts: list[str] = []
+    pending = [*_strings(body), *(text for reading in found for pair in params(reading) for text in pair)]
+    for _ in range(JSON_ROUNDS):
+        texts.extend(pending)
+        inner: list[str] = []
+        for text in pending:
+            try:
+                value = load(text)
+            except (DuplicateKeyError, RecursionError):
+                return None
+            except ValueError:
+                continue
+            if too_deep(value):
+                return None
+            inner.extend(_strings(value))
+        if not inner:
+            return texts
+        pending = inner
+    return None
 
 
 UNREADABLE: dict[str, object] = {"labels": [CI], "new_name": CI, "query": "mutation { label }"}
@@ -187,10 +249,10 @@ UNREADABLE: dict[str, object] = {"labels": [CI], "new_name": CI, "query": "mutat
 
 
 def adds_ci_text(method: str, path: str, text: str, query: str = "") -> bool:
-    """`adds_ci` for a body given as text (module docstring); a body that is no JSON, or nested too deep to parse, is
-    `UNREADABLE`."""
+    """`adds_ci` for a body given as text (module docstring); a body that is no JSON, nested too deep to parse, or with
+    a key twice in an object (`load`), is `UNREADABLE`."""
     try:
-        body: object = json.loads(text) if text else None
+        body: object = load(text) if text else None
     except (ValueError, RecursionError):
         body = UNREADABLE
     return adds_ci(method, path, body, query)

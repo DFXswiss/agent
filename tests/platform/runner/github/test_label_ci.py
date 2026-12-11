@@ -17,6 +17,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -365,6 +366,55 @@ def test_every_graphql_mutation_that_names_a_label_is_named() -> None:
     assert not label_names.adds_ci("POST", "/graphql", created)
     created["variables"] = {"i": {"repositoryId": "R", "title": "T", "labelIds": ["L"]}}
     assert label_names.adds_ci("POST", "/graphql", created)
+
+
+def test_a_graphql_mutation_in_the_query_string_or_in_a_json_text_is_named() -> None:
+    """Review 2 of #983 at 89feab4: the operation in the query string, and variables as a JSON text with an escaped
+    key, also inside a JSON text inside a JSON text; what cannot be read to the end counts."""
+    add = 'mutation{addLabelsToLabelable(input:{labelableId:"x",labelIds:["y"]}){clientMutationId}}'
+    for body in ("{}", ""):
+        assert label_names.adds_ci_text("POST", "/graphql", body, "query=" + quote(add))
+        assert label_names.adds_ci_text("POST", "/graphql", body, "x=1;query=" + quote(quote(add)))
+        url = f"https://api.github.com/graphql?query={quote(add)}"
+        assert label_ci.web_facts({"url": url, "method": "POST", "body": body}).requested
+    escaped = json.dumps({"i": {"\\u006cabelIds": ["L"]}}).replace("\\\\u006c", "\\u006c")
+    assert "label" not in escaped
+    mutation = "mutation M($i:UpdateIssueInput!){updateIssue(input:$i){clientMutationId}}"
+    assert label_names.adds_ci("POST", "/graphql", {"query": mutation, "variables": escaped})
+    assert label_names.adds_ci("POST", "/graphql", {"query": mutation, "v": json.dumps({"w": escaped})})
+    assert label_names.adds_ci("POST", "/graphql", {"query": mutation}, "variables=" + quote(escaped))
+    assert label_names.adds_ci("POST", "/graphql", {"query": "mutation"}, "variables=" + quote(json.dumps(escaped)))
+    # a JSON text nested deeper than the rounds, a key twice, escapes left in the query string: counted
+    deep = "x"
+    for _ in range(label_names.JSON_ROUNDS):
+        deep = json.dumps([deep])
+    assert label_names.graphql_texts({"q": deep}, "") is None
+    assert label_names.graphql_texts({"q": json.dumps([deep])[1:-1]}, "") is None
+    within = "x"
+    for _ in range(label_names.JSON_ROUNDS - 1):
+        within = json.dumps([within])
+    assert label_names.graphql_texts({"q": within}, "") is not None
+    assert label_names.graphql_texts({"q": '{"a":1,"a":2}'}, "") is None
+    assert label_names.graphql_texts({"q": "[" * 100 + "]" * 100}, "") is None
+    assert label_names.graphql_texts({"q": "[" * 100_000 + "]" * 100_000}, "") is None
+    assert label_names.graphql_texts(None, "q=%" + "25" * label_names.DECODE_ROUNDS + "41") is None
+    assert label_names.adds_ci("POST", "/graphql", {"q": '{"a":1,"a":2}'})
+    # a GraphQL query or a mutation without a label passes, also with JSON variables and a query string
+    assert not label_names.adds_ci_text("POST", "/graphql", json.dumps({"query": "query{viewer{login}}"}), "a=label")
+    reaction = {"query": 'mutation{addReaction(input:{subjectId:"x",content:HOORAY}){clientMutationId}}'}
+    assert not label_names.adds_ci("POST", "/graphql", {**reaction, "variables": json.dumps({"n": [1, "x"]})}, "a=1;b")
+
+
+def test_a_query_string_is_split_on_semicolons_and_a_key_twice_is_unreadable() -> None:
+    path = f"/repos/{REPO}/issues/5"
+    assert label_names.adds_ci("POST", path, None, "a=1;labels[]=ci")
+    assert label_names.params("a=1;b=2&c") == [("a", "1"), ("b", "2"), ("c", "")]
+    assert label_names.adds_ci_text("PATCH", path, '{"labels":["ci"],"labels":["x"]}')
+    assert label_names.adds_ci_text("PATCH", path, '{"issue":{"labels":["x"],"labels":["y"]}}')
+    assert not label_names.adds_ci_text("PATCH", path, '{"labels":["x"],"title":"labels"}')
+    with pytest.raises(label_names.DuplicateKeyError):
+        label_names.load('{"a":{"b":1,"b":1}}')
+    assert label_names.load('{"a":{"b":1}}') == {"a": {"b": 1}}
 
 
 def test_a_text_body_is_judged_as_json_or_counts_on_every_label_write() -> None:
@@ -777,7 +827,7 @@ def test_through_the_pipeline_ci_after_a_clean_review_1_reaches_the_double(store
         with world.lock:
             repo = world.repo("octo-org", "hello")
             assert repo is not None
-            head = repo.head_of(repo.pulls[1])  # type: ignore[index]
+            head = repo.head_of(repo.pulls[1])
             assert head is not None
             world.add_comment(repo, 1, review(head)["body"], "octo-user")
         sid = await kit.session()
