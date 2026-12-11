@@ -132,6 +132,24 @@ def test_an_item_that_does_not_fit_is_audited_and_never_sent(store_dsn: str, mon
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_an_answer_in_another_encoding_is_never_retried(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """Even for GET and HEAD: a retry would get the same answer and send the secret again."""
+    sent = _address(monkeypatch, lambda _request: httpx.Response(200, headers={"Content-Encoding": "br"}, content=b"x"))
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        serve_use(env.hub, [(200, use_answer(record(api_key_body())))])
+        failed = await _fails(env, op_env, {**PARAMS, "method": method})
+        assert (failed.code, failed.message, failed.retryable) == ("upstream_error", web.ENCODED, False)
+        assert len(sent) == 1
+        detail = _audit(env, op_env)["detail"]
+        assert (detail["status"], detail["result"]) == (None, "upstream_error")
+
+    run(store_dsn, body)
+
+
 def test_a_key_too_long_for_the_query_is_audited_and_never_sent(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

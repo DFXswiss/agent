@@ -3543,13 +3543,15 @@ item (`403` without a reason): the operation fails `rights_denied` with that sen
   the first checked address with the host as `Host` and TLS server name (certificate verified with the process's TLS
   context, `httpshare.tls_context`), without an environment proxy and without following a redirect; one deadline of
   `timeout_seconds` for everything; `Accept-Encoding: identity` and the body read as received, at most 1 MiB - an
-  answer in another `Content-Encoding` is `upstream_error`, never decompressed; records of the HTTP client's logger
-  that hold a secret in flight are dropped. The answer's headers (at most 50, values at most
+  answer in another `Content-Encoding` is `upstream_error`, never decompressed; records of the HTTP client's loggers
+  (httpx and httpcore) that hold a secret in flight are dropped. The answer's headers (at most 50, values at most
   1024 characters) and body (UTF-8, within 200 KiB) are masked before they are cut: the secret as it is, URL-encoded,
   Base64 (also `username:password`) and JSON-escaped becomes `[hidden]` (`masked` counts them); when the read stopped
   at its bound, the last bytes that could hold the start of a secret are dropped first. Any HTTP status is a result;
   no answer in time is `timeout`, a connection, TLS or name failure `upstream_error`, both retried only for `GET` and
-  `HEAD`. No failure message carries the address, a header or the secret.
+  `HEAD`; an answer in another encoding and an address the HTTP client refuses are `upstream_error` and never
+  retried (each retry would fail the same way and send the secret again). No failure message carries the address, a
+  header or the secret.
 - **Audit**: the hub writes `vault.use` for each use; after the item opened, each attempt writes `vault.web_request`
   through the outbox (target the item: scope, method, host, status or null, bytes read, outcome) - never the secret,
   a header, the path, the query or the body. Nothing of the item or the answer is logged on the device.

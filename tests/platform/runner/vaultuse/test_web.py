@@ -361,7 +361,7 @@ def test_a_compressed_answer_is_never_read(monkeypatch: pytest.MonkeyPatch) -> N
     address(monkeypatch, lambda _request: httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=bomb))
     with pytest.raises(web.Failed) as failed:
         _send(web.prepare(_params(), API))
-    assert (failed.value.code, failed.value.message) == ("upstream_error", web.ENCODED)
+    assert (failed.value.code, failed.value.message, failed.value.retryable) == ("upstream_error", web.ENCODED, False)
     address(monkeypatch, lambda _request: httpx.Response(200, headers={"Content-Encoding": "Identity "}, content=b"ok"))
     assert _send(web.prepare(_params(), API))["body"] == "ok"
 
@@ -420,6 +420,7 @@ def test_an_address_the_client_refuses_is_an_upstream_error(monkeypatch: pytest.
     with pytest.raises(web.Failed) as failed:
         _send(prepared)
     assert (failed.value.code, failed.value.message, sent) == ("upstream_error", web.INVALID, [])
+    assert failed.value.retryable is False
 
 
 @pytest.mark.parametrize("name", web.CLIENT_LOGGERS)

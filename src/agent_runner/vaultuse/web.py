@@ -33,8 +33,8 @@ with the process's one TLS context (`httpshare.tls_context`, HOT-63). No environ
 never followed: its answer (status, `Location`) is the result. The request asks for the body as stored
 (`Accept-Encoding: identity`), and the body is read as it comes (`aiter_raw`), so `MAX_READ_BYTES` bounds the bytes
 received; an answer in another `Content-Encoding` is `upstream_error` (`ENCODED`), never decompressed. Everything ends
-within `timeout_seconds`. The records of the HTTP client's logger that hold a form of a secret of a request in flight
-are dropped (`_NoSecretRecords`), so a key in the query is never logged.
+within `timeout_seconds`. The records of the HTTP client's loggers (httpx and httpcore, `CLIENT_LOGGERS`) that hold a
+form of a secret of a request in flight are dropped (`_NoSecretRecords`), so a key in the query is never logged.
 
 **The answer** (`contracts/ops/web.request.result.json`): `status`, at most `MAX_ANSWER_HEADERS` headers (each value at
 most `MAX_HEADER_VALUE` characters), the body as text (UTF-8, invalid bytes replaced) within `MAX_ANSWER_BYTES`,
@@ -43,9 +43,11 @@ Base64 (also of `username:password`) and JSON-escaped - is replaced by `[hidden]
 anything is cut, and `masked` counts them. When the read stopped at `MAX_READ_BYTES`, the last bytes that could hold the
 start of a secret are dropped first. Any HTTP status is an answer, not a failure.
 
-**Failures**: no answer in time -> `timeout`; a connection or TLS failure or a host that does not resolve ->
-`upstream_error`; both are retried only for `GET` and `HEAD` (a repeated `POST` could act twice). No failure message
-carries the address, a header or the secret.
+**Failures** (`Failed`): no answer in time -> `timeout`; a connection or TLS failure or a host that does not resolve
+-> `upstream_error`; both are retried only for `GET` and `HEAD` (a repeated `POST` could act twice). An answer in
+another encoding (`ENCODED`) and an address the HTTP client refuses (`INVALID`) are `upstream_error` and never retried
+(`retryable` False): each retry would fail the same way and send the secret again. No failure message carries the
+address, a header or the secret.
 """
 
 from __future__ import annotations
@@ -175,12 +177,14 @@ class Prepared:
 
 
 class Failed(Exception):
-    """The request failed before an answer: `code` (`timeout`, `upstream_error`) and the sentence."""
+    """The request failed before an answer: `code` (`timeout`, `upstream_error`), the sentence, and whether a retry
+    could help (False: it would fail the same way and send the secret again)."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, retryable: bool = True) -> None:
         super().__init__(code)
         self.code = code
         self.message = message
+        self.retryable = retryable
 
 
 def target(url: object) -> Target | None:
@@ -455,7 +459,7 @@ def _url(found: str, wanted: Target) -> str:
 async def _read(response: httpx.Response) -> tuple[bytes, bool]:
     """The body as received (no decoding: the bound counts the bytes on the wire) and whether the read stopped."""
     if response.headers.get("content-encoding", "").strip().lower() not in ("", IDENTITY):
-        raise Failed("upstream_error", ENCODED)
+        raise Failed("upstream_error", ENCODED, retryable=False)
     data = bytearray()
     async for chunk in response.aiter_raw():
         data += chunk
@@ -497,7 +501,7 @@ async def send(prepared: Prepared) -> dict[str, Any]:
     except (TimeoutError, httpx.TimeoutException):
         raise Failed("timeout", SLOW) from None
     except httpx.InvalidURL:  # not an `HTTPError`: the address with the key in place is no URL the client takes
-        raise Failed("upstream_error", INVALID) from None
+        raise Failed("upstream_error", INVALID, retryable=False) from None
     except httpx.HTTPError:
         raise Failed("upstream_error", UNREACHABLE) from None
     return answer(status, found, body, stopped=stopped, forms=forms)

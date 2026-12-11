@@ -63,7 +63,8 @@ async def web_request(ctx: OperationContext) -> dict[str, Any]:
     except CheckFailed as refused:
         outcome, failed = refused.code, OperationFailed(refused.code, message=refused.message)
     except web.Failed as broken:
-        outcome, failed = broken.code, OperationFailed(broken.code, retryable=retried, message=broken.message)
+        retryable = retried and broken.retryable
+        outcome, failed = broken.code, OperationFailed(broken.code, retryable=retryable, message=broken.message)
     else:
         await _audit(ctx, found, int(result["status"]), int(result["body_bytes"]), "ok")
         return result
