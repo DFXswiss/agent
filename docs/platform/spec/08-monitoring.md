@@ -119,7 +119,8 @@ Both sinks come from the same round, so a round that hangs stops both (2026-12-1
 Each round therefore runs under a watchdog (`agent_runner/metrics/tasks.py`): a round that has not ended after 60 s
 is logged `runner.alert metrics_stalled after_s=60 at=<frames where it waits>`, cancelled, and the next round starts
 at once (`runner.alert metrics_recovered stalled=<n>` once a round ends again); a round that does not end within 10 s
-of its cancellation logs `runner.alert metrics_stuck` and the daemon restarts itself (exit 75, launchd starts it).
+of its cancellation logs `runner.alert metrics_stuck` and the daemon restarts itself (exit 75, launchd starts it), as
+after three stalled rounds in a row (`runner.alert metrics_restart`: the threads of cancelled rounds may still run).
 
 ## 3. Sink A – Prometheus via the existing stack
 

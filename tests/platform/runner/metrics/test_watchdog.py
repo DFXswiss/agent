@@ -25,6 +25,7 @@ class Rounds:
         self.lines: list[str] = []
         self.cancelled = 0
         self.release = asyncio.Event()
+        self.thread_release = threading.Event()
 
     async def tick(self) -> None:
         step = self.plan[self.rounds]
@@ -39,6 +40,13 @@ class Rounds:
                 raise
         elif step == "stubborn":
             await stubborn_probe()
+        elif step == "thread":
+            await asyncio.to_thread(self.thread_release.wait)
+        elif step == "dirty":
+            try:
+                await hanging_probe(self.release)
+            except asyncio.CancelledError:
+                raise RuntimeError("cleanup failed") from None
         elif step == "fail":
             raise RuntimeError("secret detail")
         elif step == "cancel":
@@ -142,6 +150,44 @@ def test_a_stuck_round_without_restart_goes_on_with_the_next_round(short: None) 
         "runner.alert metrics_recovered stalled=1",
     ]
     assert context.sleeps == [15.0]
+
+
+def test_rounds_that_stall_in_worker_threads_again_and_again_restart_the_daemon(short: None) -> None:
+    """A cancel ends the wait for a worker thread at once, but not the thread: three stalls in a row restart the
+    daemon before the threads of the abandoned rounds fill the shared executor."""
+
+    async def scenario() -> tuple[Any, Rounds]:
+        context, rounds = context_with(["thread", "thread", "thread"])
+        try:
+            await tasks.run(context)
+        finally:
+            rounds.thread_release.set()
+        return context, rounds
+
+    context, rounds = asyncio.run(scenario())
+    assert tasks.STALLS_BEFORE_RESTART == 3
+    assert [line.split(" at=")[0] for line in rounds.lines] == [
+        "runner.alert metrics_stalled after_s=0.05",
+        "runner.alert metrics_stalled after_s=0.05",
+        "runner.alert metrics_stalled after_s=0.05",
+        "runner.alert metrics_restart stalled=3",
+    ]
+    assert rounds.lines[0].split(" at=")[1].startswith("Future <- ")  # the round waited for a worker thread
+    assert context.restarts == ["metrics_stalled"]
+
+
+def test_a_cancelled_round_that_fails_in_its_cleanup_logs_the_error(short: None) -> None:
+    async def scenario() -> Rounds:
+        context, rounds = context_with(["dirty", "ok"])
+        await tasks.run(context)
+        return rounds
+
+    rounds = asyncio.run(scenario())
+    assert [line.split(" at=")[0] for line in rounds.lines] == [
+        "runner.alert metrics_stalled after_s=0.05",
+        "runner.metrics sample_failed error=RuntimeError after=stalled",
+        "runner.alert metrics_recovered stalled=1",
+    ]
 
 
 def test_one_round_answers_its_outcome() -> None:

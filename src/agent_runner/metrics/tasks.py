@@ -14,7 +14,12 @@ at=<frames>`, cancelled, and the next round starts at once; the first round that
 metrics_recovered stalled=<rounds>`. A round that does not even end within `CANCEL_GRACE_S` after its cancellation
 cannot be recovered inside the process: `runner.alert metrics_stuck after_s=10 at=<frames>`, and the daemon ends
 itself through `context.restart("metrics_stuck")` (`Supervisor.restart`, exit 75), so launchd starts a new process.
-The watchdog measures nothing and decides nothing about the device: it bounds the daemon's own loop.
+A cancelled round whose wait was a worker thread ends at once, but its thread runs on in the default executor the
+whole daemon shares; rounds that stall again and again would fill it. So `STALLS_BEFORE_RESTART` (3) stalled rounds in
+a row restart the daemon the same way (`runner.alert metrics_restart stalled=3`, `context.restart("metrics_stalled")`).
+A cancelled round that ends with an error of its own (in its cleanup) logs it: `runner.metrics sample_failed
+error=<type> after=stalled`. The watchdog measures nothing and decides nothing about the device: it bounds the
+daemon's own loop.
 
 The task `loop-watch` (`loopwatch.py`, HOT-40) logs the frames of code that keeps the daemon's event loop from
 running for more than two seconds; the task `files-watch` (`agent_runner.files`, HOT-61) warns when the open
@@ -44,6 +49,8 @@ ROUND_LIMIT_S = 4 * INTERVAL_S
 """A round that has not ended after this long is stalled (module docstring)."""
 CANCEL_GRACE_S = 10.0
 """How long a cancelled round may take to end before the daemon restarts itself (module docstring)."""
+STALLS_BEFORE_RESTART = 3
+"""Stalled rounds in a row after which the daemon restarts itself (module docstring)."""
 FRAMES = 6
 SAMPLER_KEY = "_metrics_sampler"
 
@@ -136,13 +143,20 @@ async def one_round(
     work.cancel()
     ended, _ = await asyncio.wait({work}, timeout=grace_s)
     if ended:
-        _settle(work)
+        failure = _settle(work)
+        if failure != "CancelledError":  # the cancelled round failed in its cleanup: its error is part of the story
+            sampler.line(f"sample_failed error={failure} after=stalled")
         return STALLED
     sampler.runner_line(f"alert metrics_stuck after_s={grace_s:g} at={waiting_at(work)}")
+    _restart(context, "metrics_stuck")
+    return STUCK
+
+
+def _restart(context: Any, reason: str) -> None:
+    """End the daemon so launchd starts a new process (`Supervisor.restart`); nothing without it (tests)."""
     restart = getattr(context, "restart", None)
     if callable(restart):
-        restart("metrics_stuck")
-    return STUCK
+        restart(reason)
 
 
 async def run(context: Any) -> None:
@@ -154,6 +168,10 @@ async def run(context: Any) -> None:
         outcome = await one_round(context, sampler, limit_s=ROUND_LIMIT_S, grace_s=CANCEL_GRACE_S)
         if outcome in (STALLED, STUCK):
             stalled += 1
+            if outcome == STALLED and stalled >= STALLS_BEFORE_RESTART:
+                # the threads of the cancelled rounds may still run in the shared executor (module docstring)
+                sampler.runner_line(f"alert metrics_restart stalled={stalled}")
+                _restart(context, "metrics_stalled")
             continue  # the next round at once: the sinks are behind already
         if stalled:
             sampler.runner_line(f"alert metrics_recovered stalled={stalled}")
