@@ -44,7 +44,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, requestErrorCode, type RequestsContext } from '../requests/client';
 import { orgEntry } from '../store/slices/orgs';
-import type { Store } from '../store/store';
+import type { Store, StoreState } from '../store/store';
 
 export type VaultScope = (typeof SCOPES)[number];
 export type VaultKind = (typeof KINDS)[number];
@@ -174,19 +174,19 @@ export interface Collection {
 
 /** The collections of the user (module comment): the personal one first, then per organization of `GET /v1/me` with a
  *  verified, unblocked log its own collection and the collections of its workgroups the user reads. */
-export function collections(store: Store): Collection[] {
-  const { userId, profile } = store.getState().me;
+export function collections(state: Pick<StoreState, 'me' | 'orgs'>): Collection[] {
+  const { userId, profile } = state.me;
   if (userId === null) return [];
   const found: Collection[] = [{ scope: CRED, scopeId: userId, org: null, writable: true }];
   for (const { org_id: org } of meOrgs(profile)) {
-    const entry = orgEntry(store.getState().orgs, org);
+    const entry = orgEntry(state.orgs, org);
     if (entry.log === null || entry.blocked !== null) continue;
-    const state = entry.log.state;
-    if (state.member(userId) === null) continue;
-    found.push({ scope: ORG, scopeId: org, org, writable: state.isAdmin(userId) });
-    for (const wg of state.workgroups.keys()) {
-      if (state.wgAccess(userId, wg) === null) continue;
-      found.push({ scope: WG, scopeId: wg, org, writable: state.canWriteWg(userId, wg) });
+    const verified = entry.log.state;
+    if (verified.member(userId) === null) continue;
+    found.push({ scope: ORG, scopeId: org, org, writable: verified.isAdmin(userId) });
+    for (const wg of verified.workgroups.keys()) {
+      if (verified.wgAccess(userId, wg) === null) continue;
+      found.push({ scope: WG, scopeId: wg, org, writable: verified.canWriteWg(userId, wg) });
     }
   }
   return found;

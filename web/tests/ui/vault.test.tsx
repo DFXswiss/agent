@@ -1,0 +1,471 @@
+// The settings section "Agent vault" (ADR-101 decision 5, ADR-904 stage S1e) in jsdom: the collections by name, the
+// items by their metadata, add and change (a new version, an empty field keeps the stored value), the reveal of one value
+// of an own personal item (deliberate, not stored, gone on "Hide"), revoke apart and asked once, the policy with the rule
+// of decision 13, the VM release with the confirmation per session, items that do not open, the first ten items and
+// the rest on request, load failures - and that no value reaches the DOM unless revealed.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { putEvents } from '../../src/core/store/slices/events';
+import { createStore } from '../../src/core/store';
+import { setProfile } from '../../src/core/store/slices/me';
+import { section, LazyVaultSection } from '../../src/ui/settings/sections/vault';
+import { VaultSection } from '../../src/ui/settings/sections/vault/VaultView';
+import type { CredWorld } from '../core/credentials/world';
+import { actor } from '../core/log/world';
+import { ITEM, ITEM2, LOGIN, SECRET, SESSION, TASK, type VaultHub, vaultWorld } from '../core/vault/vault-hub';
+import { mount } from './chat-world';
+
+const KEY = 'not-a-real-ssh-key';
+const SSH = { name: 'Deploy key', fields: { private_key: KEY } };
+
+/** Verified names of the organization and its default workgroup (what the pulled profiles give). */
+function names(t: CredWorld) {
+  putEvents(
+    t.store,
+    t.org,
+    [
+      { kind: 'org.profile', wg: '', body: { name: 'Acme' } },
+      { kind: 'wg.profile', wg: t.wg, body: { name: 'Main' } },
+    ].map((item, i) => ({
+      org: t.org,
+      scopeId: t.org,
+      scopeSeq: i + 1,
+      receivedAt: null,
+      event: {},
+      status: 'verified' as const,
+      code: null,
+      header: { id: `p${i}`, kind: item.kind, ref: '', author: t.me.id, wg: item.wg },
+      body: item.body,
+    })),
+  );
+}
+
+async function page(
+  options: { seed?: (hub: VaultHub, t: CredWorld) => Promise<unknown>; member?: boolean; locale?: 'en' | 'de' } = {},
+) {
+  const { t, hub } = await vaultWorld({ member: options.member ?? false });
+  await options.seed?.(hub, t);
+  mount(t, [{ path: '/s', element: <VaultSection /> }], '/s', options.locale);
+  return { t, hub };
+}
+
+const noSecret = () => {
+  expect(document.body.innerHTML).not.toContain(SECRET);
+  expect(document.body.innerHTML).not.toContain(KEY);
+};
+
+/** Waits until the list was read (again). */
+const ready = () => waitFor(() => expect(screen.getByTestId('vault.section')).toHaveAttribute('data-state', 'ready'));
+
+/** Opens the menu of an item's actions and chooses one. */
+function choose(id: string, action: string) {
+  fireEvent.click(screen.getByTestId(`vault.actions.${id}.more`));
+  fireEvent.click(within(screen.getByTestId(`vault.actions.${id}.menu`)).getByTestId(`vault.item.${action}`));
+}
+
+describe('VaultSection', () => {
+  it('is the settings section "Agent vault" on the page "Connections", loaded on demand', async () => {
+    expect(section).toMatchObject({ id: 'vault', page: 'connections', order: 68, titleKey: 'vault.title' });
+    const { t } = await vaultWorld();
+    mount(t, [{ path: '/s', element: <LazyVaultSection /> }], '/s');
+    expect(await screen.findByTestId('vault.section')).toBeVisible();
+  });
+
+  it('adds a personal item and lists it by its metadata only', async () => {
+    const { hub } = await page();
+    expect(screen.getByTestId('vault.items-loading')).toBeVisible();
+    expect(await screen.findByTestId('vault.empty')).toBeVisible();
+    expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('sealed under your own key');
+    fireEvent.click(screen.getByTestId('vault.add'));
+    fireEvent.click(screen.getByTestId('vault.form.cancel'));
+    fireEvent.click(screen.getByTestId('vault.add'));
+    const save = screen.getByTestId('vault.form.save');
+    expect(save).toBeDisabled();
+    expect(screen.getByLabelText('Password (required)')).toHaveAttribute('type', 'password');
+    fireEvent.change(screen.getByTestId('vault.form.kind'), { target: { value: 'api_key' } });
+    expect(screen.getByLabelText('Key or token (required)')).toHaveAttribute('type', 'password');
+    fireEvent.change(screen.getByTestId('vault.form.kind'), { target: { value: 'login' } });
+    fireEvent.change(screen.getByTestId('vault.form.name'), { target: { value: LOGIN.name } });
+    fireEvent.change(screen.getByTestId('vault.form.purpose'), { target: { value: LOGIN.purpose } });
+    fireEvent.change(screen.getByTestId('vault.form.tags'), { target: { value: 'tracker, ' } });
+    fireEvent.change(screen.getByTestId('vault.form.expires'), { target: { value: '2026-12-31' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByTestId('vault.form.field.password'), { target: { value: SECRET } });
+    fireEvent.change(screen.getByTestId('vault.form.field.username'), { target: { value: 'agent' } });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(hub.rows.size).toBe(1));
+    const id = [...hub.rows.keys()][0]!;
+    const card = await screen.findByTestId(`vault.item.${id}`);
+    expect(card).toHaveAttribute('data-status', 'verified');
+    expect(within(card).getByRole('heading')).toHaveTextContent(LOGIN.name);
+    expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('Login · version 1');
+    expect(within(card).getByTestId('vault.item.purpose')).toHaveTextContent(LOGIN.purpose);
+    expect(within(card).getByTestId('vault.item.tags')).toHaveTextContent('Tags: tracker');
+    expect(within(card).getByTestId('vault.item.expires')).toHaveTextContent('Expires');
+    expect(hub.puts[0]!.body).toMatchObject({ expected_version: 0, expires_at: '2026-12-31T23:59:59.000Z' });
+    expect(screen.queryByTestId('vault.form')).toBeNull();
+    noSecret();
+  });
+
+  it('reports a refused save and a form that the hub does not take', async () => {
+    const { hub } = await page();
+    await screen.findByTestId('vault.empty');
+    fireEvent.click(screen.getByTestId('vault.add'));
+    fireEvent.change(screen.getByTestId('vault.form.kind'), { target: { value: 'totp' } });
+    fireEvent.change(screen.getByTestId('vault.form.name'), { target: { value: 'otp' } });
+    fireEvent.change(screen.getByTestId('vault.form.field.seed'), { target: { value: 'seed' } });
+    fireEvent.change(screen.getByTestId('vault.form.field.digits'), { target: { value: '9' } });
+    fireEvent.click(screen.getByTestId('vault.form.save'));
+    expect(await screen.findByTestId('vault.form.failed')).toHaveAttribute('data-code', 'params_invalid');
+    fireEvent.change(screen.getByTestId('vault.form.field.digits'), { target: { value: '' } });
+    hub.failPut = [new HubError('forbidden', 403)];
+    fireEvent.click(screen.getByTestId('vault.form.save'));
+    await waitFor(() => expect(hub.puts).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId('vault.form.failed')).toHaveAttribute('data-code', 'forbidden'));
+  });
+
+  it('changes an item as a new version: the fields stay empty and keep their stored values', async () => {
+    const { t, hub } = await page({ seed: (h) => h.add(ITEM, { row: { expiresAt: '2026-12-31T00:00:00.000Z' } }) });
+    const card = await screen.findByTestId(`vault.item.${ITEM}`);
+    fireEvent.click(within(card).getByTestId('vault.item.edit'));
+    expect(within(card).getByTestId('vault.form.name')).toHaveValue(LOGIN.name);
+    expect(within(card).getByTestId('vault.form.field.password')).toHaveValue('');
+    expect(within(card).getByTestId('vault.form.expires')).toHaveValue('2026-12-31');
+    expect(within(card).getByText(/A value left empty keeps the stored one/)).toBeVisible();
+    expect(within(card).queryByTestId('vault.form.kind')).toBeNull();
+    fireEvent.change(within(card).getByTestId('vault.form.name'), { target: { value: 'Renamed' } });
+    fireEvent.change(within(card).getByTestId('vault.form.field.password'), { target: { value: 'rotated-not-real' } });
+    fireEvent.click(within(card).getByTestId('vault.form.save'));
+    await waitFor(() => expect(hub.rows.get(ITEM)!.version).toBe(2));
+    expect(hub.puts[0]!.body.expires_at).toBe('2026-12-31T00:00:00.000Z');
+    expect(await within(card).findByText('Renamed')).toBeVisible();
+    expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('version 2');
+    expect(document.body.innerHTML).not.toContain('rotated-not-real');
+    expect(t.me.id).toBeTruthy();
+    noSecret();
+  });
+
+  it('shows one value of an own personal item on request until it is hidden, never stored', async () => {
+    const { hub } = await page({ seed: (h) => h.add(ITEM) });
+    await screen.findByTestId(`vault.item.${ITEM}`);
+    noSecret();
+    choose(ITEM, 'reveal');
+    const reveal = screen.getByTestId('vault.reveal');
+    expect(within(reveal).getByTestId('vault.reveal.field')).toHaveValue('password');
+    fireEvent.click(within(reveal).getByTestId('vault.reveal.show'));
+    expect(await within(reveal).findByTestId('vault.reveal.value')).toHaveTextContent(SECRET);
+    fireEvent.click(within(reveal).getByTestId('vault.reveal.hide'));
+    noSecret();
+    fireEvent.click(within(reveal).getByTestId('vault.reveal.show'));
+    await within(reveal).findByTestId('vault.reveal.value');
+    fireEvent.change(within(reveal).getByTestId('vault.reveal.field'), { target: { value: 'username' } });
+    noSecret();
+    fireEvent.click(within(reveal).getByTestId('vault.reveal.show'));
+    expect(await within(reveal).findByTestId('vault.reveal.value')).toHaveTextContent('agent');
+    fireEvent.click(within(reveal).getByTestId('vault.reveal.close'));
+    expect(screen.queryByTestId('vault.reveal')).toBeNull();
+    noSecret();
+    choose(ITEM, 'reveal');
+    hub.rows.delete(ITEM);
+    fireEvent.click(screen.getByTestId('vault.reveal.show'));
+    expect(await screen.findByTestId('vault.reveal.failed')).toHaveAttribute('data-code', 'not_found');
+  });
+
+  it('revokes apart and asked once, and then offers no change', async () => {
+    const { hub } = await page({ seed: (h) => h.add(ITEM) });
+    await screen.findByTestId(`vault.item.${ITEM}`);
+    fireEvent.click(screen.getByTestId(`vault.actions.${ITEM}.more`));
+    const menu = screen.getByTestId(`vault.actions.${ITEM}.menu`);
+    expect(
+      within(within(menu).getByTestId(`vault.actions.${ITEM}.destructive`)).getByTestId('vault.item.revoke'),
+    ).toBeVisible();
+    fireEvent.click(within(menu).getByTestId('vault.item.revoke'));
+    fireEvent.click(screen.getByTestId('vault.revoke.no'));
+    expect(hub.rows.get(ITEM)!.revokedAt).toBeNull();
+    choose(ITEM, 'revoke');
+    const original = hub.handle.bind(hub);
+    hub.handle = (method, id, rest, body) => {
+      if (rest === '/revoke') throw new HubError('forbidden', 403);
+      return original(method, id, rest, body);
+    };
+    fireEvent.click(screen.getByTestId('vault.revoke.yes'));
+    expect(await screen.findByTestId('vault.item.failed')).toHaveAttribute('data-code', 'forbidden');
+    hub.handle = original;
+    fireEvent.click(screen.getByTestId('vault.revoke.yes'));
+    expect(await screen.findByTestId('vault.item.revoked')).toHaveTextContent('Revoked');
+    await ready();
+    expect(screen.queryByTestId('vault.item.edit')).toBeNull();
+    fireEvent.click(screen.getByTestId(`vault.actions.${ITEM}.more`));
+    expect(within(screen.getByTestId(`vault.actions.${ITEM}.menu`)).queryByTestId('vault.item.policy')).toBeNull();
+  });
+
+  it('sets who may use an item, with the rule of personal items, and shows it in the details', async () => {
+    const { t, hub } = await page({
+      seed: async (h, w) => {
+        names(w);
+        await h.add(ITEM);
+      },
+    });
+    await screen.findByTestId(`vault.item.${ITEM}`);
+    fireEvent.click(screen.getByTestId(`vault.details.${ITEM}.toggle`));
+    expect(screen.getByTestId('vault.policy.summary')).toHaveTextContent('No workgroup may use it.');
+    expect(screen.getByTestId('vault.policy.summary')).toHaveTextContent('Every task of these workgroups');
+    expect(screen.getByTestId('vault.vm.summary')).toHaveTextContent('Not released into any VM.');
+    choose(ITEM, 'policy');
+    const policy = screen.getByTestId('vault.policy');
+    expect(within(policy).getByTestId('vault.policy.personal')).toHaveTextContent('private organization');
+    fireEvent.click(within(policy).getByTestId('vault.policy.cancel'));
+    choose(ITEM, 'policy');
+    const form = screen.getByTestId('vault.policy');
+    const wg = within(form).getByTestId(`vault.policy.wg.${t.wg}`);
+    expect(wg.closest('label')).toHaveTextContent('Main (Acme)');
+    fireEvent.click(wg);
+    fireEvent.click(wg);
+    fireEvent.click(wg);
+    fireEvent.click(within(form).getByTestId('vault.policy.any-task'));
+    fireEvent.change(within(form).getByTestId('vault.policy.tasks'), { target: { value: `${TASK}\n` } });
+    fireEvent.click(within(form).getByTestId('vault.policy.any-tool'));
+    expect(within(form).getByTestId('vault.policy.tool.ssh').closest('label')).toHaveTextContent(
+      'also needs a release',
+    );
+    fireEvent.click(within(form).getByTestId('vault.policy.tool.web_request'));
+    fireEvent.click(within(form).getByTestId('vault.policy.tool.ssh'));
+    fireEvent.click(within(form).getByTestId('vault.policy.tool.ssh'));
+    hub.handle = ((original) => (method: string, id: string, rest: string, body: Record<string, unknown>) => {
+      if (rest === '/policy' && hub.writes.length === 0) {
+        hub.writes.push({ method, target: rest, body });
+        throw new HubError('forbidden', 403);
+      }
+      return original(method, id, rest, body);
+    })(hub.handle.bind(hub));
+    fireEvent.click(within(form).getByTestId('vault.policy.save'));
+    expect(await within(form).findByTestId('vault.policy.failed')).toHaveAttribute('data-code', 'forbidden');
+    fireEvent.click(within(form).getByTestId('vault.policy.save'));
+    await waitFor(() => expect(screen.queryByTestId('vault.policy')).toBeNull());
+    expect(hub.rows.get(ITEM)!.policy).toEqual({ wgs: [t.wg], tasks: [TASK], tools: ['web_request'] });
+    await ready();
+    const details = screen.getByTestId(`vault.details.${ITEM}`);
+    if (details.dataset.open !== 'true') fireEvent.click(screen.getByTestId(`vault.details.${ITEM}.toggle`));
+    const summary = await screen.findByTestId('vault.policy.summary');
+    expect(summary).toHaveTextContent('Main (Acme)');
+    expect(summary).toHaveTextContent('Only the named tasks (1)');
+    expect(summary).toHaveTextContent('Only these tools: Web requests');
+  });
+
+  it('releases an SSH key into the VMs of a task with a confirmation per session, confirms one and ends it', async () => {
+    const { hub } = await page({ seed: (h) => h.add(ITEM, { kind: 'ssh_key', body: SSH }).then(() => undefined) });
+    await screen.findByTestId(`vault.item.${ITEM}`);
+    choose(ITEM, 'vm');
+    const vm = screen.getByTestId('vault.vm');
+    expect(within(vm).queryByTestId('vault.vm.end')).toBeNull();
+    const save = within(vm).getByTestId('vault.vm.save');
+    expect(save).toBeDisabled();
+    fireEvent.change(within(vm).getByTestId('vault.vm.task'), { target: { value: TASK } });
+    fireEvent.change(within(vm).getByTestId('vault.vm.minutes'), { target: { value: '0' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(within(vm).getByTestId('vault.vm.minutes'), { target: { value: '' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(within(vm).getByTestId('vault.vm.minutes'), { target: { value: '90' } });
+    fireEvent.click(within(vm).getByTestId('vault.vm.confirm'));
+    hub.handle = ((original) => (method: string, id: string, rest: string, body: Record<string, unknown>) => {
+      if (rest === '/vm' && hub.writes.length === 0) {
+        hub.writes.push({ method, target: rest, body });
+        throw new HubError('forbidden', 403);
+      }
+      return original(method, id, rest, body);
+    })(hub.handle.bind(hub));
+    fireEvent.click(save);
+    expect(await within(vm).findByTestId('vault.vm.failed')).toHaveAttribute('data-code', 'forbidden');
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByTestId('vault.vm')).toBeNull());
+    expect(hub.writes.at(-1)!.body).toEqual({ task_id: TASK, minutes: 90, confirm: true });
+    await ready();
+    choose(ITEM, 'confirm');
+    const confirm = screen.getByTestId('vault.confirm');
+    expect(within(confirm).getByTestId('vault.confirm.save')).toBeDisabled();
+    fireEvent.change(within(confirm).getByTestId('vault.confirm.session'), { target: { value: SESSION } });
+    fireEvent.click(within(confirm).getByTestId('vault.confirm.save'));
+    await waitFor(() => expect(hub.rows.get(ITEM)!.vm!.sessions).toEqual([SESSION]));
+    await waitFor(() => expect(screen.queryByTestId('vault.confirm')).toBeNull());
+    await ready();
+    fireEvent.click(screen.getByTestId(`vault.details.${ITEM}.toggle`));
+    expect(await screen.findByTestId('vault.vm.summary')).toHaveTextContent(
+      'only for sessions you confirm (confirmed: 1)',
+    );
+    choose(ITEM, 'vm');
+    expect(within(screen.getByTestId('vault.vm')).getByTestId('vault.vm.confirm')).toBeChecked();
+    fireEvent.click(screen.getByTestId('vault.vm.end'));
+    await waitFor(() => expect(hub.rows.get(ITEM)!.vm).toBeNull());
+    await ready();
+    choose(ITEM, 'vm');
+    fireEvent.click(screen.getByTestId('vault.vm.cancel'));
+    noSecret();
+  });
+
+  it('adds an SSH key with its key in a text area and keeps every tool and task by default', async () => {
+    const { hub } = await page();
+    await screen.findByTestId('vault.empty');
+    fireEvent.click(screen.getByTestId('vault.add'));
+    fireEvent.change(screen.getByTestId('vault.form.kind'), { target: { value: 'ssh_key' } });
+    expect(screen.getByTestId('vault.form.field.private_key').tagName).toBe('TEXTAREA');
+    fireEvent.change(screen.getByTestId('vault.form.name'), { target: { value: SSH.name } });
+    fireEvent.change(screen.getByTestId('vault.form.field.private_key'), { target: { value: KEY } });
+    fireEvent.click(screen.getByTestId('vault.form.save'));
+    await waitFor(() => expect(hub.rows.size).toBe(1));
+    const id = [...hub.rows.keys()][0]!;
+    await screen.findByTestId(`vault.item.${id}`);
+    await ready();
+    choose(id, 'policy');
+    fireEvent.click(screen.getByTestId('vault.policy.save'));
+    await waitFor(() => expect(screen.queryByTestId('vault.policy')).toBeNull());
+    expect(hub.rows.get(id)!.policy).toEqual({ wgs: [], tasks: null, tools: null });
+    noSecret();
+  });
+
+  it('says so when the user may name no workgroup in a policy', async () => {
+    await page({
+      seed: async (h, t) => {
+        await h.add(ITEM);
+        setProfile(t.store, { orgs: [], settings: { model_access: 'auto', model_id: null, locale: 'en' } });
+      },
+    });
+    await screen.findByTestId(`vault.item.${ITEM}`);
+    choose(ITEM, 'policy');
+    expect(screen.getByTestId('vault.policy.no-wgs')).toHaveTextContent('no workgroup');
+  });
+
+  it('releases a login without the confirmation per session and shows a release without it', async () => {
+    const { hub } = await page({
+      seed: (h, t) =>
+        h
+          .add(ITEM, {
+            row: {
+              vm: { task_id: TASK, until: '2026-11-21T14:00:00.000Z', set_by: t.me.id, confirm: false, sessions: [] },
+            },
+          })
+          .then(() => undefined),
+    });
+    await screen.findByTestId(`vault.item.${ITEM}`);
+    fireEvent.click(screen.getByTestId(`vault.details.${ITEM}.toggle`));
+    expect(screen.getByTestId('vault.vm.summary')).toHaveTextContent('Without a confirmation per session');
+    choose(ITEM, 'vm');
+    expect(screen.queryByTestId('vault.vm.confirm')).toBeNull();
+    fireEvent.change(screen.getByTestId('vault.vm.task'), { target: { value: TASK } });
+    fireEvent.click(screen.getByTestId('vault.vm.save'));
+    await waitFor(() => expect(hub.writes.at(-1)!.body).toEqual({ task_id: TASK, minutes: 480, confirm: false }));
+  });
+
+  it('shows the items of a workgroup by name, without a reveal, and of the organization', async () => {
+    const { t, hub } = await page({
+      seed: async (h, w) => {
+        names(w);
+        await h.add(ITEM, {
+          scope: 'wg',
+          scopeId: w.wg,
+          kind: 'secure_note',
+          body: { name: 'Team note', fields: { text: SECRET } },
+        });
+      },
+    });
+    await screen.findByTestId('vault.empty');
+    const select = screen.getByTestId('vault.collection');
+    await waitFor(() => expect(within(select).getByRole('group', { name: 'Acme' })).toBeInTheDocument());
+    expect(within(select).getByRole('option', { name: 'Workgroup Main' })).toBeInTheDocument();
+    expect(within(select).getByRole('option', { name: 'Organization Acme' })).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: `wg:${t.wg}` } });
+    const card = await screen.findByTestId(`vault.item.${ITEM}`);
+    expect(screen.getByTestId('vault.section')).toHaveAttribute('data-collection', 'wg');
+    expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('Everyone who reads this collection');
+    expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('Secure note');
+    fireEvent.click(screen.getByTestId(`vault.actions.${ITEM}.more`));
+    expect(within(screen.getByTestId(`vault.actions.${ITEM}.menu`)).queryByTestId('vault.item.reveal')).toBeNull();
+    fireEvent.change(select, { target: { value: `org:${t.org}` } });
+    expect(await screen.findByTestId('vault.empty')).toBeVisible();
+    expect(screen.getByTestId('vault.section')).toHaveAttribute('data-collection', 'org');
+    expect(hub.rows.size).toBe(1);
+    noSecret();
+  });
+
+  it('names collections in words before the names are read, and offers nothing to change where the user only reads', async () => {
+    const { t } = await page({
+      member: true,
+      seed: (h, w) =>
+        h
+          .add(ITEM, { scope: 'org', scopeId: w.org, author: w.ada, key: h.scopeKey('org', w.org, 1) })
+          .then(() => undefined),
+    });
+    await screen.findByTestId('vault.empty');
+    const select = screen.getByTestId('vault.collection');
+    expect(within(select).getByRole('option', { name: 'Organization An organization' })).toBeInTheDocument();
+    expect(within(select).getByRole('option', { name: 'Workgroup a workgroup' })).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: `org:${t.org}` } });
+    const card = await screen.findByTestId(`vault.item.${ITEM}`);
+    expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('only its writers');
+    expect(screen.queryByTestId('vault.add')).toBeNull();
+    expect(within(card).queryByTestId(`vault.actions.${ITEM}.more`)).toBeNull();
+    expect(within(card).queryByTestId('vault.item.edit')).toBeNull();
+  });
+
+  it('names an item that does not open with its code and offers only to revoke it', async () => {
+    const stranger = await actor('vault ui stranger');
+    await page({ seed: (h) => h.add(ITEM, { author: stranger }).then(() => undefined) });
+    const card = await screen.findByTestId(`vault.item.${ITEM}`);
+    expect(card).toHaveAttribute('data-status', 'unverifiable');
+    expect(within(card).getByRole('heading')).toHaveTextContent('Item that cannot be opened');
+    expect(within(card).getByTestId('vault.item.unverifiable')).toHaveAttribute('data-code', 'author_not_writer');
+    expect(within(card).queryByTestId('vault.item.edit')).toBeNull();
+    fireEvent.click(screen.getByTestId(`vault.actions.${ITEM}.more`));
+    const menu = screen.getByTestId(`vault.actions.${ITEM}.menu`);
+    expect(within(menu).queryByTestId('vault.item.reveal')).toBeNull();
+    expect(within(menu).queryByTestId('vault.item.vm')).toBeNull();
+    expect(within(menu).getByTestId('vault.item.revoke')).toBeVisible();
+  });
+
+  it('lists the first ten items and the rest on request', async () => {
+    await page({
+      seed: async (h) => {
+        for (let index = 0; index < 12; index += 1)
+          await h.add(`0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, {
+            body: { ...LOGIN, name: `Item ${index}` },
+          });
+      },
+    });
+    const list = await screen.findByTestId('vault.items');
+    expect(list.children).toHaveLength(10);
+    expect(screen.getByTestId('vault.more.toggle')).toHaveTextContent('Show all 12');
+    expect(screen.queryByTestId('vault.items-more')).toBeNull();
+    fireEvent.click(screen.getByTestId('vault.more.toggle'));
+    expect(screen.getByTestId('vault.items-more').children).toHaveLength(2);
+    noSecret();
+  });
+
+  it('reports a list that cannot be read and reads it again', async () => {
+    const { hub } = await page({
+      seed: async (h) => {
+        h.failList = new HubError('unavailable', 503);
+      },
+    });
+    expect(await screen.findByTestId('vault.failed')).toHaveAttribute('data-code', 'unavailable');
+    hub.failList = null;
+    await hub.add(ITEM2);
+    fireEvent.click(screen.getByTestId('vault.retry'));
+    expect(await screen.findByTestId(`vault.item.${ITEM2}`)).toBeVisible();
+  });
+
+  it('asks to sign in without a user', async () => {
+    const { t } = await vaultWorld();
+    const bare = { ...t, store: createStore() };
+    mount(bare as never, [{ path: '/s', element: <VaultSection /> }], '/s');
+    expect(screen.getByTestId('vault.signed-out')).toHaveTextContent('Sign in to see your vault.');
+  });
+
+  it('speaks German', async () => {
+    await page({ locale: 'de', seed: (h) => h.add(ITEM).then(() => undefined) });
+    const card = await screen.findByTestId(`vault.item.${ITEM}`);
+    expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('Anmeldung · Version 1');
+    expect(screen.getByTestId('vault.add')).toHaveTextContent('Eintrag hinzufügen');
+    await act(async () => undefined);
+  });
+});

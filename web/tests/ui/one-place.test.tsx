@@ -64,6 +64,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   DeviceCard: 'src/ui/screens/devices/DevicesScreen.tsx',
   TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',
+  // the agent vault (ADR-904 S1e): an item with its metadata and actions, only in the section "Agent vault"
+  VaultItem: 'src/ui/settings/sections/vault/VaultView.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */

@@ -1,0 +1,193 @@
+// The policy of a vault item (ADR-101 decision 4, ADR-904 decision 13): the workgroups whose tasks may use it, the tasks
+// (every task of those workgroups, or the named ones) and the tools (every tool, or the chosen ones). The hub decides
+// and checks again at every use: a personal item serves only the user's own tasks in workgroups of the user's private
+// organization where the user alone writes and no write release to support exists; a tool that reaches a work or test
+// VM needs the release for one task as well (`VaultVm`). A refusal is shown with its reason.
+import { useState } from 'react';
+import { requestErrorCode } from '../../../../core/requests/client';
+import {
+  CRED,
+  type Policy,
+  setPolicy,
+  TOOLS,
+  type VaultEntry,
+  type VaultTool,
+  VM_TOOLS,
+} from '../../../../core/vault/items';
+import { useI18n } from '../../../i18n';
+import { useAppEnv } from '../../../shell/context';
+import { useReleasable, WorkgroupLabel } from '../../ReleaseChoice';
+import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
+import { useReason } from '../github/reason';
+
+/** The task IDs of their text: one per line (or separated by spaces or commas). */
+export const idsOf = (text: string): string[] => text.split(/[\s,]+/).filter((id) => id !== '');
+
+/** The policy in words (the workgroups by name, the tasks by count, the tools by name). */
+export function PolicySummary({ policy }: { readonly policy: Policy }) {
+  const { t } = useI18n();
+  const releasable = useReleasable();
+  const format = (workgroup: string, org: string) => t('vault-view.workgroup', { workgroup, org });
+  return (
+    <div className="flex flex-col gap-1" data-testid="vault.policy.summary">
+      {policy.wgs.length === 0 ? (
+        <p>{t('vault-view.policy.nowhere')}</p>
+      ) : (
+        <>
+          <p>{t('vault-view.policy.wgs')}</p>
+          <ul className="ml-4 list-disc">
+            {policy.wgs.map((wg) => (
+              <li key={wg}>
+                <WorkgroupLabel org={releasable.get(wg)} wg={wg} format={format} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p>
+        {policy.tasks === null
+          ? t('vault-view.policy.every-task')
+          : t('vault-view.policy.tasks', { count: policy.tasks.length })}
+      </p>
+      <p>
+        {policy.tools === null
+          ? t('vault-view.policy.every-tool')
+          : t('vault-view.policy.tools', {
+              tools: policy.tools.map((tool) => t(`vault-view.tool.${tool}`)).join(', '),
+            })}
+      </p>
+    </div>
+  );
+}
+
+export function VaultPolicy({
+  item,
+  onSaved,
+  onClose,
+}: {
+  readonly item: VaultEntry;
+  readonly onSaved: () => void;
+  readonly onClose: () => void;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const reason = useReason();
+  const releasable = useReleasable();
+  const { policy } = item.meta;
+  const shown = [...new Set([...releasable.keys(), ...policy.wgs])];
+  const [wgs, setWgs] = useState<readonly string[]>(policy.wgs);
+  const [anyTask, setAnyTask] = useState(policy.tasks === null);
+  const [tasks, setTasks] = useState((policy.tasks ?? []).join('\n'));
+  const [anyTool, setAnyTool] = useState(policy.tools === null);
+  const [tools, setTools] = useState<readonly VaultTool[]>(policy.tools ?? []);
+  const [state, setState] = useState<{ kind: 'idle' | 'saving' } | { kind: 'error'; code: string }>({ kind: 'idle' });
+  const toggle = <T,>(list: readonly T[], value: T): T[] =>
+    list.includes(value) ? list.filter((other) => other !== value) : [...list, value];
+  const format = (workgroup: string, org: string) => t('vault-view.workgroup', { workgroup, org });
+  const save = async () => {
+    setState({ kind: 'saving' });
+    try {
+      await setPolicy(app.tasks, item.meta.id, {
+        wgs,
+        tasks: anyTask ? null : idsOf(tasks),
+        tools: anyTool ? null : tools,
+      });
+      onSaved();
+    } catch (error) {
+      setState({ kind: 'error', code: requestErrorCode(error) });
+    }
+  };
+  return (
+    <div className="flex flex-col gap-3 rounded border border-gray-200 p-3" data-testid="vault.policy">
+      {item.meta.scope === CRED && (
+        <p className="text-sm text-gray-700" data-testid="vault.policy.personal">
+          {t('vault-view.policy.personal')}
+        </p>
+      )}
+      <fieldset className="flex flex-col gap-1">
+        <legend className="font-medium">{t('vault-view.policy.wgs.label')}</legend>
+        {shown.length === 0 && <p data-testid="vault.policy.no-wgs">{t('vault-view.policy.no-wgs')}</p>}
+        {shown.map((wg) => (
+          <label key={wg} className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={wgs.includes(wg)}
+              onChange={() => setWgs(toggle(wgs, wg))}
+              data-testid={`vault.policy.wg.${wg}`}
+            />
+            <WorkgroupLabel org={releasable.get(wg)} wg={wg} format={format} />
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="flex flex-col gap-1">
+        <legend className="font-medium">{t('vault-view.policy.tasks.label')}</legend>
+        <label className="flex min-h-11 items-center gap-2">
+          <input
+            type="checkbox"
+            checked={anyTask}
+            onChange={() => setAnyTask(!anyTask)}
+            data-testid="vault.policy.any-task"
+          />
+          {t('vault-view.policy.every-task')}
+        </label>
+        {!anyTask && (
+          <label className="flex flex-col gap-1">
+            <span>{t('vault-view.policy.task-ids')}</span>
+            <textarea
+              className="min-h-20 rounded border border-gray-400 px-3 py-2 font-mono text-sm"
+              value={tasks}
+              onChange={(event) => setTasks(event.target.value)}
+              data-testid="vault.policy.tasks"
+            />
+          </label>
+        )}
+      </fieldset>
+      <fieldset className="flex flex-col gap-1">
+        <legend className="font-medium">{t('vault-view.policy.tools.label')}</legend>
+        <label className="flex min-h-11 items-center gap-2">
+          <input
+            type="checkbox"
+            checked={anyTool}
+            onChange={() => setAnyTool(!anyTool)}
+            data-testid="vault.policy.any-tool"
+          />
+          {t('vault-view.policy.every-tool')}
+        </label>
+        {!anyTool &&
+          TOOLS.map((tool) => (
+            <label key={tool} className="flex min-h-11 items-center gap-2">
+              <input
+                type="checkbox"
+                checked={tools.includes(tool)}
+                onChange={() => setTools(toggle(tools, tool))}
+                data-testid={`vault.policy.tool.${tool}`}
+              />
+              {t(`vault-view.tool.${tool}`)}
+              {VM_TOOLS.includes(tool) && (
+                <span className="text-sm text-gray-600">{t('vault-view.tool.needs-vm')}</span>
+              )}
+            </label>
+          ))}
+      </fieldset>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={PRIMARY}
+          disabled={state.kind === 'saving'}
+          onClick={() => void save()}
+          data-testid="vault.policy.save"
+        >
+          {t('vault-view.policy.save')}
+        </button>
+        <button type="button" className={BUTTON} onClick={onClose} data-testid="vault.policy.cancel">
+          {t('vault-view.cancel')}
+        </button>
+      </div>
+      {state.kind === 'error' && (
+        <p role="alert" data-testid="vault.policy.failed" data-code={state.code}>
+          {t('vault-view.save-failed', { reason: reason(state.code) })}
+        </p>
+      )}
+    </div>
+  );
+}
