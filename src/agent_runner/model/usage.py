@@ -50,6 +50,11 @@ A `provider` outside the catalog allow-list (the gateway flags `provider_outside
 `provider_outside_allowlist` (`counters`; 08-monitoring.md names no metric for it, so it is not exported); the request
 was not blocked.
 
+A record with `context_answered` (the session's first accepted request of the agent's own loop after a
+`context_overflow` or a restart of the guest's API process) also becomes the outbox audit `session.context_fact
+{fact: "answered", at}` (`agent_runner.sessions.journal.context_fact`, ADR-064 section 1a): the hub's
+`agent_hub.sessions.overflow` ends no session whose conversation fit again after its newest overflow.
+
 A record that cannot be turned into an item raises `JournalRecordInvalid` (skipped with a fact line by the journal
 loop).
 """
@@ -70,7 +75,7 @@ from agent_runner.guestlink.client import JournalRecord
 from agent_runner.model import access, limits, merge, operator, orders, retry, revocation, served
 from agent_runner.prompts import hub_queue
 from agent_runner.quota import after_limit
-from agent_runner.sessions.journal import MAX_COUNT, JournalRecordInvalid
+from agent_runner.sessions.journal import ANSWERED, MAX_COUNT, JournalRecordInvalid, context_fact
 from agent_runner.sessions.records import LocalSession
 
 USAGE_COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
@@ -205,6 +210,9 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     await merge.add(conn, journal.env, item)
     remembered.last[session.id] = (item["context_used_tokens"], item["context_window_tokens"])
     _foreign(journal.env, session, body.get("status"), body.get("model"))
+    if body.get("context_answered") is True:
+        # a fact for the hub (ADR-064 section 1a): the conversation fit again; the runner only carries it
+        await context_fact(journal, conn, session, ANSWERED, record)
     # the hub keeps the limits (ADR-818 section 6): the fact goes to it, and this device marks nothing
     await orders.observed(journal.env, conn, session.id, body, record.ts)
     # the provider's own time for a request it refused: the turn it ends is not continued before it while the session

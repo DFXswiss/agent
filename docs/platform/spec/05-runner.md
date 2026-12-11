@@ -1517,7 +1517,14 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
 - Fail closed (ADR-064, KOR-40; replaces the former fail-open): Claude Code itself goes on when a hook request fails
   (500/timeout), so the guest closes the path around it. The gateway forwards a `/v1/messages` request with tools
   (or `tool_choice`, `mcp_servers`) only during a turn the `UserPromptSubmit` hook confirmed (session `working`),
-  else `403` and `guest.error turn_unconfirmed`. A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
+  else `403` and `guest.error turn_unconfirmed` - except in the session's compaction window, between the `PreCompact`
+  and the `PostCompact` hook (ADR-064 section 1a), where such a request without `mcp_servers` goes out with
+  `tool_choice` `none` (OpenRouter: also `provider.require_parameters`) and its answer is passed on only without a
+  tool call (else `502`, fail closed). A provider answer that the prompt is too long is the fact `guest.error
+  context_overflow`, and the `usage` of the first accepted request of the agent's own loop after it (and after the
+  start of the API process) carries `context_answered`; the runner carries them, the compaction hooks and the turn ends
+  as the audit `session.context_fact`,
+  and the hub ends a session whose conversation stays too long (`agent_hub.sessions.overflow`). A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
   `StopFailure`: fault, failed control call, exception, answer later than the hook timeout) ends the session with
   `failed hook_unavailable` - except a `UserPromptSubmit` whose check never reached the control process (§5.1:
   `apisock.NOT_SENT`, nothing accepted, Claude Code has its `block`) and a `PreToolUse`, which gets its `deny`. Layer 1 denies and the layer 2 sandbox remain; the attack suite proves layer 2 alone
@@ -1893,7 +1900,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   otherwise `RESTART_LINE` and audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
   `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed`: `context_refused` with the
   reason `model_family`, ADR-791 - no checkpoint the hub holds and no cached one of a crossed session or of the other
-  family; a newer cached checkpoint of a healthy source is restored, as after a failed start). A start from a checkpoint that failed
+  family; a newer cached checkpoint of a healthy source is restored, as after a failed start; `context_overflow`:
+  `context_refused` with the reason `context_overflow`, ADR-064 section 1a - no checkpoint the hub holds, and on either
+  path no checkpoint, cached ones included, of a session the entry names in `overflowed_sessions` and no wait for its
+  final one: only such checkpoints there, a new conversation, `CONTEXT_OVERFLOW_LINE`). A start from a checkpoint that failed
   (`agent_start_failed` or `sandbox_failed` before the restored agent ran - also when the guest refused the request
   itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
