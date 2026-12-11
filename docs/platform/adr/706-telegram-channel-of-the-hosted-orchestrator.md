@@ -1,6 +1,6 @@
 # ADR-706: Telegram as a second channel of the hosted orchestrator's conversation – the user's own bot, explicitly linked accounts, text only, read and written by the executing device, the hub sees no content
 
-Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6); amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, and "typing…" while the orchestrator works (§5, §11)
+Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6); amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, and "typing…" while the orchestrator works (§5, §11); and a command menu with `/help` and `/status`, a receipt reaction on a prompt the orchestrator took and the reply context with a prompt (§12)
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner decides (see "Deviation from E-62 / ADR-538 (open owner decision)"); whether the channel agrees with E-57 (the business agent's daily mail as the only written exception to content-free messages to persons outside the platform) is open for the owner (see "What this amends")
@@ -43,7 +43,8 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
 
 ### 1. One conversation, two channels
 - Telegram is a second channel of the hosted orchestrator's existing conversation: a text from a linked Telegram account
-  becomes an ordinary `prompt` event of the orchestrator's task, and every assistant text of the orchestrator's main
+  becomes an ordinary `prompt` event of the orchestrator's task (but the bridge's own `/help` and `/status` alone, which
+  get a fixed text, §12; a reply carries the replied-to text with it, §12), and every assistant text of the orchestrator's main
   session is mirrored to every linked chat. There is no second session, no second task and no separate history: the
   web chat shows the Telegram prompts (marked "via Telegram") and the answers, Telegram shows the answers to web
   prompts as well.
@@ -303,7 +304,8 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   (`runner.telegram_notice`), after its first link.
 
 ### 6. Errors and status (metadata only)
-- Fixed texts (English, then German, in one message; the only texts the platform itself sends to a chat): only text
+- Fixed texts (English, then German, in one message; with the `/help` and `/status` texts of §12 the only texts the
+  platform itself sends to a chat): only text
   and voice messages the user writes or speaks reach the orchestrator (for a sticker, a location, an edit, a forwarded
   message, a video, an animation or any other message without text of a linked account, §1); the five texts of
   ADR-835 for files and voice messages (files are not accepted yet, the voice message is too large, too long, could
@@ -470,6 +472,36 @@ both under the MIT License, whose notices `telegram/markup.py` keeps for the cod
 - No hub contract, migration or record changes, and no added working permission (§8): the client's methods grow by
   `sendChatAction` only.
 
+### 12. Commands, receipts and reply context (amendment of 2026-12-10)
+The owner, 2026-12-10: the whole Telegram user experience of OpenClaw and nanobot is taken over, feature by feature,
+where no rule of the platform stands against it; what a rule stands against is an open decision of the owner (the
+inventory of pull request #907). This section takes over the parts that need no new right and no hub change:
+
+- **Command menu** (`setMyCommands`, `texts.COMMANDS`): `/status` and `/help`, for every language and in German, set by
+  the device that serves the owner after the hub took its status (§4), once per record version and start of the
+  owner's bridge; a failure is logged by its kind and not repeated for that version, except the bot's pause: while it
+  holds, and after a `429` (which sets it), the menu is not taken as set and the first pass after the pause sets it; a
+  `401` is `token_revoked`. `/start` is not listed: it carries the link code (§3).
+- **`/help` and `/status`** of a linked account, alone (`/help@<bot>` only for the record's username, as `/start`): a
+  fixed text in English and German, never a prompt; `/status` names the state of the orchestrator's session as the
+  serving device holds it - working on a turn, waiting for a message, paused (a message wakes it when it can be resumed), starting, or
+  not running (the fixed text of §6). With more text, or addressed to another bot, they are prompts like any text.
+  Strangers stay refused silently (§6).
+- **Receipt** (nanobot's `react_emoji`): a prompt or voice message the orchestrator took (`accepted`) gets the reaction
+  👀 on its message (`setMessageReaction`). When the mirror delivers a message to that chat (not one blocked or failed), the reactions of the
+  messages marked until then are owed to come off, and every pass of the mirror takes off what is owed - also after a
+  pass the bot's pause or a `429` ended, at the first pass after it. Best effort: a failure is logged by its kind and
+  not repeated, a `401` of taking one off is `token_revoked` (it stays owed for the next token); the marks live in the
+  daemon's memory, so after a restart a mark that was not taken off stays on its message.
+- **Reply context** (nanobot's `_extract_reply_context`, OpenClaw's quoted context): a prompt that replies to a message
+  carries the part the person quoted, else that message's text or caption, in one line `[Reply to …: …]` before its
+  text (line breaks made spaces, cut at 4096 characters; `[Reply to the orchestrator: …]` for the bot's message,
+  `[Reply to the bridge: …]` for one of the bridge's fixed texts, those of §6 and of this section). A reply to a forwarded message (`forward_origin`)
+  carries no context: another person wrote it, and §1 keeps it out. So nothing of another person reaches the
+  orchestrator.
+- The client's methods grow by `setMessageReaction` and `setMyCommands`; no hub contract, migration or record
+  changes, and no added working permission (§8).
+
 ## Security
 
 - **Zero knowledge kept.** The hub sees the kind `telegram_bot` with the record's metadata, the plaintext `bot_id`, the
@@ -539,7 +571,8 @@ both under the MIT License, whose notices `telegram/markup.py` keeps for the cod
 - Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` and `deleteWebhook` only - the last one only to
   remove a webhook set elsewhere, §6 -, closed error kinds; since [ADR-835](835-telegram-voice-messages-and-files.md)
   also `getFile` and the download of a linked account's voice message, whose audio the device carries in memory, for the
-  one hand-over only, to the orchestrator's guest, which transcribes it offline) and the bridge (a
+  one hand-over only, to the orchestrator's guest, which transcribes it offline; since §11 and §12 also
+  `sendChatAction`, `setMessageReaction` and `setMyCommands`) and the bridge (a
   reconcile step, the link, the inbound and the mirror; runner migration `0077_telegram`).
 - Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
 - Runner prompts: the sender line `VIA_TELEGRAM`.

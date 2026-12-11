@@ -4033,10 +4033,11 @@ transcribes it offline; the transcript becomes the prompt. The owner's options (
 until the central executor runs the bridge, at the latest until P6, with its package step added to ADR-538; B - hold
 back polling, sending and linking until the central executor exists and ship only the parts without the token.
 
-**Client** (`agent_runner.telegram.client`): only six Bot API methods - `getMe`, `getUpdates` (long polling; never a
+**Client** (`agent_runner.telegram.client`): only eight Bot API methods - `getMe`, `getUpdates` (long polling; never a
 webhook – the runner has no inbound port; it asks only for the update kinds `message` and `edited_message` - a
 `channel_post` would only be refused, and one that arrives anyway is), `sendMessage` (plain text, or for the mirror
-`parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`), `sendChatAction` (`typing` only, item 4),
+`parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`), `sendChatAction` (`typing` only, item 4), `setMessageReaction` (the receipt, ADR-706 §12),
+`setMyCommands` (the command menu, ADR-706 §12),
 `deleteWebhook` (`drop_pending_updates` false: only to remove
 a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835), `getFile` - and the
 download of a path `getFile` named (`GET <API>/file/bot<token>/<path>`, the path of plain segments only, read with a
@@ -4299,6 +4300,16 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    row not served or its record not confirmed and when the device stops serving the owner; the bot's pause sends none,
    a `429` sets the pause, a `401` is `token_revoked`, any other failure is logged by its kind (`typing_failed`) and
    the next renewal tries again.
+   Commands, receipts and reply context (ADR-706 §12): after the hub took its status, the poller sets the bot's
+   command menu (`setMyCommands`: `/status`, `/help`, the default and German) once per record version and start of
+   the owner's bridge (`bridge._command_menu`; a failure logged, a `429` the pause, a `401` `token_revoked`). A linked
+   account's `/help` or `/status` alone (`inbound.command`) is answered with a fixed text and never handed over;
+   `/status` reads the session's local state. A prompt or voice message the guest took gets the receipt 👀
+   (`setMessageReaction`, `receipts.mark`); when the mirror delivers a message to that chat (not one blocked or failed) the marks until then are
+   owed to come off (`receipts.answered`), and every pass takes off what is owed (`receipts.clear_owed`, also after a
+   pass the pause ended); best effort, the marks in the daemon's memory. A prompt that replies to a message carries the
+   quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096
+   characters; nothing for a forwarded message).
 5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
    of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
    `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,
