@@ -99,6 +99,7 @@ their vectors: [key model](../key-model.md)** (§11).
 | `k_body` **(new, KOR-48)** | `HKDF(ikm=WK_e, info=P‖"pr-link-body")`: the AES-256-GCM key of sealed pull-request link bodies (§4.11a) |
 | `k_conflict` **(new, ADR-608)** | `HKDF(ikm=WK_e, info=P‖"pr-notice-key")`: the HMAC key of the conflict key of a linked pull request (§4.11b) |
 | `k_notice` **(new, ADR-608)** | `HKDF(ikm=WK_e, info=P‖"pr-notice-body")`: the AES-256-GCM key of a sealed conflict notice (§4.11b) |
+| `k_monitor` **(new, ADR-940 P2)** | `HKDF(ikm=WK_e, info=P‖"monitor")`: the AES-256-GCM key of a monitor's sealed check versions, run results and states (§4.11c) |
 | `k_head` **(new, ADR-695)** | `HKDF(ikm=WK_e, info=P‖"pr-automerge-head")`: the HMAC key of the auto-merge head key of a linked pull request (§4.11b) |
 | `k_facts` **(new, ADR-695)** | `HKDF(ikm=WK_e, info=P‖"pr-automerge-facts")`: the HMAC key of the auto-merge facts key of a linked pull request (§4.11b) |
 | `k_att` **(new, ATT-01)** | `HKDF(ikm=WK_e, salt=salt (32 B random per object), info=P‖"attachment\0"‖object_id)`: the key of one attachment of a prompt (§4.14) |
@@ -549,6 +550,26 @@ the same way as the conflict key, each under its own key:
 The hub only compares them (an ordered merge is carried out only when the device reads the same `head_key` and
 `facts_key` right before the merge call); like the conflict key they are runner-only and have no reference in
 `agent_hub/crypto`.
+
+### 4.11c Sealed parts and hit digests of a monitor **(new, ADR-940 P2)**
+
+The hub stores a monitor's check versions, the result and the state of each run and never opens them
+(`agent_runner.monitor.seal`). The device that executes the operation or the run seals them under the newest epoch of
+the task's workgroup key it holds and opens them with the key of the epoch they name:
+
+- `k_monitor = HKDF(WK_e, info=P‖"monitor")`;
+- `sealed = "mon1"‖epoch (4 bytes, big endian)‖nonce12‖AES-256-GCM(k_monitor, canonical JSON, AAD)` with
+  `AAD = P‖"monitor\0"‖kind‖"\0"‖wg_id‖"\0"‖task_id‖"\0"‖epoch‖"\0"‖ref` (epoch in decimal; `kind` `check` with an
+  empty `ref`, `result` or `state` with the run ID as `ref`), so a part opens only for its kind, workgroup, task and
+  run; the plaintexts `{"interpreter", "salt", "script"}` (salt and script b64u), `{"hits", "note"}` and `{"state"}`;
+- the **key salt**: 32 random bytes drawn with the first check version and carried into every later one; it exists
+  only inside the sealed check;
+- `digest = b64u(HMAC-SHA-256(salt, "monitor-key\0"‖key))` and
+  `fingerprint = b64u(HMAC-SHA-256(salt, "monitor-hit\0"‖key‖"\0"‖severity‖"\0"‖text))` (UTF-8), computed by the guest
+  for a run's hits and by the device for `monitor.mute`: a reader of the hub cannot test a guessed key.
+
+Refused: bytes without the prefix or shorter than its header, or a key the device does not hold (`sealed_invalid`,
+`key_missing`). Like the conflict key the format is runner-only and has no reference in `agent_hub/crypto`.
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
