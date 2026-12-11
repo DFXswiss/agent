@@ -528,6 +528,102 @@ class Control:
         return self.answer
 
 
+class SlowJournal:
+    """A control process whose `journal.append` of one kind of record (`slow`; for `usage` only one that carries
+    `context_answered`) waits until the test lets it go (`release`), as an append over api.sock may take its time;
+    every append is recorded in the order it reached the journal, and `journaled[kind]` is set by each."""
+
+    def __init__(self, slow: str) -> None:
+        self.slow = slow
+        self.records: list[tuple[str, dict[str, Any]]] = []
+        self.entered, self.release = threading.Event(), threading.Event()
+        self.journaled = {"usage": threading.Event(), "guest.error": threading.Event()}
+
+    def append(self, kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
+        if kind == self.slow and (kind != "usage" or body.get("context_answered")) and not self.release.is_set():
+            self.entered.set()
+            assert self.release.wait(10)
+        self.records.append((kind, body))
+        self.journaled[kind].set()
+        return len(self.records)
+
+    def order(self) -> list[tuple[str, object]]:
+        return [(kind, body.get("context_answered", body.get("code"))) for kind, body in self.records]
+
+
+def test_an_answer_finishing_while_the_overflow_is_journaled_is_reported_after_it() -> None:
+    """Review finding (reproduced): the gateway cleared the session's answered mark, then journaled the overflow over
+    api.sock. An accepted request of the same session (a parallel subagent) finishing in that gap journaled its
+    `context_answered` before the overflow and set the mark again, so the first accepted request after the overflow
+    carried none and the hub could end a healthy session. Now the mark and its journal entry are one step: the request
+    waits until the overflow is journaled and then reports the answer after it."""
+    journal = SlowJournal("guest.error")
+    gateway = Gateway(cast(ApiClient, journal))
+    call = gateway_module._Call(SESSION_ID, DEEPSEEK, b"{}", record_usage=True, acts=True)
+    meter = UsageMeter(streaming=False)
+    gateway._usage(call, 200, 0, meter, outside=False)  # the session's first answer since the process started
+    overflow = threading.Thread(target=gateway._overflowed, args=(SESSION_ID,))
+    overflow.start()
+    assert journal.entered.wait(10)  # the overflow is being journaled right now
+    answer = threading.Thread(target=gateway._usage, args=(call, 200, 0, meter), kwargs={"outside": False})
+    journal.journaled["usage"].clear()
+    answer.start()
+    try:
+        assert not journal.journaled["usage"].wait(0.5)  # the answer waits for the overflow's journal entry
+    finally:
+        journal.release.set()
+    overflow.join(10)
+    answer.join(10)
+    gateway._usage(call, 200, 0, meter, outside=False)
+    assert journal.order() == [
+        ("usage", True),
+        ("guest.error", "context_overflow"),
+        ("usage", True),  # the first accepted request journaled after the overflow
+        ("usage", None),
+    ]
+
+
+def test_two_answers_at_once_report_the_answer_once() -> None:
+    """Two accepted requests of one session finish together while it is unmarked: both pass the check without the lock,
+    the one that takes the lock first reports the answer, and the other one finds the mark set under the lock and
+    journals its `usage` without it."""
+    journal = SlowJournal("none")
+    gateway = Gateway(cast(ApiClient, journal))
+    call = gateway_module._Call(SESSION_ID, DEEPSEEK, b"{}", record_usage=True, acts=True)
+    meter = UsageMeter(streaming=False)
+    with gateway._answered_lock:  # the other request holds the lock: this one has passed the check and waits
+        second = threading.Thread(target=gateway._usage, args=(call, 200, 0, meter), kwargs={"outside": False})
+        second.start()
+        time.sleep(0.2)
+        gateway._answered.add(SESSION_ID)  # what the first one did under the lock
+        journal.records.append(("usage", {"context_answered": True}))  # and journaled
+    second.join(10)
+    assert journal.order() == [("usage", True), ("usage", None)]
+
+
+def test_an_overflow_while_an_answer_is_journaled_is_reported_after_it() -> None:
+    """The other order: the session's first answer is being journaled (its mark already set) when the provider refuses
+    another request as too long. The overflow waits until that answer is journaled, so the journal does not show the
+    answer after the overflow it preceded, and the next accepted request reports the answer again."""
+    journal = SlowJournal("usage")
+    gateway = Gateway(cast(ApiClient, journal))
+    call = gateway_module._Call(SESSION_ID, DEEPSEEK, b"{}", record_usage=True, acts=True)
+    meter = UsageMeter(streaming=False)
+    answer = threading.Thread(target=gateway._usage, args=(call, 200, 0, meter), kwargs={"outside": False})
+    answer.start()
+    assert journal.entered.wait(10)  # the first answer is being journaled right now
+    overflow = threading.Thread(target=gateway._overflowed, args=(SESSION_ID,))
+    overflow.start()
+    try:
+        assert not journal.journaled["guest.error"].wait(0.5)  # the overflow waits for the answer's journal entry
+    finally:
+        journal.release.set()
+    answer.join(10)
+    overflow.join(10)
+    gateway._usage(call, 200, 0, meter, outside=False)
+    assert journal.order() == [("usage", True), ("guest.error", "context_overflow"), ("usage", True)]
+
+
 @pytest.mark.parametrize(
     ("answer", "found"),
     [

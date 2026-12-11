@@ -55,7 +55,7 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    whose message says the prompt is too long for the model's context window (``overflow_of``) is journaled as the fact
    ``guest.error context_overflow``; the hub decides what follows (``agent_hub.sessions.overflow``). The first
    accepted request of the agent's own loop after it - and after the process started - carries
-   ``context_answered: true`` in its ``usage`` (``_first_answer``): the conversation fit again.
+   ``context_answered: true`` in its ``usage`` (``_journal_usage``): the conversation fit again.
 
 ``count_tokens`` goes the same way but writes no ``usage`` (it bills nothing and would distort the context figure of
 the latest request, 05 §10.4). ``HEAD|GET /model/api/hello`` answers 200 locally without a token. Every other path under
@@ -579,7 +579,7 @@ class Gateway:
         self._answered_lock = threading.Lock()
         self._answered: set[str] = set()
         """Sessions whose agent got an answer since this process started and since their last ``context_overflow``
-        (``_first_answer``)."""
+        (``_journal_usage``, ``_overflowed``)."""
         self.sleep = sleep
         self.monotonic = monotonic
 
@@ -881,24 +881,37 @@ class Gateway:
         if charge is not None and stream.call.record_usage and MODEL_ID_RE.fullmatch(stream.call.model):
             self.store.journaled(charge, seq)
         if stream.meter.overflow and stream.upstream.status >= 400:
-            # a fact for the runner and the hub (ADR-064 section 1a, `agent_hub.sessions.overflow`); nothing is decided
-            with self._answered_lock:
-                self._answered.discard(stream.call.session_id)
-            self._append("guest.error", {"code": "context_overflow"}, stream.call.session_id)
+            self._overflowed(stream.call.session_id)
 
-    def _first_answer(self, call: _Call, status: int) -> bool:
-        """The provider accepted a request of the agent's own loop (``acts``, outside the compaction window: a side
-        request without tools is no sign that the conversation fits, and a compaction reports its end itself), and it
-        is the session's first since this process started or since its last ``context_overflow``: the fact
-        ``usage.context_answered`` for the hub (ADR-064 section 1a), at most once per overflow and process start, so
-        the journal carries no more than that."""
-        if not 200 <= status < 300 or not call.acts or call.window:
-            return False
+    def _overflowed(self, session_id: str) -> None:
+        """The fact ``guest.error context_overflow`` for the runner and the hub (ADR-064 section 1a,
+        ``agent_hub.sessions.overflow``; nothing is decided here). The session's answered mark is cleared and the fact
+        journaled in one step under ``_answered_lock``, so no ``usage.context_answered`` of the session can reach the
+        journal between them (``_usage``): the journal's order is the order of these decisions."""
         with self._answered_lock:
-            if call.session_id in self._answered:
-                return False
-            self._answered.add(call.session_id)
-            return True
+            self._answered.discard(session_id)
+            self._append("guest.error", {"code": "context_overflow"}, session_id)
+
+    @staticmethod
+    def _answers(call: _Call, status: int) -> bool:
+        """The provider accepted a request of the agent's own loop (``acts``, outside the compaction window: a side
+        request without tools is no sign that the conversation fits, and a compaction reports its end itself)."""
+        return 200 <= status < 300 and call.acts and not call.window
+
+    def _journal_usage(self, call: _Call, status: int, body: dict[str, Any]) -> int | None:
+        """Journal ``usage``. The session's first accepted request of the agent's own loop since this process started
+        or since its last ``context_overflow`` carries ``context_answered`` (ADR-064 section 1a; at most once per
+        overflow and process start, so the journal carries no more than that): its mark is set and its ``usage``
+        journaled in one step under ``_answered_lock``, as ``_overflowed`` clears the mark and journals the overflow,
+        so the journal shows the two in the order they were decided. A session already marked journals without the
+        lock: should an overflow clear the mark meanwhile, the session's next accepted request carries it."""
+        session_id = call.session_id
+        if self._answers(call, status) and session_id not in self._answered:
+            with self._answered_lock:
+                if session_id not in self._answered:
+                    self._answered.add(session_id)
+                    return self._append("usage", {**body, "context_answered": True}, session_id)
+        return self._append("usage", body, session_id)
 
     def _usage(self, call: _Call, status: int, response_bytes: int, meter: UsageMeter, *, outside: bool) -> int | None:
         """Journal ``usage``; its ``seq``, or None when nothing was journaled."""
@@ -925,9 +938,7 @@ class Gateway:
             body["cost_usd"] = meter.cost
         if meter.refusal is not None and status >= 400:
             body["refusal"] = meter.refusal
-        if self._first_answer(call, status):
-            body["context_answered"] = True
-        return self._append("usage", body, call.session_id)
+        return self._journal_usage(call, status, body)
 
     def _append(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:
         try:

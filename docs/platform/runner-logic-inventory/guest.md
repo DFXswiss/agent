@@ -263,7 +263,7 @@
 - risk: low
 
 ### GU-10  The daily budget is decided from the guest's own estimate
-- where: `src/agent_guest/catalog.py` `ModelPolicy.within_budget` (47); `src/agent_guest/gateway_credentials.py` `_renewed` (177), `CredentialStore.charge` (208); `src/agent_guest/gateway.py` `Gateway._admit` (749), `_drain` (957)
+- where: `src/agent_guest/catalog.py` `ModelPolicy.within_budget` (47); `src/agent_guest/gateway_credentials.py` `_renewed` (177), `CredentialStore.charge` (208); `src/agent_guest/gateway.py` `Gateway._admit` (749), `_drain` (968)
 - names: `agent_guest.catalog:ModelPolicy.within_budget`, `agent_guest.catalog:Budget`, `agent_guest.gateway_credentials:_renewed`, `agent_guest.gateway_credentials:CredentialStore.charge`, `agent_guest.gateway_credentials:CredentialStore.journaled`, `agent_guest.gateway_credentials:MAX_CHARGES`, `agent_guest.gateway:_drain`
 - kind: estimate, measure-decide, admit, local-state
 - decides: whether the organization's daily budget is used up (`429 budget_exceeded`), from `spent_usd` of the last provisioning plus the cost this API process observed since, with a carry rule across renewals; and that an abandoned platform answer is read to its end so its cost counts.
