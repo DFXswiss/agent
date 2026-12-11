@@ -11,8 +11,9 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   `operations`, `drivers`, `settings` (a JSON schema; catalogue v1 admits only the empty closed object), `needs`
   (`modes`, `prerequisites` of [15-prerequisites.md](15-prerequisites.md)), `accesses` (D1–D9 of ADR-098 §7),
   `passes_on` (a session of a task with the mode may pass it on to the tasks it creates), `test`.
-- Catalogue v1: `test` only. The hub lists an entry with `test: true` only with `AGENT_HUB_MODES_TEST=1` (03-api.md
-  §2); E2E and development set it, production does not.
+- Catalogue: `test` and `coordinator` (ADR-840, section 7 below). The
+  hub lists an entry with `test: true` only with `AGENT_HUB_MODES_TEST=1` (03-api.md §2); E2E and development set it,
+  production does not. `coordinator` (`test: false`) is listed by every hub.
 - Hub and runner keep copies (`agent_hub.modes.catalog`); a test holds them equal to the contract. A new mode or a new
   version never switches anything on.
 - `GET /v1/modes` lists each entry with `needs_all` (`contracts/modes/mode.json#/$defs/listed`): every mode it needs,
@@ -91,13 +92,46 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   while the device's verified log still gives the chooser `wg:write` on the session's workgroup
   (`credentials.acting.still_acting`); otherwise the driver holds the mode - no step, no operation, no wake, its state
   unchanged - until the hub's switch-off (`chooser_left`, section 2) reaches the device.
+- What a step sees (`agent_runner.modes.steps.Current`, ADR-840 section 2): the driver's state, the time of the pass,
+  `turn_ended` (the task's main session is `idle` or `suspended`), the task's operations of the types the driver
+  `watches` (at most 100 per type, newest first, from `runner.operation`) and, for a driver with `pulls`, the task's
+  pull requests (`results.task_pulls`: this device's, and when it knows none the hub's registration of another
+  device; read before the step's transaction, only when the step is due). A step that changes nothing but names a
+  delay keeps the time of its next step without a report.
 - Drivers run no repository code and start no process (a structural test); repository code runs only as `test.run` in
   a fresh VM.
 - The test driver requests `github.list_identities` once and wakes the session with it.
 
-## 7. Open
+## 7. The mode `coordinator`
+
+Design: ADR-840 (https://github.com/DFXswiss/agent/pull/840). The driver `agent_runner.modes.coordinator` sequences
+the task's pull request (the one with the highest number) with operations of the task's main session and the chooser
+as acting user:
+
+- Steps `start`, `observe`, `review_1`, `review_2`, `checks`, `done`, `fixing`, `conflict`, `asked`, `closed`;
+  counters `epoch`, `since`, `rounds`, `retries` (ADR-840 section 3). Constants: a read every 180 s (every hour in
+  `done`, `asked` and `closed`), a review run waits 4 h for its verdict and is started once more, a wake waits 2 h for a
+  push, checks 6 h, at most 10 rounds of findings and red checks.
+- It decides on the newest `github.get_pull_request` `brief` requested after the task's last `github.push` or
+  `github.rebase` finished (its `checks.state` is the state of the head's checks), and acts on the session's work only
+  once the turn has ended; review runs are followed whatever the session does. It requests no read while one is on its
+  way, and asks the person after 5 failed reads in a row.
+- A review run is a `subagent.request` without a profile, purpose `coordinator run <n> <repo>#<number> <first 12
+  digits of the head>`, with a fixed prompt: review against `CONTRIBUTING.md` and `REVIEW.md` at the base revision,
+  change nothing, post the A38 review comment of run 1 or 2 and give `review.verdict` for exactly that head. Its
+  verdict is the child's on that head in the newest `github.list_reviews`; its child is stopped with `subagent.stop`
+  when the run is over.
+- Wakes: a fresh `github.list_reviews` (a rejected run), a fresh `github.get_pull_request` (checks failed or green),
+  `github.merge_base` (GitHub reports a conflict). `human.question` with a fixed text names the pull request and the
+  reason when the round limit is reached or nothing moves.
+- Brief: "Working mode: coordinator" of `images/harness/RULES.md`.
+
+## 8. Open
 
 - Mode settings (sealed under the workgroup key) – with the first mode that has settings.
 - A guest feature flag for `task.mode` on older goldens (they refuse the unknown type locally).
 - Sealed driver events beside the metadata state – with the first driver that needs content.
 - D7 and D9 of ADR-098 §7 stay open decisions of the owner; nothing of this package depends on them.
+- The rest of the mode `coordinator` (ADR-840, section "Open"): pickup of issues, mentions and orders, preconditions,
+  the duplicate check across tasks, the assessment before the round limit, conflict mandates, leaving draft without a
+  guard.

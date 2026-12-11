@@ -3,8 +3,9 @@
 A **driver** is the deterministic part of a mode: platform code in the runner of the device that serves the task. It
 watches, advances a step machine and requests the same operations a session would; it never runs a model in place of
 the session and never runs repository code (everything that executes repository code is a `test.run` in a fresh VM;
-a structural test keeps this package free of process and shell calls). `DRIVERS` maps a mode to its driver; catalogue
-v1 has only the driver of the test mode (`TestDriver`).
+a structural test keeps this package free of process and shell calls). `DRIVERS` maps a mode to its driver: the test
+mode's (`TestDriver`) and the coordinator's (`modes.coordinator`, ADR-840). What a step sees and returns is kept in
+`modes.steps`.
 
 `run_once(context)` (reconcile step `mode_drivers`) works every mode of the stored section (`state.listed`) that has a
 driver and a live main session of its task on this device, one step each when it is due:
@@ -20,7 +21,12 @@ driver and a live main session of its task on this device, one step each when it
    of the budget of the GitHub identity it acts for (`Budget`: `BUDGET_PER_HOUR` per identity and hour, shared by
    every driver of the device); without a unit the step waits for the next window.
 3. **Step**: `driver.step(current)` returns the next `Step`: the new step name and counters, the delay until its next
-   step (None: none until the mode changes), the operations to request and whether to wake the session.
+   step (None: none until the mode changes), the operations to request and whether to wake the session. `current`
+   carries the time of the pass, `turn_ended` (the main session is `idle` or `suspended`), the task's operations of the
+   types the driver `watches` (`_records`: at most `RECORDS_PER_TYPE` per type, newest first) and, for a driver with
+   `pulls`, the task's pull requests (`_pulls`, `results.task_pulls`: this device's, and when it knows none the hub's
+   registration of another device - read before the step's transaction and only when the step is due). A step that
+   changes nothing but names a delay keeps the time of its next step, without a report.
 4. **Operations**: every request is recorded as an operation of the task's main session in state `received` with the
    chooser of the mode as acting user (for the audit only; the operation acts with the task's access, ADR-636) and goes
    through the ordinary pipeline - formal checks, pre-checks, registration at the hub, audit, execution, result.
@@ -42,7 +48,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol
+from typing import Any
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
@@ -52,8 +58,11 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.modes import state
+from agent_runner.modes.coordinator import CoordinatorDriver
 from agent_runner.modes.state import TaskMode
+from agent_runner.modes.steps import START, TURN_ENDED, Current, Driver, Record, Step
 from agent_runner.operations import records as operations
+from agent_runner.operations import results
 from agent_runner.operations.journal import CHANNEL
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
@@ -65,7 +74,6 @@ from agent_runner.sessions.records import LocalSession, time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
-START = "start"
 BUDGET_PER_HOUR = 600
 """Requests per GitHub identity and hour for all drivers of the device (GitHub allows 5000; sessions keep the rest)."""
 WINDOW = timedelta(hours=1)
@@ -85,40 +93,13 @@ def wake_id(ref: str) -> str:
 
 
 @dataclass(frozen=True)
-class Current:
-    """What a driver step sees: the task, the mode, its chooser and the driver's state."""
-
-    task_id: str
-    mode: str
-    chosen_by: str
-    step: str
-    counters: Mapping[str, int]
-
-
-@dataclass(frozen=True)
-class Step:
-    """The outcome of one step (module docstring, step 3)."""
-
-    step: str
-    counters: Mapping[str, int]
-    next_in: float | None
-    requests: Sequence[tuple[str, Mapping[str, Any]]] = ()
-    wake: bool = False
-
-
-class Driver(Protocol):
-    @property
-    def reads_github(self) -> bool: ...
-
-    async def step(self, current: Current) -> Step: ...
-
-
-@dataclass(frozen=True)
 class TestDriver:
     """The driver of the test mode: one step that requests a read without side effects (the GitHub identities the
     session may use) and wakes the session with it; then it rests until the mode changes."""
 
     reads_github: bool = False
+    watches: frozenset[str] = frozenset()
+    pulls: bool = False
 
     async def step(self, current: Current) -> Step:
         if current.step != START:
@@ -127,7 +108,9 @@ class TestDriver:
         return Step("woken", {"runs": runs}, None, (("github.list_identities", {}),), wake=True)
 
 
-DRIVERS: Mapping[str, Driver] = {"test": TestDriver()}
+DRIVERS: Mapping[str, Driver] = {"test": TestDriver(), "coordinator": CoordinatorDriver()}
+RECORDS_PER_TYPE = 100
+"""The newest records per watched operation type a step sees (module docstring, step 3)."""
 
 
 @dataclass
@@ -183,6 +166,20 @@ async def _current(conn: AsyncConnection[Any], mode: TaskMode) -> tuple[str, dic
         dict(counters) if isinstance(counters, Mapping) else {},
         datetime.fromisoformat(next_at) if isinstance(next_at, str) else None,
     )
+
+
+async def _records(conn: AsyncConnection[Any], task_id: str, watches: frozenset[str]) -> list[Record]:
+    """The task's operations of the watched types, at most `RECORDS_PER_TYPE` of each type, newest first (module
+    docstring, step 3); none for a driver that watches nothing."""
+    if not watches:
+        return []
+    cursor = await conn.execute(
+        "SELECT id::text, type, state, params, result, created_at, updated_at FROM (SELECT *, row_number() OVER"
+        " (PARTITION BY type ORDER BY created_at DESC, id DESC) AS place FROM runner.operation WHERE task_id = %s"
+        " AND type = ANY(%s::text[])) AS watched WHERE place <= %s ORDER BY created_at DESC, id DESC",
+        (task_id, sorted(watches), RECORDS_PER_TYPE),
+    )
+    return [Record(*row) for row in await cursor.fetchall()]
 
 
 async def request(conn: AsyncConnection[Any], session: LocalSession, chooser: str, op_type: str, params: Any) -> str:
@@ -321,7 +318,34 @@ async def run_once(context: Any, *, now: datetime | None = None, budget: Budget 
     return taken
 
 
+async def _due(context: Any, mode: TaskMode, at: datetime) -> LocalSession | None:
+    """The task's main session when a step of the mode is due at `at`, else None."""
+    async with store_session(context.pool) as conn:
+        _step, _counters, next_at = await _current(conn, mode)
+        session = await _main_session(conn, mode.task_id)
+    return session if next_at is None or next_at <= at else None
+
+
+async def _pulls(context: Any, session: LocalSession) -> frozenset[tuple[str, int]]:
+    """The task's pull requests (`results.task_pulls`, module docstring step 3): this device's, and when it knows none,
+    those the hub registered for the task on another device; none without the sync runtime."""
+    sync = runtime(context)
+    if sync is None:
+        return frozenset()
+    task, wg, key = session.task_id, session.wg_id, sync.storage_key
+    found = await results.task_pulls(context, context.pool, task, wg_id=wg, storage_key=key)
+    if not found:
+        found = await results.task_pulls(context, context.pool, task, wg_id=wg, storage_key=key, hub=True)
+    return frozenset(found)
+
+
 async def _one(context: Any, mode: TaskMode, driver: Driver, at: datetime, budget: Budget) -> bool:
+    pulls: frozenset[tuple[str, int]] = frozenset()
+    if driver.pulls:  # read before the step's transaction: it may ask the hub (module docstring, step 3)
+        due = await _due(context, mode, at)
+        if due is None:
+            return False
+        pulls = await _pulls(context, due)
     async with store_session(context.pool) as conn, conn.transaction():
         step_name, counters, next_at = await _current(conn, mode)
         session = await _main_session(conn, mode.task_id)
@@ -334,8 +358,23 @@ async def _one(context: Any, mode: TaskMode, driver: Driver, at: datetime, budge
             if waiting is not None:
                 await _save(conn, mode, step=step_name, counters=counters, next_at=waiting, at=at)
                 return False
-        outcome = await driver.step(Current(mode.task_id, mode.mode, mode.chosen_by, step_name, counters))
+        watched = await _records(conn, mode.task_id, driver.watches)
+        current = Current(
+            mode.task_id,
+            mode.mode,
+            mode.chosen_by,
+            step_name,
+            counters,
+            at=at,
+            turn_ended=session.state in TURN_ENDED,
+            records=watched,
+            pulls=pulls,
+        )
+        outcome = await driver.step(current)
         if outcome.step == step_name and dict(outcome.counters) == counters and not outcome.requests:
+            if outcome.next_in is not None:  # a driver that rests keeps the time of its next look (no report)
+                look = at + timedelta(seconds=outcome.next_in)
+                await _save(conn, mode, step=step_name, counters=counters, next_at=look, at=at)
             return False
         refs = [await request(conn, session, mode.chosen_by, op_type, params) for op_type, params in outcome.requests]
         later = None if outcome.next_in is None else at + timedelta(seconds=outcome.next_in)

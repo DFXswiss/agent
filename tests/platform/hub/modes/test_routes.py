@@ -74,10 +74,11 @@ def test_the_catalogue_lists_the_test_mode_only_where_configured(ops: Ops) -> No
     response = ops.scene.reader.browser.get("/v1/modes")
     assert response.status_code == 200, response.text
     assert response.json() == {"modes": catalog.offered(True)}
-    assert [entry["name"] for entry in response.json()["modes"]] == ["test"]
+    assert [entry["name"] for entry in response.json()["modes"]] == ["test", "coordinator"]
     state = ops.hub.app.state
     state.hub = replace(state.hub, config=replace(state.hub.config, modes_test=False))
-    assert ops.scene.reader.browser.get("/v1/modes").json() == {"modes": []}
+    assert ops.scene.reader.browser.get("/v1/modes").json() == {"modes": catalog.offered(False)}
+    assert [entry["name"] for entry in catalog.offered(False)] == ["coordinator"]
     task, _session = ops.session()
     assert _put(ops, task).status_code == 404
 

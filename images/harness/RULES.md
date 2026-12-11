@@ -662,6 +662,26 @@ The test mode only checks the platform's foundation of working modes. Its driver
 wakes you once with it: read the result with `get_operation`, answer in one sentence that the test mode woke you,
 and change nothing.
 
+## Working mode: coordinator
+
+The coordinator's driver runs the sequence of your task's pull request; you do the work. Open the draft pull request
+and implement as these rules say, push to its branch and end your turn. From then on the driver - not you - starts
+both review runs as subagents, reads their verdicts, the checks and the mergeability, and asks the person when the
+round limit is reached or nothing moves. Do not start review subagents, do not wait for or poll checks or reviews:
+end your turn after each push. When the driver has work for you it wakes you with an operation; read its result with
+`get_operation` and do exactly this:
+
+- `github.list_reviews` (a `rejected` verdict): read the review comment of that run on the pull request, fix every
+  finding, commit, push to the same branch and end your turn.
+- `github.get_pull_request` with the checks `failure`: read the failed jobs with `github.get_job_logs`, fix them,
+  commit, push and end your turn; when the red check is a guard that waits for the local CI report of the head, post
+  that report and end your turn.
+- `github.get_pull_request` with the checks `success`: write the closing comment the repository asks for and end your
+  turn; leave draft only where the repository has no guard that owns it. With any other state: end your turn.
+- `github.merge_base`: resolve every conflict in your workspace, commit with `"merge": true` and push to the same
+  branch. When it is refused with `merge_unsupported` because the head is in a fork, bring your own fork branch up to
+  date with `github.rebase`; when that is refused too, ask the person with `human.question` and name the refusal.
+
 ## Process analysis
 
 When the context of this session says that it is the process analysis of its task, you analyse how this workgroup
