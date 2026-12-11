@@ -94,8 +94,8 @@ The **kind** of a comment comes first:
   reads nothing around the block, so the gate keeps that text in the shape `agent a38 run` writes - `EN:`, title,
   one sentence, `DE:`, title, one sentence, everything else in `<details>` - and refuses review results in it like
   in any text: a report block does not carry a comment past the rules.
-- A text that is shaped like an A38 review comment (its titles `First review with <review session>` / `Second review
-  with <review session>` and German counterparts, its status line `Ready after N review passes.`, or its lane lines), or that
+- A text that is shaped like an A38 review comment (its titles `First review with <model>` / `Second review
+  with <model>` and German counterparts, its status line `Ready after N review passes.`, or its lane lines), or that
   reports a review result, without the machine block. A review result is a result (`no defects`, `3 findings`,
   `defects = 0`, `approved`, `passed`, `keine Mängel`) that belongs to the review run(s) named right before it
   (`Review 1: no defects`, `Review 2 (Model B): no defects`, `Review 1 and Review 2 found no defects`, `Reviews 1 and
