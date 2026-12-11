@@ -23,6 +23,11 @@
 -- task's category in the workflow of its topic becomes NULL, the resolution is cleared when the task is not
 -- completed, and `status_at` is set on insert and on every status change the statement did not time itself.
 --
+-- A status that goes hands its tasks over, at most 2000 tasks per transaction: an archived status keeps who archived
+-- it and the status that takes over (`archived_by`, `move_to`; NULL: the default status of its category), a topic
+-- the mapping of its last change of workflow (`mapping`: status of the old workflow -> status of the new one or
+-- null), so the job `workflows.moves` finishes what the request left, also after a restart.
+--
 -- Nothing is deleted (rule E-66): workflows, statuses, transitions and resolutions are archived (`archived_at`), and
 -- every overwritten value is kept in `hub.row_history`. Every change is additive: the previous hub code starts on
 -- this schema, ignores the new tables and columns, and its writes of `task.status` leave a valid row.
@@ -47,6 +52,8 @@ CREATE TABLE hub.workflow_status (
   position         integer     NOT NULL CHECK (position >= 0),
   category_default boolean     NOT NULL DEFAULT false,
   archived_at      timestamptz NULL,
+  archived_by      uuid        NULL,
+  move_to          uuid        NULL REFERENCES hub.workflow_status (id),
   CONSTRAINT workflow_status_default_live CHECK (NOT (category_default AND archived_at IS NOT NULL))
 );
 CREATE UNIQUE INDEX workflow_status_default ON hub.workflow_status (workflow_id, category) WHERE category_default;
@@ -81,6 +88,7 @@ CREATE TABLE hub.topic_workflow (
   topic_id    uuid        PRIMARY KEY,
   org_id      uuid        NOT NULL,
   workflow_id uuid        NULL REFERENCES hub.workflow (id),
+  mapping     jsonb       NOT NULL DEFAULT '{{}}' CHECK (jsonb_typeof(mapping) = 'object'),
   updated_by  uuid        NOT NULL,
   updated_at  timestamptz NOT NULL
 );

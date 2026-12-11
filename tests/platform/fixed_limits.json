@@ -51,6 +51,7 @@
    "VERSION_MAX": "integer"
   },
   "src/agent_hub/workflows/store.py": {
+   "MOVE_MAX": "answer",
    "POSITION_MAX": "integer",
    "TOPICS_MAX": "page"
   },

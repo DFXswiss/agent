@@ -869,13 +869,19 @@ request for an archived workflow is `409 conflict` with `archived`; an ID stored
 organization is `409 id_conflict`. Everything else out of form is `400 request_invalid` with its pointer.
 
 **A status that goes** (ADR-906 §1; §12, invariant 1, the container rule). A request that archives a status may name
-`move_to`, a live status of the same category; else the default status of the category takes over. In the same
-transaction the hub moves every task that holds the status - also the tasks the admin cannot read or write - and
-archives the live transitions from and to it. A topic given another workflow hands its tasks over the same way:
-`mapping` names the status that takes over, a status it does not name is taken over by the default status of its
-category. Each moved task gets one audit row `task.fields` `{status_id, from_status_id, cause}` (`cause`
-`status_archived` or `workflow_change`) with the admin as its actor, and its `task` frame. The answer names no task
-and no number of tasks. A task's category never changes by configuration.
+`move_to`, a live status of the same category; else the default status of the category takes over. The hub stores
+who takes over with the archived status, archives the live transitions from and to it in the same transaction and
+moves the tasks that hold it - also the tasks the admin cannot read or write. A topic given another workflow hands
+its tasks over the same way: `mapping`, stored with the topic, names the status that takes over, a status it does not
+name is taken over by the default status of its category. **A move is bounded:** one transaction moves at most 2000
+tasks. The request moves its share; the hub job `workflows.moves` (every 5 s, at most five steps of 2000 tasks per
+pass, each step its own transaction) moves the rest from what the rows store, also after a restart and whatever the
+feature switch says. Until its step a task still names the status that went - an archived status, or a status of the
+topic's former workflow -, which takes no new task; a target that is no live status of the same category any more
+when the step runs is the default status. Each moved task gets one audit row `task.fields` `{status_id,
+from_status_id, cause}` (`cause` `status_archived` or `workflow_change`) with the admin of the change as its actor,
+and its `task` frame. The answer names no task and no number of tasks. A task's category never changes by
+configuration.
 
 **Bounds.** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization
 (`413 quota_exceeded`, `detail.quota` scope `org`); 30 live statuses and 200 live transitions per workflow

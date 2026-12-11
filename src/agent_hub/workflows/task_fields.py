@@ -4,7 +4,9 @@
 Both belong to the feature `work_management` and are written after the status change of their request
 (`after_status`): the trigger of the task's row judges them against the category the row has. What they mean and how
 a status change is checked is `agent_hub.workflows.status`, which settles them before they are stored; `status_id`
-is checked there against the workflow of the task's topic.
+is checked there against the workflow of the task's topic. A change of either tells the task's watchers (`notifies`,
+ADR-906 section 9): the package that adds a field marks it, the package of the notifications (WM-16a) reads the mark
+and names the kind of a status change.
 """
 
 from __future__ import annotations
@@ -32,6 +34,8 @@ def _resolution(connection: Connection, task: TaskRow, resolution: UUID | None, 
 
 
 FIELDS = {
-    "status_id": TaskField(parse=optional_id, feature=WORK_MANAGEMENT, after_status=True),
-    "resolution_id": TaskField(parse=optional_id, check=_resolution, feature=WORK_MANAGEMENT, after_status=True),
+    "status_id": TaskField(parse=optional_id, feature=WORK_MANAGEMENT, after_status=True, notifies=True),
+    "resolution_id": TaskField(
+        parse=optional_id, check=_resolution, feature=WORK_MANAGEMENT, after_status=True, notifies=True
+    ),
 }

@@ -183,10 +183,15 @@ the contract changes `contracts/changes/WM-02.md`).
   satisfy it in the same request, which the transitions read answers.
 - **Rights** (D-906-2, by its recommendation): org:admin configures, org:member reads; the two event kinds are an
   admin's. **The hub's own status changes** (D-906-10, by its recommendation (a)) pass no transition and no condition.
-- **A status that goes is handled in the request that removes it,** in one transaction: the tasks are moved, audited
-  one by one (`task.fields` with `cause`) and their frames sent; the answer names no task and no number. A request over
-  a status that very many tasks hold therefore takes as long as its audit rows take; moving them by a job with a
-  pending state is the alternative if that proves too slow, and needs no change of stored data.
+- **A status that goes: the request moves its share, a job the rest.** This section says that the hub "then moves
+  every task concerned"; it names neither a job nor a pending state, and this package settles how. Moving a task costs
+  an audit row and a frame (measured: about 1 ms per task), so one transaction moves at most 2000 tasks. The request
+  that archives a status or gives a topic another workflow stores who takes over (with the archived status; the
+  mapping with the topic), archives the transitions and moves at most 2000 tasks; the hub job `workflows.moves` moves
+  the rest in steps of the same size, each its own transaction, from the stored rows - also after a restart, and
+  whatever the switch says (invariant 10). There is no pending state that refuses anything: until its step a task
+  names the status that went, which takes no new task and is answered with the workflow's archived statuses; its
+  category is unchanged, so the row is valid at every moment. The answer names no task and no number (invariant 2).
 - **Bounds:** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization, 30 live and
   100 stored statuses and 200 live and 400 stored transitions per workflow, 8 conditions per transition. The largest
   `workflow.profile` - a name, 100 status names and 400 transition names of 60 characters - stays below the event
@@ -195,8 +200,8 @@ the contract changes `contracts/changes/WM-02.md`).
   (WM-19), the status control of the task page (WM-08), the lozenge (WM-06), table columns, groups, history entries
   and import columns of the new fields (WM-25), a board's and a rule's own handling of a status that goes (WM-05,
   WM-14, which extend the path this package owns). The query fields of `status_id`, `resolution_id` and `status_at`
-  are registered with WM-10's mechanism, which was not on the base when this package was built (section 3 of the
-  package list): the package that is merged second adds them.
+  are registered with WM-10's mechanism (section 3 of the package list: WM-02 depends on WM-10); this package adds
+  them in its own pull request once WM-10 is on the base, and is not complete before that.
 - **Commands of the agent tool:** `workflow list|show|save|archive|unarchive`, `resolution
   list|save|archive|unarchive`, `topic workflow`, `topic work`, `task transitions`, `task move`
   (`agent_platform.workflows`).

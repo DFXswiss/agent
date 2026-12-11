@@ -364,6 +364,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("position", INT),
         ("category_default", BOOL),
         ("archived_at", TS),
+        ("archived_by", U),
+        ("move_to", U),
     ],
     "workflow_transition": [
         ("id", U),
@@ -383,7 +385,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("archived_at", TS),
     ],
-    "topic_workflow": [("topic_id", U), ("org_id", U), ("workflow_id", U), ("updated_by", U), ("updated_at", TS)],
+    "topic_workflow": [
+        ("topic_id", U),
+        ("org_id", U),
+        ("workflow_id", U),
+        ("mapping", J),
+        ("updated_by", U),
+        ("updated_at", TS),
+    ],
     # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
     # times; an unpin ends the row, the hub does not delete it (E-66)
     "task_pin": [

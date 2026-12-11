@@ -589,6 +589,8 @@ def test_the_fields_of_the_workflows_area() -> None:
     for name, entry in workflow_fields.FIELDS.items():
         assert found[name] is entry
         assert (entry.feature, entry.after_status, entry.types) == ("work_management", True, (str,))
+        # a change of either tells the task's watchers (ADR-906 section 9): the package of the field marks it
+        assert (entry.notifies, entry.topic_move) == (True, None)
     assert [name for name, entry in found.items() if entry.after_status] == ["status_id", "resolution_id"]
 
 
