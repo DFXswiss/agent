@@ -783,7 +783,7 @@ describe('the page', () => {
     await operator(t);
     // the landing page, whose chart reads the course
     mount(t, ALL, '/subscriptions');
-    await screen.findByTestId('subscriptions.list');
+    await screen.findByTestId('subscriptions.overview.figures');
     query = lastQuery(t);
     const names = query.get('names')!.split(',');
     expect(names.map((found) => found.split(':')[0])).toEqual([id(4), id(6), id(5), id(3), id(1)]);
@@ -1332,7 +1332,7 @@ describe('the page', () => {
         }),
       ),
     );
-    const { router } = mount(t, ALL, '/subscriptions');
+    const { router } = mount(t, ALL, '/subscriptions?list=1');
     // the calm landing page (ADR-796): every one counts in its figures, ten are rows, the rest is behind "Show all"
     await waitFor(() => expect(screen.getAllByTestId('subscriptions.row')).toHaveLength(10));
     expect(screen.getByTestId('subscriptions.overview.figure.all')).toHaveTextContent('150');
@@ -1456,16 +1456,22 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         { path: '/subscriptions', element: <SubscriptionsScreen /> },
         { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> },
       ],
-      `/subscriptions?login=${id(1)}`,
+      `/subscriptions?login=${id(1)}&list=1`,
     );
     const flow = await screen.findByTestId('subscriptions.login');
     expect(flow).toHaveAttribute('data-key', id(1));
     expect(flow).toHaveAttribute('data-mode', 'automatic');
     expect(within(flow).getByTestId('sublogin.flow')).toBeVisible();
-    await waitFor(() => expect(router.state.location.search).toBe(''));
-    // the rows of the landing page offer the one action a subscription asks for
+    await waitFor(() => expect(router.state.location.search).toBe('?list=1'));
+    // the rows of the landing page offer the one action a subscription asks for; those with an action stand in the
+    // open above the list (owner, 2026-12-11), the others in the opened list
+    const acting = screen.getByTestId('subscriptions.acting.list');
+    for (const key of [id(1), id(2), id(3)]) expect(acting.querySelector(`[data-key="${key}"]`)).not.toBeNull();
+    expect(screen.getByTestId('subscriptions.list').querySelector(`[data-key="${id(4)}"]`)).not.toBeNull();
     const row = (key: string) =>
-      within(screen.getByTestId('subscriptions.list').querySelector<HTMLElement>(`[data-key="${key}"]`)!);
+      within(
+        screen.getByTestId('subscriptions.page').querySelector<HTMLElement>(`[data-calm-item][data-key="${key}"]`)!,
+      );
     expect(row(id(1)).getByTestId('subscriptions.row.login')).toHaveTextContent('Check now');
     expect(row(id(1)).getByTestId('subscriptions.row.state')).toHaveTextContent('Check needed');
     // the platform logs this one in again by itself: no action
@@ -1548,10 +1554,37 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       [{ path: '/subscriptions', element: <SubscriptionsScreen /> }],
       `/subscriptions?login=${id(9)}`,
     );
-    await screen.findByTestId('subscriptions.list');
+    await screen.findByTestId('subscriptions.overview.figures');
     await waitFor(() => expect(router.state.location.search).toBe(''));
     expect(screen.queryByTestId('subscriptions.login')).toBeNull();
     expect(router.state.location.pathname).toBe('/subscriptions');
+  });
+
+  it('shows an unreadable token file among the open ones that need an action, without a button', async () => {
+    const t = await needWorld();
+    summary(
+      t,
+      answer(
+        NOW,
+        variant(NOW, [
+          sub('operator:night-file', {
+            source: 'operator',
+            measured_at: iso(NOW - 30 * H),
+            unreadable: true,
+            entry: entry('night-file', { readable: false, fetched_at: iso(NOW - 30 * H) }),
+          }),
+        ]),
+      ),
+    );
+    await operator(t);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const acting = await screen.findByTestId('subscriptions.acting.list');
+    // the figure "Action needed" counts it, so it stands in the open; the operator replaces a token file on the device
+    // (`rowAction`), so its row has no button
+    const file = acting.querySelector<HTMLElement>('[data-key="operator:night-file"]')!;
+    expect(file).not.toBeNull();
+    expect(within(file).queryByTestId('subscriptions.row.login')).toBeNull();
+    expect(screen.getByTestId('subscriptions.overview.figure.asking')).not.toHaveTextContent(/Action needed0$/);
   });
 
   it('lists the subscriptions that ask their owner for "Needs your decision", token files of the summary too', async () => {
@@ -1589,7 +1622,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   it('loads the overview again at once when a notification says a subscription needs its owner', async () => {
     const t = await needWorld();
     mount(t, [{ path: '/', element: <SubscriptionsScreen /> }], '/');
-    await screen.findByTestId('subscriptions.list');
+    await screen.findByTestId('subscriptions.overview.figures');
     expect(t.client.of(LIST)).toHaveLength(1);
     act(() =>
       receive(t.store, {

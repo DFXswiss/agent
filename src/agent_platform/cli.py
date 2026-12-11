@@ -24,6 +24,7 @@ from agent_platform import (
     __version__,
     alone,
     attention,
+    automerge,
     claude,
     diagnose,
     grouping,
@@ -466,9 +467,10 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             args.vm,
             auto=args.auto,
             github_identity=args.github_identity,
-            modes=args.mode,
+            modes=automerge.with_auto_merge(args.mode, args.auto_merge),
             task=args.id,
             model_id=args.model,
+            blobs=tasks.attached(account, args.attach) if args.attach else None,
         )
     except PlatformError as error:
         return _created_before(account, args, error)
@@ -532,12 +534,13 @@ def cmd_topic_create(account: Account, args: argparse.Namespace, context: Contex
 
 def cmd_task_prompt(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.cancel is not None:
-        if args.text is not None or args.approve or args.decline or args.file:
+        if args.text is not None or args.approve or args.decline or args.file or args.attach:
             raise PlatformError("invalid_argument")
         return tasks.prompt_withdraw(account, args.task, args.cancel)
     decision = "approve" if args.approve else "decline" if args.decline else None
     text = None if args.text is None else text_argument(args, context)
-    return tasks.task_prompt(account, args.task, tasks.answer_text(decision, text), args.file)
+    blobs = tasks.attached(account, args.attach) if args.attach else None
+    return tasks.task_prompt(account, args.task, tasks.answer_text(decision, text), args.file, blobs)
 
 
 def cmd_task_attachment(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -722,6 +725,18 @@ def _account_commands(tree: Tree) -> None:
     sub.add_argument("--task")
 
 
+def _attach_argument(sub: argparse.ArgumentParser) -> None:
+    """`--attach REF` of `task create` and `task prompt` (ADR-908, `tasks.attached`)."""
+    sub.add_argument(
+        "--attach",
+        action="append",
+        metavar="REF",
+        help="pass on a file attached to a prompt: its path attachments/<event_id>/<n>-<name> as the receiving session"
+        " sees it (default: of the hosted orchestrator's own task, e.g. a picture sent over Telegram), or"
+        " <task_id>:attachments/<event_id>/<n>; repeatable, at most 10 in all",
+    )
+
+
 def _task_commands(tree: Tree) -> None:
     group = tree.group("task", "tasks (sealed and opened on this computer)")
     sub = tree.add(
@@ -774,11 +789,18 @@ def _task_commands(tree: Tree) -> None:
         action="append",
         help="a working mode to switch on with the task (`modes list`), repeatable; none by default (no settings yet)",
     )
+    sub.add_argument(
+        "--auto-merge",
+        action="store_true",
+        help="short for --mode auto_merge: the platform merges the task's pull requests once every condition holds"
+        " (only when your user asks for it; never into staging or main, never a protected path)",
+    )
     sub.add_argument("--model", help=MODEL_HELP)
     sub.add_argument(
         "--id",
         help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
     )
+    _attach_argument(sub)
     sub = tree.add(
         group,
         "prompt",
@@ -801,6 +823,7 @@ def _task_commands(tree: Tree) -> None:
         metavar="PATH",
         help="attach this file or image (repeatable, at most 10; sealed here before the prompt names it)",
     )
+    _attach_argument(sub)
     sub = tree.add(
         group,
         "attachment",

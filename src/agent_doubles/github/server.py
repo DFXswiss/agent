@@ -66,7 +66,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   verified ``valid`` (signed by GitHub; the double stores the commit object without GitHub's ``gpgsig`` and names its
   signature only in ``verification``); with a custom author or committer it stays ``unsigned``. A ref update (or a
   new ref) with it to a commit that changes ``.github/workflows/``, and a merge of a pull request whose changes reach
-  there, need ``workflows: write`` (``403`` otherwise).
+  there, need ``workflows: write`` (``403`` otherwise), and so does ``POST …/git/trees`` with an entry below
+  ``.github/workflows/`` (``403 Resource not accessible by integration`` otherwise, as GitHub answers it).
   ``GET /users/{login}`` answers the public profile of any seeded account (a bot with ``type: Bot``; an unknown login
   ``404``), also without a credential, as GitHub does (`PUBLIC_ROUTES`: the only route that takes no credential; an
   unknown or revoked credential stays ``401``).
@@ -404,6 +405,8 @@ PUBLIC_ROUTES = frozenset({"get_user"})
 """Routes GitHub answers without a credential (a public profile; `agent-platform github connect --app-id` reads the
 App's bot user so, ADR-681 section 6); with a credential they are checked like every route."""
 NOT_BY_INTEGRATION = "Resource not accessible by integration"
+WORKFLOWS_DIR = ".github/workflows/"
+"""A tree entry below it needs `workflows: write` of an installation token (`_r_create_tree`)."""
 WORKFLOW_REFUSED = "refusing to allow a GitHub App to create or update workflow `{path}` without `workflows` permission"
 INSTALLATION_TOKEN_NEEDED = "You must authenticate with an installation access token in order to access this endpoint."
 GITHUB_SIGNATURE = (
@@ -1623,6 +1626,11 @@ class _Handler(DoubleHandler):
             if not isinstance(base, str) or objects.kind(base) != "tree":
                 raise unprocessable("Invalid tree info: base_tree is not a tree")
             files = {path: (f.mode, f.sha) for path, f in objects.files(base).items()}
+        token = call.the_token
+        workflow = any(isinstance(item, dict) and str(item.get("path")).startswith(WORKFLOWS_DIR) for item in entries)
+        if workflow and token.kind == "installation" and not token.grants("workflows"):
+            # GitHub refuses an App's tree with an entry below `.github/workflows/` without `workflows: write`
+            raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
         for item in entries:
             self._apply_tree_item(objects, files, item)
         if call.fault is not None and call.fault.kind == "tree_mismatch":

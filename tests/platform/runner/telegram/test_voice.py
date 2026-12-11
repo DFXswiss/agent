@@ -93,12 +93,12 @@ def test_a_voice_message_is_downloaded_and_handed_over_for_its_transcription(
 
 
 def test_files_get_the_text_that_they_are_not_accepted_yet(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A document, a photo and an audio file wait for the owner's decision D-835-2: one fixed text each, nothing is
-    downloaded or handed over."""
+    """A guest without the change `ADR-908` (an older golden) takes no file: a document, a photo and an audio file get
+    the fixed text of ADR-835, one each, and nothing is downloaded or handed over (a guest with it: `test_files`)."""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
-        delivery = guest(rig, monkeypatch)
+        delivery = guest(rig, monkeypatch, files=False)
         rig.bot.updates = [
             message(1, None, extra={"document": {"file_id": "d1", "file_unique_id": "d"}, "caption": "see attached"}),
             message(2, None, extra={"photo": [{"file_id": "p1", "file_unique_id": "p", "width": 1, "height": 1}]}),
@@ -108,7 +108,7 @@ def test_files_get_the_text_that_they_are_not_accepted_yet(store_dsn: str, monke
         ]
         assert await poll(rig) == 0.0
         assert rig.bot.sent == [(CHAT, texts.FILES_NOT_YET)] * 3 + [(CHAT, texts.TEXT_ONLY)]
-        assert (delivery.env.handed, delivery.env.voices) == ([], [])
+        assert (delivery.env.handed, delivery.env.voices, delivery.env.files) == ([], [], [])
         assert "getFile" not in rig.bot.calls
         assert {state for state, _a, _e in (await updates(rig)).values()} == {store.ANSWERED}
 
@@ -130,14 +130,17 @@ def test_an_album_of_files_gets_its_text_once(store_dsn: str, monkeypatch: pytes
 
     async def body(rig: Rig) -> None:
         await ready(rig)
-        guest(rig, monkeypatch)
+        guest(rig, monkeypatch, files=False)
         rig.bot.updates = [photo(1, "g1"), photo(2, "g1"), photo(3, "g2"), photo(4, "g1"), photo(5), photo(6, 7)]
         assert await poll(rig) == 0.0
         assert rig.bot.sent == [(CHAT, texts.FILES_NOT_YET)] * 4  # g1, g2, and the two without an album
         assert {state for state, _a, _e in (await updates(rig)).values()} == {store.ANSWERED}
         linked = Bot(version=1, bot_id=1, accounts=(Account(USER, CHAT, "2026-11-21T12:00:00.000Z"),))
-        assert inbound.classify(photo(1, "g1"), linked) == inbound.Verdict(inbound.FILES, USER, CHAT, album="g1")
-        assert inbound.classify(photo(1, ""), linked) == inbound.Verdict(inbound.FILES, USER, CHAT)
+        picture = media.File(file_id="p1", name="photo.jpg", type="image/jpeg", size=None, kind="photo")
+        found = inbound.Verdict(inbound.FILES, USER, CHAT, album="g1", message_id=1, file=picture)
+        assert inbound.classify(photo(1, "g1"), linked) == found
+        plain = inbound.Verdict(inbound.FILES, USER, CHAT, message_id=1, file=picture)
+        assert inbound.classify(photo(1, ""), linked) == plain
 
     run(store_dsn, monkeypatch, body)
 
@@ -156,7 +159,7 @@ def test_an_album_of_videos_gets_the_text_only_answer_once(store_dsn: str, monke
 
     async def body(rig: Rig) -> None:
         await ready(rig)
-        guest(rig, monkeypatch)
+        guest(rig, monkeypatch, files=False)
         rig.bot.updates = [video(1, "g1"), video(2, "g1"), photo(3, "g2"), video(4, "g2"), video(5, "g2"), video(6)]
         rig.bot.updates.append(video(7))
         assert await poll(rig) == 0.0
@@ -185,7 +188,7 @@ def test_the_albums_answered_are_bounded_and_a_pause_does_not_count_one(
 
     async def body(rig: Rig) -> None:
         await ready(rig)
-        guest(rig, monkeypatch)
+        guest(rig, monkeypatch, files=False)
         monkeypatch.setattr(inbound, "ALBUMS_MAX", 1)
         rig.bot.updates = [photo(1, "g1"), photo(2, "g2"), photo(3, "g1")]
         assert await poll(rig) == 0.0
@@ -1112,7 +1115,7 @@ def test_an_album_answered_while_the_owner_is_forgotten_is_not_kept(
 
     async def body(rig: Rig) -> None:
         await ready(rig)
-        guest(rig, monkeypatch)
+        guest(rig, monkeypatch, files=False)
         answer = inbound._answer
 
         async def forgetting(item: Any, text: str) -> bool:
@@ -1315,10 +1318,10 @@ def test_an_owed_text_of_a_former_bot_goes_with_the_owners_next_update(
         await owe_a_text(rig, monkeypatch)
         assert list(inbound._voice_waits(rig.context)) == [(ALICE, BOT_ID, 1)]
         await rig.record(bot_body(OTHER_TOKEN, OTHER_BOT_ID), version=2)
-        other.updates = [photo(1)]
+        other.updates = [video(1)]
         rig.env.clock.now += 3
         assert await poll(rig) == 0.0
-        assert other.sent == [(CHAT, texts.FILES_NOT_YET)]
+        assert other.sent == [(CHAT, texts.TEXT_ONLY)]
         assert inbound._voice_waits(rig.context) == {}
 
     run(store_dsn, monkeypatch, body)

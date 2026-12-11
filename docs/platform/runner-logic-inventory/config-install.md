@@ -349,10 +349,10 @@
 - risk: medium
 
 ### MI-21  The runner's own copy of the hub's rule for orchestrator requests
-- where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (31), `ORCHESTRATION_WRITES` (19), `AGENT_ROUTES` (28); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
+- where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (40), `ORCHESTRATION_WRITES` (22), `AGENT_ROUTES` (37); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
 - names: `agent_runner.orchestrator.scope:relay_allowed`, `agent_runner.orchestrator.scope:ORCHESTRATION_WRITES`, `agent_runner.orchestrator.scope:AGENT_ROUTES`, `agent_runner.orchestrator.journal:hub_relay`
 - kind: policy-check, admit
-- decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, seven named writes); anything else is answered `refused` on the device.
+- decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, nine named writes); anything else is answered `refused` on the device.
 - inputs: The session's effective profile name, method and target of the request.
 - hub knows today: The hub decides the same thing too: `src/agent_hub/agents/scope.py` `ORCHESTRATION_WRITES` (the module says a test holds both equal). A request refused on the device never reaches the hub, so the hub does not see it.
 - two devices differ: After a release that adds a write, a device on the older version refuses what the hub allows; the same orchestrator works or not depending on its device.
@@ -622,11 +622,11 @@
 - risk: medium
 
 ### MI-42  The daemon restarts itself
-- where: `src/agent_runner/selfcheck/check.py` `SelfCheck.look` (238), `SelfCheck._decide` (267), `SelfCheck._threads` (232), `probe` (165); `src/agent_runner/selfcheck/tasks.py` `watch` (71), `_restart` (57)
-- names: `agent_runner.selfcheck.check:SelfCheck.look`, `agent_runner.selfcheck.check:SelfCheck._decide`, `agent_runner.selfcheck.check:PROBE_S`, `agent_runner.selfcheck.check:RESTART_AFTER_S`, `agent_runner.selfcheck.check:RESTART_MEMORY_BYTES`, `agent_runner.selfcheck.check:RESTARTS_PER_HOUR`, `agent_runner.selfcheck.check:RESTART_REASONS`, `agent_runner.selfcheck.check:OWN_SHARE`, `agent_runner.selfcheck.check:CLEAR_ROUNDS`, `agent_runner.selfcheck.tasks:SAVE_TIMEOUT_S`
+- where: `src/agent_runner/selfcheck/check.py` `SelfCheck.look` (250), `SelfCheck.ask` (279), `SelfCheck._decide` (295), `SelfCheck._threads` (244), `probe` (175); `src/agent_runner/selfcheck/tasks.py` `watch` (119), `ask` (106), `_restart` (65); `src/agent_runner/metrics/tasks.py` `one_round` (132), `run` (162), `_paused` (186)
+- names: `agent_runner.selfcheck.check:SelfCheck.look`, `agent_runner.selfcheck.check:SelfCheck._decide`, `agent_runner.selfcheck.check:PROBE_S`, `agent_runner.selfcheck.check:RESTART_AFTER_S`, `agent_runner.selfcheck.check:RESTART_MEMORY_BYTES`, `agent_runner.selfcheck.check:RESTARTS_PER_HOUR`, `agent_runner.selfcheck.check:RESTART_REASONS`, `agent_runner.selfcheck.check:OWN_SHARE`, `agent_runner.selfcheck.check:CLEAR_ROUNDS`, `agent_runner.selfcheck.tasks:SAVE_TIMEOUT_S`, `agent_runner.metrics.tasks:ROUND_LIMIT_S`, `agent_runner.metrics.tasks:CANCEL_GRACE_S`, `agent_runner.metrics.tasks:STALL_THRESHOLD`
 - kind: measure-decide, threshold, local-state, retry-policy
-- decides: That the daemon ends itself for a restart when it cannot start a thread or open a file, or holds more than 4 GiB, for a minute; at most three times an hour.
-- inputs: Probes of the process itself every 15 s, its memory, the restart times in `runner.sync_state`.
+- decides: That the daemon ends itself for a restart when it cannot start a thread or open a file, or holds more than 4 GiB, for a minute, or when its sampling round hangs (not ended 10 s after its cancel at 60 s, or cut three times in a row; 2026-12-11); at most three times an hour.
+- inputs: Probes of the process itself every 15 s, its memory, the sampling round's own progress, the restart times in `runner.sync_state`.
 - hub knows today: nothing directly (a log alarm and a local metric); it sees the reconnect.
 - two devices differ: Nothing beyond the device; the restart interrupts what the daemon was carrying for a moment.
 - verdict: stays

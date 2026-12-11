@@ -126,7 +126,8 @@ starting services and containers are allowed there without asking.
 
 The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility. The only
 exception to the first sentence are the agent vault items the owner released for this task, which you name in
-`workvm_exec` or `test.run` (`vault`, below): each reaches only that job.
+`workvm_exec` or `test.run` (`vault`, below): each reaches only that job. An SSH key item (`ssh_keys`, below) never
+enters the VM: the job gets only an agent connection.
 
 ## A dedicated Mac
 
@@ -410,6 +411,9 @@ Operation types and parameter examples:
   "API_TOKEN"}]` for an environment variable whose value is masked in every output, or `"as": "file"` for a file
   removed when the command ends, its path in the variable. Without the owner's release the platform refuses with the
   reason. Never print, copy or transform the value: the masking hides it in the output, not in a file you write.
+  SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
+  `["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
+  runs, and the key never enters the work VM. Reach production hosts only through the bastion and its rules.
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no
@@ -669,6 +673,19 @@ of this session names the modes that are on ("Working modes of this task: …");
 The test mode only checks the platform's foundation of working modes. Its driver requests one read operation and then
 wakes you once with it: read the result with `get_operation`, answer in one sentence that the test mode woke you,
 and change nothing.
+
+## Working mode: auto_merge
+
+A person chose that the platform merges the pull requests of this task by itself (ADR-695). It changes nothing in how
+you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
+say. The platform - not you and not a model - merges a pull request of this task into an allowed base (`develop`) once
+every condition holds on exactly its current head: the guard's status `success`, Review 1 and a Review 2 without any
+defect, every required check green, no conflict, no protected path changed. Never request `github.merge` for it, never
+ask a person to merge it, and never switch auto-merge on for another task or pull request. A release pull request, a
+pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
+`.github/a38.json`, `.agent/ci.json`, the guard) stay with a person. The task's pull request page shows why a pull
+request still waits ("Auto-merge: waiting - <reason>"); tell the person when it waits for something only a person can
+give. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it.
 
 ## Process analysis
 

@@ -394,6 +394,12 @@ class Estate:
                 (wg, org, writer.id, now),
             ),
             (
+                # the auto-merge switch of the workgroup with the company identity as its merge account (ADR-695)
+                "INSERT INTO hub.auto_merge_release (wg_id, org_id, enabled, identity_id, set_by, set_at)"
+                " VALUES (%s, %s, true, %s, %s, %s)",
+                (wg, org, company, writer.id, now),
+            ),
+            (
                 "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"
                 " triggered_by, device_id, logql, range_start, range_end, row_limit, direction, outcome, entries,"
                 " started_at, finished_at) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100,"
@@ -815,6 +821,17 @@ class Estate:
                 "INSERT INTO hub.pr_link_notice (wg_id, epoch, tag, task_id, conflict_key, sealed, created_at)"
                 " VALUES (%s, 1, 'tag', %s, %s, %s, %s)",
                 (wg, self.task, "K" * 42 + "Q", "sealed", now),
+            ),
+            # its auto-merge setting and the hub's decision on it (ADR-695)
+            (
+                "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+                " VALUES (%s, 1, 'tag', 'on', %s, %s, %s)",
+                (wg, '{"github_approvals": 1, "checks": ["e2e"], "quiet_minutes": 0}', self.session, now),
+            ),
+            (
+                "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt,"
+                " refusals, updated_at) VALUES (%s, 1, 'tag', 'merging', NULL, %s, %s, %s, 1, %s)",
+                (wg, "H" * 42 + "A", "F" * 42 + "Q", "01930033-0000-7000-8000-0000000006b0", now),
             ),
             # who took part in it (ADR-650)
             (

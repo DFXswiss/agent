@@ -17,6 +17,11 @@ resolved in §16; repository paths are relative to `DFXswiss/agent`. "[OPS]" sta
 documentation (an internal repository; the concrete assignment of devices, labels and repositories is kept there and
 not repeated here).
 
+**Rule [E-78](../KONZEPT.md#e-78) (2026-12-11) takes precedence over this document:** a runner device is a plain,
+interchangeable VM host. Where this document places the CI controller, its key, a registry token or a build on a pool
+device, it describes what is built today, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no
+permission: nothing of it is set up on a device anew or extended.
+
 ## 1. Purpose and scope
 
 ### 1.1 What "all self-hosted runs" means
@@ -303,6 +308,7 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
   not needed for jobs (GitHub carries the logs) but useful for diagnosis.
 
 ### 6.3 Role of the hub
+- **Superseded by [E-78](../KONZEPT.md#e-78)** (2026-12-11): the CI loop leaves the devices. As built:
 - Decided with D-3 (b): the CI loop runs without the hub. The hub sees what billing and audit need and nothing more:
   the runtime of a CI VM booked to a session of the job's task (`runtime`, `vm_kind` `ci`) and the audit rows `ci.job`
   (IDs and closed codes, §17.6) – no repository, branch or workflow names, no job payloads, no JIT configuration, no
@@ -460,6 +466,10 @@ unchecked. If the budget is exceeded in operation, admission stops **new** CI VM
   images is unknown (inventory, stage 0).
 
 ### 7.2 Sizes
+
+> Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a CI run orders CPU cores
+> and RAM, up to what fits on an M6 Mac mini with 32 GB. What follows
+> is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
 
 | Size | CPU / RAM / disk | Source |
 |---|---|---|
@@ -1035,8 +1045,8 @@ read rights (configuration `push_attribution`) is a decision of the client.
 |---|---|---|---|
 | D-1 | Scope, and host-bound jobs (§1.3; not covered by [A20](../KONZEPT.md#a-20)) | (a) Linux, not host-bound only; (b) plus macOS VMs. Host-bound jobs: (c) signed pull deployment without an Actions runner; (d) minimal deploy runner per device outside the platform as an exception to [E-34](../KONZEPT.md#e-34) and [E-35](../KONZEPT.md#e-35), class H (§5); (e) another way the client names | **Decided 2026-11-27: (a) first, (b) after the spike (§8, §12.4); host-bound jobs (c), signed pull deployment – the target server fetches its update itself, no runner on it.** The deviation stays open in [KONZEPT part D](../KONZEPT.md#d-offen) until the pull deployment is built |
 | D-2 | Trigger | (a) `actions/scaleset`; (b) webhook + JIT; (c) polling + JIT; (d) fixed JIT stock; (e) no GitHub Actions: the platform starts `test.run` itself on a new pull request head and reports status/checks | ~~Decided 2026-11-27: (a)~~ **Changed 2026-11-30: (e)** – „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“; trigger by polling, webhook of the app optional (§18) |
-| D-3 | Location of the controller | (a) inside `agent-runner`; (b) sidecar with its own account; (c) separate host (not as a machine outside the platform (E-35), nor as an own CI device inside it (E-36)); (d) hub with KONZEPT change | **Decided 2026-11-27: (b)**, an own service with its own account next to `agent-runner` on the pool devices (§17.1) |
-| D-4 | Owner of the CI app and of the key that creates JIT runners, and where that key lies | operator; separate service account; external signer | **Decided 2026-11-27: an own GitHub App "agent CI" of DFX, only with the right to register runners, separate from the user app ([ADR-015](../adr/015-github-app-device-flow-rest-only.md)); its key lies only with the controller on the devices, never in a VM, never at the hub.** Created by agent.dfx.swiss itself through the app-manifest flow (§17.9). **Changed 2026-11-30** („Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“): no runner registration; the app reads pull requests and code and writes the statuses or checks of the platform's own check runs (permissions in §18). **Extended 2026-12-06** (owner's order, in translation: "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again via agent.dfx.swiss" - "It does not matter how we do it. It simply has to work."): the app also opens the release pull request of each release rule (Pull requests: write, §18.2, §18.4) |
+| D-3 | Location of the controller | (a) inside `agent-runner`; (b) sidecar with its own account; (c) separate host (not as a machine outside the platform (E-35), nor as an own CI device inside it (E-36)); (d) hub with KONZEPT change | **Superseded 2026-12-11 by [E-78](../KONZEPT.md#e-78): no service of its own on a runner device; it moves to the central side.** **Decided 2026-11-27: (b)**, an own service with its own account next to `agent-runner` on the pool devices (§17.1) |
+| D-4 | Owner of the CI app and of the key that creates JIT runners, and where that key lies | operator; separate service account; external signer | **Superseded 2026-12-11 by [E-78](../KONZEPT.md#e-78) as far as the key lies on a device.** **Decided 2026-11-27: an own GitHub App "agent CI" of DFX, only with the right to register runners, separate from the user app ([ADR-015](../adr/015-github-app-device-flow-rest-only.md)); its key lies only with the controller on the devices, never in a VM, never at the hub.** Created by agent.dfx.swiss itself through the app-manifest flow (§17.9). **Changed 2026-11-30** („Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“): no runner registration; the app reads pull requests and code and writes the statuses or checks of the platform's own check runs (permissions in §18). **Extended 2026-12-06** (owner's order, in translation: "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again via agent.dfx.swiss" - "It does not matter how we do it. It simply has to work."): the app also opens the release pull request of each release rule (Pull requests: write, §18.2, §18.4) |
 | D-5 | Hardware | Were: (a) share the productive runner device; (b) idle runner device as own CI host; (c) repurpose the current macOS CI hosts; (d) mixed | **Decided by [E-35](../KONZEPT.md#e-35) (2026-11-25) and [E-36](../KONZEPT.md#e-36) (2026-11-26): one shared pool; CI jobs, also with foreign PR code, run on the same devices as the work VMs.** The research's tendency to an own CI host (separation from workgroup plaintext) is rejected, also as an own CI device inside the platform; reason: E-35 and E-36. What follows for class U is open (D-7, D-20; recommendation: gate U, §9.3). Shares: D-22 |
 | D-6 | Public fork PRs (Linux and macOS) and who approves | (a) not self-hosted; (b) only after A38 approval in U; (c) all in U | open; the service never approves itself |
 | D-7 | pf residual risk | (a) accept for CI, per class (U, B, T, P); (b) `hostLoopback: false` + interface/VLAN boundary before start; (c) own physical network in addition. Includes: how the interface boundary is built | (b); for class U recommended as gate U (§9.3) |
@@ -1661,7 +1671,10 @@ former pattern covers it); a newer runner and a newer hub refuse the rows of an 
 `agent_ci_github_errors_total{call}`, `agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (ADR-817: only checks whose
 Review 1 comment was found), `agent_ci_poll_age_seconds`, pickup and check duration
-sums. Labels are closed codes only.
+sums, and `agent_ci_build_info{commit}` (always 1: the commit of this repository the controller runs, from the
+`direct_url.json` pip wrote when `install --source <commit>` built its program environment, or `unknown`; the first log
+line of every start, `ci.started commit=<sha>`, names it too, so a stale controller on a device is seen). Labels are
+closed codes only, and that one commit SHA.
 
 Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.github` (installation tokens, open pull
 requests, contents, tarball with the codeload redirect, commit statuses, missing permissions, faults), the runner area
@@ -2091,7 +2104,7 @@ their own, outside this repository.
    under the repository's fixed task. Log lines and metrics name the rule's index and closed codes, never the image,
    the tag or the token. Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_build_seconds_sum`,
    `agent_ci_builds_waiting`, `agent_ci_publish_errors_total{call}`.
-7. **The registry token** (the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller",
+7. **The registry token** (withdrawn by [E-78](../KONZEPT.md#e-78): none is set up any more; as built, the former exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller",
    until P4): `agent-ci --config <file> registry set
    --host registry-1.docker.io --username <name>` as root reads the token from standard input, checks it once at the
    token service for every image of the build rules at that registry, and writes `<base>/registry/<host>.json`

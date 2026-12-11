@@ -1,0 +1,8 @@
+{
+  "summary": "The guest hands a Telegram picture or file of the user's linked account to its claimed hosted orchestrator, whose tool attaches it to a prompt of its own task (POST /v1/sessions/{id}/orchestrator/telegram/file, ADR-908).",
+  "parts": [
+    "contracts/guest/INDEX.json",
+    "contracts/guest/orchestrator-telegram-file.request.json",
+    "contracts/guest/orchestrator-telegram-file.response.json"
+  ]
+}

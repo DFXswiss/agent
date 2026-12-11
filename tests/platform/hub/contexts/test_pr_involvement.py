@@ -15,7 +15,7 @@ from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import limits
 from tests.platform.hub.agents.support import agent_client
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -146,6 +146,7 @@ def test_a_pull_request_leads_to_every_task_and_session(checkpoints: Checkpoints
         "sealed": link_body,
         "created_at": found["link"]["created_at"],
         "watch": None,  # no report of the conflict watch yet (ADR-608)
+        "auto_merge": NO_AUTO_MERGE,  # nobody set auto-merge (ADR-695 section 10 point 7)
         "outcome": None,
         "outcome_at": None,
     }

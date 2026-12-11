@@ -109,6 +109,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'one credential per supported kind (closed list)',
   },
   'src/ui/settings/sections/credentials/Mailbox.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
+  'src/ui/pulls/AutoMerge.tsx': {
+    count: 1,
+    reason: 'native <option>s of the three auto-merge settings of a link (on, off, as the task; ADR-695)',
+  },
   'src/ui/pulls/Involved.tsx': {
     count: 1,
     reason: 'the tasks of one pull request, one row each (at most 100, the bound of the hub, ADR-650), only on request',
@@ -123,6 +127,27 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
   },
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
+  // the agent vault (ADR-904 S1e); its items are the WindowedList `settings.vault`
+  'src/ui/settings/sections/vault/VaultView.tsx': {
+    count: 2,
+    reason:
+      "native <option>s of the user's collections: the personal one and one group per organization of GET /v1/me (a " +
+      'handful) with its own collection and the workgroups the user reads (administrative grants, as the native ' +
+      '<option>s of the org workgroups elsewhere)',
+  },
+  'src/ui/settings/sections/vault/VaultPolicy.tsx': {
+    count: 3,
+    reason:
+      'the workgroups of one policy (at most 50, MAX_POLICY_WGS of the hub), the workgroups the collection allows ' +
+      "(its own one; the organization's active workgroups, as the native <option>s of the org workgroups elsewhere; " +
+      "or the user's with explicit access, as ReleaseChoice) with the released ones (at most 50 kept) and the eight " +
+      'tools (closed list, TOOLS)',
+  },
+  'src/ui/settings/sections/vault/VaultForm.tsx': { count: 1, reason: 'the seven item kinds (closed list, KINDS)' },
+  'src/ui/settings/sections/vault/VaultReveal.tsx': {
+    count: 1,
+    reason: 'the fields of one item (at most seven: the fields of its kind, FIELDS)',
+  },
   'src/ui/settings/sections/telegram/TelegramView.tsx': {
     count: 1,
     reason: 'Telegram accounts linked to the bot of one user (at most 10, MAX_ACCOUNTS of the telegram_bot record)',
@@ -171,6 +196,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/wg-settings/GithubDefault.tsx': {
     count: 1,
     reason: 'native <option>s of the company GitHub accounts of the org (each connected by an admin)',
+  },
+  'src/ui/screens/wg-settings/AutoMergeSection.tsx': {
+    count: 1,
+    reason: 'native <option>s of the company GitHub accounts of the org as merge account (ADR-695 D4)',
   },
   // captured tasks (E-41, ADR-107)
   'src/ui/screens/tasks/TicketForm.tsx': {

@@ -99,7 +99,12 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   writes `runner.alert self_restart_held` instead. On 2026-12-02 the daemon reached the per-process thread limit and
   every work VM step failed for 27 minutes until a person restarted it. A limit outside the process
   (`threads_in_system`, `open_files_in_system`, `processes`) and any other failure only raise the alarm and never
-  restart the daemon (HOT-59). The restart counts once it is stored; one whose record failed (`runner.selfcheck
+  restart the daemon (HOT-59), with one exception: the watchdog of the task `metrics` (08-monitoring.md section 2)
+  asks the same check for a restart (reasons `metrics_stuck`: a sampling round that did not end 10 s after its cancel;
+  `metrics_stalled`: three rounds in a row cut after 60 s, whose worker threads may still hold the shared executor),
+  because only a new process clears such a hang (2026-12-11: textfile and device report stopped for 79 minutes); it
+  takes the same log line, record, counter and bound of three an hour (a held one writes `self_restart_held` once
+  per reason; the watchdog then pauses its rounds, `runner.alert metrics_paused`, and asks again every 15 s). The restart counts once it is stored; one whose record failed (`runner.selfcheck
   save_failed`) still happens but is not counted by the next daemon. When the daemon fails after it decided to end,
   its exit watchdog stays armed. The passes of the tasks `workvm`, `workvm_health`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
@@ -155,7 +160,7 @@ CPU and disk.
 | `HOME` | `~/.local/share/agent-runner` | 0700 |
 | `HUB_URL` | required | `https://` (tests: `http://127.0.0.1…` allowed only with `AGENT_RUNNER_TEST_MODE=1`) |
 | `PLATFORM_ROOT_KEY` | required | b64u Ed25519 public key |
-| `VM_CPUS` / `VM_MEMORY_MIB` / `VM_DISK_GIB` | 4 / 8192 / 20 | the one size of every new workgroup VM: small and the same for all, more need means more VMs (§3.3.2, HOT-32); a change applies to new VMs only, a running VM keeps its size and its sessions. Recommended on the platform device (36 CPUs, 512 GiB; HOT-42: 13 working sessions in one VM of 4 vCPU / 8 GiB on 1 December): `VM_CPUS=8`, `VM_MEMORY_MIB=32768` - room for about seven sessions with their sandbox limit of 4 GiB each, 15 such VMs on the device. The disk is the golden's (a clone shares it): `VM_DISK_GIB` takes effect with the next golden build. 20 GiB stays right since the guest frees ended sessions an hour after the host holds their final state (§6.3, ADR-539 §5: about 4 GiB system, 0.2-0.5 GiB per live session, about 0.1 GiB per ended one; a busy VM uses about 8 GiB); the hub's scheduler (`NEW_VM_DISK_MIB`) and the billing of a VM's disk (`billing.meter`) assume this value |
+| `VM_CPUS` / `VM_MEMORY_MIB` / `VM_DISK_GIB` | 4 / 8192 / 20 | the size of a new workgroup VM until the customer orders it (rule E-79, §3.3.2: an open deviation); a change applies to new VMs only, a running VM keeps its size and its sessions. The disk is the golden's (a clone shares it): `VM_DISK_GIB` takes effect with the next golden build. 20 GiB stays right since the guest frees ended sessions an hour after the host holds their final state (§6.3, ADR-539 §5: about 4 GiB system, 0.2-0.5 GiB per live session, about 0.1 GiB per ended one; a busy VM uses about 8 GiB); the hub's scheduler (`NEW_VM_DISK_MIB`) and the billing of a VM's disk (`billing.meter`) assume this value |
 | `VM_DISK_FREE_MIN_MIB` | 5120 | a running workgroup VM takes a new session or a resume that may go elsewhere only while its guest's root file system has at least this free; below it the placement passes it over as `disk` and the alert `vm_disk_low` fires (§3.3.1, ADR-539; 256-1048576). Measured as the guest reports it: the free blocks including the 5 % ext4 keeps for root, so 5 GiB of 20 leave the sessions about 4 GiB. Keep it below 30 % of `VM_DISK_GIB` plus that 5 %: the guest frees space from there on (§6.3), so it frees before the placement closes the VM |
 | `POOL_SIZE` | retired | no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1 |
 | `MEMORY_RESERVE_MIB` | empty = the host's base need, 4 GiB | the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need |
@@ -772,22 +777,10 @@ measured resources allow.
 
 #### 3.3.2 Size of a workgroup VM and its change (HOT-32)
 
-Every session VM has the same small size: `VM_CPUS` / `VM_MEMORY_MIB` (§1.3), 4 vCPUs and 8 GiB by default, for
-every **new** VM - pool fill, clone, replacement. Decision of the client (2026-11-27): "die grösse der vm sollten
-wir zum start immer gleich halten für claude sachen und eher klein, lieber mehrere vm". More need means more VMs,
-through the room check (§3.3.1) and the device admission (§3.8), not larger VMs. At the 0.39 cores per session of
-the finding (4.3 / 11) a VM of 4 vCPUs at 85 % takes about 8-9 sessions, then the next one goes to a further VM;
-small VMs fit every device (a Mac mini of 32 GB holds 3), keep a guest crash or an unhealthy restart (§3.3) to few
-sessions, and reserve little of the device budget for a workgroup with few sessions (§3.4). A size per workspace
-learned from experience is a separate concept, not part of this rule.
-
-**Small devices** (ADR-626 §4): a VM serves one workgroup, so a device of 32 GB with VMs of 8 GiB serves at most
-three workgroups at once whatever its CPU (2026-12-04: 17-20 sessions at 20-31 % of 12 cores, three VMs, no slot
-free). The measured use - about 11 GB on the host for a VM of about 17 sessions, 0.35-0.51 GB per session in the guest
-(2026-11-26) - fits a VM of 4 GiB for the 4-5 sessions a VM of 2 vCPUs takes at 85 %. The size stays one setting per
-device (`VM_CPUS` / `VM_MEMORY_MIB`), not derived by the runner: an operator may set 2 vCPUs and 4 GiB on a device
-whose RAM holds fewer than six VMs of the default size, which doubles the workgroups it serves with the same sessions
-per core; the change follows the rules above (new VMs only).
+**The customer orders the CPU cores and the RAM of a VM** (rule [E-79](../KONZEPT.md#e-79)); there is no uniform size.
+Not built yet, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)) and no permission: today a new VM - pool
+fill, clone, replacement - takes the device's settings `VM_CPUS` / `VM_MEMORY_MIB` (§1.3). More need than one VM holds
+means more VMs, through the room check (§3.3.1) and the device admission (§3.8).
 
 A running VM never changes its size and no running session is ended for a new size (Lima fixes CPUs and RAM at the
 start, ADR-075 addendum 3). After a change of the setting by an operator - the settings are read at the start of the runner, so a change takes
@@ -3166,6 +3159,34 @@ is sealed for the hub; a notice is attributed in the audit to the person of the 
 into a notice the hub relays for the link (ADR-636: attribution only). A link the device could not read or open is reported `checking`, so it goes
 behind the others in the hub's order.
 
+**Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
+the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
+candidate, or one with an open attempt whose outcome the hub has not taken yet (also of an ended pull request or a closed
+task, ADR-695 §10 point 2); an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
+attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
+an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
+the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
+(`none`, `held`, `pending`, `unavailable`); the base against `auto_merge.bases` of the trusted `.github/pr-guard.json`
+on the default branch (default `develop`), the hub's `release_bases`, the default branch, `a38.exclude` and the bases of
+the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts;
+the newest second-run review comment the guard counts on the head (`clean` only with defects 0, `waived` for an opener
+in `one_review_authors` without a second run); the checks of the head and of GitHub's merge commit as Ready reads them;
+`agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
+`clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
+merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
+list GitHub cuts counts as protected); the approvals of the head; the named checks; the head commit's time. Only flags,
+state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
+04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch). A fact that cannot be read is
+its failing value; a pull request, trusted file or head that cannot be read, a head that moved while the facts were
+read, or an `auto_merge` that misses a field (ADR-820 §4) is `facts` null. An `attempt` the assignment or the answer of
+a report orders is carried out once per ID (`runner.auto_merge_attempt`, written before anything else, so a restart
+never repeats it): the facts are read again right before the merge call, and only with the same `head_key` and
+`facts_key` does the device call `PUT …/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`; `405` is
+`refused` `rights_denied`, `409` `refused` `merge_outdated`, another failure `refused` `upstream_error`
+(`github_not_connected` without the merge account), otherwise the attempt is `outdated` and nothing is called. The
+outcome goes with the link's next report until the hub's answer names the item; an attempt the daemon stopped in during
+the merge call is settled by the pull request (`merged` when GitHub reports it merged, else `outdated`).
+
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of
@@ -3358,8 +3379,12 @@ Pipeline for every `request_operation`:
    upstream's tip and the central conflict watch of every linked pull request (ADR-608), `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
    new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
-   `push.workflows_between` and opened with `ops.widened_client`, never for a commit), narrowed to what the
-   installation grants. A read of
+   `push.workflows_between` and opened with `ops.widened_client`, and a commit or a replayed tree of a rebase whose
+   tree entries reach there, `app.touches_workflows`, since GitHub refuses such a `POST /git/trees` without it; never
+   for any other commit or tree),
+   narrowed to what the installation grants; a `403 Resource not accessible by integration` of such a token is a
+   missing permission (`reach.permission_refusal`: `upstream_error` naming what the token lacks), never the step to
+   install the App. A read of
    another repository than the operation's, and a background read of several repositories, opens one client per
    repository (`ops.on_repo`). Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
    drops one; uses of one token key wait for each other while it is minted, uses of other keys never do. The branch
@@ -3632,6 +3657,51 @@ the owner's release of the item for this task (reason `vm`).
   (`403`, `vm.WORDS.central`) and nothing is placed; on a device of an organization (ADR-538 section 6) that device
   places them, and its runner process holds the plain value in memory while it does - the residual of ADR-101
   section S1c.
+
+### 12.3d SSH keys forwarded into a work VM job (ADR-904 stage S1d, decision 9; ADR-101 section S1d)
+
+`workvm_exec` takes `ssh_keys` = 1 to 4 distinct items of kind `ssh_key` (13-work-vm.md sections 3 and 5). The keys
+never go to the VM: the device opens them in its memory and answers the SSH agent protocol for the job's agent socket.
+- **Checks**: `SSH_AUTH_SOCK` not also in `env` or `vault` (`manager.SSH_CLASH`, `params_invalid`, before any VM is
+  used); `target: "mac"` takes none (`mac.manager.NO_SSH`); the journal's rule bounds the list (`journal.MAX_SSH_KEYS`).
+- **When**: right before the job starts, after the VM's helper answered `version` with at least `jobs.SSH_HELPER` (7;
+  else `unavailable` with `manager.OLD_SSH_HELPER`), each key is asked from the hub with the tool `ssh` through the use
+  route of §12.3b and opened (`vaultuse.ssh.open_keys`, the sentences `ssh.WORDS`; a key that is encrypted or not
+  Ed25519, ECDSA P-256/384/521 or RSA, or host entries that are not known_hosts lines: `params_invalid`), then
+  `workvm-job agent <job>` starts as a long-lived process over the slot's `limactl shell` (`Deps.spawn`) and must answer
+  its ready frame within `sshagent.READY_SECONDS` (10 s; else `unavailable` with `manager.SSH_RELAY`); the job's spec
+  names `ssh_agent`. A job that then does not start ends its forwarding at once (`not_started`). When the hub's answer
+  says `session_vm_only` (the release asks for a confirmation per session), the keys go only into a work VM of scope
+  `session` of the calling session; otherwise the call is `forbidden` with `ssh.SESSION_VM` before the relay starts
+  (the device carries out the hub's answer, rule E-76).
+- **Serving** (`workvm.sshagent.Forwarding`): each frame of the relay is one agent message of one connection, answered
+  by that connection's `ssh.Agent` (identities, signatures, `session-bind@openssh.com` with session IDs of at most
+  `ssh.MAX_SESSION_ID` = 128 bytes; every other request `FAILURE`). At most `sshagent.MAX_CHANNELS` (64) connections
+  are open at once; a further one is closed at once without asking the hub. Each answer of the hub says how long its
+  decision holds (`valid_seconds`, 5 s; without it the key is refused, `decision_missing`); before any message of a
+  connection - a new one or an open one - is answered after that time, the device asks the hub again for each key (rule
+  E-76): a refusal drops the key before it signs again, for the rest of the job, no key left ends the forwarding
+  (`refused`), a hub out of reach closes that connection and holds: until the hub's `Retry-After` of a `429` or `5xx`
+  has passed (`vaultuse.item.Unreachable`), else the transport backoff `sync.backoff.Backoff` (1 s doubling to 30 s,
+  ADR-820 section 3.2), new connections and messages that need a fresh decision are closed without asking the hub; an
+  answer that now says `session_vm_only` drops the key
+  unless the job runs in a work VM of scope `session` of its session (`ssh.still_allowed`, code `session_vm`). At most
+  `sshagent.MAX_PER_VM` (8) forwardings run in one VM; a further job with SSH keys is `unavailable` (`manager.SSH_FULL`)
+  before the hub is asked. A key whose item
+  names `hosts` signs only for an authentication request of a session bound, at every hop, to one of those host keys;
+  a `hosts` field that names no host fails closed (the key is refused, `HOSTS_EMPTY`) - only an item without the field
+  signs for any host.
+  The device decides no host and no kind: it carries out the hub's answer and the owner's entries in the item.
+- **The end**: the relay's stream ends by itself - `ended` when the job's state, asked from the VM
+  (`WorkVms._job_over`, `workvm-job wait` without waiting), is final, `stopped` when the job still runs or the VM no
+  longer answers (it went, its channel broke) -, or the device ends it (`not_started`; `stopped` at its
+  shutdown, `workvm.shutdown.stop_ssh`), the hub refused every key (`refused`) or the relay broke its protocol
+  (`broken`). Each end kills the process, drops every key from memory, writes `vault.ssh` per key through the outbox
+  (job, scope, host entries, connections, signatures, refusals, result; never a key, a host or a command) and logs
+  `runner.workvm ssh_agent_ended` with counts.
+- **Rule E-62**: as in §12.3c - on a platform device the hub refuses the runner the item (`ssh.WORDS.central`); on a
+  device of an organization (ADR-538 section 6) that device holds the key in its runner process while the job runs -
+  the residual of ADR-101 section S1d.
 
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
@@ -4058,8 +4128,10 @@ only the session that is the **claimed** orchestrator (any other session `404 no
 claim; Claude Code never starts the tool. In session mode the tool runs only the guest's own command lines (`pair
 --session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and an allow-list of hub commands that print (`relay.SESSION_ALLOWED`:
 no local login, browser, pairing, registration, recovery or installation, no secret printed into the session, no
-long-running server), and refuses every option that writes a path (`--output`, `--config`): the session cannot make the
-account overwrite its own key store.
+long-running server), and refuses every option that writes or reads a path (`--output`, `--config`, and since ADR-908
+`--file`; also abbreviated, as the parser takes any unambiguous prefix, `relay.path_option`): the session cannot make the
+account overwrite its own key store, nor attach it to a prompt. It passes files on only with `--attach`, which names an
+attachment of a prompt (`tasks.attached`).
 
 ### 17.6 No context checkpoint, no idle suspend, the end
 
@@ -4123,7 +4195,8 @@ webhook – the runner has no inbound port; it asks only for the update kinds `m
 `parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`), `sendChatAction` (`typing` only, item 4), `setMessageReaction` (the receipt, ADR-706 §12),
 `setMyCommands` (the command menu, ADR-706 §12),
 `deleteWebhook` (`drop_pending_updates` false: only to remove
-a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835), `getFile` - and the
+a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835) or a picture or a
+file (ADR-908), `getFile` - and the
 download of a path `getFile` named (`GET <API>/file/bot<token>/<path>`, the path of plain segments only, read with a
 hard cap of `client.FILE_MAX_BYTES` = 20 MiB, Telegram's own download bound: a larger answer is `FileTooLarge`, its
 bytes not kept - one whose `Content-Length` names more is refused before any of its body is read). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
@@ -4251,11 +4324,20 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      (`client.DOWNLOAD_MAX_S`, 180 s, bounded as a whole), the hand-over (`guestlink.client.VOICE_TIMEOUT_S`, 580 s,
      bounded as a whole) and the fixed text after it (`sendMessage`, 30 s, bounded per phase of the request - connect,
      write, each read - not as a whole); the store's writes and the hub's status come on top. Every
-     other answer is that of a text. A document, a photo or an audio file of a linked account gets the fixed text that
-     files are not accepted yet (the sealed upload waits for the owner's decision D-835-2), once per album
-     (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`). A sticker,
+     other answer is that of a text. A document, a photo or an audio file of a linked account (ADR-908, the owner's
+     decision of D-835-2) takes the voice message's path - its size checked by what Telegram names, the download right
+     before each hand-over, the same holds and bounds, the hub asked again after it - to the guest route
+     `POST /v1/sessions/{id}/orchestrator/telegram/file` `{data, name, type, caption, album, prompt_id}` (the hand-over
+     bounded as a whole by `guestlink.client.FILE_TIMEOUT_S`, 610 s, so a file holds the batch behind it for about
+     850 s in the worst case), whose tool
+     attaches it to a prompt of the orchestrator's task (the caption after a fixed first line); its texts for a file
+     too large, not fetched or refused by the tool are `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_NOT_FETCHED` and
+     `ATTACHMENT_REFUSED`. A guest without the change `ADR-908` gets the fixed text that files are not accepted yet,
+     once per album (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`).
+     A sticker,
      an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
-     account gets the fixed text that only text and voice messages reach the orchestrator, once per album too (an
+     account gets the fixed text that only text and voice messages, pictures and files reach the orchestrator, once
+     per album too (an
      album of videos); a service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
      counted `refused`, as nobody wrote it.
@@ -4388,12 +4470,12 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    command menu (`setMyCommands`: `/status`, `/help`, the default and German) once per record version and start of
    the owner's bridge (`bridge._command_menu`; a failure logged, a `429` the pause, a `401` `token_revoked`). A linked
    account's `/help` or `/status` alone (`inbound.command`) is answered with a fixed text and never handed over;
-   `/status` reads the session's local state. A prompt or voice message the guest took gets the receipt 👀
-   (`setMessageReaction`, `receipts.mark`); when the mirror delivers a message to that chat (not one blocked or failed) the marks until then are
+   `/status` reads the session's local state. A prompt, a voice message or a picture or file (ADR-908; each message of
+   an album on its own) the guest took gets the receipt 👀 (`setMessageReaction`, `receipts.mark`); when the mirror delivers a message to that chat (not one blocked or failed) the marks until then are
    owed to come off (`receipts.answered`), and every pass takes off what is owed (`receipts.clear_owed`, also after a
-   pass the pause ended); best effort, the marks in the daemon's memory. A prompt that replies to a message carries the
-   quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096
-   characters; nothing for a forwarded message).
+   pass the pause ended); best effort, the marks in the daemon's memory. A text prompt that replies to a message carries
+   the quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096
+   characters; nothing for a forwarded message, and nothing for the caption of a picture or a file, ADR-908).
 5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
    of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
    `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,
@@ -4461,18 +4543,23 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
-German, in one message, without personal data, a host name or an address: only text and voice messages the user writes
-or speaks reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
+German, in one message, without personal data, a host name or an address: only text and voice messages, pictures and
+files the user sends reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the three texts of ADR-908
+for a picture or a file - too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not passed on
+(`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
 the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
 request a new code (to the sender of the right code when the record could not be written); and the five texts of
-ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, until the owner's decision D-835-2), the voice
+ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, since ADR-908 only from a guest without its
+change), the voice
 message is too large - Telegram lets the bot download at most 20 MB (`FILE_TOO_LARGE`), the voice message is too long -
 at most 10 minutes are transcribed (`VOICE_TOO_LONG`), the voice message could not be transcribed
 (`UNTRANSCRIBABLE`), and the voice message could not be fetched from Telegram - send it again (`NOT_FETCHED`). The runner tables hold IDs, offsets, states and counters, never a token, a text, audio or a
 transcript;
-Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile
-`orchestrator`, `relay_allowed` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8).
+Telegram texts are ordinary task events with the task's retention. The bridge adds no right but one: the profile
+`orchestrator` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8), and since ADR-908 `relay_allowed` (with the
+hub's `ORCHESTRATION_WRITES`) admits the upload and the commit of a prompt's attachments, so a Telegram picture or file
+reaches the orchestrator and goes on to the task it creates; `--file` stays refused in session mode.
 
 ## 18. Local sessions (removed from the runner; ADR-308 second revision; removed entirely by ADR-484)
 

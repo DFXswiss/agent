@@ -15,10 +15,14 @@ of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the leg
 the same day so that no text agent_cli posts to GitHub names a vendor, a model or a driver id (`ORDERED_NAME_FILES`,
 ADR-657), the legacy files ordered changed on 8 December so that the agent tool in the VM image imports again
 (`ORDERED_IMPORT_FILES`), the review rules, which name what counts as a defect under the owner's rule on calm pages
-of 8 December (`ORDERED_RULE_FILES`, E-70, ADR-796) and under the rule that a device decides nothing (E-76, ADR-820),
+of 8 December (`ORDERED_RULE_FILES`, E-70, ADR-796),
+under the rule that a device decides nothing (E-76, ADR-820) and, with `AGENTS.md`, under the rule that runner
+devices are plain, interchangeable VM hosts (E-78),
 and the legacy files whose statements about when CI runs the order of 9 December changed (`ORDERED_LEAN_CI_FILES`,
-ADR-854), and the A38 guard's code the order of 11 December changed so that the platform judges A38 itself
-(`ORDERED_A38_INLINE_FILES`, ADR-871).
+ADR-854), the A38 guard's code the order of 11 December changed so that the platform judges A38 itself
+(`ORDERED_A38_INLINE_FILES`, ADR-871), and the guard's configuration reader that the acceptance of ADR-695 on
+11 December extended by the key `auto_merge` with the documents whose rule that a person merges ADR-695 changed,
+`AGENTS.md` included, whose sentence the owner removed that day (`ORDERED_AUTO_MERGE_FILES`).
 """
 
 from __future__ import annotations
@@ -150,7 +154,9 @@ ORDERED_IMPORT_FILES = frozenset(
 # counts as a defect under it, so the review can enforce the criteria no test measures. A pull request does not review
 # itself with its own text: both files are read at the base revision. `REVIEW.md` may change as well; it also names the
 # defects of the owner's rule that a device decides nothing (KONZEPT E-76, ADR-820).
-ORDERED_RULE_FILES = frozenset({"REVIEW.md"})
+# `AGENTS.md`, which every agent reads first, names the owner's rule that runner devices are plain, interchangeable VM
+# hosts (KONZEPT E-78), and may change as well.
+ORDERED_RULE_FILES = frozenset({"AGENTS.md", "REVIEW.md"})
 # Tables of pyproject.toml that may gain keys; every key that exists on develop keeps its value.
 # Where whole new tables may appear (e.g. `[tool.mypy]`, `[tool.ruff]`).
 NEW_TABLE_PARENTS = ((), ("tool",))
@@ -215,6 +221,22 @@ ORDERED_RELEASE_FILES = frozenset({"DESIGN.md"})
 # The legacy files whose statements about when CI runs the owner's order of 9 December changed (ADR-854: only lean
 # checks run automatically, the heavy suites only on request, no suite on a push to a branch). These may change as well.
 ORDERED_LEAN_CI_FILES = frozenset({"PASSKEY-PROTOCOL.md"})
+# The A38 guard's reader of `.github/pr-guard.json` and its tests, which the owner's acceptance of ADR-695 on
+# 11 December changed: a repository names its auto-merge bases and protected paths under the new key `auto_merge` of
+# that file, and the guard's strict schema must take that key, or the guard would fail on every pull request of it.
+# ADR-695 section 8 point 4 also orders the sentences that a person merges changed where auto-merge is on: the
+# explanation of DESIGN.md section 25.18 (`docs/central-operation.md` section 15) and `docs/local-ci-v1.md` (the other
+# documents it names are in `ORDERED_CI_FILES` already). `AGENTS.md` lost its sentence that a human merges by the
+# owner's decision of 11 December on ADR-695 (the merge rule stays in `CONTRIBUTING.md`).
+ORDERED_AUTO_MERGE_FILES = frozenset(
+    {
+        "src/agent_cli/pr_guard_config.py",
+        "tests/test_pr_guard_config.py",
+        "docs/central-operation.md",
+        "docs/local-ci-v1.md",
+        "AGENTS.md",
+    }
+)
 # The A38 guard's code the owner's order of 11 December changed so that the platform's approval gate judges A38 itself
 # against the current base (ADR-871 section 7, addendum of 2026-12-11): the snapshot's further report and review bases
 # and the base whose REVIEW.md binds the review prompt. These may change as well.
@@ -433,7 +455,11 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
         if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES | (
-            ORDERED_IMPORT_FILES | ORDERED_RULE_FILES | ORDERED_LEAN_CI_FILES | ORDERED_A38_INLINE_FILES
+            ORDERED_IMPORT_FILES
+            | ORDERED_RULE_FILES
+            | ORDERED_LEAN_CI_FILES
+            | ORDERED_A38_INLINE_FILES
+            | ORDERED_AUTO_MERGE_FILES
         ):
             continue
         if path in agent_paths and path in core_paths:

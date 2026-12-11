@@ -115,11 +115,12 @@ def test_rules_that_send_to_part_d_have_a_row() -> None:
 
 
 def test_telegram_rows_of_adr_835_exist() -> None:
-    """The two rows of the Telegram bridge (E-62, spec/02-data-model.md) and of step 2 (E-69, ADR-835)."""
+    """The row of the Telegram bridge (E-62, spec/02-data-model.md). The row of step 2 (E-69, ADR-835) is closed:
+    ADR-908 decided D-835-2, and ADR-912 lets the orchestrator open an attached picture itself."""
     rows, _ = table_rows(KONZEPT.read_text(encoding="utf-8"))
     cells = [first_cell(row) for row in rows]
     assert "[E-62](#e-62) Telegram-Brücke des gehosteten Orchestrators" in cells
-    assert "[E-69](#e-69) Schritt 2: Dateien über Telegram" in cells
+    assert "[E-69](#e-69) Schritt 2: Dateien über Telegram" not in cells
 
 
 TABLE = (

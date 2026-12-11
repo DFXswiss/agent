@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-vm-session-put.request.json",
+  "title": "PUT /v1/vault/items/{id}/vm/sessions/{session} request",
+  "description": "The owner who released the item confirms one session of the released task for the tool ssh (ADR-904 decision 9, stage S1d); a repeat changes nothing.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

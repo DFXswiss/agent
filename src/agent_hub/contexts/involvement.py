@@ -45,6 +45,7 @@ import psycopg
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.automerge import store as automerge
 from agent_hub.contexts import store, watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
@@ -272,6 +273,7 @@ def read(connection: Connection, wg_id: UUID, epoch: int, tag: str, *, now: date
     if link is not None:
         # the merge state the conflict watch keeps for the link (ADR-608), as the link routes answer it
         link["watch"] = watch.watches(connection, wg_id, [(epoch, tag)], now=now).get((epoch, tag))
+        link["auto_merge"] = automerge.views(connection, wg_id, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
     rows = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.pr_involvement WHERE wg_id = %s AND epoch = %s AND tag = %s"
         " ORDER BY at, id LIMIT %s",

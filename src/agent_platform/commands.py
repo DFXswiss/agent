@@ -88,8 +88,10 @@ class Context:
         self.stdin = stdin
         self.home = Home.from_env(environ)
 
-    def read_stdin(self) -> str:
-        return self.stdin.read(MAX_STDIN)
+    def read_stdin(self, limit: int = MAX_STDIN) -> str:
+        """At most `limit` characters of stdin (`MAX_STDIN` by default; a command that takes more names its own bound,
+        `telegramprompt.STDIN_MAX` for a Telegram file); a longer input is cut and fails its command's parse."""
+        return self.stdin.read(limit)
 
     def account(self, args: argparse.Namespace) -> Account:
         root = getattr(args, "platform_root_key", None)

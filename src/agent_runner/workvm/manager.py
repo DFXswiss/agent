@@ -34,6 +34,11 @@
   (`jobs.VAULT_HELPER`, else `unavailable` with `OLD_HELPER`), and each item is asked from the hub and opened
   (`vm.place`); a refusal is the tool error of its code (`VAULT_ERRORS`) with the reason and nothing starts. The values
   go to the VM only in the job spec on the helper's stdin; the log names the count (`vault_placed`), never a value.
+- **SSH keys** (ADR-904 stage S1d, `agent_runner.vaultuse.ssh`, `agent_runner.workvm.sshagent`): a `workvm_exec` with
+  `ssh_keys` may not name `SSH_AUTH_SOCK` in `env` or `vault` (`SSH_CLASH`, before any VM is used); right before its
+  job starts the VM's helper must relay an agent socket (`jobs.SSH_HELPER`, else `unavailable` with `OLD_SSH_HELPER`),
+  each key is asked from the hub and opened on this device, and the relay is ready (`SSH_RELAY` otherwise); a job that
+  then does not start ends its forwarding at once (`not_started`). The keys never go to the VM.
 - **slots** (ADR-059 addendum 4, 05-runner.md section 3.7): a slot is held only by a VM that is not stopped (and by a
   pool entry). A stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
   free; a new VM prefers the free slot with the fewest stopped VMs. The queue (`queue`, mirrored in
@@ -147,10 +152,22 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, current_guest
 from agent_runner.taskwipe import folders
+from agent_runner.vaultuse import ssh
 from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError
-from agent_runner.workvm import firewall, full_suite, image, jobmemory, jobs, public_ci, records, resources, sync
+from agent_runner.workvm import (
+    firewall,
+    full_suite,
+    image,
+    jobmemory,
+    jobs,
+    public_ci,
+    records,
+    resources,
+    sshagent,
+    sync,
+)
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
 from agent_runner.workvm.resources import Choice, Need
@@ -230,6 +247,18 @@ OLD_HELPER = (
     "This work VM runs a work image from before vault items (ADR-904 stage S1c); nothing was placed. Release it"
     " (request_operation type workvm.release) and call again once the device has built the current work image."
 )
+OLD_SSH_HELPER = (
+    "This work VM runs a work image from before SSH keys of the vault (ADR-904 stage S1d); no SSH key was forwarded."
+    " Release it (request_operation type workvm.release) and call again once the device has built the current work"
+    " image."
+)
+SSH_RELAY = "The SSH agent connection of the work VM did not start; no SSH key was forwarded, nothing ran. Try again."
+SSH_FULL = (
+    f"At most {sshagent.MAX_PER_VM} jobs with SSH keys run at once in one work VM; no SSH key was forwarded and nothing"
+    " ran. Wait until one of them ends, or end one with workvm_kill, and call again."
+)
+SSH_SOCKET = "SSH_AUTH_SOCK"
+SSH_CLASH = "SSH_AUTH_SOCK is set by ssh_keys; do not name it in env or vault as well. Nothing ran."
 VAULT_ERRORS: Mapping[str, str] = {
     "params_invalid": "params_invalid",
     "rights_denied": "forbidden",
@@ -598,6 +627,10 @@ class Deps:
     device_name: Callable[[str], Awaitable[str | None]] = field(default_factory=lambda: _no_name)
     """The name of this device in an organization (its ID): the label of its `device.profile`, as `list_members`
     shows the device (`service.DeviceName`); None while it has none."""
+    spawn: Callable[[WorkVm, Sequence[str]], Awaitable[Any]] = field(default_factory=lambda: _no_spawn)
+    """Starts a long-lived process in a VM (the relay of a job's SSH agent socket, ADR-904 stage S1d); default: none."""
+    audit: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None
+    """Writes one runner audit row through the outbox (`vault.ssh`); None: none."""
 
 
 RUN_HEAD = 2048
@@ -767,6 +800,24 @@ class StartTimes:
 Emit = Callable[[Identity, str, Mapping[str, Any]], Awaitable[None]]
 
 
+async def _no_spawn(_vm: WorkVm, _argv: Sequence[str]) -> Any:
+    raise WorkVmError("workvm_unavailable")
+
+
+def _vault_checks(arguments: Mapping[str, Any]) -> None:
+    """The formal checks of a `workvm_exec`'s vault items (ADR-904 stage S1c) and SSH keys (stage S1d) before any VM is
+    used: `CallFailed` `params_invalid` with the reason; the socket's variable of `ssh_keys` is the platform's."""
+    if arguments.get("vault"):
+        try:
+            vault_vm.check(arguments["vault"], arguments.get("env", []))
+        except CheckFailed as refused:
+            raise CallFailed("params_invalid", str(refused.message)) from None
+    if arguments.get("ssh_keys"):
+        named = [*arguments.get("env", []), *arguments.get("vault", [])]
+        if any(str(entry["name"]) == SSH_SOCKET for entry in named):
+            raise CallFailed("params_invalid", SSH_CLASH)
+
+
 async def _no_emit(_identity: Identity, _kind: str, _body: Mapping[str, Any]) -> None:
     return None
 
@@ -813,6 +864,23 @@ class WorkVms:
     def mirrors(self) -> ExecMirrors:
         """The mirrors of `workvm_exec` that may outlast their call (`_push_within`, HOT-60)."""
         return ExecMirrors()
+
+    @cached_property
+    def ssh_agents(self) -> sshagent.SshAgents:
+        """The SSH agent connections of the jobs (ADR-904 stage S1d, `_ssh`)."""
+        link = sshagent.Link(spawn=self.deps.spawn, audit=self.deps.audit, log=self.deps.log, job_over=self._job_over)
+        return sshagent.SshAgents(link)
+
+    async def _job_over(self, vm: WorkVm, job_id: str) -> bool:
+        """Whether the job reached its end, asked from its VM (`workvm-job wait` without waiting); False for a job still
+        running and for a VM that does not answer as expected (it went, its channel broke)."""
+        try:
+            answer = await self.deps.shell_for(vm)(
+                jobs.wait_argv(job_id, None, 1, 0), stdin=None, timeout=10.0, limit=jobs.HEADER_LIMIT + 1
+            )
+            return jobs.parse_piece(answer, limit=1).state != "running"
+        except WorkVmError:
+            return False
 
     step_failures = 0
     """Steps of the passes that failed unexpectedly since the daemon started (`_step`, `_delete_orphan`: every line
@@ -3662,11 +3730,7 @@ class WorkVms:
         choice: Choice | None = None
         if tool == "workvm_exec":  # the size comes from the script the command runs (ADR-390)
             await self._public_a38(session, str(arguments["command"]), str(arguments.get("cwd", WORKSPACE)))
-            if arguments.get("vault"):  # vault items (ADR-904 stage S1c): the formal checks before any VM is used
-                try:
-                    vault_vm.check(arguments["vault"], arguments.get("env", []))
-                except CheckFailed as refused:
-                    raise CallFailed("params_invalid", str(refused.message)) from None
+            _vault_checks(arguments)
             need = await self._declared(env, session, str(arguments["command"]), str(arguments.get("cwd", WORKSPACE)))
             try:
                 choice = self.size_for(need)
@@ -4060,8 +4124,9 @@ class WorkVms:
         cwd: str,
         timeout: int | None,
         resources: Mapping[str, Any] | None = None,
+        job_id: str | None = None,
     ) -> str:
-        job_id = jobs.new_job_id()
+        job_id = job_id or jobs.new_job_id()
         started = await self.deps.shell_for(vm)(
             jobs.start_argv(job_id, cwd, timeout), stdin=spec, timeout=30.0, limit=jobs.HEADER_LIMIT
         )
@@ -4102,18 +4167,31 @@ class WorkVms:
             f" declared={json.dumps(None if choice.need is None else choice.need.text())}"
         )
         placed = await self._vault(env, vm, session, arguments["vault"]) if arguments.get("vault") else []
-        job_id = await self._start_job(
-            vm,
-            session,
-            kind="exec",
-            command=command,
-            spec=jobs.start_input(
-                command, arguments.get("env", []), arguments.get("stdin"), [item.spec() for item in placed]
-            ),
-            cwd=str(arguments.get("cwd", WORKSPACE)),
-            timeout=arguments.get("timeout_seconds"),
-            resources=body,
-        )
+        job_id = jobs.new_job_id()
+        keys = arguments.get("ssh_keys")
+        forwarding = await self._ssh(env, vm, session, keys, job_id) if keys else None
+        try:
+            await self._start_job(
+                vm,
+                session,
+                kind="exec",
+                command=command,
+                spec=jobs.start_input(
+                    command,
+                    arguments.get("env", []),
+                    arguments.get("stdin"),
+                    [item.spec() for item in placed],
+                    ssh_agent=forwarding is not None,
+                ),
+                cwd=str(arguments.get("cwd", WORKSPACE)),
+                timeout=arguments.get("timeout_seconds"),
+                resources=body,
+                job_id=job_id,
+            )
+        except BaseException:
+            if forwarding is not None:  # the job did not start: its agent connection ends at once
+                await forwarding.stop("not_started")
+            raise
         if placed:
             self.deps.log(f"runner.workvm vault_placed workvm_id={vm.id} job_id={job_id} items={len(placed)}")
         placed.clear()
@@ -4133,11 +4211,44 @@ class WorkVms:
     ) -> list[vault_vm.Placed]:
         """The vault items of a job in `vm` (ADR-904 stage S1c): the VM's helper must place them (`OLD_HELPER`), then
         each is asked from the hub for the session and opened (`vault_vm.place`); `CheckFailed` with the reason."""
+        await self._helper_at_least(vm, jobs.VAULT_HELPER, OLD_HELPER)
+        return await vault_vm.place(context, session.id, entries, env_tool)
+
+    async def _helper_at_least(self, vm: WorkVm, version: int, message: str) -> None:
+        """The VM's job helper answers `version` with at least `version`; `CheckFailed` `unavailable` otherwise."""
         answer = await self.deps.shell_for(vm)(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
         found = jobs.helper_version(answer)
-        if found is None or found < jobs.VAULT_HELPER:
-            raise CheckFailed("unavailable", message=OLD_HELPER)
-        return await vault_vm.place(context, session.id, entries, env_tool)
+        if found is None or found < version:
+            raise CheckFailed("unavailable", message=message)
+
+    async def _ssh(
+        self, env: Any, vm: WorkVm, session: LocalSession, item_ids: Sequence[str], job_id: str
+    ) -> sshagent.Forwarding:
+        """The SSH agent connection of a `workvm_exec` job (ADR-904 stage S1d, `agent_runner.workvm.sshagent`): the
+        VM's helper must relay it (`OLD_SSH_HELPER`), each key is asked from the hub and opened on this device
+        (`ssh.open_keys`), and the relay is ready before the job starts; a refusal is the tool error of its code
+        (`VAULT_ERRORS`) with the reason, a relay that does not answer `unavailable` (`SSH_RELAY`). Beyond
+        `sshagent.MAX_PER_VM` running forwardings of the VM the call is `unavailable` (`SSH_FULL`) before the hub is
+        asked."""
+        if not self.ssh_agents.room(vm):
+            self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error=full")
+            raise CallFailed("unavailable", SSH_FULL)
+        try:
+            await self._helper_at_least(vm, jobs.SSH_HELPER, OLD_SSH_HELPER)
+            keys = await ssh.open_keys(env.context, session.id, item_ids)
+        except CheckFailed as refused:
+            self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error={refused.code}")
+            raise CallFailed(VAULT_ERRORS.get(refused.code, "unavailable"), str(refused.message)) from None
+        if any(key.session_vm_only for key in keys) and (vm.scope != "session" or vm.session_id != session.id):
+            # the hub's answer (ADR-904 decision 9): a confirmed key serves only a VM of the session alone
+            for key in keys:
+                key.forget()
+            self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error=session_vm")
+            raise CallFailed("forbidden", ssh.SESSION_VM)
+        try:
+            return await self.ssh_agents.open(context=env.context, vm=vm, session=session, job_id=job_id, keys=keys)
+        except WorkVmError as failed:
+            raise CallFailed("unavailable", SSH_FULL if failed.code == sshagent.FULL else SSH_RELAY) from None
 
     async def _vault(
         self, env: Any, vm: WorkVm, session: LocalSession, entries: Sequence[Mapping[str, Any]]

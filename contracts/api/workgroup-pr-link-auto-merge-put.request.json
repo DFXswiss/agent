@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-link-auto-merge-put.request.json",
+  "title": "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge request",
+  "description": "Body of PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge (03-api.md section 4.6, ADR-695 section 10 point 1): a person with wg:write sets auto-merge of one pull-request link - on, off or inherit (the task's working mode decides) - with optional extra conditions (decision D1); the setting replaces the link's previous one, and conditions absent or a field absent means none (0, [], 0).",
+  "type": "object",
+  "properties": {
+    "setting": {
+      "type": "string",
+      "enum": [
+        "on",
+        "off",
+        "inherit"
+      ]
+    },
+    "conditions": {
+      "type": "object",
+      "properties": {
+        "github_approvals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/auto_merge_check_name"
+          },
+          "maxItems": 20,
+          "uniqueItems": true
+        },
+        "quiet_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "setting"
+  ],
+  "additionalProperties": false
+}

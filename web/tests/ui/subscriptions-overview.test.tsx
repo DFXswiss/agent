@@ -1,8 +1,10 @@
 // U-WEB-ui-subscriptions (KOR-68, rule E-30; calm pages ADR-796): the landing page `/subscriptions` – the figures
-// first (subscriptions, usable now, net free of DFX Workspace, action needed, next release, view only), then at most
-// ten subscriptions, the least free first, one line each (name, usable or not, the share left as a bar with the
-// percentage of the locale, the time to the reset), "Show all {n}" or the link to the categories and details, the
-// switch "Fable" in the address, and the charts closed until asked for, with a visible label on their range switch.
+// first (subscriptions, usable now, net free of DFX Workspace, action needed, next release, view only), then the
+// charts open (owner, 2026-12-11; `?charts=1` of older links harmless), with a visible label on their range switch,
+// then only the subscriptions that offer a login or a check, and the list closed behind one line (`?list=1`): opened,
+// at most ten subscriptions, the least free first, one line each (name, usable or not, the share left as a bar with
+// the percentage of the locale, the time to the reset); "Show all {n}" or the link to the categories and details in
+// sight, and the switch "Fable" in the address.
 // Every figure comes from the fake `GET /v1/me/subscriptions/summary`; the full list with its three levels is the
 // subject of `subscriptions.test.tsx`.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -108,10 +110,14 @@ async function manyWorld(): Promise<CredWorld> {
 }
 
 const figureOf = (name: string) => screen.getByTestId(`subscriptions.overview.figure.${name}`);
-const keys = () =>
-  [...screen.getByTestId('subscriptions.list').children].map((node) => (node as HTMLElement).dataset.key);
+const keys = (list = 'subscriptions.list') =>
+  [...screen.getByTestId(list).children].map((node) => (node as HTMLElement).dataset.key);
+/** A row of the page: in the list of the ones that need an action or in the opened list of the others. */
 const row = (key: string) =>
-  screen.getByTestId('subscriptions.list').querySelector<HTMLElement>(`[data-key="${key}"]`)!;
+  screen.getByTestId('subscriptions.page').querySelector<HTMLElement>(`[data-calm-item][data-key="${key}"]`)!;
+/** Each element follows the one before it in the document. */
+const inOrder = (...nodes: HTMLElement[]) =>
+  nodes.slice(1).every((node, index) => nodes[index]!.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
 const address = (router: ReturnType<typeof mount>['router']) =>
   `${router.state.location.pathname}${router.state.location.search}`;
 
@@ -119,9 +125,39 @@ beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
 
 describe('My subscriptions: the landing page', () => {
-  it('opens with the figures, then the ten subscriptions with the least left, one line each', async () => {
+  it('opens with the figures and the open charts, the list closed behind one line', async () => {
     const t = await manyWorld();
     const { router } = mount(t, PAGES, '/subscriptions');
+    const figures = await screen.findByTestId('subscriptions.overview.figures');
+    expect(figures.children).toHaveLength(6);
+    // the charts open at once, without a click and without a parameter (owner, 2026-12-11)
+    const charts = screen.getByTestId('subscriptions.charts');
+    expect(screen.getByRole('region', { name: 'Net free over time and token use per hour' })).toBe(charts);
+    expect(within(charts).getByTestId('subscriptions.history')).toBeVisible();
+    expect(within(charts).getByTestId('subscriptions.hours')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.charts.toggle')).toBeNull();
+    // the list closed below them, the way to the full list in sight; nothing needs an action here
+    const closed = screen.getByTestId('subscriptions.rows');
+    expect(inOrder(figures, charts, closed)).toBe(true);
+    expect(closed).toHaveAttribute('data-open', 'false');
+    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show subscriptions (13)');
+    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('subscriptions.list')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.acting')).toBeNull();
+    expect(screen.getByTestId('subscriptions.overview.show-all')).toHaveAttribute('href', '/subscriptions/all');
+    expect(address(router)).toBe('/subscriptions');
+    // one click opens it, in the address
+    fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
+    expect(address(router)).toBe('/subscriptions?list=1');
+    expect(screen.getByTestId('subscriptions.list')).toBeVisible();
+    fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
+    expect(address(router)).toBe('/subscriptions');
+    expect(screen.queryByTestId('subscriptions.list')).toBeNull();
+  });
+
+  it('opened, shows the ten subscriptions with the least left, one line each', async () => {
+    const t = await manyWorld();
+    const { router } = mount(t, PAGES, '/subscriptions?list=1');
     await screen.findByTestId('subscriptions.list');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('My subscriptions');
     // the summary first
@@ -176,14 +212,8 @@ describe('My subscriptions: the landing page', () => {
     const all = screen.getByTestId('subscriptions.overview.show-all');
     expect(all).toHaveTextContent('Show all 13');
     expect(all).toHaveAttribute('href', '/subscriptions/all');
-    // the charts are closed until asked for
-    expect(screen.getByTestId('subscriptions.charts')).toHaveAttribute('data-open', 'false');
-    expect(screen.queryByTestId('subscriptions.history')).toBeNull();
-    expect(screen.queryByTestId('subscriptions.hours')).toBeNull();
-    fireEvent.click(screen.getByTestId('subscriptions.charts.toggle'));
-    expect(address(router)).toBe('/subscriptions?charts=1');
-    expect(screen.getByTestId('subscriptions.history')).toBeVisible();
-    expect(screen.getByTestId('subscriptions.hours')).toBeVisible();
+    // the charts stand open above the list
+    expect(inOrder(screen.getByTestId('subscriptions.charts'), screen.getByTestId('subscriptions.list'))).toBe(true);
     // the range switch says what it switches
     expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Time range');
     expect(screen.getByRole('radiogroup', { name: 'Time range' })).toBeInTheDocument();
@@ -195,14 +225,23 @@ describe('My subscriptions: the landing page', () => {
     expect(await screen.findAllByTestId('subscriptions.section')).toHaveLength(1);
   });
 
+  it('opens an old link with "?charts=1" as it is: charts open, list closed, the parameter harmless', async () => {
+    const t = await manyWorld();
+    const { router } = mount(t, PAGES, '/subscriptions?charts=1&fable=1');
+    expect(await screen.findByTestId('subscriptions.history')).toBeVisible();
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
+    expect(screen.getByTestId('subscriptions.rows')).toHaveAttribute('data-open', 'false');
+    expect(address(router)).toBe('/subscriptions?charts=1&fable=1');
+  });
+
   it('"Fable" switches every figure to the variant, in the address, and the way to the full list keeps it', async () => {
     const t = await manyWorld();
-    const { router } = mount(t, PAGES, '/subscriptions');
+    const { router } = mount(t, PAGES, '/subscriptions?list=1');
     await screen.findByTestId('subscriptions.list');
     const fable = screen.getByTestId('subscriptions.fable');
     expect(fable).not.toBeChecked();
     fireEvent.click(fable);
-    expect(address(router)).toBe('/subscriptions?fable=1');
+    expect(address(router)).toBe('/subscriptions?list=1&fable=1');
     // the same read: the switch only chooses the variant
     expect(t.client.of(SUMMARY)).toHaveLength(1);
     expect(figureOf('usable')).toHaveTextContent('13 of 13');
@@ -217,15 +256,6 @@ describe('My subscriptions: the landing page', () => {
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(address(router)).toBe('/subscriptions/all');
     expect(screen.getByTestId('subscriptions.all.back')).toHaveAttribute('href', '/subscriptions');
-  });
-
-  it('opens with a link: the charts and "Fable" of its address', async () => {
-    const t = await manyWorld();
-    mount(t, PAGES, '/subscriptions?charts=1&fable=1');
-    await screen.findByTestId('subscriptions.list');
-    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
-    expect(screen.getByTestId('subscriptions.charts')).toHaveAttribute('data-open', 'true');
-    expect(screen.getByTestId('subscriptions.history')).toBeVisible();
   });
 
   it('says every state of a row in a word and offers the login a subscription asks for', async () => {
@@ -287,8 +317,25 @@ describe('My subscriptions: the landing page', () => {
         }),
       ),
     );
-    mount(t, PAGES, '/subscriptions');
-    await screen.findByTestId('subscriptions.list');
+    const { router } = mount(t, PAGES, '/subscriptions');
+    // the ones that offer a login or a check stand in the open, below the charts, each once; the others closed
+    const acting = await screen.findByTestId('subscriptions.acting');
+    expect(within(acting).getByRole('heading', { level: 2 })).toHaveTextContent('Waiting for your login or check');
+    expect(within(acting).getByRole('list', { name: 'Waiting for your login or check' })).toBe(
+      screen.getByTestId('subscriptions.acting.list'),
+    );
+    // only the one the figure "Action needed" counts; the further one without a token keeps its button in the list
+    expect(keys('subscriptions.acting.list')).toEqual([id(3)]);
+    expect(inOrder(screen.getByTestId('subscriptions.charts'), acting, screen.getByTestId('subscriptions.rows'))).toBe(
+      true,
+    );
+    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (7)');
+    expect(screen.queryByTestId('subscriptions.list')).toBeNull();
+    fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
+    expect(address(router)).toBe('/subscriptions?list=1');
+    expect(keys()).toHaveLength(7);
+    expect(keys()).not.toContain(id(3));
+    expect(keys()).toContain(id(7));
     const state = (n: number) => within(row(id(n))).getByTestId('subscriptions.row.state');
     expect(state(1)).toHaveTextContent(/^view only$/);
     expect(state(1)).toHaveAttribute('data-tone', 'neutral');
@@ -325,12 +372,49 @@ describe('My subscriptions: the landing page', () => {
     expect(within(flow).getByRole('heading', { level: 2 })).toHaveTextContent('Night');
   });
 
+  it('shows at most three that need an action in the open, the further ones in the closed list', async () => {
+    const t = await world();
+    const numbers = [1, 2, 3, 4, 5];
+    // five subscriptions whose login expired without a mailbox: each asks its owner, "Log in now"
+    const need = { cause: 'token_expired', blocker: 'mailbox_missing', since: iso(NOW - 13 * H) };
+    t.client.on(LIST, () => ({ subscriptions: numbers.map((n) => item(n, { need })) }));
+    for (const n of numbers) await serve(t, n, `Expired ${n}`);
+    const subs = numbers.map((n) => sub(id(n), { measured_at: iso(FRESH), unreadable: true }));
+    t.client.on(SUMMARY, () =>
+      answer(
+        NOW,
+        variant(NOW, subs, {
+          sections: [
+            section(
+              'workspace',
+              numbers.map((n) => part(id(n), null, 'unmeasured')),
+              { counted: 5, usable: 0 },
+            ),
+          ],
+        }),
+      ),
+    );
+    const { router } = mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.acting');
+    const open = keys('subscriptions.acting.list');
+    expect(open).toHaveLength(3);
+    // the figure counts every one
+    expect(figureOf('asking')).toHaveTextContent('Action needed5');
+    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (2)');
+    fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
+    expect(address(router)).toBe('/subscriptions?list=1');
+    const closed = keys();
+    expect(closed).toHaveLength(2);
+    expect(new Set([...open, ...closed])).toEqual(new Set(numbers.map(id)));
+    for (const key of closed) expect(within(row(key!)).getByTestId('subscriptions.row.login')).toBeInTheDocument();
+  });
+
   it('has neither usable ones nor a total without a category of DFX Workspace', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
     await serve(t, 1, 'Look', { use: { pool: false, orgs: [] } });
     t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [sub(id(1), { category: 'view' })])));
-    mount(t, PAGES, '/subscriptions');
+    mount(t, PAGES, '/subscriptions?list=1');
     await screen.findByTestId('subscriptions.list');
     expect(figureOf('usable')).toHaveTextContent(/^Usable now–$/);
     expect(within(figureOf('usable')).getByText('–')).toHaveAttribute('data-tone', 'neutral');
@@ -342,6 +426,14 @@ describe('My subscriptions: the landing page', () => {
   it('speaks German, with the percentages of the locale and one name for the page', async () => {
     const t = await manyWorld();
     mount(t, PAGES, '/subscriptions', 'de');
+    await screen.findByTestId('subscriptions.overview.figures');
+    expect(screen.getByTestId('subscriptions.charts')).toHaveAttribute(
+      'aria-label',
+      'Netto frei im Verlauf und Tokenverbrauch pro Stunde',
+    );
+    expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Zeitraum');
+    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Abos anzeigen (13)');
+    fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
     await screen.findByTestId('subscriptions.list');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Meine Abos');
     expect(figureOf('free')).toHaveTextContent('Netto frei (DFX Workspace)48,8 %');
@@ -354,11 +446,9 @@ describe('My subscriptions: the landing page', () => {
     expect(within(row(id(1))).getByTestId('subscriptions.row.state')).toHaveTextContent('nicht nutzbar');
     expect(screen.getByTestId('subscriptions.overview.show-all')).toHaveTextContent('Alle 13 anzeigen');
     expect(screen.getByTestId('subscriptions.usage.link')).toHaveTextContent('Wer hat wie viel genutzt');
-    fireEvent.click(screen.getByTestId('subscriptions.charts.toggle'));
-    expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Zeitraum');
   });
 
-  it('shows the token use per hour of a person without a subscription behind its disclosure', async () => {
+  it('shows the token use per hour of a person without a subscription open, without a list', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
     t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
@@ -366,8 +456,9 @@ describe('My subscriptions: the landing page', () => {
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
     expect(screen.queryByTestId('subscriptions.overview')).toBeNull();
     expect(screen.queryByTestId('subscriptions.fable')).toBeNull();
-    expect(screen.queryByTestId('subscriptions.hours')).toBeNull();
-    fireEvent.click(screen.getByTestId('subscriptions.charts.toggle'));
+    expect(screen.queryByTestId('subscriptions.rows')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.charts.toggle')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Token use per hour' })).toBe(screen.getByTestId('subscriptions.charts'));
     const hours = screen.getByTestId('subscriptions.hours');
     expect(within(hours).getByTestId('subscriptions.hours.range.label')).toHaveTextContent('Time range');
     await waitFor(() => expect(t.client.of('GET /v1/me/subscriptions/usage/hours').length).toBeGreaterThan(0));
