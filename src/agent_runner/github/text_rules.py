@@ -189,7 +189,7 @@ findings`, `Review 1 and Review 2 found no defects`, `Reviews 1 and 2: no defect
 _ASIDE = re.compile(r"\([^)]*\)")
 NAMED_REPORT = (
     "The text names DFX-LOCAL-CI, and the A38 guard reads every comment that does as a local CI report (KONZEPT E-80);"
-    " write \"local CI report\" instead of that name, or post the generated report.md unchanged."
+    ' write "local CI report" instead of that name, or post the generated report.md unchanged.'
 )
 """The refusal of a text that only names the report's marker (no marker line): what to write instead."""
 GUARD_MIXED = "local CI report and review record must be separate comments"
