@@ -386,6 +386,69 @@ def test_an_unanswered_request_is_not_asked_again_within_the_cooldown(moves: Mov
     assert moves.run() == 1  # after the cooldown it asks again
 
 
+def busy_to_the_rules_cut(moves: Moves) -> tuple[str, str]:
+    """The rule asks to cut the turn that waits for the stuck start, the device answers `busy`."""
+    task, session = moves.task(state="working")
+    moves.queue(moves.short, task, waited=STUCK)
+    assert moves.run() == 1
+    assert moves.mark(session).cut is True
+    assert [status for _seq, status, _error in moves.answer(session, "busy")] == ["ok"]
+    assert flag(moves, task) is True
+    return task, session
+
+
+def test_a_busy_to_the_rules_cut_moves_the_task_right_after_the_turn(moves: Moves) -> None:
+    """Review 1 of 557e54e7, D1: `settle` sets `move_after_turn`; the rule's `held` row at the answer's time marks it
+    as the rule's, so with the gate off the end of the turn asks for the release (the rule does not ask the same turn
+    again, `refused_cut`)."""
+    task, session = busy_to_the_rules_cut(moves)
+    moves.queue(moves.short, task, waited=STUCK)
+    assert moves.run() == 0
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["moving", "held"]
+    moves.idle(session)
+    found = moves.mark(session)
+    assert (found.open, found.target, found.cut) == (True, moves.room.id, False)
+    assert flag(moves, task) is False
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["moving", "held", "moving"]
+
+
+def test_a_flag_of_an_earlier_turn_never_keeps_a_later_turn_from_being_marked(moves: Moves) -> None:
+    """D1, the later turn: the turn the device answered `busy` in ended without the after-turn path, so its flag stays;
+    in a later turn the rule clears it before it judges, so the new turn's flag (set again by `_cut`) is the rule's and
+    the end of that turn moves the task."""
+    task, session = busy_to_the_rules_cut(moves)
+    moves.desk.transition(session, "idle")  # directly: no after-turn path, the flag stays
+    moves.desk.hub.clock.advance(60)
+    moves.desk.online(moves.short, SHORT)
+    moves.desk.online(moves.room, ROOM)
+    moves.desk.transition(session, "working")
+    operation, _answer = moves.ops.decide(session, "github.comment")  # this turn cannot be cut
+    moves.ops.finish(operation)
+    moves.queue(moves.short, task, waited=STUCK)
+    assert moves.run() == 0
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["moving", "held", "held"]
+    asked = moves.mark(session).requested_at
+    moves.idle(session)
+    found = moves.mark(session)  # a new request: the target of the closed one stays on the row
+    assert (found.open, found.target, found.cut) == (True, moves.room.id, False)
+    assert asked is not None and found.requested_at is not None and found.requested_at > asked
+    assert flag(moves, task) is False
+
+
+def test_a_busy_to_a_cut_of_adr_631_is_no_flag_of_the_rule(moves: Moves) -> None:
+    """A `busy` to a cut the general rule of ADR-631 asked (gate on, a slow start of 120 s) writes no `task.queue_wait`
+    row: the flag stays one of ADR-631, so with the gate off the end of the turn moves nothing."""
+    task, session = moves.task(state="working")
+    moves.make_short(task=task)
+    with moves.gate(True):
+        assert moves.run() == 1
+    assert moves.mark(session).cut is True
+    assert [status for _seq, status, _error in moves.answer(session, "busy")] == ["ok"]
+    assert (flag(moves, task), waits(moves, task)) == (True, [])
+    moves.idle(session)
+    assert moves.mark(session).open is False
+
+
 def test_a_working_turn_that_waits_for_the_start_is_cut_and_moves(moves: Moves) -> None:
     """A turn that waits for its stuck start with no effect yet: the release is a cut (ADR-631 section 6)."""
     task, session = moves.task(state="working")

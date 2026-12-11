@@ -27,7 +27,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   differs, `host_wanted`; a device with only that runs `images` and nothing else). The later phases act on it. A
   runner the plan keeps whose daemon does not run is exit 3 (`current_not_running`): nothing would switch it.
 - `preflight`: configuration, plist, `current`, free space, `agent-runner status` (a hub connection) and `doctor`
-  (no `fail`).
+  (no `fail`, except a `workvm_queue` `stuck` whose `granted_s` is at most `QUEUE_MOVES_S`: normal load, counted as a
+  warning, `queue_moves`, ADR-953).
 - `prepare` (only when the plan changes something): fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`,
   Chromium of the login extra (`login` and Chromium only where the device has its login browser, `Device.extras`),
   `--version`. The daemon is not touched; a release without its marker is prepared again, except `current`'s.

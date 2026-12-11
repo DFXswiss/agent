@@ -108,9 +108,10 @@ job `capacity.rebalance` runs a rule of its own in every round, with the gate of
    `STUCK_QUEUE_SECONDS` when the device sampled it. The bound is 600 s, below the runner's time-out
    (`QUEUE_TIMEOUT_SECONDS`, 900 s), at which the request leaves the reported queue (Review 2 of f55d826a: a bound of
    900 s first saw a request about 31 minutes after it was made). It is derived from what a move needs while the start
-   still waits - a cut needs the waiting start: two requests with their answer window (`RELEASE_TIMEOUT` plus
-   `DELIVERY_WINDOW`, one more after a `busy`) and four rounds of the job (`INTERVAL_SECONDS`, 15 s, which also cover
-   the device's 15 s samples of its queue): 900 - 2 x 120 - 4 x 15 = 600. The runner reports a request's age from its
+   still waits - a cut needs the waiting start: two request windows (`RELEASE_TIMEOUT` plus `DELIVERY_WINDOW` each: the
+   first request and its answer, and after a `busy` between turns a second request; a `busy` to a cut is not asked
+   again in that turn - the task moves at its end instead, item 4) and four rounds of the job (`INTERVAL_SECONDS`, 15 s,
+   which also cover the device's 15 s samples of its queue): 900 - 2 x 120 - 4 x 15 = 600. The runner reports a request's age from its
    place's first age, so a request that timed out and came back through its kept place counts with it. The rule takes
    the task of each, when its newest main session runs on that device (`idle`, `suspended` or `working`) without an
    open mark.
@@ -124,17 +125,21 @@ job `capacity.rebalance` runs a rule of its own in every round, with the gate of
    hub now sends `queue_move: {api: 1}` (contracts/changes/ADR-953.md): a runner answers release requests when the hub
    sends `queue_move` or `capacity_move`, and takes nothing else of ADR-631 from `queue_move`. With the gate off the
    hub holds no prompts and refuses no operations during the request (as ADR-631 with the gate off); the device's own
-   check answers `busy` to a prompt or an operation that arrived meanwhile, and the rule asks again in a later round.
+   check answers `busy` to a prompt or an operation that arrived meanwhile: a `busy` between turns lets the rule ask
+   again in a later round; a `busy` to a cut is not asked again in that turn (`rebalance.refused_cut`), the task moves
+   right after it (item 4).
 4. **A turn that cannot be cut** (the hub's pre-filter refuses the cut, for example after a non-read operation of the
-   turn): `rebalance._cut` sets `move_after_turn`, and the rule writes its `held` row with the flag (whatever the
-   dedupe), which marks the flag as the rule's (`marks.QUEUE_FLAG_SQL`: a `held` row of this session at exactly the
+   turn, or the device answered `busy` to the rule's cut): `rebalance._cut` - or, for the `busy`, `marks.settle` -
+   sets `move_after_turn`, and the rule writes its `held` row with the flag (whatever the dedupe; for the `busy`
+   `stuck.busy_cut`, when the closed mark was the rule's, `marks.QUEUE_MARK_SQL`), which marks the flag as the rule's (`marks.QUEUE_FLAG_SQL`: a `held` row of this session at exactly the
    flag's time - the same `now` as `_cut`'s `COALESCE`, so no later `held` row of another reason claims a flag of
    ADR-631). Only the end of the turn the flag was set in (the flag at or after the hub time of the session's newest
    `working`, `marks.QUEUE_FLAG_CURRENT_SQL`) asks for the release, whatever the gate says and whether the device is
    short (`rebalance.prepare_after_turn`/`after_turn` with `AfterTurn.queue`), records it as `moving` with the wait of
    that turn only (the marking row's wait plus the time to the turn's end) and clears the flag; without a target with
    room it only clears the flag. A flag left from an earlier turn is cleared at the next turn's end and moves nothing
-   (Review 1 pass 2 of c594e630). Such a flag never lifts the job's cooldown of ADR-631 (`rebalance._locked`), also
+   (Review 1 pass 2 of c594e630), and the rule clears it before it judges a later turn, so `_cut`'s `COALESCE` never
+   keeps a stale flag from being marked as this turn's (Review 1 of 557e54e7). Such a flag never lifts the job's cooldown of ADR-631 (`rebalance._locked`), also
    when the gate is switched on later.
 5. **An unanswered request** (a runner released before the hub, which reads release requests only with
    `capacity_move`): the mark expires after `RELEASE_TIMEOUT` plus `DELIVERY_WINDOW`, and the rule asks for that

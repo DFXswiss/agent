@@ -314,6 +314,11 @@ def settle(item: ItemContext, body: SessionReleaseBody) -> None:
         return
     if found.cut:
         item.connection.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", (item.now, task.id))
+        # a cut the queue rule of ADR-953 asked: the flag stays the rule's, so the end of this turn moves the task also
+        # with the gate off (`QUEUE_FLAG_SQL`; Review 1 of 557e54e7)
+        from agent_hub.capacity import stuck  # noqa: PLC0415 - stuck imports this module
+
+        stuck.busy_cut(item.connection, task, UUID(str(session_id)), str(item.device), item.now)
     item.effects.hint(item.device, RECONCILE_HINT, {})
     refresh_task(item.connection, task, item.now, HUB, item.effects)
 

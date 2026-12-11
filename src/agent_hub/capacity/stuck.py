@@ -60,9 +60,10 @@ STUCK_QUEUE_SECONDS = (
 )
 """A work start that had waited longer than this (600 s) in a device's queue is stuck (Review 2 of f55d826a: a bound of
 900 s first saw a request about 31 minutes after it was made, since it leaves the queue at 900 s). Derived from the
-time a move needs while the start still waits - a cut needs the waiting start: two requests with their answer window
-(`RELEASE_TIMEOUT` plus `DELIVERY_WINDOW`, one more after a `busy`) and four rounds of the job (`INTERVAL_SECONDS`,
-which also cover the device's 15 s samples of its queue) before the runner's time-out."""
+time a move needs while the start still waits - a cut needs the waiting start: two request windows (`RELEASE_TIMEOUT`
+plus `DELIVERY_WINDOW` each: the first request and its answer, and after a `busy` between turns a second request; a
+`busy` to a cut is not asked again in that turn - the task moves at its end instead, `busy_cut`) and four rounds of the
+job (`INTERVAL_SECONDS`, which also cover the device's 15 s samples of its queue) before the runner's time-out."""
 MOVING, NO_ROOM, MOVED_LATELY, HELD = "moving", "no_room", "moved_lately", "held"
 OUTCOMES = (MOVING, NO_ROOM, MOVED_LATELY, HELD)
 """The outcomes of the audit row `task.queue_wait` (`contracts/audit/task.queue_wait.json`)."""
@@ -110,13 +111,15 @@ def stuck_starts(device: room.Device) -> list[Stuck]:
 
 def _main(connection: Connection, task_id: str, now: datetime) -> tuple[Any, ...] | None:
     """The task (`TaskRow` columns), its newest main session's ID, device and state, whether its mark is open, the
-    task's `moved_at`, whether `move_after_turn` is set, and whether a mark of this rule on the session went unanswered
-    within `MOVE_COOLDOWN` (`marks.UNANSWERED_QUEUE_SQL`); None for an unknown task or one without a main session."""
+    task's `moved_at`, whether `move_after_turn` is set, whether a mark of this rule on the session went unanswered
+    within `MOVE_COOLDOWN` (`marks.UNANSWERED_QUEUE_SQL`), and whether the flag was set during the session's current
+    turn (`marks.QUEUE_FLAG_CURRENT_SQL`); None for an unknown task or one without a main session."""
     return cast(
         tuple[Any, ...] | None,
         connection.execute(
             "SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, s.id, s.device_id, s.state,"
-            f" {marks.OPEN_SQL}, t.moved_at, t.move_after_turn IS NOT NULL, {marks.UNANSWERED_QUEUE_SQL}"
+            f" {marks.OPEN_SQL}, t.moved_at, t.move_after_turn IS NOT NULL, {marks.UNANSWERED_QUEUE_SQL},"
+            f" COALESCE({marks.QUEUE_FLAG_CURRENT_SQL}, false)"
             " FROM hub.task t JOIN hub.session s ON s.task_id = t.id"
             " WHERE t.id = %(task)s AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
             {"task": task_id, "since": now - marks.MOVE_COOLDOWN},
@@ -143,6 +146,9 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
     elif row[12]:  # its last request went unanswered (a runner without `queue_move`): no new one within the cooldown
         outcome = HELD
     else:
+        stale = row[11] and not row[13]
+        if stale:  # a flag of an earlier turn never keeps this turn's flag from being the rule's (`_cut`'s COALESCE)
+            connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task.id,))
         chosen = room.plan(connection, task, item.device, now, online)
         need = chosen.need_mib
         if not chosen.candidates:
@@ -155,7 +161,7 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
             outcome = HELD
             # a turn it could not cut: the flag `move_after_turn` it set now moves the task right after the turn
             # (`rebalance.prepare_after_turn`, `marks.QUEUE_FLAG_SQL`), so its row is written with the flag
-            flagged = not row[11] and _flagged(connection, task.id)
+            flagged = (not row[11] or stale) and _flagged(connection, task.id)
     target = marks.mark_of(connection, session_id).target if outcome == MOVING else None
     written = record(
         connection,
@@ -170,6 +176,34 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
         force=flagged,
     )
     return outcome if written else None
+
+
+def busy_cut(connection: Connection, task: TaskRow, session_id: UUID, device_id: str, now: datetime) -> None:
+    """The device answered `busy` to a cut (`marks.settle`, which set `move_after_turn` at `now`): when the cut was
+    this rule's (`marks.QUEUE_MARK_SQL`), its `held` row at `now` marks the flag as the rule's, so the end of the turn
+    moves the task whatever the gate says (`rebalance.prepare_after_turn`); the wait is that of the request's `moving`
+    row plus the time since."""
+    row = connection.execute(
+        f"SELECT {marks.QUEUE_MARK_SQL}, (SELECT (a.detail->>'waited_s')::bigint FROM hub.audit a"
+        " WHERE a.session_id = s.id AND a.action = %s AND a.detail->>'outcome' = %s ORDER BY a.seq DESC LIMIT 1),"
+        " s.release_requested_at FROM hub.session s WHERE s.id = %s",
+        (marks.QUEUE_WAIT, MOVING, session_id),
+    ).fetchone()
+    found = cast(tuple[bool, int, datetime], row)
+    if not found[0]:
+        return
+    record(
+        connection,
+        task,
+        now,
+        device_id=device_id,
+        waited_s=int(found[1]) + max(int((now - found[2]).total_seconds()), 0),
+        session_id=session_id,
+        outcome=HELD,
+        need_mib=None,
+        target=None,
+        force=True,
+    )
 
 
 def after_turn_moving(

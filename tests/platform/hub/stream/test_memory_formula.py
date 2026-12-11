@@ -6,14 +6,18 @@ the score of the old formula stops being fresh two intervals after its last hear
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
+from agent_hub.monitoring import rollup
 from agent_hub.scheduler.core import LOAD_FRESH_SECONDS, score
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.events.support import Scene
+from tests.platform.hub.monitoring.support import insert_sample
 from tests.platform.hub.stream.support import LiveHub, device_key, wait_for
 from tests.platform.hub.stream.test_device_load import CAPACITY, INTERVAL_S, current, rows
 
+MIB = 1024 * 1024
 OLD: dict[str, Any] = {
     **CAPACITY,
     "vm_memory_used_mib": 20372,  # `Pages active` + wired + compressed on the 32 GiB device of 2026-12-11
@@ -52,3 +56,43 @@ def test_values_of_the_old_memory_formula_stay_as_stored_and_the_next_heartbeat_
     assert (capacity["vm_memory_used_mib"], capacity["memory_measured_free_mib"]) == (10000, 18672)
     # an old-formula score alone would have stopped counting after two intervals
     assert LOAD_FRESH_SECONDS == 2 * INTERVAL_S
+
+
+def samples(hub: HubHarness, device: str) -> list[tuple[datetime, int]]:
+    with hub.pool.connection() as connection:
+        found = connection.execute(
+            "SELECT ts, mem_used_bytes FROM hub.metric_sample WHERE entity_kind = 'device' AND entity_id = %s"
+            " ORDER BY ts",
+            (device,),
+        ).fetchall()
+    return [(row[0], int(row[1])) for row in found]
+
+
+def rollups(hub: HubHarness, device: str) -> list[tuple[datetime, int, int]]:
+    with hub.pool.connection() as connection:
+        found = connection.execute(
+            "SELECT ts, mem_used_bytes_avg, mem_used_bytes_max FROM hub.metric_rollup WHERE entity_kind = 'device'"
+            " AND entity_id = %s ORDER BY ts",
+            (device,),
+        ).fetchall()
+    return [(row[0], int(row[1]), int(row[2])) for row in found]
+
+
+def test_device_samples_and_rollups_of_the_old_formula_stay_as_stored(scene: Scene, hub: HubHarness) -> None:
+    """Review 1 of 557e54e7, D3: the device sample's `mem_used_bytes` (`hub.metric_sample`) and its 5-minute rollup
+    (`hub.metric_rollup`) measured before the runner's release keep their old-formula value; the samples after it are
+    added with the new reading and roll up into their own buckets - nothing is converted or rewritten."""
+    device = scene.device.id
+    old_bytes, new_bytes = 20372 * MIB, 10000 * MIB
+    before = rollup.bucket_start(hub.clock())
+    insert_sample(hub, "device", device, before, device, mem_used_bytes=old_bytes)
+    with hub.pool.connection() as connection:
+        rollup.roll_up(connection, hub.clock())
+    assert rollups(hub, device) == [(before, old_bytes, old_bytes)]
+    hub.clock.advance(rollup.BUCKET_SECONDS)
+    after = rollup.bucket_start(hub.clock())
+    insert_sample(hub, "device", device, after, device, mem_used_bytes=new_bytes)
+    with hub.pool.connection() as connection:
+        rollup.roll_up(connection, hub.clock())
+    assert samples(hub, device) == [(before, old_bytes), (after, new_bytes)]
+    assert rollups(hub, device) == [(before, old_bytes, old_bytes), (after, new_bytes, new_bytes)]
