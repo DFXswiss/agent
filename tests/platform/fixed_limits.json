@@ -1798,6 +1798,9 @@
   },
   "src/agent_runner/monitor/executors.py": {
    "SCRIPT_MAX": "size"
+  },
+  "src/agent_hub/monitorops/notices.py": {
+   "LIST_MAX": "page"
   }
  },
  "slices": {
@@ -2089,7 +2092,8 @@
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/changed/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/cleared/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/new/maximum": "answer",
-   "/oneOf/1/properties/monitor/properties/wakes/maxItems": "answer"
+   "/oneOf/1/properties/monitor/properties/wakes/maxItems": "answer",
+   "/oneOf/1/properties/monitor/properties/notices/maxItems": "page"
   },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"

@@ -87,6 +87,7 @@ from agent_hub.log.events import check_replay
 from agent_hub.models.allowed import check as check_model
 from agent_hub.models.allowed import require_feature as require_model_feature
 from agent_hub.modes.choice import choose
+from agent_hub.monitorops import notices as monitor_notices
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
@@ -617,6 +618,15 @@ def _start_progress(
     return reopen
 
 
+def _lock_prompted(connection: Connection, task_id: UUID, now: datetime) -> TaskRow:
+    """The task of a stored prompt, locked; a prompt of the owner's hosted orchestrator to a monitor is noted, so the
+    end of the turn it starts is told back to the orchestrator (`agent_hub.monitorops.notices.asked`, ADR-940 section
+    7)."""
+    task = cast(TaskRow, lock_task(connection, task_id))
+    monitor_notices.asked(connection, task_id, now)
+    return task
+
+
 def add_prompt(
     context: HubContext,
     user: UUID,
@@ -655,7 +665,7 @@ def add_prompt(
             session_id = prompts.session_of(connection, task_id, received)
             unchanged()
             return Outcome(body={"scope_seq": item.scope_seq, "session_id": session_id, "replayed": True})
-        task = cast(TaskRow, lock_task(connection, task_id))
+        task = _lock_prompted(connection, task_id, now)
         outcome = Outcome(body={}, stored=stored)
         main = _main(connection, task_id)
         window = context.config.device_online_seconds

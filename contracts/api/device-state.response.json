@@ -1106,6 +1106,55 @@
                 "additionalProperties": false
               }
             },
+            "notices": {
+              "type": "array",
+              "maxItems": 100,
+              "description": "P3: the undelivered notices of owners whose hosted orchestrator's newest main session is live on this device, oldest first (ADR-940 section 7); optional for older hubs",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "notice_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "task_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "task_number": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "event": {
+                    "type": "string",
+                    "enum": [
+                      "degraded",
+                      "stale",
+                      "wake_cap",
+                      "cost_cap",
+                      "recovered",
+                      "turn_end"
+                    ]
+                  },
+                  "session_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  }
+                },
+                "required": [
+                  "notice_id",
+                  "task_id",
+                  "task_number",
+                  "event",
+                  "session_id"
+                ],
+                "additionalProperties": false
+              }
+            },
             "wakes": {
               "type": "array",
               "maxItems": 1000,

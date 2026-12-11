@@ -1277,6 +1277,7 @@ covers that.
 | `src/agent_runner/modes/state.py` | MI-29 |
 | `src/agent_runner/monitor/__init__.py` | none - package docstring only |
 | `src/agent_runner/monitor/executors.py` | none - carries out the operation (ADR-940) |
+| `src/agent_runner/monitor/notices.py` | none - delivers the hub's notices |
 | `src/agent_runner/monitor/parts.py` | none - reads and opens sealed parts |
 | `src/agent_runner/monitor/reconcile.py` | none - starts what the hub ordered |
 | `src/agent_runner/monitor/runs.py` | none - carries out the hub's runs and reports them |

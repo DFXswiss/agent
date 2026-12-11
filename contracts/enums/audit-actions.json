@@ -1298,6 +1298,10 @@
       "group": "task"
     },
     {
+      "action": "monitor.notice",
+      "group": "task"
+    },
+    {
       "action": "task.mode_driver",
       "group": "task"
     },

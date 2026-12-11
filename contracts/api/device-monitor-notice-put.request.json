@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-notice-put.request.json",
+  "title": "PUT /v1/device/monitor/notices/{notice} request",
+  "description": "The device that serves the owner's hosted orchestrator session delivered the notice of a monitor as a prompt of the platform (ADR-940 section 7); a repeat changes nothing.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

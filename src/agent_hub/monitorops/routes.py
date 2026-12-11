@@ -7,6 +7,7 @@
 | `GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed` | `device:wg`: a run's sealed result and state |
 | `PUT /v1/device/tasks/{task}/monitor/mutes/{digest}` | `device:wg`: the outcome of an executing `monitor.mute` |
 | `PUT /v1/device/tasks/{task}/monitor/interval` | `device:wg`: the outcome of an executing `monitor.configure` |
+| `PUT /v1/device/monitor/notices/{notice}` | `device:any`: a notice delivered to the owner's hosted orchestrator (P3) |
 
 Every route answers `404 not_found` for a task outside the device's workgroups. A write accepts the outcome only for an
 open operation of its type of this task that the calling device registered (`store.operation`). The hub stores what
@@ -23,7 +24,7 @@ from uuid import UUID
 
 from pydantic import Field, StrictBool, StrictInt
 
-from agent_hub.auth.fields import Strict, Uuid7, b64u_text, decode
+from agent_hub.auth.fields import Empty, Strict, Uuid7, b64u_text, decode
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -31,7 +32,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.monitor import rules
-from agent_hub.monitorops import store
+from agent_hub.monitorops import notices, store
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.workgroups.routes import path_id
 
@@ -181,6 +182,14 @@ async def put_mute(context: Context, principal: ActiveDevice, task: str, digest:
         return {"acked": acked, "muted_until": None if until is None else format_time(until)}
 
     return await _in_transaction(context, work)
+
+
+@router.put("/v1/device/monitor/notices/{notice}", auth="device", right="device:any")
+async def put_notice(context: Context, principal: ActiveDevice, notice: str, _body: Empty) -> dict[str, Any]:
+    """The notice was delivered to the owner's hosted orchestrator (`agent_hub.monitorops.notices.delivered`)."""
+    device, notice_id, now = device_id(principal), path_id(notice), context.clock()
+    await _in_transaction(context, lambda connection: notices.delivered(connection, notice_id, device, now))
+    return {}
 
 
 @router.put("/v1/device/tasks/{task}/monitor/interval", auth="device", right="device:wg")

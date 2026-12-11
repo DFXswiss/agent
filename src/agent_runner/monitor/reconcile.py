@@ -1,13 +1,14 @@
-"""Reconcile step of the monitor area (ADR-940 sections 3 and 4, P2): `monitor` (order 59, after the sessions, their
-pauses and the drivers of working modes) starts a task for every run and every wake of the section `monitor` of the
-desired state that is not being worked (`runs.Work`): the run executes (`runs.execute`), the wake is delivered
-(`wakes.deliver`). Without a desired state, or without the section (an older hub), nothing starts."""
+"""Reconcile step of the monitor area (ADR-940 sections 3, 4 and 7): `monitor` (order 59, after the sessions, their
+pauses and the drivers of working modes) starts a task for every run, every wake and every notice of the section
+`monitor` of the desired state that is not being worked (`runs.Work`): the run executes (`runs.execute`), the wake is
+delivered (`wakes.deliver`), the notice goes to the owner's hosted orchestrator (`notices.deliver`, P3). Without a
+desired state, or without the section (an older hub), nothing starts."""
 
 from __future__ import annotations
 
 from functools import partial
 
-from agent_runner.monitor import runs, wakes
+from agent_runner.monitor import notices, runs, wakes
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 
@@ -21,6 +22,8 @@ async def monitor_step(run: Run) -> None:
         work.start(f"run:{order.run_id}", partial(runs.execute, run.context, order))
     for wake in ordered_wakes:
         work.start(f"wake:{wake.wake_id}", partial(wakes.deliver, run.context, wake))
+    for notice in notices.section(run.desired):
+        work.start(f"notice:{notice.notice_id}", partial(notices.deliver, run.context, notice))
 
 
 STEPS = [ReconcileStep(59, "monitor", monitor_step)]

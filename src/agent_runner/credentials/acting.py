@@ -175,10 +175,12 @@ TURN_TYPED = "COALESCE((SELECT s.turn_typed FROM runner.session s WHERE s.id = %
 """SQL of whether that turn was typed into the pane (parameter: the session ID), recorded with a pause next to the
 acting user, so its continuation keeps the person for the audit and stays a typed turn (`continuation`)."""
 CONTINUED = "session.continued"
-CAUSES = frozenset({"credit", "model", "retry", "branch", "mode", "wait"})
+CAUSES = frozenset({"credit", "model", "retry", "branch", "mode", "wait", "monitor"})
 """The causes of a prompt the runner writes itself: a credit or model pause, a model retry, the branch keeper's notice
-(`github.keeper`), the wake of a working mode's driver (`modes.drivers.wake`, migration `0064_mode_wake`) and the wake
-of a main session for a subagent or an operation it waits for (`pings.wake`, migration `20261210102738_wait_wake`)."""
+(`github.keeper`), the wake of a working mode's driver (`modes.drivers.wake`, migration `0064_mode_wake`), the wake
+of a main session for a subagent or an operation it waits for (`pings.wake`, migration `20261210102738_wait_wake`)
+and a monitor's notice to the owner's hosted orchestrator (`monitor.notices`, migration
+`20261211195312_monitor_cause`, ADR-940 section 7)."""
 
 
 class Acting(Protocol):

@@ -1,10 +1,11 @@
 {
-  "description": "Endpoints added by ADR-940 (the working mode monitor): a task's monitor for its readers and writers and the list of the user's monitors (03-api.md section 4.15), and the device's report of a run and of a delivered wake (section 6.1); and the device routes of the operations of P2: a sealed check version stored and read, a run's sealed parts, a mute and the interval (section 6.1).",
+  "description": "Endpoints added by ADR-940 (the working mode monitor): a task's monitor for its readers and writers and the list of the user's monitors (03-api.md section 4.15), and the device's report of a run and of a delivered wake (section 6.1); and the device routes of the operations of P2: a sealed check version stored and read, a run's sealed parts, a mute and the interval (section 6.1); and the device's report of a notice delivered to the owner's hosted orchestrator (P3, section 6.1).",
   "rights": [
     "task:read",
     "wg:write",
     "user",
-    "device:wg"
+    "device:wg",
+    "device:any"
   ],
   "auth": [
     "browser",
@@ -88,6 +89,14 @@
       "path": "/v1/device/tasks/{task}/monitor/interval",
       "rights": [
         "device:wg"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/monitor/notices/{notice}",
+      "rights": [
+        "device:any"
       ],
       "section": "6.1"
     }

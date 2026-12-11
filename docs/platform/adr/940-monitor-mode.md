@@ -101,13 +101,22 @@ the operations, the runs and the wakes) in pull request #949
   with its ID drawn by the hub. While the task has no live main session (it ended, for example because its runtime was
   used up), the hub places the task's main session again through the ordinary path of a resumed task (Idee 40,
   [ADR-072](072-session-context-resume.md)), with the start reason `monitor` and no prompt. A run waits until the
-  session is live. The platform therefore keeps a monitor alive by itself. Nobody has to write "weiter".
+  session is live. The platform therefore keeps a monitor alive by itself. Nobody has to write "weiter". Two ends are
+  not undone: a closed task, and a main session **a person stopped** (`session.control` `stop`). After a person's stop
+  the hub places no session again and orders no run; the monitor goes `stale` after its stale time (§7) and its owner
+  gets the one notice `stale` (and the orchestrator its notice), so the person who stopped it decides: a prompt to the
+  task starts its next session, and its runs go on. A session that this placement started and that `failed` is not
+  placed again either (no loop); the monitor goes `stale` the same way.
 - **The device executes a run** (P2): it resumes the session's VM if it is suspended, but never the model's turn. It
-  hands the guest the sealed check version and the sealed state of the last successful run, and the guest opens both
+  hands the guest the sealed check version and the sealed state of the last successful run, and the device opens both
   (§5). The guest runs the check as the account `agent-monitor`: no network, no workspace, an empty temporary
   directory, the cgroup bounds of a work VM command, and the time limit of the order. Each request on the socket
   becomes an operation of the task's main session (acting user: the person who chose the mode, for the audit only,
-  ADR-636) and goes through the ordinary pipeline. That pipeline is the hub's checks, the releases of `dfx.debug` and
+  ADR-636) and goes through the ordinary pipeline: the guest's control process journals it like the session's own
+  `request_operation` with the one field `origin: "monitor"` (which the session's tools cannot set: `pending.create`
+  on `api.sock` refuses it), and the runner records it with the mode's `chosen_by` of the hub's section `task_modes`
+  as acting user (while that person still writes in the workgroup, else none) instead of the user of the session's
+  turn; the hub takes it as the registration's `triggered_by`, as for every operation. That pipeline is the hub's checks, the releases of `dfx.debug` and
   `loki.query`, their limits per minute and per day, the Anthropic rule of `loki.query` and the audit. A run gets
   exactly what the session would get. Any other type is refused on the socket (`rights_denied`) before it becomes an
   operation. Afterwards the VM is suspended again as the hub's pause of an idle session says.
@@ -207,6 +216,13 @@ run:
     orchestrator to the linked Telegram chats, so the ❗ of a monitor reaches the user's Telegram exactly as the
     orchestrator writes it. A monitor whose owner has no hosted orchestrator, or none that runs, still gets the in-app
     notification and the web push, and the notice waits as every platform prompt waits for its session.
+    Built (P3): the hub writes a `hub.monitor_notice` where it writes `monitor.alert`, and on the signal of an ended
+    turn (`task.state` `idle`) one `turn_end` per start - the newest delivered wake of the task, or the newest prompt
+    the agent of the owner's hosted orchestrator session wrote to the task (`hub.monitor.asked_at`), whichever is later,
+    told once. The section `monitor` of the device state lists the undelivered notices for the device of the owner's
+    orchestrator session while it is live; that device hands them over through the wake of working modes (an
+    instruction of a person goes first, a paused session is resumed) as a prompt for nobody with the cause `monitor`
+    and reports each delivered (`PUT /v1/device/monitor/notices/{notice}`, audited `monitor.notice`).
   - **From Telegram to a monitor**: a text of a linked account is a prompt of the orchestrator (ADR-706 §4). The
     orchestrator routes it with the tools it already has. A question or an instruction ("status #1249?", "why did
     147851 hang?", "also watch X") becomes `agent-platform task prompt` to the monitor's task. The monitor's answer
@@ -236,7 +252,8 @@ run:
 | device route (P2) | `GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed` | `device:wg` | a run's sealed result and state |
 | device route (P2) | `PUT /v1/device/tasks/{task}/monitor/mutes/{digest}` | `device:wg` | the outcome of an executing `monitor.mute` (the device turned the key into its digest); audited `monitor.mute` |
 | device route (P2) | `PUT /v1/device/tasks/{task}/monitor/interval` | `device:wg` | the outcome of an executing `monitor.configure`; audited `monitor.update` |
-| device state | section `monitor` | – | runs to execute and wake orders (P1); orchestrator notices to deliver (P3) |
+| device route (P3) | `PUT /v1/device/monitor/notices/{notice}` | `device:any` | the notice was delivered to the owner's hosted orchestrator by the device of its live session; audited `monitor.notice` |
+| device state | section `monitor` | – | runs to execute and wake orders (P1); orchestrator notices to deliver `{notice_id, task_id, task_number, event, session_id}` (P3) |
 
 The agent tool adds `task create --monitor [INTERVAL]`, `task pause|resume --task ID` and `monitor list|show --task ID`,
 with rows in `agent-parity.md`. The web shows the monitor's state, last run, last hit and open hits on the task page. The page "Monitors" is the full list on request ([ADR-796](796-calm-pages.md)).
@@ -256,11 +273,14 @@ with rows in `agent-parity.md`. The web shows the monitor's state, last run, las
   cleared_run, opened_at, changed_at, cleared_at, acked, muted_until, told_at)`. A cleared hit keeps its row. A new
   opening is a new row.
 - `hub.monitor_wake (id, task_id, run_id, kind hits|degraded, new_hits, changed_hits, cleared_hits, ordered_at,
-  delivered_at, delivered_by, cancelled_at)`; P3 adds `hub.monitor_notice (id, task_id, owner_id, event, ordered_at,
-  delivered_at)`.
+  delivered_at, delivered_by, cancelled_at)`; P3 adds `hub.monitor_notice (id, task_id, owner_id, event
+  degraded|stale|wake_cap|cost_cap|recovered|turn_end, ordered_at, delivered_at, delivered_by)` and
+  `hub.monitor.asked_at` (hub migration `20261211195311_monitor_notice`, which requires `20261211161207_monitor`;
+  `asked_at` is a watched column of the row history), and the runner's platform prompts take the cause `monitor`
+  (runner migration `20261211195312_monitor_cause`).
 - Audit: `monitor.update`, `monitor.state` (each change of the state with its reason and the state it replaced),
   `monitor.wake`, `monitor.run` and `monitor.delivered`; P2 adds `monitor.check_set` and `monitor.mute` (the
-  session's interval is a `monitor.update` by the device). P2 needs no migration: a mute until the clear is the
+  session's interval is a `monitor.update` by the device); P3 adds `monitor.notice` (a notice delivered). P2 needs no migration: a mute until the clear is the
   `muted_until` 9999-12-31, which the clear sets back to null.
 
 ### 10. The brief (harness section "Working mode: monitor")
@@ -281,7 +301,7 @@ A session of a monitor:
 |---|---|---|
 | P1 (this pull request) | ADR; the catalogue entry (test-only, `test: true`, until P2); hub migration; records; the hub's decisions (schedule, new/changed/cleared, wake orders, brakes, stale sweep, `monitor.alert`); the person routes, the run report and the wake delivery of §8; device state section `monitor`; contracts; harness brief; tests | – |
 | P2 | The four operations (contracts, classes, profiles) and their device routes; runner and guest: the run in the session VM (account `agent-monitor`, socket, bounds), sealing and opening, the report, the wake delivery with the hits as prompt, placing the main session for a run; the catalogue entry offered everywhere (`test: false`) | P1 |
-| P3 | Orchestrator: `hub.monitor_notice` and its delivery as platform prompts of the hosted orchestrator, `PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`, `task pause|resume`, `monitor list|show`, `task create --monitor`, the orchestrator guide's routing of monitor questions from Telegram | P1, P2 |
+| P3 | Orchestrator: `hub.monitor_notice` and its delivery as platform prompts of the hosted orchestrator (built with P2 in pull request #949); `PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`, `task pause|resume`, `monitor list|show`, `task create --monitor`, the orchestrator guide's routing of monitor questions from Telegram (pull request #948) | P1, P2 |
 | P4 | Web: the task page's monitor block, the chip in the task list, the page "Monitors", the text of `monitor.alert` | P1 |
 
 Until P2 the mode is offered only on hubs configured for tests. A monitor there records its settings and shows

@@ -858,6 +858,101 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("driver_state", J),
         ("settings_sealed", J),
     ],
+    # the monitors of tasks with the mode monitor (ADR-940; hub migration 20261211161207_monitor, `asked_at` and
+    # `monitor_notice` 20261211195311_monitor_notice)
+    "monitor": [
+        ("task_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("state", T),
+        ("reason", T),
+        ("interval_s", INT),
+        ("wakes_per_hour", INT),
+        ("daily_cost_cap_micro_usd", BI),
+        ("check_version", INT),
+        ("last_started_at", TS),
+        ("last_ok_at", TS),
+        ("last_reported_at", TS),
+        ("last_hit_at", TS),
+        ("last_error_code", T),
+        ("paused_by", U),
+        ("cap_since", TS),
+        ("cost_day", "date"),
+        ("cost_base_micro_usd", BI),
+        ("state_at", TS),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("asked_at", TS),
+    ],
+    "monitor_check": [
+        ("task_id", U),
+        ("version", INT),
+        ("sealed", B),
+        ("sha256", T),
+        ("size", INT),
+        ("set_by_session", U),
+        ("set_at", TS),
+    ],
+    "monitor_run": [
+        ("id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("check_version", INT),
+        ("state", T),
+        ("error_code", T),
+        ("timeout_s", INT),
+        ("ordered_at", TS),
+        ("started_at", TS),
+        ("ended_at", TS),
+        ("reported_at", TS),
+        ("operations", INT),
+        ("hits", INT),
+        ("woke", BOOL),
+        ("result_sealed", B),
+        ("state_sealed", B),
+    ],
+    "monitor_hit": [
+        ("id", U),
+        ("task_id", U),
+        ("digest", T),
+        ("fingerprint", T),
+        ("severity", T),
+        ("state", T),
+        ("opened_run", U),
+        ("changed_run", U),
+        ("cleared_run", U),
+        ("opened_at", TS),
+        ("changed_at", TS),
+        ("cleared_at", TS),
+        ("acked", BOOL),
+        ("muted_until", TS),
+        ("told_at", TS),
+        ("told_wake", U),
+        ("told_before", TS),
+    ],
+    "monitor_wake": [
+        ("id", U),
+        ("task_id", U),
+        ("run_id", U),
+        ("kind", T),
+        ("new_hits", INT),
+        ("changed_hits", INT),
+        ("cleared_hits", INT),
+        ("ordered_at", TS),
+        ("delivered_at", TS),
+        ("delivered_by", U),
+        ("cancelled_at", TS),
+    ],
+    "monitor_notice": [
+        ("id", U),
+        ("task_id", U),
+        ("owner_id", U),
+        ("event", T),
+        ("ordered_at", TS),
+        ("delivered_at", TS),
+        ("delivered_by", U),
+    ],
     "device_request": [
         ("id", U),
         ("user_id", U),
@@ -1450,6 +1545,7 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    "monitor_check": ("task_id", "version"),  # every version of a check (ADR-940)
     "hosted_orchestrator": ("user_id",),
     "hosted_orchestrator_task": ("task_id",),
     "request_nonce": ("key_id", "nonce"),
@@ -1528,6 +1624,10 @@ PLAINTEXT_ALLOWED = {
     # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
     # (ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub
     ("github_hook", "secret"),
+    # a monitor's error codes are closed codes of the run's contract; its result is sealed on the device (ADR-940)
+    ("monitor", "last_error_code"),
+    ("monitor_run", "error_code"),
+    ("monitor_run", "result_sealed"),
 }
 
 
@@ -1890,6 +1990,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "subscription.attention",
                 "task.reply",  # ADR-351
                 "skills.failed",  # ADR-433, migration 0098_skill_sets
+                "monitor.alert",  # ADR-940, migration 20261211161207_monitor
             ],
         ),
         (
@@ -2029,19 +2130,30 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "monitor",
+            "monitor_run",
+            "monitor_hit",
+            "monitor_wake",
+            "monitor_notice",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
-            # change (ADR-695; a link's rows go with the link): never removed
+            # change (ADR-695; a link's rows go with the link), and the records of monitors (ADR-940, E-66): never
+            # removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
+        elif table in APPEND_ONLY or table in (
+            "market_price",
+            "access_decision",
+            "access_observation",
+            "monitor_check",
+        ):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
             # the decisions of a session's model access (E-66; ADR-818 section 8, migration
-            # 20261210100509_access_decisions)
+            # 20261210100509_access_decisions); so are a monitor's check versions (ADR-940, refused changes by trigger)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)

@@ -220,10 +220,18 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
 
 
 async def deliver(
-    context: Any, session_id: str, prompt_id: str, text: str, *, line: str, actor: str | None = None
+    context: Any,
+    session_id: str,
+    prompt_id: str,
+    text: str,
+    *,
+    line: str,
+    actor: str | None = None,
+    cause: str = CAUSE,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
-    hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4)."""
+    hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
+    prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.monitor.notices`)."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return False
@@ -233,7 +241,7 @@ async def deliver(
     async with deliverer.lock(session_id):
         async with env.transaction() as conn:
             acts = None if actor is None else await acting.still_acting(context, conn, session_id, actor)
-            await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=CAUSE)
+            await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=cause)
             if acts != actor:
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
         row = await wake_vm(deliverer, session_id)

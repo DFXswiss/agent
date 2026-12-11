@@ -54,6 +54,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.modes import store as modes
 from agent_hub.monitor import rules
+from agent_hub.monitorops import notices
 from agent_hub.notifications.rules import Notification, _write
 from agent_hub.orgs import rights
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, lock_task
@@ -271,9 +272,11 @@ def as_json(connection: Connection, monitor: Monitor, *, on: bool, now: datetime
 
 
 def alert(connection: Connection, task: TaskRow, event: str, now: datetime) -> list[Notification]:
-    """One `monitor.alert` for the task's owner while the owner reads the task's workgroup (`ref` = the event)."""
+    """One `monitor.alert` for the task's owner while the owner reads the task's workgroup (`ref` = the event), and the
+    same event as a notice to the owner's hosted orchestrator (`agent_hub.monitorops.notices`, ADR-940 section 7)."""
     if not rights.can(connection, task.owner_id, rights.TASK_READ, wg_id=task.wg_id):
         return []
+    notices.order(connection, task, event, now)
     return _write(
         connection, task.owner_id, KIND, now, org_id=task.org_id, wg_id=task.wg_id, task_id=task.id, ref=event
     )

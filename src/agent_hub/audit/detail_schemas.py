@@ -3243,6 +3243,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["digest", "hours", "ack"],
     },
+    "monitor.notice": {
+        "properties": {
+            "notice_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "event": [
+                {"type": "string", "enum": ["degraded", "stale", "wake_cap", "cost_cap", "recovered", "turn_end"]}
+            ],
+        },
+        "required": ["notice_id", "event"],
+    },
     "read.device.monitor.check": {"properties": {}, "required": []},
     "read.device.monitor.run": {"properties": {}, "required": []},
 }

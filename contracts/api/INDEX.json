@@ -4479,6 +4479,25 @@
       "owner": "ADR-940"
     },
     {
+      "method": "PUT",
+      "path": "/v1/device/monitor/notices/{notice}",
+      "name": "device-monitor-notice-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:any"
+      ],
+      "path_params": {
+        "notice": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-monitor-notice-put.request.json",
+      "response": "api/device-monitor-notice-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
       "method": "GET",
       "path": "/v1/support/releases",
       "name": "support-releases",

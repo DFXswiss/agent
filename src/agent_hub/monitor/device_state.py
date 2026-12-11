@@ -11,9 +11,13 @@
 - `wakes`: every wake not yet delivered of a task whose newest live main session is on this device, oldest first:
   `{task_id, wake_id, run_id, kind, new, changed, cleared}`. The device hands the session the platform prompt of the
   run's hits and reports it delivered (`PUT /v1/device/tasks/{task}/monitor/wakes/{wake}`).
+- `notices` (P3): every undelivered notice of an owner whose hosted orchestrator's newest main session is live on
+  this device, oldest first: `{notice_id, task_id, task_number, event, session_id}` (`agent_hub.monitorops.notices`).
+  The device hands that session a platform prompt naming the task's number and the event and reports it delivered
+  (`PUT /v1/device/monitor/notices/{notice}`).
 
-Only tasks of workgroups the device is assigned to, whose mode is on and that are not closed, are listed. The
-section's presence tells a runner that this hub knows monitors.
+Runs and wakes are listed only for tasks of workgroups the device is assigned to, whose mode is on and that are not
+closed. The section's presence tells a runner that this hub knows monitors.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from typing import Any
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.monitor.store import ACTIVE, LIVE_SESSION
+from agent_hub.monitorops import notices
 
 API = 1
 
@@ -76,6 +81,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
                 }
                 for task, wake, run, kind, new, changed, cleared in wakes
             ],
+            "notices": notices.listed(request.connection, request.device_id),
         }
     }
 
