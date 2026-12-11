@@ -14,6 +14,9 @@ central executor is live (ADR-538 P2) and the pool serves from records (P3); bef
 would still be logged in and renewed on a runner device, against rule E-62. Until then the token files below stay as
 they are.
 
+> **Set this up on no further device** (rule [E-78](../KONZEPT.md#e-78), 2026-12-11): the steps only keep the devices
+> already in service running until the central path replaces them.
+
 Sections 1–4 below are the **legacy path** of the devices installed before the strip of ADR-538 (a device installed
 from the release of step P6 on refuses it); remove it with [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device)
 (stop the renewal tool on the operator's computer first).

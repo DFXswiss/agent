@@ -5019,6 +5019,26 @@
       "owner": "ADR-904"
     },
     {
+      "method": "PUT",
+      "path": "/v1/vault/items/{id}/vm/sessions/{session}",
+      "name": "vault-item-vm-session-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid",
+        "session": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/vault-item-vm-session-put.request.json",
+      "response": "api/vault-item-vm-session-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/vault/items/{id}/use",
       "name": "device-vault-item-use",

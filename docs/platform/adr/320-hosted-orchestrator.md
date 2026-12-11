@@ -5,6 +5,9 @@ decision of 2026-12-04, see "Change of 2026-12-04"; its chat is also mirrored to
 chats since ADR-706, see §3, pending the owner's E-57 decision). §1 ("exactly one" and the replacement of another orchestrator)
 superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02); "exactly one per user" of the hosted
 orchestrator itself restored by [ADR-763](763-one-hosted-orchestrator-per-user.md) (2026-12-07, decision of the owner).
+§3 amended by [ADR-908](908-telegram-pictures-and-files-as-attachments.md) (2026-12-10, the owner's decision of D-835-2):
+the hosted orchestrator's agent may upload and commit prompt attachments, to attach the files its user sends it to the
+tasks it creates or prompts (`--attach`); `--file` stays refused in a session.
 §3 and the "Change of 2026-12-04" amended by [ADR-912](912-orchestrator-reads-code-and-web-pages.md) (2026-12-10, the owner's decision): the
 orchestrator may look up code and web pages itself, read only (GitHub reads, `github.checkout` with `Read`, `Grep`,
 `Glob`, the platform browser's read tools, web search); every write and every browser input stays refused.
@@ -146,6 +149,7 @@ tool, no web search). [KONZEPT.md](../KONZEPT.md) stays unchanged.
 | the working modes of a task (KOR-75; a field of the tasks it captures, rule [E-49](../KONZEPT.md#e-49): its person switches them in the web) | `modes list`, `task mode on\|off`, the connector tool `set_task_mode` | `GET /v1/modes`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}` |
 | a monitor's state; pause and resume a monitor ([ADR-940](940-monitor-mode.md) §7, added 2026-12-11: an orchestration write like stopping a session; questions and instructions to a monitor are `task prompt`) | `monitor list`, `monitor show`, `task pause\|resume` | `GET /v1/monitors`, `GET` and `PUT /v1/tasks/{task}/monitor` |
 | ask the user | in its own chat (no operation; mirrored to the user's linked Telegram chats, ADR-706) | – |
+| attach a file it received (a picture or file sent over Telegram, or an attachment of a prompt its user reads) to a task it creates or prompts ([ADR-908](908-telegram-pictures-and-files-as-attachments.md); never a file of its VM: `--file` is refused in a session) | `task create --attach`, `task prompt --attach`; the guest's own `telegram-prompt --session` for a Telegram file | `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}`, `POST /v1/workgroups/{wg}/attachments/{object}/commit` |
 
 Plus `guide`, `search` and `status` (its own connection, a read) of the agent tool and the agent's own routes
 (`/v1/agent/...`).
@@ -269,7 +273,8 @@ session still writes no context checkpoint. Instead:
   runner reads the claimed orchestrator's state from the guest (`POST /v1/sessions/{id}/orchestrator/export`, the agent
   tool's state directory: its key pair, pinned keys and small records) and seals it **under the user's credential key
   `CK_epoch`** – the key of the user, not of a workgroup – bound by its AAD to the session, the pairing, the owner and
-  the epoch (`runner.orchestrator_state`, migration `0049`). The row stays on the device; it never goes to the hub. A
+  the epoch (`runner.orchestrator_state`, migration `0049`). The row stays on the device; it never goes to the hub
+  (an open deviation from [E-78](../KONZEPT.md#e-78), no permission). A
   paused orchestrator session whose state is kept is vouched for (`orchestrator.state` retire hook), so the golden
   switch moves it; when the session runs on the new VM the runner opens the state and the new guest takes it
   (`.../orchestrator/import`): the same agent continues, no new approval. The conversation continues from the task's

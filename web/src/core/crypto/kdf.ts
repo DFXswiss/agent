@@ -111,6 +111,12 @@ export function credentialKey(credentialScopeKey: Secret, salt: Uint8Array): Pro
   return hkdfAesKey(ikm, L.label(L.CREDENTIAL), requireSalt(salt));
 }
 
+/** `k_vault = HKDF(scope_key_e, salt=header.salt, info=P||"vault-item")` (04-crypto.md section 4.4a): `CK_e`, `WK_e` or
+ *  `OK_e` of the item's collection. */
+export function vaultKey(scopeKey: Secret, salt: Uint8Array): Promise<CryptoKey> {
+  return hkdfAesKey(requireLength(scopeKey, KEY_BYTES, 'header_invalid'), L.label(L.VAULT_ITEM), requireSalt(salt));
+}
+
 /** The runner storage key `HKDF(device_sig_seed, info=P||"runner-storage")` (AES-256-GCM). */
 export function storageKey(deviceSigSeed: Secret): Promise<CryptoKey> {
   return hkdfAesKey(requireLength(deviceSigSeed, KEY_BYTES, 'header_invalid'), L.label(L.RUNNER_STORAGE));

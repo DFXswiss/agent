@@ -4271,6 +4271,95 @@
             "detail"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "vault.ssh"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action vault.ssh: an SSH key of the agent vault was forwarded into a work VM job as an SSH agent connection (ADR-101 decision 2, ADR-904 stage S1d); the item is target_id (target_kind vault_item). The job, the item's collection scope, the count of the owner's host entries (0: any host), the agent connections of the job, the signatures the key made and the ones refused (a host outside the entries, a connection the hub refused), and how the forwarding ended: ended with the job (its state asked from the VM), stopped (the VM or the device went, or the relay's stream ended while the job still ran), not_started (the job did not start), refused (the hub refused the item at a connection) or broken (the VM's helper answered outside its protocol) - never the key, a host, a signature or a command. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "job_id": {
+                  "type": "string",
+                  "pattern": "^j-[0-9a-f]{12}$"
+                },
+                "scope": {
+                  "$ref": "../common.json#/$defs/vault_scope"
+                },
+                "hosts": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 64
+                },
+                "connections": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "signatures": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "refused": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "ended",
+                    "stopped",
+                    "not_started",
+                    "refused",
+                    "broken"
+                  ]
+                }
+              },
+              "required": [
+                "job_id",
+                "scope",
+                "hosts",
+                "connections",
+                "signatures",
+                "refused",
+                "result"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
         }
       ]
     },

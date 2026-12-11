@@ -35,6 +35,7 @@ import * as recovery from '../../../src/core/crypto/recovery';
 import * as request from '../../../src/core/crypto/request';
 import { Secret } from '../../../src/core/crypto/secret';
 import { subtle } from '../../../src/core/crypto/subtle';
+import * as vault from '../../../src/core/crypto/vault';
 import * as wrap from '../../../src/core/crypto/wrap';
 import { deriveTitle } from '../../../src/core/tasks/title';
 
@@ -91,6 +92,7 @@ export const CONSUMED = [
   'recovery',
   'request',
   'runlog',
+  'vault',
   'wrap',
 ];
 
@@ -206,6 +208,8 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   open_event: async (a) => event.openEvent(Secret.of(b(a.scope_key)), a.event, b(a.author_sig_pk)),
   verify_credential: async (a) => credential.verifyCredential(a.record, b(a.author_sig_pk)),
   open_credential: async (a) => credential.openCredential(Secret.of(b(a.cred_key)), a.record, b(a.author_sig_pk)),
+  verify_vault_item: async (a) => vault.verifyItem(a.record, b(a.author_sig_pk)),
+  open_vault_item: async (a) => vault.openItem(Secret.of(b(a.scope_key)), a.record, b(a.author_sig_pk)),
   verify_request: async (a) => request.verifyRequest(a.envelope, b(a.user_sig_pk)),
   open_request: async (a) => request.openRequest(await kem(a.device_kem_sk), a.envelope, b(a.user_sig_pk)),
   verify_response: async (a) => request.verifyResponse(a.envelope, b(a.device_sig_pk)),
@@ -669,6 +673,31 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
       data.body_json,
       'credential body',
     );
+  },
+  vault: async (data) => {
+    same(data.limits, { ct_max: vault.MAX_CT_BYTES }, 'vault ct limit');
+    same(
+      data.items.map((item: Any) => item.record.header.scope),
+      ['cred', 'wg', 'org'],
+      'one item of each collection',
+    );
+    for (const item of data.items) {
+      const record = item.record;
+      const key = Secret.of(b(item.scope_key));
+      await sameAesKey(await kdf.vaultKey(key, b(record.header.salt)), item.k_vault, `k_vault ${item.label}`);
+      const { salt: _salt, nonce: _nonce, ...fields } = record.header;
+      same(vault.newHeader(fields), fields, `vault header fields ${item.label}`);
+      const author = await keys.ed25519KeyPair(b(item.author_sig_sk));
+      same(author.publicKey, item.author_sig_pk, `vault author ${item.label}`);
+      const mine = await vault.sealItem(key, fields, utf8(item.body_json), author.privateKey, saltNonce(record.header));
+      same(mine, record, `sealed vault item ${item.label}`);
+      same(await vault.verifyItem(record, b(item.author_sig_pk)), record.header, `verified vault header ${item.label}`);
+      same(
+        fromUtf8(await vault.openItem(key, record, b(item.author_sig_pk))),
+        item.body_json,
+        `vault body ${item.label}`,
+      );
+    }
   },
   request: async (data) => {
     const alice = await identity('alice');

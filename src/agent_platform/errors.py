@@ -482,6 +482,22 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "file_unreadable"): (
         "The file (`file`) cannot be read on this computer; check its path and its permissions, then send it again."
     ),
+    ("invalid_argument", "attach_invalid"): (
+        "`--attach` (`file`) takes the path an attachment has in the workspace, `attachments/<event_id>/<n>-<name>` as "
+        "listed below the prompt that carried it, or `<task_id>:attachments/<event_id>/<n>` for another task's prompt."
+    ),
+    ("invalid_argument", "attach_not_found"): (
+        "No readable prompt of that task carries this attachment (`file`): pass the path exactly as listed below the "
+        "prompt, and `<task_id>:` before it when the prompt belongs to another task than the hosted orchestrator's."
+    ),
+    ("invalid_argument", "attach_task_unknown"): (
+        "There is no hosted orchestrator whose prompts carry the attachment: name the task, "
+        "`--attach <task_id>:attachments/<event_id>/<n>`."
+    ),
+    ("invalid_argument", "file_refused"): (
+        "The hub refused the file for good (the organisation's attachment quota, its size or the right to write the "
+        "task); nothing was sent."
+    ),
     ("device_request_failed", "timeout"): (
         "The session's device did not answer in time; do it again in a moment (`agent-platform task show --task "
         "<task_id>` shows whether the session still runs)."

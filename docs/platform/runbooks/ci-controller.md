@@ -5,6 +5,12 @@ CI" without the platform browser, starting it and checking that the pull request
 commit statuses (`agent/ci` and/or `agent/<name>`, §9), whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
 §18.7). Placeholders in angle brackets; nothing here names a device.
 
+> **Stop: install nothing from this runbook on a device.** Rule [E-78](../KONZEPT.md#e-78) (2026-12-11): a runner device
+> is a plain, interchangeable VM host; it carries no service, token or configuration of its own. This runbook only
+> serves to update and restart the CI controller that already runs, with its repositories and rules unchanged (section
+> 6), and to remove it (section 8). Add no repository, release rule, build rule, App key or registry token; section 10
+> does not apply any more.
+
 **Legacy path until ADR-538 P4** (rule [E-62](../KONZEPT.md#e-62), [ADR-538](../adr/538-a-runner-is-only-hardware.md)
 §2): the App's private key and the GitHub calls belong to the central executor of the platform, never to a pool
 device. From P4 `agent-ci setup` converts the manifest code and reads the installations in the central executor, which
@@ -186,9 +192,12 @@ is never built this way: a rule on `main` or `master` is refused (`build_branch_
 not the plain branch name (`refs/heads/main`, which GitHub resolves to `main`, `heads/main`, which Git resolves, `HEAD`,
 any case): write `build=develop>...`, never a ref.
 
-**Legacy path until ADR-538 P4**, like the App key: the registry token lies on the pool device, in the controller's
-own account, under the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller" (rule
-E-62). Do not put it on a further device.
+> **Not allowed any more** (rule [E-78](../KONZEPT.md#e-78), 2026-12-11): add no build rule and place no registry token.
+> The steps below only describe what is built, for its removal.
+
+**Legacy path until ADR-538 P4**, like the App key: the registry token would lie on the pool device, in the controller's
+own account, under the withdrawn exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller" (rule
+E-62). Do not put it on any device.
 
 1. **Create the token at Docker Hub** (a person with the right to do so; the platform never creates or sees it):
    - with an organization plan: Docker Hub → the organization → **Settings → Access tokens → Generate access token**;

@@ -92,6 +92,15 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | mailboxes-release | settings/mailboxes (release a mailbox to workgroups whose sessions read it with `mail.find`, ADR-099 §3) | `mailbox release --id --wg --none` | done |
 | mailboxes-check | settings/mailboxes (check a mailbox on a device, `mailbox.check` with the mailbox) | `mailbox check --id --device --wait` | done |
 | mailboxes-delete | settings/mailboxes (delete a mailbox) | `mailbox delete --id` | done |
+| vault-list | settings/vault (the agent vault, ADR-101 decision 5, ADR-904 S1e: the collections the user reads - personal, the workgroups', the organizations' - and per item name, kind, purpose, tags, version, expiry, revocation, policy and VM release, never a value; an item that does not open with its code) | `vault list --wg\|--org` | done |
+| vault-add | settings/vault (add an item to a collection the user writes: kind, name, purpose, tags, expiry and the kind's fields, sealed in the browser) | `vault add --kind --name --purpose --tag --wg\|--org --expires` | done |
+| vault-edit | settings/vault ("Change": new values of an item's fields - a field left empty keeps its stored value - and its expiry, sealed again as a new version; name, purpose and tags stay as written) | `vault rotate --id --merge --expires` | done |
+| vault-reveal | settings/vault ("Show a value": one value of an item of the own personal collection, on request, until hidden, never stored) | (ADR-101 decision 5: the tool's output never holds a plain value of an item; an agent uses an item through the platform tools without seeing it) | n/a |
+| vault-revoke | settings/vault (revoke an item, apart and asked once: no session or device uses it again) | `vault revoke --id` | done |
+| vault-policy | settings/vault (the workgroups, tasks and tools that may use an item; a personal item only in the user's private organization where only the user writes, ADR-904 decision 13, checked by the hub) | `vault policy --id --wg --no-wg --task --any-task --tool --any-tool` | done |
+| vault-vm | settings/vault (release an item into the work and test VMs of one task for at most 8 hours, optionally with the confirmation per session of SSH forwarding, or end the release; ADR-904 decisions 3 and 9) | `vault vm --id --task --minutes --confirm --off` | done |
+| vault-confirm | settings/vault (confirm one session of the released task for SSH forwarding; ADR-904 decision 9) | `vault confirm --id --session` | done |
+| vault-reseal | jobs (vault re-seal: the personal items sealed again under the newest CK after a rotation, ADR-904 S1e) | `credentials rotate` | done |
 | rules-show | settings/personal-rules (the personal rules every new session reads; ADR-344) | `rules show` | done |
 | rules-save | settings/personal-rules (save the rules: a new version of the record `personal_rules`) | `rules set` | done |
 | rules-remove | settings/personal-rules (remove the rules) | `rules clear` | done |
@@ -330,6 +339,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/mailboxes/{id}` | mailboxes-list, mailboxes-edit, mailboxes-release, mailboxes-check |
 | `PUT /v1/mailboxes/{id}` | mailboxes-add, mailboxes-edit, mailboxes-release |
 | `DELETE /v1/mailboxes/{id}` | mailboxes-delete |
+| `GET /v1/vault/items` | vault-list, vault-reseal |
+| `GET /v1/vault/items/{id}` | vault-edit, vault-reveal |
+| `PUT /v1/vault/items/{id}` | vault-add, vault-edit, vault-reseal |
+| `PUT /v1/vault/items/{id}/policy` | vault-policy |
+| `POST /v1/vault/items/{id}/revoke` | vault-revoke |
+| `PUT /v1/vault/items/{id}/vm` | vault-vm |
+| `PUT /v1/vault/items/{id}/vm/sessions/{session}` | vault-confirm |
 | `POST /v1/me/recovery/begin` | recovery-new |
 | `DELETE /v1/me/registration` | register |
 | `PUT /v1/me/settings` | settings-language, settings-model, attention-model-always |

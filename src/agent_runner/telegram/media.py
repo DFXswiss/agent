@@ -9,23 +9,33 @@ section 6).
 
 - `voice_of(message)`: the voice message of a message (`voice` with a `file_id` and a `duration`), else None. Its
   caption is not read: the transcript is the prompt's text.
-- `has_file(message)`: a document, a photo or an audio file (`FILE_KINDS`). These wait for the owner's decision D-835-2
-  (the sealed attachment upload of the orchestrator's agent): until then they get the fixed text that files are not
-  accepted yet and become no prompt.
+- `has_file(message)`: a document, a photo or an audio file (`FILE_KINDS`). Since ADR-908 (the owner's decision of
+  D-835-2, option F1) such a file becomes a prompt with the file attached (`file_of`); a guest without the change
+  `ADR-908` still answers it with the fixed text that files are not accepted yet.
+- `file_of(message)`: the file of a message (`File`: Telegram's file ID, a file name, a media type, the size Telegram
+  names and the kind), else None. A photo is the largest size Telegram offers within `FILE_MAX_BYTES` (Telegram sends
+  each photo in several sizes, smallest first); its name is `photo.jpg`. A name or a media type Telegram names that the
+  attachment contract does not allow (`agent_runner.crypto.attachment.check_name`, `TYPE_RE`) is replaced by a fixed
+  one, never refused: the name and the type are the sender's words, untrusted, and only label the file.
+- `caption_of(message)`: the caption of a file (the text the person wrote with it), else "".
 - `too_long_or_large(voice)`: the fixed text for a voice message that is longer than `VOICE_MAX_SECONDS` or larger than
-  Telegram's download bound by the size Telegram names, else None - checked before anything is downloaded.
-- `fetch(client, voice)`: its bytes (`getFile`, then the download with the bound `client.FILE_MAX_BYTES`); a file that
-  is larger by `getFile`'s size, by the download's `Content-Length` (refused before any of its body is read) or by the
-  download's cap that counts the bytes as they arrive is `FileTooLarge`. Held in memory for the one hand-over only,
-  never written to a disk or a log.
+  Telegram's download bound by the size Telegram names, else None - checked before anything is downloaded;
+  `file_too_large(file)` the same for a file (only the size).
+- `fetch(client, media)`: the bytes of a voice message or a file (`getFile`, then the download with the bound
+  `client.FILE_MAX_BYTES`); a file that is larger by `getFile`'s size, by the download's `Content-Length` (refused
+  before any of its body is read) or by the download's cap that counts the bytes as they arrive is `FileTooLarge`. Held
+  in memory for the one hand-over only, never written to a disk or a log.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.crypto import attachment
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.telegram import texts
 from agent_runner.telegram.client import FILE_ID_MAX_CHARS, FILE_MAX_BYTES, FileTooLarge, TelegramClient, integer
 
@@ -65,6 +75,98 @@ def has_file(message: Mapping[str, Any]) -> bool:
     return ANIMATION not in message and any(kind in message for kind in FILE_KINDS)
 
 
+PHOTO_NAME = "photo.jpg"
+PHOTO_TYPE = "image/jpeg"
+"""The name and media type of a photo: Telegram sends every photo as a JPEG and names neither."""
+DEFAULT_NAMES = {"document": "file", "audio": "audio"}
+"""The name of a document or an audio file whose name Telegram does not give or the contract does not allow."""
+DEFAULT_TYPE = "application/octet-stream"
+
+
+@dataclass(frozen=True)
+class File:
+    """A file of a message (module docstring): Telegram's file ID, its name and media type (labels, never checked
+    against the content), the size Telegram names in bytes (None: not named) and its kind (`FILE_KINDS`)."""
+
+    file_id: str
+    name: str
+    type: str
+    size: int | None
+    kind: str
+
+
+def _file_id(found: Mapping[str, Any]) -> str | None:
+    file_id = found.get("file_id")
+    return file_id if isinstance(file_id, str) and 1 <= len(file_id) <= FILE_ID_MAX_CHARS else None
+
+
+def _size(found: Mapping[str, Any]) -> int | None:
+    size = integer(found.get("file_size"))
+    return size if size is not None and size >= 0 else None
+
+
+def file_name(value: object, kind: str) -> str:
+    """The sender's file name when the attachment contract allows it, else the fixed name of the kind."""
+    try:
+        return attachment.check_name(value)
+    except CryptoError:
+        return DEFAULT_NAMES[kind]
+
+
+def media_type(value: object) -> str:
+    """The sender's media type in lower case without parameters when the contract allows it, else the default."""
+    if not isinstance(value, str):
+        return DEFAULT_TYPE
+    found = value.split(";", 1)[0].strip().lower()
+    return found if len(found) <= attachment.TYPE_MAX and attachment.TYPE_RE.fullmatch(found) else DEFAULT_TYPE
+
+
+def _photo(sizes: object) -> File | None:
+    """The largest size of a photo within `FILE_MAX_BYTES` (or the smallest when every named size is larger)."""
+    if not isinstance(sizes, list):
+        return None
+    found = [(file_id, _size(size)) for size in sizes if isinstance(size, Mapping) and (file_id := _file_id(size))]
+    if not found:
+        return None
+    within = [entry for entry in found if entry[1] is None or entry[1] <= FILE_MAX_BYTES]
+    file_id, size = within[-1] if within else found[0]
+    return File(file_id=file_id, name=PHOTO_NAME, type=PHOTO_TYPE, size=size, kind="photo")
+
+
+def file_of(message: Mapping[str, Any]) -> File | None:
+    """The message's file (module docstring); None without one, for an animation or for one of another form."""
+    if not has_file(message):
+        return None
+    if "photo" in message:
+        return _photo(message["photo"])
+    kind = "document" if "document" in message else "audio"
+    found = message[kind]
+    if not isinstance(found, Mapping):
+        return None
+    file_id = _file_id(found)
+    if file_id is None:
+        return None
+    name, kind_type = file_name(found.get("file_name"), kind), media_type(found.get("mime_type"))
+    return File(file_id=file_id, name=name, type=kind_type, size=_size(found), kind=kind)
+
+
+CAPTION_MAX = 4096
+"""The longest caption handed over (Telegram allows 1024 characters; the guest's contract 4096): a longer one is cut."""
+ALBUM_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+"""An album's `media_group_id` as the guest's contract admits it (Telegram sends digits)."""
+
+
+def caption_of(message: Mapping[str, Any]) -> str:
+    """The caption the person wrote with a file (at most `CAPTION_MAX` characters), else ""."""
+    caption = message.get("caption")
+    return caption[:CAPTION_MAX] if isinstance(caption, str) else ""
+
+
+def album_label(album: str | None) -> str | None:
+    """The album a handed-over file names: its `media_group_id` when it has the contract's form, else None."""
+    return album if album is not None and ALBUM_RE.fullmatch(album) else None
+
+
 def too_long_or_large(voice: Voice) -> str | None:
     """The fixed text for a voice message that is not transcribed by what Telegram names (module docstring)."""
     if voice.duration > VOICE_MAX_SECONDS:
@@ -74,11 +176,17 @@ def too_long_or_large(voice: Voice) -> str | None:
     return None
 
 
-async def fetch(client: TelegramClient, voice: Voice) -> bytes:
-    """The voice message's bytes (module docstring): `TelegramError` as the client raises it, `FileTooLarge` for a file
-    over `FILE_MAX_BYTES` - by `getFile`'s size, by a `Content-Length` of the download over it (refused before any of
-    its body is read, `client.download`) or by the cap that counts the download's bytes as they arrive."""
-    found = await client.get_file(voice.file_id)
+def file_too_large(file: File) -> str | None:
+    """The fixed text for a file larger than Telegram's download bound by the size Telegram names, else None."""
+    return texts.ATTACHMENT_TOO_LARGE if file.size is not None and file.size > FILE_MAX_BYTES else None
+
+
+async def fetch(client: TelegramClient, media: Voice | File) -> bytes:
+    """The bytes of a voice message or a file (module docstring): `TelegramError` as the client raises it,
+    `FileTooLarge` for a file over `FILE_MAX_BYTES` - by `getFile`'s size, by a `Content-Length` of the download over it
+    (refused before any of its body is read, `client.download`) or by the cap that counts the download's bytes as they
+    arrive."""
+    found = await client.get_file(media.file_id)
     if found.size is not None and found.size > FILE_MAX_BYTES:
         raise FileTooLarge
     return await client.download(found.path)

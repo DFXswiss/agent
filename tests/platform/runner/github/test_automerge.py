@@ -1696,6 +1696,7 @@ class Merger:
         )
         self.settings = settings
         self.opened: list[tuple[str, tuple[str, ...]]] = []
+        self.scopes: list[frozenset[str]] = []  # the reading scope (`app.READING`) each client is opened in
         self.migration: str | None = None
         self.migrations: list[tuple[str, frozenset[str]]] = []
         self.leaving: BaseException | None = None
@@ -1706,7 +1707,9 @@ class Merger:
             env: Any, target: Any, order: Any, op_type: str, reads: tuple[str, ...] = ()
         ) -> AsyncIterator[tuple[Any, WorkgroupSettings]]:
             self.opened.append((op_type, reads))
-            yield self.client, self.settings
+            self.scopes.append(app.READING.get())
+            with app.reading(*reads):  # as the real one: its reads add up for every client opened inside
+                yield self.client, self.settings
             if self.leaving is not None and op_type == ops.READ_CONTENTS:
                 raise self.leaving
 
@@ -1743,6 +1746,7 @@ def test_an_attempt_on_the_same_head_and_facts_merges_exactly_that_head_once(
         assert await carried(env, read_as()) == automerge.MERGED
         assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
         assert merger.opened == [READING, MERGING]
+        assert merger.scopes == [frozenset(), frozenset()]  # the merge client: no read of the facts' client
         assert merger.migrations == [("develop", frozenset(automerge.READS))]
         assert await rows(env) == [(ATTEMPT_ID, TASK, "merged", None, True, False)]
         assert await carried(env, read_as()) is None  # the same ID again: never carried out twice

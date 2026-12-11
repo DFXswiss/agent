@@ -13,7 +13,8 @@ session in plain words (E-05), each with what the owner can do:
   central executor of ADR-538 is not live for the workgroup yet) -> `rights_denied`;
 - `404 not_found`: no such item, the session ended, or this device does not hold the key of the item's collection
   (`NOT_FOUND`) -> `not_found`;
-- a hub that cannot be reached, `429` or `5xx` -> `hub_unreachable` (retried); any other refusal -> `upstream_error`.
+- a hub that cannot be reached, `429` or `5xx` -> `hub_unreachable` (retried; `Unreachable` carries the hub's
+  `Retry-After` seconds when it sent them); any other refusal -> `upstream_error`.
 
 An item of a kind the tool cannot use is refused before anything is opened (`params_invalid`, `KIND`). The record is
 then opened on this device only (`opened`): the answer names the item asked for and its header the same item,
@@ -51,6 +52,7 @@ FIELDS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
     "api_key": (frozenset({"key"}), frozenset({"header", "url", "query", "prefix"})),
     "login": (frozenset({"password"}), frozenset({"username", "url"})),
     "secure_note": (frozenset({"text"}), frozenset()),
+    "ssh_key": (frozenset({"private_key"}), frozenset({"public_key", "user", "hosts"})),
 }
 """The required and optional fields of the kinds a tool of this area uses (`contracts/vault/<kind>.json`)."""
 REASONS: Mapping[str, str] = {
@@ -114,10 +116,18 @@ class Opened:
     fields: Mapping[str, str] = field(repr=False)
 
 
+class Unreachable(CheckFailed):
+    """`hub_unreachable`, with the hub's `Retry-After` seconds of a `429` or `5xx` when it sent one (None otherwise)."""
+
+    def __init__(self, retry_after: int | None = None) -> None:
+        super().__init__("hub_unreachable", message=UNREACHABLE)
+        self.retry_after = retry_after
+
+
 def _refusal(refused: HubRefusal, words: Words = WEB) -> CheckFailed:
     """The failure of a refusal of the hub (module docstring)."""
     if refused.status == 429 or refused.status >= 500:
-        return CheckFailed("hub_unreachable", message=UNREACHABLE)
+        return Unreachable(refused.retry_after)
     if refused.status == 404:
         return CheckFailed("not_found", message=NOT_FOUND)
     if refused.status == 403:
@@ -132,11 +142,11 @@ async def ask(context: Any, session_id: str, item_id: str, tool: str, words: Wor
     """The hub's answer to the use of the item for the session and the tool (module docstring)."""
     sync = runtime(context)
     if sync is None:
-        raise CheckFailed("hub_unreachable", message=UNREACHABLE)
+        raise Unreachable
     try:
         answer = await sync.client.request("POST", TARGET.format(id=item_id), {"session_id": session_id, "tool": tool})
     except HubTransportError:
-        raise CheckFailed("hub_unreachable", message=UNREACHABLE) from None
+        raise Unreachable from None
     except HubRefusal as refused:
         raise _refusal(refused, words) from None
     return dict(answer)
@@ -224,8 +234,17 @@ async def use(
     context: Any, session_id: str, item_id: str, tool: str, kinds: frozenset[str], *, words: Words = WEB
 ) -> Opened:
     """The opened item for one use of the session with the tool, of one of `kinds` (module docstring)."""
+    found, _answer = await use_answer(context, session_id, item_id, tool, kinds, words=words)
+    return found
+
+
+async def use_answer(
+    context: Any, session_id: str, item_id: str, tool: str, kinds: frozenset[str], *, words: Words = WEB
+) -> tuple[Opened, dict[str, Any]]:
+    """`use` with the hub's answer, for a tool that carries out a further decision of the hub in it (the SSH key's
+    `session_vm_only`, ADR-904 stage S1d)."""
     answer = await ask(context, session_id, item_id, tool, words)
     kind = answer.get("kind")
     if kind in vault_format.KINDS and kind not in kinds:
         raise CheckFailed("params_invalid", message=words.kind.format(kind=kind))
-    return await opened(context, item_id, answer)
+    return await opened(context, item_id, answer), answer

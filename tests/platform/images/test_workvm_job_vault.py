@@ -41,6 +41,7 @@ def job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(module.signal, "signal", lambda _signum, _handler: None)
     monkeypatch.setattr(module, "lower_own_oom", lambda: None)
     monkeypatch.setattr(module.os, "killpg", lambda _pgid, _signum: None)
+    monkeypatch.setitem(module.BASE_ENV, "HOME", str(tmp_path))
     return module
 
 
