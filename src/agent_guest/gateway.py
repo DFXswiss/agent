@@ -484,6 +484,8 @@ IDENTITY_ENCODINGS = frozenset({"", "identity"})
 answer would be read by the client in another form (``Gateway._window_answer``)."""
 WINDOW_DROPPED = frozenset({"content-encoding", "content-length", "transfer-encoding"})
 """Upstream headers a window answer never carries on: its body is the gateway's own re-serialization."""
+WINDOW_REFUSED = "agent-guest-api: window answer refused"
+"""The log line of a refused window answer, with the session and the first reason (``Gateway._window_answer``)."""
 WINDOW_STREAM_TYPE = "text/event-stream"
 WINDOW_JSON_TYPE = "application/json"
 
@@ -706,24 +708,27 @@ class Gateway:
         bytes are never forwarded: the client gets the gateway's own re-serialization of exactly what it parsed and
         checked (``window_stream``, ``window_json``) without the upstream's encoding and length headers, so no framing
         or encoding quirk of the upstream can show the client anything the check did not see. The ``usage`` of the
-        request is journaled as for every forwarded request (``_finish``)."""
+        request is journaled as for every forwarded request (``_finish``). A refusal writes its first reason to the API
+        process's log (``WINDOW_REFUSED``: ``encoding``, ``too_large``, ``read_error``, ``incomplete``, ``tool_call``,
+        ``unread`` or ``unrepresentable``)."""
+        why = None
         if encoding not in IDENTITY_ENCODINGS:
             relay.close()
-            meter.unread = True
+            meter.unread, why = True, "encoding"
         size = 0
         try:
             for chunk in relay if not meter.unread else ():
                 size += len(chunk)
                 if size > WINDOW_ANSWER_BYTES:
                     relay.close()
-                    meter.unread = True
+                    meter.unread, why = True, "too_large"
                     break
         except (OSError, http.client.HTTPException):
             # the upstream broke off or stalled (`Relay.__next__` ended the request and re-raised): what arrived is no
             # whole answer, also when it ends at an event's end
-            meter.unread = True
+            meter.unread, why = True, "read_error"
         if relay.incomplete:  # it closed before the length it named: `read1` ends such a body without an error
-            meter.unread = True
+            meter.unread, why = True, why or "incomplete"
         body: bytes | None = None
         if not meter.tool_use and not meter.unread:
             with contextlib.suppress(ValueError):  # a value JSON cannot carry again (no NaN): not passed on
@@ -733,6 +738,8 @@ class Gateway:
                     assert meter.answer is not None  # a JSON answer that is no object is unread (`UsageMeter.finish`)
                     body = window_json(meter.answer)
         if body is None:
+            why = why or ("tool_call" if meter.tool_use else "unread" if meter.unread else "unrepresentable")
+            sys.stderr.write(f"{WINDOW_REFUSED} session_id={call.session_id} reason={why}\n")
             self._append("guest.error", {"code": "turn_unconfirmed"}, call.session_id)
             message = "The answer to a request outside a confirmed turn was not passed on: it may call a tool."
             return anthropic_error(502, "api_error", message)

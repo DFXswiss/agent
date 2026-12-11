@@ -5,6 +5,7 @@ that the prompt is too long is reported as ``context_overflow``."""
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import json
 import re
@@ -682,6 +683,13 @@ class Scripted:
                 sent = self.body
             connection.sendall(b"HTTP/1.1 200 OK\r\n" + self.head + framing + b"Connection: close\r\n\r\n" + sent)
             self.release.wait(self.hold)
+            # a graceful close: the gateway reads a clean end of the body (FIN), never a reset - so a cut body is
+            # refused by its length alone (`Relay.incomplete`), not by a read error
+            with contextlib.suppress(OSError):
+                connection.shutdown(socket.SHUT_WR)
+                connection.settimeout(5)
+                while connection.recv(65536):  # until the gateway closed its side: nothing unread is left to reset
+                    pass
 
     def close(self) -> None:
         self.release.set()
@@ -770,16 +778,21 @@ def test_a_window_answer_that_breaks_off_is_refused(
     context: ControlContext,
     session: Session,
     cut: str,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Review finding: the upstream closes in the middle of the answer - after whole events, so nothing is left over to
-    read. A body shorter than its `Content-Length` ends without an error in `http.client`, a cut chunked body raises
-    `IncompleteRead`: either way the answer did not arrive whole and is refused in the Anthropic shape (no traceback,
-    no `503 unavailable` of the router)."""
+    read. A body shorter than its `Content-Length` ends without an error in `http.client` (the upstream closes
+    gracefully, so the gateway reads a clean end, never a reset) and is refused by its length; a cut chunked body
+    raises `IncompleteRead`, a read error. Either way the answer did not arrive whole and is refused in the API's error
+    shape (no traceback, no `503 unavailable` of the router); the log names which of the two refused it."""
     whole_events = framed(b"\n", b"\n\n", START, DELTA)
     answer = window_request(scripted, provision, api, context, session, head=SSE_HEAD, body=whole_events, cut=cut)
     assert answer.status == 502, answer.body
     assert json.loads(answer.body)["error"]["type"] == "api_error"
     assert errors(context) == [{"code": "turn_unconfirmed"}]
+    reason = {"length": "incomplete", "chunked": "read_error"}[cut]
+    logged = [line for line in capfd.readouterr().err.splitlines() if line.startswith(gateway_module.WINDOW_REFUSED)]
+    assert logged == [f"{gateway_module.WINDOW_REFUSED} session_id={SESSION_ID} reason={reason}"]
 
 
 def test_a_window_answer_that_stalls_is_refused(
@@ -790,9 +803,10 @@ def test_a_window_answer_that_stalls_is_refused(
     context: ControlContext,
     session: Session,
     monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The upstream sends part of the answer and then nothing until the gateway's read timeout ends the read: refused
-    like an answer that broke off."""
+    like an answer that broke off, for the read error (the timeout)."""
     made = Gateway.__init__
 
     def short(self: Gateway, *args: Any, **kwargs: Any) -> None:
@@ -806,6 +820,8 @@ def test_a_window_answer_that_stalls_is_refused(
     assert answer.status == 502, answer.body
     assert json.loads(answer.body)["error"]["type"] == "api_error"
     assert errors(context) == [{"code": "turn_unconfirmed"}]
+    logged = [line for line in capfd.readouterr().err.splitlines() if line.startswith(gateway_module.WINDOW_REFUSED)]
+    assert logged == [f"{gateway_module.WINDOW_REFUSED} session_id={SESSION_ID} reason=read_error"]
 
 
 def test_an_encoding_label_alone_is_refused(
