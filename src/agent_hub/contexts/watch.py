@@ -61,6 +61,12 @@ itself. It decides centrally **who** watches what and keeps the result:
 - **Ended pull requests**: the device reports `merged` or `closed` for every link it watches, also for links nobody's
   `pr-outcomes` covers (a person's link). A merged pull request is no longer assigned; a closed one stays (it may be
   reopened) and moves to the end of the assignment with every report like every other.
+- **Auto-merge** (ADR-695 section 10): the assignment item of a link that is a candidate carries `auto_merge` (the
+  merge account, the protected paths, the release branches, the extra checks and the open attempt); the device reports
+  the facts of the head and the outcome of an attempt with the item (`Item.auto_merge`), and the hub decides on them
+  in the same transaction (`agent_hub.automerge.store.decide`, after the item's merge state was kept), answering the
+  item's `auto_merge` with the link's state and the merge it orders now. The report takes the audit lock before any row
+  of an item with `auto_merge` (`_lock`).
 """
 
 from __future__ import annotations
@@ -74,6 +80,7 @@ import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.automerge import store as automerge
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
@@ -152,12 +159,16 @@ class Item:
     conflict_key: str | None
     told_session_id: str | None
     notice: str | None
+    auto_merge: automerge.Report | None = None
+    """The facts and the attempt outcome of a candidate for auto-merge (ADR-695 section 10, module docstring)."""
 
 
 def assigned(connection: Connection, view: DeviceView, device: UUID) -> dict[str, Any]:
-    """`{items, notices}` of `GET /v1/device/pr-watch` (module docstring, "Assignment")."""
+    """`{items, notices}` of `GET /v1/device/pr-watch` (module docstring, "Assignment"); the item of a candidate for
+    auto-merge carries `auto_merge` (`agent_hub.automerge.store.assignments`, ADR-695 section 10 point 2)."""
     wgs = [UUID(wg) for _org, wg in view.assigned()]
     rows = connection.execute(_ASSIGNED, (wgs, device, ASSIGNED_MAX)).fetchall()
+    candidates = automerge.assignments(connection, ((str(row[0]), row[1], row[2]) for row in rows))
     items = [
         {
             "wg_id": str(row[0]),
@@ -174,6 +185,10 @@ def assigned(connection: Connection, view: DeviceView, device: UUID) -> dict[str
         }
         for row in rows
     ]
+    for item in items:
+        candidate = candidates.get((item["wg_id"], item["epoch"], item["tag"]))
+        if candidate is not None:
+            item["auto_merge"] = candidate
     found = connection.execute(_NOTICES, (wgs, device, list(ENDING), NOTICES_MAX)).fetchall()
     notices = [
         {
@@ -429,22 +444,29 @@ def _one(
     online: int,
     effects: Effects,
     locked: frozenset[UUID],
-) -> tuple[dict[str, Any], list[str]]:
-    """The answer of one item and the events it audited; a session is started only for a task whose prompt lock the
-    report took first (`locked`) - a session that ended after the report took its locks waits for the next report."""
+) -> tuple[dict[str, Any], list[str], list[str]]:
+    """The answer of one item, the `pr.conflict` events it audited and the auto-merge events it audited (counted after
+    the commit); a session is started only for a task whose prompt lock the report took first (`locked`) - a session
+    that ended after the report took its locks waits for the next report. An item with `auto_merge` is decided by
+    `agent_hub.automerge.store.decide` (ADR-695 section 10 points 4 and 6) after its merge state was kept."""
     answer: dict[str, Any] = {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "found": False}
     scope = _watched(connection, view, device, item)
     if scope is None:
-        return answer, []
+        return answer, [], []
     previous = connection.execute(
         "SELECT conflict_key FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = %s AND tag = %s",
         (item.wg_id, item.epoch, item.tag),
     ).fetchone()
     told_key = _watch(connection, item, now)
     answer["found"] = True
+    merged: list[str] = []
+    if item.auto_merge is not None:
+        key = (item.wg_id, item.epoch, item.tag)
+        reporter = automerge.Scope(device, scope.session_id)
+        answer["auto_merge"], merged = automerge.decide(connection, key, item.auto_merge, reporter, now=now)
     events: list[str] = []
     if item.state != "conflict":
-        return answer, events
+        return answer, events, merged
     if previous is None or previous[0] != item.conflict_key:
         events.append("detected")
 
@@ -460,7 +482,7 @@ def _one(
         events.append(found)
     for event in events:
         _audit(connection, device, item, scope, event=event, now=now)
-    return answer, events
+    return answer, events, merged
 
 
 def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[Item]) -> frozenset[UUID]:
@@ -475,8 +497,10 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
       the report's inserts take for their foreign key, taken before any watch row - `contexts.store.link_pr` and
       `pr unlink` lock the link's row, then audit, then touch its watch row, so the report never holds a watch row
       while it waits for a link's row;
-    - when an item is a conflict (only a conflict audits, `pr.conflict`), then the audit lock, so the report never
-      holds a link's watch row while it waits for the audit lock.
+    - when an item is a conflict (`pr.conflict`) or carries `auto_merge` (`pr.auto_merge`, ADR-695) - only these
+      audit -, then the audit lock, so the report never holds a link's watch row or its auto-merge state while it waits
+      for the audit lock (`agent_hub.automerge.store.set_link` takes the link's key share and then the audit lock
+      before its rows as well).
 
     Task rows come after the audit lock and are never waited for (`_task_free`): a session's transition and
     `POST /v1/device/pr-outcomes` lock the task row first and audit afterwards."""
@@ -496,7 +520,7 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
             "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE",
             (wg_id, epoch, tag),
         )
-    if any(item.state == "conflict" for item in items):
+    if any(item.state == "conflict" or item.auto_merge is not None for item in items):
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     return tasks
 
@@ -510,19 +534,23 @@ def report(
     now: datetime,
     online_seconds: int,
     effects: Effects,
+    counted: list[str] | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-watch` in one transaction (module docstring, "Report"); `{items}` in the order asked. A new
-    conflict, a session told and a session started are audited `pr.conflict`; a report that only confirms or refreshes
-    a state is the device's metadata and audits nothing (`unchanged`)."""
+    conflict, a session told and a session started are audited `pr.conflict`, an order or outcome of auto-merge
+    `pr.auto_merge` (its events are appended to `counted`, which the caller counts after the commit); a report that
+    only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`)."""
     locked = _lock(connection, view, device, items)
     answers: list[dict[str, Any]] = []
     audited = False
     for item in items:
-        answer, events = _one(
+        answer, events, merged = _one(
             connection, view, device, item, now=now, online=online_seconds, effects=effects, locked=locked
         )
         answers.append(answer)
-        audited = audited or bool(events)
+        audited = audited or bool(events) or bool(merged)
+        if counted is not None:
+            counted.extend(merged)
     if not audited:
         unchanged()
     return {"items": answers}

@@ -20,6 +20,16 @@ from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import Outbox
 
 NOT_CONTRACT = {"contract": False}
+NO_AUTO_MERGE = {
+    "setting": "inherit",
+    "conditions": {"github_approvals": 0, "checks": [], "quiet_minutes": 0},
+    "effective": False,
+    "state": None,
+    "reason": None,
+    "refusals": 0,
+    "updated_at": None,
+}
+"""The auto-merge of a link nobody set and no mode wants (ADR-695 section 10 point 7)."""
 WK = bytes(range(32))
 Limits = Callable[..., None]
 """The fixture `limits`: run the hub with other quota settings (`HubConfig.context_*`)."""

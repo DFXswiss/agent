@@ -38,6 +38,9 @@ from uuid import UUID
 from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from agent_hub.automerge import metrics
+from agent_hub.automerge import store as automerge
+from agent_hub.automerge.models import ReportModel
 from agent_hub.contexts import involvement, store, watch
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
@@ -110,6 +113,7 @@ class WatchItem(BaseModel):
     conflict_key: Tag | None = None
     told_session_id: Uuid7 | None = None
     notice: Notice | None = None
+    auto_merge: ReportModel | None = None
 
 
 class WatchRequest(BaseModel):
@@ -336,9 +340,19 @@ async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, A
 async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRequest) -> dict[str, Any]:
     now, effects, online = context.clock(), Effects(), context.config.device_online_seconds
     items = [
-        watch.Item(item.wg_id, item.epoch, item.tag, item.state, item.conflict_key, item.told_session_id, item.notice)
+        watch.Item(
+            item.wg_id,
+            item.epoch,
+            item.tag,
+            item.state,
+            item.conflict_key,
+            item.told_session_id,
+            item.notice,
+            None if item.auto_merge is None else item.auto_merge.report(),
+        )
         for item in body.items
     ]
+    counted: list[str] = []
     for index, item in enumerate(items):
         if (item.state == "conflict") != (item.conflict_key is not None):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
@@ -348,10 +362,12 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         context,
         principal,
         lambda connection, view, device: watch.report(
-            connection, view, device, items, now=now, online_seconds=online, effects=effects
+            connection, view, device, items, now=now, online_seconds=online, effects=effects, counted=counted
         ),
     )
     effects.flush()
+    for result in counted:
+        metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
     return answer
 
 
@@ -411,6 +427,7 @@ def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) ->
         found = store.pr_link(connection, wg, epoch, tag)
         # the merge state the platform keeps (ADR-608); the device route of CI-02 answers the row without it
         found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=context.clock()).get((epoch, tag))
+        found["auto_merge"] = automerge.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
         return found
 
 

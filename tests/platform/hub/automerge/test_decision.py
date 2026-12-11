@@ -1,0 +1,569 @@
+"""U-HUB-automerge (ADR-695 section 10): the hub decides auto-merge of a linked pull request on the facts the watching
+device reports, orders the merge, counts refusals and stops; the workgroup switch and the setting of a link are a
+person's records (`agent_hub.automerge.store`, `agent_hub.automerge.routes`, the watch of `agent_hub.contexts.watch`).
+
+Red on the old state: no record, no route, no field of the watch - a person merged every pull request."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.automerge import metrics, store
+from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
+from tests.platform.hub.contexts.test_pr_watch import answer, item, links, report, scene, watched
+from tests.platform.hub.kept import history
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import audit_rows
+
+HEAD = "H" * 42 + "A"
+NEW_HEAD = "I" * 42 + "A"
+FACTS = "F" * 42 + "Q"
+OTHER_FACTS = "G" * 42 + "Q"
+THIRD_FACTS = "E" * 42 + "Q"
+PASSING: dict[str, Any] = {
+    "head_key": HEAD,
+    "facts_key": FACTS,
+    "open": True,
+    "draft": False,
+    "fork": False,
+    "draft_hold": "none",
+    "base_listed": True,
+    "base_release": False,
+    "base_default": True,
+    "base_excluded": False,
+    "base_release_rule": False,
+    "guard": "success",
+    "review2": "clean",
+    "checks": "success",
+    "migrations": "success",
+    "mergeable": True,
+    "changes_requested": False,
+    "criteria": True,
+    "protected": False,
+    "approvals": 0,
+    "named_checks": "none",
+    "head_at": "2026-11-21T10:00:00.000Z",
+}
+FLAGS = {name: value for name, value in PASSING.items() if name not in ("head_key", "facts_key", "head_at")}
+
+
+def facts(**changes: Any) -> dict[str, Any]:
+    return {**PASSING, **changes}
+
+
+def merge_item(found: dict[str, Any] | None = None, attempt: dict[str, Any] | None = None, **extra: Any) -> Any:
+    """A clean report item with the facts (`found`; None: not read) and an attempt outcome."""
+    return item("clean", auto_merge={"facts": found, "attempt": attempt}, **extra)
+
+
+def outcome(attempt: dict[str, Any], result: str, code: str | None = None) -> dict[str, Any]:
+    return {"id": attempt["id"], "outcome": result, "code": code}
+
+
+def decided(checkpoints: Checkpoints, *items: Any) -> list[Any]:
+    """The `auto_merge` of each answer item."""
+    status, body = report(checkpoints, *items)
+    assert status == 200, body
+    return [entry.get("auto_merge") for entry in body["items"]]
+
+
+def company(
+    checkpoints: Checkpoints, *, enabled: bool = True, owner_kind: str = "org", owner: str | None = None
+) -> str:
+    """A GitHub record of the organization (ADR-681), enabled for the workgroup."""
+    desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
+    record = uuid7()
+    desk.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary, owner_kind) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, now(), now(), false, %s)",
+        record,
+        owner or scene_.org,
+        bytes(40),
+        bytes(64),
+        owner_kind,
+    )
+    if enabled:
+        desk.execute(
+            "INSERT INTO hub.github_enablement (identity_id, wg_id, set_by, set_at) VALUES (%s, %s, %s, now())",
+            record,
+            scene_.wg,
+            scene_.admin.id,
+        )
+    return record
+
+
+def release_path(checkpoints: Checkpoints, wg: str | None = None) -> str:
+    return f"/v1/workgroups/{wg or checkpoints.scene.wg}/auto-merge"
+
+
+def switch(
+    checkpoints: Checkpoints, enabled: bool = True, identity: str | None = None, actor: Any = None, **options: Any
+) -> tuple[int, Any]:
+    who = actor or checkpoints.scene.admin
+    body = {"enabled": enabled, "identity_id": identity}
+    return error(who.browser.put(release_path(checkpoints), json=body, **options))
+
+
+def setting(
+    checkpoints: Checkpoints, value: str = "on", conditions: Any = None, *, actor: Any = None, path: str | None = None,
+    **options: Any,
+) -> tuple[int, Any]:  # fmt: skip
+    who = actor or checkpoints.scene.writer
+    body: dict[str, Any] = {"setting": value}
+    if conditions is not None:
+        body["conditions"] = conditions
+    target = path or f"/v1/workgroups/{checkpoints.scene.wg}/pr-links/1/{TAG}/auto-merge"
+    return error(who.browser.put(target, json=body, **options))
+
+
+def mode(checkpoints: Checkpoints, task: str, on: bool = True) -> None:
+    client = checkpoints.scene.writer.browser
+    path = f"/v1/tasks/{task}/modes/{store.MODE}"
+    response = client.put(path, json={}) if on else client.delete(path)
+    assert response.status_code == 200, response.text
+
+
+def shown(checkpoints: Checkpoints) -> dict[str, Any]:
+    [row] = [entry for entry in links(checkpoints) if entry["tag"] == TAG]
+    return dict(row["auto_merge"])
+
+
+def assignment(checkpoints: Checkpoints) -> Any:
+    [found] = [entry for entry in watched(checkpoints)["items"] if entry["tag"] == TAG]
+    return found.get("auto_merge")
+
+
+def ready(checkpoints: Checkpoints) -> tuple[str, str, str]:
+    """A watched link set `on` in a workgroup switched on with a merge account: `(task, session, identity)`."""
+    task, session = scene(checkpoints)
+    identity = company(checkpoints)
+    assert switch(checkpoints, identity=identity)[0] == 200
+    assert setting(checkpoints)[0] == 200
+    return task, session, identity
+
+
+def ordered(checkpoints: Checkpoints, facts_key: str = FACTS, head_key: str = HEAD) -> dict[str, Any]:
+    """Report passing facts; the attempt the hub orders."""
+    [found] = decided(checkpoints, merge_item(facts(facts_key=facts_key, head_key=head_key)))
+    assert (found["state"], found["reason"]) == ("merging", None), found
+    assert (found["attempt"]["head_key"], found["attempt"]["facts_key"]) == (head_key, facts_key)
+    return dict(found["attempt"])
+
+
+def events(checkpoints: Checkpoints) -> list[tuple[str, str | None, str | None]]:
+    """`(event, reason, code)` of the `pr.auto_merge` audit rows, checked against their contract."""
+    rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
+    return [(row[3]["event"], row[3]["reason"], row[3]["code"]) for row in rows]
+
+
+# ---------------------------------------------------------------------------------------------- nothing by default
+
+
+def test_nothing_is_on_by_default(checkpoints: Checkpoints) -> None:
+    desk = checkpoints.outbox.desk
+    task, _session = scene(checkpoints)
+    assert "auto_merge" not in watched(checkpoints)["items"][0]
+    assert shown(checkpoints) == NO_AUTO_MERGE
+    status, body = error(checkpoints.scene.reader.browser.get(release_path(checkpoints)))
+    assert (status, body) == (200, {"enabled": False, "identity_id": None, "set_by": None, "set_at": None})
+    # a device that still reports auto-merge for a link that is no candidate changes nothing
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "waiting", "reason": None, "attempt": None}]
+    assert desk.rows("SELECT count(*) FROM hub.auto_merge_state") == [(0,)]
+    assert events(checkpoints) == []
+    # the mode wants it, the workgroup switch is off: shown, never assigned
+    mode(checkpoints, task)
+    held = {**NO_AUTO_MERGE, "state": "waiting", "reason": "workgroup_off"}
+    assert shown(checkpoints) == held
+    assert "auto_merge" not in watched(checkpoints)["items"][0]
+    assert decided(checkpoints, merge_item(facts())) == [
+        {"state": "waiting", "reason": "workgroup_off", "attempt": None}
+    ]
+    # switched on without a merge account
+    assert switch(checkpoints)[0] == 200
+    assert shown(checkpoints) == {**held, "reason": "no_merge_account"}
+    assert "auto_merge" not in watched(checkpoints)["items"][0]
+    # with a merge account the link is a candidate: the assignment names the account, the protected paths and the
+    # release branches
+    identity = company(checkpoints)
+    assert switch(checkpoints, identity=identity)[0] == 200
+    assert shown(checkpoints) == {**NO_AUTO_MERGE, "effective": True, "state": "waiting", "reason": "unread"}
+    assert assignment(checkpoints) == {
+        "identity_id": identity,
+        "protected_paths": list(store.PROTECTED_PATHS),
+        "release_bases": ["staging", "main"],
+        "checks": [],
+        "attempt": None,
+    }
+    assert ".github/workflows/**" in store.PROTECTED_PATHS
+    assert "src/agent_hub/automerge/**" in store.PROTECTED_PATHS
+    # a person's `off` wins over the task's mode; `inherit` follows it again
+    assert setting(checkpoints, "off")[0] == 200
+    assert shown(checkpoints) == {**NO_AUTO_MERGE, "setting": "off"}
+    assert "auto_merge" not in watched(checkpoints)["items"][0]
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert shown(checkpoints)["effective"] is True
+    # the mode switched off: an inherited link is no candidate any more
+    mode(checkpoints, task, on=False)
+    assert shown(checkpoints) == NO_AUTO_MERGE
+    assert "auto_merge" not in watched(checkpoints)["items"][0]
+
+
+def test_a_merge_account_must_stay_a_company_record_enabled_for_the_workgroup(checkpoints: Checkpoints) -> None:
+    desk = checkpoints.outbox.desk
+    _task, _session, identity = ready(checkpoints)
+    assert shown(checkpoints)["effective"] is True
+    # the enablement for the workgroup removed (ADR-113): no merge account any more, nothing is assigned
+    desk.execute("DELETE FROM hub.github_enablement WHERE identity_id = %s", identity)
+    assert (shown(checkpoints)["effective"], shown(checkpoints)["reason"]) == (False, "no_merge_account")
+    assert assignment(checkpoints) is None
+    found = decided(checkpoints, merge_item(facts()))
+    assert found == [{"state": "waiting", "reason": "no_merge_account", "attempt": None}]
+
+
+# ---------------------------------------------------------------------------------------------- the person's records
+
+
+def test_only_an_admin_of_the_organization_switches_the_workgroup(checkpoints: Checkpoints) -> None:
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    scene(checkpoints)
+    identity = company(checkpoints)
+    for actor in (scene_.writer, scene_.reader):
+        assert switch(checkpoints, identity=identity, actor=actor)[0] == 403
+    assert switch(checkpoints, identity=identity, actor=scene_.stranger)[0] in (403, 404)
+    assert error(scene_.stranger.browser.get(release_path(checkpoints)))[0] in (403, 404)
+    unknown = scene_.admin.browser.put(release_path(checkpoints, new_id()), json={"enabled": True, "identity_id": None})
+    assert unknown.status_code == 404
+    # the merge account must be a company record of the organization enabled for the workgroup
+    invalid = (400, {"error": "request_invalid", "detail": {"pointers": ["/identity_id"]}})
+    assert switch(checkpoints, identity=uuid7()) == invalid
+    assert switch(checkpoints, identity=company(checkpoints, enabled=False)) == invalid
+    assert switch(checkpoints, identity=company(checkpoints, owner_kind="user", owner=scene_.writer.id)) == invalid
+    assert desk.rows("SELECT count(*) FROM hub.auto_merge_release") == [(0,)]
+    # switched on, the same again changes nothing, switched off the row stays (E-66)
+    status, body = switch(checkpoints, identity=identity)
+    assert status == 200
+    assert (body["enabled"], body["identity_id"], body["set_by"]) == (True, identity, scene_.admin.id)
+    assert error(scene_.reader.browser.get(release_path(checkpoints))) == (200, body)
+    assert switch(checkpoints, identity=identity) == (200, body)
+    status, off = switch(checkpoints, enabled=False, identity=identity)
+    assert (status, off["enabled"], off["identity_id"]) == (200, False, identity)
+    assert desk.rows("SELECT enabled, identity_id::text FROM hub.auto_merge_release") == [(False, identity)]
+    rows = audit_rows(desk, store.AUDIT_RELEASE)
+    assert [(row[0], str(row[1]), row[3]) for row in rows] == [
+        ("user", scene_.admin.id, {"enabled": True, "identity_id": identity}),
+        ("user", scene_.admin.id, {"enabled": False, "identity_id": identity}),
+    ]
+    kept = history(desk.hub.pool, "auto_merge_release")
+    assert [(op, old["enabled"], kind) for op, _key, old, kind, _sel in kept] == [("update", True, "wg")]
+    # an archived workgroup is not switched
+    desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", scene_.wg)
+    assert switch(checkpoints, identity=identity)[0] == 403
+
+
+def test_a_person_sets_the_link(checkpoints: Checkpoints) -> None:
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    task, _session = scene(checkpoints)
+    conditions = {"github_approvals": 1, "checks": ["e2e", "lint"], "quiet_minutes": 30}
+    status, body = setting(checkpoints, "on", conditions)
+    assert (status, body) == (
+        200,
+        {**NO_AUTO_MERGE, "setting": "on", "conditions": conditions, "state": "waiting", "reason": "workgroup_off"},
+    )
+    assert shown(checkpoints) == body
+    # the same setting again changes nothing; a partial condition object means none for the absent fields
+    assert setting(checkpoints, "on", conditions) == (200, body)
+    status, partial = setting(checkpoints, "on", {"quiet_minutes": 5})
+    assert partial["conditions"] == {"github_approvals": 0, "checks": [], "quiet_minutes": 5}
+    assert setting(checkpoints, "inherit")[1]["conditions"] == NO_AUTO_MERGE["conditions"]
+    rows = audit_rows(desk, store.AUDIT_SETTING)
+    assert {(row[0], str(row[1]), row[2]) for row in rows} == {("user", scene_.writer.id, TAG)}
+    assert [row[3] for row in rows] == [
+        {"epoch": 1, "setting": "on", "github_approvals": 1, "checks": 2, "quiet_minutes": 30},
+        {"epoch": 1, "setting": "on", "github_approvals": 0, "checks": 0, "quiet_minutes": 5},
+        {"epoch": 1, "setting": "inherit", "github_approvals": 0, "checks": 0, "quiet_minutes": 0},
+    ]
+    assert desk.rows("SELECT task_id::text FROM hub.audit WHERE action = %s", store.AUDIT_SETTING) == [(task,)] * 3
+    assert [kept[0] for kept in history(desk.hub.pool, "pr_link_auto_merge")] == ["update", "update"]
+    # only a writer of the workgroup, only a link that exists, only valid conditions
+    assert setting(checkpoints, actor=scene_.reader)[0] == 403
+    assert setting(checkpoints, actor=scene_.stranger)[0] in (403, 404)
+    base = f"/v1/workgroups/{scene_.wg}/pr-links"
+    assert setting(checkpoints, path=f"{base}/1/{OTHER}/auto-merge") == (404, {"error": "not_found"})
+    for epoch, tag in (("0", TAG), ("2147483648", TAG), ("x", TAG), ("1", "short")):
+        found = setting(checkpoints, path=f"{base}/{epoch}/{tag}/auto-merge", extensions=NOT_CONTRACT)
+        assert found == (404, {"error": "not_found"}), (epoch, tag)
+    for wrong in ({"checks": ["e2e", "e2e"]}, {"github_approvals": 11}, {"quiet_minutes": -1}, {"checks": ["\n"]}):
+        assert setting(checkpoints, "on", wrong, extensions=NOT_CONTRACT)[0] == 400, wrong
+    assert setting(checkpoints, "always", extensions=NOT_CONTRACT)[0] == 400
+    assert len(audit_rows(desk, store.AUDIT_SETTING)) == 3
+
+
+def test_the_rows_of_a_link_go_with_the_link(checkpoints: Checkpoints) -> None:
+    """`pr unlink` removes a person's link; its auto-merge setting and state go with it (cascade, as its watch)."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    task, _session = checkpoints.outbox.session()
+    body = {"epoch": 1, "tag": TAG, "sealed": sealed(task, f"user:{scene_.writer.id}"), "task_id": task}
+    assert scene_.writer.browser.post(f"/v1/workgroups/{scene_.wg}/pr-links", json=body).status_code == 201
+    assert setting(checkpoints, "on")[0] == 200
+    desk.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, refusals, updated_at)"
+        " VALUES (%s, 1, %s, 'stopped', 3, now())",
+        scene_.wg,
+        TAG,
+    )
+    removed = scene_.writer.browser.delete(f"/v1/workgroups/{scene_.wg}/pr-links/1/{TAG}")
+    assert removed.status_code in (200, 204), removed.text
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_auto_merge") == [(0,)]
+    assert desk.rows("SELECT count(*) FROM hub.auto_merge_state") == [(0,)]
+
+
+# ---------------------------------------------------------------------------------------------- the decision
+
+
+def test_a_merge_is_ordered_once_every_condition_holds(
+    checkpoints: Checkpoints, caplog: pytest.LogCaptureFixture
+) -> None:
+    desk = checkpoints.outbox.desk
+    ready(checkpoints)
+    before = dict(metrics.COUNTS)
+    # facts that could not be read never pass
+    assert decided(checkpoints, merge_item(None)) == [{"state": "waiting", "reason": "unread", "attempt": None}]
+    assert decided(checkpoints, merge_item(facts(guard="pending"))) == [
+        {"state": "waiting", "reason": "guard", "attempt": None}
+    ]
+    assert shown(checkpoints)["reason"] == "guard"
+    with caplog.at_level(logging.INFO, logger="agent_hub.automerge"):
+        attempt = ordered(checkpoints)
+    assert "metric agent_auto_merge_total result=ordered" in caplog.text
+    assert metrics.COUNTS["ordered"] == before.get("ordered", 0) + 1
+    assert shown(checkpoints) == {
+        **NO_AUTO_MERGE,
+        "setting": "on",
+        "effective": True,
+        "state": "merging",
+        "reason": None,
+        "updated_at": shown(checkpoints)["updated_at"],
+    }
+    # the assignment carries the open attempt until the device reports it; a report without its outcome orders nothing
+    assert assignment(checkpoints)["attempt"] == attempt
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
+    assert decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS))) == [
+        {"state": "merging", "reason": None, "attempt": None}
+    ]
+    # merged: auto-merge of the link ends
+    found = decided(checkpoints, item("merged", auto_merge={"facts": None, "attempt": outcome(attempt, "merged")}))
+    assert found == [{"state": "merged", "reason": None, "attempt": None}]
+    assert (shown(checkpoints)["state"], shown(checkpoints)["effective"]) == ("merged", False)
+    assert events(checkpoints) == [("ordered", None, None), ("merged", None, None)]
+    rows = audit_rows(desk, store.AUDIT)
+    plain = {"epoch": 1, "attempt": attempt["id"], "reason": None, "code": None}
+    assert rows[0][3] == {**plain, "event": "ordered", **FLAGS}  # the facts it decided on, never a key
+    assert rows[1][3] == {**plain, "event": "merged"}
+    assert all(row[0] == "device" and row[2] == TAG for row in rows)
+    assert metrics.COUNTS["merged"] == before.get("merged", 0) + 1
+    # the hub's decision keeps its history (E-66): the values each change replaced
+    kept = history(desk.hub.pool, "auto_merge_state")
+    assert [(old.get("state"), old.get("reason")) for _op, _key, old, _kind, _sel in kept] == [
+        (None, "unread"),
+        ("waiting", "guard"),
+        ("merging", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("changes", "conditions", "reason"),
+    [
+        ({"base_release": True}, None, "release_base"),
+        ({"base_default": True, "base_listed": False}, None, "release_base"),
+        ({"base_listed": False, "base_default": False}, None, "base_not_allowed"),
+        ({"protected": True}, None, "protected_path"),
+        ({"fork": True}, None, "fork"),
+        ({"open": False}, None, "closed"),
+        ({"draft": True}, None, "draft"),
+        ({"draft_hold": "unavailable"}, None, "draft_hold"),
+        ({"checks": "failure"}, None, "checks"),
+        ({"checks": "pending"}, None, "checks"),
+        ({"review2": "missing"}, None, "review2"),
+        ({"review2": "defects"}, None, "review2"),
+        ({"migrations": "pending"}, None, "migrations"),
+        ({"mergeable": False}, None, "not_mergeable"),
+        ({"changes_requested": True}, None, "changes_requested"),
+        ({"criteria": False}, None, "merge_criteria"),
+        ({"approvals": 0}, {"github_approvals": 1}, "approvals"),
+        ({"named_checks": "pending"}, {"checks": ["e2e"]}, "named_checks"),
+        ({"head_at": "2026-11-21T11:59:00.000Z"}, {"quiet_minutes": 10}, "quiet_time"),
+    ],
+)
+def test_every_missing_condition_holds_the_merge(
+    checkpoints: Checkpoints, changes: dict[str, Any], conditions: Any, reason: str
+) -> None:
+    ready(checkpoints)
+    if conditions is not None:
+        assert setting(checkpoints, "on", conditions)[0] == 200
+        assert assignment(checkpoints)["checks"] == conditions.get("checks", [])
+    assert decided(checkpoints, merge_item(facts(**changes))) == [
+        {"state": "waiting", "reason": reason, "attempt": None}
+    ]
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("waiting", reason)
+    assert assignment(checkpoints)["attempt"] is None
+    assert events(checkpoints) == []
+
+
+def test_refusals_count_per_head_and_stop_after_three(checkpoints: Checkpoints) -> None:
+    desk = checkpoints.outbox.desk
+    ready(checkpoints)
+    first = ordered(checkpoints)
+    refused = merge_item(facts(), outcome(first, "refused", "rights_denied"))
+    assert decided(checkpoints, refused) == [{"state": "waiting", "reason": "refused", "attempt": None}]
+    assert shown(checkpoints)["refusals"] == 1
+    # never in a loop: the same facts are not ordered again
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "waiting", "reason": "refused", "attempt": None}]
+    # an outcome of an attempt that is not open changes nothing
+    assert decided(checkpoints, merge_item(facts(), outcome(first, "merged"))) == [
+        {"state": "waiting", "reason": "refused", "attempt": None}
+    ]
+    # new facts of the same head: ordered again, refused again
+    second = ordered(checkpoints, OTHER_FACTS)
+    found = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS), outcome(second, "refused", "merge_outdated")))
+    assert found == [{"state": "waiting", "reason": "refused", "attempt": None}]
+    assert shown(checkpoints)["refusals"] == 2
+    third = ordered(checkpoints, THIRD_FACTS)
+    found = decided(checkpoints, merge_item(facts(facts_key=THIRD_FACTS), outcome(third, "refused", "upstream_error")))
+    assert found == [{"state": "stopped", "reason": "stopped", "attempt": None}]
+    assert shown(checkpoints) == {**shown(checkpoints), "effective": False, "state": "stopped", "reason": "stopped"}
+    assert shown(checkpoints)["refusals"] == 3
+    assert assignment(checkpoints) is None
+    assert decided(checkpoints, merge_item(facts(facts_key=FACTS, head_key=NEW_HEAD))) == [
+        {"state": "stopped", "reason": "stopped", "attempt": None}
+    ]
+    assert events(checkpoints) == [
+        ("ordered", None, None),
+        ("refused", "refused", "rights_denied"),
+        ("ordered", None, None),
+        ("refused", "refused", "merge_outdated"),
+        ("ordered", None, None),
+        ("refused", "refused", "upstream_error"),
+        ("stopped", "stopped", "upstream_error"),
+    ]
+    # a person's setting starts it afresh: no refusals, and the same facts may be ordered again
+    status, body = setting(checkpoints, "on")
+    assert status == 200
+    assert (body["state"], body["reason"], body["refusals"], body["effective"]) == ("waiting", None, 0, True)
+    assert len(audit_rows(desk, store.AUDIT_SETTING)) == 2
+    fresh = ordered(checkpoints)
+    # a new head resets the refusals of the old one
+    assert decided(checkpoints, merge_item(facts(), outcome(fresh, "refused", "timeout")))[0]["reason"] == "refused"
+    assert shown(checkpoints)["refusals"] == 1
+    ordered(checkpoints, OTHER_FACTS, NEW_HEAD)
+    assert shown(checkpoints)["refusals"] == 0
+
+
+def test_a_person_setting_ends_an_open_attempt(checkpoints: Checkpoints) -> None:
+    ready(checkpoints)
+    ordered(checkpoints)
+    status, body = setting(checkpoints, "off")
+    assert (status, body["state"], body["effective"]) == (200, "waiting", False)
+    assert assignment(checkpoints) is None
+
+
+def test_an_outdated_attempt_is_decided_again_on_the_same_report(checkpoints: Checkpoints) -> None:
+    ready(checkpoints)
+    first = ordered(checkpoints)
+    # the head moved before the merge call: the same report orders on its new facts at once
+    [found] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS), outcome(first, "outdated")))
+    assert (found["state"], found["attempt"]["facts_key"]) == ("merging", OTHER_FACTS)
+    assert found["attempt"]["id"] != first["id"]
+    # outdated clears the ordered facts: the same facts may be ordered again
+    [again] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS), outcome(found["attempt"], "outdated")))
+    assert (again["state"], again["attempt"]["facts_key"]) == ("merging", OTHER_FACTS)
+    # outdated on facts that no longer pass waits with the missing condition
+    late = decided(checkpoints, merge_item(facts(checks="pending"), outcome(again["attempt"], "outdated")))
+    assert late == [{"state": "waiting", "reason": "checks", "attempt": None}]
+    assert [event[0] for event in events(checkpoints)] == ["ordered", "outdated"] * 3
+
+
+def test_an_outcome_is_kept_when_the_link_is_no_candidate_any_more(checkpoints: Checkpoints) -> None:
+    """The workgroup switched off while an attempt was open: the device's outcome is still recorded, no new order."""
+    _task, _session, identity = ready(checkpoints)
+    attempt = ordered(checkpoints)
+    assert switch(checkpoints, enabled=False, identity=identity)[0] == 200
+    found = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS), outcome(attempt, "outdated")))
+    assert found == [{"state": "waiting", "reason": "workgroup_off", "attempt": None}]
+    assert [event[0] for event in events(checkpoints)] == ["ordered", "outdated"]
+    assert shown(checkpoints)["reason"] == "workgroup_off"
+
+
+def test_a_report_the_hub_does_not_take_carries_no_auto_merge(checkpoints: Checkpoints) -> None:
+    ready(checkpoints)
+    other = checkpoints.scene.other_device
+    status, body = report(checkpoints, merge_item(facts()), device=other)
+    assert (status, body) == (200, {"items": [answer(found=False)]})
+    # the facts are checked like their contract: an unknown word or a missing fact is refused
+    for wrong in (facts(guard="neutral"), {key: value for key, value in facts().items() if key != "head_at"}):
+        status, _body = report(checkpoints, merge_item(wrong), extensions=NOT_CONTRACT)
+        assert status == 400
+    unknown = {"id": uuid7(), "outcome": "skipped", "code": None}
+    assert report(checkpoints, merge_item(None, unknown), extensions=NOT_CONTRACT)[0] == 400
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.auto_merge_state") == [(0,)]
+
+
+def test_a_conflict_and_auto_merge_in_one_report(checkpoints: Checkpoints) -> None:
+    """The conflict watch keeps working next to auto-merge: one report audits both."""
+    ready(checkpoints)
+    status, body = report(checkpoints, item(auto_merge={"facts": facts(mergeable=False), "attempt": None}))
+    assert status == 200
+    assert body["items"][0]["auto_merge"] == {"state": "waiting", "reason": "not_mergeable", "attempt": None}
+    assert [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, "pr.conflict")] == ["detected"]
+
+
+def test_the_involvement_link_and_the_single_link_carry_auto_merge(checkpoints: Checkpoints) -> None:
+    ready(checkpoints)
+    expected = shown(checkpoints)
+    wg = checkpoints.scene.wg
+    status, body = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{wg}/pr-involvement/1/{TAG}"))
+    assert (status, body["link"]["auto_merge"]) == (200, expected)
+    status, body = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{wg}/pr-links/1/{TAG}"))
+    assert (status, body["auto_merge"]) == (200, expected)
+
+
+def test_a_closed_task_is_no_candidate(checkpoints: Checkpoints) -> None:
+    task, _session, _identity = ready(checkpoints)
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    # nothing was decided before: no state, no reason, nothing assigned
+    assert shown(checkpoints) == {**NO_AUTO_MERGE, "setting": "on"}
+    assert watched(checkpoints)["items"] == []
+
+
+def test_the_views_of_nothing(checkpoints: Checkpoints) -> None:
+    """No link, no view; an empty list of links reads nothing."""
+    with checkpoints.outbox.desk.hub.pool.connection() as connection:
+        assert store.views(connection, checkpoints.scene.wg, []) == {}
+        assert store.assignments(connection, []) == {}
+    assert links(checkpoints) == []
+
+
+def test_the_metric_counts_each_event() -> None:
+    before = metrics.COUNTS["stopped"]
+    metrics.count("stopped")
+    assert metrics.COUNTS["stopped"] == before + 1
+    assert set(metrics.RESULTS) == {"ordered", "merged", "refused", "outdated", "stopped"}
+
+
+def test_a_state_row_names_its_attempt(checkpoints: Checkpoints) -> None:
+    """The schema keeps the decision consistent: `merging` exactly with an attempt and its keys."""
+    scene(checkpoints)
+    desk = checkpoints.outbox.desk
+    with pytest.raises(psycopg.errors.CheckViolation, match="auto_merge_state_attempt"):
+        desk.execute(
+            "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, refusals, updated_at)"
+            " VALUES (%s, 1, %s, 'merging', 0, now())",
+            checkpoints.scene.wg,
+            TAG,
+        )
