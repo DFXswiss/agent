@@ -440,7 +440,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   2026-12-11, on the page as it was (charts closed below the list): „Die Diagramme sind ja das Spannende. Die müssen nach oben. Die will ich
   sehen. Und irgendwelche Listen, die kannst du verstecken." Below the charts, only when there are some, the
   subscriptions that ask their owner for a login or a check – the ones the figure "Action needed" counts
-  (`asksOwner`), with their button "Log in now" or "Check now" – the first three in the hub's order, under "Waiting
+  (`asksOwner`), a record with its button "Log in now" or "Check now", an unreadable token file of the operator
+  without one, as the operator replaces it on the device – the first three in the hub's order, under "Waiting
   for your login or check", so the action is not hunted for; further ones are in the closed list, and so is a further
   subscription that holds no token yet, with its "Log in now". Each such row adds its line to the height the guard
   measures without one (C2). Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other
@@ -563,8 +564,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   minutes before its end (now for the current step) is a gap, and so is a step that starts after the hub's now. Read
   when shown, when
   the range changes and every minute; only the user reads it.
-  **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
-  below the course of "net free", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
+  **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): beside
+  the course of "net free" on a wide screen and directly below it on a phone, a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
   from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
   that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`; the browser sums nothing), an hour without
   use an empty slot. Since 2026-12-10 ([ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md), the

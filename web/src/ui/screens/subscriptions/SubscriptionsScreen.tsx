@@ -361,8 +361,8 @@ function Rows({
 }
 
 /** The two charts, open at the top of the landing page (owner, 2026-12-11: "Die Diagramme sind ja das Spannende. Die
- *  müssen nach oben."): "net free" per category and provider over time (ADR-091 section 3c) and, below it, the token
- *  use per hour over the same range (SUB-HOURS). */
+ *  müssen nach oben."): "net free" per category and provider over time (ADR-091 section 3c) and, beside it on a wide
+ *  screen and below it on a phone, the token use per hour over the same range (SUB-HOURS). */
 function Charts({
   state,
   variant,

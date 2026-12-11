@@ -335,7 +335,8 @@ For this page only, therefore:
    the link to the categories and details for ten and fewer) stays in sight. The full list does not change.
 3. A subscription that asks its owner for a login or a check – one the figure "Action needed" counts (C14) – is not
    hunted for: when there are some, the first three of them in the hub's order stand in the open below the charts,
-   with their button, and the closed line then reads "Show the other subscriptions (n)" and holds the others (a
+   a record with its button, an unreadable token file of the operator without one (the operator replaces it on the
+   device), and the closed line then reads "Show the other subscriptions (n)" and holds the others (a
    fourth one that asks among them, and a further subscription that holds no token yet, with its "Log in now"), so
    no row is shown twice. Three, not ten: the two open charts take most of the height of C2. The guard measures the
    page without such a row (the volume data set has none: 1 310 px on the desktop, 1 552 px on the phone, measured

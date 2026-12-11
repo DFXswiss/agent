@@ -437,8 +437,8 @@ describe('the page My subscriptions', () => {
     }));
     const d = device(t);
     setPhase(t.store, 'unlocked');
-    // the list opened (`?list=1`): a further subscription that is not logged in asks its owner for nothing, so it is not
-    // among the open ones that need an action (owner, 2026-12-11)
+    // the list opened (`?list=1`): a further subscription that is not logged in asks its owner for nothing, so it is
+    // not among the open ones that need an action (owner, 2026-12-11)
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions?list=1');
     // the row of a subscription that is not logged in offers its login
     fireEvent.click(await screen.findByTestId('subscriptions.row.login'));
