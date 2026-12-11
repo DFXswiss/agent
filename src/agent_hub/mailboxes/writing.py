@@ -26,9 +26,10 @@ hub answers from what it stores.
    sealed release itself, ADR-099 section 3);
 5. `owner`: a personal mailbox (module text above) for another person's task or outside such a workgroup;
 6. for `mail.send` with `confirm` on: the confirmation of this operation (`hub.mailbox_confirm`). None yet: the hub
-   stores one, waiting until `CONFIRM_SECONDS` later, and answers `held_until`; the device acts nothing and asks again.
-   While it waits: `held_until`. Confirmed: the device sends. Declined: `declined`. Not decided in time:
-   `unconfirmed`.
+   stores one, waiting until `CONFIRM_SECONDS` later, and answers `held_until` with `retry_after_seconds`
+   (`ASK_AGAIN_SECONDS`): the device acts nothing and asks again after that long - the hub, not the device, sets the
+   schedule (rule E-76). While it waits: `held_until`. Confirmed: the device sends. Declined: `declined`. Not decided
+   in time: `unconfirmed`.
 A refusal (`REASONS`) is answered `403 forbidden` with the reason after the commit, so its audit row stays. Every
 decision is audited as `mail.use` - a held send once, when the hub starts to hold it - never content.
 
@@ -65,6 +66,10 @@ OPEN_STATES = ("accepted", "executing")
 CONFIRM_SECONDS = 900
 """How long the hub holds a `mail.send` for the owner's confirmation (decision 8): the 15 minutes an operation waits for
 the task owner to connect GitHub (KOR-25, `agent_runner.operations.pipeline.HOLD_S`)."""
+ASK_AGAIN_SECONDS = 5
+"""How long the executing device waits before it asks again about a held send (`retry_after_seconds` of the answer,
+at most the contract's 60): a few seconds, so an owner's confirmation is carried out at once, at one small request
+per held send and interval."""
 MAX_CONFIRMATIONS = 100
 """At most this many held sends answered to the owner at once (the contract's bound; each waits at most
 `CONFIRM_SECONDS`)."""

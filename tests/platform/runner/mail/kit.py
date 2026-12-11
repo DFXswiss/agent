@@ -104,7 +104,9 @@ class MailboxHub:
     def use(self, record_id: str, body: Json) -> tuple[int, Json]:
         self.hub.check("api/device-mailbox-use.request.json", body)
         self.uses.append((record_id, body))
-        status, answer = self.decisions.pop(0) if self.decisions else (200, {"held_until": None})
+        status, answer = (
+            self.decisions.pop(0) if self.decisions else (200, {"held_until": None, "retry_after_seconds": None})
+        )
         if status == 200 and "held_until" in answer:
             self.hub.check("api/device-mailbox-use.response.json", answer)
         return status, answer

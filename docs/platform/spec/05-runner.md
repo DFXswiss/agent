@@ -3508,8 +3508,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Which mailbox**: as `mail.find`. **The hub decides** (rule E-76): before anything is opened towards the mailbox
   the device asks `POST /v1/device/mailboxes/{id}/use` with the session and the operation (`mailboxes.use`); a
   refusal ends the operation `rights_denied` (with the reason's sentence), `not_found` or `hub_unreachable`
-  (retryable); an answer without a decision is `upstream_error` (never a default of the device); while the answer
-  names `held_until` the device asks again every `CONFIRM_POLL_SECONDS` (5 s) and does nothing else.
+  (retryable); while the answer names `held_until` the device does nothing else and asks again after the hub's
+  `retry_after_seconds` (1-60; the hub's schedule, `agent_hub.mailboxes.writing.ASK_AGAIN_SECONDS`); an answer without
+  a decision, or one that holds without a valid `retry_after_seconds`, is `upstream_error` with `decision_missing`
+  (never a schedule or default of the device's own, ADR-820 §4).
 - **Mechanics** (`writer`, in a thread): implicit TLS with the device's trust store, 30 s per command; the folder by its
   RFC 6154 flag, else its usual name; `APPEND` of a draft with `\Draft \Seen`; SMTP sign-in with the IMAP user and
   password, then the copy in the sent folder unless `smtp_saves_sent` (a lost copy is `sent_copy: false`, no failure);

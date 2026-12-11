@@ -1773,6 +1773,9 @@
   },
   "src/agent_runner/mail/rules.py": {
    "MAX_RECIPIENTS": "answer"
+  },
+  "src/agent_runner/mail/mailboxes.py": {
+   "MAX_ASK_AGAIN": "time"
   }
  },
  "slices": {
@@ -3172,6 +3175,9 @@
   },
   "contracts/audit/mail.write.json": {
    "/properties/recipients/maximum": "answer"
+  },
+  "contracts/api/device-mailbox-use.response.json": {
+   "/properties/retry_after_seconds/anyOf/0/maximum": "time"
   }
  }
 }

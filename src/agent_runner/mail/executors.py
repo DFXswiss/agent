@@ -177,9 +177,6 @@ async def find(ctx: OperationContext) -> dict[str, Any]:
 
 # --- writing (ADR-904 stage S2a) ---
 
-CONFIRM_POLL_SECONDS = 5.0
-"""How often the device asks the hub again while the hub holds a `mail.send` for the owner's confirmation; the hub
-decides how long it holds it (`agent_hub.mailboxes.writing.CONFIRM_SECONDS`)."""
 NO_SMTP = (
     "This mailbox has no SMTP server, so it sends nothing; its owner adds one with agent-platform mailbox change"
     " --smtp-host --smtp-port."
@@ -263,9 +260,9 @@ async def _write_audit(ctx: OperationContext, mailbox: mailboxes.Mailbox, action
 
 async def _allowed(ctx: OperationContext, mailbox: mailboxes.Mailbox) -> None:
     """Ask the hub until it allows the use (module docstring of `mailboxes`): while it holds a `mail.send` for the
-    owner's confirmation the device asks again every `CONFIRM_POLL_SECONDS`; a refusal raises."""
-    while await mailboxes.use(ctx.context, ctx.session, mailbox, ctx.operation.id) is not None:
-        await asyncio.sleep(CONFIRM_POLL_SECONDS)
+    owner's confirmation the device asks again after the seconds the hub names (rule E-76); a refusal raises."""
+    while (again := await mailboxes.use(ctx.context, ctx.session, mailbox, ctx.operation.id)) is not None:
+        await asyncio.sleep(again)
 
 
 async def _write(

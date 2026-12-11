@@ -10,6 +10,7 @@ import imaplib
 import json
 import smtplib
 import ssl
+import time
 from collections.abc import Awaitable, Callable
 from email import message_from_bytes
 from typing import Any
@@ -17,6 +18,7 @@ from typing import Any
 import pytest
 
 from agent_doubles.mail.double import MailDouble
+from agent_runner.credentials import cache as credential_cache
 from agent_runner.mail import executors, mailboxes, reader, rules, writer
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.sync.http import HubTransportError
@@ -198,19 +200,21 @@ def test_a_send_that_fails_is_never_retried_and_says_what_to_check(
 def test_a_held_send_waits_for_the_hub_and_its_refusals_reach_the_session(
     store_dsn: str, mail: Callable[[], MailDouble], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rule E-76: the device asks the hub before it acts and again while the hub holds the send; it never decides."""
+    """Rule E-76: the device asks the hub before it acts and again, after the seconds the hub names, while the hub holds
+    the send; it never decides, and an answer that holds without saying when to ask again is `decision_missing`."""
     double = _double(mail)
-    monkeypatch.setattr(executors, "CONFIRM_POLL_SECONDS", 0.01)
-    held = (200, {"held_until": "2026-12-11T10:15:00.000Z"})
+    held: tuple[int, dict[str, Any]] = (200, {"held_until": "2026-12-11T10:15:00.000Z", "retry_after_seconds": 1})
 
     async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:
         hub.add(mailbox_body(double, OWNER, name="office", wgs=[WG], smtp=True))
         params = {"mailbox": "office", "to": [TO], "subject": "x", "body": "y"}
         hub.decisions[:] = [held, held]
+        started = time.monotonic()
         assert (await _call(executors.send, env, op_env, params))["recipients"] == 1
+        assert time.monotonic() - started >= 2  # twice the hub's one second
         assert len(hub.uses) == 3
         assert len({use["operation_id"] for _, use in hub.uses}) == 1
-        cases = [
+        cases: list[tuple[tuple[int, dict[str, Any]], str, str]] = [
             (
                 (403, {"error": "forbidden", "detail": {"reason": "declined"}}),
                 "rights_denied",
@@ -230,16 +234,26 @@ def test_a_held_send_waits_for_the_hub_and_its_refusals_reach_the_session(
             failed = await _fails(executors.send, env, op_env, params)
             assert (failed.code, failed.message) == (code, message), answer
         assert len(_stored(double, TO, "INBOX")) == 1  # nothing else was sent
-        client = mailboxes.cache._sync(env.context).client
-
+        client = credential_cache._sync(env.context).client
         listing = client.request
+        malformed: list[dict[str, Any]] = [
+            {"held_until": "soon", "retry_after_seconds": 1},
+            {"held_until": "2026-12-11T10:15:00.000Z"},
+            {"held_until": "2026-12-11T10:15:00.000Z", "retry_after_seconds": None},
+            {"held_until": "2026-12-11T10:15:00.000Z", "retry_after_seconds": 0},
+            {"held_until": "2026-12-11T10:15:00.000Z", "retry_after_seconds": 61},
+            {"held_until": "2026-12-11T10:15:00.000Z", "retry_after_seconds": True},
+        ]
+        for broken in malformed:
 
-        async def malformed(method: str, target: str, *args: Any) -> Any:
-            return await listing(method, target, *args) if method == "GET" else {"held_until": "soon"}
+            async def wrong(method: str, target: str, *args: Any, answer: dict[str, Any] = broken) -> Any:
+                return await listing(method, target, *args) if method == "GET" else answer
 
-        monkeypatch.setattr(client, "request", malformed)
-        failed = await _fails(executors.send, env, op_env, params)
-        assert (failed.code, failed.message) == ("upstream_error", mailboxes.NO_DECISION)
+            monkeypatch.setattr(client, "request", wrong)
+            failed = await _fails(executors.send, env, op_env, params)
+            assert (failed.code, failed.message) == ("upstream_error", mailboxes.NO_DECISION), broken
+        assert mailboxes.NO_DECISION.startswith("decision_missing")
+        assert len(_stored(double, TO, "INBOX")) == 1
 
         async def unreachable(method: str, target: str, *args: Any) -> Any:
             if method == "GET":

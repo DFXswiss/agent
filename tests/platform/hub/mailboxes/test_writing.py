@@ -102,7 +102,7 @@ def _refused(reason: str) -> tuple[int, Any]:
     return 403, {"error": "forbidden", "detail": {"reason": reason}}
 
 
-NOW: tuple[int, Any] = (200, {"held_until": None})
+NOW: tuple[int, Any] = (200, {"held_until": None, "retry_after_seconds": None})
 
 
 @dataclass(frozen=True)
@@ -258,7 +258,12 @@ def test_a_send_waits_for_the_owners_confirmation_when_the_owner_asks_for_it(des
     until = held.json()["held_until"]
     assert held.status_code == 200
     assert until is not None
-    assert _answer(_use(desk, own.device, mailbox, session, first)) == (200, {"held_until": until})
+    # the hub, not the device, says when to ask again (rule E-76)
+    assert held.json()["retry_after_seconds"] == writing.ASK_AGAIN_SECONDS == 5
+    assert _answer(_use(desk, own.device, mailbox, session, first)) == (
+        200,
+        {"held_until": until, "retry_after_seconds": writing.ASK_AGAIN_SECONDS},
+    )
     listed = writer.browser.get("/v1/me/mailbox-confirmations").json()["confirmations"]
     assert [(item["operation_id"], item["mailbox_id"], item["session_id"], item["allow"]) for item in listed] == [
         (first, mailbox, session, None)

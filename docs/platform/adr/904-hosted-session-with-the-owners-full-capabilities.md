@@ -307,8 +307,9 @@ Row 2b, decisions 8 and 13; Telegram is stage S2b, mailboxes with the provider's
   zero-trust check of the sealed release (ADR-099 section 3).
 - **Confirmation per message (decision 8, E-11).** An optional setting per mailbox (`confirm`, off by default). With it
   on, the hub holds every `mail.send` (`hub.mailbox_confirm`, `held_until` in its answer) for at most 15 minutes - the
-  hold of an operation that waits for the task owner's GitHub connection (KOR-25) -; the executor asks again every
-  5 seconds and sends nothing until the hub allows it. The owner lists the held sends with their recipients, subject
+  hold of an operation that waits for the task owner's GitHub connection (KOR-25) -; the executor sends nothing until
+  the hub allows it and asks again after the seconds the hub names in its answer (`retry_after_seconds`, 5; rule E-76:
+  the schedule is the hub's, an answer without it is `decision_missing`). The owner lists the held sends with their recipients, subject
   and body (`GET /v1/me/mailbox-confirmations`; the agent tool opens the message from the operation's sealed
   parameters, `mailbox confirmations`) and confirms or declines one (`mailbox confirm`); declined is `declined`, not
   decided in time `unconfirmed`. The session's call answers `pending` meanwhile, and the harness rules tell it to tell

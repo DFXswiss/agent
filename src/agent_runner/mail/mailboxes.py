@@ -21,9 +21,12 @@ with `smtp_saves_sent`), else it has none.
 
 `use(context, session, mailbox, operation_id)` asks the hub whether a writing operation (`mail.draft`, `mail.send`,
 `mail.label`, ADR-904 stage S2a) may act on the mailbox now (`POST /v1/device/mailboxes/{id}/use`, rule E-76; the hub's
-rules are `agent_hub.mailboxes.writing`): None - act now; a time - the hub holds this `mail.send` for the owner's
-confirmation until then. Its refusals reach the session in plain words (E-05): `403` with a reason (`REASONS`) or
-without one (`CENTRAL`) -> `rights_denied`; `404` -> `not_found`; a hub that cannot be reached, `429` or `5xx` ->
+rules are `agent_hub.mailboxes.writing`): None - act now; a number - the hub holds this `mail.send` for the owner's
+confirmation (`held_until`) and names after how many seconds to ask again (`retry_after_seconds`, the hub's schedule,
+rule E-76). An answer that names no decision, or holds without a valid `retry_after_seconds`, fails `upstream_error`
+with `decision_missing` and nothing is done - the device never falls back on a schedule of its own. Its refusals
+reach the session in plain words (E-05): `403` with a reason (`REASONS`) or without one (`CENTRAL`) ->
+`rights_denied`; `404` -> `not_found`; a hub that cannot be reached, `429` or `5xx` ->
 `hub_unreachable` (retryable); any other refusal -> `upstream_error`.
 """
 
@@ -164,7 +167,12 @@ CENTRAL = (
 GONE = "The hub knows no such mailbox or operation for this session any more; nothing was done."
 UNREACHABLE = "The platform could not reach the hub for the mailbox; try again."
 HUB_REFUSED = "The hub refused the mailbox for this device ({code}); nothing was done."
-NO_DECISION = "The hub's answer named no decision on the mailbox (rule E-76); nothing was done."
+NO_DECISION = (
+    "decision_missing: the hub's answer named no decision on the mailbox, or held the mail without saying when to ask"
+    " again (rule E-76); nothing was done."
+)
+MAX_ASK_AGAIN = 60
+"""The longest wait before asking again the contract allows (`retry_after_seconds`); a longer one is no decision."""
 
 
 def _use_refusal(refused: HubRefusal) -> OperationFailed:
@@ -180,8 +188,26 @@ def _use_refusal(refused: HubRefusal) -> OperationFailed:
     return OperationFailed("upstream_error", message=HUB_REFUSED.format(code=refused.code))
 
 
-async def use(context: Any, session: LocalSession, mailbox: Mailbox, operation_id: str) -> datetime | None:
-    """The hub's decision on one writing use of the mailbox (module docstring)."""
+def _held(answer: Any) -> int | None:
+    """The seconds after which the hub wants to be asked again about a held send, None when the device may act now;
+    `upstream_error` (`decision_missing`) for an answer that names no decision or holds without saying when to ask."""
+    if not isinstance(answer, dict) or "held_until" not in answer:
+        raise OperationFailed("upstream_error", message=NO_DECISION)
+    held, again = answer["held_until"], answer.get("retry_after_seconds")
+    if held is None:
+        return None
+    try:
+        datetime.strptime(str(held), "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+    except ValueError:
+        raise OperationFailed("upstream_error", message=NO_DECISION) from None
+    if type(again) is not int or not 1 <= again <= MAX_ASK_AGAIN:
+        raise OperationFailed("upstream_error", message=NO_DECISION)
+    return again
+
+
+async def use(context: Any, session: LocalSession, mailbox: Mailbox, operation_id: str) -> int | None:
+    """The hub's decision on one writing use of the mailbox (module docstring): None - act now; else the seconds the
+    hub names before the device asks again."""
     body = {"session_id": session.id, "operation_id": operation_id}
     try:
         answer = await cache._sync(context).client.request("POST", USE_TARGET.format(id=mailbox.id), body)
@@ -189,10 +215,4 @@ async def use(context: Any, session: LocalSession, mailbox: Mailbox, operation_i
         raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
     except HubRefusal as refused:
         raise _use_refusal(refused) from None
-    if not isinstance(answer, dict) or "held_until" not in answer:
-        raise OperationFailed("upstream_error", message=NO_DECISION)
-    held = answer["held_until"]
-    try:
-        return None if held is None else datetime.strptime(str(held), "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
-    except ValueError:
-        raise OperationFailed("upstream_error", message=NO_DECISION) from None
+    return _held(answer)

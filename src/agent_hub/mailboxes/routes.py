@@ -234,4 +234,6 @@ async def post_mailbox_use(context: Context, principal: ActiveDevice, id: str, b
     reason, held = await _in_transaction(context, work)
     if reason is not None:
         raise HubError("forbidden", detail={"reason": reason})
-    return {"held_until": None if held is None else format_time(held)}
+    if held is None:
+        return {"held_until": None, "retry_after_seconds": None}
+    return {"held_until": format_time(held), "retry_after_seconds": writing.ASK_AGAIN_SECONDS}

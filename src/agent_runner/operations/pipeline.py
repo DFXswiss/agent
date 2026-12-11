@@ -211,11 +211,15 @@ INTERRUPTED = (
     " project's deployments before you {action} again."
 )
 INTERRUPTED_TEXTS = {
-    "mail.send": "The runner stopped while this operation ran; the mail may have been sent. Check the mailbox's sent"
-    " folder (mail.find) before you send it again.",
+    "mail.send": "The runner stopped while this operation ran: the mail may have been sent, or it was still held for"
+    " the owner's confirmation and nothing was sent. Check the mailbox's sent folder (mail.find) before you send it"
+    " again.",
+    "mail.draft": "The runner stopped while this operation ran; the draft may have been stored. Check the mailbox's"
+    " drafts with its owner before you draft it again.",
 }
-"""Further types whose executor may have changed an outside service (ADR-904 stage S2a: a mail sent twice), each with
-its own sentence: found `executing`, they end `timeout` without a retry like `INTERRUPTED_ACTIONS`."""
+"""Further types whose executor may have changed an outside service (ADR-904 stage S2a: a mail sent or a draft stored
+twice), each with its own sentence: found `executing`, they end `timeout` without a retry like
+`INTERRUPTED_ACTIONS`."""
 MCP_WAIT_S = 20.0
 PENDING_AFTER_S = 19.0
 EXPIRY_S = 600.0
