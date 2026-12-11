@@ -715,7 +715,8 @@ class Gateway:
             with contextlib.suppress(ValueError):  # a value JSON cannot carry again (no NaN): not passed on
                 if meter.streaming:
                     body = window_stream(meter.events)
-                elif meter.answer is not None:
+                else:
+                    assert meter.answer is not None  # a JSON answer that is no object is unread (`UsageMeter.finish`)
                     body = window_json(meter.answer)
         if body is None:
             self._append("guest.error", {"code": "turn_unconfirmed"}, call.session_id)

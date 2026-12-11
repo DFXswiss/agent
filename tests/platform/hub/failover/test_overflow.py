@@ -185,6 +185,62 @@ def test_a_session_that_changed_meanwhile_is_left(desk: Desk) -> None:
         assert not overflow.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
 
 
+def test_a_session_whose_task_another_transaction_holds_is_left(desk: Desk) -> None:
+    """`handle` locks the task row `SKIP LOCKED`: while another transaction holds it, the session is left for the next
+    pass, which ends it."""
+    task, first, _at = too_long(desk)
+    desk.hub.clock.advance(GRACE + 1)
+    keep_online(desk)
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (task,))
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            assert not overflow.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    assert desk.session(first)["state"] == "idle"
+    assert run(desk) == 1
+
+
+def test_an_overflowed_child_is_ended_without_an_attempt(desk: Desk) -> None:
+    """A subagent session (depth 1) whose conversation stays too long is ended `context_overflow` like a main session,
+    but no attempt follows (ADR-371 repeats main sessions only); its main session and the task are left as they are."""
+    task, first = desk.started()
+    device = placed(desk, first)
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", device=device)
+    child = "01900000-0000-7000-8000-00000000c0f1"
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " agent_kind, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'idle',"
+        " agent_kind, created_at FROM hub.session WHERE id = %s",
+        child,
+        first,
+    )
+    now = desk.hub.clock()
+    facts(desk, child, overflow_at=now, turn_failed_at=now)
+    desk.hub.clock.advance(GRACE + 1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [
+        ("failed", "context_overflow")
+    ]
+    assert len(mains(desk, task)) == 1
+    assert desk.session(first)["state"] == "working"
+    assert desk.task(task)["state"] == "working"
+
+
+def test_a_main_session_without_a_next_attempt_is_ended(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The task used up its automatic attempts (`recovery.planned` plans none): the session is still ended
+    `context_overflow`, no new session starts, and the task's state is derived from its sessions."""
+    task, first, _at = too_long(desk)
+    monkeypatch.setattr(recovery, "attempt_number", lambda *_a: recovery.MAX_ATTEMPTS + 1)
+    desk.hub.clock.advance(GRACE + 1)
+    keep_online(desk)
+    assert run(desk) == 1
+    found = mains(desk, task)
+    assert len(found) == 1
+    assert found[0][1:3] == ("failed", "context_overflow")
+    # the task's state is derived from its sessions now that no attempt takes over (`record`, `derive`)
+    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("failed", "context_overflow")
+
+
 def test_the_job_runs_with_the_failover_jobs() -> None:
     assert ("sessions.overflow", overflow.INTERVAL_SECONDS) in [
         (job.name, job.interval_seconds) for job in failover_jobs.JOBS

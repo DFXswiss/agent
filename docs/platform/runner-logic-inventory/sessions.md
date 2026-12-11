@@ -344,7 +344,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-18  The session transition table and the failure reasons exist a second time on the device
-- where: `src/agent_runner/sessions/records.py` `allowed` (126), `check_reason` (218), `FAILURE_REASONS` (49)
+- where: `src/agent_runner/sessions/records.py` `allowed` (138), `check_reason` (230), `FAILURE_REASONS` (49)
 - names: agent_runner.sessions.records:allowed, agent_runner.sessions.records:check_reason, agent_runner.sessions.records:START_CHAIN, agent_runner.sessions.records:FAILURE_REASONS, agent_runner.sessions.records:STATES, agent_runner.sessions.journal:GUEST_ERROR_CODES
 - kind: policy-check
 - decides: which state changes are transitions at all and which failure reasons exist; anything else is dropped locally and never reaches the hub.
