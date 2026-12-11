@@ -1,0 +1,9 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000b3",
+  "scope": "wg",
+  "method": "GET",
+  "host": "api.example.com/v1/accounts?key=x",
+  "status": 200,
+  "bytes": 512,
+  "result": "ok"
+}

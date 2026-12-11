@@ -7,7 +7,7 @@ receives the organization keys); section 10 lists each part.
 Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §3 - the hub decides which access a session runs on; the central model relay executes that order instead of picking. Amended 2026-12-09 (pull request #869, order of the task
 owner): the registry token of the CI controller's image builds is a recorded exception until package P4 (section 6,
 "Registry token of the CI controller").
-Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-71): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -165,7 +165,8 @@ sentence names devices of an organization itself, that sentence holds.
   outcome with the acting person's identity and reports it. The hub's `POST /v1/device/pr-outcomes` (03-api.md §6.1)
   accepts today only items of sessions that ran on the reporting device; with P1 it also accepts a device named in a
   central certificate for sessions on platform devices, with the session's workgroup checked as today.
-- The hub routes every operation type whose execution needs a credential (`github.*`, `mail.find`, `dfx.debug`) and
+- The hub routes every operation type whose execution needs a credential (`github.*`, `mail.find`, `dfx.debug`, and
+  `web.request` of ADR-904 S1b) and
   every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
   `github.pull_status`, and `vnc.open` of `kind` `login`, ADR-106) to a central executor - for sessions on platform devices; devices of an organization are the
   recorded exception of section 6 until D-538-1. Registration, rights and dedupe at the hub do not change.

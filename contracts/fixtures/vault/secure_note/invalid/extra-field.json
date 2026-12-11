@@ -1,0 +1,7 @@
+{
+  "name": "Example",
+  "fields": {
+    "text": "FIXTURE",
+    "other": "x"
+  }
+}

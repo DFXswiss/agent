@@ -17,7 +17,7 @@ import pytest
 
 from agent_runner import registry
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.model import merge, usage
+from agent_runner.model import merge, orders, retry, usage
 from agent_runner.model.catalog import load_catalog
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.journal import JournalRecordInvalid
@@ -25,6 +25,7 @@ from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
 
 from ..sessions.kit import desired, session_id
+from .fallback_kit import listed, on_file, state
 from .kit import FLASH, OPUS, Env, Kit, api_key_body, model_env, model_kit, store_record, subscription_body
 
 Body = Callable[[Env], Awaitable[None]]
@@ -81,6 +82,8 @@ async def consume(found: Kit, reader: VmJournal) -> None:
     stopping.set()
     await task
 
+
+SID = "01a2627a-0000-7000-8000-000000000001"
 
 TOKENS = {"input_tokens": 1000, "output_tokens": 200, "cache_read_tokens": 5000, "cache_write_tokens": 100}
 
@@ -212,3 +215,99 @@ def test_records_of_unknown_sessions_are_skipped(store_dsn: str) -> None:
         assert isinstance(found.guest.records[-1], JournalRecord)
 
     run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("record", "wait", "expected"),
+    [
+        ({"status": 429, "retry_after": 3600}, True, {"status": "429", "retry_after": 3600}),
+        ({"status": 429, "retry_after": 3600}, False, {"status": "429"}),  # a hub before `model_fallback.api` 4
+        ({"status": 429}, True, {"status": "429"}),
+        ({"status": 401, "retry_after": 30}, True, {"status": "401"}),  # only a 429 carries the wait
+        ({"status": 429, "retry_after": True}, True, {"status": "429"}),
+        ({"status": 429, "retry_after": -1}, True, {"status": "429"}),
+        ({"status": 429, "retry_after": "60"}, True, {"status": "429"}),
+    ],
+)
+def test_the_providers_retry_after_goes_with_the_observation_of_a_429(
+    record: dict[str, Any], wait: bool, expected: dict[str, Any]
+) -> None:
+    """Review 2 of #903: the hub decides from the provider's wait whether the access is used up (E-71), so the
+    observation of a `429` carries it towards a hub that takes it (`orders.WAIT_API`)."""
+    body = orders.observation(SID, 3, record, "2026-12-11T10:00:00.000Z", wait=wait)
+    assert body == {"session_id": SID, "seq": 3, "at": "2026-12-11T10:00:00.000Z", **expected}
+
+
+def test_the_providers_retry_after_reaches_the_continuation(store_dsn: str) -> None:
+    """FIX-02 amendment 2026-12-11: the `retry_after` of a refused request is kept for the continuation of the turn it
+    ends (`model.retry.note`); a record without one keeps nothing."""
+
+    async def body(env: Env) -> None:
+        found, reader = await started(env, "subscription")
+        sid = session_id()
+        orders.memory(found.session_env.context).held[sid] = 5  # the order the gateway holds
+        found.guest.emit(sid, "usage", record(OPUS, status=429, retry_after=37))
+        await consume(found, reader)
+        kept = getattr(found.session_env, retry.PROVIDER_WAITS)
+        assert list(kept) == [sid]
+        assert 30 < kept[sid][0] - found.session_env.wall() <= 37
+        assert kept[sid][1] == 5  # the provider's time belongs to the access of that order
+
+    run(store_dsn, body)
+
+
+def test_an_answered_request_after_a_refusal_forgets_the_providers_wait(store_dsn: str) -> None:
+    """Review 2 of #903 at db5b3da: a refused request that did not end the turn (a later request of it was answered)
+    must not hold the continuation of a later, unrelated failure; a refusal after the answer is kept again, and a
+    further refusal without an answer keeps the time it noted."""
+
+    async def body(env: Env) -> None:
+        found, reader = await started(env, "subscription")
+        sid = session_id()
+        found.guest.emit(sid, "usage", record(OPUS, status=429, retry_after=3600))
+        found.guest.emit(sid, "usage", record(OPUS, input_tokens=10, output_tokens=5))  # answered: the turn went on
+        await consume(found, reader)
+        assert getattr(found.session_env, retry.PROVIDER_WAITS) == {}
+        found.guest.emit(sid, "usage", record(OPUS, status=429, retry_after=37))
+        found.guest.emit(sid, "usage", record(OPUS, status=529))  # refused again, no answer: the time stays
+        await consume(found, reader)
+        kept = getattr(found.session_env, retry.PROVIDER_WAITS)
+        assert 30 < kept[sid][0] - found.session_env.wall() <= 37
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("status", "wait", "forgotten"),
+    [
+        (200, None, True),
+        (399, None, True),
+        (400, None, False),
+        (529, None, False),
+        (200, 5, False),
+        (None, None, False),
+        (True, None, False),
+        ("200", None, False),
+    ],
+)
+def test_only_an_answered_request_forgets_the_providers_wait(status: object, wait: object, forgotten: bool) -> None:
+    env = SimpleNamespace(wall=lambda: 1000.0)
+    retry.note(env, "s1", 60, 1)
+    retry.answered(env, "s1", status, wait)
+    assert (getattr(env, retry.PROVIDER_WAITS) == {}) is forgotten
+
+
+def test_the_order_of_a_refusal_is_the_held_one_else_the_listed_one() -> None:
+    """Review 1 of #903 at 330b9ae: when the gateway holds no order known to this daemon (after a restart until the
+    next provisioning), the provider's wait is bound to the session's newest order the device state lists, so a later
+    order can still release it; without either it stays unbound (and is never released early)."""
+    sid = session_id(1)
+    obeying = state(listed(1, on_file("a", seq=7)))
+    env = SimpleNamespace(context=SimpleNamespace(), desired=obeying)
+    assert usage._order_of(env, sid) == 7
+    orders.memory(env.context).held[sid] = 5
+    assert usage._order_of(env, sid) == 5
+    assert usage._order_of(SimpleNamespace(context=None, desired=obeying), sid) == 7
+    assert usage._order_of(SimpleNamespace(context=None, desired=state(listed(1, None))), sid) is None
+    older = state(listed(1, on_file("a", seq=7)), subscriptions={"api": 5, "shared": [], "duplicates": []})
+    assert usage._order_of(SimpleNamespace(context=None, desired=older), sid) is None  # a hub that sends no orders

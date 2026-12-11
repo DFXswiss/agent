@@ -429,6 +429,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outside_claim_position", BI),
         # ADR-818 section 5, migration 20261210100511_access_orders: the model a subagent asked for
         ("requested_model", T),
+        # ADR-064 section 1a, migration 20261210234751_context_overflow_fallback: the facts of a too-long conversation
+        ("overflow_at", TS),
+        ("compaction_started_at", TS),
+        ("compaction_finished_at", TS),
+        ("turn_failed_at", TS),
+        ("turn_finished_at", TS),
+        ("answered_at", TS),
+        ("context_fact_received_at", TS),
+        # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait: when a turn a model error ended goes on
+        ("retry_wait_until", TS),
+        ("retry_wait_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -596,6 +607,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("effect", T),
         ("at", TS),
         ("received_at", TS),
+        ("retry_after", INT),  # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait
     ],
     "access_limit": [
         ("id", U),
@@ -990,6 +1002,31 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("device_id", U),
         ("claimed", BOOL),
         ("removed_at", TS),
+    ],
+    # the items of the agent vault with their routing metadata (migration 20261210225037_vault_items, ADR-904 S1a)
+    "vault_item": [
+        ("id", U),
+        ("scope", T),
+        ("scope_id", U),
+        ("org_id", U),
+        ("kind", T),
+        ("version", INT),
+        ("epoch", INT),
+        ("header_text", T),
+        ("ct", B),
+        ("sig", B),
+        ("expires_at", TS),
+        ("policy_wgs", J),
+        ("policy_tasks", J),
+        ("policy_tools", J),
+        ("policy_set_at", TS),
+        ("policy_set_by", U),
+        ("created_at", TS),
+        ("created_by", U),
+        ("updated_at", TS),
+        ("updated_by", U),
+        ("revoked_at", TS),
+        ("revoked_by", U),
     ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
@@ -1761,6 +1798,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "version_incompatible",
                 "restore_failed",
                 "model_family_changed",  # ADR-791
+                "context_overflow",  # ADR-064 section 1a
                 "workspace_partial",
                 "workspace_omitted",
                 "golden_switch",  # KOR-70 (ADR-093 section 4)
@@ -1966,9 +2004,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in ("task_pin", "session_access", "access_limit"):
+        elif table in ("task_pin", "session_access", "access_limit", "vault_item"):
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
-            # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions)
+            # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
+            # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,

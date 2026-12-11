@@ -44,10 +44,11 @@ fixed "not running" text (ADR-706 section 10).
   Telegram numbered the updates afresh after a week without one - restarts it at the lowest of them, `_renumbered`);
   `getMe` first (after every start and
   every new record): another `id` than the record's `bot_id` is `mismatch` and nothing is polled, the record's bot is
-  `ok`; then the hub's check (`serving`) and one long poll `getUpdates(offset, POLL_TIMEOUT_S)`. Every update is
-  handled in order (`telegram.inbound.handle`) and its offset confirmed (`telegram_poll.update_offset`, the next
-  `getUpdates` confirms it at Telegram) only after it is settled; an update that must wait stops the batch, and a link
-  ends it (the rest is judged at the next pass with the record that names the new account: while the cached record is
+  `ok`; then the hub's check (`serving`), the bot's command menu once per record version (`_command_menu`, ADR-706
+  section 12) and one long poll `getUpdates(offset, POLL_TIMEOUT_S)`. Every update is handled in order
+  (`telegram.inbound.handle`) and its offset confirmed (`telegram_poll.update_offset`, the next `getUpdates`
+  confirms it at Telegram) only after it is settled; an update that must wait stops the batch, and a link ends it
+  (the rest is judged at the next pass with the record that names the new account: while the cached record is
   the record the link wrote at an older version, `telegram_poll.linked_version` and `linked_record`, the pass fetches it
   first and waits without a `getUpdates` when that fails; another record or none ends the wait, `_behind_link`). Right
   after a batch that
@@ -99,7 +100,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import bot, inbound, media, mirror, store
+from agent_runner.telegram import bot, inbound, media, mirror, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import UPDATE_LIMIT, AnswerTooLarge, TelegramClient, TelegramError
 from agent_runner.telegram.forms import COUNTER_WINDOW_S
@@ -139,6 +140,9 @@ WEBHOOKS = "telegram_webhooks"
 TRANSIENT = frozenset({429})
 """Refusals of a status the hub answers for a passing reason (with every `5xx`): the poller waits its backoff, as for an
 unreachable hub, and the row stays `served` (`_send_locked`); a `429` waits at least its `Retry-After`."""
+MENUS = "telegram_menus"
+"""The attribute of the daemon's context that holds, per owner, the record whose command menu was set
+(`_command_menu`)."""
 HUB_WAITS = "telegram_hub_waits"
 """The attribute of the daemon's context that holds, per owner, the end of the `Retry-After` of the hub's last passing
 refusal (`_hub_waits`)."""
@@ -284,6 +288,37 @@ async def _checked_bot(
     return None
 
 
+def _menus(context: Any) -> dict[str, tuple[str, int]]:
+    """Per owner the record (ID, version) whose command menu this daemon set (`MENUS`, `_command_menu`)."""
+    found = getattr(context, MENUS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, MENUS, found)
+    return cast(dict[str, tuple[str, int]], found)
+
+
+async def _command_menu(context: Any, owner: str, client: TelegramClient, found: Bot) -> None:
+    """The bot's command menu (`setMyCommands`, `texts.COMMANDS`: the default and the German one; ADR-706 section 12),
+    set by the device that serves the owner (after the hub took its status, `serving`) once per record version - not
+    again until the next version, the next start of the owner's bridge or of the daemon. A failure is logged by its
+    kind and not tried again for that version, except the bot's pause: while it holds, and after a `429`, the menu is
+    not taken as set, and the first pass after the pause sets it; a `401` is `Revoked` (`poll_once`:
+    `token_revoked`)."""
+    menus = _menus(context)
+    if menus.get(owner) == (found.record_id, found.version) or client.paused() > 0:
+        return
+    for language, commands in texts.COMMANDS.items():
+        try:
+            await client.set_my_commands(commands, language)
+        except TelegramError as error:
+            if error.kind == "unauthorized":
+                raise Revoked from None
+            inbound.log_line(context, f"commands_failed owner={owner} kind={error.kind}")
+            if error.kind == "rate_limited":  # not set yet: the first pass after the bot's pause sets it
+                return
+    menus[owner] = (found.record_id, found.version)
+
+
 async def _settle_updates(
     context: Any,
     owner: str,
@@ -368,6 +403,7 @@ async def _pass(
     wait = await serving(context, owner, backoff)
     if wait is not None:
         return wait
+    await _command_menu(context, owner, client, found)
     answer = await _long_poll(context, owner, client, poll.update_offset, backoff)
     if isinstance(answer, float):  # failed, or an update too large to read skipped: the wait
         return answer
@@ -851,6 +887,7 @@ class Bridge:
         self.reported.discard(owner)
         _counted(self.context).pop(owner, None)
         _refused_fetches(self.context).pop(owner, None)
+        _menus(self.context).pop(owner, None)
         inbound.forget(self.context, owner)
 
     async def poll_pass(self, owner: str, backoff: Backoff) -> float:

@@ -1,0 +1,11 @@
+{
+  "name": "Example",
+  "purpose": "fixture",
+  "tags": [
+    "ci",
+    "web"
+  ],
+  "fields": {
+    "text": "FIXTURE"
+  }
+}

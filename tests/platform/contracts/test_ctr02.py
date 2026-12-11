@@ -210,7 +210,8 @@ JOURNAL_ADDITIONS = {
     "session.state": "harness_version stop_error",  # contracts/changes/FIX-02.md (a turn a model error ended)
     "session.output": "truncated",
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
-    "usage": "provider_outside_allowlist refusal",  # contracts/changes/GST-04.md, HOT-26.md
+    # contracts/changes/GST-04.md, HOT-26.md, CONTEXT-OVERFLOW.md, FIX-02-retry
+    "usage": "provider_outside_allowlist refusal context_answered retry_after",
     "operation.request": "local_check local_error",  # contracts/changes/GST-07.md (05-runner.md section 12 step 1)
     "session.file": "files deleted bytes paths reason",  # contracts/changes/HOT-06.md (summary of many files)
 }
@@ -913,6 +914,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "loki.query": (
         "query since_minutes start end limit direction step",
         "result_type entries series rows_total truncated",
+        "",
+        None,
+    ),
+    # ADR-904 stage S1b: one HTTPS request with an agent vault item placed by the device, no dedupe
+    "web.request": (
+        "item url method place headers body timeout_seconds",
+        "status headers body body_bytes truncated masked",
         "",
         None,
     ),

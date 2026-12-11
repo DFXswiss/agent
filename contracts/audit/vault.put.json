@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/vault.put.json",
+  "title": "audit detail vault.put",
+  "description": "detail of audit rows with action vault.put: a version of a vault item stored (ADR-101); the item is the target. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "scope": {
+      "$ref": "../common.json#/$defs/vault_scope"
+    },
+    "kind": {
+      "$ref": "../common.json#/$defs/vault_kind"
+    },
+    "version": {
+      "$ref": "../common.json#/$defs/positive"
+    }
+  },
+  "required": [
+    "scope",
+    "kind",
+    "version"
+  ],
+  "additionalProperties": false
+}

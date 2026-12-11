@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-get.request.json",
+  "title": "GET /v1/vault/items/{id} request",
+  "description": "No query parameters; one item the caller reads (03-api.md section 4.8).",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

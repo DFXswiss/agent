@@ -1,0 +1,171 @@
+"""The hub ends and starts again a session whose conversation stays too long for the model (ADR-064 section 1a).
+
+The incident of 2026-12-10: a session's conversation outgrew the model's context window, its agent program could not
+compact it, and every later turn - and every new session of the task, which restored the same conversation - ended on
+"Prompt is too long" until a person stepped in. The device decides nothing about it (KONZEPT E-71): its runner carries
+the facts of its guest (audit `session.context_fact`, stored on the session row by `agent_hub.contexts.outbox` with the
+time of the guest's record, so they are ordered as the guest saw them, also when one push carries several) - the
+provider refused a request as too long (`overflow_at`), a compaction started (`compaction_started_at`) or finished
+(`compaction_finished_at`), a turn failed (`turn_failed_at`) or finished without a failure (`turn_finished_at`), the
+provider accepted a request of the agent's own loop again (`answered_at`: the first such answer after an overflow or a
+restart of the guest's API process) - and the hub's receive time of the newest of them (`context_fact_received_at`).
+
+`run(context)` (job `sessions.overflow`, every `INTERVAL_SECONDS` of `agent_hub.failover.jobs`) ends a session that
+
+- is `idle` on an online device and not marked interrupted,
+- had an overflow and its newest turn end is a failure (`turn_failed_at` set, `turn_finished_at` absent or older).
+  The failed turn may be older than the newest overflow: the agent program compacts after the failed turn, and when
+  the provider refuses its summary request as too long as well, the gateway reports a newer overflow without a new
+  turn end and without `PostCompact` - that conversation cannot be compacted. That failed turn end is at most
+  `TURN_SPAN_SECONDS` after the newest overflow: a turn that fails much later failed for another reason,
+- has no compaction that finished after the newest overflow (`compaction_finished_at` absent or older), no turn
+  that finished without a failure after it (`turn_finished_at` absent or older) and no accepted request of the agent's
+  own loop after it (`answered_at` absent or older): the agent program got past that overflow - a request refused as
+  too long that the agent program retried smaller ("input length and max_tokens exceed context limit"), a too-long
+  side request - so a later unrelated failure of that turn, or a rate limit days later, ends nothing, and
+- got no fact for `GRACE_SECONDS` by the hub's clock (`context_fact_received_at`): the agent program compacts by itself
+  right after such a turn ("Prompt is too long", then `PreCompact`, its summary request in the compaction window of the
+  guest's gateway, `PostCompact`), and a compaction that finishes in time leaves the session alone - the next turn fits
+  again; a compaction still running keeps reporting nothing, so its start restarts the grace,
+
+`failed` with the reason `context_overflow` (actor the hub), sends its device the hint `reconcile` - the runner no
+longer finds the session in its desired state and stops it in the VM - and, for a main session, lets
+`agent_hub.sessions.recovery` start the next attempt with the instruction of that failed turn (`was` `working`: the
+turn did not finish) within its limit. The attempt and every later start of the task are offered none of the failed
+session's checkpoints (`agent_hub.contexts.start_failures.overflowed`): the runner starts a new conversation.
+
+Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
+audit lock first, then the task row and the session row, as `agent_hub.failover.watchdog`), and its facts are read
+again under the lock. The function answers the number of sessions ended; each is logged (`session_overflowed`).
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.contexts.start_failures import CONTEXT_OVERFLOW
+from agent_hub.db.pool import transaction
+from agent_hub.scheduler import load
+from agent_hub.sessions import prompts, recovery
+from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, WORKING
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, TaskRow
+from agent_hub.sessions.transitions import SessionRow, record
+
+Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.sessions.overflow")
+GRACE_SECONDS = 600
+"""How long the hub leaves a session after the newest fact of its conversation reached it (its failed too-long turn,
+or a compaction it started since) before it ends it (module docstring): a compaction of a long conversation takes up
+to a few minutes."""
+INTERVAL_SECONDS = 30.0
+"""How often `run` looks (`agent_hub.failover.jobs`)."""
+RECONCILE_HINT = "reconcile"
+TURN_SPAN_SECONDS = 600
+"""The longest a failed turn end may come after the newest overflow and still count as its consequence (by the guest's
+times): the turn the provider refused as too long ends within seconds (`StopFailure`); a turn that fails much later
+failed for another reason (module docstring)."""
+DUE_SQL = (
+    "s.state = 'idle' AND s.overflow_at IS NOT NULL AND s.turn_failed_at IS NOT NULL"
+    " AND (s.turn_finished_at IS NULL OR s.turn_finished_at < s.turn_failed_at)"
+    f" AND s.turn_failed_at <= s.overflow_at + interval '{TURN_SPAN_SECONDS} seconds'"
+    " AND (s.compaction_finished_at IS NULL OR s.compaction_finished_at < s.overflow_at)"
+    " AND (s.turn_finished_at IS NULL OR s.turn_finished_at < s.overflow_at)"
+    " AND (s.answered_at IS NULL OR s.answered_at < s.overflow_at)"
+    " AND s.context_fact_received_at <= %s"
+)
+"""SQL over `hub.session s`: the session's conversation stays too long (module docstring); the parameter is
+`now - GRACE_SECONDS`."""
+_CANDIDATES = (
+    f"SELECT s.id, s.task_id FROM hub.session s WHERE {DUE_SQL} AND s.device_id IS NOT NULL AND NOT {INTERRUPTED_SQL}"
+    " AND EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = s.device_id AND p.disconnected_at IS NULL"
+    " AND p.last_heartbeat_at > %s)"
+    " ORDER BY s.created_at, s.id"
+)
+
+
+@dataclass(frozen=True)
+class Overflowed:
+    """A locked session whose conversation stays too long: its device and depth."""
+
+    id: UUID
+    device_id: UUID
+    depth: int
+
+
+def _locked(
+    connection: Connection, task_id: UUID, session_id: UUID, now: datetime
+) -> tuple[TaskRow, Overflowed] | None:
+    """The task and the session, both locked `SKIP LOCKED`, when the session is still due; None otherwise."""
+    task = connection.execute(
+        "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s FOR UPDATE SKIP LOCKED",
+        (task_id,),
+    ).fetchone()
+    if task is None:
+        return None
+    found = connection.execute(
+        f"SELECT s.id, s.device_id, s.depth FROM hub.session s WHERE s.id = %s AND {DUE_SQL} FOR UPDATE SKIP LOCKED",
+        (session_id, now - timedelta(seconds=GRACE_SECONDS)),
+    ).fetchone()
+    if found is None:
+        return None
+    return TaskRow(*task), Overflowed(*cast(tuple[UUID, UUID, int], found))
+
+
+def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetime, effects: Effects) -> bool:
+    """End one session whose conversation stays too long (module docstring); whether it ended."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    locked = _locked(connection, task_id, session_id, now)
+    if locked is None:
+        return False
+    task, found = locked
+    row = SessionRow(found.id, task.id, found.device_id, "idle")
+    plan = None
+    if found.depth == 0:
+        # the failed turn did not finish its instruction: the attempt repeats it (`recovery.planned`, `was`)
+        plan = recovery.planned(connection, task, found.id, CONTEXT_OVERFLOW, was=WORKING, now=now)
+    record(
+        connection,
+        task,
+        row,
+        FAILED,
+        CONTEXT_OVERFLOW,
+        at=now,
+        received_at=now,
+        actor=HUB,
+        effects=effects,
+        derive=not plan,
+    )
+    if plan is not None:
+        recovery.start(connection, task, found.id, plan, now=now, effects=effects)
+    prompts.carry_over(connection, task, found.id, now, effects, by_device=False, create=plan is None)
+    effects.hint(found.device_id, RECONCILE_HINT, {})
+    LOG.warning("session_overflowed session_id=%s", found.id)
+    return True
+
+
+def run(context: Any) -> int:
+    """One pass (module docstring); the number of sessions ended."""
+    with transaction(context.pool) as connection:
+        now = context.clock()
+        found = connection.execute(
+            _CANDIDATES,
+            (
+                now - timedelta(seconds=GRACE_SECONDS),
+                load.online_after(now, context.config.device_online_seconds),
+            ),
+        ).fetchall()
+    ended = 0
+    for session_id, task_id in found:
+        effects = Effects()
+        with transaction(context.pool) as connection:
+            ended += handle(connection, task_id, session_id, context.clock(), effects)
+        effects.flush()
+    return ended
