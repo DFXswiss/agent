@@ -9,8 +9,8 @@ The rule is the owner's and has no exceptions. This test keeps three things from
   in `DEVIATIONS`, so nobody records a new exception.
 
 `SERVICES` and `DEVIATIONS` only shrink: an entry that is no longer found fails as well. Only the owner's order may
-add one, or a contradiction that already exists on the base branch (REVIEW.md, "Runner devices are plain, interchangeable VM hosts"). The scan is a net, not a proof: the review
-finds the rest.
+add one; a contradiction that already exists on the base branch may go into `DEVIATIONS` (REVIEW.md, "Runner devices
+are plain, interchangeable VM hosts"). The scan is a net, not a proof: the review finds the rest.
 """
 
 from __future__ import annotations
@@ -65,6 +65,7 @@ RULE_TEXTS = {
         "No further device gets them",
     ),
     "docs/platform/runbooks/operator-subscriptions.md": ("**Set this up on no further device**",),
+    "docs/platform/runbooks/dedicated-mac.md": ("**Set this up on no further device**",),
     "docs/platform/runbooks/operator-github.md": ("**Set this up on no further device**",),
 }
 

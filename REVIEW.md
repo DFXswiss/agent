@@ -160,21 +160,22 @@ A change that gives a runner device of the platform - by its role: the code, ins
 
 This is a rule of the owner without exceptions ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)). A runner device of the
 platform offers compute capacity: it runs the Lima VMs the hub orders, nothing else, and every one can be replaced by
-any other; devices of an organization are outside it until open decision D-538-1 ([A25](docs/platform/KONZEPT.md#a-25)).
+any other. Devices of an organization keep only what [A25](docs/platform/KONZEPT.md#a-25) names, until D-538-1.
 Its only software is the runner, the same on every device: it carries out the hub's commands, writes
 everything to its own local database and synchronizes it completely with the hub in the background, so that a started
 task goes on while the hub is unreachable. Each of these is a blocking defect, whoever ordered the change and whatever an older ADR, spec or runbook says:
 
 - A change - code, installer, configuration, runbook or instruction to an operator - puts anything beyond the runner and
   what it needs to run its VMs on a runner device, on one or on all of them: a further service, program or account, a
-  credential, token or key, or a setting that differs between devices.
+  credential, token or key, or a setting that differs between devices. The operator's general operation of a computer
+  (A25 point 4), the same on every device and with nothing new in it, is none.
 - A change keeps data only on a device: everything but the disks of the VMs running on it reaches the hub through the
   background synchronization, content the hub must not read as ciphertext. Or it makes a started task stop only because
   the hub is unreachable.
 - A change lets a device decide something while the hub is unreachable, instead of only finishing what the hub already
   ordered.
 - A change ties a kind of work (a session, work VM, test, CI check, image build) to one device or to the device where
-  it began, or gives a device a role, task or right another one does not have.
+  it began (an operator may place a single piece of work by hand; the hub still moves it when the device fails), or gives a device a role, task or right another one does not have.
 - A change adds or extends something the rows on E-62, E-76 and E-78 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen)
   list as a deviation, also the rows on E-50 they name, or tells a person to set it up on a device. A fix that only
   keeps such a function working until it is removed is no defect.
@@ -185,7 +186,8 @@ task goes on while the hub is unreachable. Each of these is a blocking defect, w
 - A change records an exception to E-62, E-76, E-78 or E-79, weakens their text, adds an entry to `SERVICES` or
   `DEVIATIONS` of `tests/platform/test_runner_only_hosts_vms.py` or removes one from its `RULE_TEXTS`. Only the owner
   changes these rules. Not a defect: a row in part D and its `DEVIATIONS` entry for a contradiction that already exists
-  on the base branch, when the pull request names the base commit and the place.
+  on the base branch, when the pull request names the base commit and the place. A row about a runner device that does
+  not name E-78 in its first cell is a defect, except the rows on E-50 and E-62 that exist today.
 
 ## A device decides nothing (E-76)
 
