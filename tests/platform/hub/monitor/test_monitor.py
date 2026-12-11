@@ -651,6 +651,43 @@ def test_every_state_change_publishes_the_task_frame(ops: Ops, published: Memory
     assert _monitor_frames(published, task) == ["off"]
 
 
+def test_closing_the_task_ends_the_monitor_and_reopening_gives_it_back(ops: Ops, published: MemoryPublisher) -> None:
+    paused, _paused = _on(ops)
+    assert _put(ops, paused, {"paused": True}).status_code == 200
+    virtual, _virtual = _on(ops)  # the mode on, no record yet
+    reader = ops.scene.reader.browser
+
+    def named(task: str) -> tuple[str | None, str, str | None]:
+        """The state of the task row, of the monitor route and of the list's item."""
+        rows = reader.get(f"/v1/workgroups/{ops.scene.wg}/tasks").json()["tasks"]
+        items = {item["task_id"]: item["state"] for item in reader.get("/v1/monitors").json()["monitors"]}
+        row = next(found for found in rows if found["task_id"] == task)
+        return row.get("monitor_state"), _monitor(ops, task, reader).json()["monitor"]["state"], items.get(task)
+
+    published.clear()
+    for task in (paused, virtual):
+        closed = ops.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"})
+        assert closed.json()["task"]["state"] == "closed"
+    # closing ends the monitor (ADR-940 sections 1 and 6): `off` everywhere, also without a record
+    assert named(paused) == ("off", "off", "off")
+    assert named(virtual) == ("off", "off", "off")
+    assert reader.get("/v1/monitors").json()["by_state"] == {
+        "running": 0,
+        "degraded": 0,
+        "stale": 0,
+        "paused": 0,
+        "off": 2,
+    }
+    assert _monitor_frames(published, paused)[-1] == "off"
+    # reopening gives the record's state again, and the defaults without one
+    for task in (paused, virtual):
+        reopened = ops.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "todo"})
+        assert reopened.json()["task"]["state"] != "closed"
+    assert named(paused) == ("paused", "paused", "paused")
+    assert named(virtual) == ("running", "running", "running")
+    assert _monitor_frames(published, paused)[-1] == "paused"
+
+
 def test_a_stale_monitor_that_fails_is_degraded(ops: Ops) -> None:
     now = _now(ops)
     task, _session = _on(ops)

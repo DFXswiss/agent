@@ -20,7 +20,7 @@
     },
     "by_state": {
       "type": "object",
-      "description": "the number of those monitors per state, the state as the monitor object names it (off while the task's mode is off)",
+      "description": "the number of those monitors per state, the state as the monitor object names it (off while the task's mode is off or the task is closed)",
       "properties": {
         "running": {
           "$ref": "#/$defs/count"

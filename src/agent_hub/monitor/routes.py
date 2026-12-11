@@ -140,11 +140,13 @@ def _frame(effects: Effects, frame: dict[str, Any] | None) -> None:
 
 
 def read(connection: Any, task: TaskRow, now: datetime) -> dict[str, Any]:
-    """The task's monitor in the API form (module docstring); `404 not_found` for a task that never had the mode."""
-    on = modes.is_on(connection, task.id, store.MODE)
+    """The task's monitor in the API form (module docstring); `404 not_found` for a task that never had the mode. Its
+    state is `off` unless it may run (`store.active`: the mode on, the task not closed - the rule of
+    `agent_hub.sessions.rows.MONITOR_STATE`)."""
     monitor = store.load(connection, task.id)
-    if monitor is None and not on:
+    if monitor is None and not modes.is_on(connection, task.id, store.MODE):
         raise HubError("not_found")
+    on = store.active(connection, task)
     return store.as_json(connection, monitor or store.virtual(task, now), on=on, now=now)
 
 

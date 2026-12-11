@@ -132,13 +132,15 @@ def monitor_joins(task_id: str) -> str:
 
 
 MONITOR_STATE = (
-    "CASE WHEN tm.task_id IS NOT NULL THEN coalesce(mo.state, 'running') WHEN mo.task_id IS NOT NULL THEN 'off' END"
+    "CASE WHEN tm.task_id IS NOT NULL AND t.state <> 'closed' THEN coalesce(mo.state, 'running')"
+    " WHEN mo.task_id IS NOT NULL OR tm.task_id IS NOT NULL THEN 'off' END"
 )
-"""SQL over `monitor_joins`: the state of the task's monitor as `GET /v1/tasks/{task}/monitor` names it (ADR-940
-section 8): the record's state while the mode `monitor` is on (`running` while the mode is on and no record is written
-yet, the defaults of `agent_hub.monitor.store.virtual`), `off` for a record whose mode is off, NULL for a task that
-never had the mode. The one derivation of the task row (`MONITOR_STATE_SQL`) and of the list `GET /v1/monitors`
-(`agent_hub.monitor.routes.listed`)."""
+"""SQL over a task `t` and its `monitor_joins`: the state of the task's monitor as `GET /v1/tasks/{task}/monitor` names
+it (ADR-940 section 8): the record's state while the mode `monitor` is on and the task open (`running` while no record
+is written yet, the defaults of `agent_hub.monitor.store.virtual`); `off` for a monitor whose mode is off or whose task
+is closed (closing the task ends the monitor, ADR-940 sections 1 and 6); NULL for a task that never had the mode. The
+rule of `agent_hub.monitor.store.active` in SQL, and the one derivation of the task row (`MONITOR_STATE_SQL`) and of
+the list `GET /v1/monitors` (`agent_hub.monitor.routes.listed`)."""
 MONITOR_STATE_SQL = f"SELECT {MONITOR_STATE} FROM (SELECT t.id AS id) x {monitor_joins('x.id')}"
 """SQL over a task `t`: `MONITOR_STATE` in the row's own statement (one LEFT JOIN on `hub.monitor` and the mode, never a
 read per row)."""

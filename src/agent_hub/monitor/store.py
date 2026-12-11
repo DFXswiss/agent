@@ -382,7 +382,9 @@ def live_main_session(connection: Connection, task_id: UUID) -> tuple[UUID, UUID
     return None if found is None else (cast(UUID, found[0]), cast(UUID, found[1]))
 
 
-def _active(connection: Connection, task: TaskRow) -> bool:
+def active(connection: Connection, task: TaskRow) -> bool:
+    """The monitor may run: its mode on and its task not closed (`ACTIVE`; the API names any other monitor `off`, as
+    `agent_hub.sessions.rows.MONITOR_STATE` does)."""
     return task.state != "closed" and modes.is_on(connection, task.id, MODE)
 
 
@@ -436,7 +438,7 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     swept = Swept([], [])
     task = lock_task(connection, task_id)
     monitor = load(connection, task_id, lock=True)
-    if task is None or monitor is None or not _active(connection, task):
+    if task is None or monitor is None or not active(connection, task):
         return swept
     swept.notices += _cost(connection, task, monitor, now)
     wake, notices = _lose_overdue(connection, task, now)
@@ -629,7 +631,7 @@ def report(
     connection.execute(
         "UPDATE hub.monitor SET last_reported_at = %s, updated_at = %s WHERE task_id = %s", (now, now, task.id)
     )
-    if not _active(connection, task):
+    if not active(connection, task):
         return None, []
     if not ok:
         failure = _Failure(run_id=run_id, reason=body.outcome, code=body.error_code, reported=True)

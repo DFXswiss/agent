@@ -135,6 +135,33 @@ describe('the monitor block of the task page', () => {
     expect(t.client.of(PATH)).toHaveLength(2);
   });
 
+  it("reads the monitor again when the task row names another monitor_state, and shows the hub's new state", async () => {
+    const t = await taskWorld();
+    let answer = monitor();
+    t.client.on(PATH, () => ({ monitor: answer }));
+    const running = taskRow(t, { monitor_state: 'running' }) as TaskRow;
+    // the task frame of a cap pause: the same state_at, another monitor_state
+    const capped = { ...running, monitor_state: 'paused' } as TaskRow;
+    function Frames() {
+      const [row, setRow] = useState(running);
+      return (
+        <>
+          <button type="button" data-testid="frame" onClick={() => setRow(capped)} />
+          <TaskMonitor row={row} writer />
+        </>
+      );
+    }
+    mount(t, [{ path: '/', element: <Frames /> }], '/');
+    await waitFor(() => expect(screen.getByTestId('task.monitor.state')).toHaveTextContent('Running'));
+    expect(screen.getByTestId('task.monitor.actions.primary')).toHaveTextContent('Pause');
+    answer = monitor({ state: 'paused', reason: 'wake_cap' });
+    fireEvent.click(screen.getByTestId('frame'));
+    await waitFor(() => expect(screen.getByTestId('task.monitor.state')).toHaveTextContent('Paused'));
+    expect(screen.getByTestId('task.monitor.state.reason')).toHaveTextContent('too many wake-ups within one hour');
+    expect(screen.getByTestId('task.monitor.actions.primary')).toHaveTextContent('Resume');
+    expect(t.client.of(PATH)).toHaveLength(2);
+  });
+
   it("reads the next task's monitor when the page shows another task, and drops an answer that came too late", async () => {
     const t = await taskWorld();
     let release: (value: unknown) => void = () => undefined;

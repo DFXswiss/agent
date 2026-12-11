@@ -5,7 +5,8 @@
 // of open hits, the wakes of the last hour against their bound and the cost of the UTC day against its cap - each value
 // as the hub answers it, nothing computed here (CONTRIBUTING.md "The frontend shows what the database holds"). Writers
 // pause or resume it (`PUT … {paused}`); the block then shows the hub's answer. It is read when the tab opens, again
-// when the task changes its state, after a reconnect and with "Try again" after a failure; a failed re-read shows its
+// when the task changes its state or the hub names another `monitor_state` in the task row (a monitor's state change
+// sends the task frame), after a reconnect and with "Try again" after a failure; a failed re-read shows its
 // failure, never the older answer. The link "All monitors" leads to the page "Monitors" (`/monitors`).
 import '../../../core/i18n/lazy/monitors';
 import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
@@ -110,7 +111,8 @@ export function TaskMonitor({ row, writer }: { readonly row: TaskRow; readonly w
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const id = useId();
-  const { task_id: taskId, state_at: stateAt } = row;
+  // the task frame of a monitor's state change names the new `monitor_state` (ADR-940 section 8): read it again then
+  const { task_id: taskId, state_at: stateAt, monitor_state: monitorState } = row;
   const [reload, setReload] = useState(0);
   const again = useCallback(() => setReload((n) => n + 1), []);
   useLiveReload(app.store, again);
@@ -131,7 +133,7 @@ export function TaskMonitor({ row, writer }: { readonly row: TaskRow; readonly w
     return () => {
       live = false;
     };
-  }, [app, taskId, stateAt, reload]);
+  }, [app, taskId, stateAt, monitorState, reload]);
   if (shown.status === 'none') return null;
   const change = async (paused: boolean) => {
     setFailed(null);
