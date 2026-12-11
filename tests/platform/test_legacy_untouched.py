@@ -18,7 +18,7 @@ ADR-657), the legacy files ordered changed on 8 December so that the agent tool 
 of 8 December (`ORDERED_RULE_FILES`, E-70, ADR-796) and under the rule that a device decides nothing (E-76, ADR-820),
 and the legacy files whose statements about when CI runs the order of 9 December changed (`ORDERED_LEAN_CI_FILES`,
 ADR-854), and the guard's configuration reader that the acceptance of ADR-695 on 11 December extended by the key
-`auto_merge` (`ORDERED_AUTO_MERGE_FILES`).
+`auto_merge` with the documents whose rule that a person merges ADR-695 changed (`ORDERED_AUTO_MERGE_FILES`).
 """
 
 from __future__ import annotations
@@ -218,7 +218,17 @@ ORDERED_LEAN_CI_FILES = frozenset({"PASSKEY-PROTOCOL.md"})
 # The A38 guard's reader of `.github/pr-guard.json` and its tests, which the owner's acceptance of ADR-695 on
 # 11 December changed: a repository names its auto-merge bases and protected paths under the new key `auto_merge` of
 # that file, and the guard's strict schema must take that key, or the guard would fail on every pull request of it.
-ORDERED_AUTO_MERGE_FILES = frozenset({"src/agent_cli/pr_guard_config.py", "tests/test_pr_guard_config.py"})
+# ADR-695 section 8 point 4 also orders the sentences that a person merges changed where auto-merge is on: the
+# explanation of DESIGN.md section 25.18 (`docs/central-operation.md` section 15) and `docs/local-ci-v1.md` (the other
+# documents it names are in `ORDERED_CI_FILES` already).
+ORDERED_AUTO_MERGE_FILES = frozenset(
+    {
+        "src/agent_cli/pr_guard_config.py",
+        "tests/test_pr_guard_config.py",
+        "docs/central-operation.md",
+        "docs/local-ci-v1.md",
+    }
+)
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
