@@ -74,6 +74,7 @@ package named turns the text itself, in its own pull request (invariant 14).
 | ADR-108 (its summary, §3 and Consequences); ADR-455 §5; ADR-642 §6 ("Kept, with the reason"); 06-web.md §5.1a; agent-parity.md, the rows of the task overview, the task dashboard and the table | the view switch presents the rows as list, table or board ("List \| Table \| Board") and names its third mode "Board" | the mode stays and gets a label of its own once a status board exists (section 3) | WM-20 |
 | ADR-108 §3; 06-web.md §5.1a | Home links to the task overview as "Dashboard of all tasks" | in the product "Dashboards" names the pages of gadgets, and the Home link takes the overview's name; documents that call the task overview the task dashboard are not renamed (section 7) | WM-24 |
 | ADR-455 §5, §5a; 06-web.md §5.1a | the table sorts by every order but the hub's three over the loaded rows and counts its groups over the loaded rows | sorts and group counts over a hub value are the hub's; over a sealed value they stay as they are (invariant 7, D-906-11) | WM-25 |
+| ADR-455 §6 ("Day ranges are local"); 06-web.md §5.1a | both clients evaluate the table's range filters over the number, the creation and the last activity themselves, over the loaded rows, a day being the reader's local day | these ranges over values the hub holds become the hub's: they are sent as a query, and the hub evaluates a day range for the time zone the request names (section 6, invariant 15); while the switch is off the table keeps today's behaviour (invariant 11) | WM-25 |
 | ADR-642 §2; 06-web.md §12.1 | the navigation tree | gains the pages of work management (section 10) | each web package, for its page |
 | ADR-765, decision 2 | "The header holds the brand, the header items (credit, organization, bell, notices) and this entry, and no other link" | the header gains two actions, a search and "Create"; it still holds no navigation (section 10) | WM-18 |
 | The concept, [§2 point 6](../KONZEPT.md#k-2-b6) and [§12 point 1](../KONZEPT.md#k-12-b1); `01-requirements.md` R-2.10, R-12.2; `00-overview.md`, the glossary entry "Task"; `07-testing.md` E2E-08 | there is no project level | only if the owner decides D-906-1 for (a): a topic is shown as a project; the concept's part A keeps its wording and a rule of part B replaces the two statements | WM-18 for the requirements, the glossary and the tests |
@@ -148,9 +149,10 @@ whoever may configure (D-906-2) gave an own workflow.
 archived, and a workflow a topic still uses is not archived: the topic is given another workflow first.
 
 **Rejected.** *Status names as hub columns:* the first plaintext names at the hub. *Seeded default rows per
-organization:* a data migration for every organization and task, and a previous release would write rows the new
-schema does not know. *Transitions checked by the clients:* two implementations that an agent or an older client
-skips. *A task state per status:* ADR-107 already rejected mixing a person's bookkeeping with the agent's state.
+organization:* the three codes stay what older clients and a previous release write, so a seeded status row beside
+them would be a second truth of the same state. *Transitions checked by the clients:* two implementations that an
+agent or an older client skips. *A task state per status:* ADR-107 already rejected mixing a person's bookkeeping with
+the agent's state.
 
 Settled by the package WM-02 in its own pull request (the editor by WM-19, the status control by WM-08): routes
 and their fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and
@@ -178,7 +180,10 @@ their routes, commands and options, tests.
   prefix keeps its former prefixes, so old keys in old texts still resolve. A task without a key shows its handle
   `#<number>` as today.
 - **Keys everywhere.** Both clients show the key wherever a task is named and accept a key wherever a task is
-  named; in a sealed text the reader's client turns a key into a link and the text stays unchanged.
+  named; in a sealed text the reader's client turns a key into a link and the text stays unchanged. The web client
+  has no one place that names a task today – the title and `#<number>` are rendered where they are needed –, so one
+  shared part names a task, its key before its title and as a link, and replaces every such rendering; the agent
+  tool answers the key beside the handle in every object it answers for a task.
 - **Existing key lists.** A topic that already numbers its tasks with a unique text field (ADR-455 §2, for example
   `SEC-012`) can adopt those numbers once, when its keys are started; the text field itself stays what it is.
 
@@ -202,11 +207,10 @@ the unique custom field of ADR-455:* checked by clients only, not race-free, no 
 that is the existing `#<number>`. *A free hierarchy of any depth:* cycles and unbounded trees; three levels are what
 the order names. *Trees across workgroups:* D-906-8.
 
-Settled by the package WM-03 in its own pull request, the hub's resolution of a key and the agent tool's acceptance
-of a key included (the key link in sealed texts by WM-06, the key in the link form of the task page by WM-08, the
-pages by WM-08, WM-18 and WM-19): routes and their
-fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and their
-routes, commands and options, tests.
+Settled by the package WM-03 in its own pull request, the hub's resolution of a key and the agent tool's acceptance of
+a key included (the shared part that names a task and the key link in sealed texts by WM-06, the key in the link form
+of the task page by WM-08, the pages by WM-08, WM-18 and WM-19): routes and their fields, rights per route, audit and
+read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and options, tests.
 
 ### 3. Rank, the status board, swimlanes, WIP limits and board configuration
 
@@ -392,9 +396,11 @@ the shared vectors of WM-10.
 - **Functions** resolve against the reader (the current user, what the reader watches, the reader's day and week) or
   against stored state (the open, planned and closed sprints, the children of a task, the tasks linked to one). A
   function of the reader's day is resolved for the time zone the request names (invariant 15): by the hub in the hub
-  part, and by the client inside the part of a query the client evaluates – the client part of a split query and every
-  predicate of a query that cannot be split –, always for the same time zone it sends to the hub. The web client names
-  the reader's zone and the agent tool the zone of the machine it runs on, as it does for the dates of ADR-455.
+  part. Inside the part of a query the client evaluates – the client part of a split query and every predicate of a
+  query that cannot be split – the client makes every day-dependent comparison, a function of the reader's day and a
+  time value compared with a day alike, for the same time zone it sends to the hub. The web client names the reader's
+  zone and the agent tool the zone of the machine it runs on. A day range of a saved view (ADR-455 §6) keeps its
+  meaning, the reader's own calendar, now through the time zone of the request.
 - **One grammar and one shared set of vectors** for the web client and the agent tool: both implement parser,
   resolver and splitter and are tested against the same vector files, as the crypto vectors are. A package that
   adds a field to tasks adds the field to the language in the same change.
@@ -601,21 +607,25 @@ are not used.
   top level of the tree does not change, and on a phone the views are the page bar of the category.
 - **Top bar.** The header keeps holding no navigation (ADR-765) and gains two actions: a search, which takes a key,
   a title or a query, and the prominent "Create". This extends the list of what the header holds in decision 2 of
-  ADR-765 (Context).
+  ADR-765 (Context). The header search jumps to a task from anywhere; the title search of the task overview
+  (06-web.md §5.1a) filters that page's list and stays. They have different jobs, and the package that builds the
+  header search names the existing element in its pull request (`REVIEW.md`, "Use what already exists").
 - **Create from everywhere** opens the one existing capture form, extended by the new fields and preset from where
   the person is; there is no second form.
 - **The task page** keeps its tabs; its tab "Details" gets two columns on a wide screen: the content on the left –
   title, description, children with their progress, links, custom fields –, the detail column on the right – the
-  status button with the transitions the hub answers, assignee, reporter, type, priority, labels, sprint, epic, dates,
-  estimates and time. The agent's state stays visible beside the status. On a phone the columns stack.
+  status button with the transitions the hub answers, assignee, reporter (the task's owner, the person who created
+  it), type, priority, labels, sprint, epic, dates, estimates and time. The agent's state stays visible beside the
+  status. On a phone the columns stack.
 - **Lozenges, icons, avatars.** A status is a lozenge in the colour of its category, built on the existing state
   label. Type and priority icons continue the client's own pattern of icon path data, with path data from an open
   icon set under a free licence that is named in the client's third-party notices; no icon package is added.
-- **Tokens, light and dark.** The client has one look today and no choice of a theme; only the page "Claude Code"
-  of a task is dark, by rule E-43, and stays so (Context). The colours become semantic tokens with a light and a
-  dark set for the whole client (open decision D-906-4); a person's choice is stored centrally, and the client
-  follows the system until the person chooses. Spacing, typography and density are those of the existing design
-  system; every list has an empty state that says what to do next.
+- **Tokens, light and dark.** The client has one look today and no choice of a theme; dark today are the page "Claude
+  Code" of a task, by rule E-43 (Context), and toasts, tooltips and command blocks (06-web.md §12.3a), and all of them
+  stay so. The colours become semantic tokens with a light and a dark set for the whole client (open decision
+  D-906-4); a person's choice is stored centrally, and the client follows the system until the person chooses.
+  Spacing, typography and density are those of the existing design system; every list has an empty state that says
+  what to do next.
 - **Phone.** Every page works down to a phone: a board shows one column at a time, dialogs become sheets, and no
   page scrolls sideways.
 - **Accessibility.** Every drag has a keyboard equivalent; focus is visible, every icon control has a name, moves
@@ -772,8 +782,9 @@ one records the exception and its reason in its amendment of this ADR.
     report – is computed by the hub for the time zone the reader's request names, an IANA name, and for UTC when
     the request names none. Everything the hub does without a reader – the trigger and the notification of a due
     day, the day bounds of a sprint in stored data – uses the UTC day. No client computes a day-dependent state, with
-    one exception: inside the part of a query the client evaluates, the client evaluates a function of the reader's
-    day, for the same time zone it sends to the hub (section 6; D-906-11, case 1).
+    one exception: inside the part of a query the client evaluates, the client makes every day-dependent comparison,
+    a function of the reader's day and a time value compared with a day alike, for the same time zone it sends to the
+    hub (section 6; D-906-11, case 1).
     *Why:* a day is a figure like any other (invariant 7), and a job has no reader whose day it could take.
 
 ## 13. Reused and added
@@ -806,6 +817,8 @@ later reader looks for when lines have moved.
 | the table, the filters, the views bar, the status mark | `web/src/ui/screens/tasks/TableView.tsx:968`, `TicketFilters.tsx:64`, `ViewsBar.tsx:66`, `StatusMark.tsx:74` | bulk edit, the query beside the filters, saved filters, the agent's state beside the lozenge (§6, §10) |
 | the capture form | `web/src/ui/screens/tasks/CaptureForm.tsx:38` (`CaptureForm`) | "Create" from everywhere (§10) |
 | the parts of the task page | `web/src/ui/screens/task/TaskFields.tsx:85`, `TaskCustomFields.tsx:282`, `TaskLinks.tsx:341` | the two columns (§10); the link form accepts a key (§2) |
+| how a task is named | `web/src/core/tasks/directory.ts:255` (`selectTitle`, read wherever the web client shows a task's title), `src/agent_platform/agentnames.py:138` (`handle`, the `#<number>` of the agent tool's task objects) | the shared part that names a task; the key beside the handle (§2) |
+| the table's range filters | `web/src/core/tasks/views.ts:138` (`RANGE_COLUMNS`), `web/src/core/tasks/table.ts:129` (`localDay`) | become the hub's (Context; §6) |
 | the renderers of sealed text | `web/src/ui/task-tabs/chat/LinkedText.tsx:11` (`LinkedText`: prompts), `web/src/ui/task-tabs/chat/Markdown.tsx:56` (`Markdown`: an agent's output, whiteboard entries) | a key in such a text becomes a link (§2) |
 | the calm building blocks | `web/src/ui/calm/Overview.tsx:52`, `FullListPage.tsx:109`, `FilterBar.tsx:80`, `Disclosure.tsx:94`, `StateLabel.tsx:15`, `TimeLabel.tsx:37`, `NameWithId.tsx:26`, `ResponsiveTable.tsx:66`, `ActionGroup.tsx:47` | every new page; the lozenge extends `StateLabel` (§10) |
 | the windowed list, the picker, the sheet | `web/src/ui/lists/WindowedList.tsx:169`, `web/src/ui/lists/Picker.tsx:29`, `web/src/ui/responsive/Sheet.tsx:16` | full lists, pickers and the palette, dialogs on a phone (§10) |
@@ -887,16 +900,18 @@ Each has a recommendation; the packages build by it until the owner decides othe
   holds" asks that a case which only a change of what is stored sealed could fix is named for the owner. There are
   five, in each of which a value is sealed, so the hub can neither filter, sort, group nor count by it: (1) the
   bounded scan with its count of searched tasks, for the part of a query the client evaluates – inside the part of a
-  query the client evaluates, the client also evaluates a function of the reader's day (invariant 15) –, a title
-  search and a picker over titles – as the task overview does today; (2) a sort or a search by a sealed value – a
-  title, a label, a custom field, the sealed name of an object; (3) a pie gadget grouped by a sealed field; (4) the
-  count of a table group by a label or a custom field, and of every group while a filter over a sealed value is active
-  (ADR-455 §5a); (5) lists that exist only as sealed objects – dashboards and saved filters –, which the client orders
-  and counts, the "removed" mark being inside the sealed body. Everything else is a hub answer (invariant 7). (a) Keep
-  the five; (b) show no client number and offer no client sort; (c) store the values in plaintext. *Recommendation:*
-  (a): each number says how far the client searched or how many sealed objects it opened and never stands for a figure
-  of the hub; the base has the first, second and fourth today, and (c) weakens the encryption design, which the rule
-  itself excludes.
+  query the client evaluates, the client makes every day-dependent comparison, a function of the reader's day and a
+  time value compared with a day alike, for the same time zone it sends to the hub (invariant 15) –, a title search
+  and a picker over titles – as the task overview does today; (2) a sort or a search by a sealed value – a title, a
+  label, a custom field, the sealed name of an object; (3) a pie gadget grouped by a sealed field; (4) the count of a
+  table group by a label or a custom field, and of every group while a filter over a sealed value is active (ADR-455
+  §5a); (5) lists that exist only as sealed objects – dashboards and saved filters –, which the client orders and
+  counts, the "removed" mark being inside the sealed body. Everything else is a hub answer (invariant 7); the range
+  filters over the number, the creation and the last activity, which both clients evaluate on the base, are no such
+  case, because the hub holds those values, and become the hub's (Context). (a) Keep the five; (b) show no client
+  number and offer no client sort; (c) store the values in plaintext. *Recommendation:* (a): each number says how far
+  the client searched or how many sealed objects it opened and never stands for a figure of the hub; the base has the
+  first, second and fourth today, and (c) weakens the encryption design, which the rule itself excludes.
 
 ## Consequences
 

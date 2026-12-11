@@ -2,8 +2,9 @@
 
 Status: Accepted (2026-12-02); extended by [ADR-906](906-work-management.md) (planned): keys per topic with a hub
 number beside the unique text field of §2, the `blocks` link of §4 as the dependency of the timeline, saved filters
-with a query beside the saved views of §6, and the new fields in the table, the history and the import; the package
-that changes a statement of this ADR names it in its own pull request
+with a query beside the saved views of §6, the new fields in the table, the history and the import, and the table's
+sorts, group counts and ranges over values the hub holds – the day ranges of §6 among them – evaluated by the hub;
+the package that changes a statement of this ADR names it in its own pull request
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
