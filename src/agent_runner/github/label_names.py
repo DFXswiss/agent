@@ -12,13 +12,14 @@ module only tells what a request is, so the runner can name it to the hub (`labe
   request. It does not follow GitHub's routes, which accept more spellings than any list keeps up with (`POST` as well
   as `PATCH`, `/repositories/{id}`, issue numbers like `5abc` or `+5`, escaped slashes, dot segments, API prefixes); it
   fails closed instead:
-  - a GraphQL request (the path names `graphql`) whose body - query, variables, every operation of a batch - holds a
-    mutation that names a label (label IDs are opaque);
+  - a GraphQL request (the path names `graphql`) whose body - every decoded text of it: query, variables, every
+    operation of a batch - holds `mutation` and `label` anywhere, in any case (label IDs are opaque);
   - any other write whose path names `issues` or `labels` in any case and in any reading - the path as
     sent and every decoding of its percent escapes, until nothing changes; a path still escaped after `DECODE_ROUNDS`
     counts as naming them - and whose body sends labels that may name `ci` (`sends_ci`: `{"labels": ...}`, a plain list
-    or a single string) or names `ci` as `name` or `new_name` (a rename puts `ci` on every issue that carries the
-    label; creating a label `ci` counts as well, fail closed).
+    or a single string; any other shape of labels counts) or names `ci` as `name` or `new_name` (a rename puts `ci` on
+    every issue that carries the label; creating a label `ci` counts as well, fail closed), or whose query string has
+    a value `ci` (`query_ci`).
   Removing a label (`DELETE`) is none.
 - `adds_ci_text(method, path, text)`: the same for a body given as text (`web.request`): JSON is judged as JSON; a
   body that is no JSON counts as naming `ci` on every such path (fail closed).
@@ -29,7 +30,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from urllib.parse import unquote
+from urllib.parse import parse_qsl, unquote
 
 CI = "ci"
 WRITES = frozenset({"POST", "PUT", "PATCH"})
@@ -40,7 +41,7 @@ _TARGETS = re.compile(r"issues|labels", re.IGNORECASE)
 """Every route that puts a label on an issue or pull request names one of them (under `/repos/{o}/{r}` and
 `/repositories/{id}` alike)."""
 _GRAPHQL = re.compile(r"graphql", re.IGNORECASE)
-_MUTATION = re.compile(r"\bmutation\b")
+_MUTATION = re.compile(r"mutation", re.IGNORECASE)
 _LABEL = re.compile(r"label", re.IGNORECASE)
 
 
@@ -61,20 +62,48 @@ def has_ci(labels: object) -> bool:
     return any(is_ci(name) for name in names(labels))
 
 
+def _item_ci(item: object) -> bool:
+    """One label a request sends may name `ci`: a name that is `ci`; a label object given by its `id` or `node_id`, or
+    without a name as a string (GitHub resolves a label by its ID, which tells nothing of its name), or named `ci`; and
+    anything that is neither a name nor a label object (a nested list, a number) - fail closed."""
+    if isinstance(item, str):
+        return is_ci(item)
+    if isinstance(item, Mapping):
+        named = item.get("name")
+        return "id" in item or "node_id" in item or not isinstance(named, str) or is_ci(named)
+    return True
+
+
 def sends_ci(labels: object) -> bool:
-    """Whether the labels a request sends may name `ci`: a name that is `ci` (`is_ci`, also a single string), or a label
-    object that names a label by its `id` or has no name as a string - GitHub resolves a label by its ID, which tells
-    nothing of its name, so such an object counts as `ci` (fail closed). Labels as GitHub answers them carry IDs and
-    names: `has_ci`."""
+    """Whether the labels a request sends may name `ci` (`_item_ci` for each): a list, a single string, and - fail
+    closed - any other value but `None` (an object, a number). Labels as GitHub answers them carry IDs and names:
+    `has_ci`."""
+    if labels is None:
+        return False
     items = [labels] if isinstance(labels, str) else labels
     if not isinstance(items, list | tuple):
-        return False
-    return any(
-        is_ci(item)
-        or (isinstance(item, Mapping) and ("id" in item or "node_id" in item or not isinstance(item.get("name"), str)))
-        or (isinstance(item, Mapping) and is_ci(item.get("name")))
-        for item in items
-    )
+        return True
+    return any(_item_ci(item) for item in items)
+
+
+def _strings(value: object) -> list[str]:
+    """Every text of a JSON value - keys and strings at any depth - as decoded text (no JSON escapes)."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Mapping):
+        return [text for key, item in value.items() for text in (str(key), *_strings(item))]
+    if isinstance(value, list | tuple):
+        return [text for item in value for text in _strings(item)]
+    return []
+
+
+def query_ci(query: str) -> bool:
+    """A query string that may name `ci`: a parameter value (in any decoding, also one of a comma list) that is `ci`."""
+    found, escaped = readings(query)
+    if escaped:
+        return True
+    values = (value for reading in found for _key, value in parse_qsl(reading, keep_blank_values=True))
+    return any(is_ci(part) for value in values for part in value.split(","))
 
 
 def readings(path: str) -> tuple[list[str], bool]:
@@ -96,28 +125,30 @@ def _named(body: object) -> bool:
     return sends_ci(body)
 
 
-def adds_ci(method: str, path: str, body: object) -> bool:
+def adds_ci(method: str, path: str, body: object, query: str = "") -> bool:
     """Whether a write request may put `ci` on an issue or pull request (module docstring); `path` is below the API
-    host, without a query."""
+    host, `query` its query string."""
     if method.upper() not in WRITES:
         return False
     found, escaped = readings(path)
     if any(_GRAPHQL.search(reading) for reading in found):
-        # the whole body - query, variables and every operation of a batch - since label IDs may come as variables
-        text = json.dumps(body, default=str, ensure_ascii=False)
+        # every decoded text of the body - query, variables, every operation of a batch - since label IDs may come as
+        # variables and the keyword may follow a newline; no word boundary (fail closed)
+        text = " ".join(_strings(body))
         if _MUTATION.search(text) and _LABEL.search(text):
             return True
-    return (escaped or any(_TARGETS.search(reading) for reading in found)) and _named(body)
+    labelled = escaped or any(_TARGETS.search(reading) for reading in found)
+    return labelled and (_named(body) or query_ci(query))
 
 
 UNREADABLE: dict[str, object] = {"labels": [CI], "new_name": CI, "query": "mutation { label }"}
 """What a body that is no JSON counts as: every label write of `adds_ci` (fail closed)."""
 
 
-def adds_ci_text(method: str, path: str, text: str) -> bool:
+def adds_ci_text(method: str, path: str, text: str, query: str = "") -> bool:
     """`adds_ci` for a body given as text (module docstring)."""
     try:
         body: object = json.loads(text) if text else None
     except ValueError:
         body = UNREADABLE
-    return adds_ci(method, path, body)
+    return adds_ci(method, path, body, query)

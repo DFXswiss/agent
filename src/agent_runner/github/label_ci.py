@@ -175,6 +175,6 @@ def web_facts(params: Mapping[str, Any]) -> Facts:
     from agent_runner.vaultuse.web import target  # noqa: PLC0415 - keeps this module free of the vault's imports
 
     found = target(params.get("url"))
-    path = "" if found is None else found.path.partition("?")[0]
-    requested = adds_ci_text(str(params.get("method", "GET")), path, str(params.get("body", "")))
+    path, _mark, query = ("", "", "") if found is None else found.path.partition("?")
+    requested = adds_ci_text(str(params.get("method", "GET")), path, str(params.get("body", "")), query)
     return Facts(requested=requested, present=None, review1=False)

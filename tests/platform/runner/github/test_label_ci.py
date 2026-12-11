@@ -241,6 +241,22 @@ def test_a_path_is_never_read_by_github_s_routes(name: str) -> None:
         assert label_names.adds_ci(method, path, body), (method, path)
 
 
+def test_other_shapes_of_labels_and_a_query_string_count() -> None:
+    """Fail closed (Review 2 of #983 at 0b8802b): labels that are neither names nor label objects, and a `ci` in the
+    query string of a write to an issue or label path."""
+    path = f"/repos/{REPO}/issues/5/labels"
+    for body in ({"labels": {"0": "ci"}}, {"labels": [["ci"]]}, {"labels": 7}, [["ci"]]):
+        assert label_names.adds_ci("POST", path, body), body
+    assert not label_names.adds_ci("POST", path, {"labels": None})
+    assert label_names.adds_ci("POST", path, None, "labels[]=ci")
+    assert label_names.adds_ci("POST", path, None, "labels=bug,%20CI")
+    assert label_names.adds_ci("POST", path, None, "labels=%2543%2549")  # escaped twice
+    assert label_names.adds_ci("POST", path, None, "x=%" + "25" * label_names.DECODE_ROUNDS + "41")
+    assert not label_names.adds_ci("POST", path, None, "labels=bug")
+    assert not label_names.adds_ci("POST", f"/repos/{REPO}/pulls/5", None, "labels=ci")
+    assert label_ci.web_facts({"url": f"https://api.github.com{path}?labels=ci", "method": "POST"}).requested
+
+
 def test_a_path_escaped_deeper_than_the_rounds_counts_as_a_label_path() -> None:
     deep = "/repos/o/r/%" + "25" * label_names.DECODE_ROUNDS + "41/5"  # needs one decode more than the rounds
     found, escaped = label_names.readings(deep)
@@ -288,6 +304,19 @@ def test_every_graphql_mutation_that_names_a_label_is_named() -> None:
         body = {"query": query, "variables": {"i": {"id": "x", "labelIds": ["L"]}}}
         assert label_names.adds_ci("POST", "/graphql", body), name
         assert label_names.adds_ci("POST", "/graphql", [body]), name
+    # the keyword after a newline, a tab, a comment line or another operation (Review 2 of #983 at 0b8802b)
+    add = 'addLabelsToLabelable(input:{labelableId:"x",labelIds:["y"]}){clientMutationId}'
+    for query in (
+        f"\nmutation {{ {add} }}",
+        f"\tmutation M{{ {add} }}",
+        f"\r\nmutation{{ {add} }}",
+        f"#c\nmutation{{ {add} }}",
+        f"query Q{{viewer{{login}}}}\nmutation M{{ {add} }}",
+    ):
+        assert label_names.adds_ci("POST", "/graphql", {"query": query}), repr(query)
+        assert label_names.adds_ci_text("POST", "/graphql", json.dumps({"query": query})), repr(query)
+    numbers = {"query": "mutation M($n:Int){x(n:$n){y}}", "variables": {"n": 1, "f": None, "b": True}}
+    assert not label_names.adds_ci("POST", "/graphql", numbers)
     created = {"query": "mutation C($i:CreateIssueInput!){createIssue(input:$i){issue{id}}}", "variables": {"i": {}}}
     assert not label_names.adds_ci("POST", "/graphql", created)
     created["variables"] = {"i": {"repositoryId": "R", "title": "T", "labelIds": ["L"]}}
