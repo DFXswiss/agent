@@ -18,10 +18,12 @@ decides; `start(...)` creates the attempt after the failure is stored:
   (`agent_hub.sessions.model_retry`, ADR-079).
 - **What it takes** (like the successor after a device failure, `agent_hub.sessions.failover`): the failed session's
   undelivered prompts in event order and, when its turn was running (`working`, not interrupted by a user), its last
-  accepted prompt again first - also when the platform had cut that turn off before the failure (`cut_by_platform`:
-  the runner found the session's VM stopped or gone and paused it, reason `device_restart` or `vm_lost`; the failure
-  then comes from its resume or from the guest's report of its ended agent, 2026-12-04; not when a later prompt
-  reached the hub after the cut, which replaces it) - stored once as
+  accepted prompt again first - also when that turn was broken off before the failure (`cut_by_platform`: the runner
+  found the session's VM stopped or gone and paused it, reason `device_restart` or `vm_lost`, 2026-12-04; or the
+  session left `working` for `resuming` or `suspended` without an `idle` - on 2026-12-11 its device resumed a working
+  session again, the resume never ended, the watchdog ended it `stalled` and, with nothing taken, no attempt followed
+  until a person wrote again; the failure then comes from its resume, the guest's report of its ended agent or the
+  watchdog), unless a prompt reached the hub after the break, which replaces it - stored once as
   `redeliver_event_id` of the failed session, and the attempt is marked `failover_of` that session with the newest
   checkpoint of the task pinned (`restore_object`), so the runner hands that prompt over once more and does not wait
   for a final checkpoint of a session whose VM may be gone. Nothing to take (no instruction is unanswered): no
@@ -37,9 +39,11 @@ decides; `start(...)` creates the attempt after the failure is stored:
   the wait for a final checkpoint only when `from_session` is the session it continues
   (`agent_runner.contexts.restore`).
 - **Limit against loops** (count and spacing). The attempts in a row since the last session a person caused (a
-  session whose first transition `requested` has no reason) are counted; the hub's other attempts in between
-  (capacity, model access, device failure, the conflict watch's start `platform_branch` of ADR-608) do not count but
-  do not break the row either. Attempt `n` (1-based) waits
+  session whose first transition `requested` has no reason) or the last session that finished a turn and went on
+  with the next (`TURN_DONE_SQL`: an attempt that got on with the work ends the row, so a long task that meets a
+  fault now and then never runs out of attempts) are counted; the hub's other attempts in
+  between (capacity, model access, device failure, the conflict watch's start `platform_branch` of ADR-608) do not
+  count but do not break the row either. Attempt `n` (1-based) waits
   `BACKOFF_SECONDS[n - 1]` (`session.not_before`, honoured by `agent_hub.scheduler.reschedule`); the task meanwhile
   is `scheduling` with the reason `recovering`; a person who writes meanwhile ends the wait (`hurry`, the prompt goes
   to the attempt). After `MAX_ATTEMPTS` the hub gives up: audit
@@ -47,10 +51,12 @@ decides; `start(...)` creates the attempt after the failure is stored:
 - **Visible note.** The attempt's first transition `requested` carries the reason `platform_recovery` (it takes over
   the prompts of the failed session like the hub's other attempts, `agent_hub.sessions.prompts.RETRY_REASONS`), the
   session row names `recovery_of`, `recovery_cause` and `recovery_attempt` (the web shows one line: why the platform
-  started the session again, attempt n of `MAX_ATTEMPTS`), and the audit row `session.recovered {from_session, cause,
-  attempt, attempts, not_before}` by the hub. The attempt is attributed to the author of the first prompt it
-  takes (its `triggered_by`; the runner makes the author of each delivered prompt the acting user of its turn), so the
-  audit names that person after the restart too (HOT-51 point 7); its access follows the task (KONZEPT E-72).
+  started the session again, attempt n of `MAX_ATTEMPTS`) and, while the attempt waits for its time unplaced,
+  `recovery_not_before` (the line then says when the task continues by itself), and the audit row
+  `session.recovered {from_session, cause, attempt, attempts, not_before}` by the hub. The attempt is attributed to
+  the author of the first prompt it takes (its `triggered_by`; the runner makes the author of each delivered prompt
+  the acting user of its turn), so the audit names that person after the restart too (HOT-51 point 7); its access
+  follows the task (KONZEPT E-72).
 """
 
 from __future__ import annotations
@@ -63,6 +69,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.contexts import store as contexts
+from agent_hub.contexts.start_failures import CONTEXT_OVERFLOW
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler.core import NoPlacement
@@ -94,9 +101,12 @@ CAUSES = frozenset(
         "vm_set_aside",
         MODEL_ACCESS,
         STALLED,
+        CONTEXT_OVERFLOW,
     }
 )
-"""Session failure reasons the platform is responsible for (`contracts/enums/session-failure-reasons.json`). Not
+"""Session failure reasons the platform is responsible for (`contracts/enums/session-failure-reasons.json`;
+`context_overflow`: the session's conversation no longer fit the model's context window, so the attempt starts with a
+new conversation, `agent_hub.contexts.start_failures.overflowed`, ADR-064 section 1a). Not
 here: what a person or the organization decides or must change (`prompt_refused`, `runtime_exceeded`,
 `budget_exceeded`, `credit_exhausted`, `unassigned`, `model_quota_exhausted`, `skills_unavailable` - an admin must fix
 the organization's skill source, ADR-433 section 5; `model_not_allowed`: a new session is needed for another model,
@@ -169,27 +179,33 @@ def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str
     return cause != MODEL_ACCESS or _model_credential(connection, task.owner_id)
 
 
+BROKEN_OFF = frozenset({"resuming", "suspended"})
+"""States a session may leave `working` for without ending its turn (no `idle` between): its device resumed it again
+while the turn ran (2026-12-11) or paused the running turn."""
+
+
 def cut_by_platform(connection: Connection, session_id: UUID) -> datetime | None:
-    """When the platform cut off the newest turn of the session, None when that turn was not cut off: the transition
-    right after its newest `working` is `idle` with a reason of `CUT_REASONS` (the runner found its VM stopped or gone
-    and paused it, `agent_runner.sessions.service`); the time the hub received that transition. A newest `working` with
-    no transition after it yet is a turn that runs: not cut (None). Such a session fails
-    later (its resume, or the guest's report of its ended agent) in a state that is not `working`, and its interrupted
-    instruction is still unanswered (module docstring)."""
+    """When the newest turn of the session was broken off, None when it was not: the transition right after its newest
+    `working` is `idle` with a reason of `CUT_REASONS` (the runner found its VM stopped or gone and paused it,
+    `agent_runner.sessions.service`), or leaves `working` for `resuming` or `suspended` without an `idle` that ends the
+    turn (`BROKEN_OFF`; addendum of 2026-12-11); the time the hub received that transition. A newest `working` with no
+    transition after it yet is a turn that runs: not cut (None; a session that fails in it repeats its instruction
+    anyway, `planned`). Such a session fails later (its resume, the guest's report of its ended agent, the watchdog) in
+    a state that is not `working`, and its interrupted instruction is still unanswered (module docstring)."""
     row = connection.execute(
         "SELECT n.state, n.reason, n.received_at FROM hub.session_transition w LEFT JOIN hub.session_transition n"
         " ON n.session_id = w.session_id AND n.seq = w.seq + 1"
         " WHERE w.session_id = %s AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1",
         (session_id,),
     ).fetchone()
-    if row is None or row[0] != "idle" or row[1] not in CUT_REASONS:
+    if row is None or not (row[0] in BROKEN_OFF or (row[0] == "idle" and row[1] in CUT_REASONS)):
         return None
     return cast(datetime, row[2])
 
 
 def _repeats_cut(connection: Connection, session_id: UUID, routed: prompts.Routed) -> bool:
-    """Whether the instruction of a turn the platform cut off is still the one to continue (`cut_by_platform`): no
-    prompt reached the hub for the session after the cut. A later prompt replaces it - a successful resume would have
+    """Whether the instruction of a turn that was broken off is still the one to continue (`cut_by_platform`): no
+    prompt reached the hub for the session after the break. A later prompt replaces it - a successful resume would have
     handed over only that one, so the attempt does too (an instruction like "forget that, do Y" is never undone)."""
     cut_at = cut_by_platform(connection, session_id)
     if cut_at is None:
@@ -197,15 +213,30 @@ def _repeats_cut(connection: Connection, session_id: UUID, routed: prompts.Route
     return not any(prompt.received_at > cut_at for prompt in (*routed.delivered, *routed.pending))
 
 
+TURN_DONE_SQL = (
+    "EXISTS (SELECT 1 FROM hub.session_transition w JOIN hub.session_transition n"
+    " ON n.session_id = w.session_id AND n.seq = w.seq + 1 WHERE w.session_id = s.id AND w.state = 'working'"
+    " AND n.state = 'idle' AND NOT COALESCE(n.reason, '') = ANY(%s) AND EXISTS (SELECT 1 FROM hub.session_transition"
+    " l WHERE l.session_id = s.id AND l.seq > n.seq AND l.state = 'working'))"
+)
+"""SQL over `hub.session s`: the session finished a turn and went on with the next one (`working` followed by an
+`idle` that is not the platform's cut, `CUT_REASONS`, and a later `working`). A turn that ended only to fail - the
+failed turn of a conversation that no longer fits, which `agent_hub.sessions.overflow` ends - is no progress: a
+session whose every new conversation overflows at once still runs out of attempts."""
+
+
 def attempt_number(connection: Connection, task_id: UUID) -> int:
     """The number the next attempt of the task gets: 1 + the number of the last attempt in the current row (module
-    docstring, "Limit against loops")."""
-    for reason, attempt in connection.execute(
+    docstring, "Limit against loops"). A session that finished a turn ends the row: what failed after it is a new
+    fault, not the same one again."""
+    for reason, attempt, done in connection.execute(
         "SELECT (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1),"
-        " s.recovery_attempt FROM hub.session s WHERE s.task_id = %s AND s.depth = 0"
+        f" s.recovery_attempt, {TURN_DONE_SQL} FROM hub.session s WHERE s.task_id = %s AND s.depth = 0"
         " ORDER BY s.created_at DESC, s.id DESC",
-        (task_id,),
+        (sorted(CUT_REASONS), task_id),
     ).fetchall():
+        if done:
+            return 1
         if reason == REASON:
             return int(attempt or 0) + 1
         if reason not in prompts.RETRY_REASONS:
@@ -224,6 +255,8 @@ def planned(
     if stopped or was == STOPPING:
         return None
     routed = prompts.routing(connection, [task.id])[str(session_id)]
+    # a turn that runs, or whose failure the caller names as the turn's (`was`: the overflow job, whose session's
+    # failed turn ended idle): always; a turn that was broken off: unless a later prompt replaced it
     cut = was == WORKING or _repeats_cut(connection, session_id, routed)
     again = routed.delivered[-1:] if cut and not interrupted else ()
     if not again and not routed.pending:

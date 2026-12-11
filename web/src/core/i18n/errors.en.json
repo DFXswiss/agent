@@ -134,6 +134,11 @@
     "body": "The merge does not match its preparation.",
     "action": "The AI resolves it."
   },
+  "context_overflow": {
+    "title": "Conversation too long",
+    "body": "The conversation of the session no longer fit the model's context window, and compacting it did not help, so the platform ended the session. A main session is started again by the platform itself, within its limit of attempts, with a new conversation from the task's branch and messages.",
+    "action": "No action needed while the platform starts it again; if it does not, or that fails as well, write to the task again: its next session starts with a new conversation."
+  },
   "counter_regressed": {
     "title": "Passkey possibly cloned",
     "body": "The passkey's signature counter went backwards, which can indicate a cloned authenticator.",
@@ -711,8 +716,8 @@
   },
   "stalled": {
     "title": "Session stalled",
-    "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it.",
-    "action": "No action needed while the platform starts it again; if that does not help either, retry the task."
+    "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it. A main session is started again by the platform itself with its unanswered instruction, also the one of a turn its resume cut off, within its limit of attempts; a finished turn renews that limit.",
+    "action": "No action needed while the platform starts it again; if it does not, or that fails as well, retry the task."
   },
   "statement_invalid": {
     "title": "Sign-in statement invalid",

@@ -27,6 +27,15 @@ stays) and records the `task` frame. The task row names `no_pr_at` - the earlies
 when it passes. A change of the task's links sends the frame again (`agent_hub.contexts.store.mark_frame`). Like the
 restore outcomes it writes the session row after the audit row of the base handler and takes no task lock. The action
 needs `session_id` as well.
+
+The facts of a conversation that no longer fits (ADR-064 section 1a): for `session.context_fact {fact, at}` -
+`overflow`, `compaction_started`, `compaction_finished`, `turn_failed`, `turn_finished` or `answered`, carried by the
+runner from its guest - it stores `at`, the time of the guest's record, in the session row's column of that fact
+(`FACT_COLUMNS`; a later report replaces an earlier one only when its time is not older, the audit rows keep every
+one), so the facts
+are ordered as the guest saw them, also when one push carries several; and the push's receive time in
+`context_fact_received_at`, from which the hub counts its grace. The decision is the hub's own,
+`agent_hub.sessions.overflow`. The action needs `session_id` too.
 """
 
 from __future__ import annotations
@@ -46,6 +55,16 @@ from agent_hub.sessions import rows
 LOG = logging.getLogger("agent_hub.contexts")
 METRIC = "agent_hub_session_context_total"
 PR_MISSING = "session.pr_missing"
+CONTEXT_FACT = "session.context_fact"
+FACT_COLUMNS = {
+    "overflow": "overflow_at",
+    "compaction_started": "compaction_started_at",
+    "compaction_finished": "compaction_finished_at",
+    "turn_failed": "turn_failed_at",
+    "turn_finished": "turn_finished_at",
+    "answered": "answered_at",
+}
+"""The column of `hub.session` each fact of `session.context_fact` sets (`agent_hub.sessions.overflow`)."""
 OUTCOMES = {"session.context_restored": "restored", "session.context_fallback": "fallback"}
 WORKSPACE_REASONS = {"partial": "workspace_partial", "omitted": "workspace_omitted"}
 """The `workspace` of a restore that the session row names as its `context_reason`."""
@@ -98,10 +117,26 @@ def pr_missing(item: ItemContext, body: AuditBody) -> None:
     item.effects.org_frame(org_id, "task", rows.task_json(item.connection, task_id) or {})
 
 
+def context_fact(item: ItemContext, body: AuditBody) -> None:
+    """Store a fact of the session's conversation with the guest's time and the push's receive time (module
+    docstring)."""
+    if body.action != CONTEXT_FACT:
+        return
+    if body.session_id is None:
+        raise HubError("request_invalid")
+    column = FACT_COLUMNS[body.detail["fact"]]  # the detail was checked against its schema (a closed list)
+    item.connection.execute(
+        # a column of the closed `FACT_COLUMNS`; an older report arriving late never replaces a newer one
+        f"UPDATE hub.session SET {column} = GREATEST({column}, %s), context_fact_received_at = %s WHERE id = %s",
+        (moment(body.detail["at"]), item.push.now, body.session_id),
+    )
+
+
 def audit(item: ItemContext, body: AuditBody) -> None:
-    """The audit actions of this area: the restore outcomes and the "no PR" mark."""
+    """The audit actions of this area: the restore outcomes, the "no PR" mark and the facts of a conversation."""
     restore_outcome(item, body)
     pr_missing(item, body)
+    context_fact(item, body)
 
 
 HANDLERS: Mapping[str, Handler] = {"audit": audit}

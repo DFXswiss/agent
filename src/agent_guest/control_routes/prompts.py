@@ -11,7 +11,8 @@
   the same transaction (``null``: refused, or a row without one); ``prompt`` ``null`` stands for a hook body that
   could not be read (refused). With ``answer_by`` (HOT-51 stage 2) a decision taken after that time - the API process
   has already answered Claude Code with the closed ``block`` - is the refusal, so the registered prompt stays unused
-  and its delivery goes on as after any refusal.
+  and its delivery goes on as after any refusal. An accepted prompt closes the session's compaction window
+  (``turns.close``): the turn it starts is confirmed.
 * ``SESSION_EVENTS["agent_starting"]`` - the TUI-ready watcher of ``delivery.py`` (``prompt_delivering`` and the
   deferred initial prompt).
 * ``STARTUP`` - after a restart of the control process the TUI-ready watcher of every ``agent_starting`` session is
@@ -26,6 +27,7 @@ from typing import Any
 
 from agent_guest import delivery
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import turns
 from agent_guest.prompts import PromptRegistry
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 from agent_guest.state import StateError
@@ -66,6 +68,8 @@ def check(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     # delivery was just refused (a late hook must not run that failed prompt as a turn of no platform prompt)
     writing = delivery.delivering(context, session_id) or delivery.withdrawn(context, session_id, prompt)
     accepted, speaker = registry.decide(session_id, prompt, answer_by=answer_by(args), delivering=writing)
+    if accepted:
+        turns.close(context, session_id)  # a confirmed turn needs no compaction window (`turns`)
     return {"accepted": accepted, "speaker": speaker}
 
 

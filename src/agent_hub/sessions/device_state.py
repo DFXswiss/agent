@@ -33,7 +33,11 @@
     (`agent_hub.contexts.start_failures`) is not offered to the next main session and never after two such failures:
     the entry names `context_refused {object_id}` instead, on whichever device the session starts; `context` also
     names the provider `family` of its conversation when known, and a checkpoint whose conversation crossed families
-    is offered to none (`context_refused {object_id, reason: "model_family"}`, ADR-791, `start_failures.conversation`).
+    is offered to none (`context_refused {object_id, reason: "model_family"}`, ADR-791, `start_failures.conversation`),
+    nor one whose own session failed `context_overflow` (`context_refused {object_id, reason: "context_overflow"}`,
+    ADR-064 section 1a, `start_failures.overflowed`); the task's sessions that failed so are named in
+    `overflowed_sessions` whatever is offered or refused (`start_failures.overflowed_sessions`), and the runner
+    restores none of their checkpoints, cached ones included.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device; a subagent has none) and `task_closed: true` while its task is closed (the runner deletes
   the task's work VMs at once, ADR-080 section 5, and starts the wipe of the task from the device, ADR-776).
@@ -217,6 +221,9 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
             item["context"] = checkpoint
         elif refused is not None:
             item["context_refused"] = refused
+        overflowed = start_failures.overflowed_sessions(request.connection, item["task_id"])
+        if overflowed:
+            item["overflowed_sessions"] = overflowed  # whatever is offered or refused (ADR-064 section 1a)
     return item
 
 
