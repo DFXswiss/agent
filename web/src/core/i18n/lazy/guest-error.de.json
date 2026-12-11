@@ -14,5 +14,6 @@
   "auth_rate_limited": "Wiederholte Zugriffe mit falschen Schlüsseln wurden gebremst.",
   "turn_unconfirmed": "Ein Modellaufruf ohne bestätigten Prompt wurde abgelehnt.",
   "tools_unavailable": "Die Plattform-Werkzeuge kamen nicht rechtzeitig bei der KI an; der Prompt wurde zurückgehalten und der Start wiederholt (höchstens zweimal).",
+  "context_overflow": "Das Modell lehnte eine Anfrage ab, weil das Gespräch nicht mehr in sein Kontextfenster passt.",
   "unknown": "Unbekannter Fehler ({code})."
 }

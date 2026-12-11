@@ -188,6 +188,7 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
             "usage",
             "audit",  # provider outside allow-list
             "session_transition",  # idle
+            "audit",  # session.context_fact turn_finished (the ID update after it is no turn end)
         ]
         audits = await found.of_kind("audit")
         assert audits[0] == {
@@ -659,6 +660,87 @@ def test_a_task_without_a_pull_request_becomes_the_audit_the_hub_flags(rig: Rig)
                 "detail": {"since": since},
             }
         ]
+
+    run(rig, body)
+
+
+def test_the_facts_of_a_conversation_that_no_longer_fits_reach_the_hub(rig: Rig) -> None:
+    """ADR-064 section 1a, KONZEPT E-71: the runner only carries the guest's facts - an overflow, a failed turn, a
+    compaction started and finished - as the outbox audit `session.context_fact {fact}`; it ends nothing itself (the
+    hub decides, `agent_hub.sessions.overflow`). A normal turn end, another hook or another VM's session sends none."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+        found.guest.emit(sid, "guest.error", {"code": "context_overflow"})
+        found.guest.emit(sid, "session.state", state("idle", stop_error="invalid_request"))
+        found.guest.emit(sid, "session.hook", {"event": "PreCompact", "decision": "none"})
+        found.guest.emit(sid, "session.hook", {"event": "Notification", "decision": "none"})
+        found.guest.emit(sid, "session.hook", {"event": "PostCompact", "decision": "none"})
+        found.guest.emit(OTHER_SESSION, "session.hook", {"event": "PreCompact", "decision": "none"})
+        found.guest.emit(OTHER_SESSION, "guest.error", {"code": "context_overflow"})
+        await consume(found, reader)
+        assert reader.skipped == 0, found.lines
+        audits = await found.of_kind("audit")
+        facts = [item["detail"] for item in audits if item["action"] == "session.context_fact"]
+        assert [found["fact"] for found in facts] == [
+            "overflow",
+            "turn_failed",
+            "compaction_started",
+            "compaction_finished",
+        ]
+        times = {record.ts for record in found.guest.records}
+        assert {found["at"] for found in facts} <= times  # the guest's record time: the hub orders the facts by it
+        assert {(item["session_id"], item["target_id"], item["result"]) for item in audits} == {(sid, sid, "ok")}
+        assert (await found.stored(sid)).state == "idle"  # the runner ends nothing
+        assert (await found.transitions(sid))[-1] == ("idle", None)
+
+    run(rig, body)
+
+
+def test_an_answer_after_an_overflow_is_the_fact_answered(rig: Rig) -> None:
+    """Review finding: a `usage` with `context_answered` (the gateway's first accepted request of the agent's loop after
+    an overflow) becomes the fact `answered` with the record's time; a `usage` without it sends no fact."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        usage = {
+            "request_id": "r",
+            "model": "deepseek/deepseek-v4.1-flash-1017",
+            **dict.fromkeys(usage_module.USAGE_COUNTS, 0),
+            "context_window_tokens": 1,
+            "request_bytes": 0,
+            "response_bytes": 0,
+            "status": 200,
+        }
+        found.guest.emit(sid, "usage", usage)
+        found.guest.emit(sid, "usage", {**usage, "request_id": "s", "context_answered": True})
+        await consume(found, reader)
+        assert reader.skipped == 0, found.lines
+        facts = [item for item in await found.of_kind("audit") if item["action"] == "session.context_fact"]
+        assert [fact["detail"]["fact"] for fact in facts] == ["answered"]
+        assert facts[0]["detail"]["at"] == found.guest.records[-1].ts
+        assert (facts[0]["session_id"], facts[0]["result"]) == (sid, "ok")
+
+    run(rig, body)
+
+
+def test_a_normal_turn_end_is_the_fact_turn_finished(rig: Rig) -> None:
+    """A turn that ends without an error tells the hub that the session got past an earlier overflow."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+        found.guest.emit(sid, "session.state", state("idle"))
+        await consume(found, reader)
+        facts = [item["detail"] for item in await found.of_kind("audit") if item["action"] == "session.context_fact"]
+        assert [fact["fact"] for fact in facts] == ["turn_finished"]
+        assert facts[0]["at"] in {record.ts for record in found.guest.records}
 
     run(rig, body)
 

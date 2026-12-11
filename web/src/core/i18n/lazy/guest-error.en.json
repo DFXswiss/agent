@@ -14,5 +14,6 @@
   "auth_rate_limited": "Repeated accesses with wrong keys were slowed down.",
   "turn_unconfirmed": "A model call without a confirmed prompt was refused.",
   "tools_unavailable": "The platform tools did not reach the AI in time; the prompt was held back and the start repeated (at most twice).",
+  "context_overflow": "The model refused a request because the conversation no longer fits its context window.",
   "unknown": "Unknown error ({code})."
 }

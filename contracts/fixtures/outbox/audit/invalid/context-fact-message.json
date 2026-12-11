@@ -1,0 +1,13 @@
+{
+  "action": "session.context_fact",
+  "result": "ok",
+  "task_id": "01930014-0000-7000-8000-000000000021",
+  "session_id": "01930014-0000-7000-8000-000000000022",
+  "target_kind": "session",
+  "target_id": "01930014-0000-7000-8000-000000000022",
+  "detail": {
+    "fact": "overflow",
+    "message": "prompt is too long",
+    "at": "2026-12-10T17:37:02.879Z"
+  }
+}
