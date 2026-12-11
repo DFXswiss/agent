@@ -250,7 +250,7 @@
 - risk: low
 
 ### GU-09  Enforcement of the model allow-list and the turn gate
-- where: `src/agent_guest/gateway.py` `Gateway._admit` (589), `Gateway._turn` (538), `Gateway._gate` (549), `Gateway._window_answer` (565), `window_body` (387), `can_act` (396); `src/agent_guest/control_routes/turns.py` `check` (84), `compaction` (93); `src/agent_guest/hook_addons/compaction.py` `handle` (24)
+- where: `src/agent_guest/gateway.py` `Gateway._admit` (609), `Gateway._turn` (558), `Gateway._gate` (569), `Gateway._window_answer` (585), `UsageMeter._window_event` (342), `window_body` (407), `can_act` (416); `src/agent_guest/control_routes/turns.py` `check` (84), `compaction` (93); `src/agent_guest/hook_addons/compaction.py` `handle` (24)
 - names: `agent_guest.gateway:Gateway._admit`, `agent_guest.gateway:Gateway._turn`, `agent_guest.gateway:Gateway._gate`, `agent_guest.gateway:Gateway._window_answer`, `agent_guest.gateway:window_body`, `agent_guest.hook_addons.compaction:handle`, `agent_guest.control_routes.turns:compaction`, `agent_guest.gateway:can_act`, `agent_guest.catalog:ModelPolicy.context_window`, `agent_guest.control_routes.turns:check`
 - kind: admit
 - decides: refuses a model outside the list sent (`model_not_allowed`) and a tool-capable request outside a confirmed turn (`turn_unconfirmed`); in the compaction window between `PreCompact` and `PostCompact` it forwards such a request with `tool_choice` `none` instead and passes its answer on only without a tool call (ADR-064 section 1a, 2026-12-11: the same security gate, which fails closed; no new decision). The fact `context_overflow` (`overflow_of`) is only measured and reported: nothing on the device acts on it, the hub decides (`agent_hub.sessions.overflow`).
