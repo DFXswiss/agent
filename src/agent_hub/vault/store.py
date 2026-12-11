@@ -353,7 +353,23 @@ def items_of(connection: Connection, found: Collection, window: paging.Window) -
     )
     items = [_item(row) for row in rows]
     last = (items[-1].created_at, str(items[-1].id)) if more else None
-    return {"items": [item.meta() for item in items], **window.extra(last)}
+    return {"items": [item.meta() for item in items], **window.extra(last), "counts": counts_of(connection, found)}
+
+
+def counts_of(connection: Connection, found: Collection) -> dict[str, int]:
+    """The figures of the collection the web shows (CONTRIBUTING.md, \"The frontend shows what the database holds\"):
+    every item of the collection and the revoked ones among them, counted here over the whole collection - not over
+    the page - so no client counts; the caller's right on the collection (`require`) already decides what it may
+    see, also for a personal collection, which is only its owner's (ADR-101 decision 13)."""
+    row = cast(
+        tuple[int, int],
+        connection.execute(
+            "SELECT count(*), count(*) FILTER (WHERE revoked_at IS NOT NULL) FROM hub.vault_item"
+            " WHERE scope = %s AND scope_id = %s",
+            (found.scope, found.scope_id),
+        ).fetchone(),
+    )
+    return {"items": row[0], "revoked": row[1]}
 
 
 # --- writes ---
