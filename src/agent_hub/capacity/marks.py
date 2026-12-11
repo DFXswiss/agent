@@ -212,6 +212,22 @@ QUEUE_MARK_SQL = (
 )
 """SQL over `hub.session s`: the open mark was requested by the queue rule of ADR-953 (its audit row `task.queue_wait`
 with `outcome` `moving` at the request): listed to the device also with the gate off."""
+QUEUE_FLAG_SQL = (
+    "(t.move_after_turn IS NOT NULL AND EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = t.id"
+    " AND a.action = 'task.queue_wait' AND a.detail->>'outcome' = 'held'"
+    " AND a.at >= date_trunc('milliseconds', t.move_after_turn)))"
+)
+"""SQL over `hub.task t`: `move_after_turn` was set by the queue rule of ADR-953 (a turn it could not cut; its audit
+row `task.queue_wait` `held` written with the flag, `agent_hub.capacity.stuck.consider`): the end of the turn moves
+the task also with the gate off (`rebalance.prepare_after_turn`), and the flag never lifts the job's cooldown
+(`rebalance._locked`)."""
+UNANSWERED_QUEUE_SQL = (
+    "(s.release_requested_at > %(since)s AND s.release_closed_at IS NOT NULL AND s.release_outcome IS NULL"
+    f" AND {QUEUE_MARK_SQL})"
+)
+"""SQL over `hub.session s` (parameter `since`): a mark of the queue rule requested after `since` was cleared without
+an answer (`expire`: a runner that does not answer `queue_move`, ADR-953): the rule asks for that session no more
+within `MOVE_COOLDOWN` (`agent_hub.capacity.stuck.consider`, outcome `held`)."""
 
 
 def listing(connection: Connection, session_ids: list[str], *, gate: bool = True) -> dict[str, dict[str, Any]]:

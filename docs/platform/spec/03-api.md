@@ -592,7 +592,9 @@ fresh VM start queue that had waited longer than the queue time-out (900 s) move
 that device - to a device with room, by the same release (a cut of the turn that waits for it, or a release between
 turns), unless the task moved within `MOVE_COOLDOWN` (30 minutes); the device state lists such a request also with the
 gate off and every hub sends `queue_move: {api: 1}`. The audit row `task.queue_wait` records each request (`moving`)
-and, once per task and outcome within 30 minutes, why the task stays (`no_room`, `moved_lately`, `held`).
+and, once per task and outcome within 30 minutes, why the task stays (`no_room`, `moved_lately`, `held`). A turn it
+cannot cut moves right after its end, also with the gate off (`move_after_turn` marked by its `held` row); a request
+that went unanswered is not asked again for that session within 30 minutes.
 Since ADR-819 "room for a task" includes that the device is eligible for it by this scheduler (a fresh load
 score among the points), and among several devices with room the one with the lowest load score is the target; the
 terms of the former order of the devices (CPU over its bound, the headroom step, the free RAM as a rank) are gone.

@@ -128,11 +128,22 @@ job `capacity.rebalance` runs a rule of its own in every round, with the gate of
    sends `queue_move` or `capacity_move`, and takes nothing else of ADR-631 from `queue_move`. With the gate off the
    hub holds no prompts and refuses no operations during the request (as ADR-631 with the gate off); the device's own
    check answers `busy` to a prompt or an operation that arrived meanwhile, and the rule asks again in a later round.
-4. **Visible**: the audit row `task.queue_wait {device, waited_s, outcome, need_mib, to_device}` of the task - `moving`
-   with every request, else at most once per task and outcome within `MOVE_COOLDOWN`: `no_room` (no other device has
-   room: the start keeps waiting), `moved_lately` (decision 6.2) or `held` (busy, bound to its device, a turn that
-   cannot be cut, or the job's bound). The move itself shows on the task page as every move does (`task.moved`, the
-   move note of ADR-631 section 9).
+4. **A turn that cannot be cut** (the hub's pre-filter refuses the cut, for example after a non-read operation of the
+   turn): `rebalance._cut` sets `move_after_turn`, and the rule writes its `held` row with the flag (whatever the
+   dedupe), which marks the flag as the rule's (`marks.QUEUE_FLAG_SQL`: a `held` row at or after `move_after_turn`).
+   The end of the turn then asks for the release whatever the gate says and whether the device is short
+   (`rebalance.prepare_after_turn`/`after_turn` with `AfterTurn.queue`), records it as `moving` (so it is listed with
+   the gate off) and clears the flag; without a target with room it only clears the flag. Such a flag never lifts the
+   job's cooldown of ADR-631 (`rebalance._locked`), also when the gate is switched on later.
+5. **An unanswered request** (a runner released before the hub, which reads release requests only with
+   `capacity_move`): the mark expires after `RELEASE_TIMEOUT` plus `DELIVERY_WINDOW`, and the rule asks for that
+   session no more within `MOVE_COOLDOWN` (`marks.UNANSWERED_QUEUE_SQL`, outcome `held`): one request, one history row
+   and one booking per task and 30 minutes.
+6. **Visible**: the audit row `task.queue_wait {device, waited_s, outcome, need_mib, to_device}` of the task - `moving`
+   with every request, else at most once per task and outcome within `MOVE_COOLDOWN` (except the `held` of item 4):
+   `no_room` (no other device has room: the start keeps waiting), `moved_lately` (decision 6.2) or `held` (busy, bound
+   to its device, a turn that cannot be cut, an unanswered request, or the job's bound). The move itself shows on the
+   task page as every move does (`task.moved`, the move note of ADR-631 section 9).
 
 A work VM stays on its session's device (ADR-910): the session moves. The general rule of ADR-631 (a short device, a
 slow start of 60 s) stays behind the gate.
@@ -141,8 +152,9 @@ slow start of 60 s) stays behind the gate.
 
 - A runner release changes the device's admission, its heartbeat's measured figures, its doctor, the record of each
   grant and the answers to `queue_move`; a hub release adds the rule of decision 6 and `queue_move`. Both must be
-  released; a hub without the runner's release asks, an older runner answers nothing, and the hub clears the mark
-  after its timeout (no harm, no move).
+  released; a hub without the runner's release asks once per task and 30 minutes (decision 6.5), an older runner
+  answers nothing, and the hub clears the mark after its timeout: no move, and per task one request row, one history
+  row and a booking of at most two minutes on the target in 30 minutes.
 - A device with much file cache reports more free memory and a lower RAM use in its load score; a device with much
   inactive app memory reports less. Both are what macOS reports.
 - Behind a blocked request its smaller followers now look every 2 s; each look reads `vm_stat` once (a few

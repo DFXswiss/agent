@@ -139,9 +139,10 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 - **Operational check of every release** (owner, 2026-12-03: no session waits minutes for a work VM): on every
   device whose runner the release restarted ([platform-release.md §1](platform-release.md#1-what-one-release-does):
   a release that keeps the runner restarts none), 2, 5 and 15 minutes after the restart of the runner, `agent-runner doctor` must show
-  `workvm_queue ok` (`empty` or `moving`). A request that has waited longer than 60 s is `warn busy` while the device
-  created a work VM within `WORKVM_QUEUE_SECONDS` (default 900 s; the queue moves at the pace of the host; normal load, which does not stop
-  the release's preflight, ADR-953) and `fail stuck` when it created none (the queue does not move). Besides,
+  `workvm_queue ok` (`empty` or `moving`). A request that has waited longer than 60 s is `warn busy` while the queue
+  granted a request its VM (new, pool or resumed; `runner.sync_state` key `workvm_granted`) within
+  `WORKVM_QUEUE_SECONDS` (default 900 s; the queue moves at the pace of the host; normal load, which does not stop the
+  release's preflight, ADR-953) and `fail stuck` when it granted none (the queue does not move). Besides,
   the audit holds no `runner.alert` `workvm_start_wait` for the device since the restart (the runner log line
   `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` names what held the start back:
   `slot`, `cpu`, `memory`, `disk` or `turn`, and whether it got its VM). Every start logs the same reason in `runner.workvm start_phases … held_back=`.

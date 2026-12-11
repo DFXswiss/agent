@@ -20,7 +20,12 @@ reason) and nothing more is asked of it (E-71: the hub decides, the device repor
   session also while the gate is off, `marks.QUEUE_MARK_SQL`), and once per task and outcome within
   `marks.MOVE_COOLDOWN` `no_room` (no other device has room: the start keeps waiting, and the task says why),
   `moved_lately` (the task moved within the cooldown) or `held` (the task cannot move now: busy, bound to its device, a
-  turn that cannot be cut, or the round's bound).
+  turn that cannot be cut, the round's bound, or its last request of this rule went unanswered within the cooldown -
+  a runner without `queue_move`, `marks.UNANSWERED_QUEUE_SQL`);
+- a turn that cannot be cut gets `move_after_turn` (`rebalance._cut`); its `held` row is then written whatever the
+  once-per-cooldown bound (`record(force=True)`) and marks the flag as this rule's (`marks.QUEUE_FLAG_SQL`), so the end
+  of the turn asks for the release whatever the gate says and records it (`after_turn_moving`), or clears the flag
+  without room (`rebalance.prepare_after_turn`, `after_turn`).
 
 The end of a released session moves the task as every move of ADR-631 does (`prompts.carry_over`: the next session on
 the target, `task.moved`, the cooldown); a work VM stays on its session's device, so the session moves.
@@ -94,30 +99,40 @@ def stuck_starts(device: room.Device) -> list[Stuck]:
     return sorted(found.values(), key=lambda item: (-item.waited_s, item.task_id))
 
 
-def _main(connection: Connection, task_id: str) -> tuple[Any, ...] | None:
-    """The task (`TaskRow` columns), its newest main session's ID, device and state, whether its mark is open, and the
-    task's `moved_at`; None for an unknown task or one without a main session."""
+def _main(connection: Connection, task_id: str, now: datetime) -> tuple[Any, ...] | None:
+    """The task (`TaskRow` columns), its newest main session's ID, device and state, whether its mark is open, the
+    task's `moved_at`, whether `move_after_turn` is set, and whether a mark of this rule on the session went unanswered
+    within `MOVE_COOLDOWN` (`marks.UNANSWERED_QUEUE_SQL`); None for an unknown task or one without a main session."""
     return cast(
         tuple[Any, ...] | None,
         connection.execute(
             "SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, s.id, s.device_id, s.state,"
-            f" {marks.OPEN_SQL}, t.moved_at FROM hub.task t JOIN hub.session s ON s.task_id = t.id"
-            " WHERE t.id = %s AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
-            (task_id,),
+            f" {marks.OPEN_SQL}, t.moved_at, t.move_after_turn IS NOT NULL, {marks.UNANSWERED_QUEUE_SQL}"
+            " FROM hub.task t JOIN hub.session s ON s.task_id = t.id"
+            " WHERE t.id = %(task)s AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
+            {"task": task_id, "since": now - marks.MOVE_COOLDOWN},
         ).fetchone(),
     )
+
+
+def _flagged(connection: Connection, task_id: UUID) -> bool:
+    row = connection.execute("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", (task_id,)).fetchone()
+    return bool(cast(tuple[bool], row)[0])
 
 
 def consider(connection: Connection, item: Stuck, now: datetime, *, online: int, effects: Effects) -> str | None:
     """The rule for one stuck start (module docstring); the outcome recorded, None when the task is not the device's
     to move (closed, its newest main session elsewhere, ended or starting, or a mark open already)."""
-    row = _main(connection, item.task_id)
+    row = _main(connection, item.task_id, now)
     if row is None or row[4] == "closed" or str(row[7]) != item.device.device_id or row[8] not in WAITING or row[9]:
         return None
     task, session_id = TaskRow(*row[:6]), UUID(str(row[6]))
     need: int | None = None
+    flagged = False
     if rebalance.cooling(row[10], now):
         outcome = MOVED_LATELY
+    elif row[12]:  # its last request went unanswered (a runner without `queue_move`): no new one within the cooldown
+        outcome = HELD
     else:
         chosen = room.plan(connection, task, item.device, now, online)
         need = chosen.need_mib
@@ -129,26 +144,67 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
             outcome = MOVING
         else:
             outcome = HELD
+            # a turn it could not cut: the flag `move_after_turn` it set now moves the task right after the turn
+            # (`rebalance.prepare_after_turn`, `marks.QUEUE_FLAG_SQL`), so its row is written with the flag
+            flagged = not row[11] and _flagged(connection, task.id)
     target = marks.mark_of(connection, session_id).target if outcome == MOVING else None
-    written = record(connection, task, item, now, session_id=session_id, outcome=outcome, need_mib=need, target=target)
+    written = record(
+        connection,
+        task,
+        now,
+        device_id=item.device.device_id,
+        waited_s=item.waited_s,
+        session_id=session_id,
+        outcome=outcome,
+        need_mib=need,
+        target=target,
+        force=flagged,
+    )
     return outcome if written else None
+
+
+def after_turn_moving(
+    connection: Connection, task: TaskRow, session: Any, now: datetime, *, need_mib: int, target: str
+) -> None:
+    """The row `moving` of a release the end of a turn asks for a flag of this rule (`rebalance.after_turn`): the start
+    has waited since its newest `held` row the time since that row longer."""
+    row = connection.execute(
+        "SELECT (detail->>'waited_s')::bigint, at FROM hub.audit WHERE task_id = %s AND action = %s"
+        " AND detail->>'outcome' = %s ORDER BY seq DESC LIMIT 1",
+        (task.id, marks.QUEUE_WAIT, HELD),
+    ).fetchone()
+    held = cast(tuple[int, datetime], row)
+    record(
+        connection,
+        task,
+        now,
+        device_id=str(session.device_id),
+        waited_s=int(held[0]) + max(int((now - held[1]).total_seconds()), 0),
+        session_id=UUID(str(session.id)),
+        outcome=MOVING,
+        need_mib=need_mib,
+        target=target,
+    )
 
 
 def record(
     connection: Connection,
     task: TaskRow,
-    item: Stuck,
     now: datetime,
     *,
+    device_id: str,
+    waited_s: int,
     session_id: UUID,
     outcome: str,
     need_mib: int | None,
     target: str | None,
+    force: bool = False,
 ) -> bool:
     """The audit row `task.queue_wait` (module docstring): every `moving`; any other outcome once per task and outcome
-    within `marks.MOVE_COOLDOWN` (read under the audit lock, which every writer of the row holds). Whether it was
-    written."""
-    if outcome != MOVING:
+    within `marks.MOVE_COOLDOWN` (read under the audit lock, which every writer of the row holds), except the `held`
+    written with a flag `move_after_turn` this rule set (`force`: the row marks the flag, `marks.QUEUE_FLAG_SQL`).
+    Whether it was written."""
+    if outcome != MOVING and not force:
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         found = connection.execute(
             "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %s AND action = %s AND detail->>'outcome' = %s"
@@ -164,14 +220,14 @@ def record(
         task,
         now,
         detail={
-            "device": item.device.device_id,
-            "waited_s": item.waited_s,
+            "device": device_id,
+            "waited_s": waited_s,
             "outcome": outcome,
             "need_mib": need_mib,
             "to_device": target,
         },
         session_id=session_id,
-        device_id=UUID(item.device.device_id),
+        device_id=UUID(device_id),
     )
     return True
 
