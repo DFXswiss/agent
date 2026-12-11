@@ -46,6 +46,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.outbox.support import Outbox, item
+from tests.platform.hub.placement.test_placement import operator_choice
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 MIB = 1024 * 1024
@@ -636,7 +637,7 @@ def test_a_device_with_its_warning_on_or_without_a_fresh_score_is_no_room(moves:
 def test_a_task_chosen_onto_the_short_device_moves_like_any_other(moves: Moves) -> None:
     """Rule E-78 point 6: a device an operator chose binds nothing; the task leaves the short device."""
     task, session = moves.task()
-    moves.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", moves.short.id, task)
+    operator_choice(moves.desk, moves.fleet, task, moves.short.id)
     moves.make_short()
     with moves.desk.hub.pool.connection() as connection:
         assert marks.bound_to_device(connection, task, session) is None

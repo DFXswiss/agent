@@ -39,6 +39,16 @@ def grant_operator(desk: Desk, fleet: Fleet, user: Actor, role: str = "operator"
     fleet.platform.post({"type": "role_grant", "subject": user.id, "role": role})
 
 
+def operator_choice(desk: Desk, fleet: Fleet, task: str, device: str) -> None:
+    """The workgroup's writer, made a platform operator, chooses `device` for `task` (`PUT /v1/tasks/{task}/placement`:
+    the stored choice and its `task.placement` row, which `load.task_pin` reads)."""
+    grant_operator(desk, fleet, desk.scene.writer)
+    response = desk.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": device, "vm_id": None})
+    assert response.status_code == 200, response.text
+    with desk.hub.pool.connection() as connection:
+        assert load.task_pin(connection, task) == load.Pin(device)
+
+
 @pytest.fixture
 def operator(desk: Desk, fleet: Fleet) -> Desk:
     """The desk whose writer is also a platform operator (rule E-78 point 6)."""

@@ -340,16 +340,18 @@ def task_pin(connection: Connection, task_id: UUID | str) -> Pin | None:
     `POST /v1/tasks` that names a device) names the person who stored it, and that person holds the platform role
     `operator` now. A choice a member stored before rule E-78 (with the task's creation, which wrote no such row, or by
     a member's own `PUT`), or one of an operator whose role is revoked, counts as none (the stored row stays, KONZEPT
-    E-66). The role is read from `hub.platform_role`, as `agent_hub.platform.fleet.is_admin` does (that module imports
-    this one)."""
+    E-66). The role is the one that places by hand (`agent_hub.platform.pause.OPERATOR_ROLES`, checked by
+    `agent_hub.platform.fleet.is_admin`, imported here because that module imports this one)."""
+    from agent_hub.platform.fleet import is_admin  # noqa: PLC0415 - fleet imports this module
+    from agent_hub.platform.pause import OPERATOR_ROLES  # noqa: PLC0415 - pause imports fleet
+
     row = connection.execute(
-        "SELECT t.placement_device_id, t.placement_vm_id FROM hub.task t WHERE t.id = %s"
-        " AND EXISTS (SELECT 1 FROM hub.platform_role r WHERE r.role = 'operator' AND r.revoked_seq IS NULL"
-        " AND r.user_id = (SELECT a.actor_id FROM hub.audit a WHERE a.task_id = t.id"
-        " AND a.action = 'task.placement' AND a.result = 'ok' ORDER BY a.seq DESC LIMIT 1))",
+        "SELECT t.placement_device_id, t.placement_vm_id, (SELECT a.actor_id FROM hub.audit a WHERE a.task_id = t.id"
+        " AND a.action = 'task.placement' AND a.result = 'ok' ORDER BY a.seq DESC LIMIT 1) FROM hub.task t"
+        " WHERE t.id = %s",
         (task_id,),
     ).fetchone()
-    if row is None or row[0] is None:
+    if row is None or row[0] is None or row[2] is None or not is_admin(connection, row[2], OPERATOR_ROLES):
         return None
     return Pin(str(row[0]), None if row[1] is None else str(row[1]))
 

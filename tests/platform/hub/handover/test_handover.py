@@ -36,6 +36,7 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.outbox.support import Outbox, item, sample
+from tests.platform.hub.placement.test_placement import operator_choice
 from tests.platform.hub.tasks.support import Desk
 
 SHORT = {
@@ -941,7 +942,7 @@ def test_the_room_request_answers_like_the_handover_and_writes_nothing(scene: Sc
     assert room(device=scene.room).status_code == 403  # the session runs on S
     assert room(session_id=new_id()).status_code == 404
     scene.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", scene.short.id, task)
-    assert room().json() == {"room": True}  # a task placed on S by hand is handed over too (rule E-78 point 6)
+    assert room().json() == {"room": True}  # a stored choice binds nothing (an operator's: the test below)
     scene.desk.execute("UPDATE hub.task SET placement_device_id = NULL WHERE id = %s", task)
     scene.desk.execute("DELETE FROM hub.device_vm_queue WHERE device_id = %s", scene.short.id)
     assert room().json() == {"room": False}  # not short
@@ -962,7 +963,7 @@ def test_a_task_placed_on_the_short_device_by_hand_is_handed_over_as_well(scene:
     """Rule E-78 point 6: a device an operator chose for the task binds none of its work; its test run goes to the
     device with room like every other."""
     task, session = scene.session()
-    scene.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", scene.short.id, task)
+    operator_choice(scene.desk, scene.fleet, task, scene.short.id)
     assert scene.state(scene.short)["handover_room"] is True
     sealed = scene.copy(task, session)
     assert scene.check(session, sealed)[1]["target"] == scene.room.id
