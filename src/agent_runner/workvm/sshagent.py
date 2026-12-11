@@ -65,8 +65,8 @@ REFUSED_CODES = frozenset(
 """The codes of a refusal of the hub (`item.ask`) or of an answer the device cannot carry out: the key is dropped. Any
 other code (the hub not reached) only closes that connection."""
 MAX_CHANNELS = 64
-"""The agent connections of one job open at once (an answer bound); a further one is closed at once, without asking
-the hub, until one of them ends."""
+"""The agent connections of one job open at once (a concurrency bound, reason rate); a further one is closed at once,
+without asking the hub, until one of them ends."""
 MAX_PER_VM = 8
 """The forwardings running at once in one VM (a bound of the device's own relay processes); a further job with SSH keys
 is refused before the hub is asked (`manager.SSH_FULL`)."""

@@ -1748,7 +1748,7 @@
    "MAX_SESSION_ID": "size"
   },
   "src/agent_runner/workvm/sshagent.py": {
-   "MAX_CHANNELS": "answer",
+   "MAX_CHANNELS": "rate",
    "MAX_PER_VM": "rate"
   },
   "src/agent_runner/github/approval_gate.py": {
