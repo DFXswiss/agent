@@ -12,12 +12,13 @@ account has one. This module does that sign-in on the owner's computer, never in
 for a code (`send_code_request`), reads the code from the next line and signs in; when Telegram asks for the two-step
 password (`SessionPasswordNeededError`) it reads it from the next line. A prompt for each line goes to stderr; nothing
 it reads is printed, logged or put into an error. The client is the sign-in client of the executor's code
-(`agent_runner.vaultuse.telegram.new_client`, the same pinned library; one more attempt per request, so it follows
-Telegram to the account's home data centre - `PHONE_MIGRATE_<dc>` at the code request, `USER_MIGRATE_<dc>` at the
-sign-in - and asks there again), against Telegram's default data centre (the library's) or the one
-`AGENT_PLATFORM_TELEGRAM_DC` names (`<dc>:<IPv4 address>:<port>`, for a test server). The answer is the item's three
-fields; the session text is the client's own StringSession form - with the home data centre the sign-in ended at -,
-which `vault` checks against the item's contract before it seals it.
+(`agent_runner.vaultuse.telegram.new_client`, the same pinned library; one more attempt per request, so at the code
+request it follows Telegram's `PHONE_MIGRATE_<dc>` to the account's home data centre and asks for the code there again;
+a move at the code or password step ends with the `telegram_refused` `code` refusal - the code belongs to the data
+centre that sent it - and the owner starts the sign-in again), against Telegram's default data centre (the
+library's) or the one `AGENT_PLATFORM_TELEGRAM_DC` names (`<dc>:<IPv4 address>:<port>`, for a test server). The answer
+is the item's three fields; the session text is the client's own StringSession form - with the home data centre the
+sign-in ended at -, which `vault` checks against the item's contract before it seals it.
 
 Failures (`PlatformError`): a line of the wrong form - `invalid_argument` with `reason` `api_id`, `api_hash`, `phone`,
 `code`, `password` or `dc`; Telegram's refusal - `telegram_refused` with `reason` `code` (a wrong or expired code),

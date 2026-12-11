@@ -219,14 +219,16 @@ def executor_client(session: StringSession, api_id: int, api_hash: str) -> Teleg
 
 
 SIGN_IN_OPTIONS: Mapping[str, Any] = {**CLIENT_OPTIONS, "request_retries": 1}
-"""The options of the sign-in client: the executor's, with one more attempt of a request - the library moves to the
-data centre Telegram names (`PHONE_MIGRATE_<dc>` for a number registered at another one, `USER_MIGRATE_<dc>` at the
-code or the password) and sends the request there again, which it does only within a request's attempts."""
+"""The options of the sign-in client: the executor's, with one more attempt of a request - at the code request
+(`auth.sendCode`) the library moves to the data centre Telegram names (`PHONE_MIGRATE_<dc>` for a number registered at
+another one) and asks for the code there again, which it does only within a request's attempts. A move at the code or
+the password step is not followed to a result: the code belongs to the data centre that sent it, so the sign-in ends
+with the refusal of a wrong or expired code and the owner starts it again."""
 
 
 def new_client(session: StringSession, api_id: int, api_hash: str) -> TelegramClient:
     """The agent tool's sign-in client on the owner's computer (`agent_platform.telegramlogin`): `SIGN_IN_OPTIONS`, so
-    it follows the moves between data centres a sign-in needs, and a class of its own, so the data centres it reads
+    it follows a move at the code request (`PHONE_MIGRATE_<dc>`), and a class of its own, so the data centres it reads
     from Telegram's configuration are its own (the library keeps them on the class)."""
     own = type("SignInClient", (TelegramClient,), {"_config": None, "_cdn_config": None})
     return own(session, api_id, api_hash, **SIGN_IN_OPTIONS)
