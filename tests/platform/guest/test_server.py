@@ -720,6 +720,7 @@ def test_guest_imports_only_the_standard_library(repo_root: Path) -> None:
     library (``tests/platform/test_import_boundaries.py`` holds the same rule for the whole repository)."""
     allowed = set(sys.stdlib_module_names) | {"agent_guest", "__future__"}
     exception = [
+        "bootkey.py: cryptography",
         "bootkey.py: cryptography.exceptions",
         "bootkey.py: cryptography.hazmat.primitives",
         "bootkey.py: cryptography.hazmat.primitives.asymmetric.x25519",

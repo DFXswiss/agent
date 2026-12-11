@@ -13,7 +13,6 @@ from typing import Any
 
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.prompts.resume import RESUMED, Resumer
-from agent_runner.sessions import bootkey
 
 from ..reconcile.rig import Rig
 from .kit import PKit, run, setup
@@ -92,9 +91,8 @@ def test_a_resume_whose_answer_names_an_unreadable_key_fails(rig: Rig) -> None:
         assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == "sandbox_failed"
         session = await pk.session(sid)
         assert (session.state, session.boot_key) == ("failed", None)
-        details = bootkey.DETAILS
-        line = f"resume_failed session_id={sid} reason=sandbox_failed step={details['step']}"
-        assert any(line in text and "guest_error=boot_key_invalid" in text for text in pk.kit.lines), pk.kit.lines
+        line = f"resume_failed session_id={sid} reason=sandbox_failed step=create_session guest_error=guest_protocol"
+        assert any(line in text for text in pk.kit.lines), pk.kit.lines
         assert "put_credential" not in pk.guest.names()
         assert ("control", (sid, "stop")) in pk.guest.calls
 

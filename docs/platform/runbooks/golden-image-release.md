@@ -65,7 +65,7 @@ device after that release (all read-only):
    limactl shell <vm> systemctl is-active agent-guest-control                  # active
    ```
 
-   A control process that cannot load the library does not start and logs `agent-guest-control: bootkey_unavailable
+   A control process that cannot load the library from that directory does not start and logs `agent-guest-control: bootkey_unavailable
    /opt/agent-guest/crypto` (`journalctl -u agent-guest-control`); the VM then answers no health check, so no session
    starts on it, and the remedy is a rebuilt golden (the build's own check of step 1 keeps such a golden from
    becoming `ready`).

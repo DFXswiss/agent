@@ -15,13 +15,15 @@ that imports pyca ``cryptography``, and only inside its functions, so every othe
 API process, the agent tool, the sandbox helpers) stays without it. The golden unpacks the wheels pinned in
 ``images/versions.json`` into ``/opt/agent-guest/crypto`` (``AGENT_GUEST_CRYPTO_LIB``), owned by root with mode
 ``0700``: the control process runs as root and reads it, the API process (``platform``) and the session accounts do
-not. A control process that cannot load the library does not start (``bootkey_unavailable``): there is no guest of
-this stand without a boot key.
+not. A control process that cannot load the library from exactly that directory does not start
+(``bootkey_unavailable``) - also when another copy of the library is importable: there is no guest of this stand
+without a boot key and none that takes its cryptography from elsewhere.
 """
 
 from __future__ import annotations
 
 import base64
+import os
 import sys
 from typing import Any
 
@@ -41,17 +43,26 @@ class BootKeyError(Exception):
 
 
 def _library(path: str) -> tuple[Any, Any, type[Exception]]:
-    """pyca's HPKE module, its X25519 private key class and the error of a failed open, with ``path`` first on the
-    import path."""
+    """pyca's HPKE module, its X25519 private key class and the error of a failed open, loaded from ``path``, which
+    comes first on the import path (``bootkey_unavailable`` when it does not load or loaded from elsewhere)."""
     if path not in sys.path:
         sys.path.insert(0, path)
     # inside the function on purpose: only the control process, which makes a boot key, ever loads the library
     try:
+        import cryptography  # noqa: PLC0415
         from cryptography.exceptions import InvalidTag  # noqa: PLC0415
         from cryptography.hazmat.primitives import hpke  # noqa: PLC0415
         from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey  # noqa: PLC0415
     except ImportError:
         raise BootKeyError("bootkey_unavailable") from None
+    # the library that loaded is the one of `path` and no other copy the interpreter happens to find (a system
+    # package, a copy loaded earlier): another one is as good as none
+    try:
+        pinned = os.path.samefile(os.path.join(path, "cryptography", "__init__.py"), str(cryptography.__file__))
+    except OSError:
+        pinned = False
+    if not pinned:
+        raise BootKeyError("bootkey_unavailable")
     return hpke, X25519PrivateKey, InvalidTag
 
 

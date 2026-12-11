@@ -8,6 +8,7 @@ start.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 from collections.abc import Iterator
@@ -24,6 +25,7 @@ from agent_guest.control import ControlContext, ControlService, StartupError
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_decode
+from tests.platform.guest import cryptolib
 from tests.platform.guest.conftest import FakeClock
 
 INFO = b"agent.dfx.swiss/v1/test-item\x00"
@@ -32,8 +34,8 @@ SUITE = pyca_hpke.Suite(pyca_hpke.KEM.X25519, pyca_hpke.KDF.HKDF_SHA256, pyca_hp
 
 @pytest.fixture
 def library(tmp_path: Path) -> Iterator[str]:
-    """A library path of this test only, taken off the import path afterwards."""
-    path = str(tmp_path / "crypto")
+    """A library directory of this test only (``cryptolib.library``), taken off the import path afterwards."""
+    path = cryptolib.library(tmp_path / "crypto")
     yield path
     while path in sys.path:
         sys.path.remove(path)
@@ -111,6 +113,36 @@ def test_without_the_library_there_is_no_boot_key(library: str, monkeypatch: pyt
     assert error.value.code == "bootkey_unavailable"
 
 
+def unavailable(path: Path) -> None:
+    try:
+        with pytest.raises(bootkey.BootKeyError) as error:
+            bootkey.create(str(path))
+        assert error.value.code == "bootkey_unavailable"
+    finally:
+        while str(path) in sys.path:
+            sys.path.remove(str(path))
+
+
+def test_a_library_that_is_importable_from_elsewhere_is_no_library(tmp_path: Path) -> None:
+    """The interpreter of this test can import ``cryptography`` (the tests above do): a control process must not
+    take that copy when its configured directory is missing, empty or holds another one - it has no boot key then."""
+    assert importlib.util.find_spec("cryptography") is not None
+    unavailable(tmp_path / "missing")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    unavailable(empty)
+    # a directory with a package of that name that is not the loaded one
+    other = tmp_path / "other"
+    (other / "cryptography").mkdir(parents=True)
+    (other / "cryptography" / "__init__.py").write_text("", encoding="utf-8")
+    unavailable(other)
+    # a file where the package's directory should be
+    odd = tmp_path / "odd"
+    odd.mkdir()
+    (odd / "cryptography").write_text("", encoding="utf-8")
+    unavailable(odd)
+
+
 def test_the_library_path_is_a_setting_with_the_goldens_default() -> None:
     assert load_config({}).crypto_lib == "/opt/agent-guest/crypto"
     assert load_config({"AGENT_GUEST_CRYPTO_LIB": "/srv/lib"}).crypto_lib == "/srv/lib"
@@ -125,7 +157,7 @@ def test_the_control_process_holds_one_key_it_can_open_items_with(
 ) -> None:
     key = context.boot_key
     assert isinstance(key, bootkey.BootKey)
-    assert sys.path[0] == guest_config.crypto_lib
+    assert guest_config.crypto_lib in sys.path
     assert key.open(INFO, hpke.seal(b64u_decode(key.public_text, 32), INFO, b"for this guest")) == b"for this guest"
 
 
@@ -141,10 +173,9 @@ def test_a_restarted_control_process_has_a_new_key(guest_config: GuestConfig, cl
     assert keys[0] != keys[1]
 
 
-def test_a_control_process_without_the_library_does_not_start(
-    guest_config: GuestConfig, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(sys.modules, "cryptography.hazmat.primitives.asymmetric.x25519", None)
+def test_a_control_process_without_the_library_does_not_start(guest_config: GuestConfig, clock: FakeClock) -> None:
+    """Nothing is patched: ``cryptography`` is importable in this process, and the control process still refuses to
+    start, because the library is not at its configured path."""
     config = replace(guest_config, crypto_lib="/nonexistent/agent-guest/crypto")
     service = ControlService(config, clock)
     try:

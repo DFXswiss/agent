@@ -695,7 +695,8 @@ carries it, cannot open it (`agent_guest.bootkey`):
 - **Library.** The guest's control process loads pyca `cryptography` for it - the wheel pinned in
   `images/versions.json`, unpacked into `/opt/agent-guest/crypto`, owned by root with no access for group or others
   ([key model](../key-model.md) KM-37); no other part of the guest loads it, and a control process that cannot load
-  it does not start.
+  it from that directory - a missing directory, or another copy the interpreter finds first or instead - does not
+  start.
 - **Not authenticated.** HPKE base mode lets anyone seal to the key, and the public key reaches the sender through
   the runner: a runner whose host is compromised can name a key of its own instead (the residual of ADR-538 §8).
   What an item authorizes is therefore decided by its own content and its sender's signature, never by the fact

@@ -66,7 +66,7 @@ from psycopg_pool import PoolTimeout
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
-from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
+from agent_runner.guestlink.errors import GuestError, GuestProtocolError, GuestRefused, GuestUnreachable
 from agent_runner.model import access, ordered, selection
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
@@ -140,11 +140,13 @@ class StartFailed(Exception):
 
 def boot_key(answer: Mapping[str, Any]) -> str | None:
     """The boot key the guest named in its session start answer, None for a guest without one (ADR-538 section 4:
-    its session keeps the former path); an answer whose key cannot be read fails the start (`bootkey.DETAILS`)."""
+    its session keeps the former path). An answer whose key cannot be read is not the documented answer: the start
+    fails as for every other answer of that kind, `sandbox_failed` with the details of `guest_protocol`."""
     try:
         return bootkey.reported(answer)
     except bootkey.Unreadable:
-        raise StartFailed("sandbox_failed", dict(bootkey.DETAILS)) from None
+        details = failure.guest_details("create_session", GuestProtocolError("sessions"))
+        raise StartFailed("sandbox_failed", details) from None
 
 
 class OrderPending(Exception):
@@ -384,6 +386,9 @@ class Starter:
             env.line(f"start_restart_failed session_id={sid} code={exc.code}")
             return False
         await stop_guest(env, sid, old)
+        # the boot key the guest of the old VM reported is not the one of the guest this start goes to (ADR-538
+        # section 3): none is known until the new guest's answer names one, also when this attempt fails before it
+        await self._set(sid, boot_key=None)
         try:
             async with await self._client(row) as guest:
                 await self._check_guest(guest, desired)

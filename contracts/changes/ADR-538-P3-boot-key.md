@@ -23,11 +23,13 @@ Producer: the guest's control process; consumer: the runner.
 
 - The runner keeps the key of the newest start or resume of a session in `runner.session.boot_key` (runner migration
   `20261211140332_session_boot_key`; 02-data-model.md) and opens nothing with it. A `boot_key` that is no base64url
-  text of 32 bytes fails the start with `sandbox_failed` and the details `{step: "create_session", guest_error:
-  "boot_key_invalid", guest_status: 200, cause}` (the `details` of `events/session.status`, unchanged in form).
+  text of 32 bytes is not the documented answer: the start fails with `sandbox_failed` and the details of every such
+  answer, `{step: "create_session", guest_error: "guest_protocol", guest_status: null, cause}` (the `details` of
+  `events/session.status`, unchanged in form and in its codes).
 - The guest setting `AGENT_GUEST_CRYPTO_LIB` (default `/opt/agent-guest/crypto`): where the control process loads
   pyca `cryptography` from; the golden installs the wheels pinned in `images/versions.json` there for root alone
-  (key-model.md KM-37). A control process that cannot load it ends with `bootkey_unavailable <path>`.
+  (key-model.md KM-37). A control process that cannot load it from exactly that directory ends with
+  `bootkey_unavailable <path>`.
 - An item sealed to the boot key is the HPKE single-shot seal of 04-crypto.md section 1, `enc(32) || ct`; the guest's
   codes for a failed open are `hpke_short` and `decrypt_failed`. No endpoint takes such an item yet.
 

@@ -197,7 +197,7 @@ src/agent_runner/              host daemon and CLI `agent-runner`
   vm/ (lima, golden, pool) guestlink/ (control client) sessions/ operations/ github/ credentials/
   model/ (credential selection, quota polling) login/ (setup-token relay, mailbox automation)
   metrics/ service/ (launchd) cli.py
-src/agent_guest/               in-VM agent, stdlib only
+src/agent_guest/               in-VM agent, stdlib only (bootkey.py: pinned cryptography, section 4)
   server.py (127.0.0.1:7700: /mcp /hooks /model) control.py (unix socket API) journal.py policy.py
   mcp.py gateway.py sessions.py sandbox/ (landlock.py, unit.py) recorder.py transcript.py
 src/agent_doubles/             model/, github/, mail/, login_cli/ (stdlib only)

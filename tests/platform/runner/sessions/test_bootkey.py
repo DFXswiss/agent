@@ -17,7 +17,8 @@ import psycopg
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.sessions import bootkey
+from agent_runner.guestlink.errors import GuestProtocolError, GuestUnreachable
+from agent_runner.sessions import bootkey, failure
 from agent_runner.sessions.start import Starter, StartFailed, boot_key
 
 from ..reconcile.rig import Rig, standard_world
@@ -27,6 +28,9 @@ CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 ANSWER = "guest/sessions-create.response.json"
 KEY = base64.urlsafe_b64encode(bytes(range(32))).rstrip(b"=").decode("ascii")
 OTHER = base64.urlsafe_b64encode(bytes(range(32, 64))).rstrip(b"=").decode("ascii")
+PROTOCOL = failure.guest_details("create_session", GuestProtocolError("sessions"))
+"""The details of an answer that is not the documented one: an unreadable boot key is such an answer and gets no
+code of its own."""
 UNREADABLE = [
     None,
     7,
@@ -80,7 +84,7 @@ def test_a_key_that_is_no_x25519_public_key_is_unreadable(value: object) -> None
     with pytest.raises(StartFailed) as failed:
         boot_key(answer)
     assert failed.value.reason == "sandbox_failed"
-    assert failed.value.details == dict(bootkey.DETAILS)
+    assert failed.value.details == PROTOCOL
 
 
 def test_the_contract_refuses_what_the_runner_refuses() -> None:
@@ -122,7 +126,7 @@ def test_a_start_whose_answer_names_an_unreadable_key_fails_and_stops_the_guest_
         sid = session_id()
         local = await found.stored(sid)
         assert (local.state, local.boot_key) == ("failed", None)
-        line = f"start_failed session_id={sid} reason=sandbox_failed step=create_session guest_error=boot_key_invalid"
+        line = f"start_failed session_id={sid} reason=sandbox_failed step=create_session guest_error=guest_protocol"
         assert any(line in text for text in found.lines), found.lines
         # the credential never reaches a guest whose answer was refused, and its session is stopped
         assert "put_credential" not in found.guest.names()
@@ -156,6 +160,45 @@ def test_a_start_set_up_again_with_an_unreadable_key_fails_that_attempt(rig: Rig
         assert not await Starter(found.session_env).restart(await found.stored(sid), desired())
         assert f"runner.session start_restart_failed session_id={sid} code=sandbox_failed" in found.lines
         assert "put_credential" not in found.guest.names()
+
+    run(rig, body)
+
+
+def test_a_start_set_up_again_drops_the_former_key_before_its_request(rig: Rig) -> None:
+    """The row never names the old VM's key for the guest of the new VM: when the request of the start set up again
+    is lost, no key is known - not the former one."""
+
+    async def lost(env: Any) -> None:
+        found = await starting(env, {"state": "sandbox_ready", "boot_key": KEY})
+        sid = session_id()
+        found.guest.fail["create_session"] = GuestUnreachable("sessions")
+        assert not await Starter(found.session_env).restart(await found.stored(sid), desired())
+        assert "create_session" in found.guest.names()
+        assert (await found.stored(sid)).boot_key is None
+
+    run(rig, lost)
+
+
+def test_a_start_set_up_again_on_a_guest_that_is_not_healthy_knows_no_key(rig: Rig) -> None:
+    async def unhealthy(env: Any) -> None:
+        found = await starting(env, {"state": "sandbox_ready", "boot_key": KEY})
+        sid = session_id()
+        found.guest.fail["health"] = GuestUnreachable("health")
+        assert not await Starter(found.session_env).restart(await found.stored(sid), desired())
+        assert "create_session" not in found.guest.names()
+        assert (await found.stored(sid)).boot_key is None
+
+    run(rig, unhealthy)
+
+
+def test_a_start_that_cannot_be_set_up_again_keeps_its_key(rig: Rig) -> None:
+    """A session that stays on its VM (no other VM for it) keeps the key of that VM's guest."""
+
+    async def body(env: Any) -> None:
+        found = await starting(env, {"state": "sandbox_ready", "boot_key": KEY})
+        sid = session_id()
+        assert not await Starter(found.session_env).restart(await found.stored(sid), desired(vm_dedicated=True))
+        assert (await found.stored(sid)).boot_key == KEY
 
     run(rig, body)
 

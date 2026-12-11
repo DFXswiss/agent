@@ -7,11 +7,13 @@ opens nothing with it. A guest of a golden before P3 names no key, and its sessi
 section 4): the runner sees that from the answer and from nothing else.
 
 - `reported(answer)`: the public key of an answer, as the base64url text the guest sent (43 characters, 32 bytes),
-  or None for a guest without one. A value that is no such key is `Unreadable`: the start fails `sandbox_failed`
-  with `DETAILS` instead of going on as if the guest had none.
+  or None for a guest without one. A value that is no such key is `Unreadable`: the answer is not the documented
+  one, so the start fails `sandbox_failed` with the details of a `guest_protocol` error (`sessions.start.boot_key`)
+  instead of going on as if the guest had none.
 - `runner.session.boot_key` (migration `20261211140332_session_boot_key`) keeps what the newest start or resume of
-  the session reported, NULL for a guest without a key and until the answer is there. It is the key of that start of
-  the guest's control process; a later start of the session replaces it.
+  the session reported, NULL for a guest without a key and until the answer is there: a start set up again on another
+  VM and a resume drop the former key before their request goes out. It is the key of that start of the guest's
+  control process; a later start of the session replaces it.
 
 Nothing uses the key yet: the central model relay (ADR-538 section 3) reads it from the row when it is built.
 """
@@ -27,13 +29,6 @@ from agent_runner.crypto.errors import CryptoError
 FIELD = "boot_key"
 KEY_BYTES = 32
 """An X25519 public key."""
-DETAILS: Mapping[str, object] = {
-    "step": "create_session",
-    "guest_error": "boot_key_invalid",
-    "guest_status": 200,
-    "cause": "The VM answered the session request with a boot key that is no X25519 public key.",
-}
-"""The `details` of a start whose answer names an unreadable boot key (`sessions.failure`)."""
 
 
 class Unreadable(Exception):

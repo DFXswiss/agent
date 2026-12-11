@@ -1441,8 +1441,10 @@ once more into `/opt/agent-guest/crypto` (`AGENT_GUEST_CRYPTO_LIB`), owned by ro
 the guest agent has no system account besides root (its control process) and `platform` (its API process), and of
 the two only root needs the library, so neither `platform` nor `agent-orch` nor a session account can import it from
 there or read it; the build fails when the key cannot be made with exactly that copy or when one of these accounts
-reaches the directory (`images/provision/install.sh`). A control process that cannot load the library does not start
-(`agent-guest-control: bootkey_unavailable <path>`). A restart of the control process draws a new key: the public key
+reaches the directory (`images/provision/install.sh`). A control process that cannot load the library from exactly
+that directory does not start (`agent-guest-control: bootkey_unavailable <path>`) - also when the interpreter finds
+another copy elsewhere, for example a system package: the loaded library must be the file at
+`<path>/cryptography/__init__.py`. A restart of the control process draws a new key: the public key
 a running session's start reported is then stale until the session's next start or resume names the new one. Nothing
 is sealed to the boot key yet; the central model relay (ADR-538 §3) is its first user.
 
@@ -1645,12 +1647,14 @@ Each transition carries the device timestamp; the hub stores its receive time.
 **Boot key of the guest** ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §3 and §4, step P3). The answer of step 4
 names the guest's public boot key (`boot_key`, §5.1), and the runner keeps it with the session
 (`runner.session.boot_key`, `sessions.bootkey`): at a start, at a start set up again on another VM and at a resume
-(§6.3), each time replacing what the former start reported - a resume drops the former key before its request goes
-out, so a resume whose answer was lost (`id_conflict`) knows none. A guest of a golden before the guest change
+(§6.3), each time replacing what the former start reported - a start set up again and a resume drop the former key
+before their request goes out, so the row never names the key of another guest, and a resume whose answer was lost
+(`id_conflict`) knows none. A guest of a golden before the guest change
 `ADR-538-P3-boot-key` names no key: the column stays NULL and the session takes the former path, which is how the
 runner tells the two apart - from the answer and from nothing else. A `boot_key` that is no X25519 public key (32
-bytes as b64u) fails the start `sandbox_failed` with the details `step` `create_session`, `guest_error`
-`boot_key_invalid`; the runner never treats it as "no key". The runner holds only the public key and opens nothing
+bytes as b64u) is not the documented answer: the start fails `sandbox_failed` with the details `step`
+`create_session`, `guest_error` `guest_protocol`, as for every answer of that kind; the runner never treats it as
+"no key". The runner holds only the public key and opens nothing
 with it; nothing reads the column yet (the central model relay of ADR-538 §3 will).
 
 ### 6.2 Prompt delivery (follow-up)

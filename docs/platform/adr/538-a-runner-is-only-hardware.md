@@ -145,6 +145,12 @@ sentence names devices of an organization itself, that sentence holds.
   guest has no cryptography library at all") and its import-boundary test
   (`tests/platform/test_import_boundaries.py::test_guest_and_doubles_use_the_standard_library_only`) change with P3
   to name this exception, as they name KM-41's; the boot key never leaves the guest agent's memory.
+  (Note of step P3, part 1, as built: the guest agent has no system account of its own - its control process, which
+  holds the boot key, runs as root, its API process as `platform` -, so "its own system account" is root: the wheel
+  is root's with no access for group or others, and `platform` cannot read it either. "The current boot" is the
+  current start of the control process: the key is in that process' memory only, so a restart of the process within
+  one boot of the VM draws a new one. A second test holds the stdlib-only rule and names the exception as well,
+  `tests/platform/guest/test_server.py::test_guest_imports_only_the_standard_library`. Section 7, step P3.)
 - The relay checks the grant, picks the access (own subscription, API key, operator pool, platform key – the order of
   §10.1), injects the provider credential, streams the answer unchanged and reads usage, refusals and exhaustion from
   it. (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §9, 2026-12-08, rule E-73: the
@@ -602,7 +608,8 @@ path is removed only after every running session moved over by itself.
 
 - *Compromised guest* (from P7): it reads what its own sessions read anyway, with their session keys (section 4a) -
   no workgroup or organization key, no other session's content, no credential and no session grant of another VM;
-  the keys live in memory for the boot. Before P7 the guest holds no key (B4). Exception (KM-41, as KM-37 states it):
+  the keys live in memory for the boot. Before P7 the guest holds no key (B4) - from step P3 none but its boot key
+  (section 3), which is no scope key and opens only what is sealed to this guest. Exception (KM-41, as KM-37 states it):
   the guest of a hosted orchestrator holds the agent's own key pair in memory, which opens what the agent's user can
   read - that user's `CK`, every scope of the user and every credential record of the user (KM-40). This is the same
   residual as for a compromised runner host below, with the same remedy (a new pairing of the orchestrator, the old
