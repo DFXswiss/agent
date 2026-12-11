@@ -102,6 +102,8 @@ class FakeBot:
     sent: list[tuple[int, str]] = field(default_factory=list)
     modes: list[str | None] = field(default_factory=list)
     """The `parse_mode` of every text in `sent` (None: plain text)."""
+    replies: list[Json | None] = field(default_factory=list)
+    """The `reply_parameters` of every text in `sent` (None: a text that replies to no message)."""
     actions: list[tuple[int, str]] = field(default_factory=list)
     """Every `sendChatAction` Telegram took: `(chat_id, action)`."""
     reactions: list[tuple[int, int, str | None]] = field(default_factory=list)
@@ -201,6 +203,7 @@ def _send_message(found: FakeBot, params: Json) -> httpx.Response:
         return refusal(400, "Bad Request: message is too long")
     found.sent.append((params["chat_id"], text))
     found.modes.append(params.get("parse_mode"))
+    found.replies.append(params.get("reply_parameters"))
     return ok({"message_id": len(found.sent), "chat": {"id": params["chat_id"]}})
 
 

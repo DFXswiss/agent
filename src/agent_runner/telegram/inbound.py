@@ -543,13 +543,16 @@ def log_line(context: Any, text: str) -> None:
     context.log.flush()
 
 
-async def send_fixed(context: Any, owner: str, client: TelegramClient, chat_id: int, text: str) -> str:
+async def send_fixed(
+    context: Any, owner: str, client: TelegramClient, chat_id: int, text: str, *, reply_to: int = 0
+) -> str:
     """One fixed text (module docstring): `SENT` when Telegram took it; `LATER` when it refused it for the bot's pause
     (a `429`, or the pause of one, which raises before any request) - nothing was delivered, and the caller keeps the
     text for a later pass; `DROPPED` for any other failure, which is not tried again (a timeout or a server error may
-    have delivered it; a `403` counts a blocked chat). Every failure is logged; a `401` raises `Revoked`."""
+    have delivered it; a `403` counts a blocked chat). Every failure is logged; a `401` raises `Revoked`. With
+    `reply_to` the text replies to that message of the chat (`client.send_message`)."""
     try:
-        await client.send_message(chat_id, text)
+        await client.send_message(chat_id, text, reply_to=reply_to)
     except TelegramError as error:
         if error.kind == "unauthorized":
             raise Revoked from None
@@ -581,12 +584,17 @@ async def _fixed(item: _Item, state: str, text: str, *, unknown: bool, owed: str
     While the bot's pause holds, nothing is stored and the update is kept (`_keep`); a text Telegram did not take for a
     pause (`LATER`: a `429`, or a pause the mirror set after the check - nothing was delivered) keeps it as well. A kept
     update is offered again after the pause and its text sent then: at most once, and none lost to a pause. `unknown`
-    stays on the kept row (the "may not have arrived" text), and so does `owed` (the text a kept `/start` is owed)."""
+    stays on the kept row (the "may not have arrived" text), and so does `owed` (the text a kept `/start` is owed).
+    The text of a prompt or a voice message replies to its message (`Verdict.message_id`): a text kept for minutes ends
+    after later ones were sent, and the person sees which one it concerns (production 2026-12-11: the "not delivered"
+    of a text held since 15:28 was taken for the answer to the text of 15:34)."""
     if item.client.paused() > 0:
         return await _keep(item, unknown=unknown, owed=owed)
     await _mark(item.context, item.owner, item.update_id, state)
     try:
-        outcome = await send_fixed(item.context, item.owner, item.client, item.verdict.chat_id, text)
+        outcome = await send_fixed(
+            item.context, item.owner, item.client, item.verdict.chat_id, text, reply_to=item.verdict.message_id
+        )
     except Revoked:
         # Telegram refused the token (`401`): nothing was delivered, so the update is kept as it was before (not settled
         # without its text) for the bot's next token, and the bridge sets `token_revoked`
@@ -703,7 +711,7 @@ async def _prompt(item: _Item) -> bool:
     """Hand a prompt to the orchestrator's session, or answer or keep it by the session's state (module docstring)."""
     deliverer = deliverer_for(item.context)
     if deliverer is None:
-        return await _hold(item)
+        return await _hold(item, reason="no_deliverer")
     async with deliverer.env.transaction() as conn:
         current = await records.get(conn, item.poll.session_id)
         pairing = await orchestrator_store.get(conn, item.poll.session_id)
@@ -713,9 +721,11 @@ async def _prompt(item: _Item) -> bool:
     if waiting is not None:
         return waiting
     row = await vm_running(deliverer.env, current)
+    if row is None:
+        return await _hold(item, reason="vm_not_running")
     change = GUEST if item.verdict.voice is None else VOICE_GUEST
-    if row is None or not await guest_features.current_guest(item.context.pool, current.vm_id, change):
-        return await _hold(item)
+    if not await guest_features.current_guest(item.context.pool, current.vm_id, change):
+        return await _hold(item, reason="older_guest")
     return await _hand_over(item, deliverer.env, row)
 
 
@@ -728,9 +738,11 @@ async def _not_ready(
     meanwhile."""
     if current.state in RESUMABLE:
         await _resume(item, deliverer)
-        return await _hold(item)
-    if current.state not in RUNNING or pairing is None:  # starting: its orchestrator's keys are not registered yet
-        return await _hold(item)
+        return await _hold(item, reason=f"session_{current.state}")
+    if current.state not in RUNNING:  # starting
+        return await _hold(item, reason=f"session_{current.state}")
+    if pairing is None:  # its orchestrator's keys are not registered yet
+        return await _hold(item, reason="no_pairing")
     if pairing.state not in orchestrator_store.RELAYING:  # the orchestrator was revoked while the session goes on
         return await _final(item, texts.NOT_RUNNING)
     return None
@@ -796,10 +808,10 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
         return await _refused(item, refused, waiting)
     except (GuestError, RunnerError) as error:
         log_line(item.context, f"deliver_unknown owner={item.owner} error={type(error).__name__}")
-        return await _hold_handed(item, unknown=True)
+        return await _hold_handed(item, unknown=True, reason="deliver_unknown")
     except Exception as exc:  # an outcome nobody can tell: handed over again with the same event ID
         log_line(item.context, f"deliver_error owner={item.owner} error={type(exc).__name__}")
-        return await _hold_handed(item, unknown=True)
+        return await _hold_handed(item, unknown=True, reason="deliver_error")
     await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
     await receipts.mark(item.context, item.owner, item.client, item.verdict.chat_id, item.verdict.message_id)
     return True
@@ -924,15 +936,23 @@ async def _hold_voice(
     return await _keep(item, unknown=unknown)
 
 
-async def _hold_handed(item: _Item, *, unknown: bool = False) -> bool:
+async def _hold_handed(item: _Item, *, reason: str, unknown: bool = False) -> bool:
     """Keep an update after its hand-over (`_hold`): a voice message - downloaded for that hand-over - is held as any
     other update, by `MAX_HOLDS`, but neither downloaded nor handed over again before `VOICE_HOLD_S` (`_hold_voice`),
     so up to 20 MiB are not downloaded every `bridge.HOLD_S`: after a refusal of `KEEP` and an outcome nobody can tell
     (`unknown`). (The guest's `TRANSCRIBER_UNAVAILABLE` is held by `_hold_voice` directly, with its count in a row,
-    `_refused`.)"""
+    `_refused`.) `reason` goes into the log line of the hold (`_held`)."""
     if item.verdict.voice is not None:
+        _held(item, reason)
         return await _hold_voice(item, unknown=unknown, spaced=True)
-    return await _hold(item, unknown=unknown)
+    return await _hold(item, unknown=unknown, reason=reason)
+
+
+def _refusal_reason(refused: GuestRefused) -> str:
+    """The guest's refusal as a hold reason of the log (`guest_<error>`, with `_<cause>` when it names one); both are
+    codes `GuestRefused` checked (anything else is `unknown` or no cause), so a guest writes nothing else into the
+    log."""
+    return f"guest_{refused.error}" + ("" if refused.cause is None else f"_{refused.cause}")
 
 
 async def _final_handed(item: _Item, text: str) -> bool:
@@ -953,13 +973,14 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
         await receipts.mark(item.context, item.owner, item.client, item.verdict.chat_id, item.verdict.message_id)
         return True
     if refused.error in KEEP:
-        return await _hold_handed(item)
+        return await _hold_handed(item, reason=_refusal_reason(refused))
     voice = item.verdict.voice is not None
     if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
         return await _unavailable(item, former)
     if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
+        _settled_line(item, "not_delivered", _refusal_reason(refused))
         return await _final_handed(item, REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED))
-    return await _hold_handed(item, unknown=True)
+    return await _hold_handed(item, unknown=True, reason=_refusal_reason(refused))
 
 
 async def _unavailable(item: _Item, former: _VoiceWait | None) -> bool:
@@ -973,7 +994,26 @@ async def _unavailable(item: _Item, former: _VoiceWait | None) -> bool:
     return await _hold_voice(item, spaced=True, unavailable=failed)
 
 
-async def _hold(item: _Item, *, unknown: bool = False) -> bool:
+def _held(item: _Item, reason: str) -> None:
+    """The log line of one hold of a prompt or voice message: why it waits and how many passes it had (production
+    2026-12-11: texts were held for minutes and ended "not delivered" without one line on any device)."""
+    log_line(
+        item.context,
+        f"held owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
+        f" attempt={item.attempts + 1} reason={reason}",
+    )
+
+
+def _settled_line(item: _Item, outcome: str, reason: str) -> None:
+    """The log line of a prompt or voice message settled with a fixed text after it waited or was refused."""
+    log_line(
+        item.context,
+        f"{outcome} owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
+        f" attempts={item.attempts + 1} reason={reason}",
+    )
+
+
+async def _hold(item: _Item, *, reason: str, unknown: bool = False) -> bool:
     """Keep the update for a later pass; after `MAX_HOLDS` passes a fixed text settles it: "not delivered", or, once
     any hand-over of the update had an unknown outcome (`unknown` now, or `item.unknown` kept on its row, also for an
     update found `delivering`), "may not have arrived" (`uncertain`) - never "not delivered" for a text that may have
@@ -981,10 +1021,14 @@ async def _hold(item: _Item, *, unknown: bool = False) -> bool:
     nothing arrives twice. Every hold of a prompt ends here (the orchestrator starting, `orchestrator_starting`, a
     resume, an older guest, `state_conflict`, `not_found`, an unknown outcome), so each ends by this rule - but for a
     voice message the guest still transcribes (`voice_in_progress`) or held while it transcribes another
-    (`transcriber_busy`), which has its own budget in time and in passes (`_voice_busy`)."""
+    (`transcriber_busy`), which has its own budget in time and in passes (`_voice_busy`). Every hold and the settle
+    after the last one are logged with `reason` (`_held`, `_settled_line`)."""
     unknown = unknown or item.unknown
     if item.attempts + 1 >= MAX_HOLDS:
+        if not unknown:
+            _settled_line(item, "not_delivered", reason)
         return await (_uncertain(item) if unknown else _answer(item, texts.NOT_DELIVERED))
+    _held(item, reason)
     return await _keep(item, unknown=unknown)
 
 

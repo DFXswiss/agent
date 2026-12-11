@@ -931,3 +931,59 @@ def test_classify_reads_only_the_documented_fields() -> None:
     assert inbound.classify(message(1, "/start", kind="edited_message"), linked).action == inbound.TEXT_ONLY
     assert inbound.classify(message(1, "x", extra={"chat": "private"}), linked).action == inbound.REFUSE
     assert inbound.classify(message(1, "hi", user=9999, chat=9999), linked).action == inbound.REFUSE
+
+
+def test_a_text_held_behind_a_resume_is_logged_and_its_answer_replies_to_it(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Production 2026-12-11 (main a117d8b4): a text woke the paused orchestrator (15:28:33, resumed 15:29:35), was held
+    on every pass while the session was not ready and ended "not delivered" after `MAX_HOLDS` passes (15:35) - without
+    one log line on any device - and the person took that answer for the one to the next text (15:34:21), which waited
+    behind it. Every hold is logged with its reason and pass, so is the settle, and the fixed text replies to the
+    message it concerns; the text behind it is handed over once the orchestrator takes it (here after its guest still
+    had no orchestrator: `not_found`)."""
+    monkeypatch.setattr(inbound, "MAX_HOLDS", 4)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, state="suspended")
+        delivery = guest(rig, monkeypatch, resumed_state="resuming")
+        rig.bot.updates = [message(1, "wake up"), message(2, "behind")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.resumed == [MAIN]
+        log = rig.env.log()
+        assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 reason=session_suspended" in log
+        # the session stays `resuming` (its agent is not ready): held, pass by pass, each one logged
+        assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == bridge.HOLD_S
+        assert "update_id=1 session_id=" + MAIN + " attempt=3 reason=session_resuming" in rig.env.log()
+        assert rig.bot.sent == []
+        # the last pass: "not delivered", logged, and a reply to the text it concerns - not to the one behind it
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
+        assert rig.bot.replies == [{"message_id": 1, "allow_sending_without_reply": True}]
+        log = rig.env.log()
+        assert f"not_delivered owner={ALICE} update_id=1 session_id={MAIN} attempts=4 reason=session_resuming" in log
+        assert f"held owner={ALICE} update_id=2 session_id={MAIN} attempt=1 reason=session_resuming" in log
+        assert (await updates(rig))[1][0] == store.ANSWERED
+        # ready, but the guest has no orchestrator yet (a moved VM before the state was restored): held and logged
+        assert await rig.agent_ready(MAIN) == [("idle", None)]
+        delivery.env.failures = [GuestRefused("orchestrator", 404, "not_found")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert f"update_id=2 session_id={MAIN} attempt=2 reason=guest_not_found" in rig.env.log()
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "behind"), (MAIN, "behind")]
+        assert (await updates(rig))[2][0] == store.ACCEPTED
+        assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_refusal_code_goes_into_the_log_only_as_a_word() -> None:
+    """A guest's code that is no plain word never reaches the log line as it is."""
+    assert inbound._refusal_reason(GuestRefused("orchestrator", 409, "state_conflict", cause="x y\nz")) == (
+        "guest_state_conflict"
+    )
+    assert inbound._refusal_reason(GuestRefused("orchestrator", 409, "Bad Code\nx")) == "guest_unknown"
+    assert inbound._refusal_reason(GuestRefused("orchestrator", 409, "state_conflict", cause="other_cause")) == (
+        "guest_state_conflict_other_cause"
+    )
