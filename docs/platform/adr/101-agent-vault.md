@@ -194,8 +194,9 @@ rejected for every other item.
   gets the items in the job spec on its standard input, writes them into a tmpfs (`/run/workvm-vault/<job>`, 0700,
   files 0600) and never into the job's directory; the supervisor reads and removes the secrets before the command
   starts and removes the files when the command ends (a later `start` sweeps what a lost supervisor left; a reboot
-  empties the tmpfs). A VM of an older work image is refused (`unavailable`, nothing is placed); a test run in such a VM
-  ends `error` (`start_failed`).
+  empties the tmpfs; a `start` whose unit cannot be started removes them at once). A VM of an older work image is
+  refused (`unavailable`, nothing is placed); a test run in such a VM ends `error` with its own reason `vault_helper`
+  and the sentence as its tail.
 - **Masking (decision 3).** The supervisor masks every value in the job's output before it is written - as it is,
   Base64, URL-encoded and JSON-escaped, also across reads (a held tail) - so the answers of `workvm_exec` and
   `workvm_output`, the `workvm.run` records, the run log and the test-run log never hold it. The masking guards against
@@ -219,9 +220,13 @@ rejected for every other item.
   task"; the release also for a masked environment, not only for the file - the session can print an environment
   variable in a form the masking misses as easily as a file; the release needs the task's owner as the caller, also
   for an item of a workgroup's or organization's collection; masking in the VM's helper, where every copy of the
-  output begins, instead of the runner, which would have to keep the values for the job's life; the item asked
-  right before the job starts (`workvm_exec`) or before the run VM is obtained (`test.run`, so a refusal fails the
-  operation with its reason and no VM is used).
+  output begins, instead of the runner, which would have to keep the values for the job's life; the items opened
+  only right before the job starts - for `workvm_exec` after its mirror, for `test.run` in the run VM's turn after its
+  helper check, never before a wait in the capacity queue, so the hub's decision is the one at the start and a
+  revocation, the end of the release, another writer or a support write release during the wait is honoured (the run
+  ends `error`, `vault_refused`, unstarted, the reason as its tail); a test run additionally asks the hub before its
+  VM is obtained without opening anything (`vault.vm.precheck`), so a refusal known then fails the operation with its
+  reason and no VM is used.
 - **Not in S1c.** SSH forwarding (S1d), the vault view of the web client, the release from the web client.
 
 ## Alternatives considered

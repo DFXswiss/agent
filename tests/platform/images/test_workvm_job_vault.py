@@ -178,6 +178,49 @@ def test_start_sweeps_the_items_of_jobs_that_ended_or_are_gone(
     assert "vault" not in json.loads((Path(job.ROOT) / "j-00000000e013" / "spec.json").read_text())
 
 
+@pytest.mark.parametrize("failure", [subprocess.CalledProcessError(1, ["systemd-run"]), OSError("no systemd-run")])
+def test_a_unit_that_cannot_start_leaves_no_item_and_records_the_end(
+    job: Any, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    def refused(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        raise failure
+
+    monkeypatch.setattr(job.subprocess, "run", refused)
+    vault = [{"name": "T", "value": TOKEN, "as": "env"}, {"name": "F", "value": NOTE, "as": "file"}]
+    spec = {"command": "true", "vault": vault}
+    monkeypatch.setattr(job.sys, "stdin", io.StringIO(json.dumps(spec)))
+    with pytest.raises(type(failure)):
+        job.cmd_start("j-00000000e030", "/", "0")
+    assert not (Path(job.VAULT_ROOT) / "j-00000000e030").exists()
+    directory = Path(job.ROOT) / "j-00000000e030"
+    final = json.loads((directory / "state.json").read_text())
+    assert (final["state"], final["reason"]) == ("killed", "not_started")
+    assert TOKEN.encode() not in b"".join(path.read_bytes() for path in directory.iterdir())
+
+
+def test_start_sweeps_the_items_of_a_job_whose_supervisor_never_ran(
+    job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No state file: the items go once the job is older than the start grace and its unit is not active."""
+    root, now = Path(job.VAULT_ROOT), job.now_ms()
+    active = {"j-00000000e042"}
+    monkeypatch.setattr(job, "unit_active", lambda name: name in active)
+    cases = {
+        "j-00000000e040": now - job.START_GRACE_MS - 1,  # old, inactive: swept
+        "j-00000000e041": now,  # within the grace: kept
+        "j-00000000e042": now - job.START_GRACE_MS - 1,  # old, its unit runs: kept
+        "j-00000000e043": None,  # no time in its spec: swept
+    }
+    for name, created in cases.items():
+        (root / name).mkdir(parents=True)
+        (Path(job.ROOT) / name).mkdir(parents=True)
+        spec = {} if created is None else {"created_at": created}
+        (Path(job.ROOT) / name / "spec.json").write_text(json.dumps(spec))
+    start(job, monkeypatch, "j-00000000e044", "true", [])
+    capsys.readouterr()
+    assert sorted(path.name for path in root.iterdir()) == ["j-00000000e041", "j-00000000e042"]
+
+
 def test_without_the_tmpfs_directory_nothing_is_swept(job: Any) -> None:
     job.sweep_vault()
     assert not Path(job.VAULT_ROOT).exists()

@@ -118,6 +118,33 @@ def test_a_value_with_nul_goes_only_into_a_file(store_dsn: str) -> None:
     run(store_dsn, run_it)
 
 
+def test_the_precheck_asks_the_hub_for_each_item_and_opens_none(store_dsn: str) -> None:
+    """A test run before its VM is obtained (ADR-904 S1c): each item asked with the tool of its form; nothing opened,
+    so a record that would not even open passes here and is refused only when it is opened in the VM's turn."""
+
+    async def run_it(env: Env) -> None:
+        unopenable = use_answer(record(api_key_body(), item_id=FIRST, key=bytes(32)))
+        answers = [(200, unopenable), (200, use_answer(record(note_body(), kind="secure_note", item_id=SECOND)))]
+        seen = serve_use(env.hub, answers)
+        entries = [{"item": FIRST, "name": "TOKEN"}, {"item": SECOND, "name": "KEY_FILE", "as": "file"}]
+        await vm.precheck(env.context, SESSION, entries, vm.TEST_ENV)
+        assert seen == [
+            (FIRST, {"session_id": SESSION, "tool": "test_env"}),
+            (SECOND, {"session_id": SESSION, "tool": "vm_file"}),
+        ]
+        # a kind that cannot be placed, and the hub's refusal with its reason
+        ssh = record({"name": "ssh", "fields": {"private_key": "x"}}, kind="ssh_key", item_id=THIRD)
+        serve_use(env.hub, [(200, use_answer(ssh)), (403, {"error": "forbidden", "detail": {"reason": "vm"}})])
+        with pytest.raises(CheckFailed) as kind:
+            await vm.precheck(env.context, SESSION, [{"item": THIRD, "name": "KEY"}], vm.TEST_ENV)
+        assert (kind.value.code, kind.value.message) == ("params_invalid", vm.WORDS.kind.format(kind="ssh_key"))
+        with pytest.raises(CheckFailed) as refused:
+            await vm.precheck(env.context, SESSION, [{"item": FIRST, "name": "TOKEN"}], vm.TEST_ENV)
+        assert (refused.value.code, refused.value.message) == ("rights_denied", vm.WORDS.reasons["vm"])
+
+    run(store_dsn, run_it)
+
+
 def test_the_names_of_a_job_are_distinct_and_not_in_its_env() -> None:
     vm.check([{"item": FIRST, "name": "A"}, {"item": FIRST, "name": "B", "as": "file"}], [{"name": "C", "value": "1"}])
     with pytest.raises(CheckFailed) as twice:

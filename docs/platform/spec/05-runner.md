@@ -3568,9 +3568,12 @@ the owner's release of the item for this task (reason `vm`).
   `secure_note` (its text); another kind is `params_invalid` before it is opened; a NUL in a value placed as an
   environment variable `params_invalid`.
 - **When**: `workvm_exec` right before its job starts, after the VM's helper answered `version` with at least
-  `jobs.VAULT_HELPER` (6; else the tool error `unavailable` with `manager.OLD_HELPER`); `test.run` before its run VM is
-  obtained (a refusal fails the operation with its code and reason, nothing runs), the helper version checked in the
-  run VM (else the run ends `error`, `start_failed`). A refusal of `workvm_exec` is the tool error of its code
+  `jobs.VAULT_HELPER` (6; else the tool error `unavailable` with `manager.OLD_HELPER`); `test.run` asks the hub
+  before its run VM is obtained without opening anything (`vm.precheck`; a refusal fails the operation with its code
+  and reason, nothing runs) and opens the items only in the VM's turn, after the helper check and right before the
+  job starts (`TestRuns._open_vault`): an older helper ends the run `error` with reason `vault_helper`, a refusal of
+  the hub then - a revocation, the end of the release or another writer during the queue wait - with
+  `vault_refused`, each with its sentence as `tail` and nothing started. A refusal of `workvm_exec` is the tool error of its code
   (`manager.VAULT_ERRORS`: `rights_denied` `forbidden`, `not_found`, `params_invalid`, else `unavailable`).
 - **Into the VM**: the values only in the job spec on the standard input of `workvm-job start` over the VM's SSH
   channel - never an argument, a file of the runner, an event or a log line (`runner.workvm vault_placed` names the

@@ -18,8 +18,10 @@ the owner's remedy (`WORDS`).
 
 - `check(entries, env)`: the formal checks before any VM is used - the names distinct and none also given in `env`
   (`params_invalid`).
+- `precheck(context, session_id, entries, env_tool)`: each item asked, nothing opened - a test run's refusal before any
+  VM is used.
 - `place(context, session_id, entries, env_tool)`: each item asked, opened (`item.use`) and turned into a `Placed` for
-  the job spec (`jobs.start_input`).
+  the job spec (`jobs.start_input`), right before the job starts, so the hub's answer is the one at the start.
 
 **Where the value travels (rule E-62, ADR-538 sections 4 and 4a).** The work and test VMs get a boot key only with
 package P7 of ADR-538, so nothing can be sealed to them yet. The hub answers the item only to the device rule E-62
@@ -110,6 +112,19 @@ def check(entries: Sequence[Mapping[str, Any]], env: Sequence[Mapping[str, Any]]
     taken = sorted(set(names) & {str(entry["name"]) for entry in env})
     if taken:
         raise CheckFailed("params_invalid", message=CLASH.format(name=taken[0]))
+
+
+async def precheck(context: Any, session_id: str, entries: Sequence[Mapping[str, Any]], env_tool: str) -> None:
+    """Ask the hub for each item of a job with the tool of its form, without opening any (a test run before its VM is
+    obtained): a refusal or a kind that cannot be placed is `CheckFailed` with the reason. The hub asks again when
+    the items are opened right before the job starts (`place`)."""
+    for entry in entries:
+        tool = FILE_TOOL if str(entry.get("as", "env")) == "file" else env_tool
+        answer = await item.ask(context, session_id, str(entry["item"]), tool, WORDS)
+        kind = answer.get("kind")
+        answer.clear()
+        if kind not in KINDS:
+            raise CheckFailed("params_invalid", message=WORDS.kind.format(kind=kind))
 
 
 async def place(context: Any, session_id: str, entries: Sequence[Mapping[str, Any]], env_tool: str) -> list[Placed]:

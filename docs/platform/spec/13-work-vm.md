@@ -909,16 +909,21 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   as `bash -lc` as root like `workvm_exec`), `cwd` (absolute, default `/workspace`), `timeout_seconds` (1–86400,
   default 3600), `size` (`standard`, default, `large`, `xlarge`; capped by `WORKVM_MAX_SIZE`), `vault` (ADR-904
   stage S1c: vault items as in §3, `workvm_exec`; tool `test_env` for an environment variable, `vm_file` for a file).
-- Vault items (`vault`, [ADR-101](../adr/101-agent-vault.md) section S1c): asked from the hub and opened before the run
-  VM is obtained, so a refusal (`rights_denied`, `not_found`, `params_invalid`; `hub_unreachable` retryable) fails the
-  operation with its reason and no VM is used; in a run VM whose helper places no items (an older work image) the run
-  ends `error` (`start_failed`) without starting. The duplicate key names the items.
+- Vault items (`vault`, [ADR-101](../adr/101-agent-vault.md) section S1c): asked from the hub before the run VM is
+  obtained, without opening any (`vault.vm.precheck`), so a refusal (`rights_denied`, `not_found`, `params_invalid`;
+  `hub_unreachable` retryable) fails the operation with its reason and no VM is used. They are opened only in the run
+  VM's turn, after the mirror and the helper check and right before the job starts: the hub decides each use again
+  then, so a revocation, the end of the release, another writer or a support write release during the wait in the
+  capacity queue is honoured - the run ends `error` with reason `vault_refused` and the hub's sentence as `tail`,
+  nothing placed and nothing started. A run VM whose helper places no items (an older work image) ends the run
+  `error` with reason `vault_helper` and the sentence of `manager.OLD_HELPER` as `tail`. The duplicate key names the
+  items.
 - Result: `run_id` (`tr-<12 hex>`), `state` (`passed` = exit code 0, `failed` = another exit code, `timed_out`,
   `cancelled`, `error`), `exit_code`, `duration_ms`, `ready_ms` (request to a running VM), `summary` (`{passed,
   failed, skipped, errors}` from the last recognised summary line of the tail: pytest, vitest/jest, go test, cargo
   test, mocha, ESLint/ruff problems; else null), `log` (`log_ref` or null without output), `tail` (last ≤ 8192
-  characters), `reason` (`credit_exhausted`, `restart`, `start_failed`, `transfer_failed`, `vm_lost`, `cancelled`, or
-  null).
+  characters), `reason` (`credit_exhausted`, `restart`, `start_failed`, `transfer_failed`, `vm_lost`, `cancelled`,
+  `vault_helper`, `vault_refused` (ADR-904 stage S1c, below), or null).
 - The operation fails only when nothing ran: `credit_exhausted`, `limit_exceeded` (size cap only: no fixed number of
   run VMs, ADR-075 addendum 2), `workvm_unavailable`, `timeout` of the
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable). Once the command started the

@@ -222,10 +222,39 @@ def runs(vms: WorkVms) -> testrun.TestRuns:
 RUN = {"kind": "integration", "command": "npm test", "vault": [{"item": ITEM, "name": "REGISTRY_TOKEN"}]}
 
 
-def test_a_test_run_gets_its_items_in_its_job_spec(world: World, placed: list[Any]) -> None:
+@pytest.fixture
+def steps(monkeypatch: pytest.MonkeyPatch, placed: list[Any]) -> list[str]:
+    """The order of a run's steps: `precheck` (the hub asked, nothing opened), `obtain` (the run VM, possibly after a
+    wait in the capacity queue) and `place` (the items opened); `vault.vm.precheck` answers as the hub would allow."""
+    order: list[str] = []
+
+    async def precheck(context: Any, session_id: str, entries: list[Any], env_tool: str) -> None:
+        assert (context, session_id, env_tool) == ("the-runner-context", session().id, "test_env")
+        order.append("precheck")
+
+    original = WorkVms.obtain
+
+    async def obtain(self: WorkVms, *args: Any, **kwargs: Any) -> Any:
+        order.append("obtain")
+        return await original(self, *args, **kwargs)
+
+    placing = vault_vm.place
+
+    async def place(*args: Any) -> list[vault_vm.Placed]:
+        order.append("place")
+        return await placing(*args)
+
+    monkeypatch.setattr(vault_vm, "precheck", precheck)
+    monkeypatch.setattr(WorkVms, "obtain", obtain)
+    monkeypatch.setattr(vault_vm, "place", place)
+    return order
+
+
+def test_a_test_run_opens_its_items_only_in_its_vms_turn(world: World, placed: list[Any], steps: list[str]) -> None:
     world.scripts["npm test"] = (b"1 passed\n", "exited", 0)
     result = world.run(lambda vms: runs(vms).execute(run_ctx(dict(RUN))))
     assert result["state"] == "passed"
+    assert steps == ["precheck", "obtain", "place"]
     [(context, session_id, entries, tool)] = placed
     assert (context, session_id, entries, tool) == ("the-runner-context", session().id, RUN["vault"], "test_env")
     assert world.started[0]["vault"] == [{"name": "REGISTRY_TOKEN", "value": SECRET, "as": "env"}]
@@ -234,7 +263,11 @@ def test_a_test_run_gets_its_items_in_its_job_spec(world: World, placed: list[An
 
 def test_a_refused_item_fails_the_test_run_before_any_vm(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     for code, retryable in (("rights_denied", False), ("hub_unreachable", True)):
-        refuse(monkeypatch, code, vault_vm.WORDS.central)
+
+        async def precheck(*_args: Any, code: str = code) -> None:
+            raise CheckFailed(code, message=vault_vm.WORDS.central)
+
+        monkeypatch.setattr(vault_vm, "precheck", precheck)
 
         async def body(vms: WorkVms) -> OperationFailed:
             with pytest.raises(OperationFailed) as failed:
@@ -247,7 +280,24 @@ def test_a_refused_item_fails_the_test_run_before_any_vm(world: World, monkeypat
     assert world.instances == {}
 
 
-def test_a_test_run_with_twice_the_same_name_is_refused(world: World, placed: list[Any]) -> None:
+def test_a_revocation_during_the_wait_is_honoured_and_nothing_is_placed(
+    world: World, monkeypatch: pytest.MonkeyPatch, steps: list[str]
+) -> None:
+    """The hub allowed the items before the queue wait; when the VM's turn came it refuses (revoked, the release ended,
+    another writer): the run ends unstarted, `vault_refused`, with the hub's reason as its tail."""
+    refuse(monkeypatch, "rights_denied", vault_vm.WORDS.reasons["revoked"])
+    result = world.run(lambda vms: runs(vms).execute(run_ctx(dict(RUN))))
+    assert (result["state"], result["reason"], result["tail"]) == (
+        "error",
+        "vault_refused",
+        vault_vm.WORDS.reasons["revoked"],
+    )
+    assert steps == ["precheck", "obtain"]
+    assert world.started == []
+    assert "vault_refused" in "\n".join(world.logs)
+
+
+def test_a_test_run_with_twice_the_same_name_is_refused(world: World, placed: list[Any], steps: list[str]) -> None:
     params = {**RUN, "vault": [{"item": ITEM, "name": "A"}, {"item": ITEM, "name": "A"}]}
 
     async def body(vms: WorkVms) -> OperationFailed:
@@ -257,15 +307,26 @@ def test_a_test_run_with_twice_the_same_name_is_refused(world: World, placed: li
 
     failed = world.run(body)
     assert (failed.code, failed.message) == ("params_invalid", vault_vm.TWICE)
+    assert steps == []
     assert placed == []
 
 
-def test_a_run_vm_of_an_older_work_image_ends_the_run_without_starting(world: World, placed: list[Any]) -> None:
+def test_a_run_vm_of_an_older_work_image_ends_the_run_with_its_own_reason(
+    world: World, placed: list[Any], steps: list[str]
+) -> None:
     world.helper_fail["version"] = ShellResult(0, b"5\n", False)
     result = world.run(lambda vms: runs(vms).execute(run_ctx(dict(RUN))))
-    assert (result["state"], result["reason"]) == ("error", "start_failed")
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "vault_helper", OLD_HELPER)
+    assert placed == []
     assert world.started == []
     assert "vault_old_helper" in "\n".join(world.logs)
+
+
+def test_a_test_run_without_items_asks_nothing(world: World, placed: list[Any], steps: list[str]) -> None:
+    world.scripts["npm test"] = (b"1 passed\n", "exited", 0)
+    result = world.run(lambda vms: runs(vms).execute(run_ctx({"kind": "unit", "command": "npm test"})))
+    assert (result["state"], steps, placed) == ("passed", ["obtain"], [])
+    assert "vault" not in world.started[0]
 
 
 # -- the dedicated Mac -----------------------------------------------------------------------------------------------

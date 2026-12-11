@@ -84,8 +84,10 @@ placed for this job: `vault` = `[{name, value, as}]`, `as` `env` (the value in t
 `spec.json` keeps only the names and forms. `start` writes them below `VAULT_ROOT` (`/run`, a tmpfs: never on the VM's
 disk, gone with a reboot), the directory 0700 and every file 0600 - `secrets.json` with the environment and the values
 to mask, which the supervisor reads and removes before the command starts, and one file per item of the form `file`,
-which the supervisor removes when the command ends (also when it cannot start); `start` removes what a job whose
-supervisor ended without its cleanup left (`sweep_vault`). The supervisor masks every value in the job's output before
+which the supervisor removes when the command ends (also when it cannot start). A `start` whose unit cannot be
+started removes the items at once and records the job `killed` (`not_started`) before it fails; every `start` removes
+what a job left whose supervisor ended without its cleanup or never started (`sweep_vault`: no state file, older than
+`START_GRACE_MS`, its unit not active). The supervisor masks every value in the job's output before
 it is written (`Masker`): the value as it is, Base64, URL-encoded and JSON-escaped, each occurrence replaced by
 `[hidden]` - also one split across two reads, because the bytes that may begin a value are held back until the next
 read decides; at the end a held part of at least `MASK_MIN_PARTIAL` bytes is written as `[hidden]` as well. So the
@@ -435,15 +437,24 @@ def clear_vault(job_id: str) -> None:
 
 
 def sweep_vault() -> None:
-    """Remove the items of jobs that ended or are gone (a supervisor that ended without its cleanup)."""
+    """Remove the items of jobs that ended or are gone (a supervisor that ended without its cleanup), and of a job
+    without a state file whose supervisor never started: older than `START_GRACE_MS` and its unit not active."""
     if not os.path.isdir(VAULT_ROOT):
         return
     for name in os.listdir(VAULT_ROOT):
         if not ID_RE.match(name):
             continue
-        recorded = read_json(os.path.join(ROOT, name, "state.json"))
-        if not os.path.isdir(os.path.join(ROOT, name)) or recorded.get("state") in FINAL:
+        directory = os.path.join(ROOT, name)
+        recorded = read_json(os.path.join(directory, "state.json"))
+        if not os.path.isdir(directory) or recorded.get("state") in FINAL or (not recorded and never_ran(directory)):
             clear_vault(name)
+
+
+def never_ran(directory: str) -> bool:
+    """A job without a state file that is older than `START_GRACE_MS` and whose unit does not run."""
+    created = read_json(os.path.join(directory, "spec.json")).get("created_at")
+    old = not isinstance(created, int) or now_ms() - created >= START_GRACE_MS
+    return old and not unit_active(os.path.basename(directory))
 
 
 class Masker:
@@ -531,10 +542,22 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
         "timeout": int(timeout),
         "created_at": now_ms(),
     }
-    if vault:
-        place_vault(job_id, vault)
-        spec["vault"] = [{"name": entry["name"], "as": entry["as"]} for entry in vault]
-    stdin = spec_stdin
+    try:
+        if vault:
+            spec["vault"] = [{"name": entry["name"], "as": entry["as"]} for entry in vault]
+            place_vault(job_id, vault)
+        start_unit(job_id, directory, spec, spec_stdin)
+    except (OSError, subprocess.CalledProcessError):
+        # nothing runs the job: its items go at once, and its end is recorded, so no reader waits for it
+        clear_vault(job_id)
+        lost(directory, {"started_at": spec["created_at"]}, "not_started")
+        raise
+    cap_jobs()
+    print(json.dumps({"job_id": job_id, "state": "running"}))
+
+
+def start_unit(job_id: str, directory: str, spec: dict, stdin: object) -> None:
+    """Write the job's files and start its supervisor as a transient unit (`_run`)."""
     write_json(os.path.join(directory, "spec.json"), spec)
     open(os.path.join(directory, "output"), "wb").close()
     if isinstance(stdin, str):
@@ -569,8 +592,6 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
         ],
         check=True,
     )
-    cap_jobs()
-    print(json.dumps({"job_id": job_id, "state": "running"}))
 
 
 def stdin_of(directory: str):
