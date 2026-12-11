@@ -21,21 +21,26 @@ workgroup's item is usable in its workgroup, every other item nowhere until its 
 
 **Policy** (`set_policy`, ADR-101 decision 4): `wgs` the workgroups whose tasks may use the item, `tasks` the tasks
 (None: every task of those workgroups) and `tools` the tools (None: every tool of `TOOLS`). A personal item is released
-only to workgroups where its owner has access now (`403 forbidden`; E-72 point 1B, ADR-904 decision 13); a workgroup's
-item only to its workgroup and an organization's item only to the organization's workgroups (`request_invalid`); a
-named task must belong to a named workgroup (`request_invalid`).
+only to workgroups of a private organization in which its owner is the only member with write access now (`403
+forbidden`; `owner_only`, ADR-904 decision 13, E-72 point 1B): never to a workgroup of a team organization; a
+workgroup's item only to its workgroup and an organization's item only to the organization's workgroups
+(`request_invalid`); a named task must belong to a named workgroup (`request_invalid`).
 
 **Revocation** (`revoke`): a mark, never a delete (E-66); from then on no device gets the record and no write is taken.
 
-**Use** (`use`, ADR-101 decision 2): a device asks for an item for one of its sessions and one tool (`device:session`).
-The session must be the device's own: `contexts.store.own_session`, at any depth - an unknown session is
-`404 not_found`, a session of another device or in a workgroup the device is not assigned to `403 forbidden` - and it
-must not have ended (`404 not_found`, `session`). The item is asked for the session's task. The device gets the sealed
-record only when it holds the collection's key (personal: `credentials.eligibility.holds`; workgroup: assigned to it;
-organization: a device of it) - otherwise, like an unknown item, `404 not_found` - and `refusal` finds nothing:
-`revoked`, `expired`, `workgroup`, `task`, `tool` or `owner` (a personal item serves only its owner's tasks, and only
-while the owner has access to the task's workgroup now, E-72 point 1B). Every use is audited as `vault.use` with the
-tool and, for a refusal, its reason - never content.
+**Use** (`use`, ADR-101 decision 2): a device asks for an item for one session and one tool (`device:session`). Which
+device may ask follows rule E-62 (ADR-538 sections 1 and 4, ADR-904 section 3): for a session on a platform device
+only a valid central executor (named in a valid central certificate, `central.store.is_executor`) assigned to the
+session's workgroup - never the runner device the session runs on (`403 forbidden`); for a session on a device of an
+organization (the recorded exception of ADR-538 section 6, D-538-1) only that device, checked by
+`contexts.store.own_session` at any depth (a session of another device or in a workgroup the device is not assigned to
+`403 forbidden`). An unknown session is `404 not_found`, and the session must not have ended (`404 not_found`,
+`session`). The item is asked for the session's task. The device gets the sealed record only when it holds the
+collection's key (personal: `credentials.eligibility.holds`; workgroup: assigned to it; organization: a device of it) -
+otherwise, like an unknown item, `404 not_found` - and `refusal` finds nothing: `revoked`, `expired`, `workgroup`,
+`task`, `tool` or `owner` (a personal item serves only its owner's tasks, and only while the task's workgroup is one
+of a private organization where the owner is the only writer now - checked again at each use, ADR-904 decision 13).
+Every use is audited as `vault.use` with the tool and, for a refusal, its reason - never content.
 """
 
 from __future__ import annotations
@@ -51,6 +56,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.central import store as central
 from agent_hub.contexts.store import own_session
 from agent_hub.credentials.eligibility import holds
 from agent_hub.credentials.records import Author, record_json
@@ -59,6 +65,7 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
+from agent_hub.github.identities import is_private
 from agent_hub.orgs import rights
 from agent_hub.sessions.derive import FINAL
 from agent_hub.wraps.rules import cred_epoch
@@ -399,6 +406,21 @@ def _insert(
     )
 
 
+def owner_only(connection: Connection, wg: UUID | str, owner: UUID) -> bool:
+    """ADR-904 decision 13: the workgroup belongs to a private organization and its owner is the only member with write
+    access there now (an unknown workgroup never)."""
+    org = rights.wg_org(connection, wg)
+    if org is None or not is_private(connection, org):
+        return False
+    writers = connection.execute(
+        "SELECT a.user_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+        " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
+        " WHERE a.wg_id = %s AND a.access = 'write' AND a.revoked_seq IS NULL",
+        (wg,),
+    ).fetchall()
+    return [row[0] for row in writers] == [owner]
+
+
 def _distinct(values: Sequence[str] | None, pointer: str) -> None:
     if values is not None and len(set(values)) != len(values):
         raise HubError("request_invalid", detail={"pointers": [pointer]})
@@ -411,7 +433,7 @@ def check_policy(connection: Connection, found: Collection, policy: Policy) -> N
     _distinct(policy.tools, "/policy/tools")
     for wg in policy.wgs:
         if found.scope == CRED:
-            if rights.wg_access(connection, wg, found.scope_id) is None:
+            if not owner_only(connection, wg, found.scope_id):
                 raise HubError("forbidden")
         elif (found.scope == WG and wg != str(found.scope_id)) or (
             found.scope == ORG and rights.wg_org(connection, wg) != found.org_id
@@ -486,7 +508,8 @@ class Task:
 
 def refusal(connection: Connection, item: Item, task: Task, tool: str, now: datetime) -> str | None:
     """Why the item may not be used for the task and tool (`REASONS`, the first that applies), None when it may. A
-    personal item is checked against its owner's access to the task's workgroup now, as at its release (`owner`)."""
+    personal item is checked again as at its release (`owner`): the task is its owner's, and the task's workgroup is
+    one of a private organization where the owner is the only writer now (`owner_only`, ADR-904 decision 13)."""
     policy = item.policy
     found = (
         item.revoked_at is not None,
@@ -495,28 +518,31 @@ def refusal(connection: Connection, item: Item, task: Task, tool: str, now: date
         policy.tasks is not None and str(task.id) not in policy.tasks,
         policy.tools is not None and tool not in policy.tools,
         item.collection.scope == CRED
-        and (
-            task.owner_id != item.collection.scope_id
-            or rights.wg_access(connection, task.wg_id, item.collection.scope_id) is None
-        ),
+        and (task.owner_id != item.collection.scope_id or not owner_only(connection, task.wg_id, task.owner_id)),
     )
     return next((reason for reason, applies in zip(REASONS, found, strict=True) if applies), None)
 
 
-def session(connection: Connection, view: DeviceView, device: UUID, session_id: str) -> Task:
-    """`device:session`: the task of the device's own session (`own_session`, any depth) that has not ended
-    (`404 not_found`; module docstring)."""
-    found = own_session(connection, view, device, session_id, main=False)
-    row = cast(
-        tuple[str, UUID],
-        connection.execute(
-            "SELECT s.state, t.owner_id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
-            (found.session_id,),
-        ).fetchone(),
-    )
+def session(connection: Connection, view: DeviceView, device: UUID, session_id: str, root_key: bytes) -> Task:
+    """`device:session`: the task of a session that has not ended (`404 not_found`; module docstring). A session on a
+    platform device is answered only to a valid central executor that serves its workgroup (rule E-62, the shape of
+    `tasks.completion._central_session`), never to the runner device it runs on; a session on a device of an
+    organization only to that device (`own_session`, any depth; ADR-538 section 6, D-538-1)."""
+    row = connection.execute(
+        "SELECT s.state, t.owner_id, d.kind, s.org_id, s.wg_id, s.task_id FROM hub.session s"
+        " JOIN hub.task t ON t.id = s.task_id LEFT JOIN hub.device d ON d.id = s.device_id WHERE s.id = %s",
+        (session_id,),
+    ).fetchone()
+    if row is None:
+        raise HubError("not_found")
+    if row[2] == "platform":
+        if not (view.reads_wg(row[4]) and central.is_executor(connection, device, root_key)):
+            raise HubError("forbidden")
+    else:
+        own_session(connection, view, device, session_id, main=False)
     if row[0] in FINAL:
         raise HubError("not_found")
-    return Task(found.task_id, found.org_id, found.wg_id, row[1])
+    return Task(row[5], row[3], row[4], row[1])
 
 
 def holds_key(connection: Connection, device: UUID, found: Collection, root_key: bytes) -> bool:
@@ -540,7 +566,7 @@ def use(
     root_key: bytes,
 ) -> tuple[Item, str | None]:
     """The item for one use and the reason of a refusal (None: allowed), audited as `vault.use` (module docstring)."""
-    task = session(connection, view, device, session_id)
+    task = session(connection, view, device, session_id, root_key)
     item = load(connection, item_id)
     if item is None or not holds_key(connection, device, item.collection, root_key):
         raise HubError("not_found")

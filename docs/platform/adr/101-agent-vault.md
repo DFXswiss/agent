@@ -78,15 +78,21 @@ only the owner can open. Stage S1a builds the foundation; nothing of it uses an 
 - **Who may use what (decision 4).** Per item a policy: the workgroups whose tasks may use it, the tasks (or every
   task of those workgroups) and the tools (or every tool of `browser`, `mail`, `web_request`, `ssh`, `totp`,
   `test_env`, `work_env`). A workgroup's item is usable in its workgroup by default, every other item nowhere until
-  its policy names workgroups. A personal item is released only to workgroups where its owner has access, and serves
-  only the owner's own tasks there - the release of a personal capability of rule E-72 point 1B (ADR-904 decision 13).
-  The hub decides every use (`POST /v1/device/vault/items/{id}/use`, rule E-71, right `device:session`): the device
-  names one of its sessions, checked like on every `device:session` route (`contexts.store.own_session`) and not
-  ended, and asks for the session's task; it gets the sealed record only when it holds the collection's key
+  its policy names workgroups. A personal item is released only to workgroups of a private organization in which its
+  owner is the only member with write access, never to a workgroup of a team organization, and serves only the
+  owner's own tasks there - the release of a personal capability of rule E-72 point 1B as ADR-904 decision 13 decides
+  it (`agent_hub.vault.store.owner_only`, `403 forbidden` at the release).
+  The hub decides every use (`POST /v1/device/vault/items/{id}/use`, rule E-71, right `device:session`). Which device
+  asks follows rule E-62 (the Target line above, ADR-538 §4, ADR-904 section 3): for a session on a platform device
+  only a valid central executor (named in a valid central certificate, `central.store.is_executor`) assigned to the
+  session's workgroup - the shape of `tasks.completion._central_session` -, never the runner device the session runs
+  on (`403 forbidden`); for a session on a device of an organization, the recorded exception of ADR-538 §6 until open
+  decision D-538-1, only that device (`contexts.store.own_session`). The session must not have ended, and the item
+  is asked for the session's task; the device gets the sealed record only when it holds the collection's key
   (otherwise the item is not found) and nothing refuses it (`revoked`, `expired`, `workgroup`, `task`, `tool`,
-  `owner`), with the reason visible. For a personal item the hub checks at each use again that its owner still has
-  access to the task's workgroup (`owner`), as for the release of a mailbox. Working modes are not part of the policy
-  (ADR-904 decision 11 (a): no new mode).
+  `owner`), with the reason visible. For a personal item the hub checks decision 13 again at each use (`owner`): a
+  further writer added to the workgroup after the release ends its use there. Working modes are not part of the
+  policy (ADR-904 decision 11 (a): no new mode).
 - **Audit and revocation (decision 6).** `vault.put`, `vault.policy`, `vault.revoke` and `vault.use` (with the tool,
   the task, the session and, for a refusal, its reason) carry no content. A revocation is a mark that takes effect at once for
   every device, which asks the hub at each use; the hub never deletes an item (rule E-66), and every change keeps the
@@ -94,12 +100,16 @@ only the owner can open. Stage S1a builds the foundation; nothing of it uses an 
 - **People (decision 5), agent tool part.** `agent-platform vault list|add|rotate|revoke|policy` (11-agent-access.md
   §8.4): fields only from stdin, never printed; `list` opens and checks every item and shows name, purpose, tags and
   metadata. No step asks for a confirmation; every confirmation of ADR-904 stays an optional setting of the owner
-  (rule E-11).
+  (rule E-11). After a rotation of the owner's `CK` the agent tool seals every personal item again under the new
+  epoch (`credentials rotate`, `vault.reseal_personal`, `vault_resealed`); the hub takes it as `version + 1`.
 
 Not built in S1a (later pull requests of ADR-904 stage S1): the use without seeing (web requests, browser sign-in,
 mailbox, one-time codes), the masked environment of test and work VMs and the per-item plain value (decisions 2 and 3,
 ADR-904 question 3), SSH forwarding (brought forward from stage 2), the vault view of the web client with its test
-vectors of the record (decision 5), notifications on unusual use (decision 6), requests for items by agents.
+vectors of the record (decision 5), notifications on unusual use (decision 6), requests for items by agents. Open:
+the web client's rotation of `CK` (job 5, `jobs/credential-rewrap.ts`) does not yet seal the personal vault items
+again - it has no vault record code before that view; until it does, the agent tool's next `credentials rotate` (or
+its next rotation) re-seals what the browser's rotation left under the older epoch.
 
 ## Alternatives considered
 - **Use the operator's staff vault.** Rejected by the owner: it is internal to the operator; agent needs its own.

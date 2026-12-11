@@ -1,5 +1,5 @@
 """The agent vault in the hub fake as `agent_hub.vault.routes` and `store` run it (ADR-904 S1a, 03-api.md section
-4.8). Installed by the tests of this area (`install`), not by `HubFake.start`:
+4.8), installed by `HubFake.start` (a rotation of `CK` lists the personal items, `credkey.FURTHER`):
 
 - `items` by ID: the hub's `vault_item` object (metadata, policy and the record as stored);
 - `GET /v1/vault/items?scope=&scope_id=`: the items of a collection (`raw_list` sent as it is instead);

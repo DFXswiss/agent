@@ -6,18 +6,21 @@ without content."""
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
 import httpx
+import pytest
 
+from agent_hub.central import store as central
 from agent_hub.crypto import vault
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from tests.platform.hub.credentials.support import CANARY, Desk, Json
 from tests.platform.hub.kept import history
-from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.orgs.support import Actor, OrgDraft
 
 KEY = bytes(range(32))
 
@@ -99,8 +102,8 @@ def _task(desk: Desk, wg: str, owner: Actor) -> str:
     with desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-            " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
-            (task, desk.scene.org, wg, owner.id, now, now, now),
+            " SELECT %s, org_id, id, %s, 'idle', %s, %s, %s FROM hub.wg WHERE id = %s",
+            (task, owner.id, now, now, now, wg),
         )
     return task
 
@@ -135,6 +138,21 @@ def _second_wg(desk: Desk) -> str:
     response = scene.draft.post(scene.admin, scene.draft.wraps(scene.admin, "wg", wg, 1, holders))
     assert response.status_code == 200, response.text
     return wg
+
+
+@dataclass(frozen=True)
+class _Own:
+    """A private organization of the scene's writer: its default workgroup (where the writer is the only writer, ADR-904
+    decision 13) and a device of it assigned there."""
+
+    draft: OrgDraft
+    wg: str
+    device: Actor
+
+
+def _own(desk: Desk) -> _Own:
+    draft = desk.world.private_org(desk.scene.writer)
+    return _Own(draft, draft.default_wg, desk.fleet.org_device(draft))
 
 
 def _org_epoch(desk: Desk, org: str) -> int:
@@ -260,25 +278,29 @@ def test_the_policy_names_only_workgroups_and_tasks_of_the_collection(desk: Desk
     scene = desk.scene
     writer, reader, admin, wg, org = scene.writer, scene.reader, scene.admin, scene.wg, scene.org
     personal = _stored(writer, _record(writer, "cred", writer.id))
-    task = _task(desk, wg, writer)
-    response = _policy(writer, personal, [wg], [task], ["web_request", "browser"])
-    assert response.json() == {"policy": {"wgs": [wg], "tasks": [task], "tools": ["web_request", "browser"]}}
-    assert _policy(writer, personal, [wg], [task], ["web_request", "browser"]).status_code == 200  # a repeat
+    own = _own(desk).wg
+    task = _task(desk, own, writer)
+    response = _policy(writer, personal, [own], [task], ["web_request", "browser"])
+    assert response.json() == {"policy": {"wgs": [own], "tasks": [task], "tools": ["web_request", "browser"]}}
+    assert _policy(writer, personal, [own], [task], ["web_request", "browser"]).status_code == 200  # a repeat
     assert [row[5] for row in desk.audit("vault.policy")] == [{"wgs": 1, "tasks": 1, "tools": "web_request,browser"}]
-    # a personal item only to workgroups of its owner (E-72 point 1B); another person's item is not found
+    # a personal item only to workgroups of a private organization where its owner is the only writer (ADR-904
+    # decision 13): never to a workgroup of a team organization, also where the owner writes; another person's item is
+    # not found
+    assert _refused(_policy(writer, personal, [wg])) == (403, {"error": "forbidden"})
     assert _refused(_policy(writer, personal, [uuid7()])) == (403, {"error": "forbidden"})
-    assert _refused(_policy(reader, personal, [wg])) == (404, {"error": "not_found"})
+    assert _refused(_policy(reader, personal, [own])) == (404, {"error": "not_found"})
     # tasks of the named workgroups only, no name twice
     other_wg = _second_wg(desk)
     elsewhere = _task(desk, other_wg, writer)
     pointer = {"error": "request_invalid", "detail": {"pointers": ["/policy/tasks"]}}
-    assert _refused(_policy(writer, personal, [wg], [elsewhere])) == (400, pointer)
-    assert _refused(_policy(writer, personal, [wg], [task, task])) == (400, pointer)
+    assert _refused(_policy(writer, personal, [own], [elsewhere])) == (400, pointer)
+    assert _refused(_policy(writer, personal, [own], [task, task])) == (400, pointer)
     twice = {"error": "request_invalid", "detail": {"pointers": ["/policy/wgs"]}}
-    assert _refused(_policy(writer, personal, [wg, wg])) == (400, twice)
+    assert _refused(_policy(writer, personal, [own, own])) == (400, twice)
     tools = {"error": "request_invalid", "detail": {"pointers": ["/policy/tools"]}}
-    assert _refused(_policy(writer, personal, [wg], None, ["ssh", "ssh"])) == (400, tools)
-    assert _policy(writer, personal, [wg, other_wg], []).json()["policy"]["tasks"] == []
+    assert _refused(_policy(writer, personal, [own], None, ["ssh", "ssh"])) == (400, tools)
+    assert _policy(writer, personal, [own], []).json()["policy"]["tasks"] == []
     # a workgroup's item only to its workgroup; only its writers set it
     shared = _stored(writer, _record(writer, "wg", wg))
     assert _refused(_policy(writer, shared, [other_wg])) == (400, twice)
@@ -370,11 +392,13 @@ def test_a_device_uses_an_item_only_within_its_policy(desk: Desk) -> None:
     theirs = _stored(writer, _record(writer, "wg", other_wg))
     assert _refused(_use(desk, other, theirs, _placed(desk, wg, writer, other)[1])) == (404, {"error": "not_found"})
     # a personal item serves only its owner's tasks in the workgroups it is released to (E-72 point 1B)
+    own = _own(desk)
+    mine = _placed(desk, own.wg, writer, own.device)[1]
     personal = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
-    assert _refused(_use(desk, device, personal, session))[1]["detail"] == {"reason": "workgroup"}
-    assert _policy(writer, personal, [wg]).status_code == 200
-    assert _use(desk, device, personal, session).status_code == 200
-    assert _refused(_use(desk, device, personal, _placed(desk, wg, reader, device)[1]))[1]["detail"] == {
+    assert _refused(_use(desk, own.device, personal, mine))[1]["detail"] == {"reason": "workgroup"}
+    assert _policy(writer, personal, [own.wg]).status_code == 200
+    assert _use(desk, own.device, personal, mine).status_code == 200
+    assert _refused(_use(desk, own.device, personal, _placed(desk, own.wg, reader, own.device)[1]))[1]["detail"] == {
         "reason": "owner"
     }
     # an organization's item, for the organization's devices
@@ -392,12 +416,10 @@ def test_a_device_uses_an_item_only_through_a_running_session_of_its_own(desk: D
     wg, org = scene.wg, scene.org
     task, session = _placed(desk, wg, writer, device)
     shared = _stored(writer, _record(writer, "wg", wg))
-    personal = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
-    assert _policy(writer, personal, [wg]).status_code == 200
     company = _stored(admin, _record(admin, "org", org, epoch=_org_epoch(desk, org)))
     assert _policy(admin, company, [wg]).status_code == 200
     # the second device of the workgroup holds every key, but the session runs on the first: it is refused
-    for item in (shared, personal, company):
+    for item in (shared, company):
         assert _use(desk, device, item, session).status_code == 200
         assert _refused(_use(desk, other, item, session)) == (403, {"error": "forbidden"})
     # a session of the task on the second device that ended does not count; one that runs does
@@ -411,29 +433,75 @@ def test_a_device_uses_an_item_only_through_a_running_session_of_its_own(desk: D
     assert _refused(refused) == (403, {"error": "forbidden"})
     # a device of another organization is refused, even with a session of the task there
     foreign = desk.stranger_device()
-    assert _refused(_use(desk, foreign, personal, _serve(desk, task, foreign))) == (403, {"error": "forbidden"})
+    assert _refused(_use(desk, foreign, shared, _serve(desk, task, foreign))) == (403, {"error": "forbidden"})
     # none of these refusals is audited as a use: only the allowed ones are
     rows = desk.world.rows("SELECT result, device_id::text FROM hub.audit WHERE action = 'vault.use' ORDER BY seq")
-    assert rows == [("ok", device.id)] * 3 + [("ok", other.id)]
+    assert rows == [("ok", device.id)] * 2 + [("ok", other.id)]
 
 
-def test_a_personal_item_stops_serving_when_its_owner_loses_the_workgroup(desk: Desk) -> None:
+def test_a_session_on_a_platform_device_is_served_only_to_a_central_executor(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule E-62 (ADR-538 sections 1 and 4, ADR-904 section 3): for a session on a platform device the central executor
+    opens and places items, never the runner device the session runs on; a session on a device of an organization stays
+    with that device (ADR-538 section 6, D-538-1)."""
     scene = desk.scene
-    writer, admin, device, wg = scene.writer, scene.admin, scene.device, scene.wg
-    other_wg = _second_wg(desk)
+    writer, device, other, wg = scene.writer, scene.device, scene.other_device, scene.wg
+    shared = _stored(writer, _record(writer, "wg", wg))
+    task, session = _placed(desk, wg, writer, other)
+    desk.fleet.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", other.id)
+    executors = {device.id}
+    monkeypatch.setattr(central, "is_executor", lambda _connection, found, _root: str(found) in executors)
+    forbidden = (403, {"error": "forbidden"})
+    # the runner device the session runs on is refused, although it is its own session and it holds the key
+    assert _refused(_use(desk, other, shared, session)) == forbidden
+    # a valid central executor assigned to the session's workgroup gets the record, at any depth
+    assert _use(desk, device, shared, session).status_code == 200
+    assert _use(desk, device, shared, _serve(desk, task, other, parent=session)).status_code == 200
+    # an executor that does not serve the workgroup, and a device that is no central executor, are refused
+    unassigned = desk.fleet.org_device(scene.draft)
+    executors.add(unassigned.id)
+    assert _refused(_use(desk, unassigned, shared, session)) == forbidden
+    executors.discard(device.id)
+    assert _refused(_use(desk, device, shared, session)) == forbidden
+    # an ended session is not found, also for the executor
+    executors.add(device.id)
+    assert _refused(_use(desk, device, shared, _serve(desk, task, other, "stopped"))) == (404, {"error": "not_found"})
+    # a session on a device of an organization: only that device, never the executor
+    third = desk.fleet.org_device(scene.draft, {wg: "device"})
+    theirs = _serve(desk, task, third)
+    assert _refused(_use(desk, device, shared, theirs)) == forbidden
+    assert _use(desk, third, shared, theirs).status_code == 200
+    rows = desk.world.rows("SELECT result, device_id::text FROM hub.audit WHERE action = 'vault.use' ORDER BY seq")
+    assert rows == [("ok", device.id)] * 2 + [("ok", third.id)]
+
+
+def test_a_personal_item_serves_only_where_its_owner_is_the_only_writer(desk: Desk) -> None:
+    """ADR-904 decision 13: a personal item is released only to workgroups of a private organization in which its owner
+    is the only member with write access, checked at the release and again at each use (`owner`)."""
+    scene = desk.scene
+    writer, reader = scene.writer, scene.reader
     personal = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))
-    assert _policy(writer, personal, [wg, other_wg]).status_code == 200
-    _task_id, session = _placed(desk, other_wg, writer, device)
-    assert _use(desk, device, personal, session).status_code == 200
-    # the owner loses access to the task's workgroup after the release: the hub checks it again at each use
-    draft = scene.draft
-    draft.add("ungrant", admin, subject=writer.id, wg=other_wg)
-    draft.add("rotate", admin, scope="wg", scope_id=other_wg, epoch=2)
-    response = draft.post(admin, draft.wraps(admin, "wg", other_wg, 2, [admin, device]))
+    # a workgroup of a team organization is refused, although the owner writes there
+    forbidden = (403, {"error": "forbidden"})
+    assert _refused(_policy(writer, personal, [scene.wg])) == forbidden
+    # the owner's private organization: its default workgroup and a second one the owner creates
+    own = _own(desk)
+    draft, second = own.draft, uuid7()
+    draft.add("wg_create", writer, wg=second, epoch=1)
+    draft.add("device_assign", writer, device=own.device.id, wg=second)
+    response = draft.post(writer, draft.wraps(writer, "wg", second, 1, [writer, own.device]))
     assert response.status_code == 200, response.text
-    refused = _use(desk, device, personal, session)
+    assert _policy(writer, personal, [own.wg, second]).status_code == 200
+    session = _placed(desk, own.wg, writer, own.device)[1]
+    assert _use(desk, own.device, personal, session).status_code == 200
+    # another writer joins the default workgroup after the release: the hub refuses the next use there and a new
+    # release to it, while the workgroup the owner still writes alone keeps serving
+    desk.world.join(draft, reader)
+    refused = _use(desk, own.device, personal, session)
     assert _refused(refused) == (403, {"error": "forbidden", "detail": {"reason": "owner"}})
-    # the release in the workgroup the owner keeps still serves the owner's tasks there
-    assert _use(desk, device, personal, _placed(desk, wg, writer, device)[1]).status_code == 200
+    assert _refused(_policy(writer, personal, [own.wg, second])) == forbidden
+    assert _use(desk, own.device, personal, _placed(desk, second, writer, own.device)[1]).status_code == 200
+    assert _policy(writer, personal, [second]).status_code == 200
     denied = desk.world.rows("SELECT detail FROM hub.audit WHERE action = 'vault.use' AND result = 'denied'")
     assert denied == [({"tool": "web_request", "reason": "owner"},)]

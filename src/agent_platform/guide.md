@@ -986,8 +986,11 @@ The vault keeps secrets that sessions use without seeing them: an item is sealed
 its collection - your personal one (only you read it), a workgroup's (its members) or an organization's - and the hub
 sees only ciphertext, kind, version, expiry, policy and revocation. The fields come as one JSON object on stdin, for
 example `{"key": "..."}` for `api_key` or `{"username": "...", "password": "..."}` for `login`; no command prints
-them. A personal item is used only by your own tasks in workgroups you release it to (`policy --wg`). Stage S1a stores
-and governs items; the tools that use them (web requests, test and work VM environments, SSH) come in later stages.
+them. A personal item is used only by your own tasks in workgroups you release it to (`policy --wg`), and only in
+workgroups of your private organization where you are the only member with write access (ADR-904 decision 13): the
+hub refuses a workgroup of a team organization, and stops the use once another writer joins. After `credentials
+rotate` your personal items are sealed again under the new key (`vault_resealed`). Stage S1a stores and governs
+items; the tools that use them (web requests, test and work VM environments, SSH) come in later stages.
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The

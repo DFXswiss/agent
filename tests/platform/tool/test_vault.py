@@ -13,25 +13,22 @@ import pytest
 
 from agent_platform import vault
 from agent_platform.account import Account
+from agent_platform.errors import PlatformError
+from agent_platform.state import Home
 from agent_runner.crypto import vault as vault_format
 from agent_runner.crypto.encoding import body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
 from agent_runner.crypto.log.state import ORG, WG
+from agent_runner.crypto.wrap import unwrap_key
 
 from .conftest import Tool
-from .fakes import vault as fake
 from .fakes.vault import state_of, store_item
 from .hubfake import HubFake, Json, User, now_ms_text
 from .seeding import default_wg, private_org
 
 SECRET = "VAULTCANARY-secret-0123"
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
-
-
-@pytest.fixture(autouse=True)
-def vault_routes(hub: HubFake) -> None:
-    fake.install(hub)
 
 
 def out(result: Json) -> Json:
@@ -53,6 +50,18 @@ def add(tool: Tool, *argv: str, kind: str = "api_key", name: str = "tracker", st
     return tool.run("vault", "add", "--kind", kind, "--name", name, *argv, stdin=text)
 
 
+def _self_wrapped(hub: HubFake, user: User, epoch: int) -> bytes:
+    """The user's `CK` of `epoch` from its self-wrap (an epoch a rotation of the tool made)."""
+    own = next(
+        w
+        for w in hub.wraps
+        if (w["scope"], w["scope_id"], w["epoch"], w["recipient_id"]) == ("cred", user.id, epoch, user.id)
+    )
+    return unwrap_key(
+        user.identity.kem, scope="cred", scope_id=user.id, epoch=epoch, recipient=user.id, wrap=own["wrap"]
+    )
+
+
 def opened(hub: HubFake, user: User, item_id: str) -> Json:
     """The body of a stored item, opened with the key of its collection."""
     item = state_of(hub).items[item_id]
@@ -60,7 +69,8 @@ def opened(hub: HubFake, user: User, item_id: str) -> Json:
     author = header["author"]
     key = user.identity.sig_public() if author == user.id else hub.agents[author].sig
     if item["scope"] == "cred":
-        scope_key = user.cred_keys[header["epoch"]]
+        epoch = header["epoch"]
+        scope_key = user.cred_keys.get(epoch) or _self_wrapped(hub, user, epoch)
     else:
         scope_key = hub.org_key(item["org_id"], user, item["scope"], item["scope_id"])
     return cast(Json, parse_json(vault_format.open_item(scope_key, record, key)))
@@ -300,6 +310,51 @@ def test_list_marks_every_item_that_does_not_open(tool: Tool, hub: HubFake, acco
     state_of(hub).raw_list = {"items": [{"id": 1}]}
     refused = tool.run("vault", "list")[1]
     assert (refused["error"], refused["reason"]) == ("hub_refused", "response_invalid")
+
+
+def test_a_rotation_of_the_credential_key_seals_the_personal_items_again(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """`credkey.FURTHER` (`vault.reseal_personal`): after a rotation of `CK` every personal item that opens and is not
+    revoked is sealed again under the new epoch as version + 1 with the same body and expiry; what does not open, a
+    revoked item and the items of a workgroup stay as they are."""
+    kept = add(tool, "--purpose", "p", "--expires", "2027-01-01T00:00:00.000Z")[1]["item_id"]
+    revoked = add(tool, name="old")[1]["item_id"]
+    assert tool.run("vault", "revoke", "--id", revoked)[0] == 0
+    broken = seeded(hub, account, "cred", account.id, {"name": "x", "fields": {"key": "k"}}, key=bytes(32))
+    shared = add(tool, "--wg", default_wg(hub, account), kind="login", name="team")[1]["item_id"]
+    before = {item: dict(state_of(hub).items[item]) for item in (revoked, broken, shared)}
+    code, rotated = tool.run("credentials", "rotate", "--force")
+    assert code == 0, rotated
+    assert (rotated["status"], rotated["epoch"], rotated["vault_resealed"]) == ("rotated", 2, 1)
+    stored = state_of(hub).items[kept]
+    assert (stored["version"], stored["record"]["header"]["epoch"], stored["expires_at"]) == (
+        2,
+        2,
+        "2027-01-01T00:00:00.000Z",
+    )
+    assert opened(hub, account, kept) == {"name": "tracker", "purpose": "p", "fields": fields()}
+    assert {item: state_of(hub).items[item] for item in before} == before
+    assert SECRET not in json.dumps(rotated)
+    # nothing is sealed again under the newest epoch; a concurrent write is left for the next run
+    account_now = Account.open(Home.from_env(tool.env))
+    try:
+        assert vault.reseal_personal(account_now, None) == 0
+        stale = seeded(
+            hub, account, "cred", account.id, {"name": "y", "fields": {"key": "k"}}, key=account.cred_keys[1]
+        )
+        state_of(hub).conflicts = 1
+        assert vault.reseal_personal(account_now, None) == 0
+        assert state_of(hub).items[stale]["version"] == 1
+        # a refusal of the hub fails the step (the rotation names it), after every other item was tried
+        state_of(hub).refuse_put = True
+        with pytest.raises(PlatformError) as refused:
+            vault.reseal_personal(account_now, None)
+        assert refused.value.fields["hub_error"] == "forbidden"
+    finally:
+        account_now.close()
+    code, again = tool.run("credentials", "rotate", "--force")
+    assert (code, again["vault_rewrap_error"]) == (0, "forbidden")
 
 
 @pytest.mark.parametrize("kind", vault.KINDS)

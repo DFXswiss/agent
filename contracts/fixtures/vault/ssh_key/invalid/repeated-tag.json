@@ -1,0 +1,10 @@
+{
+  "name": "Example",
+  "fields": {
+    "private_key": "FIXTURE-not-a-key"
+  },
+  "tags": [
+    "ops",
+    "ops"
+  ]
+}

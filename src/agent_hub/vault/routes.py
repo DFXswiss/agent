@@ -9,6 +9,9 @@
 | `POST /v1/vault/items/{id}/revoke` | `user`: the revocation of an item the caller writes (`store.revoke`) |
 | `POST /v1/device/vault/items/{id}/use` | `device:session`: the record for a session's task and tool (`store.use`) |
 
+`device:session` of the use follows rule E-62 (`store.session`): for a session on a platform device the central
+executor that serves its workgroup asks, never the runner device; for one on a device of an organization that device.
+
 Every answer carries only ciphertext and routing metadata (ADR-003). A refused use is audited before the refusal
 (`403 forbidden` with `detail.reason`), so the audit keeps it although the answer is an error.
 """

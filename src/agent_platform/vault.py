@@ -20,7 +20,11 @@ plain value into its output, a log or an error (ADR-101 decision 5).
 - `vault revoke --id`: the revocation (a mark at the hub; no device gets the item again).
 - `vault policy --id [--wg]... [--no-wg] [--task]... [--any-task] [--tool]... [--any-tool]`: the workgroups, tasks
   and tools that may use the item (ADR-101 decision 4); what is not given stays. A personal item is released only to
-  workgroups of the user (E-72 point 1B, ADR-904 decision 13; the hub refuses others).
+  workgroups of a private organization of the user in which the user is the only member with write access (ADR-904
+  decision 13, E-72 point 1B; the hub refuses others and checks it again at each use).
+
+After a rotation of the user's `CK` (`credentials rotate`, `credkey.FURTHER`) `reseal_personal` seals every personal
+item again under the new epoch (`vault_resealed`, `vault_rewrap_error`).
 
 No command asks for a confirmation (E-11).
 """
@@ -351,6 +355,48 @@ def rotate(account: Account, args: Any, context: Context) -> dict[str, Any]:
         if stored is not None:
             return stored
     raise PlatformError("hub_refused", hub_error="version_conflict")
+
+
+def reseal_personal(account: Account, _resigner: object) -> int:
+    """After a rotation of `CK` (`credkey.FURTHER`): every personal item that is not revoked and is sealed under an
+    older epoch than the user's newest `CK` is sealed again by the actor under it, as version + 1 with the same ID,
+    kind, body and expiry; the count. An item that does not open is left as it is (`vault list` names it), and so is
+    one a concurrent write changed (`version_conflict`/`epoch_stale`: the next run sees it again); another refusal of
+    the hub fails the step, which runs again - raised once every other item was tried."""
+    epoch, _key = account.cred_key()
+    query = urlencode({"scope": CRED, "scope_id": account.user_id})
+    done = 0
+    failure: PlatformError | None = None
+    for meta in [_meta(item) for item in rows_of(account.call("GET", f"/v1/vault/items?{query}"), "items")]:
+        if meta.get("revoked_at") is not None:
+            continue
+        try:
+            header, body = open_item(account, meta)
+        except Unverifiable:
+            continue
+        if header["epoch"] == epoch:
+            body.clear()
+            continue
+        item = (str(header["id"]), str(header["kind"]))
+        try:
+            stored = _seal_put(
+                account,
+                _from_meta(meta),
+                item,
+                body,
+                version=int(str(header["version"])),
+                expires=meta.get("expires_at"),
+            )
+        except PlatformError as error:
+            failure = failure or error
+            continue
+        finally:
+            body.clear()
+        if stored is not None:
+            done += 1
+    if failure is not None:
+        raise failure
+    return done
 
 
 def revoke(account: Account, args: Any, _context: Context) -> dict[str, Any]:

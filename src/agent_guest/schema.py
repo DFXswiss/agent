@@ -1,8 +1,8 @@
 """Standard-library JSON Schema validator for the subset used in ``contracts/`` (03-api.md, 05-runner.md §4.6 no. 3).
 
 The keyword whitelist is the one of ``contracts/README.md``: ``type properties required additionalProperties enum
-const pattern minLength maxLength minimum maximum items minItems maxItems minProperties maxProperties propertyNames
-$ref $defs oneOf anyOf`` plus the
+const pattern minLength maxLength minimum maximum items minItems maxItems uniqueItems minProperties maxProperties
+propertyNames $ref $defs oneOf anyOf`` (``uniqueItems`` only ``true``) plus the
 annotations ``$schema $id title description $comment``. A schema file with any other keyword is refused when it is
 loaded (``SchemaError``), so the guest never silently ignores a rule.
 
@@ -52,6 +52,7 @@ ASSERTIONS = frozenset(
         "items",
         "minItems",
         "maxItems",
+        "uniqueItems",
         "minProperties",
         "maxProperties",
         "propertyNames",
@@ -179,8 +180,8 @@ def keyword_violations(schema: object, where: str = "") -> Iterator[str]:
                 continue
             for index, child in enumerate(value):
                 yield from keyword_violations(child, f"{where}/{key}/{index}")
-        elif key == "type" and value not in TYPES:
-            yield f"{where}/type"
+        elif (key == "type" and value not in TYPES) or (key == "uniqueItems" and value is not True):
+            yield f"{where}/{key}"
 
 
 class SchemaSet:
@@ -297,6 +298,10 @@ class _Walk:
             self.out.append(Violation(where, "minItems"))
         if "maxItems" in schema and len(value) > schema["maxItems"]:
             self.out.append(Violation(where, "maxItems"))
+        if schema.get("uniqueItems") and any(
+            json_equal(item, other) for index, item in enumerate(value) for other in value[index + 1 :]
+        ):
+            self.out.append(Violation(where, "uniqueItems"))
         items = schema.get("items")
         if items is False and value:
             self.out.append(Violation(where, "items"))
