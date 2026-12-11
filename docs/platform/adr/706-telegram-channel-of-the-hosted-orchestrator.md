@@ -318,8 +318,8 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
 ### 6. Errors and status (metadata only)
 - Fixed texts (English, then German, in one message; with the `/help` and `/status` texts of §12 the only texts the
   platform itself sends to a chat): only text
-  and voice messages the user writes or speaks, and the text of messages the user forwards (ADR-911), reach the
-  orchestrator (for a sticker, a location, an edit, a video, an animation or any other message without text of a
+  and voice messages, pictures and files the user sends, and the text of messages the user forwards (ADR-911), reach
+  the orchestrator (for a sticker, a location, an edit, a video, an animation or any other message without text of a
   linked account, §1); the five texts of
   ADR-835 for files and voice messages (files are not accepted yet, the voice message is too large, too long, could
   not be transcribed, or could not be fetched from Telegram);

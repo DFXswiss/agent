@@ -289,6 +289,9 @@ def test_a_forward_with_media_only_names_what_is_not_passed_on(store_dsn: str, m
         assert f"\n\n[Not passed on: a sticker. {not_passed}\n</forwarded" in blocks[2]
         assert "\n\n[Not passed on: a forwarded message of a kind the bridge does not read.]\n</forwarded" in blocks[3]
         assert rig.bot.sent == []
+        # the guest takes files (ADR-908), yet a forwarded photo is never downloaded nor attached
+        assert delivery.env.files == []
+        assert "getFile" not in rig.bot.calls
 
     run(store_dsn, monkeypatch, body)
 

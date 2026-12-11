@@ -54,9 +54,11 @@ What happened before this change:
   user's own text outside the blocks is an instruction (or that the user forwarded them without a text of their own).
 - Nothing is dropped silently: a photo, a video, a file, an audio file, a voice message, a sticker, a location, a poll
   or another part Telegram names by a field (`forwarded.MEDIA`) is named in the block as not passed on; a forwarded
-  message without text and without a part the bridge knows is named as "of a kind the bridge does not read". The
-  files themselves are not passed on: the sealed attachments of a Telegram message are the work of ADR-835 §2 and its
-  successor; once they exist, a forwarded file can take the same path.
+  message without text and without a part the bridge knows is named as "of a kind the bridge does not read". A
+  forwarded picture or file is not attached, also not since [ADR-908](908-telegram-pictures-and-files-as-attachments.md):
+  `inbound.classify` looks for `forward_origin` before `media.has_file`, so it stays a forwarded message - its caption
+  in its block, the file named as not passed on - because another person sent it (ADR-908 §1 takes only the user's
+  own messages) and an attachment would carry content of a third party outside the marked block.
 - An edit of a forwarded message gets the text-only reply, as every edit. A forwarded message of a stranger, of a bot,
   of a group or of the linked account in another chat is refused silently and counted, as every such message (ADR-706
   §6): sender verification does not change. The text-only reply names forwarded messages no longer.
@@ -75,7 +77,8 @@ What happened before this change:
   one prompt whose text keeps the order the messages were sent in: the user's own texts as they are, each with its
   reply line of ADR-706 §12 before it when it replies to a message (`inbound.with_reply`, counted by `forwarded.fits`),
   each forwarded message in its block (`inbound.group`). A run of the user's own texts without a forwarded message
-  stays one prompt per text, as before.
+  stays one prompt per text, as before. A picture or file of the user's own (ADR-908) and a voice message are no
+  member of a group and end one.
 - Once the orchestrator took the group's prompt (`accepted`, or the hub's `prompt_taken`), every message of the group
   gets the receipt 👀 of ADR-706 §12, the lead first (`inbound._receipts`): the user sees each one arrived.
 - The group's first message is its lead: the prompt's event ID is the lead's (`inbound.prompt_id`), and so are its
