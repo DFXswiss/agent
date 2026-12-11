@@ -19,9 +19,15 @@ No extra tool is needed: the product shows, without sending anything new anywher
   with the screen "This passkey cannot open your data" / "Dieser Passkey kann Ihre Daten nicht öffnen", and it is not
   kept. The screen always names the passkeys that work and says that Bitwarden currently cannot – whichever provider
   was used.
-- In the **passkey list** every passkey carries one of two lines: "Signs you in and opens your data" / "Meldet an und
-  öffnet Ihre Daten" (PRF delivered) or "Signs you in only – does not open your data on this device" / "Meldet nur an –
-  öffnet Ihre Daten auf diesem Gerät nicht" (an older passkey without PRF).
+- In the **passkey list** every passkey carries one of three lines: "Signs you in and opens your data" / "Meldet an und
+  öffnet Ihre Daten" (PRF delivered); "Not confirmed yet – …" / "Noch nicht bestätigt – …" with the button "Confirm
+  with this passkey" / "Mit diesem Passkey bestätigen" (added, but step 3 below was never done – this says nothing
+  about PRF yet; press the button to do it now); or, for the passkey of the current sign-in, "Signs you in only – does
+  not open your data on this device" / "Meldet nur an – öffnet Ihre Daten auf diesem Gerät nicht" (it signed in here
+  without PRF).
+- A passkey that was added but never confirmed signs in on another device with "This passkey cannot open your data on
+  this device" and the line "It can open your data, but it was not confirmed after it was added." – that is no
+  finding about the provider; confirm it (step 3 or the list button) and sign in again.
 
 So a check is: add a passkey with the provider of the row and read what the product says. The result names a provider
 and a device type, never a person, an account or a code.
@@ -65,6 +71,7 @@ or refuted – the expectation is not a result):
 | 8 | Chrome or Firefox, desktop | Bitwarden (browser extension) | this device | PRF: no (refused) |
 | 9 | Chrome or Safari, desktop | hardware security key | another device | PRF: yes |
 | 10 | Chrome, desktop, passkey on a phone through the QR code | the phone's provider | another device | unknown (not in the release table yet; add the row when it is checked) |
+| 11 | Chrome, macOS 15.4 or later | iCloud Keychain | this device | PRF: yes (published for Chrome 132 and later; not in the release table yet; add the row when it is checked) |
 
 ## Reporting
 

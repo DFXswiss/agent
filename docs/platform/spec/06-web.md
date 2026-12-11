@@ -344,7 +344,11 @@ passkey without PRF is kept with a passphrase instead of refused.
 List (`GET /v1/me`: created, last used, `prf_seen`), "Add passkey" (`04-crypto.md` §5.6: first a confirmation with an
 existing passkey, `get()` over the challenge of `POST /v1/me/recovery/begin`, then `create()`; option "on another
 device" uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is removed again, §3.3), "Remove" (`DELETE /v1/passkeys/{id}`; disabled for the last one,
-`last_passkey`). With ADR-563 this section becomes "Sign-in methods" (§3.7).
+`last_passkey`). A further passkey with `prf_seen` false that is not the one of the current session was added but
+its confirmation (`get()` restricted to it, slot upload) was skipped: it reads "Not confirmed yet" with "Confirm with
+this passkey", which runs that confirmation (with PRF output: slot uploaded, this browser continues with its session;
+without: the list says so and the passkey stays for the user to remove). A sign-in with PRF output but without slot
+names the passkey as not confirmed in the `prf_missing` guidance (§3.3). With ADR-563 this section becomes "Sign-in methods" (§3.7).
 
 ### 3.7 Sign-in methods **(new, ADR-563, rule E-55; built by AUTH-04 … AUTH-06)**
 

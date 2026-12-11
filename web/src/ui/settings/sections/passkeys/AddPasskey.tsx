@@ -6,17 +6,18 @@
 // certifies a new session key and yields its PRF output) whose slot is uploaded, so the new passkey unlocks the keys
 // on its own. The previous session is ended and this browser continues with the new one. A passkey without PRF output
 // is not accepted (KOR-22, ADR-055): the previous session removes it again (which ends its new session) and the
-// "PRF required" message offers another try.
+// "PRF required" message offers another try. A confirmation that is skipped (the page left before it) leaves the
+// passkey without its slot; the list then offers it (`PasskeyList`, `confirm.ts`).
 import { useState } from 'react';
 import { CeremonyCancelled } from '../../../../core/account/ceremony';
-import { signIn } from '../../../../core/account/login';
-import { credentialBytes, type PasskeyPlace, passkeysOf, registerPasskey } from '../../../../core/account/passkeys';
+import { type PasskeyPlace, passkeysOf, registerPasskey } from '../../../../core/account/passkeys';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
 import { rejectPasskey } from '../../../prf-missing/device';
 import { PrfRequired } from '../../../prf-missing/PrfRequired';
+import { confirmPasskey } from './confirm';
 
 type State =
   | { readonly step: 'idle'; readonly notice: string | null; readonly busy: boolean }
@@ -55,27 +56,17 @@ export function AddPasskey() {
   const confirm = async (current: Extract<State, { step: 'confirm' }>) => {
     setState({ ...current, notice: null, busy: true });
     try {
-      const result = await signIn({
-        anon: app.anon,
-        credentials,
-        origin,
-        allowCredential: credentialBytes(current.credentialId),
-      });
-      if (result.userId !== app.userId || result.credentialId !== current.credentialId) {
+      const outcome = await confirmPasskey(app, credentials, origin, current.credentialId, identity!);
+      if (outcome === 'other') {
         setState({ ...current, notice: t('passkeys.add.other'), busy: false });
         return;
       }
-      if (result.prf === null) {
+      if (outcome === 'no_prf') {
         const removed = await rejectPasskey(app, current.credentialId);
         await app.loadMe();
         setState({ step: 'prf_required', removed });
         return;
       }
-      // this browser continues with the session of the new passkey; the previous one ends
-      await app.client.request('POST', '/v1/session/end', { body: {} }).catch(() => null);
-      await app.begin(result);
-      await app.uploadPasskeySlot(result, identity!);
-      await app.loadMe();
       setState({ step: 'idle', notice: t('passkeys.add.done'), busy: false });
     } catch (caught) {
       setState({ ...current, notice: failure(caught), busy: false });

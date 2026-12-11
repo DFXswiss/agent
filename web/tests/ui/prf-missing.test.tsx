@@ -111,6 +111,40 @@ describe('recovery code on sign-in', () => {
     // the next sign-in here needs no code: the device key holds the identity
     expect(await (await DeviceKeys.open(factory)).info(registration.userId)).not.toBeNull();
   });
+
+  it('names a passkey with PRF output but without slot as not confirmed; the unlock confirms it', async () => {
+    const hub = new SimHub();
+    const auth = new FakeAuthenticator();
+    let user: { registration: Registration; org: string } | null = null;
+    let code = '';
+    const { router } = await renderApp('/login', { hub, auth }, async (made) => {
+      user = await registeredUser(made, null);
+      code = await giveRecoveryCode(hub, user.registration);
+    });
+    const { registration, org } = user!;
+    const slot = `passkey:${b64uEncode(auth.credentials[0]!.id)}`;
+    expect(hub.users.get(registration.userId)!.bundles.has(slot)).toBe(false);
+    fireEvent.click(await screen.findByTestId('login.submit'));
+    expect(await screen.findByTestId('prf-missing.unconfirmed')).toHaveTextContent(
+      'It can open your data, but it was not confirmed after it was added.',
+    );
+    fireEvent.change(screen.getByTestId('prf-missing.recovery.input'), { target: { value: code } });
+    fireEvent.click(screen.getByTestId('prf-missing.recovery.submit'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${org}`));
+    expect(hub.users.get(registration.userId)!.bundles.has(slot)).toBe(true);
+  });
+
+  it('does not call a passkey without PRF output unconfirmed', async () => {
+    const hub = new SimHub();
+    const auth = new FakeAuthenticator();
+    await renderApp('/login', { hub, auth }, async (made) => {
+      await registeredUser(made, null);
+    });
+    auth.prf = false;
+    fireEvent.click(await screen.findByTestId('login.submit'));
+    expect(await screen.findByTestId('prf-missing.explain')).toBeInTheDocument();
+    expect(screen.queryByTestId('prf-missing.unconfirmed')).toBeNull();
+  });
 });
 
 describe('device key that cannot be read', () => {

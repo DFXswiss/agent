@@ -109,6 +109,65 @@ describe('passkeys section', () => {
     expect(auth.lastCreate!.authenticatorSelection!.authenticatorAttachment).toBe('cross-platform');
   });
 
+  it('lists an added passkey whose confirmation was skipped as not confirmed and confirms it from the list', async () => {
+    const { hub, auth, app, userId } = await settingsPage();
+    const user = hub.users.get(userId)!;
+    // the passkey is created and registered, but the page is left before "Confirm with the new passkey"
+    fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
+    await waitFor(() => expect(screen.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'confirm'));
+    await act(async () => void (await app.loadMe()));
+    const added = b64uEncode(auth.credentials.at(-1)!.id);
+    const row = () => screen.getAllByTestId('passkeys.item').find((item) => item.dataset.credential === added)!;
+    const current = () => screen.getAllByTestId('passkeys.item').find((item) => item.dataset.credential !== added)!;
+    expect(user.bundles.has(`passkey:${added}`)).toBe(false);
+    // not a limit of the device: it was never confirmed, and the list says so
+    expect(row().querySelector('[data-testid="passkeys.item.prf"]')).toHaveTextContent('Not confirmed yet');
+    // the passkey of this session signed in without a slot: it is not offered for a confirmation
+    expect(current().querySelector('[data-testid="passkeys.item.prf"]')).toHaveTextContent('Signs you in only');
+    expect(current().querySelector('[data-testid="passkeys.item.confirm"]')).toBeNull();
+    const confirm = () => fireEvent.click(row().querySelector('[data-testid="passkeys.item.confirm"]')!);
+    // a cancelled gesture, another passkey answering and a refusal of the hub change nothing
+    auth.refuse = 'NotAllowedError';
+    confirm();
+    expect(await screen.findByTestId('passkeys.notice')).toHaveTextContent('The passkey ceremony was cancelled');
+    auth.refuse = null;
+    auth.use = auth.credentials[0]!;
+    confirm();
+    await waitFor(() =>
+      expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('Confirm with the passkey of this entry'),
+    );
+    auth.use = null;
+    hub.override.set('POST /v1/passkeys/login/finish', new HubFailure(503, 'unavailable'));
+    confirm();
+    await waitFor(() => expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('Service unavailable'));
+    hub.override.delete('POST /v1/passkeys/login/finish');
+    // without PRF output it stays, unconfirmed, for the user to remove
+    auth.prf = false;
+    confirm();
+    await waitFor(() =>
+      expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('cannot open your data on this device'),
+    );
+    expect(user.credentials.has(added)).toBe(true);
+    expect(user.bundles.has(`passkey:${added}`)).toBe(false);
+    // with PRF output its slot is uploaded and this browser continues with its session
+    auth.prf = true;
+    confirm();
+    await waitFor(() => expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('The passkey is confirmed'));
+    expect(user.bundles.has(`passkey:${added}`)).toBe(true);
+    expect(app.credentialId).toBe(added);
+    await waitFor(() =>
+      expect(row().querySelector('[data-testid="passkeys.item.prf"]')).toHaveTextContent(
+        'Signs you in and opens your data',
+      ),
+    );
+    expect(row().querySelector('[data-testid="passkeys.item.confirm"]')).toBeNull();
+    // the first passkey never had a slot either and is no longer the one of this session: now it is offered
+    expect(current().querySelector('[data-testid="passkeys.item.prf"]')).toHaveTextContent('Not confirmed yet');
+    // without the unlocked identity nothing can be confirmed
+    act(() => setIdentity(app.store, null));
+    expect(current().querySelector('[data-testid="passkeys.item.confirm"]')).toBeDisabled();
+  });
+
   it('keeps a passkey when its removal is cancelled', async () => {
     const { hub, userId } = await settingsPage();
     fireEvent.click(screen.getByTestId('passkeys.add.this-device'));

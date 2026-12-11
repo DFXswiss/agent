@@ -4,7 +4,8 @@
 // signed `GET /v1/me/bundles/recovery`, nothing is rotated and the code stays valid – optionally with (2b) "Remember
 // this browser" (a non-extractable device key in IndexedDB encrypts the identity for the next sign-in here); (2c) the
 // hint to add a PRF-capable passkey from another signed-in device. A PRF-capable passkey whose slot is missing gets
-// its slot uploaded once the identity is confirmed.
+// its slot uploaded once the identity is confirmed; such a passkey (PRF output, no slot: added, but its confirmation of
+// 04-crypto.md section 5.6 was skipped) is named as not confirmed yet, with where to confirm it.
 import { type FormEvent, useState } from 'react';
 import { type SignIn, unlockWithRecoveryCode } from '../../core/account/login';
 import type { Identity } from '../../core/crypto/keys';
@@ -60,6 +61,9 @@ export function PrfMissing({ signIn, unlock, onUnlocked, onCancel, keys = device
       <p role="alert" className="font-semibold" data-testid="prf-missing.explain">
         {t('passkeys.prf-missing.explain')}
       </p>
+      {signIn.prf !== null && signIn.bundleCt === null && (
+        <p data-testid="prf-missing.unconfirmed">{t('passkeys.prf-missing.unconfirmed')}</p>
+      )}
       <p>{t('passkeys.prf-missing.options')}</p>
       <h2 className="text-lg font-semibold">{t('passkeys.prf-missing.recovery.title')}</h2>
       <label htmlFor="prf-missing-code">{t('passkeys.prf-missing.recovery.label')}</label>
