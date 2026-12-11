@@ -2186,6 +2186,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "version_incompatible",
                         "restore_failed",
                         "model_family_changed",
+                        "context_overflow",
                     ],
                 }
             ]
@@ -2272,6 +2273,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "skills_unavailable",
                         "model_not_allowed",
                         "access_order_missing",
+                        "context_overflow",
                     ],
                 }
             ],
@@ -2325,6 +2327,33 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["from_access", "to_access", "from_model", "to_model", "cause", "until"],
     },
     "session.orchestrator": {"properties": {}, "required": []},
+    "session.context_fact": {
+        "properties": {
+            "fact": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "overflow",
+                        "compaction_started",
+                        "compaction_finished",
+                        "turn_failed",
+                        "turn_finished",
+                        "answered",
+                    ],
+                }
+            ],
+            "at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["fact", "at"],
+    },
     "session.pr_missing": {
         "properties": {
             "since": [
@@ -2396,6 +2425,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "skills_unavailable",
                         "model_not_allowed",
                         "access_order_missing",
+                        "context_overflow",
                     ],
                 }
             ],
@@ -2446,6 +2476,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "skills_unavailable",
                         "model_not_allowed",
                         "access_order_missing",
+                        "context_overflow",
                     ],
                 }
             ],

@@ -429,6 +429,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outside_claim_position", BI),
         # ADR-818 section 5, migration 20261210100511_access_orders: the model a subagent asked for
         ("requested_model", T),
+        # ADR-064 section 1a, migration 20261210234751_context_overflow_fallback: the facts of a too-long conversation
+        ("overflow_at", TS),
+        ("compaction_started_at", TS),
+        ("compaction_finished_at", TS),
+        ("turn_failed_at", TS),
+        ("turn_finished_at", TS),
+        ("answered_at", TS),
+        ("context_fact_received_at", TS),
         # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait: when a turn a model error ended goes on
         ("retry_wait_until", TS),
         ("retry_wait_at", TS),
@@ -1795,6 +1803,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "version_incompatible",
                 "restore_failed",
                 "model_family_changed",  # ADR-791
+                "context_overflow",  # ADR-064 section 1a
                 "workspace_partial",
                 "workspace_omitted",
                 "golden_switch",  # KOR-70 (ADR-093 section 4)

@@ -326,7 +326,8 @@
         "device_short",
         "skills_unavailable",
         "model_not_allowed",
-        "access_order_missing"
+        "access_order_missing",
+        "context_overflow"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -3895,14 +3896,15 @@
     },
     "context_fallback_reason": {
       "type": "string",
-      "description": "why a session continued with a new conversation instead of restoring its checkpoint (ADR-072 section 7; model_family_changed: the checkpoint's session was served across provider families, ADR-791)",
+      "description": "why a session continued with a new conversation instead of restoring its checkpoint (ADR-072 section 7; model_family_changed: the checkpoint's session was served across provider families, ADR-791; context_overflow: the checkpoint's session failed context_overflow, its conversation no longer fit the model's context window, ADR-064 section 1a)",
       "enum": [
         "context_missing",
         "context_invalid",
         "context_unavailable",
         "version_incompatible",
         "restore_failed",
-        "model_family_changed"
+        "model_family_changed",
+        "context_overflow"
       ]
     },
     "context_reason": {
@@ -3915,6 +3917,7 @@
         "version_incompatible",
         "restore_failed",
         "model_family_changed",
+        "context_overflow",
         "workspace_partial",
         "workspace_omitted",
         "golden_switch"

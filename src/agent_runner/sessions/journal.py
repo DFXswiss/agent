@@ -45,6 +45,13 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   ADR-064 section 5; records without a session stay in the log). `credential_missing` of a session on this VM (its
   gateway lost the credential with a restart of the guest's API process) also provisions the session's credential
   again at once (`model.gateways.credential_missing`; KOR-02).
+- Facts of a conversation that no longer fits (ADR-064 section 1a): `guest.error context_overflow` (the provider
+  refused a request as too long), a `session.hook` of `PreCompact` (a compaction started) or `PostCompact` (it
+  finished), a `session.state idle` with a `stop_error` (a failed turn) or without one (a finished turn), and a `usage`
+  with `context_answered` (the provider accepted the agent's request again, `agent_runner.model.usage`) of a session
+  on this VM each also become the outbox audit `session.context_fact {fact, at}` (`CONTEXT_FACTS`; `at` the record's
+  time, by which the hub orders them). The runner only carries them: the hub ends and starts
+  again a session whose conversation stays too long (`agent_hub.sessions.overflow`, KONZEPT E-71).
 
 A record whose body cannot be turned into an item (`JournalRecordInvalid`, a draft refused by the seal checks) is
 skipped with a fact line; the cursor moves on, so one bad record never blocks the journal. Not so a `session.state`
@@ -70,6 +77,15 @@ from agent_runner.sessions.records import WAKE_REASONS, LocalSession
 from agent_runner.sync import outbox as deferred
 
 EVENT_KINDS = ("session.output", "session.tool", "session.hook", "session.file")
+CONTEXT_FACT = "session.context_fact"
+"""The outbox audit action of the facts of a conversation that no longer fits (module docstring)."""
+OVERFLOW = "overflow"
+TURN_FAILED = "turn_failed"
+TURN_FINISHED = "turn_finished"
+ANSWERED = "answered"
+"""The fact of a `usage` record with `context_answered` (`agent_runner.model.usage`)."""
+CONTEXT_FACTS = {"PreCompact": "compaction_started", "PostCompact": "compaction_finished"}
+"""The `session.context_fact` of a `session.hook` record by its event."""
 # contracts `time`: YYYY-MM-DDTHH:MM:SS.mmmZ with valid field ranges
 _TIME_RE = re.compile(
     r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$"
@@ -113,6 +129,7 @@ GUEST_ERROR_CODES = frozenset(
         "auth_rate_limited",
         "turn_unconfirmed",
         "tools_unavailable",
+        "context_overflow",
     }
 )
 DENY_RULES = range(2, 7)
@@ -153,6 +170,15 @@ async def _audit(
     await journal.env.outbox.enqueue(conn, "audit", body)
 
 
+async def context_fact(
+    journal: Any, conn: AsyncConnection[Any], session: LocalSession, fact: str, record: JournalRecord
+) -> None:
+    """The outbox audit `session.context_fact {fact, at}` of the session, `at` the time of the guest's record (module
+    docstring): the hub orders the facts by it."""
+    detail: dict[str, object] = {"fact": fact, "at": _ts(record, journal)}
+    await _audit(journal, conn, session, action=CONTEXT_FACT, result="ok", detail=detail)
+
+
 # -- session.state ---------------------------------------------------------------------------------------------------
 
 
@@ -186,6 +212,9 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
     try:
         async with conn.transaction():
             await _apply_state(journal, conn, session, record)
+            if record.body.get("state") == "idle" and session.state != "idle":  # a turn's end, not an ID update
+                ended = TURN_FINISHED if record.body.get("stop_error") is None else TURN_FAILED
+                await context_fact(journal, conn, session, ended, record)
     except ValueError as exc:
         deferred.forget(conn, kept)  # the outbox items of the refused report go with its savepoint
         journal.env.log(
@@ -344,6 +373,9 @@ def event_handler(kind: str) -> Callable[[Any, AsyncConnection[Any], JournalReco
             detail = _hook_denied(record.body)
             if detail is not None:
                 await _audit(journal, conn, session, action="hook.denied", result="denied", detail=detail)
+            fact = CONTEXT_FACTS.get(str(record.body.get("event")))
+            if fact is not None:
+                await context_fact(journal, conn, session, fact, record)
 
     return handle
 
@@ -389,6 +421,8 @@ async def guest_error(journal: Any, conn: AsyncConnection[Any], record: JournalR
         return
     body = {"code": cast(str, code)}
     await session_event(conn, journal.env.outbox, session, kind="session.error", body=body, ts=_ts(record, journal))
+    if code == "context_overflow":
+        await context_fact(journal, conn, session, OVERFLOW, record)
     if code == "credential_missing":
         gateways.credential_missing(journal.env, session)
 
