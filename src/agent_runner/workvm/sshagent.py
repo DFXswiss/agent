@@ -16,15 +16,18 @@ without asking the hub. **The hub decides each use** (rule E-71): a new connecti
 `RECHECK_SECONDS`, so a flood of connections asks the hub at most once per key in that time. A refusal of the hub
 (`rights_denied`, `not_found`) drops that key for good - a revocation, the end of the release, another writer or a
 missing confirmation takes effect at the next connection that asks; when no key is left the forwarding ends
-(`refused`). A hub that cannot be reached serves that connection no key (it is closed) and keeps the keys.
+(`refused`). An answer that now says `session_vm_only` (the owner switched the release to a confirmation per session)
+drops the key like a refusal unless the job runs in a work VM of scope `session` of its session (`Forwarding.own_vm`).
+A hub that cannot be reached serves that connection no key (it is closed) and keeps the keys.
 
 **The end, on every path.** The forwarding ends when the helper's stream ends - `ended` when the job reached its end
 (the relay stops by itself; asked from the VM, `Link.job_over`), `stopped` when it did not or the VM no longer answers
 (the VM went, its channel broke) -, when the job does not start (`stop("not_started")`), when the runner stops
 (`stop_all`, `stopped`), when every key was refused (`refused`) or when the helper breaks its protocol (`broken`).
-Each end kills the process, drops every private key from memory and writes one audit row `vault.ssh` per key through the outbox (`Link.audit`: the job, the
-item's scope, the count of the owner's host entries, the job's connections, the key's signatures and refusals and the
-result - never the key, a host or a command) and one log line `runner.workvm ssh_agent_ended`.
+Each end kills the process, drops every private key from memory and writes one audit row `vault.ssh` per key through
+the outbox (`Link.audit`: the job, the item's scope, the count of the owner's host entries, the job's connections, the
+key's signatures and refusals and the result - never the key, a host or a command) and one log line
+`runner.workvm ssh_agent_ended`.
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ READY_SECONDS = 10.0
 """How long the relay may take to answer its ready frame (a VM under load answers in well under a second)."""
 STOP_WAIT = 5.0
 """How long `stop` waits for the serving task after it killed the process."""
-REFUSED_CODES = frozenset({"rights_denied", "not_found", "params_invalid"})
+REFUSED_CODES = frozenset({"rights_denied", "not_found", "params_invalid", ssh.SESSION_VM_CODE})
 """The codes of a refusal of the hub (`item.ask`): the key is dropped. Any other code (the hub not reached) only
 closes that connection."""
 MAX_CHANNELS = 64
@@ -70,8 +73,9 @@ class Link:
 
     spawn: Callable[[WorkVm, Sequence[str]], Awaitable[Any]]
     """Start a long-lived process in the VM (an `asyncio.subprocess.Process` with stdin and stdout pipes)."""
-    allowed: Callable[[Any, str, ssh.Key], Awaitable[str | None]] = ssh.still_allowed
-    """The hub's decision on a key for a session at a new connection (context, session, key): None or the code."""
+    allowed: Callable[..., Awaitable[str | None]] = ssh.still_allowed
+    """The hub's decision on a key for a session at a new connection (context, session, key, `own_vm`: the job runs in
+    a work VM of scope `session` of that session): None or the code."""
     audit: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None
     """Writes one audit row through the outbox; None: none (before enrollment)."""
     log: Callable[[str], None] = field(default_factory=lambda: _no_log)
@@ -129,6 +133,8 @@ class Forwarding:
         self.agents: dict[int, ssh.Agent] = {}
         self.connections = 0
         self.checked_at: float | None = None
+        self.own_vm = vm.scope == "session" and vm.session_id == session.id
+        """The job runs in a work VM of scope `session` of its session (the hub's `session_vm_only`)."""
         self.result: str | None = None
         self.task: asyncio.Task[None] | None = None
         self.done = asyncio.Event()
@@ -192,7 +198,7 @@ class Forwarding:
         if self.checked_at is None or now - self.checked_at >= RECHECK_SECONDS:
             unreachable = False
             for key in [key for key in self.keys if key.private is not None]:
-                code = await self.link.allowed(self.context, self.session.id, key)
+                code = await self.link.allowed(self.context, self.session.id, key, own_vm=self.own_vm)
                 if code in REFUSED_CODES:
                     key.refused += 1
                     key.forget()

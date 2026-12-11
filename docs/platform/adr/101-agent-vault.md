@@ -263,7 +263,8 @@ on, no host key or alias names in public repositories.
   (`store.session_vm_only`, `POST /v1/device/vault/items/{id}/use`), and the device carries it out: the key is forwarded
   only into a job in a work VM of scope `session` of that very session (`workvm.request` with scope `session`); in a
   task VM the call is refused (`forbidden`, `ssh.SESSION_VM`) and nothing starts. A release without confirmation is not
-  affected.
+  affected. The re-check at a new agent connection carries the same answer out: when the owner switches a release to a
+  confirmation during a job in a task VM, the next re-check drops the key (`ssh.still_allowed`, code `session_vm`).
 - **Where the key lives (rule E-62, ADR-538).** The key never enters the VM. The device that starts the job asks the
   hub for each item with the tool `ssh` (`agent_runner.vaultuse.ssh.open_keys`), opens it in its own memory and
   answers the SSH agent protocol itself (`ssh.Agent`); the VM gets an agent socket whose requests its job helper relays

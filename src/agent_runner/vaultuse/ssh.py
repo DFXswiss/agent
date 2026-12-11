@@ -273,15 +273,23 @@ async def open_keys(context: Any, session_id: str, item_ids: Sequence[str]) -> l
     return keys
 
 
-async def still_allowed(context: Any, session_id: str, key: Key) -> str | None:
+SESSION_VM_CODE = "session_vm"
+"""The code of `still_allowed` for a key the hub now serves only in a VM of the session alone (`session_vm_only`) while
+the job runs in another VM: the key is dropped like after a refusal of the hub."""
+
+
+async def still_allowed(context: Any, session_id: str, key: Key, *, own_vm: bool) -> str | None:
     """The hub's decision on the key at a new agent connection (the hub decides each use, rule E-71): None while it
-    allows it, else the code of its refusal (`rights_denied`, `not_found`, `hub_unreachable`, ...)."""
+    allows it, else the code of its refusal (`rights_denied`, `not_found`, `hub_unreachable`, ...), or `session_vm`
+    when the answer says `session_vm_only` (the owner switched the release to a confirmation per session during the job)
+    and the job does not run in a work VM of scope `session` of this session (`own_vm` false)."""
     try:
         answer = await item.ask(context, session_id, key.item_id, TOOL, WORDS)
     except CheckFailed as refused:
         return refused.code
+    only = answer.get("session_vm_only") is True
     answer.clear()
-    return None
+    return SESSION_VM_CODE if only and not own_vm else None
 
 
 # --- the agent ---------------------------------------------------------------------------------------------------

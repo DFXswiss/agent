@@ -25,10 +25,11 @@ from agent_runner.workvm.jobs import WorkVmError
 
 from .test_ssh_jobs import FakeRelay, frames_of, make_key
 
-VM: Any = SimpleNamespace(id="wvm-0000000a")
 SESSION: Any = SimpleNamespace(
     id="0193000a-0000-7000-8000-0000000000e1", task_id="0193000a-0000-7000-8000-0000000000e2"
 )
+VM: Any = SimpleNamespace(id="wvm-0000000a", scope="task", session_id=None)
+OWN_VM: Any = SimpleNamespace(id="wvm-0000000b", scope="session", session_id=SESSION.id)
 JOB = "j-0123456789ab"
 IDENTITIES = bytes([ssh.REQUEST_IDENTITIES])
 
@@ -37,12 +38,14 @@ class Recorder:
     def __init__(self, answers: list[str | None] | None = None) -> None:
         self.answers = answers or []
         self.asked: list[str] = []
+        self.own_vm: list[bool] = []
         self.rows: list[dict[str, Any]] = []
         self.logs: list[str] = []
 
-    async def allowed(self, context: Any, session_id: str, key: ssh.Key) -> str | None:
+    async def allowed(self, context: Any, session_id: str, key: ssh.Key, *, own_vm: bool) -> str | None:
         assert (context, session_id) == ("ctx", SESSION.id)
         self.asked.append(key.item_id)
+        self.own_vm.append(own_vm)
         return self.answers.pop(0) if self.answers else None
 
     async def audit(self, row: Any) -> None:
@@ -50,7 +53,7 @@ class Recorder:
 
     def link(self, relay: FakeRelay, *, audit: bool = True, clock: Any = None, job_over: Any = None) -> sshagent.Link:
         async def spawn(vm: Any, argv: Any) -> FakeRelay:
-            assert vm is VM
+            assert vm in (VM, OWN_VM)
             assert list(argv) == jobs.agent_argv(JOB)
             return relay
 
@@ -69,9 +72,11 @@ def run[T](body: Callable[[], Coroutine[Any, Any, T]]) -> T:
     return asyncio.run(body())
 
 
-async def opened(recorder: Recorder, relay: FakeRelay, keys: list[ssh.Key], **link: Any) -> sshagent.SshAgents:
+async def opened(
+    recorder: Recorder, relay: FakeRelay, keys: list[ssh.Key], *, vm: Any = VM, **link: Any
+) -> sshagent.SshAgents:
     agents = sshagent.SshAgents(recorder.link(relay, **link))
-    await agents.open(context="ctx", vm=VM, session=SESSION, job_id=JOB, keys=keys)
+    await agents.open(context="ctx", vm=vm, session=SESSION, job_id=JOB, keys=keys)
     return agents
 
 
@@ -362,6 +367,35 @@ def test_the_end_of_the_stream_tells_the_job_end_from_a_vm_that_went(over: bool 
     run(body)
     assert asked == [(VM, JOB)]
     assert (recorder.rows[0]["detail"]["result"], recorder.rows[0]["result"]) == (result, row)
+
+
+def test_the_recheck_names_the_vm_and_drops_a_key_the_hub_now_keeps_to_a_vm_of_the_session() -> None:
+    """Review 1 pass 2 of #921: the re-check tells the hub's decision whether the job runs in a work VM of scope
+    `session` of its session; a key the answer now keeps to such a VM (`session_vm`) is dropped like after a refusal."""
+    recorder, relay = Recorder([None, ssh.SESSION_VM_CODE]), FakeRelay()
+    key = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [key])
+        relay.feed(1, IDENTITIES)  # allowed
+        relay.feed(2, IDENTITIES)  # the owner switched the release to a confirmation: dropped, none left
+        await settle(agents)
+
+    run(body)
+    assert recorder.own_vm == [False, False]
+    assert [channel for channel, _payload in frames_of(relay.written)] == [1]
+    assert (recorder.rows[0]["detail"]["refused"], recorder.rows[0]["detail"]["result"]) == (1, "refused")
+    own, relay_own = Recorder(), FakeRelay()
+
+    async def in_own_vm() -> None:
+        agents = await opened(own, relay_own, [make_key("0193000c-0000-7000-8000-0000000000a2")], vm=OWN_VM)
+        relay_own.feed(1, IDENTITIES)
+        relay_own.end()
+        await settle(agents)
+
+    run(in_own_vm)
+    assert own.own_vm == [True]
+    assert own.rows[0]["detail"]["result"] == "ended"
 
 
 def test_the_frame_format() -> None:

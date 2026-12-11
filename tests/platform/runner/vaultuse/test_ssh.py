@@ -145,8 +145,15 @@ def test_each_key_is_asked_with_the_tool_ssh_and_opened_on_the_device(store_dsn:
         assert text(edwards) not in env.log()
         # the hub decides again at each connection: allowed, then refused
         serve_use(env.hub, [(200, use_answer(first)), (403, {"error": "forbidden", "detail": {"reason": "confirm"}})])
-        assert await ssh.still_allowed(env.context, SESSION, keys[0]) is None
-        assert await ssh.still_allowed(env.context, SESSION, keys[0]) == "rights_denied"
+        assert await ssh.still_allowed(env.context, SESSION, keys[0], own_vm=False) is None
+        assert await ssh.still_allowed(env.context, SESSION, keys[0], own_vm=False) == "rights_denied"
+        # the owner switched the release to a confirmation per session during the job (Review 1 pass 2 of #921): the
+        # answer keeps the key to a VM of the session alone - refused in another VM, served in the session's own
+        only = use_answer(first, session_vm_only=True)
+        serve_use(env.hub, [(200, only), (200, only), (200, use_answer(first, session_vm_only=False))])
+        assert await ssh.still_allowed(env.context, SESSION, keys[0], own_vm=False) == ssh.SESSION_VM_CODE
+        assert await ssh.still_allowed(env.context, SESSION, keys[0], own_vm=True) is None
+        assert await ssh.still_allowed(env.context, SESSION, keys[0], own_vm=False) is None
 
     run(store_dsn, run_it)
 

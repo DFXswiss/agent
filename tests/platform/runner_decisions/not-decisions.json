@@ -447,7 +447,7 @@
     },
     "agent_runner.workvm.sshagent": {
       "READY_SECONDS": "transport",
-      "RECHECK_SECONDS": "transport"
+      "RECHECK_SECONDS": "bound"
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",

@@ -25,6 +25,7 @@ from agent_runner.github import snapshot
 from agent_runner.mac import manager as mac_manager
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.store.migrate import migrate
+from agent_runner.vaultuse import item as vault_item
 from agent_runner.vaultuse import ssh
 from agent_runner.workvm import jobs, journal, service, shutdown, sshagent
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
@@ -168,7 +169,7 @@ class Relays:
         vms.deps.spawn = self.spawn
         vms.deps.audit = self.audit
 
-        async def allowed(_context: Any, _session: str, _key: ssh.Key) -> str | None:
+        async def allowed(_context: Any, _session: str, _key: ssh.Key, *, own_vm: bool) -> str | None:
             return None
 
         vms.ssh_agents.link.allowed = allowed
@@ -290,6 +291,43 @@ def test_a_confirmed_key_serves_only_a_vm_of_the_session_alone(world: World, mon
     assert result["state"] == "exited"
     assert world.started[-1]["ssh_agent"] is True
     assert [row["detail"]["result"] for row in relays.rows] == ["ended"]
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["task-vm", "session-vm"])
+def test_a_release_switched_to_confirm_during_a_job_ends_the_key_outside_a_vm_of_the_session(
+    world: World, keys: list[Any], monkeypatch: pytest.MonkeyPatch, own: bool
+) -> None:
+    """Review 1 pass 2 of #921: a job started under a release without confirmation keeps its key only while the hub's
+    re-check allows it; once the owner switched the release to a confirmation per session (and confirmed the session),
+    the answer says `session_vm_only` - the next re-check drops the key in a task VM and keeps it in a VM of scope
+    `session` of the session."""
+    world.scripts["git fetch"] = (b"", "running", None)
+    relays = Relays()
+
+    async def ask(*_args: Any) -> dict[str, Any]:
+        return {"session_vm_only": True}
+
+    monkeypatch.setattr(vault_item, "ask", ask)
+
+    async def body(vms: WorkVms) -> None:
+        relays.wire(vms)
+        vms.ssh_agents.link.allowed = ssh.still_allowed  # the device's own re-check against the (patched) hub answer
+        if own:
+            await vms.request(session(), {"scope": "session"})
+        await exec_with(vms, wait_seconds=0)
+        [(_vm, _argv, relay)] = relays.started
+        relay.feed(1, bytes([ssh.REQUEST_IDENTITIES]))
+        relay.end()
+        await settle(vms)
+
+    world.run(body)
+    [(_vm, _argv, relay)] = relays.started
+    served = [channel for channel, payload in frames_of(relay.written) if payload]
+    [row] = relays.rows
+    if own:
+        assert (served, row["detail"]["refused"]) == ([1], 0)
+    else:
+        assert (served, row["detail"]["refused"], row["detail"]["result"]) == ([], 1, "refused")
 
 
 @pytest.mark.parametrize(
