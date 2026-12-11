@@ -39,6 +39,10 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 | `test.run` (KOR-43, §12) | `{kind, command, cwd?, timeout_seconds?, size?}` | `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.25.0) | none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12) |
 | `browser.open` / `browser.close` (KOR-44, §13) | `{url?, idle_seconds?}` / `{}` | `{browser_id, created, state, workvm_id, ready_ms, idle_seconds, url, title}` / `{closed, browser_id, actions, reason}` | none (idempotent per session, §13.1) |
 
+> Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a person chooses the CPU
+> cores and RAM of a VM freely, up to what fits on an M6 Mac mini with 32 GB. What follows
+> is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
+
 - Sizes: `standard` 4 CPU / 8192 MiB / 50 GiB (default), `large` 8 / 16384 / 100, `xlarge` 16 / 32768 / 200. A size
   above `AGENT_RUNNER_WORKVM_MAX_SIZE` (default `large`) is `limit_exceeded`. The size a job needs comes from the
   script itself (§2.1, ADR-390): `workvm.request` gives at least `size` and what the declaration of `command` needs.

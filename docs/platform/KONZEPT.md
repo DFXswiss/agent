@@ -27,7 +27,7 @@ Punkt), `#e-01` (Regel E-01), `#a-1` (Auslegung A1). Anker werden nie umbenannt 
 |---|---|
 | [A – Das Konzept](#teil-a--das-konzept) | Vollständige Konzeptfassung mit 47 Ideen, im Wortlaut |
 | [B – Regeln und Entscheide](#teil-b--regeln-und-entscheide-des-auftraggebers) | Regeln E-01 … mit Datum, Wortlaut, Bezug und Umsetzung |
-| [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A24 |
+| [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A25 |
 | [D – Pflege](#teil-d--pflege) | Wie eine neue Vorgabe eingetragen wird; offene Abweichungen |
 
 ## Teil A – Das Konzept
@@ -1142,25 +1142,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „Claude Code“ bleiben, wie oben festgelegt ([ADR-105](adr/105-claude-code-view-as-task-default.md), Nachtrag vom
   2026-12-02).
 
-<a id="e-44"></a>
-
-### E-44 – Sitzungs-VMs starten einheitlich und klein, lieber mehrere: Größe nach Erfahrung nur als Konzept
-
-- **Datum:** 2026-11-27
-- **Regel:** Sitzungs-VMs für Claude starten vorerst alle in derselben, kleinen Größe. Braucht es mehr, kommen weitere
-  VMs dazu statt einer größeren, nach der Platzprüfung des Geräts, die HOT-32 baut. Später soll ein Workspace, der in
-  früheren Läufen nachweislich viel Speicher brauchte, direkt eine große VM bekommen, etwa nach dem gemessenen
-  Spitzenspeicher seiner früheren Läufe. „Workspace“ meint dabei das Repository beziehungsweise den Arbeitsbereich einer
-  Aufgabe. Dieser zweite Teil ist **nur ein Konzept**; gebaut wird er erst, wenn der Auftraggeber es beauftragt.
-- **Wortlaut:** „die grösse der vm sollten wir zum start immer gleich halten für claude sachen und eher klein, lieber
-  mehrere vm.“ und „später sollten wir das optimieren, ein Workspace von dem wir aus der vergangenheit wissen er braucht
-  viel Speicher dem kann man dann direkt eine grosse geben, das aber nur als Konzept erfassen, noch nicht jetzt
-  umsetzen“
-- **Bezug:** präzisiert [Idee 38](#k-idee-38) (automatische Ressourcenwahl; eine Workgroup kann mehrere VMs verwenden)
-  und [E-08](#e-08) (Arbeits-VM auf Anforderung): Die automatische Wahl nimmt eine einheitliche kleine Größe, mehr
-  Bedarf heißt mehr VMs. Die Messung des Spitzenspeichers nutzt das Monitoring ([§7](#k-7)).
-- **Umsetzung:** nicht beauftragt – nur Konzept.
-
 <a id="e-45"></a>
 
 ### E-45 – Prompts tragen Dateien und Bilder
@@ -1972,7 +1953,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   künftig ein zentraler Ausführungsdienst der Plattform; das Runner-Gerät stellt nur die VMs. Die Hub-Anwendung bleibt
   blind ([§5](#k-5)). Ersetzt die Teile älterer Entscheide, die Anmeldung, Erneuerung, Messung und Zugangsdaten auf
   das Gerät legen ([ADR-538](adr/538-a-runner-is-only-hardware.md), Abschnitt „Superseded“).
-- **Umsetzung:** offen – [ADR-538](adr/538-a-runner-is-only-hardware.md); was heute noch widerspricht, steht unter
+- **Umsetzung:** offen – **geschärft durch [E-78](#e-78)** (2026-12-11: austauschbar, keine Ausnahme) –
+  [ADR-538](adr/538-a-runner-is-only-hardware.md); was heute noch widerspricht, steht unter
   [Offene Abweichungen](#d-offen). **Geschärft durch [E-73](#e-73)** (2026-12-08): Ein Runner-Gerät entscheidet auch
   nicht, auf welchem Abo oder Modellzugang eine Session läuft; das entscheidet der Hub
   ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)). Gebaut sind P0 (Regel, Prüfung `hardware_only`, Runbooks) und P1 im Hub: das
@@ -2486,7 +2468,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   steht für die Geräte, was [E-58](#e-58) für die Clients ist (fachliche Berechnungen gehören in den Hub). Ergänzt
   [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 (Rolle des Runner-Geräts) durch
   [ADR-820](adr/820-a-device-decides-nothing.md).
-- **Umsetzung:** offen – [ADR-820](adr/820-a-device-decides-nothing.md); Bestandsaufnahme und Arbeitspakete in
+- **Umsetzung:** offen – **geschärft durch [E-78](#e-78)** (2026-12-11, austauschbare Geräte) –
+  [ADR-820](adr/820-a-device-decides-nothing.md); Bestandsaufnahme und Arbeitspakete in
   [runner-logic-inventory.md](runner-logic-inventory.md); die Prüfung `tests/platform/test_runner_decisions.py` hält
   den Stand fest. Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
@@ -2555,6 +2538,112 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   WM-01 … WM-26 fest ([work-management-work-packages.md](work-management-work-packages.md)); jedes Paket schreibt
   seine Spezifikation selbst. Offene Entscheide D-906-1 … D-906-11 in Abschnitt 14 von ADR-906; Stand unter
   [Offene Abweichungen](#d-offen).
+
+<a id="e-78"></a>
+
+### E-78 – Runner-Geräte sind reine, austauschbare VM-Hoster: nichts Eigenes, keine Ausnahme
+
+- **Datum:** 2026-12-11
+- **Regel:** Ein Runner-Gerät der Plattform ist ein Ausführungsgerät: Es bietet Rechenkapazität an und lässt darauf
+  die Lima-VMs laufen, die agent.dfx.swiss vorgibt. Nichts anderes. Im Einzelnen:
+  1. **Identisch und austauschbar.** Alle Runner-Geräte sind gleich und untereinander zu 100 % austauschbar. Sie
+     tragen dieselbe Installation; ein spezifisches Gerät gibt es nicht. Nur die Menge der Rechenkapazität darf sich
+     unterscheiden.
+  2. **Eine Software, sonst nichts.** Auf jedem Gerät läuft dieselbe Runner-Software: Sie spricht mit dem Hub, führt
+     dessen Befehle lokal aus, schreibt immer alles in ihre eigene lokale Datenbank, und ein Hintergrundprozess gleicht
+     diese Daten vollständig mit dem Hub ab. So läuft ein begonnener Task möglichst eigenständig weiter, auch wenn der
+     Hub nicht erreichbar ist. Ihre Logik ist auf das absolute Minimum begrenzt, das dafür nötig ist. Daneben liegt
+     auf dem Gerät nichts Abweichendes, Zusätzliches oder Individuelles: kein weiterer Dienst, keine
+     gerätespezifische Konfiguration, kein Zugang, Token oder Schlüssel eines Dienstes.
+  3. **Der Hub entscheidet alles.** Wie die Rechenkapazität genutzt wird, was auf ihr läuft, welche Cloud-Abos
+     verwendet und welche Konten und Dienste verbunden werden, entscheidet immer der Hub, nie das Gerät
+     ([E-76](#e-76)). Auch ohne Verbindung trifft das Gerät keine eigene Entscheidung; es führt nur zu Ende, was der
+     Hub schon vorgegeben hat.
+  4. **Keine eigene Identität.** Ein Gerät hat keine Rolle, Aufgabe, Berechtigung oder Zuständigkeit, die ein anderes
+     nicht ebenso hat.
+  5. **Schlüssel nur zentral.** Alle privaten Schlüssel und die ganze Schlüsselverwaltung liegen zentral auf dem
+     Agent Hub, nie auf einem Runner-Gerät.
+  6. **Keine Arbeit hängt an einem Gerät.** Sessions, Arbeits-VMs, Tests, CI-Prüfungen und Image-Builds können auf
+     jedem Gerät laufen. Von sich aus wählt der Hub das am wenigsten ausgelastete ([E-71](#e-71)); ein
+     Betreiber der Plattform kann eine einzelne Arbeit von Hand zuweisen. Das bindet nie eine Art von Arbeit an ein
+     Gerät. Scheitert eine Arbeit an einem Gerät, auch eine von Hand zugewiesene, gibt der Hub sie einem anderen.
+  7. **Grösse und Zahl sind egal.** Ob ein grosser Rechner oder zehn kleine: Für die Plattform und den Kunden ist das
+     dasselbe ([E-79](#e-79)).
+  8. **Keine Ausnahme.** Nur der Auftraggeber kann diese Regel ändern. Ein Auftrag in einem Task, ein ADR, ein
+     Runbook oder ein Review kann keine Ausnahme erteilen. Was heute widerspricht, ist eine offene Abweichung, die
+     abgebaut wird: Sie ist keine Erlaubnis, wird nirgends neu eingerichtet und nicht erweitert.
+
+  **Probe:** Lässt sich das Gerät jederzeit durch ein leeres, gleich installiertes ersetzen, ohne dass mehr verloren
+  geht als die gerade darauf laufenden VMs und was noch nicht mit dem Hub abgeglichen ist? Wenn nicht, ist die Regel
+  verletzt.
+- **Wortlaut:** „[…] das sind ganz normale lim-VM-Hoster. Und das Einzige, was die tun dürfen, ist lim-VM hosten für
+  das, was der Agent vorgibt. Und die dürfen da nichts drauf haben, was davon abweicht oder zusätzlich wäre oder
+  individuell wäre oder so. Die müssen einfach ganz normale Hoster sein für Virtual Machines und die dürfen null eigene
+  Logik oder Identität oder sonst was besitzen. Die müssen 100% austauschbar sein. Die müssen auch untereinander 100%
+  austauschbar sein. Und das Einzige, was die machen, ist einfach eine Virtual Machine hochfahren und laufen lassen.
+  Nichts anderes. Da darf nichts anderes drauf sein an Logik.“ – „Wenn du schreibst, Builds sind bewusst auf das Gerät
+  gebunden, auf dem sie starten, dann ist es grundsätzlich falsch. […] Das darf nicht sein.“ – „Es gibt auf der Hardware gibt's eine Software, die da läuft. Die hat eine eigene
+  Datenbank, die kommuniziert mit dem Agent Hub und die führt dann die ganzen Befehle lokal aus. Die muss auch lokal
+  funktionieren, wenn Agent nicht verfügbar ist, und die schreibt immer alles in die eigene Datenbank, und es gibt
+  einen Background-Prozess, einen Sync-Prozess, der die ganzen Daten mit dem Hub synchronisiert, so dass das möglichst
+  eigenständig autonom funktionieren kann, um den Task auszuführen. Und die ganze Logik ist auf das absolute Minimum
+  zu begrenzen, die halt dafür notwendig ist. Alles, was mit Entscheidungen zu tun hat, mit Logik zu tun hat, das geht
+  alles über Agent. Alles über den Hub. Und sowas wie ein spezifisches Gerät oder so, das darf es nicht geben. Die
+  Geräte müssen alle identisch und in sich selbst austauschbar sein. Und das Einzige, was die Geräte anbieten, ist halt
+  Rechenkapazität. Und wie die Rechenkapazität genutzt wird, das entscheidet immer Agent. Und welche Cloud-Abos da
+  laufen oder welche Entitäten da verbunden werden und was sonst da betrieben werden soll, das entscheidet alles der
+  Agent Hub. Das entscheidet nie das Gerät lokal. Das Gerät lokal ist ein Ausführungsgerät für Hardware.“ –
+  „Alles, was mit Private Keys und mit Schlüsselmanagement zu tun hat, muss immer zentralisiert im Agent liegen. Das
+  muss alles zentralisiert auf dem Agent Hub liegen. Jeder Runner muss 100% austauschbar sein. Darf nicht passieren,
+  dass irgendwas an einem spezifischen Runner hängt. Und es muss egal sein, ob ich einen großen Mac Studio habe oder
+  ob ich 10 kleine Mac Minis habe.“ – „Also Agent soll einfach die VM nehmen, die am wenigsten ausgelastet ist. Und
+  natürlich musst du auch sowas haben, wie dass du Agent halt manuell irgendwas zuweist.“
+- **Bezug:** schärft [E-62](#e-62) (nur Hardware) und [E-76](#e-76) (entscheidet nichts) und ergänzt [E-50](#e-50).
+  **Hebt auf:** die Entscheide D-3 und D-4 vom 2026-11-27, soweit sie den CI-Dienst und seinen Schlüssel auf die
+  Runner-Geräte legen ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)); die Ausnahme für das
+  Registry-Token des CI-Controllers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6,
+  [ADR-865](adr/865-container-images-of-branch-heads.md) §5); und die Bindung eines Image-Builds an ein Gerät. Was
+  „Agent Hub“ heisst, womit sich ein Gerät anmeldet und für welche Geräte die Regel gilt, legt bis zu seinem
+  Entscheid die Auslegung [A25](#a-25) fest.
+- **Umsetzung:** offen – verbindlich für jede Änderung ab sofort (`AGENTS.md`, `CONTRIBUTING.md`, `REVIEW.md`); die
+  Prüfung `tests/platform/test_runner_only_hosts_vms.py` hält die Regeltexte, die Dienste eines Geräts und die Liste
+  der offenen Abweichungen fest. Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+
+<a id="e-79"></a>
+
+### E-79 – Der Kunde bestellt CPU-Kerne und RAM, die Hardware ist nicht wählbar; die grösste VM passt auf einen M6 Mac Mini mit 32 GB
+
+- **Datum:** 2026-12-11
+- **Regel:**
+  1. **Frei wählbar sind genau zwei Dinge:** die Anzahl CPU-Kerne und der RAM, immer vollständig selbst und für jede
+     VM. Der Kunde bekommt eine VM mit genau diesen Werten. Das gilt auch für die VM einer Session; eine einheitliche
+     Grösse gibt es nicht. Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
+  2. **Obergrenze.** Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt. Wer mehr
+     Rechenleistung braucht, nimmt mehrere VMs.
+  3. **Mindesthardware.** Dasselbe ist das Minimum, um mit einem Gerät mitzumachen: Jede angebotene VM passt damit auf
+     jedes Gerät.
+  4. **Hardware nicht wählbar.** Auf welchem Gerät und welcher Chip-Generation (M3, M4, M5, M6) eine VM läuft, wählt
+     der Kunde nicht. Zwei VMs können auf einem grossen Mac Studio oder auf zwei Mac Minis laufen; für den Kunden ist
+     alles identisch.
+  5. **Preis je Kern nach Generation.** Ein CPU-Kern moderner Hardware kostet mehr als einer älterer.
+- **Wortlaut:** „Die maximale VM, die wir anbieten, muss immer auf den M6 Mac Mini mit 32 GB RAM passen. Wir dürfen keine
+  VMs anbieten, die nicht auf einen M6 Mac Mini mit 32 GB RAM passen. Das ist das Minimum, was wir an Hardware
+  verlangen, um mitmachen zu können. Und das ist gleichzeitig auch das Maximum, was wir dem Kunden anbieten, was in
+  einer einzelnen VM laufen kann. Wenn er mehr Rechenpower braucht, kann er auch mehrere VMs nehmen. Dann kann es sein,
+  dass wir 2 VMs auf einem großen Mac Studio laufen lassen oder dass er 2 Mac Minis bekommt. Und das muss für den
+  Kunden alles identisch sein. Er bestellt einfach CPU und RAM. Wenn er einen modernen Mac Mini bekommt mit M6, dann
+  kostet ein CPU-Core mehr, wie wenn er einen älteren bekommt. Aber grundsätzlich kann er das nicht auswählen. Er kann
+  nur die Anzahl Kerne auswählen und den RAM auswählen. Und er kann das immer vollständig selbst auswählen. […] Und er
+  bekommt eine Virtual Machine genau mit den Anforderungen. Und wenn man zum Beispiel eine CI laufen lassen muss, dann
+  sagt der CI-Lauf, ich brauche eine Virtual Machine mit so viel CPU und so viel RAM und dann bekommt er genau das. Es
+  kann sein, dass er mal einen M6 bekommt, es kann sein, dass er mal einen M5 bekommt oder einen M3, 4 kann auch sein.
+  Das ist alles möglich, das kann er nicht auswählen.“ – „alle Sitzungs-VMs gleich gross muss vollständig entfernt
+  werden“
+- **Bezug:** folgt aus [E-78](#e-78) (austauschbare Geräte). **Ändert** [Idee 38](#k-idee-38): Ein Kunde wählt keine
+  Hardware; das Zuweisen einer einzelnen Arbeit von Hand bleibt den Betreibern der Plattform ([E-78](#e-78) Punkt 6).
+  Ergänzt [E-15](#e-15) (Preise) und [Idee 46](#k-idee-46).
+  Was „passt“ und was das Minimum meint: Auslegung [A25](#a-25).
+- **Umsetzung:** offen – was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -2685,6 +2774,25 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Metadaten jeder Abfrage. Gilt nur für Workgroups, die ein Admin der Organization freigegeben hat, und nur für
   Sessions auf einem Anthropic-Zugang ([E-31](#e-31), [E-62](#e-62)).
 
+<a id="a-25"></a>
+- **A25 – Reichweite der Regel über Runner-Geräte:** Zu [E-78](#e-78), nicht Wortlaut des Auftraggebers und ihm
+  vorgelegt. (1) „Agent Hub“ heisst die zentrale Seite der Plattform: die Hub-Anwendung und der zentrale
+  Ausführungsdienst von [E-62](#e-62). Schlüssel, mit denen man Inhalte lesen kann, liegen beim Ausführungsdienst;
+  die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet. (2) Ein Gerät
+  braucht einen Schlüssel, um sich beim Hub anzumelden. Er verletzt E-78 Punkt 4 und 5 nicht, solange er nur zeigt,
+  dass es ein Gerät der Plattform ist, nichts öffnet und jederzeit ohne Verlust neu ausgestellt werden kann. Dass der
+  heutige Geräteschlüssel auch Schlüssel von Inhalten empfängt, ist eine offene Abweichung. Schlüssel, die in
+  einer VM entstehen und mit ihr enden, sind keine Schlüssel des Geräts. (3) E-78 gilt für
+  die Geräte der Plattform. Für eigene Geräte einer Organisation bleiben bis zum Entscheid D-538-1 nur ihre Zuordnung
+  zur Organisation und die Funktionen der Zeile „E-62 Geräte einer Organisation“ in Teil D erlaubt; alles Übrige gilt
+  auch dort. (4) Der Grundbetrieb eines Rechners gehört nicht zum Verbotenen, solange er auf allen Geräten derselbe
+  ist: Betriebssystem, Fernzugang (auch der des
+  Release-Befehls, bis ein Gerät sein Release selbst holt) und Überwachung durch den Betreiber. Er führt keine Arbeit der Plattform aus und
+  öffnet keinen Zugang einer Person, Organisation oder eines angebundenen Dienstes. Neues kommt darunter nicht dazu.
+  (5) Zu [E-79](#e-79): Das Minimum meint Kerne und RAM eines M6 Mac Mini mit 32 GB; ältere Chips sind möglich, wenn
+  das Gerät beides hat. Was auf ihn „passt“, rechnet den RAM ab, den sein Betriebssystem und die VM selbst neben dem
+  RAM des Kunden brauchen.
+
 ## Teil D – Pflege
 
 1. **Zuerst hier.** Jede neue Vorgabe des Auftraggebers kommt am selben Tag zuerst in diese Datei: neue Kennung
@@ -2695,7 +2803,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 2. **Dann Spezifikation und Code.** [spec/01-requirements.md](spec/01-requirements.md) bekommt eine Zeile im Block
    R-E; neue ADRs und Entscheidungsnotizen verweisen mit einem Link auf den Anker (`KONZEPT.md#e-NN`), nicht mit
    einer bloßen Abschnittsnummer. Ändert eine Regel
-   eine frühere, wird die frühere nicht gelöscht, sondern unter „Bezug“ der neuen genannt.
+   eine frühere, wird die frühere nicht gelöscht, sondern unter „Bezug“ der neuen genannt; nur wenn der
+   Auftraggeber es ausdrücklich verlangt, wird sie ganz entfernt. Ihre Nummer bleibt vergeben.
 3. **Kein Widerspruch.** Nichts in Spezifikation, ADRs oder Code darf einer Regel hier widersprechen. Eine bekannte,
    noch nicht umgesetzte Abweichung steht in der Liste unten als „offen“, mit dem Paket, das sie schließt; ist sie
    geschlossen, wird die Zeile entfernt und die Regel auf „gebaut“ gesetzt.
@@ -2720,6 +2829,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
 - Die Zitate von [E-70](#e-70), [E-71](#e-71) und [E-73](#e-73) sind Auszüge aus längeren gesprochenen Anweisungen; jede Auslassung
   ist mit „[…]“ gekennzeichnet.
+- Die Zitate von [E-78](#e-78) und [E-79](#e-79) sind Auszüge aus gesprochenen Anweisungen; „lim-VM“ steht für „Lima-VM“, „Agent“ für agent.dfx.swiss. Jede Auslassung
+  ist mit „[…]“ gekennzeichnet; ausgelassen sind unter anderem die Namen der Geräte.
 - Das Zitat von [E-77](#e-77) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
   Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags. Nicht wiedergegeben ist
   die Auszeichnung des Auftrags (Überschriften, Fettdruck, Aufzählungszeichen). Ausgelassen sind, Teil für Teil:
@@ -2775,7 +2886,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 | [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben, gelten bis zu ihrem Umzug (die Zahlen der Seite „Abos“ sind umgezogen: der Hub berechnet sie, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3e) | Die Pull Requests je Bereich in frontend-logic-inventory.md |
 | [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll; auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`, dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a) |
 | [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
-| [E-62](#e-62) Registry-Token des CI-Controllers | Ausnahme auf Auftrag des Task-Owners (2026-12-09): Der CI-Controller `agent-ci` auf einem Pool-Gerät hält je Registry ein Token, das an der Registry auf die Image-Repositories seiner Build-Regeln beschränkt ist (nur Lesen und Schreiben), in einer Datei seines eigenen Kontos (0600), und veröffentlicht damit die Images der Köpfe konfigurierter Zweige (`develop`, `staging`, nie Produktion), die seine CI-VMs bauen. Das Token gelangt in keine VM, das Konto des Runners kann es nicht lesen, und keine Pull-Request-Prüfung bekommt es ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6, „Registry token of the CI controller“) | Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) (der zentrale Ausführungsdienst hält das Token und schiebt die Images), Neuausstellung mit P6 |
+| [E-62](#e-62) Registry-Token des CI-Controllers | Offene Abweichung; die Ausnahme vom 2026-12-09 ist durch [E-78](#e-78) aufgehoben (kein Token wird mehr eingerichtet). Gebaut ist: Der CI-Controller `agent-ci` auf einem Pool-Gerät hält je Registry ein Token, das an der Registry auf die Image-Repositories seiner Build-Regeln beschränkt ist (nur Lesen und Schreiben), in einer Datei seines eigenen Kontos (0600), und veröffentlicht damit die Images der Köpfe konfigurierter Zweige (`develop`, `staging`, nie Produktion), die seine CI-VMs bauen. Das Token gelangt in keine VM, das Konto des Runners kann es nicht lesen, und keine Pull-Request-Prüfung bekommt es ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6, „Registry token of the CI controller“) | Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) (der zentrale Ausführungsdienst hält das Token und schiebt die Images), Neuausstellung mit P6 |
 | [E-62](#e-62) Telegram-Brücke des gehosteten Orchestrators | Der Runner des Geräts, auf dem die neueste Haupt-Session des gehosteten Orchestrators einer Person läuft, öffnet ihren Datensatz `telegram_bot` mit ihrem `CK`, hält das Bot-Token im Klartext im Speicher, ruft Telegram damit auf (`getMe`, `getUpdates`, `sendMessage` und `deleteWebhook`, Letzteres nur, um einen anderswo gesetzten Webhook zu entfernen; seit [ADR-835](adr/835-telegram-voice-messages-and-files.md) auch `getFile` und den Download einer Sprachnachricht; seit ADR-706 §11 und §12 auch `sendChatAction`, `setMessageReaction` und `setMyCommands`), liest die Texte der verknüpften Chats im Klartext, lädt deren Sprachnachrichten herunter und trägt den Ton (im Speicher, nur für die Übergabe) zum Gast der VM des Orchestrators, der ihn transkribiert, und spiegelt die Antworten des Orchestrators im Klartext dorthin; er beantwortet auch die Geräteanfrage `telegram.link` und schreibt dabei neue Versionen des Datensatzes. Benannt in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „Deviation from E-62 / ADR-538 (open owner decision)“. Bis zum Entscheid des Auftraggebers ist das eine offene Abweichung, keine erteilte Ausnahme. Varianten: (A) eine benannte, offene Abweichung für die Telegram-Brücke, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6 von ADR-538, und ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) in ADR-538; (B) Abfragen, Senden und Verknüpfen zurückhalten, bis der zentrale Ausführungsdienst besteht, und nur die Teile ohne Token ausliefern | Entscheid des Auftraggebers offen (A oder B). [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); es fehlt nur ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4), den der Entscheid des Auftraggebers ergänzt. P0 gilt auch („nothing new is moved onto a runner device“), und die Abweichung endet spätestens mit P6: der Strip entfernt den Credential-Cache, über den die Brücke den Datensatz liest, und die Scope-Schlüssel `cred` und `platform` von den Runner-Geräten. Die Texte der Session, die der Runner dabei liest, deckt ADR-538 §4a mit P7 schon ab: nach P7 liest oder versiegelt der Runner keinen Session-Inhalt mehr, und die Liste in §4a ist eine Bestandsaufnahme, keine Definition (wer sie dann versiegelt, ist D-538-3); dafür braucht es keine Ergänzung |
 | [E-69](#e-69) Schritt 2: Dateien über Telegram | Sprachnachrichten verknüpfter Konten werden offline in der VM des Orchestrators transkribiert und kommen als Prompt an ([ADR-835](adr/835-telegram-voice-messages-and-files.md); Entscheide D-835-1 T1 und D-835-3 des Koordinators vom 2026-12-09: 20 MB je Datei (Telegrams Download-Grenze, als 20 MiB genommen), die bestehende Prompt-Grenze für das Transkript, neu 10 Minuten je Sprachnachricht). Dokumente, Bilder und Audiodateien bekommen die feste Antwort, dass Dateien noch nicht angenommen werden, und der Ton einer Sprachnachricht wird nicht angehängt: der Agent des gehosteten Orchestrators darf keine Anhänge hochladen (die beiden Anhang-Schreibrouten fehlen in `ORCHESTRATION_WRITES`, [ADR-320](adr/320-hosted-orchestrator.md) §3). ADR-835 §2 schlägt F1 vor: die beiden Schreibrouten nur in der Arbeitsgruppe der eigenen Aufgabe, `--file` im Session-Modus gesperrt | Entscheid D-835-2 (Anhang-Schreibrecht) des Auftraggebers, dann Paket |
 | [E-66](#e-66) Der Hub löscht nicht – bewusst nicht geänderte Stellen (Stand 2026-12-08; alle übrigen Stellen der Liste vom 2026-12-07 sind umgesetzt, [ADR-111](adr/111-bounded-hub-storage.md) §7) | **(a) Geheimes Material:** Challenge und `hub_value` einer Zeremonie (die Zeremonie-Zeile bleibt ohne sie; der Export nimmt die Zeremonien der Benutzer der Organisation mit 32 Null-Bytes als Challenge, einem Null-Platzhalter statt eines gesetzten `hub_value` und `expires_at` höchstens zur Exportzeit mit, so dass eine wiederhergestellte Zeremonie nie abschliesst; Zeremonien ohne Benutzer gehen mit dem Benutzer oder der Session ihres Pairings oder mit der Organisation ihrer Einladung, die einer Plattform-Einladung in jeden Export, alle übrigen in keinen, siehe (f)); privater Schlüssel von `push_key`; versiegeltes Schlüsselmaterial in erhaltenen Zeilen (Identitäts-Bundles, Agenten-Bundles, Schlüssel-Wraps, Einladungspakete, DFX-Schlüsselumschläge, Wraps von Community-Beitrittsanfragen, Plattform-Wraps von `CK`, Inhalte von Zugangsdaten ausser persönlichen Regeln, Push-Schlüssel; der Push-Endpunkt bleibt nur als `endpoint_sha256`) und das Zurücksetzen abgelaufener Agenten-Übergaben – die Metadaten bleiben, das Geheimnis nicht. **(b) Datenschutzversprechen:** Inhalt gelöschter Community-Nachrichten – [ADR-069](adr/069-community-chat.md) verspricht, dass eine Löschung ihn tilgt; Metadaten bleiben, Inhalt nicht. **(c) Widerspruch zu [E-46](#e-46) und REVIEW.md „Text only“:** Live-Bilder des Browsers (`browser_live`) und Zwischenbilder im Speicher, abgewiesene `session.terminal`-Ereignisse, das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse (`hub.prune_terminal`, `hub.prune_browser`, `agent-hub storage-cleanup --phase terminal` und `browser`). **(d) Zur Laufzeit abgeleitet, Information anderswo gespeichert:** die Projektionen (`orgs/projection.py` mit `org.platform_access_grant`, `platform/projections.py`, `whiteboards/projection.py`, Support-Freigaben und `support_person`; neu aufgebaut aus den Logs `membership_entry`, `platform_entry`, `event` und `audit`, die nur wachsen), ebenso Schlüssel, Zustand und `certified_seq` eines Plattform-Geräts (das Plattform-Log hält sie; die übrigen Spalten des Geräts sind erhalten); von Migrationen vorbelegte Zeilen (`metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`); der Restore (schreibt nur in eine leere Datenbank; sein einziges `DELETE` entfernt vorbelegte Zeilen; aus mehreren Exportdateien übernimmt er je Zeile nur die neueste Fassung, die älteren Fassungen kommen im Export als `row_history` mit); Leases der Browser-Beobachtung (Audit `read.stream.browser`); `schema_version` (Kopf des Exports); Cursor (`metric_rollup_cursor`, `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `prompt_steps_by_time`); additive Zähler (`usage_model_counter`, `usage_daily`, `reservation_counter`, `charge_daily`, `charge_person_daily`, `metric_total`; die Buchungen stehen in `charge` und `credit_entry`); `credit_account`; `platform_policy`; `dedupe_slot` (die Operation behält `dedupe_epoch`/`dedupe_tag` und `operation_transition`); `task_attention`. **(e) Frühere Migrationen:** die einmaligen Datenänderungen von 0022, 0054, 0065, 0076, 0089, 0092 und `0102_github_delivery_sealed` (entfernt Klartextspalten, die 04-crypto.md §7 dem Hub nicht erlaubt) bleiben, wie sie sind; künftige Migrationen folgen E-66. **(f) Exportausnahme:** Zeilen ohne jeden Bezug zu einem Eigentümer in Tabellen mit Personendaten oder Daten anderer Organisationen – offene Agenten-Pairings ohne Benutzer und Session, Zeremonien ohne Benutzer, Pairing und Einladung, ihre Zeilen in `row_history` (`sel_kind` `none`) und die Anfrage-Nonces eines solchen Schlüssels (`owner_kind` `none`) – bleiben erhalten, gehen aber in keinen Export: sie gehören zu keiner Organisation, tragen eine Netzadresse oder IDs einer anderen Organisation und bleiben nur in der Datenbank des Hubs; ebenso geht `device_presence.inbox_drained` in keinen Export (live als NULL, in den Zeilen von `row_history` ohne den Schlüssel): die Spalte nennt Arbeitsgruppen anderer Organisationen, die ein Plattform-Gerät bedient, wird nur gelesen, solange das Gerät verbunden ist, und jedes Verbinden setzt sie zurück (reine Laufzeitbuchhaltung, im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien). **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember; mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht), die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller, sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte | (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout |
@@ -2783,4 +2894,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 | [E-71](#e-71) Eine Auslastung je Gerät | Die Regel ist umgesetzt. Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session. Die Auslegungen der Umsetzung (unter anderem: der grössere der beiden Werte als Auslastung) stehen als offene Entscheidungen des Auftraggebers in [ADR-819](adr/819-one-load-score-per-device.md) | Folgeschritt, sobald jedes Gerät eine Auslastung meldet: die beiden Zähler entfallen aus Vertrag und Hub ([ADR-819](adr/819-one-load-score-per-device.md), Abschnitt 9, Schritt 2) |
 | [E-76](#e-76) Ein Gerät entscheidet nichts | Runner und Gast-Agent entscheiden heute noch an vielen Stellen selbst: Wahl und Rangfolge (VM, Konto, Golden, Grösse; das Modell auf dem vom Hub vorgegebenen Zugang), Zulassung nach eigener Regel, Ausweich- und Wiederholungsregeln, Zeitpläne, die Wahl des messenden Geräts und Fristen und Schwellen aus Konstanten und Einstellungen des Geräts (Liste mit Stelle, Urteil und Risiko in [runner-logic-inventory.md](runner-logic-inventory.md)) | Die Arbeitspakete in runner-logic-inventory.md ([ADR-820](adr/820-a-device-decides-nothing.md)); gebaut sind die Wahl des Abos durch den Hub ([E-73](#e-73), [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) und ein Lastwert je Gerät ([ADR-819](adr/819-one-load-score-per-device.md)) |
 | [E-77](#e-77) Arbeitsmanagement wie in Jira | Gebaut ist der Stand von [E-41](#e-41): erfasste Tasks mit drei festen Status, Dringlichkeit, Person, Thema, Labels, eigenen Feldern, Verknüpfungen, Liste, Tabelle, Board der Task-Übersicht, gespeicherten Ansichten, Verlauf und Import ([ADR-107](adr/107-captured-tasks.md), [ADR-108](adr/108-task-dashboard.md), [ADR-455](adr/455-jira-like-tickets.md)). Es fehlen: eigene Status und Workflows, Vorgangstypen, Hierarchie und Schlüssel, Rang und Statusboard, Sprints und Backlog, Start- und Fälligkeitsdatum mit Zeitachse, Abfragesprache, Berichte und Dashboards, Automatisierungsregeln, Beobachter, Zeiterfassung, Sammelbearbeitung, Tastenkürzel, der dunkle Modus. Festgelegt sind die Entscheide und die Grenzen der Pakete; gebaut und spezifiziert ist davon nichts | Pakete WM-01 … WM-26 in [work-management-work-packages.md](work-management-work-packages.md) ([ADR-906](adr/906-work-management.md)); vorher die Entscheide D-906-1 … D-906-11 des Auftraggebers (ADR-906 Abschnitt 14), je mit Empfehlung, nach der gebaut wird, solange er nichts anderes entscheidet; darunter D-906-6: die Bestätigung des Eintrags E-77 selbst, die angefragt ist |
+| [E-78](#e-78) Runner-Geräte sind austauschbare VM-Hoster | Runner-Geräte sind nicht austauschbar: Der CI-Dienst `agent-ci` läuft als eigener Dienst auf einem bestimmten Gerät, mit eigener Konfiguration, eigenem Zustand und dem Schlüssel der GitHub App; ein Image-Build läuft nur auf diesem Gerät und wird nie weitergegeben; scheitert der Start einer Arbeits-VM, versucht es dasselbe Gerät erneut; ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; Geräte sind einzelnen Organisationen und Workgroups zugeteilt und halten deren Schlüssel, eine Aufgabe läuft nur auf einem zugeteilten; der Geräteschlüssel dient nicht nur der Anmeldung, sondern empfängt auch Schlüssel von Inhalten ([A25](#a-25)); ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`); eine Aufgabe, die jemand an ein Gerät geheftet hat, und der gehostete Orchestrator bleiben auf ihrem Gerät, und ist ein von Hand gewähltes Gerät nicht verbunden, wartet die Aufgabe ([ADR-075](adr/075-resource-choice.md) §6); ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts) | CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank, angeheftete Aufgaben: Pakete noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md) |
+| [E-79](#e-79) CPU-Kerne und RAM | Arbeits- und CI-VMs gibt es nur in drei festen Grössen (4 Kerne/8 GiB, 8/16, 16/32); die grösste passt nicht auf einen Mac Mini mit 32 GB, und die CI dieses Repositorys bestellt sie (`.agent/ci.json`, `platform`). Die VM einer Session hat eine feste Grösse je Gerät (`VM_CPUS`, `VM_MEMORY_MIB`). Mitglieder einer Workgroup können ein Gerät wählen; kein Gerät wird auf die Mindesthardware geprüft; der Preis hängt nicht von der Chip-Generation ab | Paket noch nicht vergeben |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

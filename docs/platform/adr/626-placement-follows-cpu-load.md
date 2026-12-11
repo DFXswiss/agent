@@ -3,8 +3,8 @@
 Status: Superseded by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71): the order of §1, the
 placement log of §2, "no stored figure" of §3, the note and the addendum of 2026-12-07 (the runner's refusal, the last
 resort) and the simulation no longer apply - a new session goes to the eligible device with the lowest stored load
-score, the smallest device ID among equal scores. §4 (the size of a session VM on a small device) stays as
-information. The text below is kept as the record of the decision of 2026-12-04. Was: Accepted (2026-12-04), amending
+score, the smallest device ID among equal scores. §4 (the size of a session VM on a small device) is removed
+(rule E-79). The text below is kept as the record of the decision of 2026-12-04. Was: Accepted (2026-12-04), amending
 ADR-471 §4 and ADR-075 §3 (the order of the devices).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [§3](../KONZEPT.md#k-3), [§7 b6](../KONZEPT.md#k-7-b6)
@@ -123,19 +123,8 @@ order (no samples, no history), so nothing needs converting. The device lists ke
 
 ### 4. The size of a session VM on small devices
 
-A session VM serves one workgroup. C (32 GB) holds three VMs of 8 GiB (budget 28 GiB above the 4 GiB reserve, 8.2 GiB
-per VM with its host share), so it serves three workgroups at once whatever its CPU: on 2026-12-04 it took 17-20
-sessions at 20-31 % of its cores with no slot free. Measured use: about 11 GB on the host for a VM of about 17
-sessions (0.65 GB per session with the guest's own share), 0.35-0.51 GB per session in the guest (2026-11-26,
-05-runner.md §3.3.1). A VM of 2 vCPUs takes 4-5 sessions at 85 % (0.39 cores per session, §3.3.2), about 3 GB - a VM
-of 4 GiB holds them. So the VM could be smaller on a small device: 2 vCPUs and 4 GiB on C give six VMs, six
-workgroups at once with the same sessions per core.
-
-This ADR does not derive the size from the device: the size is one runner setting per device (`VM_CPUS`,
-`VM_MEMORY_MIB`), a change applies to new VMs only (05-runner.md §3.3.2), and the client decided on one small size
-(2026-11-27). An operator may set 2 vCPUs and 4 GiB on a device whose RAM holds fewer than six VMs of the default size;
-05-runner.md §3.3.2 says so. A size the runner derives itself stays open until measurements of such a device show the
-sessions per VM.
+(Removed by order of the owner of 2026-12-11: the customer orders the CPU cores and RAM of every VM, rule
+[E-79](../KONZEPT.md#e-79).)
 
 ## Simulation
 
