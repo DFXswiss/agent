@@ -2292,6 +2292,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ohne Messung der letzten 30 Sekunden bekommt keine neue Session. Die Reihenfolge von ADR-626 und die eigene
   Ablehnung des Runners nach CPU- und Speichergrenzen sind entfernt. Offen bleibt der zweite Schritt der Umstellung
   ([Offene Abweichungen](#d-offen)).
+- **Ergänzt (2026-12-10, Entscheidung des Auftraggebers):** Arbeits-VMs sollen nicht 45 Minuten und mehr auf einem
+  vollen kleinen Gerät warten, während andere Geräte freie Plätze haben; ein Gerät mit einer langen Warteschlange
+  bekommt keine neuen Sessions, solange andere Platz haben. Wortlaut (englisch): „Session placement must weigh real
+  capacity: free VM slots, memory headroom and the device's queued work-VM demand, so a device with a long queue gets
+  no new sessions while others have room.“ Umgesetzt als achter Punkt der Ja-Nein-Frage vor der
+  Reihenfolge (ADR-819 §5) ([ADR-910](adr/910-a-strained-device-takes-no-new-session-while-another-has-room.md)): ein Gerät, auf
+  dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
+  aufnahmefähiges Gerät nichts davon hat. Die Reihenfolge bleibt die Auslastung allein.
 
 ### E-71 – Ein Gerät entscheidet nichts: es tut nur, was der Hub vorgibt
 

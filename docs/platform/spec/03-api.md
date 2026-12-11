@@ -442,7 +442,13 @@ credit is used up; (4) **a fresh score** - its stored score was measured at most
 before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a
 default, so a device that never reported a measurement, a device of a runner release before E-71 and a device whose
 measurement fails take no new session; (5) **room for the session** (`Candidate.fit`, below): a VM of the workgroup
-on the device with room, or a new VM is possible; (6) **not refused since its last report** (below). The fit also
+on the device with room, or a new VM is possible; (6) **not refused since its last report** (below); (7) for a new session only
+(`core.choose`; ADR-819 §5 point 8, ADR-910) **room for the session's work while another device has it**: a
+*strained* device (`Capacity.strain`: `queue` - VMs wait in its queue, `vms_queued` above 0 or the warning's reason
+`queued`; `slots` - no free VM slot after its pending sessions' new VMs and no ready pool VM, or an older runner's
+reason `slots`; `memory` - the reasons `memory` or `promised`) is no candidate while a device that passed points (1)-(6)
+is not strained; when every such device is strained, all stay eligible. The targets of ADR-631 (a move, a child, a
+handed run) are judged without point (7): their own room test decides. The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
 6500 ms, a new VM with `pool_ready > 0` 3000 ms else 8000 ms.
 
@@ -451,7 +457,7 @@ candidates=<device>:<score>,… not_eligible=<device>:<reason>,…` (INFO on the
 hub's log configuration writes to stderr): `candidates` names every eligible device with the score the decision used,
 in the order of the decision (the first one is the chosen device); `not_eligible` every other device of the workgroup
 with the first point it failed on - `offline`, `keys`, `unpaid`, `none` (it never reported a score),
-`stale(<seconds>)`, `full`, `refused` - or `-`.
+`stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)` - or `-`.
 In the same transaction the hub decides the model access of the session it places, and of every child session it
 creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
 candidate in `hub.access_decision` and, on the same logger, the log line `access.chosen session= device= trigger=
@@ -528,7 +534,8 @@ to the hub's `resume_from` are removed.
 Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when it is short of the room
 for a new VM (`contracts/changes/CAPACITY-STATE.md`): less than 10 % of the RAM above the reserve free for a new VM
 once the work VMs waiting in its queue have their RAM (`(memory_free_mib - memory_queued_mib) * 10 <
-vm_memory_budget_mib`; a device without that RAM is short). The warning shows room, not load, and orders nothing; the
+vm_memory_budget_mib`; a device without that RAM is short). The warning shows room, not load, and orders nothing
+(its reasons do make a device strained for a new session, point (7) of the eligibility above, ADR-910); the
 CPU is no reason of it any more (`contracts/changes/E-71.md`: the reason `cpu` ended). Next to it every device list
 carries `capacity_reasons`, what the hub found short (`scheduler.core.Capacity.reasons`; each figure short below a
 tenth of the RAM above the reserve): `memory` – the RAM really free (`memory_measured_free_mib`) is short; `promised` – the RAM
