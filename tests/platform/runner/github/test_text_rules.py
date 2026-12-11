@@ -339,8 +339,7 @@ def test_report_and_review_in_one_comment_are_refused_with_the_guard_reason() ->
         "Erster Review mit dem neuen Prompt läuft.",
         "Done.\n<details>\n<summary>First review with Model A on head abc</summary>\n\nNotes.\n</details>",
         "Done.\n<details>\n\nZweiter Review: keine Mängel\n</details>",
-        "Second review (Model B) on head abc.",
-        "First review, 3 lanes",
+        "Zweiter Review mit Review session 01a2 auf Head abc: keine Mängel.",
     ],
 )
 def test_a_review_without_its_machine_block_is_refused_with_the_guard_reason(text: str) -> None:
@@ -405,6 +404,9 @@ def test_review_results_without_the_marker_are_refused_with_the_guard_reasons(te
         "Second review round fixes",
         "Erster Review-Fund behoben",
         "Zweiter Reviewer gesucht.",
+        "First review, then merge.",
+        "First review: check the migration first.",
+        "Second review (optional) after the fix.",
         "A first reviewer is needed.",
         "Firstly, review the plan.",
         "The note `First review with Model A` is an example.",

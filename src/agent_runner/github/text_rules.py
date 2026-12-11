@@ -36,7 +36,7 @@ E-80); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by the existing par
 writes (`REPORT_RULE`), and when it is posted by the guard's report gate (`github.a38_report`); a text carrying both is
 refused with the guard's reason. Without the review marker, a text - also a local CI report - that has the shape of an
 A38 review comment (a line that starts with its title - `First review with`, `Second review with`, `Erster Review
-mit`, `Zweiter Review mit`, or the title alone, `titled`, KONZEPT E-80; its status line or lane lines) or that reports
+mit`, `Zweiter Review mit` -, `titled`, KONZEPT E-80; its status line or lane lines) or that reports
 a review result (`_REPORTED`: a result - `no defects`, `3 findings`, `approved`, `keine Mängel` - that belongs to the
 review run(s) named right before it - `Review 1:`, `Review #2 (Model B) -`, `Review 1 result:`, `Review 1 and Review 2
 found`, `Reviews 1 and 2:`, `Review 1/2:`, with a dash or an arrow as well -, also inside `<details>`; markers,
@@ -239,13 +239,12 @@ def repo_rule(contributing: str, source: str) -> Rule | None:
     return Rule(en=en, de=de, labels=True, source=source)
 
 
-_RECORD_TITLE = re.compile(
-    r"^(?:(?:First|Second) review(?:\s+with\b|\s*[:(,]|\s*$)|(?:Erster|Zweiter) Review(?:\s+mit\b|\s*[:(,]|\s*$))"
-)
-"""The start of a review record's title (`docs/a38.md`, "Review completion": `First review with <reviewer>`, `Second
-review with ...`, `Erster Review mit ...`, `Zweiter Review mit ...`), whatever follows the reviewer on the line, or the
-title alone or followed by `:`, `(` or `,` (KONZEPT E-80); an instruction or a name that only starts with the words
-(`First review the plan`, `Second review round fixes`, `Erster Review-Fund`) is no title."""
+_RECORD_TITLE = re.compile(r"^(?:(?:First|Second) review\s+with\b|(?:Erster|Zweiter) Review\s+mit\b)")
+"""The start of a review record's title as the guard reads it (`docs/a38.md`, "Review completion"; the prefixes of
+`agent_cli.a38_review._review_titles`): `First review with <reviewer>`, `Second review with ...`, `Erster Review mit
+...`, `Zweiter Review mit ...`, whatever follows the reviewer on the line (KONZEPT E-80). The words without `with` /
+`mit` (`First review, then merge.`, `Second review round fixes`, `Erster Review-Fund`) are no title; a review result
+after them is `_REPORTED`'s."""
 
 
 def titled(body: str) -> bool:
