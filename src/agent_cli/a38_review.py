@@ -2204,8 +2204,14 @@ def evaluate_review_gate(
     markdown_only: bool,
     one_review_author: bool = False,
     record: dict[str, Any] | None = None,
+    rules_base_sha: str = "",
 ) -> tuple[bool, list[str]]:
     """Ready needs two review runs. ``one_review_author`` is the only exception.
+
+    ``base_sha`` is the base a covering review head must be after;
+    ``rules_base_sha``, when given, is the base whose ``REVIEW.md`` binds the
+    review prompt (empty: ``base_sha``). The approval gate gives the merge
+    base and the tip of the base branch it judges against (ADR-871).
 
     The flag is true only when the pull opener is listed in
     ``one_review_authors`` on the trusted default-branch pr-guard config.
@@ -2239,7 +2245,7 @@ def evaluate_review_gate(
     if not isinstance(guard_id, int):
         return False, ["guard identity unavailable"]
     reasons: list[str] = []
-    rules_bound = review_rules_bound(api, repo, base_sha)
+    rules_bound = review_rules_bound(api, repo, rules_base_sha or base_sha)
     if rules_bound is None:
         return False, ["review rules unavailable"]
     committed_at = _head_committed_at(api, repo, head)

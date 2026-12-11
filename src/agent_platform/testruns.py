@@ -46,7 +46,16 @@ from agent_runner.crypto.log.state import WG
 RUN_KIND = "test.run"
 KINDS = ("lint", "format", "unit", "integration", "security", "custom")
 STATES = ("running", "passed", "failed", "error", "timed_out", "cancelled")
-REASONS = ("credit_exhausted", "restart", "start_failed", "transfer_failed", "vm_lost", "cancelled")
+REASONS = (
+    "credit_exhausted",
+    "restart",
+    "start_failed",
+    "transfer_failed",
+    "vm_lost",
+    "cancelled",
+    "vault_helper",
+    "vault_refused",
+)
 SIZES = ("standard", "large", "xlarge")
 RUN_ID = re.compile(r"tr-[0-9a-f]{12}")
 JOB_ID = re.compile(r"j-[0-9a-f]{12}")

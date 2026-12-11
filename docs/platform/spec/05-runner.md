@@ -3589,6 +3589,35 @@ item (`403` without a reason): the operation fails `rights_denied` with that sen
   through the outbox (target the item: scope, method, host, status or null, bytes read, outcome) - never the secret,
   a header, the path, the query or the body. Nothing of the item or the answer is logged on the device.
 
+### 12.3c Vault items in work and test VMs (ADR-904 stage S1c, decision 3; ADR-101 section S1c)
+
+`workvm_exec` and `test.run` take `vault` = 1 to 16 items `{item, name, as}` (`agent_runner.vaultuse.vm`; 13-work-vm.md
+sections 3, 5 and 12.1). The device that runs the job asks the hub for each item with the session and the tool -
+`work_env` (a job's environment), `test_env` (a test run's environment) or `vm_file` (a file in either) - through the
+use route of §12.3b (`vaultuse.item`, with the sentences of the VMs, `vm.WORDS`); the hub decides at every use, also
+the owner's release of the item for this task (reason `vm`).
+- **Checks**: the names distinct and none also in `env` (`params_invalid`, before any VM is used); `target: "mac"`
+  takes no item (`params_invalid`, `mac.manager.NO_VAULT`). Kinds: `api_key` (its key), `login` (its password),
+  `secure_note` (its text); the hub refuses another kind for a VM tool (reason `kind`; the device decides no kind and
+  only carries the hub's answer out, `vm.VALUE`); a NUL in a value placed as an
+  environment variable `params_invalid`.
+- **When**: `workvm_exec` right before its job starts, after the VM's helper answered `version` with at least
+  `jobs.VAULT_HELPER` (6; else the tool error `unavailable` with `manager.OLD_HELPER`); `test.run` asks the hub
+  before its run VM is obtained without opening anything (`vm.precheck`; a refusal fails the operation with its code
+  and reason, nothing runs) and opens the items only in the VM's turn, after the helper check and right before the
+  job starts (`TestRuns._open_vault`): an older helper ends the run `error` with reason `vault_helper`, a refusal of
+  the hub then - a revocation, the end of the release or another writer during the queue wait - with
+  `vault_refused`, each with its sentence as `tail` and nothing started. A refusal of `workvm_exec` is the tool error of its code
+  (`manager.VAULT_ERRORS`: `rights_denied` `forbidden`, `not_found`, `params_invalid`, else `unavailable`).
+- **Into the VM**: the values only in the job spec on the standard input of `workvm-job start` over the VM's SSH
+  channel - never an argument, a file of the runner, an event or a log line (`runner.workvm vault_placed` names the
+  count). The helper keeps them in the VM's tmpfs and masks them in the output (13-work-vm.md section 5).
+- **Rule E-62**: before package P7 of ADR-538 the work and test VMs have no boot key; the hub answers items only to the
+  device rule E-62 names. On a platform device that is the central executor, not the runner, so the runner is refused
+  (`403`, `vm.WORDS.central`) and nothing is placed; on a device of an organization (ADR-538 section 6) that device
+  places them, and its runner process holds the plain value in memory while it does - the residual of ADR-101
+  section S1c.
+
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
 `agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:
@@ -3815,8 +3844,11 @@ list yet has its parent's profile. It enforces the effective profile three times
   profile is rejected locally with `rights_denied` and a sentence that names the profile and who can change it (a
   person for a main session, the parent for a child). `subagent.request` with `profile` needs a name known in the
   workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`.
-- **Work VM and browser tools** (`workvm.call`): a tool whose type (`workvm.request`, `browser.open`) the profile does
-  not allow is answered with the tool error `forbidden` before anything starts.
+- **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
+  the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
+  `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
+  `browser.input` (ADR-912) for those that act in a page (click, hover, type, select, press, evaluate, upload,
+  download, dialog), `mac.request` for a work VM tool with `target: "mac"`.
 - **Reads** (`platform.query`): reach `workgroup` reads no other workgroup and not the organization's member list,
   reach `task` in addition no other task, no task list and no workgroup or organization whiteboard (`forbidden`).
 

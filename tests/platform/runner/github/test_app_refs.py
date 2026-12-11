@@ -348,7 +348,7 @@ def with_base_checks(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def agent_ci_green(github: GitHub, head: str) -> None:
-    """The app "agent CI" posted every check the base defines green on `head`, under the digest of that definition."""
+    """The app "DFX Agent" posted every check the base defines green on `head`, under the digest of that definition."""
     statuses = repo(github).statuses
     for name in ("unit", "lint"):
         statuses.append(

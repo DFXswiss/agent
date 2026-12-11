@@ -412,6 +412,11 @@ section "Telegram" and answers a missing record as done, `credentials delete` is
 credential kind (ADR-642 §6).
 
 ### 8. No added working permission
+**Amended by [ADR-912](912-orchestrator-reads-code-and-web-pages.md) (2026-12-10):** the profile `orchestrator` now
+allows read-only lookups of code and web pages, and the guest no longer withholds `Read`, `Glob`, `Grep` and web search
+from it; the Telegram channel itself still adds nothing, and the bridge recognizes the hosted orchestrator by the
+profile name the hub sends (ADR-912 §4).
+
 The profile `orchestrator` (no operation type), `ORCHESTRATION_WRITES`, the runner's `relay_allowed`, the tools the
 guest withholds and `relay.SESSION_ALLOWED` are unchanged. `telegram-prompt --session` is a command line of the guest
 like `pair --session`, never a command the model can run through the MCP server. The orchestrator has no tool to send

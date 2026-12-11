@@ -7,6 +7,7 @@
 | `PUT /v1/vault/items/{id}` | `user`: a version of an item in a collection the caller writes (`store.put_item`) |
 | `PUT /v1/vault/items/{id}/policy` | `user`: the policy of an item the caller writes (`store.set_policy`) |
 | `POST /v1/vault/items/{id}/revoke` | `user`: the revocation of an item the caller writes (`store.revoke`) |
+| `PUT /v1/vault/items/{id}/vm` | `user`: an item the caller writes into the VMs of an own task (`store.set_vm`) |
 | `POST /v1/device/vault/items/{id}/use` | `device:session`: the record for a session's task and tool (`store.use`) |
 
 `device:session` of the use follows rule E-62 (`store.session`): for a session on a platform device the central
@@ -43,7 +44,7 @@ MAX_SAFE_INTEGER = 2**53 - 1
 UUID7 = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 Uuid = Annotated[str, Field(pattern=UUID7)]
 Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
-Tool = Literal["browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env"]
+Tool = Literal["browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file"]
 
 
 class PutBody(BaseModel):
@@ -71,6 +72,15 @@ class PolicyBody(BaseModel):
 
 class EmptyBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class VmBody(BaseModel):
+    """Body of `PUT /v1/vault/items/{id}/vm`: the task the item is released into the VMs of (null: the release ends)
+    and for how many minutes (ADR-904 decision 3)."""
+
+    model_config = ConfigDict(extra="forbid")
+    task_id: Uuid | None
+    minutes: int = Field(default=store.MAX_VM_MINUTES, strict=True, ge=1, le=store.MAX_VM_MINUTES)
 
 
 class UseBody(BaseModel):
@@ -181,6 +191,19 @@ async def post_revoke(context: Context, principal: CurrentPrincipal, id: str, bo
         return format_time(store.revoke(connection, item, ("user", user), now))
 
     return {"revoked_at": await _in_transaction(context, work)}
+
+
+@router.put("/v1/vault/items/{id}/vm", auth="browser", right="user")
+async def put_vm(context: Context, principal: CurrentPrincipal, id: str, body: VmBody) -> dict[str, Any]:
+    user, item_id, now = user_id(principal), _path(id, write=True), context.clock()
+    task_id = None if body.task_id is None else UUID(body.task_id)
+
+    def work(connection: Any) -> dict[str, Any] | None:
+        item = store.writable(connection, user, item_id)
+        release = store.set_vm(connection, item, task_id, minutes=body.minutes, user=user, now=now)
+        return None if release is None else release.json()
+
+    return {"vm": await _in_transaction(context, work)}
 
 
 @router.post("/v1/device/vault/items/{id}/use", auth="device", right="device:session")

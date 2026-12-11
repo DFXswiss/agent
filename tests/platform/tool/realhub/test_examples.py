@@ -70,7 +70,7 @@ SHORT_WAIT = ("mac restore",)
 REFUSED = {"invalid_argument", "internal"}
 # `rate_limited`: the example did not run (the test lifts the agent's limit, so it never is a refusal on the merits)
 HUB_REFUSED = {"request_invalid", "invalid_argument", "internal", "rate_limited"}
-PLACEHOLDER = re.compile(r"<[^<>]*>|\$[A-Z]+|…|https://agent\.dfx\.swiss")
+PLACEHOLDER = re.compile(r"<[^<>]*>|\$[A-Z][A-Z_]*|…|https://agent\.dfx\.swiss")
 STDIN_TEXT = "An example text kor67."
 # The examples run in this many parts, each a test of its own on a hub and account of its own, so no part comes near
 # the time limit of a test (`timeout` of tests/platform/pytest.ini); all of them in one test took about 100 s.
@@ -129,12 +129,13 @@ def split(example: str, values: dict[str, str]) -> tuple[list[str], str]:
     def put(match: re.Match[str]) -> str:
         return values.get(match.group(0), str(uuid7()))
 
+    # the piped text is taken before the placeholders are put in: a value may hold quotes (a JSON object)
+    stdin = ""
+    piped = re.match(r"printf '%s' (\"[^\"]*\"|\S+) \| (.*)", example)
+    if piped:
+        stdin, example = PLACEHOLDER.sub(put, shlex.split(piped.group(1))[0]), piped.group(2)
     # the wait itself is not under test (`--wait`, and `--timeout` of `task wait`)
     text = re.sub(r"--(wait|timeout) \d+", r"--\1 1", PLACEHOLDER.sub(put, example))
-    stdin = ""
-    piped = re.match(r"printf '%s' (\"[^\"]*\"|\S+) \| (.*)", text)
-    if piped:
-        stdin, text = shlex.split(piped.group(1))[0], piped.group(2)
     redirected = re.search(r"\s+<\s+\S+$", text)
     if redirected:
         stdin, text = stdin or STDIN_TEXT, text[: redirected.start()]
@@ -181,6 +182,12 @@ def test_the_examples_name_commands_and_the_exceptions_exist() -> None:
     assert split("printf '%s' \"$KEY\" | agent-platform credentials set-api-key", {"$KEY": "k"}) == (
         ["credentials", "set-api-key"],
         "k",
+    )
+    # a placeholder with an underscore is put in whole (never its first word with a UUID), also a value with quotes
+    piped = "printf '%s' \"$FIELDS_JSON\" | agent-platform vault rotate --id <item_id>"
+    assert split(piped, {"$FIELDS_JSON": '{"key": "k"}', "<item_id>": "i"}) == (
+        ["vault", "rotate", "--id", "i"],
+        '{"key": "k"}',
     )
     assert split("agent-platform task create --wg <wg_id> --text -  < prompt.txt", {"<wg_id>": "w"}) == (
         ["task", "create", "--wg", "w", "--text", "-"],
@@ -240,6 +247,7 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<mode>": "test",  # a working mode (ADR-098); the real hub of the test offers no test mode: refused 404
         "$KEY": "sk-test-" + "k" * 20,
         "$PASSWORD": "example-password",
+        "$FIELDS_JSON": '{"key": "sk-test-' + "k" * 20 + '"}',  # the fields of an `api_key` item (`vault`)
         "$TOKEN": "123456789:" + "A" * 35,  # a bot token of the form (`forms.TOKEN_PATTERN`), obviously fake
         "<telegram_user_id>": "42",  # a Telegram account the bot does not name: refused on the merits
         "…": "Also the logout",

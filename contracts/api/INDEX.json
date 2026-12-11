@@ -3286,6 +3286,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/pr-involvement",
+      "name": "me-pr-involvement",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-pr-involvement.request.json",
+      "response": "api/me-pr-involvement.response.json",
+      "read_resource": "me.pr_involvement",
+      "streaming": false,
+      "owner": "ADR-930"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/github-identities",
       "name": "github-identities-list",
       "section": "4.8",
@@ -4824,6 +4841,25 @@
       "request_kind": "body",
       "request": "api/vault-item-revoke.request.json",
       "response": "api/vault-item-revoke.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/vault/items/{id}/vm",
+      "name": "vault-item-vm-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/vault-item-vm-put.request.json",
+      "response": "api/vault-item-vm-put.response.json",
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-904"

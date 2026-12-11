@@ -690,6 +690,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.pr_involvement",
+      "group": "read"
+    },
+    {
       "action": "read.me.agents",
       "group": "read"
     },
@@ -1371,6 +1375,10 @@
     },
     {
       "action": "vault.revoke",
+      "group": "credential"
+    },
+    {
+      "action": "vault.vm",
       "group": "credential"
     },
     {

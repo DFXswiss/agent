@@ -165,6 +165,81 @@ section 12.3b, `agent_runner.vaultuse`). A session names an item by its ID and t
   `request_operation` like `loki.query`. The environment of work VMs, a plain value in a VM, SSH forwarding and the web
   view stay later steps of stage S1.
 
+## Stage 1 as built (S1c, ADR-904): vault items in work and test VMs
+
+ADR-904 decision 3 amends decision 2 above (and E-37 and E-08's "no credentials in the work VM") for the items the owner
+names: an item may reach a work VM job or a test run as a **masked environment variable** or, for a command-line tool
+that reads only a credential file, as **the plain value in a file** - per item, off by default, for one task and at
+most 8 hours, audited, and only in a workgroup without a writer but the owner. The rejected alternative below stays
+rejected for every other item.
+
+- **The owner's release (decision 3).** `PUT /v1/vault/items/{id}/vm` (03-api.md section 4.8; `agent_hub.vault.store.
+  set_vm`, hub migration `20261211035859_vault_vm_release`): a writer of the item's collection who owns the task
+  releases the item into the VMs of exactly that task for 1 to 480 minutes (default 480), or ends the release
+  (`task_id` null); a new release replaces the old one, so an item serves at most one task. Only for a task of a
+  workgroup where the caller is the only member with write access and no write release to support exists
+  (`store.vm_writer`): for a workgroup's or organization's item in any organization, also a team organization
+  (`sole_writer`); for a personal item only in a workgroup of the owner's private organization (`owner_only`, decision
+  13 of ADR-904) - `403 forbidden` otherwise, `404` for an unknown task,
+  `409 conflict` (`revoked`) for a revoked item. No confirmation step (E-11). Audited as `vault.vm` (`released`,
+  `minutes`, the task) without content; the old values stay in `row_history`. The agent tool: `agent-platform vault vm
+  --id --task [--minutes] | --off`; `vault list` shows the release.
+- **Which tool, which check.** Three tools of the policy: `work_env` (a `workvm_exec` job's environment), `test_env` (a
+  test run's environment) and `vm_file` (a file in either). The hub refuses each of them at every use unless the item
+  has a release that names the session's task, has not ended and was set by the task's owner, and the task's workgroup
+  still meets the writer rule of the release (reason `vm`, after the reasons of S1a). A further writer, a support write
+  release or the end of the 8 hours ends the use at once; a job that started keeps what it got until it ends.
+- **How a session names them.** A parameter, after the pattern of `env`: `workvm_exec` and `test.run` take `vault` =
+  1 to 16 items `{item, name, as}` (`contracts/common.json#/$defs/vault_vm_items`): `as` `env` (default) puts the value
+  into the variable `name`, `file` writes it into a file whose path is in `name`. Kinds and the value placed: `api_key`
+  its key, `login` its password, `secure_note` its text (for a credential file such as a cloud provider's key file);
+  the hub refuses every other kind for a VM tool (reason `kind`, `store.VM_KINDS`; the device decides no kind) - an SSH key is forwarded in S1d, never placed, and a one-time-code
+  seed never leaves the hub. The formal checks (names distinct and not also in `env`) come before any VM is used; a
+  `workvm_exec` with `target: "mac"` is refused (`params_invalid`): a dedicated Mac has no helper that masks.
+- **Where and how it is placed.** The job helper of the VM (`workvm-job`, helper version 6, 13-work-vm.md section 5)
+  gets the items in the job spec on its standard input, writes them into a tmpfs (`/run/workvm-vault/<job>`, 0700,
+  files 0600) and never into the job's directory; the supervisor reads and removes the secrets before the command
+  starts and removes the files when the command ends (a later `start` sweeps what a lost supervisor left; a reboot
+  empties the tmpfs; a `start` whose unit cannot be started removes them at once). A VM of an older work image is
+  refused (`unavailable`, nothing is placed); a test run in such a VM ends `error` with its own reason `vault_helper`
+  and the sentence as its tail.
+- **Masking (decision 3).** The supervisor masks every value in the job's output before it is written - as it is,
+  Base64, URL-encoded and JSON-escaped, also across reads (a held tail) - so the answers of `workvm_exec` and
+  `workvm_output`, the `workvm.run` records, the run log and the test-run log never hold it. The masking guards against
+  a value printed by accident; the command runs as root and can always read or transform its own environment and files
+  - which is why decision 3 allows this only in a workgroup without another writer.
+- **Where the value travels (rule E-62, ADR-538).** The item is opened through the use route of S1a: the device asks
+  `POST /v1/device/vault/items/{id}/use` with the tool at each job and the hub decides (rule E-76). The work and test
+  VMs have no boot key before package P7 of ADR-538, so nothing can be sealed to them. The hub answers the item only to
+  the device rule E-62 names: **for a session on a platform device the use is refused** (the central executor, not
+  the runner, would open it, and it has no sealed path into a VM yet); it becomes possible when the central executor
+  seals items to the VM's boot key (P7). **For a session on a device of an organization** (the recorded exception of
+  ADR-538 section 6, until D-538-1) that device opens the item and hands it to its own VM. **Residual, stated plainly:**
+  that device's runner process holds the plain value in memory while it opens it and writes it into the job spec on
+  the helper's standard input over its SSH channel (never an argument, a file of the runner, an event or a log line),
+  as it holds every other credential of that device today; in the VM, its root - the session - can read it.
+- **Audit.** Every use is the hub's `vault.use` (the tool, the task, the session, a refusal's reason), never content;
+  the runner logs only the count of placed items (`runner.workvm vault_placed`).
+- **Decisions recorded here** (not decided by ADR-904; the option closest to the existing patterns): a parameter
+  `vault` of `workvm_exec` and `test.run` instead of a dedicated operation (as `env`); the tool names `work_env` and
+  `test_env` of S1a plus `vm_file`; one release per item (a new one replaces it) as the hub-side form of "at most one
+  task"; the release also for a masked environment, not only for the file - the session can print an environment
+  variable in a form the masking misses as easily as a file; the release needs the task's owner as the caller, also
+  for an item of a workgroup's or organization's collection; the writer rule of decision 3 read literally (decision
+  of the main agent of this stage): "only in tasks whose workgroup has no writer but the owner" - no other member with
+  write access and no write release to support, in any organization, so a business item of a team workgroup the
+  owner alone writes may reach that task's VMs - while a personal item keeps decision 13 (the owner's private
+  organization), as for every other use of it; masking in the VM's helper, where every copy of the
+  output begins, instead of the runner, which would have to keep the values for the job's life; the items opened
+  only right before the job starts - for `workvm_exec` after its mirror, for `test.run` in the run VM's turn after its
+  helper check, never before a wait in the capacity queue, so the hub's decision is the one at the start and a
+  revocation, the end of the release, another writer or a support write release during the wait is honoured (the run
+  ends `error`, `vault_refused`, unstarted, the reason as its tail); a test run additionally asks the hub before its
+  VM is obtained without opening anything (`vault.vm.precheck`), so a refusal known then fails the operation with its
+  reason and no VM is used.
+- **Not in S1c.** SSH forwarding (S1d), the vault view of the web client, the release from the web client.
+
 ## Alternatives considered
 - **Use the operator's staff vault.** Rejected by the owner: it is internal to the operator; agent needs its own.
 - **Secrets as files in work VMs.** Rejected: a VM image, a log or a compromised session would expose them (E-37).
+  Amended by ADR-904 decision 3 for the items their owner releases for one task (section S1c above).

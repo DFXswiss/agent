@@ -124,7 +124,9 @@ def test_the_owners_served_here(store_dsn: str, monkeypatch: pytest.MonkeyPatch)
         await rig.session(MAIN, created=early)
         other = "0193000c-0000-7000-8000-0000000000c{}".format
         await rig.session(other(1), profile=None)  # no profile
-        await rig.session(other(2), profile={"name": "orchestrator", "operations": ["x.y"], "reads": "all"})
+        # the name decides, the hub's value (ADR-912 section 4): the snapshot 0092 renamed on tasks not created as a
+        # hosted orchestrator is not the built-in one
+        await rig.session(other(2), profile={"name": "orchestrator_assigned", "operations": [], "reads": "all"})
         await rig.session(other(3), profile={"name": "review", "operations": [], "reads": "all"})
         await rig.session(other(4), depth=1)  # a child
         await rig.session(other(5), org=BOB_ORG, wg=BOB_WG)  # not alice's private organization

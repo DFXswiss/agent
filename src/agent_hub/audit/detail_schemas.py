@@ -1814,6 +1814,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.quotas": {"properties": {}, "required": []},
     "read.me.attention.summary": {"properties": {}, "required": []},
     "read.me.tasks.counts": {"properties": {}, "required": []},
+    "read.me.pr_involvement": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
     "read.me.subscriptions.usage.hours": {"properties": {}, "required": []},
@@ -2996,7 +2997,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "wgs": [{"type": "integer", "minimum": 0, "maximum": 50}],
             "tasks": [{"type": "integer", "minimum": 0, "maximum": 100}, {"type": "null"}],
-            "tools": [{"type": "string", "pattern": "^([a-z_]{1,16}(,[a-z_]{1,16}){0,6})?$"}, {"type": "null"}],
+            "tools": [{"type": "string", "pattern": "^([a-z_]{1,16}(,[a-z_]{1,16}){0,7})?$"}, {"type": "null"}],
         },
         "required": ["wgs", "tasks", "tools"],
     },
@@ -3012,12 +3013,24 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["kind", "version"],
     },
+    "vault.vm": {
+        "properties": {
+            "released": [{"type": "boolean"}],
+            "minutes": [{"type": "integer", "minimum": 1, "maximum": 480}, {"type": "null"}],
+        },
+        "required": ["released", "minutes"],
+    },
     "vault.use": {
         "properties": {
             "tool": [
-                {"type": "string", "enum": ["browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env"]}
+                {
+                    "type": "string",
+                    "enum": ["browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file"],
+                }
             ],
-            "reason": [{"type": "string", "enum": ["revoked", "expired", "workgroup", "task", "tool", "owner"]}],
+            "reason": [
+                {"type": "string", "enum": ["revoked", "expired", "workgroup", "task", "tool", "owner", "vm", "kind"]}
+            ],
         },
         "required": ["tool"],
     },
