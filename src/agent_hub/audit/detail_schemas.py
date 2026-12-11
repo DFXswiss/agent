@@ -932,7 +932,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "result": [
                 {
                     "type": "string",
-                    "enum": ["ok", "rights_denied", "not_found", "upstream_error", "timeout", "hub_unreachable"],
+                    "enum": [
+                        "ok",
+                        "params_invalid",
+                        "rights_denied",
+                        "not_found",
+                        "upstream_error",
+                        "timeout",
+                        "hub_unreachable",
+                    ],
                 }
             ],
         },

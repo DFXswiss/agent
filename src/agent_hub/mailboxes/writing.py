@@ -25,7 +25,9 @@ hub answers from what it stores.
 4. `workgroup`: the release mirror names the task's workgroup and the owner has access to it now (the device checks the
    sealed release itself, ADR-099 section 3);
 5. `owner`: a personal mailbox (module text above) for another person's task or outside such a workgroup;
-6. for `mail.send` with `confirm` on: the confirmation of this operation (`hub.mailbox_confirm`). None yet: the hub
+6. for `mail.send` with `confirm` on: the confirmation of this operation for this mailbox (`hub.mailbox_confirm`, keyed
+   by operation and mailbox, so each mailbox's owner confirms an own hold: a use of the same operation for another
+   mailbox never borrows another owner's confirmation). None yet: the hub
    stores one, waiting until `CONFIRM_SECONDS` later, and answers `held_until` with `retry_after_seconds`
    (`ASK_AGAIN_SECONDS`): the device acts nothing and asks again after that long - the hub, not the device, sets the
    schedule (rule E-76). While it waits: `held_until`. Confirmed: the device sends. Declined: `declined`. Not decided
@@ -174,7 +176,8 @@ def _held(
 ) -> tuple[str | None, datetime | None]:
     """Step 6 of the module docstring: (reason, held until) of a `mail.send` that waits for the owner."""
     row = connection.execute(
-        "SELECT allow, until FROM hub.mailbox_confirm WHERE operation_id = %s FOR UPDATE", (op.id,)
+        "SELECT allow, until FROM hub.mailbox_confirm WHERE operation_id = %s AND credential_id = %s FOR UPDATE",
+        (op.id, identity.id),
     ).fetchone()
     if row is None:
         until = now + timedelta(seconds=CONFIRM_SECONDS)
@@ -228,7 +231,9 @@ def use(
     identity = load_identity(connection, record_id, MAILBOX)
     if identity is None:
         raise HubError("not_found")
-    asked = connection.execute("SELECT 1 FROM hub.mailbox_confirm WHERE operation_id = %s", (op.id,)).fetchone()
+    asked = connection.execute(
+        "SELECT 1 FROM hub.mailbox_confirm WHERE operation_id = %s AND credential_id = %s", (op.id, identity.id)
+    ).fetchone()
     reason, held = decide(connection, identity, op, now)
     if held is not None and asked is not None:
         return None, held  # the hold was audited when it started
@@ -281,11 +286,14 @@ def _confirmation(row: tuple[Any, ...]) -> dict[str, Any]:
 
 
 def confirmations_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str, Any]]:
-    """`GET /v1/me/mailbox-confirmations`: the sends held for the user's confirmation now, newest first."""
+    """`GET /v1/me/mailbox-confirmations`: the sends held for the user's confirmation now, newest first - only while
+    their operation is still `accepted` or `executing` (an ended send needs no decision)."""
+    columns = ", ".join(f"c.{name.strip()}" for name in CONFIRMATION_COLUMNS.split(","))
     rows = connection.execute(
-        f"SELECT {CONFIRMATION_COLUMNS} FROM hub.mailbox_confirm WHERE owner_id = %s AND decided_at IS NULL"
-        " AND until > %s ORDER BY asked_at DESC, operation_id DESC LIMIT %s",
-        (user, now, MAX_CONFIRMATIONS),
+        f"SELECT {columns} FROM hub.mailbox_confirm c JOIN hub.operation o ON o.id = c.operation_id"
+        " WHERE c.owner_id = %s AND c.decided_at IS NULL AND c.until > %s AND o.state = ANY(%s)"
+        " ORDER BY c.asked_at DESC, c.operation_id DESC, c.credential_id DESC LIMIT %s",
+        (user, now, list(OPEN_STATES), MAX_CONFIRMATIONS),
     ).fetchall()
     return [_confirmation(row) for row in rows]
 
@@ -309,7 +317,8 @@ def confirm(
     if row[6] <= now:
         raise HubError("conflict", detail={"reason": "expired"})
     connection.execute(
-        "UPDATE hub.mailbox_confirm SET allow = %s, decided_at = %s WHERE operation_id = %s", (allow, now, operation_id)
+        "UPDATE hub.mailbox_confirm SET allow = %s, decided_at = %s WHERE operation_id = %s AND credential_id = %s",
+        (allow, now, operation_id, identity.id),
     )
     append_audit(
         connection,

@@ -126,7 +126,7 @@ def test_a_mail_is_sent_without_bcc_and_kept_in_the_sent_folder(store_dsn: str, 
 
 
 def test_a_server_that_keeps_sent_mail_gets_no_copy_and_a_lost_copy_is_named(
-    store_dsn: str, mail: Callable[[], MailDouble]
+    store_dsn: str, mail: Callable[[], MailDouble], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     double = _double(mail, special=False)
 
@@ -137,7 +137,14 @@ def test_a_server_that_keeps_sent_mail_gets_no_copy_and_a_lost_copy_is_named(
         assert (await _call(executors.send, env, op_env, {"mailbox": "keeps", **params}))["sent_copy"] is True
         # no sent folder on this account: the mail is sent, its copy is not stored
         assert (await _call(executors.send, env, op_env, {"mailbox": "plain", **params}))["sent_copy"] is False
-        assert len(_stored(double, TO, "INBOX")) == 2
+
+        def unreachable(*_args: Any, **_kwargs: Any) -> Any:
+            raise ConnectionRefusedError
+
+        # the mailbox's IMAP server out of reach after the send: sent, its copy not stored
+        monkeypatch.setattr(executors, "imap_factory", unreachable)
+        assert (await _call(executors.send, env, op_env, {"mailbox": "plain", **params}))["sent_copy"] is False
+        assert len(_stored(double, TO, "INBOX")) == 3
 
     run(store_dsn, body)
 
@@ -155,10 +162,58 @@ def test_a_send_that_fails_is_never_retried_and_says_what_to_check(
         params = {"to": ["nobody@example.org"], "subject": "x", "body": "y"}
         failed = await _fails(executors.send, env, op_env, {"mailbox": "nosmtp", **params})
         assert (failed.code, failed.message) == ("upstream_error", executors.NO_SMTP)
+        assert hub.uses == []  # every local precondition before the hub is asked (and may hold the send)
+        # a subject a mail header refuses (the formal checks refuse it first; here past them): nothing is asked or sent
+        for broken in ("a\u2028b", "a\u0085b", "a\u2029b", "\ud800"):
+            failed = await _fails(executors.send, env, op_env, {"mailbox": "office", **params, "subject": broken})
+            assert (failed.code, failed.message, failed.retryable) == ("params_invalid", executors.NOT_COMPOSED, False)
+            failed = await _fails(executors.draft, env, op_env, {"mailbox": "office", "subject": broken})
+            assert failed.code == "params_invalid"
+        assert hub.uses == []
         failed = await _fails(executors.send, env, op_env, {"mailbox": "office", **params})
         assert (failed.code, failed.message, failed.retryable) == ("upstream_error", executors.SEND_REFUSED, False)
         failed = await _fails(executors.send, env, op_env, {"mailbox": "wrong", **params})
-        assert (failed.code, failed.message) == ("upstream_error", executors.REFUSED)
+        assert (failed.code, failed.message) == ("upstream_error", executors.SIGN_IN_REFUSED)
+        assert executors.SIGN_IN_REFUSED.endswith("Nothing was sent or stored.")
+        audits = [row[3] for row in _audit(op_env)]
+        assert audits == ["upstream_error"] + ["params_invalid"] * 8 + ["upstream_error"] * 2
+        op_env.outbox.items.clear()
+
+        def unreachable(*_args: Any, **_kwargs: Any) -> Any:
+            raise ConnectionRefusedError
+
+        def untrusted(*_args: Any, **_kwargs: Any) -> Any:
+            raise ssl.SSLError
+
+        for factory, message, retryable in (
+            (unreachable, executors.NOT_REACHED, True),
+            (untrusted, executors.TLS, False),
+        ):
+            monkeypatch.setattr(executors, "smtp_factory", factory)
+            failed = await _fails(executors.send, env, op_env, {"mailbox": "office", **params})
+            assert (failed.message, failed.retryable) == (message, retryable)
+            monkeypatch.setattr(executors, "smtp_factory", None)
+            monkeypatch.setattr(executors, "imap_factory", factory)
+            failed = await _fails(executors.draft, env, op_env, {"mailbox": "office"})
+            assert (failed.message, failed.retryable) == (message, retryable)
+            monkeypatch.setattr(executors, "imap_factory", None)
+        assert executors.NOT_REACHED.endswith("nothing was sent or stored. Try again later.")
+        op_env.outbox.items.clear()
+
+        class NoAuth:
+            def __call__(self, *_args: Any, **_kwargs: Any) -> NoAuth:
+                return self
+
+            def login(self, *_args: Any) -> None:
+                raise smtplib.SMTPNotSupportedError("SMTP AUTH extension not supported by server.")
+
+            def quit(self) -> None:
+                pass
+
+        monkeypatch.setattr(executors, "smtp_factory", NoAuth())
+        failed = await _fails(executors.send, env, op_env, {"mailbox": "office", **params})
+        assert (failed.code, failed.message) == ("upstream_error", executors.SIGN_IN_REFUSED)
+        op_env.outbox.items.clear()
 
         class Broken:
             def __init__(self, error: Exception) -> None:
@@ -186,7 +241,7 @@ def test_a_send_that_fails_is_never_retried_and_says_what_to_check(
             monkeypatch.setattr(executors, "smtp_factory", Broken(error))
             failed = await _fails(executors.send, env, op_env, {"mailbox": "office", **params})
             assert (failed.code, failed.message, failed.retryable) == (code, message, False), error
-        assert [row[3] for row in _audit(op_env)] == ["upstream_error"] * 3 + [
+        assert [row[3] for row in _audit(op_env)] == [
             "timeout",
             "upstream_error",
             "timeout",
@@ -306,7 +361,7 @@ def test_the_failures_of_the_mailbox_server(
         failed = await _fails(executors.draft, env, op_env, {"mailbox": "office"})  # no drafts folder
         assert (failed.code, failed.message) == ("not_found", executors.NO_FOLDER)
         failed = await _fails(executors.draft, env, op_env, {"mailbox": "wrong"})
-        assert (failed.code, failed.message) == ("upstream_error", executors.REFUSED)
+        assert (failed.code, failed.message) == ("upstream_error", executors.SIGN_IN_REFUSED)
         failed = await _fails(executors.label, env, op_env, {"mailbox": "office", "id": "inbox:1", "move": "trash"})
         assert (failed.code, failed.message) == ("not_found", executors.NO_FOLDER)
 
@@ -335,14 +390,30 @@ def test_the_failures_of_the_mailbox_server(
         failed = await _fails(executors.draft, env, op_env, {"mailbox": "office"})
         assert (failed.code, failed.message) == ("upstream_error", executors.COMMAND)
 
-        def slow(*_args: Any, **_kwargs: Any) -> Any:
-            raise TimeoutError
+        class Slow(imaplib.IMAP4_SSL):
+            """Signed in, then the server stops answering."""
 
-        monkeypatch.setattr(executors, "imap_factory", slow)
+            def append(self, *_args: Any) -> Any:
+                raise TimeoutError
+
+            def select(self, *_args: Any, **_kwargs: Any) -> Any:
+                raise TimeoutError
+
+        monkeypatch.setattr(executors, "imap_factory", Slow)
         failed = await _fails(executors.label, env, op_env, {"mailbox": "office", "id": "inbox:1", "add": ["seen"]})
         assert (failed.code, failed.retryable, failed.message) == ("timeout", True, executors.SLOW)
         failed = await _fails(executors.draft, env, op_env, {"mailbox": "office"})
         assert (failed.code, failed.retryable, failed.message) == ("timeout", False, executors.DRAFT_UNSURE)
+
+        def unreachable(*_args: Any, **_kwargs: Any) -> Any:
+            raise TimeoutError
+
+        # no connection at all: nothing left the device, so a draft may be asked again
+        monkeypatch.setattr(executors, "imap_factory", unreachable)
+        failed = await _fails(executors.label, env, op_env, {"mailbox": "office", "id": "inbox:1", "add": ["seen"]})
+        assert (failed.code, failed.retryable, failed.message) == ("timeout", True, executors.NOT_REACHED)
+        failed = await _fails(executors.draft, env, op_env, {"mailbox": "office"})
+        assert (failed.code, failed.retryable, failed.message) == ("timeout", True, executors.NOT_REACHED)
 
         def broken(*_args: Any, **_kwargs: Any) -> Any:
             raise RuntimeError

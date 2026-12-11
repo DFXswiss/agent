@@ -304,16 +304,26 @@ Row 2b, decisions 8 and 13; Telegram is stage S2b, mailboxes with the provider's
   tasks in a workgroup of the owner's private organization where the owner alone writes (the rule of a personal vault
   item, `vault.store.owner_only`); the owner marks a **business** mailbox (`PUT /v1/mailboxes/{id}/write`,
   `business`), which serves every task of a workgroup it is released to, as ADR-099 releases it. The device keeps its
-  zero-trust check of the sealed release (ADR-099 section 3).
+  zero-trust check of the sealed release (ADR-099 section 3). Every local precondition - an SMTP server in the record,
+  a mail a header accepts (the formal checks refuse every character that ends a line, `params_invalid`) - is checked
+  before the hub is asked, so a send that could never leave is never held for the owner. **Devices of an
+  organization** execute the three operations themselves with the mailbox credential under the recorded exception of
+  ADR-538 section 6 until D-538-1, as for `mail.find` and `web.request` (ADR-101); the hub decides their uses alike.
 - **Confirmation per message (decision 8, E-11).** An optional setting per mailbox (`confirm`, off by default). With it
   on, the hub holds every `mail.send` (`hub.mailbox_confirm`, `held_until` in its answer) for at most 15 minutes - the
   hold of an operation that waits for the task owner's GitHub connection (KOR-25) -; the executor sends nothing until
   the hub allows it and asks again after the seconds the hub names in its answer (`retry_after_seconds`, 5; rule E-76:
-  the schedule is the hub's, an answer without it is `decision_missing`). The owner lists the held sends with their recipients, subject
-  and body (`GET /v1/me/mailbox-confirmations`; the agent tool opens the message from the operation's sealed
-  parameters, `mailbox confirmations`) and confirms or declines one (`mailbox confirm`); declined is `declined`, not
-  decided in time `unconfirmed`. The session's call answers `pending` meanwhile, and the harness rules tell it to tell
-  the person and not to request it again.
+  the schedule is the hub's, an answer without it is `decision_missing`). A hold belongs to one operation **and one
+  mailbox**: an operation that asks for a second mailbox (a name chosen again on a retry) is held there anew, and only
+  that mailbox's owner sees and decides it - no owner's confirmation lets another mailbox send. The owner lists the held
+  sends with their recipients, subject and body while their operation is still open (`GET
+  /v1/me/mailbox-confirmations`; the agent tool opens the message from the operation's sealed parameters, `mailbox
+  confirmations`) and confirms or declines one (`mailbox confirm`); declined is `declined`, not decided in time
+  `unconfirmed`. The session's call answers `pending` meanwhile, and the harness rules tell it to tell the person and
+  not to request it again.
+- **Failures.** A server that cannot be reached (no connection) or refuses the sign-in (also one that offers none)
+  ends with a sentence that says nothing was sent or stored; only a server that stops answering after the request left
+  ends with "may have been sent/stored", never retried, and so does a send or draft found running after a restart.
 - **Audit without content.** `mail.write` (outbox: operation, owner, draft/send/label, number of recipients, outcome),
   `mail.use` (the hub's decision, a held send once), `mail.settings` and `mail.confirm` - never an address, subject,
   body, flag or folder.

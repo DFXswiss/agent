@@ -42,6 +42,12 @@ def test_valid_writing_operations_pass_unchanged() -> None:
     full = {**SEND, "cc": ["bob@example.org"], "bcc": ["carol+x@example.net"]}
     assert _check("mail.send", full) == full
     assert _check("mail.draft", {"mailbox": "office"}) == {"mailbox": "office"}
+    longest = "a" * 64 + "@" + ".".join(["b" * 63] * 3)  # 64 + 1 + 191 = 256 characters: too long
+    exact = "a" * 62 + "@" + ".".join(["b" * 63] * 3)  # 254 characters: the longest allowed
+    assert len(exact) == 254
+    assert len(longest) == 256
+    assert _check("mail.send", {**SEND, "to": [exact]})["to"] == [exact]
+    assert _check("mail.send", {**SEND, "subject": "Grüße \u00e9 \u2027"})["subject"] == "Grüße \u00e9 \u2027"
     assert _check("mail.draft", {**full, "to": []}) == {**full, "to": []}
     label = {"mailbox": "office", "id": "spam:3", "add": ["seen", "$label1"], "remove": ["flagged"], "move": "trash"}
     assert _check("mail.label", label) == label
@@ -56,6 +62,13 @@ def test_valid_writing_operations_pass_unchanged() -> None:
         ("mail.send", {**SEND, "to": ["alice@example.com", "alice@example.com"]}, "/params/to"),
         ("mail.send", {**SEND, "cc": "bob@example.org"}, "/params/cc"),
         ("mail.send", {**SEND, "subject": "a\r\nBcc: eve@example.com"}, "/params/subject"),
+        # every character that ends a line for a mail header (str.splitlines), not only the C0 controls
+        ("mail.send", {**SEND, "subject": "a\u0085Bcc: eve@example.com"}, "/params/subject"),
+        ("mail.send", {**SEND, "subject": "a\u2028b"}, "/params/subject"),
+        ("mail.draft", {"mailbox": "office", "subject": "a\u2029b"}, "/params/subject"),
+        # an address of 255 characters and more, as the contract's maxLength 254
+        ("mail.send", {**SEND, "to": ["a" * 64 + "@" + ".".join(["b" * 63] * 3) + ".cc"]}, "/params/to"),
+        ("mail.send", {**SEND, "to": ["a" * 64 + "@" + ".".join(["b" * 63] * 4)]}, "/params/to"),
         ("mail.send", {**SEND, "body": "x" * 65537}, "/params/body"),
         ("mail.send", {**SEND, "attachments": ["a.pdf"]}, "/params/attachments"),
         ("mail.draft", {"to": ["alice@example.com"]}, "/params/mailbox"),

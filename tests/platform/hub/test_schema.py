@@ -1465,6 +1465,8 @@ APPEND_ONLY = (
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
+    # a held mail.send per mailbox: each mailbox's owner confirms an own hold (ADR-904 S2a)
+    "mailbox_confirm": ("operation_id", "credential_id"),
     "identity_bundle": ("user_id", "slot"),
     "hosted_orchestrator": ("user_id",),
     "hosted_orchestrator_task": ("task_id",),
@@ -1729,7 +1731,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("operator_sample", "(bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
-        ("mailbox_confirm", "(owner_id, asked_at DESC, operation_id DESC)"),  # ADR-904 S2a
+        ("mailbox_confirm", "(owner_id, asked_at DESC, operation_id DESC, credential_id DESC)"),  # ADR-904 S2a
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session

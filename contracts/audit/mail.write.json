@@ -28,6 +28,7 @@
       "type": "string",
       "enum": [
         "ok",
+        "params_invalid",
         "rights_denied",
         "not_found",
         "upstream_error",

@@ -323,7 +323,10 @@ def test_a_send_waits_for_the_owners_confirmation_when_the_owner_asks_for_it(des
     assert (confirms[0][0], str(confirms[0][1])) == ("user", writer.id)
     # rule E-66: a decided confirmation keeps its waiting state in row_history
     kept = history(desk.hub.pool, "mailbox_confirm", "update")
-    assert [row[1] for row in kept] == [{"operation_id": first}, {"operation_id": second}]
+    assert [row[1] for row in kept] == [
+        {"operation_id": first, "credential_id": mailbox},
+        {"operation_id": second, "credential_id": mailbox},
+    ]
 
 
 def test_the_held_sends_are_listed_newest_first_and_bounded(desk: Desk) -> None:
@@ -340,3 +343,45 @@ def test_the_held_sends_are_listed_newest_first_and_bounded(desk: Desk) -> None:
     listed = writer.browser.get("/v1/me/mailbox-confirmations").json()["confirmations"]
     assert [item["operation_id"] for item in listed] == sends[::-1]
     assert writing.MAX_CONFIRMATIONS == 100
+    # a hold whose operation ended needs no decision any more: it is no longer listed
+    desk.fleet.execute("UPDATE hub.operation SET state = 'failed' WHERE id = %s", sends[0])
+    listed = writer.browser.get("/v1/me/mailbox-confirmations").json()["confirmations"]
+    assert [item["operation_id"] for item in listed] == sends[:0:-1]
+
+
+def _held_for(actor: Actor) -> list[tuple[str, str]]:
+    listed = actor.browser.get("/v1/me/mailbox-confirmations").json()["confirmations"]
+    return [(item["operation_id"], item["mailbox_id"]) for item in listed]
+
+
+@pytest.mark.parametrize("first_mine", [True, False])
+def test_every_mailbox_owner_confirms_an_own_hold_of_one_operation(desk: Desk, first_mine: bool) -> None:
+    """ADR-904 decision 8: a hold belongs to one operation and one mailbox. An operation that asks for a second
+    mailbox (a name chosen again on a retry) gets a hold of its own there, which only that mailbox's owner sees and
+    decides; the first owner's confirmation never lets the other mailbox send."""
+    scene = desk.scene
+    writer, reader = scene.writer, scene.reader
+    mine, theirs = _mailbox(desk, writer, [scene.wg]), _mailbox(desk, reader, [scene.wg])
+    for owner, mailbox in ((writer, mine), (reader, theirs)):
+        assert _write(owner, mailbox, business=True, confirm=True).status_code == 200
+    session = _session(desk, _task(desk, scene.wg, writer), scene.device)
+    send = _operation(desk, session, "mail.send")
+    order = (mine, theirs) if first_mine else (theirs, mine)
+    for mailbox in order:
+        assert _use(desk, scene.device, mailbox, session, send).json()["held_until"] is not None
+    assert _held_for(writer) == [(send, mine)]
+    assert _held_for(reader) == [(send, theirs)]
+    # each owner decides only an own hold
+    assert reader.browser.put(f"/v1/mailboxes/{mine}/confirmations/{send}", json={"allow": True}).status_code == 404
+    assert writer.browser.put(f"/v1/mailboxes/{mine}/confirmations/{send}", json={"allow": True}).status_code == 200
+    assert _answer(_use(desk, scene.device, mine, session, send)) == NOW
+    assert _use(desk, scene.device, theirs, session, send).json()["held_until"] is not None  # still the reader's
+    assert reader.browser.put(f"/v1/mailboxes/{theirs}/confirmations/{send}", json={"allow": False}).status_code == 200
+    assert _answer(_use(desk, scene.device, theirs, session, send)) == _refused("declined")
+    assert _answer(_use(desk, scene.device, mine, session, send)) == NOW
+    holds = desk.world.rows(
+        "SELECT credential_id::text, owner_id::text, allow FROM hub.mailbox_confirm WHERE operation_id = %s"
+        " ORDER BY owner_id",
+        send,
+    )
+    assert sorted(holds) == sorted([(mine, writer.id, True), (theirs, reader.id, False)])

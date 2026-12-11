@@ -1000,7 +1000,9 @@ class MailWrite(Strict):
     owner_id: Uuid7
     action: Literal["draft", "send", "label"]
     recipients: Annotated[int, Field(ge=0, le=50)]
-    result: Literal["ok", "rights_denied", "not_found", "upstream_error", "timeout", "hub_unreachable"]
+    result: Literal[
+        "ok", "params_invalid", "rights_denied", "not_found", "upstream_error", "timeout", "hub_unreachable"
+    ]
 
 
 class DfxRead(Strict):

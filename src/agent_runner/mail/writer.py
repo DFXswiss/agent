@@ -19,9 +19,10 @@ A folder is found by its RFC 6154 special-use flag (`\\Drafts`, `\\Sent`, `\\Arc
 `mail.find` finds it), else by a usual name, also below `INBOX` (`NAMES`); none is `Missing`. Every connection uses TLS
 with the device's trust store and `TIMEOUT_SECONDS` per command and always signs out.
 
-Failures: `reader.Refused` (the server refused the sign-in, `login`, or a command), `Missing` (no such folder, or the
-mail of the id is gone), `Unsupported` (no `MOVE`), `SendRefused` (the SMTP server refused the sender, every recipient
-or the data), `TimeoutError`/`OSError` (the network), `ssl.SSLError`. The password is used for the sign-in only and
+Failures: `reader.Refused` (the server refused the sign-in, `login`, or a command, also a server that offers no
+sign-in), `Missing` (no such folder, or the mail of the id is gone), `Unsupported` (no `MOVE`), `SendRefused` (the SMTP
+server refused the sender, every recipient or the data), `NotSent` (the server could not be reached: nothing left the
+device), `TimeoutError`/`OSError` (the network), `ssl.SSLError`. The password is used for the sign-in only and
 never appears in a message of this module.
 """
 
@@ -65,6 +66,10 @@ class Unsupported(Exception):
 
 class SendRefused(Exception):
     """The SMTP server refused the sender, every recipient or the data."""
+
+
+class NotSent(Exception):
+    """The server could not be reached (no connection, no answer to the greeting): nothing left the device."""
 
 
 @dataclass(frozen=True)
@@ -142,7 +147,12 @@ def _folder(conn: Any, kind: str) -> str:
 
 def _session(server: Server, imap_factory: ImapFactory, work: Callable[[Any], Any]) -> Any:
     """Sign in, run `work`, always sign out (module docstring)."""
-    conn = imap_factory(server.host, server.port, ssl_context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS)
+    try:
+        conn = imap_factory(server.host, server.port, ssl_context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS)
+    except ssl.SSLError:
+        raise
+    except OSError:
+        raise NotSent() from None
     try:
         try:
             conn.login(server.user, server.password)
@@ -178,11 +188,18 @@ def send(
 ) -> tuple[int, bool]:
     """Send the mail (module docstring): the number of recipients the server refused and whether the copy is stored."""
     sender = str(mail["From"])
-    client = smtp_factory(smtp.host, smtp.port, context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS)
+    try:
+        client = smtp_factory(smtp.host, smtp.port, context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS)
+    except ssl.SSLError:
+        raise
+    except (OSError, smtplib.SMTPException):
+        raise NotSent() from None
     try:
         try:
             client.login(server.user, server.password)
         except smtplib.SMTPAuthenticationError:
+            raise Refused(login=True) from None
+        except smtplib.SMTPNotSupportedError:  # a server that offers no sign-in takes no mail of this mailbox
             raise Refused(login=True) from None
         try:
             refused = client.send_message(mail, from_addr=sender, to_addrs=list(recipients))
@@ -199,7 +216,7 @@ def send(
         return len(refused), smtp.saves_sent
     try:
         _session(server, imap_factory, lambda conn: _append(conn, SENT, "(\\Seen)", sent_copy))
-    except (Refused, Missing, OSError, ssl.SSLError):
+    except (Refused, Missing, NotSent, OSError, ssl.SSLError):
         return len(refused), False
     return len(refused), True
 

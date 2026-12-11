@@ -23,6 +23,7 @@ import json
 import ssl
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
 from typing import Any
 
 from agent_runner.mail import mailboxes, reader, writer
@@ -191,6 +192,12 @@ SEND_UNSURE = (
 DRAFT_UNSURE = (
     "The mailbox server did not answer properly; the draft may have been stored. Do not draft it again blindly."
 )
+SIGN_IN_REFUSED = f"{REFUSED} Nothing was sent or stored."
+NOT_REACHED = "The mailbox server could not be reached; nothing was sent or stored. Try again later."
+NOT_COMPOSED = (
+    "The mail cannot be written: a header refuses a character of the subject (a line break of any kind); nothing was"
+    " sent or stored."
+)
 smtp_factory: writer.SmtpFactory | None = None
 """Tests replace the SMTP connection factory (None: `smtplib.SMTP_SSL`)."""
 
@@ -225,9 +232,12 @@ FAILURES: tuple[tuple[type[Exception], str, str], ...] = (
 def _failure(error: Exception, *, unsure: str | None) -> OperationFailed:
     """The operation's failure for an error of the mailbox servers; `unsure`: the sentence of a request that may have
     changed the mailbox when the server stopped answering (a send, an append), which is then never retried; None for
-    a request that may run again (a label)."""
+    a request that may run again (a label). A server that could not be reached at all (`writer.NotSent`) changed
+    nothing: retryable, and the sentence says so."""
     if isinstance(error, reader.Refused):
-        return OperationFailed("upstream_error", message=REFUSED if error.login else COMMAND)
+        return OperationFailed("upstream_error", message=SIGN_IN_REFUSED if error.login else COMMAND)
+    if isinstance(error, writer.NotSent):
+        return OperationFailed("timeout", retryable=True, message=NOT_REACHED)
     found = next(((code, text) for kind, code, text in FAILURES if isinstance(error, kind)), None)
     if found is not None:
         return OperationFailed(found[0], message=found[1])
@@ -265,26 +275,38 @@ async def _allowed(ctx: OperationContext, mailbox: mailboxes.Mailbox) -> None:
         await asyncio.sleep(again)
 
 
-async def _write(
+def _composed(email: str, asked: writer.Draft, now: float, *, bcc: bool) -> EmailMessage:
+    """The mail of a draft, serialised once so that a text a mail header refuses fails here, before anything is asked
+    or sent (`params_invalid`)."""
+    try:
+        mail = writer.compose(email, asked, now, bcc=bcc)
+        mail.as_bytes()
+    except (ValueError, TypeError):
+        raise OperationFailed("params_invalid", message=NOT_COMPOSED) from None
+    return mail
+
+
+async def _write[T](
     ctx: OperationContext,
     action: str,
     count: int,
-    work: Callable[[mailboxes.Mailbox], dict[str, Any]],
+    prepare: Callable[[mailboxes.Mailbox], T],
+    work: Callable[[mailboxes.Mailbox, T], dict[str, Any]],
     *,
     unsure: str | None,
 ) -> dict[str, Any]:
-    """One writing operation: the released mailbox, the hub's decision, the work in a thread, the audit `mail.write`
-    (operation, owner, action, number of recipients, outcome - never content)."""
+    """One writing operation: the released mailbox, every local precondition (`prepare`: the SMTP server, the mail
+    composed) before the hub is asked, the hub's decision, the work in a thread, the audit `mail.write` (operation,
+    owner, action, number of recipients, outcome - never content)."""
     mailbox = mailboxes.choose(await mailboxes.released(ctx.context, ctx.session), str(ctx.params["mailbox"]))
     try:
+        prepared = prepare(mailbox)
         await _allowed(ctx, mailbox)
-        if action == "send" and mailbox.smtp is None:
-            raise OperationFailed("upstream_error", message=NO_SMTP)
     except OperationFailed as failed:
         await _write_audit(ctx, mailbox, action, count, failed.code)
         raise
     try:
-        result = await asyncio.to_thread(work, mailbox)
+        result = await asyncio.to_thread(work, mailbox, prepared)
     except Exception as error:
         failure = _failure(error, unsure=unsure)
         await _write_audit(ctx, mailbox, action, count, failure.code)
@@ -298,12 +320,17 @@ async def draft(ctx: OperationContext) -> dict[str, Any]:
     asked = _draft(ctx.params)
     now = ctx.env.wall()
 
-    def work(mailbox: mailboxes.Mailbox) -> dict[str, Any]:
-        mail = writer.compose(mailbox.email, asked, now, bcc=True)
+    def prepare(mailbox: mailboxes.Mailbox) -> EmailMessage:
+        return _composed(mailbox.email, asked, now, bcc=True)
+
+    def work(mailbox: mailboxes.Mailbox, mail: EmailMessage) -> dict[str, Any]:
         writer.store_draft(mailbox.server, mail, **_imap())
         return {"message_id": str(mail["Message-ID"]), "drafted": True}
 
-    return await _write(ctx, "draft", len(asked.recipients), work, unsure=DRAFT_UNSURE)
+    return await _write(ctx, "draft", len(asked.recipients), prepare, work, unsure=DRAFT_UNSURE)
+
+
+Prepared = tuple[writer.Smtp, EmailMessage, EmailMessage | None]
 
 
 async def send(ctx: OperationContext) -> dict[str, Any]:
@@ -312,14 +339,19 @@ async def send(ctx: OperationContext) -> dict[str, Any]:
     asked = _draft(ctx.params)
     now = ctx.env.wall()
 
-    def work(mailbox: mailboxes.Mailbox) -> dict[str, Any]:
-        smtp = mailbox.smtp
-        assert smtp is not None  # `_write` refused a mailbox without one
-        mail = writer.compose(mailbox.email, asked, now, bcc=False)
-        copy = None if smtp.saves_sent else writer.compose(mailbox.email, asked, now, bcc=True)
-        if copy is not None:
+    def prepare(mailbox: mailboxes.Mailbox) -> Prepared:
+        if mailbox.smtp is None:
+            raise OperationFailed("upstream_error", message=NO_SMTP)
+        mail = _composed(mailbox.email, asked, now, bcc=False)
+        copy = None
+        if not mailbox.smtp.saves_sent:
+            copy = _composed(mailbox.email, asked, now, bcc=True)
             del copy["Message-ID"]
             copy["Message-ID"] = mail["Message-ID"]
+        return mailbox.smtp, mail, copy
+
+    def work(mailbox: mailboxes.Mailbox, prepared: Prepared) -> dict[str, Any]:
+        smtp, mail, copy = prepared
         refused, stored = writer.send(
             mailbox.server, smtp, mail, asked.recipients, sent_copy=copy, **_smtp(), **_imap()
         )
@@ -330,7 +362,7 @@ async def send(ctx: OperationContext) -> dict[str, Any]:
             "sent_copy": stored,
         }
 
-    return await _write(ctx, "send", len(asked.recipients), work, unsure=SEND_UNSURE)
+    return await _write(ctx, "send", len(asked.recipients), prepare, work, unsure=SEND_UNSURE)
 
 
 async def label(ctx: OperationContext) -> dict[str, Any]:
@@ -339,7 +371,7 @@ async def label(ctx: OperationContext) -> dict[str, Any]:
     folder, number = str(params["id"]).split(":")
     move = params.get("move")
 
-    def work(mailbox: mailboxes.Mailbox) -> dict[str, Any]:
+    def work(mailbox: mailboxes.Mailbox, _prepared: None) -> dict[str, Any]:
         writer.label(
             mailbox.server,
             folder,
@@ -351,7 +383,7 @@ async def label(ctx: OperationContext) -> dict[str, Any]:
         )
         return {"id": params["id"], "moved_to": move}
 
-    return await _write(ctx, "label", 0, work, unsure=None)
+    return await _write(ctx, "label", 0, lambda _mailbox: None, work, unsure=None)
 
 
 EXECUTORS: dict[str, Callable[..., Any]] = {

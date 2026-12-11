@@ -5080,9 +5080,9 @@
     },
     "mail_subject": {
       "type": "string",
-      "description": "the subject: one line without control characters (RFC 5322 line length)",
+      "description": "the subject: one line of at most 998 characters (RFC 5322) without a character that ends a line - C0 controls, DEL, NEL (U+0085), LINE and PARAGRAPH SEPARATOR (U+2028, U+2029), which a mail header refuses",
       "maxLength": 998,
-      "pattern": "^[^\u0000-\u001f\u007f]*$"
+      "pattern": "^[^\u0000-\u001f\u007f\u0085\u2028\u2029]*$"
     },
     "mail_body": {
       "type": "string",

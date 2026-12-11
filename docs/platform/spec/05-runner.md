@@ -3516,8 +3516,12 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   RFC 6154 flag, else its usual name; `APPEND` of a draft with `\Draft \Seen`; SMTP sign-in with the IMAP user and
   password, then the copy in the sent folder unless `smtp_saves_sent` (a lost copy is `sent_copy: false`, no failure);
   `UID STORE` and `UID MOVE` (a server without `MOVE` is `upstream_error`, nothing is copied).
-- **Failures**: `not_found` (no such folder or mail), `upstream_error` (sign-in or command refused, the SMTP server
-  refused every recipient, no SMTP server in the record, TLS), `timeout` - retryable only for `mail.label`; a draft or
+- **Before the hub is asked**: the SMTP server of the record (`mail.send`) and the mail composed and serialised once
+  (a text a header refuses: `params_invalid`, nothing asked or sent).
+- **Failures**: `not_found` (no such folder or mail), `upstream_error` (sign-in or command refused - a refused sign-in
+  or a server without one says nothing was sent or stored -, the SMTP server refused every recipient, no SMTP server in
+  the record, TLS), `timeout` - retryable for `mail.label` and for a server that could not be reached at all (nothing
+  left the device, `writer.NotSent`); a draft or
   a send whose server stopped answering is not retried and says what to check, and a `mail.send` found `executing`
   after a restart ends `timeout` without a retry (`pipeline.INTERRUPTED_TEXTS`).
 - **Audit**: the outbox item `audit` `mail.write` (target the mailbox) with `{operation_id, owner_id, action,

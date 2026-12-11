@@ -10,8 +10,9 @@
 -- where the owner is the only writer, decision 13) and `confirm` (every `mail.send` waits for the owner's confirmation
 -- of the message, decision 8 - an optional setting, off by default, E-11). A mailbox without a row has both off.
 --
--- `hub.mailbox_confirm` holds one row per `mail.send` the hub held for the owner's confirmation: the operation, the
--- mailbox and its owner, the task, session, workgroup and organization, when it was asked (`asked_at`) and until when it
+-- `hub.mailbox_confirm` holds one row per `mail.send` and mailbox the hub held for the mailbox owner's confirmation
+-- (keyed by both, so an operation that asks for a second mailbox never borrows the first owner's decision): the
+-- operation, the mailbox and its owner, the task, session, workgroup and organization, when it was asked (`asked_at`) and until when it
 -- waits (`until`, `agent_hub.mailboxes.store.CONFIRM_SECONDS` later), and the owner's decision (`allow`, `decided_at`,
 -- both NULL before). The message itself stays in the operation's sealed parameters (ADR-003).
 --
@@ -28,7 +29,7 @@ CREATE TABLE hub.mailbox_write (
 );
 
 CREATE TABLE hub.mailbox_confirm (
-  operation_id  uuid        PRIMARY KEY REFERENCES hub.operation (id),
+  operation_id  uuid        NOT NULL REFERENCES hub.operation (id),
   credential_id uuid        NOT NULL,
   owner_id      uuid        NOT NULL,
   org_id        uuid        NOT NULL,
@@ -40,14 +41,15 @@ CREATE TABLE hub.mailbox_confirm (
   allow         boolean     NULL,
   decided_at    timestamptz NULL,
   CHECK ((allow IS NULL) = (decided_at IS NULL)),
-  CHECK (until > asked_at)
+  CHECK (until > asked_at),
+  PRIMARY KEY (operation_id, credential_id)
 );
-CREATE INDEX mailbox_confirm_owner ON hub.mailbox_confirm (owner_id, asked_at DESC, operation_id DESC);
+CREATE INDEX mailbox_confirm_owner ON hub.mailbox_confirm (owner_id, asked_at DESC, operation_id DESC, credential_id DESC);
 
 CREATE TRIGGER mailbox_write_history AFTER UPDATE OR DELETE ON hub.mailbox_write
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id', '', '', '');
 CREATE TRIGGER mailbox_confirm_history AFTER UPDATE OR DELETE ON hub.mailbox_confirm
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'operation_id', '', '', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'operation_id,credential_id', '', '', '');
 
 REVOKE ALL ON hub.mailbox_write FROM PUBLIC;
 REVOKE ALL ON hub.mailbox_confirm FROM PUBLIC;
