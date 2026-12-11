@@ -98,6 +98,9 @@ TOOLS: list[dict[str, Any]] = [
             "Switch one working mode of a task on (on: true) or off (on: false) for your user, as the command "
             '"task mode on|off --task <task_id> --mode <name>" does, with the same JSON result. The modes are listed '
             'by run with args ["modes", "list"]. Only when your user asks for it: nothing switches a mode on by itself.'
+            " The mode auto_merge (also task create --auto-merge; one pull request: pr auto-merge) lets the platform, "
+            "never a session, merge the task's pull requests once every condition holds; it is never on by default, "
+            "never merges into staging or main, and a change of a protected path stays with a person."
         ),
         "inputSchema": {
             "type": "object",

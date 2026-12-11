@@ -11,6 +11,7 @@ from typing import Any
 
 from agent_platform import (
     alone,
+    automerge,
     billing,
     browser,
     community,
@@ -90,6 +91,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     connector.register,
     modelaccess.register,
     pulls.register,
+    automerge.register,
     subscriptions.register,
     subhours.register,
     subsummary.register,

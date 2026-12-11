@@ -52,6 +52,9 @@ class Index:
     """The sessions the hub names for a task in an involvement answer."""
     older: bool = False
     """A hub before ADR-650: the involvement routes answer `404 not_found`."""
+    releases: dict[str, Json] = field(default_factory=dict)
+    """The auto-merge switch of a workgroup (ADR-695, `hub.auto_merge_release`): `{enabled, identity_id, set_by,
+    set_at}`; absent: no row."""
 
 
 def index(hub: HubFake) -> Index:
@@ -153,8 +156,10 @@ def public(row: Json) -> Json:
 
 def listed(row: Json) -> Json:
     """A row of the list and of the single read: with `watch`, the merge state the platform keeps (ADR-608; null
-    before a device reported one)."""
-    return {**public(row), "watch": row.get("watch")}
+    before a device reported one), and `auto_merge` once a test or the route below set one (ADR-695; absent like
+    from a hub before it)."""
+    merge = {"auto_merge": row["auto_merge"]} if "auto_merge" in row else {}
+    return {**public(row), "watch": row.get("watch"), **merge}
 
 
 def install(hub: HubFake) -> None:
@@ -232,6 +237,69 @@ def install(hub: HubFake) -> None:
     hub.add_route("DELETE", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", delete)
     hub.add_route("GET", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", single)
     install_involvement(hub, place, find)
+    install_auto_merge(hub, place, find)
+
+
+NO_RELEASE: Json = {"enabled": False, "identity_id": None, "set_by": None, "set_at": None}
+
+
+def install_auto_merge(
+    hub: HubFake,
+    place: Callable[[Request, str, bool], tuple[int, Json] | None],
+    find: Callable[[str, str, str], Json | None],
+) -> None:
+    """The routes of ADR-695 (contracts/changes/ADR-695.md): `PUT .../pr-links/{epoch}/{tag}/auto-merge` (`wg:write`;
+    `{setting, conditions?}`, answer the link's `auto_merge`: in effect for `on` while the workgroup's switch is on with
+    a merge account, else waiting for `workgroup_off`/`no_merge_account`), `GET`/`PUT /v1/workgroups/{wg}/auto-merge`
+    (`wg:read`; the `PUT` an admin of the organization, `403 forbidden` otherwise)."""
+    found = index(hub)
+
+    def setting(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
+        refused = place(request, wg, True)
+        if refused is not None:
+            return refused
+        known = find(wg, epoch, tag)
+        if known is None:
+            return 404, {"error": "not_found"}
+        if not set(body) <= {"setting", "conditions"} or body.get("setting") not in ("on", "off", "inherit"):
+            return 400, {"error": "request_invalid"}
+        release = found.releases.get(wg, NO_RELEASE)
+        reason = "workgroup_off" if not release["enabled"] else None if release["identity_id"] else "no_merge_account"
+        effective = body["setting"] == "on" and reason is None
+        known["auto_merge"] = {
+            "setting": body["setting"],
+            "conditions": body.get("conditions"),
+            "effective": effective,
+            "state": "waiting" if effective else None,
+            "reason": "guard" if effective else reason,
+            "refusals": 0,
+            "updated_at": now_ms_text(),
+        }
+        return 200, known["auto_merge"]
+
+    def release_get(request: Request, body: Any, wg: str) -> tuple[int, Any]:
+        refused = place(request, wg, False)
+        return refused or (200, found.releases.get(wg, NO_RELEASE))
+
+    def release_put(request: Request, body: Json, wg: str) -> tuple[int, Any]:
+        refused = place(request, wg, False)
+        if refused is not None:
+            return refused
+        org = cast(str, hub.org_of_wg(wg))
+        if not hub.orgs[org].log.state.is_admin(cast(str, request.user)):
+            return 403, {"error": "forbidden"}
+        if set(body) != {"enabled", "identity_id"} or not isinstance(body["enabled"], bool):
+            return 400, {"error": "request_invalid"}
+        found.releases[wg] = {**body, "set_by": request.user, "set_at": now_ms_text()}
+        return 200, found.releases[wg]
+
+    hub.add_route(
+        "PUT",
+        r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)/auto-merge",
+        setting,
+    )
+    hub.add_route("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/auto-merge", release_get)
+    hub.add_route("PUT", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/auto-merge", release_put)
 
 
 def install_involvement(
@@ -266,7 +334,7 @@ def install_involvement(
         return 200, {
             "link": None
             if link is None
-            else {**{key: link[key] for key in ROW_KEYS if key not in ("epoch", "tag")}, "watch": link.get("watch")},
+            else {key: value for key, value in listed(link).items() if key not in ("epoch", "tag")},
             "involved": [{key: r[key] for key in INVOLVED_KEYS} for r in rows],
             "truncated": False,
             "tasks": tasks,
