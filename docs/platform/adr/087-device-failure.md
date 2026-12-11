@@ -70,7 +70,8 @@ For every task whose newest main session is live on a failed device (interrupted
 
 1. **Candidates** are the scheduler's for a new session of the task (ADR-075: devices assigned to the workgroup,
    never a device a central certificate names (ADR-538 step P1), online - a device a platform operator closed for new sessions counts as offline, ADR-075 addendum 11 -, keys, the
-   owner's credential key, credit, the task's chosen device and VM - the pin is applied first)
+   owner's credential key, credit, the task's chosen device and VM - the pin is applied first; changed by rule E-78
+   point 6, pull request #960: the chosen device is only a preference among them, and none when it is the failed one)
    **without the failed device**. When the failed device belongs to an organization (`device.kind = 'org'`), only
    other devices of **that organization** qualify: a session on own hardware moves only to the organization's further
    own devices, never to DFX devices. A session on a DFX device moves to any candidate. A task pinned to the failed

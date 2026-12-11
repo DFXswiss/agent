@@ -367,13 +367,20 @@ function PlacementDialog(props: {
   );
 }
 
-/** The row's placement ("Device: Automatic", a default stored before rule E-78 named as no longer applied, a test
- * workgroup marked), read from the hub. */
-function PlacementLine({ devices }: { readonly devices: WorkgroupDevices }) {
+/** The row's placement as the hub serves it (`effective_placement`: "Automatic" for null, else the device and VM; a
+ * default stored before rule E-78 named as no longer applied; a test workgroup marked). */
+function PlacementLine({ org, devices }: { readonly org: string; readonly devices: WorkgroupDevices }) {
   const { t } = useI18n();
+  const name = useDeviceNames([org]);
+  const placement = devices.effective;
+  const hint = devices.devices.find((item) => item.device_id === placement?.device_id)?.name_hint;
+  const text =
+    placement === null
+      ? t('workgroups.placement.auto')
+      : [name(placement.device_id, hint), ...(placement.vm_id === null ? [] : [placement.vm_id])].join(' · ');
   return (
-    <span data-testid="workgroups.item.placement">
-      {t('workgroups.placement.line', { device: t('workgroups.placement.auto') })}
+    <span data-testid="workgroups.item.placement" data-device={placement?.device_id ?? ''}>
+      {t('workgroups.placement.line', { device: text })}
       {devices.stale && <span data-testid="workgroups.item.stale">{` · ${t('workgroups.placement.stale')}`}</span>}
       {devices.vmPerTask && (
         <span data-testid="workgroups.item.vm_per_task">{` · ${t('workgroups.placement.vm_per_task')}`}</span>
@@ -476,7 +483,7 @@ function VmSwitchList(props: {
 
 /** The facts of a row the viewer can read: access, devices, placement and the outdated VMs (one hub read). */
 function AccessFacts({ item }: { readonly item: WorkgroupEntry }) {
-  const { row, version, requested, onOpen } = item;
+  const { org, row, version, requested, onOpen } = item;
   const devices = useWorkgroupDevices(row.id, version);
   return (
     <>
@@ -484,7 +491,7 @@ function AccessFacts({ item }: { readonly item: WorkgroupEntry }) {
         {devices !== null && (
           <>
             {' · '}
-            <PlacementLine devices={devices} />
+            <PlacementLine org={org} devices={devices} />
           </>
         )}
       </Facts>

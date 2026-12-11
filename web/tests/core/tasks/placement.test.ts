@@ -64,6 +64,8 @@ describe('the devices of a workgroup', () => {
     const found = await loadWorkgroupDevices(t.context, t.wg);
     // the hub's `default_stale`, never derived from the stored default (KONZEPT E-58)
     expect(found.stale).toBe(true);
+    // the hub's `effective_placement` as served (KONZEPT E-58)
+    expect(found.effective).toEqual({ device_id: 'd1', vm_id: null });
     expect(found.devices).toEqual([
       {
         device_id: 'd1',
@@ -98,6 +100,7 @@ describe('the devices of a workgroup', () => {
     // the shared fixture (the hub tests produce it, the agent tool prints it): a stored default, never applied
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => derived);
     expect((await loadWorkgroupDevices(t.context, t.wg)).stale).toBe(derived.default_stale);
+    expect((await loadWorkgroupDevices(t.context, t.wg)).effective).toBe(derived.effective_placement);
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: 'x' }));
     expect(await refusal(loadWorkgroupDevices(t.context, t.wg))).toBe('unavailable');
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => null);

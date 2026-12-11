@@ -516,9 +516,9 @@ and the hub places it by itself as soon as possible (signals of presence, capaci
 | `capacity_exhausted` | `waiting_for_capacity` | every candidate is full; starts by itself |
 | `wg_vm_limit` | `waiting_for_capacity` | the workgroup reached `AGENT_HUB_VMS_PER_WG`; starts when one of its VMs has room or the operator raises the setting |
 | `device_offline` | `waiting_for_device` | assigned devices are offline; starts when one connects |
-| `placement_full` | `waiting_for_capacity` | the chosen device (or VM) is full; action "Choose automatically" |
+| `placement_full` | `waiting_for_capacity` | the chosen device (or VM) is full; action "Choose automatically" (no longer given since rule E-78 point 6, pull request #960: the task goes to another device; kept for tasks stored with it) |
 | `no_device` | `waiting_for_device` | no device is assigned; the task view offers "Assign a device" (admins) with the candidates, everyone else sees who can; the org's admins see it in their lists of waiting tasks |
-| `placement_offline` | `waiting_for_device` | the chosen device is offline; action "Choose automatically" |
+| `placement_offline` | `waiting_for_device` | the chosen device is offline; action "Choose automatically" (no longer given since rule E-78 point 6, pull request #960: the task goes to another device; kept for tasks stored with it) |
 | `keys_pending` | `waiting_for_device` | the only devices with room are assigned through the organization and lack the workgroup key; a key holder's client adds it (catch-up) and the task starts |
 | `credit_exhausted` | `waiting_for_credit` | the organization's credit is used up (KOR-31); platform devices are skipped, own devices still run; starts once credit is added |
 | `platform_access_required` | `waiting_for_device` | no own device and the organization has no access to the operator's devices; the operator sees it (`agent-hub platform waiting`) |

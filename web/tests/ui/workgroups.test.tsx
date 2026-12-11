@@ -101,7 +101,7 @@ describe('workgroup screen', () => {
     await waitFor(() =>
       expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent('Device: Automatic'),
     );
-    expect(within(row()).getByTestId('workgroups.item.placement')).not.toHaveAttribute('data-device');
+    expect(within(row()).getByTestId('workgroups.item.placement')).toHaveAttribute('data-device', '');
     // the hub's `default_stale`: the old default is named as no longer applied
     expect(within(row()).getByTestId('workgroups.item.stale')).toHaveTextContent(
       'an old default device is no longer applied',
@@ -126,6 +126,29 @@ describe('workgroup screen', () => {
       vm_id: null,
       vm_per_task: false,
     });
+  });
+
+  it('shows the placement the hub serves, also one that names a device (CONTRIBUTING, database truth)', async () => {
+    const { w, one } = await wgWorld();
+    const { dev1 } = w.others;
+    // a hub of another release that still serves a placement: the row shows it as served, it decides nothing itself
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({
+      devices: [{ device_id: dev1.id, online: true, vms: [] }],
+      placement: { device_id: dev1.id, vm_id: 'vm-1a2b3c4d' },
+      effective_placement: { device_id: dev1.id, vm_id: 'vm-1a2b3c4d' },
+      default_stale: false,
+    }));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    await waitFor(() =>
+      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent(
+        'Device: Device without a name · vm-1a2b3c4d',
+      ),
+    );
+    expect(within(row()).getByTestId('workgroups.item.placement')).toHaveAttribute('data-device', dev1.id);
+    expect(within(row()).queryByTestId('workgroups.item.stale')).toBeNull();
   });
 
   it('marks a workgroup as a test workgroup with a VM of its own per task (ADR-112)', async () => {

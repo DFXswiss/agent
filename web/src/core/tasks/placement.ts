@@ -49,11 +49,14 @@ export interface WorkgroupDevice {
   readonly name_hint?: string;
 }
 
-/** What `GET /v1/workgroups/{wg}` says about the workgroup's devices; `stale`: the hub's `default_stale`, a default
- * device stored before rule E-78 that it no longer applies (the client decides nothing of it, KONZEPT E-58);
- * `vmPerTask`: a test workgroup whose every task runs in a fresh VM of its own (ADR-112; false from an older hub). */
+/** What `GET /v1/workgroups/{wg}` says about the workgroup's devices; `effective`: the hub's `effective_placement`, the
+ * placement new tasks get (null: automatic, always since rule E-78; shown as the hub serves it, never derived);
+ * `stale`: the hub's `default_stale`, a default device stored before rule E-78 that it no longer applies (the client
+ * decides nothing of it, KONZEPT E-58); `vmPerTask`: a test workgroup whose every task runs in a fresh VM of its own
+ * (ADR-112; false from an older hub). */
 export interface WorkgroupDevices {
   readonly devices: readonly WorkgroupDevice[];
+  readonly effective: Placement | null;
   readonly stale: boolean;
   readonly vmPerTask: boolean;
 }
@@ -94,7 +97,8 @@ const deviceOf = (value: unknown): WorkgroupDevice | null => {
   };
 };
 
-/** `GET /v1/workgroups/{wg}`: the devices (malformed rows dropped), `default_stale` and `vm_per_task`. */
+/** `GET /v1/workgroups/{wg}`: the devices (malformed rows dropped), `effective_placement`, `default_stale` and
+ * `vm_per_task`. */
 export async function loadWorkgroupDevices(
   context: Pick<TasksContext, 'client'>,
   wg: string,
@@ -104,6 +108,7 @@ export async function loadWorkgroupDevices(
   const devices = body.devices.map(deviceOf).filter((device) => device !== null);
   return {
     devices,
+    effective: placementOf(body.effective_placement),
     stale: body.default_stale === true,
     vmPerTask: body.vm_per_task === true,
   };

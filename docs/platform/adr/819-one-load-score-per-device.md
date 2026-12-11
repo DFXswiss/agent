@@ -212,7 +212,8 @@ There are no further exceptions (point 8 is the owner's decision recorded in ADR
 
 **No candidate.** The reasons of today stay (`device_offline`, `placement_offline`, `credit_exhausted`,
 `keys_pending`, `capacity_exhausted`, `placement_full`, `no_device`, `platform_access_required`). One is added,
-section 6.
+section 6. (Changed by rule E-78 point 6, pull request #960: `placement_offline` and `placement_full` are no longer
+given, a chosen device being a preference; they stay known reasons of stored tasks.)
 
 ### 6. A device without a fresh score
 

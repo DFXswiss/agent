@@ -104,6 +104,9 @@ def test_only_a_platform_operator_chooses_a_device(desk: Desk, fleet: Fleet) -> 
     assert create(desk, "automatic").status_code == 200
     assert not [row for row in audit_rows(desk, "task.placement") if row[3]["device_id"] is not None]
     grant_operator(desk, fleet, desk.scene.writer)
+    # both devices with room to spare, so the sessions placed above leave neither strained (whatever the ID order)
+    for device in (desk.scene.device, desk.scene.other_device):
+        desk.online(device, {**CAPACITY, "vm_slots_free": 16, "pool_ready": 4})
     response = create(desk, {"device_id": other})
     assert response.status_code == 200, response.text
     body = response.json()
