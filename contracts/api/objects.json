@@ -135,6 +135,10 @@
         "fallback": {
           "$ref": "#/$defs/fallback_settings",
           "description": "always sent by a hub of KOR-50 or later; absent from an older hub (the defaults apply)"
+        },
+        "theme": {
+          "$ref": "#/$defs/theme",
+          "description": "WM-04 (ADR-906 section 10): sent only while the feature work_management is on; absent from an older hub and while the feature is off (the web client then keeps its one look)"
         }
       },
       "required": [
@@ -143,6 +147,15 @@
         "locale"
       ],
       "additionalProperties": false
+    },
+    "theme": {
+      "type": "string",
+      "description": "the theme a person chose for the web client (ADR-906 section 10, WM-04): system follows the device and is the value of a person who chose nothing",
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ]
     },
     "task_link": {
       "type": "object",
