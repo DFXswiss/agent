@@ -378,12 +378,12 @@ had a session, written before HOT-53, which `attention.recheck` re-derives once 
 (`working`, `result`, `question`, `merge`, `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; 06-web.md
 §4.0), `since_kind` the words of its "since" line, `overview` (`working`, `waiting`, `no_agent`) and `situation` (the
 tiles of HOT-53) of an open task (both null for a closed one), `next_action` the next step a person may take (`answer`,
-`approve`, `connect`, `assign`, `model`, `continue`, `consent`, `automatic` – only for `blocked/device_failed` of a
-task pinned to the failed device, ADR-087 §3 –, `retry`; null: none but opening the task) and `waits_for` the person
+`approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`; null: none but opening the task; a
+`blocked/device_failed` task moves by itself, also with a device chosen by hand, rule E-78) and `waits_for` the person
 it waits for (the person of `needs_decision/assigned`, else the task's owner; the filter `mine`). A change of the
 task's chosen device (`PUT /v1/tasks/{task}/placement`) sends the record again. Task rows of a `scheduling` task carry
-`waiting_action` (`assign` for `no_device`, `automatic` for `placement_full`, `placement_offline` and, pinned,
-`device_failed`; absent otherwise): the step of the countdown panel (06-web.md §4.4). `wait_until` (time or null) only on the records `working/github_wait` (HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself at that time), `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
+`waiting_action` (`assign` for `no_device`, `automatic` for `placement_full` and `placement_offline` - no longer
+given, kept for tasks stored with them; absent otherwise): the step of the countdown panel (06-web.md §4.4). `wait_until` (time or null) only on the records `working/github_wait` (HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself at that time), `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2
 (normative). Every change is sent to the org's browsers as the stream frame `attention` (the `attention_row`) for
@@ -492,16 +492,19 @@ the room is that number minus its occupying sessions (states `requested` … `st
 workgroup's sessions placed there without a VM yet). The former `AGENT_HUB_VMS_PER_WG` is ignored. Each placement of
 a re-scheduling round is booked on its device (a pending session and, when it needs a new VM, a slot): that is room,
 not order - no start in flight is counted for the order (ADR-819 §7). A task with a chosen
-device (`placement`) considers only that device and, with a VM, only that VM's room: the chosen device is the only
-candidate and must be eligible like any other - its score is logged and decides nothing; without a fresh score the
-task waits `load_unknown`. When the device is no longer assigned the choice is ignored (automatic). A device whose
+device (`placement`, a platform operator's preference, rule E-78 point 6) takes that device while it is eligible on
+its own (with a VM, only that VM's room counts there) - its score is logged and decides nothing, and strain does not
+count against it; otherwise the decision is made among all candidates as without a choice, the chosen device judged
+without its VM, and the log names it (`preferred=<device>:<reason>`). When the device is no longer assigned the choice
+is ignored (automatic). A device whose
 inbox is still catching up (`device_presence.inbox_drained`, written by the pull of §6.1) and a device whose work
 starts wait in its VM start queue (VM-QUEUE, `08-monitoring.md` §4.2) are no longer passed over: their score is the
 only signal (both were ranks of the order that ADR-819 ended). Reasons
 while waiting and their category for the situation view:
-`capacity_exhausted`, `placement_full` (the chosen device or VM is full) and `wg_vm_limit` (no longer given; kept for
-tasks stored with it) →
-`waiting_for_capacity`; `device_offline`, `placement_offline` (the chosen device is offline), `keys_pending` (the
+`capacity_exhausted`, `placement_full` (the chosen device or VM was full; no longer given since rule E-78, kept for
+tasks stored with it) and `wg_vm_limit` (no longer given; kept for tasks stored with it) →
+`waiting_for_capacity`; `device_offline`, `placement_offline` (the chosen device was offline; no longer given since
+rule E-78, kept for tasks stored with it), `keys_pending` (the
 devices with room are assigned only through the organization and lack the wrap of the workgroup's current key; target
 of ADR-538 §4a, step P7: a runner device of the platform is judged by the sealed-session feature its release
 announces and by a central executor holding the workgroup's current key, not by holding the workgroup key itself),
@@ -652,8 +655,8 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
 with `AGENT_HUB_CAPACITY_MOVE=1`; with the gate off an open mark is still cleared, a session `stopping` for the move
 still holds its prompts back, and the end of a session released before still completes its move, §4.6.2).** A task
 whose
-device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no open operation, not
-pinned, no dedicated Mac, not the main orchestrator's - while another device has room is released: the job
+device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no open operation, no
+dedicated Mac, not the main orchestrator's; a device chosen by hand binds nothing (rule E-78) - while another device has room is released: the job
 `capacity.rebalance` (every 15 s, in turn: never asked first, then asked longest ago, then longest unused; at most `REBALANCE_PER_ROUND` = 2 per short device and round,
 not again within `MOVE_COOLDOWN` = 30 min after a move) or at once a prompt to such a task sets the mark
 `release_requested` with the chosen target and lists `release {reason: "device_short", within_s: RELEASE_TIMEOUT,
@@ -747,7 +750,8 @@ stays.
   with the reason `device_failed` (category `interrupted`), attention `blocked/device_failed`. Back online before a
   move: the mark goes (`session.interruption_ended`).
 - **Move.** Candidates as §4.6.2 for the task without the failed device; a session of an organization's own device
-  only to that organization's other devices; a task pinned to the failed device waits. With a placement the hub ends
+  only to that organization's other devices; a task pinned to the failed device moves as well (rule E-78 point 6).
+  With a placement the hub ends
   the task's sessions there `stopped` (`device_failed`), ends their `accepted`/`executing` operations `failed`
   (`device_failed`, slot freed; `subagent.request`/`human.*` slots freed too) and creates the successor
   (`failover_of`, first transition `requested` with `device_failed`, pinned checkpoint), unless a user stopped the

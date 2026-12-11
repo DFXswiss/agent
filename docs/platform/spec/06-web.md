@@ -736,8 +736,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   opens the model settings (§8.2); `credit_empty` says that DFX sets the balance and offers "Continue";
   `session_failed`, `guest_error`, `device_unreachable`, `no_capacity` offer "Try again" (a follow-up prompt starts a
   new main session); `device_failed` ("Interrupted – the computer failed" / "Unterbrochen – der Rechner ist
-  ausgefallen", `blocked`, ADR-087) offers "Choose a computer automatically" (`PUT /v1/tasks/{task}/placement` with
-  nulls) only for a task pinned to the failed computer, otherwise nothing (the task moves by itself); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
+  ausgefallen", `blocked`, ADR-087) offers nothing: the task moves by itself, also one pinned to the failed computer (rule E-78
+  point 6); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
@@ -876,8 +876,8 @@ workgroup uploads nothing again and re-sends the identical prompt.
   organization can assign one"), `platform_access_required` ("This organization has no execution device yet – DFX
   has been notified"). A chosen device that is busy or offline says so with its name. **Interrupted**
   (category `interrupted`, ADR-087) – `device_failed` ("Interrupted: the device failed – the task continues once the
-  device is back or another suitable device can take it over"); "Choose automatically" only while the task is
-  pinned to the failed device.
+  device is back or another suitable device can take it over"); no action: it moves by itself, also when a
+  device was chosen for it (rule E-78 point 6).
 - The task header and the sessions tab name device and VM of the running session ("on <device> · vm-…").
 - `working` reached: panel collapses into a one-line summary "Ready in 4.2 s" (kept in the chat timeline).
 - `failed`: error from the catalog (`state_reason`) and "Retry" (sends the same prompt as a follow-up, §5.2).
@@ -1158,7 +1158,7 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 
 | Field | Shown (en / de) |
 |---|---|
-| `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
+| `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", without an action (rule E-78 point 6: it moves by itself, also when pinned to the failed device) |
 | `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
 | `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
 

@@ -1,6 +1,6 @@
 """The deterministic scheduler (03-api.md section 4.6.2, ADR-002, ADR-009, ADR-013, ADR-049, ADR-075, ADR-819).
 
-`choose(candidates, now=…, pinned=…)` picks the device for a new session from the devices assigned to the workgroup
+`choose(candidates, now=…, preferred=…)` picks the device for a new session from the devices assigned to the workgroup
 (directly or through the organization). The rule is the owner's (E-71, ADR-819): every device has one load score, the
 session goes to the **eligible device with the lowest stored score**, and the **smallest device ID** wins among equal
 scores. Nothing else orders the devices.
@@ -52,8 +52,9 @@ have no fresh score; `keys_pending` when only devices without the key had room; 
 **A chosen device is a preference, never a bond** (rule E-78 point 6: a platform operator may place a single piece of
 work by hand, and when it fails there the hub gives it to another device). A chosen device (`preferred`, with a chosen
 VM `Candidate.pinned_vm` whose room alone counts there) is taken when it is eligible on its own - its score decides
-nothing then. When it is not (offline, closed, without keys, unpaid, without a fresh score, full, refused or strained),
-the decision is made among all candidates as without a choice, the chosen device judged without its chosen VM, and the
+nothing then. When it is not (offline, closed, without keys, unpaid, without a fresh score, full or refused; strain
+does not count against it, judged alone it is never strained), the decision is made among all candidates as without
+a choice, the chosen device judged without its chosen VM, and the
 placement log names the chosen device with the point it failed on (`preferred=<device>:<reason>`). So a session never
 waits for one device; `placement_offline` and `placement_full` are no longer given (kept as known reasons of stored
 tasks).

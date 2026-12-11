@@ -136,8 +136,8 @@ def room_hint(connection: Connection, view: DeviceView, now: datetime, online_se
     that announced a CI area (`CI_CHECKS`) still has room for the largest CI size (`HINT_MIB`) with the bookings read
     now (`pick`).
 
-    It differs from the decision of `checks.hand` only where a single task decides: a task placed on a device other
-    than its workgroup's default, and a device assigned through the organization that holds the owner's credential
+    It differs from the decision of `checks.hand` only where a single task decides: a task an operator placed on a
+    device by hand (its preference), and a device assigned through the organization that holds the owner's credential
     key (left out here). There the runner's back-off bounds the repeats (`agent_runner.ci.area.DEFER_S`)."""
     device_id = UUID(view.device_id)
     if not short(connection, device_id, now, kinds=CI_KINDS):

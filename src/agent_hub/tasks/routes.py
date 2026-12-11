@@ -85,7 +85,7 @@ class CreateTaskRequest(BaseModel):
     wg_id: str
     events: list[dict[str, Any]] = Field(min_length=1, max_length=2)
     placement: Placement | Literal["automatic"] | None = None
-    """A device (and VM), or `"automatic"`: the scheduler chooses and the workgroup default does not apply."""
+    """A device (and VM), a platform operator's preference (rule E-78), or `"automatic"`: the scheduler chooses."""
     github_identity: str | None = None
     analysis: dict[str, Any] | None = None
     modes: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]] = Field(

@@ -203,8 +203,9 @@ score:
    not a candidate while a device that passed points 1-7 is not strained; when every such device is strained, all stay
    candidates. The order is unchanged.
 
-**A chosen device** (`placement`, a pinned task): it is the only candidate, as today. It must be eligible like any
-other; its score is logged and decides nothing. With a chosen VM only that VM's room counts.
+**A chosen device** (`placement`, a pinned task): it is taken while it is eligible on its own; its score is logged
+and decides nothing. With a chosen VM only that VM's room counts. Otherwise the decision is made among all candidates
+as without a choice (changed by rule E-78 point 6, pull request #960: a chosen device is a preference, never a bond).
 
 Points 5 to 7 and the chosen device are simplifications this ADR decides; each is listed under the open decisions.
 There are no further exceptions (point 8 is the owner's decision recorded in ADR-910).
@@ -610,8 +611,8 @@ statement (REVIEW.md, "A changed rule, an old text"):
 4. **Eligible means a yes or a no.** A device that is offline, unassigned, without keys, unpaid, without room for the
    VM or without a fresh score is no candidate, whatever its score; there is no last resort, and a session waits when
    no device is eligible (section 5).
-5. **A chosen device.** A device a person chose for a task is the only candidate and its score decides nothing
-   (section 5).
+5. **A chosen device.** A device an operator chose for a task is taken while it is eligible and its score decides
+   nothing; otherwise another device is chosen (section 5 (changed by rule E-78 point 6, pull request #960: a chosen device is a preference, never a bond)).
 6. **The workgroup's running VM no longer counts.** A session goes to the device with the lowest score also when the
    workgroup already has a running VM elsewhere, so a new VM of 8 GiB starts there (section 4).
 7. **A refusal holds for one interval.** A device that refused a session for lack of room is no candidate for that

@@ -3643,7 +3643,7 @@
       "additionalProperties": false
     },
     "effective_placement": {
-      "description": "the workgroup default as new tasks get it (ADR-075 section 6, KONZEPT E-58: the hub's rule alone, clients show it): null (automatic) when there is none or its device is no longer a candidate of the workgroup, the device alone when its VM is no longer a live VM of the workgroup there, else the stored default",
+      "description": "always null since rule E-78: a workgroup has no default device, and one stored before is never applied (ADR-075 section 6 as changed, KONZEPT E-58: the hub's rule alone, clients show it)",
       "anyOf": [
         {
           "$ref": "#/$defs/placement"
@@ -3655,7 +3655,7 @@
     },
     "default_stale": {
       "type": "boolean",
-      "description": "the stored default no longer holds as stored (effective_placement differs from placement)"
+      "description": "a default device stored before rule E-78 exists and is not applied (effective_placement differs from placement)"
     },
     "vm_load": {
       "type": "object",

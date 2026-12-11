@@ -78,12 +78,9 @@ ROW_FIELDS = (
 QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT[1], MODEL_RETRY[1]})
 """The reasons whose rows carry `wait_until` (ADR-081 section 5; `github_wait`, HOT-52; `model_retry`, FIX-02
 amendment 2026-12-11); every other row leaves the field out."""
-ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS) + (
-    ", a.owner_id, (SELECT p.placement_device_id IS NOT NULL FROM hub.task p WHERE p.id = a.task_id)"
-)
-"""The stored fields of the row (`ROW_FIELDS`), then what `attention_json` derives the rest from: the task's owner and
-whether the task is pinned to a device."""
-ROW_WIDTH = len(ROW_FIELDS) + 2
+ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS) + ", a.owner_id"
+"""The stored fields of the row (`ROW_FIELDS`), then what `attention_json` derives the rest from: the task's owner."""
+ROW_WIDTH = len(ROW_FIELDS) + 1
 """The number of `ROW_COLUMNS`."""
 _STORED = (
     "org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active,"
@@ -314,13 +311,13 @@ def attention_json(row: tuple[Any, ...]) -> dict[str, Any]:
     the clients show of it, derived on every read (`agent_hub.attention.derive`): the state word and its "since" kind,
     the overview and the situation of an open task, the next step and the person the record waits for. Nothing of it
     is stored, so a record written by an older release reads with the same values."""
-    owner, pinned = row[len(ROW_FIELDS) :]
+    (owner,) = row[len(ROW_FIELDS) :]
     found = {name: as_json(value) for name, value in zip(ROW_FIELDS, row[: len(ROW_FIELDS)], strict=True)}
     if found["reason"] not in QUOTA_REASONS:
         del found["wait_until"]
     return {
         **found,
-        **served(found["category"], found["reason"], owner=owner, ref_id=found["ref_id"], pinned=bool(pinned)),
+        **served(found["category"], found["reason"], owner=owner, ref_id=found["ref_id"]),
     }
 
 

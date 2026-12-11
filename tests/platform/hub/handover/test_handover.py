@@ -914,6 +914,12 @@ def test_the_room_hint_takes_the_inputs_of_the_handover(scene: Scene) -> None:
     )
     # a default device stored before rule E-78 is never applied: the workgroup's tasks still go elsewhere
     assert scene.state(scene.short)["handover_room"] is True
+    # a platform device as the source: no organization's own devices to keep to, every other candidate counts
+    scene.desk.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", scene.short.id)
+    assert scene.state(scene.short)["handover_room"] is True
+    # ... and without any other candidate the source has no room to hand over to
+    scene.desk.execute("UPDATE hub.wg_device SET unassigned_seq = 99 WHERE device_id = %s", scene.room.id)
+    assert "handover_room" not in scene.state(scene.short)
 
 
 def test_the_room_request_answers_like_the_handover_and_writes_nothing(scene: Scene) -> None:
