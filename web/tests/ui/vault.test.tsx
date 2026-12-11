@@ -1,8 +1,9 @@
 // The settings section "Agent vault" (ADR-101 decision 5, ADR-904 stage S1e) in jsdom: the collections by name, the
 // items by their metadata, add and change (a new version, an empty field keeps the stored value), the reveal of one value
 // of an own personal item (deliberate, not stored, gone on "Hide"), revoke apart and asked once, the policy with the rule
-// of decision 13, the VM release with the confirmation per session, items that do not open, the first ten items and
-// the rest on request, load failures - and that no value reaches the DOM unless revealed.
+// of decision 13, the VM release with the confirmation per session, items that do not open, the calm overview and the
+// full list on its sub-page, a chosen collection that leaves the user's collections, load failures - and that no value
+// reaches the DOM unless revealed.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -10,7 +11,8 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { createStore } from '../../src/core/store';
 import { setProfile } from '../../src/core/store/slices/me';
 import { section, LazyVaultSection } from '../../src/ui/settings/sections/vault';
-import { VaultSection } from '../../src/ui/settings/sections/vault/VaultView';
+import { VaultAllPage, VaultSection } from '../../src/ui/settings/sections/vault/VaultView';
+import { blockOrg } from '../../src/core/store/slices/orgs';
 import type { CredWorld } from '../core/credentials/world';
 import { actor } from '../core/log/world';
 import { ITEM, ITEM2, LOGIN, SECRET, SESSION, TASK, type VaultHub, vaultWorld } from '../core/vault/vault-hub';
@@ -46,9 +48,25 @@ async function page(
 ) {
   const { t, hub } = await vaultWorld({ member: options.member ?? false });
   await options.seed?.(hub, t);
-  mount(t, [{ path: '/s', element: <VaultSection /> }], '/s', options.locale);
-  return { t, hub };
+  const { router } = mount(t, ROUTES, '/s', options.locale);
+  return { t, hub, router };
 }
+
+const ROUTES = [
+  { path: '/s', element: <VaultSection /> },
+  { path: '/settings/connections/vault', element: <VaultAllPage /> },
+  { path: '/settings/connections', element: <p data-testid="connections">connections</p> },
+];
+
+/** IDs of twelve items, in the order the hub lists them. */
+const TWELVE = Array.from(
+  { length: 12 },
+  (_, index) => `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`,
+);
+const seedTwelve = async (h: VaultHub) => {
+  for (const [index, id] of TWELVE.entries())
+    await h.add(id, { body: { ...LOGIN, name: `Item ${index}`, tags: [index === 7 ? 'seventh' : 'other'] } });
+};
 
 const noSecret = () => {
   expect(document.body.innerHTML).not.toContain(SECRET);
@@ -437,22 +455,117 @@ describe('VaultSection', () => {
   });
 
   it('lists the first ten items and the rest on request', async () => {
-    await page({
-      seed: async (h) => {
-        for (let index = 0; index < 12; index += 1)
-          await h.add(`0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, {
-            body: { ...LOGIN, name: `Item ${index}` },
-          });
+    const { t, router } = await page({
+      seed: async (h, w) => {
+        await seedTwelve(h);
+        h.rows.get(TWELVE[0]!)!.revokedAt = '2026-11-21T12:00:00.000Z';
+        h.rows.get(TWELVE[1]!)!.vm = {
+          task_id: TASK,
+          until: '2026-11-21T14:00:00.000Z',
+          set_by: w.me.id,
+          confirm: false,
+          sessions: [],
+        };
       },
     });
-    // the shared windowed list (ADR-086): the first ten, the other two on request
+    // the calm landing page (ADR-796): the hub's figures and the first three items, "Show all 12" to the sub-page
     const list = await screen.findByTestId('vault.items');
-    expect(list.children).toHaveLength(10);
-    expect(list).toHaveAttribute('data-total', '12');
-    expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'settings.vault');
-    fireEvent.click(screen.getByTestId('vault.items.older'));
-    expect(screen.getByTestId('vault.items').children).toHaveLength(12);
+    expect(list.children).toHaveLength(3);
+    expect(screen.getByTestId('vault.overview.figure.items')).toHaveTextContent('12');
+    expect(screen.getByTestId('vault.overview.figure.revoked')).toHaveTextContent('1');
+    expect(screen.getByTestId('vault.overview.figure.vm')).toHaveTextContent('1');
+    const all = screen.getByTestId('vault.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/settings/connections/vault?collection=cred%3A${t.me.id}`);
+    fireEvent.click(all);
+    // the full list: every item in the windowed list `settings.vault`, the first window and the rest on request
+    const rows = await screen.findByTestId('vault.all.rows');
+    expect(rows.closest('[data-list]')).toHaveAttribute('data-list', 'settings.vault');
+    expect(rows).toHaveAttribute('data-total', '12');
+    expect(screen.getByTestId('vault.all.collection')).toHaveTextContent('Personal');
+    expect(screen.getByTestId('vault.all.count')).toHaveTextContent('12');
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'seventh' } });
+    await waitFor(() => expect(screen.getByTestId('vault.all.rows').children).toHaveLength(1));
+    expect(screen.getByTestId(`vault.item.${TWELVE[7]}`)).toBeVisible();
     noSecret();
+    fireEvent.click(screen.getByTestId('vault.all.back'));
+    expect(router.state.location.pathname).toBe('/settings/connections');
+  });
+
+  it('shows the full list of a workgroup the address names, and the personal one for an unknown name', async () => {
+    const { t, hub } = await vaultWorld();
+    names(t);
+    await hub.add(ITEM, {
+      scope: 'wg',
+      scopeId: t.wg,
+      kind: 'secure_note',
+      body: { name: 'Team note', fields: { text: 'x' } },
+    });
+    // an item without a purpose and one that does not open (no name either) are searched by what they have
+    await hub.add(ITEM2, { scope: 'wg', scopeId: t.wg, author: await actor('vault ui stranger 2') });
+    mount(t, ROUTES, `/settings/connections/vault?collection=wg%3A${t.wg}`);
+    expect(await screen.findByTestId(`vault.item.${ITEM}`)).toBeVisible();
+    await waitFor(() => expect(screen.getByTestId('vault.all.collection')).toHaveTextContent('Workgroup Main'));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'team' } });
+    await waitFor(() => expect(screen.getByTestId('vault.all.rows').children).toHaveLength(1));
+    expect(screen.queryByTestId(`vault.item.${ITEM2}`)).toBeNull();
+  });
+
+  it('names an organization and a workgroup in words on the full list before their names are read', async () => {
+    const { t } = await vaultWorld();
+    mount(t, ROUTES, `/settings/connections/vault?collection=org%3A${t.org}`);
+    expect(await screen.findByTestId('vault.empty')).toHaveTextContent('No item in this collection yet.');
+    expect(screen.getByTestId('vault.all.collection')).toHaveTextContent('Organization An organization');
+  });
+
+  it('names a workgroup in words on the full list before its name is read', async () => {
+    const { t } = await vaultWorld();
+    mount(t, ROUTES, `/settings/connections/vault?collection=wg%3A${t.wg}`);
+    expect(await screen.findByTestId('vault.empty')).toBeVisible();
+    expect(screen.getByTestId('vault.all.collection')).toHaveTextContent('Workgroup a workgroup');
+  });
+
+  it('shows the loading and the failure of the full list, and the personal collection for an unknown one', async () => {
+    const { t, hub } = await vaultWorld();
+    hub.failList = new HubError('unavailable', 503);
+    mount(t, ROUTES, '/settings/connections/vault?collection=wg%3Aunknown');
+    expect(screen.getByTestId('vault.items-loading')).toBeVisible();
+    expect(await screen.findByTestId('vault.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('vault.all.collection')).toHaveTextContent('Personal');
+    hub.failList = null;
+    await hub.add(ITEM);
+    fireEvent.click(screen.getByTestId('vault.retry'));
+    expect(await screen.findByTestId(`vault.item.${ITEM}`)).toBeVisible();
+  });
+
+  it('asks to sign in on the full list without a user', async () => {
+    const { t } = await vaultWorld();
+    mount({ ...t, store: createStore() } as never, ROUTES, '/settings/connections/vault');
+    expect(screen.getByTestId('vault.signed-out')).toBeVisible();
+  });
+
+  it('reads the personal collection when the chosen one leaves the collections, never shows the old items', async () => {
+    const { t } = await page({
+      seed: async (h, w) => {
+        await h.add(ITEM, {
+          scope: 'wg',
+          scopeId: w.wg,
+          kind: 'secure_note',
+          body: { name: 'Team note', fields: { text: 'x' } },
+        });
+        await h.add(ITEM2);
+      },
+    });
+    await ready();
+    fireEvent.change(screen.getByTestId('vault.collection'), { target: { value: `wg:${t.wg}` } });
+    expect(await screen.findByTestId(`vault.item.${ITEM}`)).toBeVisible();
+    expect(screen.getByTestId('vault.section')).toHaveAttribute('data-collection', 'wg');
+    // the organization's log is blocked: its workgroup is no collection of the user any more
+    act(() => blockOrg(t.store, t.org, { code: 'log_fork', evidence: {} } as never));
+    expect(screen.getByTestId('vault.section')).toHaveAttribute('data-collection', 'cred');
+    expect(screen.queryByTestId(`vault.item.${ITEM}`)).toBeNull();
+    expect(await screen.findByTestId(`vault.item.${ITEM2}`)).toBeVisible();
+    expect(screen.queryByTestId(`vault.item.${ITEM}`)).toBeNull();
   });
 
   it('reports a list that cannot be read and reads it again', async () => {

@@ -385,10 +385,18 @@ the routes of S1a-S1d only; no hub route is new.
   or sent - and gone on "Hide", on another field or when the panel closes; a change sets values and the expiry only,
   name, purpose and tags stay as written - as `vault rotate` of the tool, which has no options for them; the agent
   tool's rotation gains `--merge` so a field left empty in the view has its counterpart; revoking asks once, like every
-  destructive action of the web client (the tool asks nothing, E-11); the items of a collection are the shared
-  `WindowedList` `settings.vault` (ADR-086 section 1: a collection has no fixed count) - the first ten, the rest on
-  request (ADR-796 C3 counts what is visible when the page opens; a sub-page needs its own route) - and the choice of
-  the collection and the workgroups of a policy are native options and checkboxes with a stated bound
+  destructive action of the web client (the tool asks nothing, E-11); a calm landing page (ADR-796, after Review 1 at
+  f922b9a): the section shares the page "Connections" with GitHub, the mailboxes and Telegram and an item is a card with
+  its actions, so ten cards would take the page beyond C2 (1385 px at 1470 x 923) - the section shows the hub's figures
+  of the collection (items, revoked, released into VMs) and its first three items (`Overview`, `OverviewList`), and
+  "Show all {n}" leads to the full list on the sub-page `/settings/connections/vault?collection=<key>` (`FullListPage`
+  with the windowed list `settings.vault` and a search over name, purpose and tags; ADR-642: the route below its
+  landing page, the navigation entry "Connections" `nested`); the items shown always belong to the collection they were
+  read for, and a chosen collection that leaves the user's collections (a blocked log, a lost access) falls back to the
+  personal one, which is read anew; the volume gate seeds the joined user's personal collection with 24 items
+  (`counts.vault_items`, written by the user's own side in this record format, `web/e2e/volume/fixtures.ts`
+  `ownVaultItems`, as its subscriptions are) and measures the section and the sub-page with rows; the choice of the
+  collection and the workgroups of a policy are native options and checkboxes with a stated bound
   (`tests/scripts/list-markup.test.ts`); the
   expiry as a date (the end of that day, UTC; an unchanged or emptied date keeps the stored expiry - a change never
   removes an expiry, as `vault rotate` of the tool cannot, rule E-04; the form says so under the date); tasks, the task of a release

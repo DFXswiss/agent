@@ -99,6 +99,10 @@ shows for the subscriptions; "Devices and VMs" has `/platform/fleet/all` (every 
 holds the section "Telegram", the one place of the user's Telegram bot of the hosted orchestrator: GitHub, mailboxes,
 Telegram.)
 
+(Amended by [ADR-101](101-agent-vault.md) section S1e (ADR-904): "Connections" also holds the section "Agent vault",
+the one place of the agent vault in the web client, with the full list of one collection on its sub-page
+`/settings/connections/vault`; the entry "Connections" is current on it.)
+
 On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
 other items of the top level, the settings and the security page.
 

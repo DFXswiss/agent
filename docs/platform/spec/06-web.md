@@ -144,6 +144,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1), Telegram (§8.4), agent vault (§8.5) | user |
+| `/settings/connections/vault` | the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796) | user |
 | `/subscriptions` | the overview of the category "AI subscriptions", "My subscriptions": the hub's figures and the ten subscriptions with the least left, the charts on request (§4.0 "My subscriptions", ADR-091, ADR-796) | user |
 | `/subscriptions/all` | its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions: the figures and the ten fullest subscriptions in use (§4.0 "Who used how much", ADR-103) | user |
@@ -2486,9 +2487,15 @@ are the lazily added area `vault-view`, its title the area `vault` of the first 
   tasks in the private organization), shared (every reader opens it; the policy decides the sessions) or read-only.
 - **Items.** `GET /v1/vault/items` page by page (200 per page, along `next_before`), each record opened and checked in
   the browser (ADR-101 section S1e). A card per item: name, kind, version, expiry (relative, the exact time on demand),
-  revocation, purpose and tags; behind "Details" the policy and the VM release. The first ten items are the list, the
-  rest on request: the shared `WindowedList` `settings.vault` (ADR-086 §1, measured by the volume gate with the
-  section; ADR-796 C3). An item that does not open is "not verifiable" with its code.
+  revocation, purpose and tags; behind "Details" the policy and the VM release. The section is a calm overview
+  (ADR-796; it shares the page with three sections, and ten cards would exceed C2): the hub's figures of the collection
+  (items, revoked, released into VMs) and its first three items, then "Show all {n}" to the full list
+  `/settings/connections/vault?collection=<scope>:<id>` (`FullListPage`: the windowed list `settings.vault`, a search
+  over name, purpose and tags, the collection named in words above it; an unknown or missing `collection` is the
+  personal one). The items shown always belong to the collection they were read for: a chosen collection that leaves the
+  user's collections falls back to the personal one, which is read anew. An item that does not open is "not
+  verifiable" with its code. The volume gate measures the section and the full list with the 24 items of the volume
+  user's personal collection (`counts.vault_items`).
 - **Actions** (where the user writes the collection; one primary action, the others in the card's menu, "Revoke" apart
   in red, ADR-796 C13): "Add an item" (kind, name, purpose, tags, expiry date and the kind's fields; single-line secrets
   in password fields, keys, certificates and notes in text areas; `PUT /v1/vault/items/{id}` with `expected_version`
