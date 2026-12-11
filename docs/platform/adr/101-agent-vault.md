@@ -405,7 +405,8 @@ the routes of S1a-S1d only; no hub route is new.
   removes an expiry, as `vault rotate` of the tool cannot, rule E-04; the form says so under the date); tasks, the task of a release
   and a session to confirm are named by their IDs (the policy's tasks one per line); the vector section as an area of
   `agent_hub` (`agent_hub/vault/vectors.py`), not in the copied `agent_hub/crypto`.
-- **Not in S1e.** A sub-page with search and filters for a long collection; a picker of tasks and sessions instead of
+- **Not in S1e.** Filters of the sub-page beyond its search over name, purpose and tags (by kind, tag, expiry or
+  revocation); a picker of tasks and sessions instead of
   their IDs; renaming an item (neither the view nor the tool changes name, purpose or tags); notifications on unusual
   use (decision 6); requests for items by agents.
 
