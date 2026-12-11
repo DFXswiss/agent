@@ -445,12 +445,13 @@ describe('VaultSection', () => {
           });
       },
     });
+    // the shared windowed list (ADR-086): the first ten, the other two on request
     const list = await screen.findByTestId('vault.items');
     expect(list.children).toHaveLength(10);
-    expect(screen.getByTestId('vault.more.toggle')).toHaveTextContent('Show all 12');
-    expect(screen.queryByTestId('vault.items-more')).toBeNull();
-    fireEvent.click(screen.getByTestId('vault.more.toggle'));
-    expect(screen.getByTestId('vault.items-more').children).toHaveLength(2);
+    expect(list).toHaveAttribute('data-total', '12');
+    expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'settings.vault');
+    fireEvent.click(screen.getByTestId('vault.items.older'));
+    expect(screen.getByTestId('vault.items').children).toHaveLength(12);
     noSecret();
   });
 

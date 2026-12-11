@@ -2,15 +2,17 @@
 // time - the personal one, an organization's or a workgroup's, chosen by name - with its items by their metadata only
 // (name, kind, purpose, tags, version, expiry, revocation; the policy and the VM release behind "Details"), "Add an
 // item" where the user writes the collection, and per item its actions (`VaultItem`). No value of an item is ever in
-// this view except the one field the user reveals in an own personal item (`VaultReveal`). The first ten items are the
-// list; the rest opens on request (ADR-796 C3). Loaded on demand by `index.tsx`, so it is not part of the first load.
+// this view except the one field the user reveals in an own personal item (`VaultReveal`). The items are the shared
+// `WindowedList` (list `settings.vault`): the first ten, the rest on request (ADR-796 C3, ADR-086 section 1). The
+// choice of the collection is native <option>s of the user's collections. Loaded on demand by `index.tsx`, so it is not
+// part of the first load.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import '../../../../core/i18n/lazy/vault-view';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { type Collection, collectionKey, collections, loadVault, type VaultEntry } from '../../../../core/vault/items';
-import { Disclosure } from '../../../calm/Disclosure';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { type RowProps, WindowedList } from '../../../lists/WindowedList';
 import { useDirectory } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
@@ -18,8 +20,26 @@ import { useReason } from '../github/reason';
 import { VaultForm } from './VaultForm';
 import { VaultItem } from './VaultItem';
 
-/** The items a collection shows before "Show all" (ADR-796 C3). */
+/** The items a collection shows at first (ADR-796 C3); the rest comes on request, `PAGE` at a time, at most `MAX_ROWS`
+ *  rendered at once (the shared `WindowedList`, ADR-086 section 1: a collection has no fixed count). */
 export const FIRST = 10;
+const PAGE = 50;
+const MAX_ROWS = 200;
+
+/** A row of the list: the item and what its card needs of the view. */
+interface Row {
+  readonly entry: VaultEntry;
+  readonly writable: boolean;
+  readonly onChanged: () => void;
+}
+
+const rowKey = (row: Row): string => row.entry.meta.id;
+const sameRow = (a: Row, b: Row): boolean =>
+  a.entry === b.entry && a.writable === b.writable && a.onChanged === b.onChanged;
+
+function ItemRow({ item }: RowProps<Row>) {
+  return <VaultItem item={item.entry} writable={item.writable} onChanged={item.onChanged} />;
+}
 
 type State =
   | { readonly kind: 'loading'; readonly items: readonly VaultEntry[] | null }
@@ -82,15 +102,7 @@ export function VaultSection() {
     setAdding(false);
     setState({ kind: 'loading', items: null });
   };
-  const list = (rows: readonly VaultEntry[], testId: string) => (
-    <ul className="flex flex-col gap-3" data-testid={testId}>
-      {rows.map((item) => (
-        <li key={item.meta.id}>
-          <VaultItem item={item} writable={current.writable} onChanged={reload} />
-        </li>
-      ))}
-    </ul>
-  );
+  const rows = items.map((entry) => ({ entry, writable: current.writable, onChanged: reload }));
   return (
     <div
       className="flex flex-col gap-3"
@@ -154,12 +166,20 @@ export function VaultSection() {
         </>
       )}
       {state.kind === 'ready' && items.length === 0 && <p data-testid="vault.empty">{t('vault-view.empty')}</p>}
-      {items.length > 0 && list(items.slice(0, FIRST), 'vault.items')}
-      {items.length > FIRST && (
-        <Disclosure summary={t('vault-view.show-all', { count: items.length })} testId="vault.more">
-          {list(items.slice(FIRST), 'vault.items-more')}
-        </Disclosure>
-      )}
+      <WindowedList
+        listId="settings.vault"
+        items={rows}
+        getKey={rowKey}
+        Row={ItemRow}
+        same={sameRow}
+        newest="start"
+        size={FIRST}
+        page={PAGE}
+        maxRows={MAX_ROWS}
+        rowHeight="lg"
+        className="flex flex-col gap-3"
+        testId="vault.items"
+      />
     </div>
   );
 }

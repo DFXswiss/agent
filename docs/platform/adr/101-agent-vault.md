@@ -385,8 +385,11 @@ the routes of S1a-S1d only; no hub route is new.
   or sent - and gone on "Hide", on another field or when the panel closes; a change sets values and the expiry only,
   name, purpose and tags stay as written - as `vault rotate` of the tool, which has no options for them; the agent
   tool's rotation gains `--merge` so a field left empty in the view has its counterpart; revoking asks once, like every
-  destructive action of the web client (the tool asks nothing, E-11); the first ten items of a collection and the rest
-  on request in place (ADR-796 C3 counts what is visible when the page opens; a sub-page needs its own route); the
+  destructive action of the web client (the tool asks nothing, E-11); the items of a collection are the shared
+  `WindowedList` `settings.vault` (ADR-086 section 1: a collection has no fixed count) - the first ten, the rest on
+  request (ADR-796 C3 counts what is visible when the page opens; a sub-page needs its own route) - and the choice of
+  the collection and the workgroups of a policy are native options and checkboxes with a stated bound
+  (`tests/scripts/list-markup.test.ts`); the
   expiry as a date (the end of that day, UTC; an unchanged or emptied date keeps the stored expiry - a change never
   removes an expiry, as `vault rotate` of the tool cannot, rule E-04; the form says so under the date); tasks, the task of a release
   and a session to confirm are named by their IDs (the policy's tasks one per line); the vector section as an area of

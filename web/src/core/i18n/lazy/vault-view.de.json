@@ -15,7 +15,6 @@
   "load-failed": "Der Tresor konnte nicht geladen werden: {reason}",
   "retry": "Erneut versuchen",
   "empty": "Noch kein Eintrag in dieser Sammlung.",
-  "show-all": "Alle {count} anzeigen",
   "unverifiable.name": "Eintrag, der sich nicht öffnen lässt",
   "unverifiable": "Nicht prüfbar – dieser Eintrag lässt sich nicht öffnen und wird nie genutzt: {reason}.",
   "version": "Version {version}",

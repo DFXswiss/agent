@@ -54,6 +54,8 @@ export const LIST_IDS = [
   // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":
   // every one, never cut (ADR-788 section 2 l)
   'subscriptions.shared',
+  // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
+  'settings.vault',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

@@ -123,6 +123,26 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
   },
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
+  // the agent vault (ADR-904 S1e); its items are the WindowedList `settings.vault`
+  'src/ui/settings/sections/vault/VaultView.tsx': {
+    count: 2,
+    reason:
+      "native <option>s of the user's collections: the personal one and one group per organization of GET /v1/me (a " +
+      'handful) with its own collection and the workgroups the user reads (administrative grants, as the native ' +
+      '<option>s of the org workgroups elsewhere)',
+  },
+  'src/ui/settings/sections/vault/VaultPolicy.tsx': {
+    count: 3,
+    reason:
+      'the workgroups of one policy (at most 50, MAX_POLICY_WGS of the hub), the workgroups to release to (the ' +
+      "user's with explicit access and the released ones, as ReleaseChoice, at most 50 kept) and the eight tools " +
+      '(closed list, TOOLS)',
+  },
+  'src/ui/settings/sections/vault/VaultForm.tsx': { count: 1, reason: 'the seven item kinds (closed list, KINDS)' },
+  'src/ui/settings/sections/vault/VaultReveal.tsx': {
+    count: 1,
+    reason: 'the fields of one item (at most seven: the fields of its kind, FIELDS)',
+  },
   'src/ui/settings/sections/telegram/TelegramView.tsx': {
     count: 1,
     reason: 'Telegram accounts linked to the bot of one user (at most 10, MAX_ACCOUNTS of the telegram_bot record)',

@@ -2487,7 +2487,8 @@ are the lazily added area `vault-view`, its title the area `vault` of the first 
 - **Items.** `GET /v1/vault/items` page by page (200 per page, along `next_before`), each record opened and checked in
   the browser (ADR-101 section S1e). A card per item: name, kind, version, expiry (relative, the exact time on demand),
   revocation, purpose and tags; behind "Details" the policy and the VM release. The first ten items are the list, the
-  rest opens with "Show all {n}" (ADR-796 C3). An item that does not open is "not verifiable" with its code.
+  rest on request: the shared `WindowedList` `settings.vault` (ADR-086 §1, measured by the volume gate with the
+  section; ADR-796 C3). An item that does not open is "not verifiable" with its code.
 - **Actions** (where the user writes the collection; one primary action, the others in the card's menu, "Revoke" apart
   in red, ADR-796 C13): "Add an item" (kind, name, purpose, tags, expiry date and the kind's fields; single-line secrets
   in password fields, keys, certificates and notes in text areas; `PUT /v1/vault/items/{id}` with `expected_version`

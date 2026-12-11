@@ -25,6 +25,8 @@ const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   push: (page) => page.locator('[data-testid="push.section"]:not(:has([data-testid="push.devices.loading"]))'),
   // a member without a bot: the section read the record and offers the notice before the token form (ADR-706)
   telegram: (page) => page.getByTestId('telegram.notice.confirm'),
+  // the agent vault (ADR-904 S1e): the choice of the collection, shown once the user's collections are known
+  vault: (page) => page.getByTestId('vault.collection'),
 };
 
 /** The pages: their route, their address, the control that shows each loaded, and their sections. */
@@ -52,7 +54,7 @@ const PAGES: readonly {
     route: '/settings/connections',
     path: () => '/settings/connections',
     primary: (page) => page.getByTestId('github.state'),
-    sections: ['github', 'mailboxes', 'telegram'],
+    sections: ['github', 'mailboxes', 'telegram', 'vault'],
   },
   {
     route: '/subscriptions/manage',
@@ -106,7 +108,9 @@ export const COVERS = [
   'settings:push',
   'settings:subscription-logins',
   'settings:telegram',
+  'settings:vault',
   'list:settings.agents.activity',
+  'list:settings.vault',
 ];
 
 for (const view of PAGES) {
@@ -129,6 +133,7 @@ for (const view of PAGES) {
         ready: () => section,
         primary: () => SECTIONS[id]!(page),
         ...(id === 'agents' && { also: ['list:settings.agents.activity'] }),
+        ...(id === 'vault' && { also: ['list:settings.vault'] }),
       });
     }
   });
