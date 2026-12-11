@@ -55,7 +55,7 @@ export function AddPasskey() {
   const confirm = async (current: Extract<State, { step: 'confirm' }>) => {
     setState({ ...current, notice: null, busy: true });
     try {
-      const outcome = await confirmPasskey(app, credentials, origin, current.credentialId, identity!);
+      const outcome = await confirmPasskey(app, credentials, origin, current.credentialId, identity!, 'remove');
       if (outcome === 'other') {
         setState({ ...current, notice: t('passkeys.add.other'), busy: false });
         return;

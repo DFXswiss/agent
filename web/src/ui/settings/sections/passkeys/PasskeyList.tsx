@@ -4,7 +4,8 @@
 // Removing the passkey of this session ends the session (the hub ends it with the passkey): the browser signs out.
 // A further passkey without slot (`prf_seen` false: added, but its confirmation of 04-crypto.md section 5.6 was
 // skipped) is "not confirmed yet" with "Confirm with this passkey" (`confirm.ts`, kept in the text column, apart from
-// "Remove"): with PRF output its slot is uploaded; without, it is removed again as at "Add passkey" (KOR-22).
+// "Remove"): with PRF output its slot is uploaded; without, it stays (it may be an older passkey that gives PRF in
+// another browser: only "Remove" removes it) and the confirmation's session is ended.
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CeremonyCancelled } from '../../../../core/account/ceremony';
@@ -20,10 +21,9 @@ import { errorCode } from '../../../shell/errors';
 import { confirmPasskey } from './confirm';
 
 const CONFIRMED = {
-  other: ['passkeys.add.other'],
-  rejected: ['passkeys.confirm.removed'],
-  not_removed: ['passkeys.prf-required.title', 'passkeys.prf-required.not-removed'],
-  done: ['passkeys.confirm.done'],
+  other: 'passkeys.add.other',
+  kept: 'passkeys.confirm.kept',
+  done: 'passkeys.confirm.done',
 } as const;
 
 export function PasskeyList() {
@@ -69,8 +69,7 @@ export function PasskeyList() {
     setBusy(true);
     setNotice(null);
     try {
-      const outcome = await confirmPasskey(app, credentials, origin, row.credentialId, unlocked);
-      setNotice(CONFIRMED[outcome].map((key) => t(key)).join('. '));
+      setNotice(t(CONFIRMED[await confirmPasskey(app, credentials, origin, row.credentialId, unlocked, 'keep')]));
     } catch (caught) {
       setNotice(caught instanceof CeremonyCancelled ? t('passkeys.add.cancelled') : error(errorCode(caught)).title);
     }
@@ -82,7 +81,7 @@ export function PasskeyList() {
       <ul className="flex flex-col gap-3" data-testid="passkeys.list">
         {passkeys.map((row, index) => {
           // the line shows the stored `prf_seen`; the confirmation is offered for a further passkey without slot, never for
-          // the one of this session (which signed in without PRF here: its removal would end this session)
+          // the one of this session (which signed in without PRF here)
           const offerConfirm = !row.prfSeen && row.credentialId !== app.credentialId;
           return (
             <li

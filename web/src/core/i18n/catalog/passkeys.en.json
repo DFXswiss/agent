@@ -8,7 +8,7 @@
   "item.prf": "Signs you in and opens your data",
   "item.unconfirmed": "Signs you in – not confirmed yet, so it does not open your data",
   "item.confirm": "Confirm with this passkey",
-  "confirm.removed": "This passkey cannot open your data, so it was removed from your account. Delete it in your password manager as well.",
+  "confirm.kept": "This passkey cannot open your data in this browser. It stays on your account; confirm it in another browser or remove it.",
   "confirm.done": "The passkey is confirmed. It signs you in and opens your data.",
   "last": "Your only passkey cannot be removed.",
   "remove": "Remove",

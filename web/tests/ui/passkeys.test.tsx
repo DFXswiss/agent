@@ -6,7 +6,6 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
-import { registerPasskey } from '../../src/core/account/passkeys';
 import { b64uEncode } from '../../src/core/encoding/b64u';
 import { register } from '../../src/core/account/register';
 import { parseRecoveryCode, recoveryId } from '../../src/core/crypto/recovery';
@@ -119,7 +118,7 @@ describe('passkeys section', () => {
     fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
     await waitFor(() => expect(screen.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'confirm'));
     await act(async () => void (await app.loadMe()));
-    let added = b64uEncode(auth.credentials.at(-1)!.id);
+    const added = b64uEncode(auth.credentials.at(-1)!.id);
     const item = (id: string) =>
       screen.getAllByTestId('passkeys.item').find((entry) => entry.dataset.credential === id)!;
     const row = () => item(added);
@@ -146,36 +145,21 @@ describe('passkeys section', () => {
     confirm();
     await waitFor(() => expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('Service unavailable'));
     hub.override.delete('POST /v1/passkeys/login/finish');
-    // without PRF output it is removed again (KOR-22); a refused removal says so and ends the confirmation's session
+    // without PRF output it stays (only "Remove" removes a listed passkey) and the confirmation's session is ended;
+    // ending it may fail as well: it then expires
     auth.prf = false;
-    hub.override.set(`DELETE /v1/passkeys/${added}`, new HubFailure(503, 'unavailable'));
-    // ending that session may fail as well: it then expires
     hub.override.set('POST /v1/session/end', new HubFailure(503, 'unavailable'));
     before = ends();
     confirm();
-    await waitFor(() => expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('could not be removed'));
-    expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('This passkey cannot open your data');
+    await waitFor(() => expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('It stays on your account'));
     expect(ends()).toBe(before + 1);
+    expect(hub.log.some((entry) => entry.target.startsWith('/v1/passkeys/') && entry.method === 'DELETE')).toBe(false);
     expect(user.credentials.has(added)).toBe(true);
-    hub.override.delete(`DELETE /v1/passkeys/${added}`);
-    hub.override.delete('POST /v1/session/end');
-    confirm();
-    await waitFor(() =>
-      expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('it was removed from your account'),
-    );
-    expect(user.credentials.has(added)).toBe(false);
-    await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(1));
+    expect(user.bundles.has(`passkey:${added}`)).toBe(false);
     expect(app.credentialId).toBe(first);
+    hub.override.delete('POST /v1/session/end');
     // with PRF output its slot is uploaded and this browser continues with its session
     auth.prf = true;
-    // a second skipped confirmation (registered like "Add passkey" does, from another page of this browser)
-    const request = (method: string, target: string, options?: { body: unknown }) =>
-      app.client.request(method, target, options);
-    added = await act(async () => {
-      const id = await registerPasskey(request, auth, userId, 'this-device', [first]);
-      await app.loadMe();
-      return id;
-    });
     confirm();
     await waitFor(() => expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('The passkey is confirmed'));
     expect(user.bundles.has(`passkey:${added}`)).toBe(true);

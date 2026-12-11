@@ -8,7 +8,7 @@
   "item.prf": "Meldet an und öffnet Ihre Daten",
   "item.unconfirmed": "Meldet an – noch nicht bestätigt, öffnet Ihre Daten daher nicht",
   "item.confirm": "Mit diesem Passkey bestätigen",
-  "confirm.removed": "Dieser Passkey kann Ihre Daten nicht öffnen und wurde deshalb aus Ihrem Konto entfernt. Löschen Sie ihn auch in Ihrem Passwortmanager.",
+  "confirm.kept": "Dieser Passkey kann Ihre Daten in diesem Browser nicht öffnen. Er bleibt in Ihrem Konto; bestätigen Sie ihn in einem anderen Browser oder entfernen Sie ihn.",
   "confirm.done": "Der Passkey ist bestätigt. Er meldet an und öffnet Ihre Daten.",
   "last": "Ihr einziger Passkey kann nicht entfernt werden.",
   "remove": "Entfernen",

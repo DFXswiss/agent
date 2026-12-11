@@ -347,9 +347,11 @@ device" uses the platform's hybrid/QR UI of `create()`; a passkey without PRF ou
 `last_passkey`). A passkey with `prf_seen` false has no slot: its line reads "Signs you in – not confirmed yet, so it
 does not open your data". When it is not the passkey of the current session (an added passkey whose confirmation,
 `get()` restricted to it and slot upload, was skipped), "Confirm with this passkey" runs that same confirmation: with
-PRF output the slot is uploaded and this browser continues with its session; without, it is removed again as above
-(KOR-22). A confirming sign-in this browser does not continue with (another passkey answered, or the removal was
-refused) is ended at the hub. A sign-in with PRF output but without slot names the passkey as not confirmed in the
+PRF output the slot is uploaded and this browser continues with its session; without, the passkey stays and the list
+says so (the stored row cannot tell a skipped confirmation from an older passkey that gives PRF in another browser, so
+only "Remove" removes it; the removal of KOR-22 applies to the new passkey of "Add passkey" only). A confirming sign-in
+this browser does not continue with (another passkey answered, no PRF output in the list, or a refused removal) is
+ended at the hub. A sign-in with PRF output but without slot names the passkey as not confirmed in the
 `prf_missing` guidance (§3.3). With ADR-563 this section becomes "Sign-in methods" (§3.7).
 
 ### 3.7 Sign-in methods **(new, ADR-563, rule E-55; built by AUTH-04 … AUTH-06)**
