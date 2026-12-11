@@ -456,15 +456,20 @@ reason `slots`; `memory` - the reasons `memory` or `promised`) is no candidate w
 is not strained; when every such device is strained, all stay eligible; (8) **its starts do not keep failing while
 another device's do not** (rule E-78 point 6, `agent_hub.scheduler.health`): a device with at least three start
 failures in the last 30 minutes - main or child sessions that ended `failed` with `vm_start_failed`, `sandbox_failed`,
-`agent_start_failed`, `guest_unreachable` or `vm_set_aside` before they ever worked, and `workvm.request` operations of
-its sessions that failed `workvm_unavailable` - is no candidate while a device that passed the points before has
-fewer; when every such device has that many, all stay eligible. Nothing is stored for it: the count is read from the
-session and operation rows, so a repaired device takes work again once its failures leave the window, and the hub's
-textfile reports it per device (`agent_hub_device_start_failures`, alert `agent-hub-device-start-failing`, `08-monitoring.md`).
-**The platform's next attempt after a failed start goes to another device**: the attempt of ADR-371
-(`session.recovery_of`) whose failed session had one of those causes before it ever worked avoids that session's
-device while another device is eligible, and takes it again only when none is (`core.choose(avoid=...)`; the log
-line ends with `avoided=<device>`). The targets of ADR-631 (a move, a child, a
+`agent_start_failed`, `guest_unreachable` or `vm_set_aside` before they ever worked, and sessions with a
+`workvm.request` operation on the device that failed `workvm_unavailable`; each session counts once, so a session that
+asks again for a work VM the device has not enabled or ready yet counts once - is no candidate while a device that
+passed the points before has fewer; when every such device has that many, all stay eligible. Nothing is stored for it:
+the count of the candidates is read from the session and operation rows (partial indexes, migration
+`20261211210149_device_start_failures`), so a repaired device takes work again once its failures leave the window, and
+the hub's textfile reports it per device (`agent_hub_device_start_failures`, alert `agent-hub-device-start-failing`,
+`08-monitoring.md`). **The platform's next attempt after a failed start goes to another device**: the attempt of
+ADR-371 (`session.recovery_of`, main sessions only) whose failed session had one of those causes before it ever worked
+avoids that session's device - it is left out of the devices points (1)-(8) found eligible over all candidates while
+another of them remains, so avoiding never makes a strained or failing device eligible - and takes it again only when
+none remains (`core.choose(avoid=...)`; the log line ends with `avoided=<device>`). A work VM whose start failed is
+requested again on the session's own device, and a child session whose start failed gets no attempt elsewhere (KONZEPT
+part D, row E-78). The targets of ADR-631 (a move, a child, a
 handed run) are judged without point (7): their own room test decides. The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
 6500 ms, a new VM with `pool_ready > 0` 3000 ms else 8000 ms.

@@ -214,7 +214,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
     vms = _vms(connection, wg_id)
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
-    failed = health.failures(connection, now) if found else {}
+    failed = health.failures(connection, now, [str(row[0]) for row in found])
     return [
         Candidate(
             device_id=str(row[0]),

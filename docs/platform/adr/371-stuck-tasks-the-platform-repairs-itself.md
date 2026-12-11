@@ -262,18 +262,24 @@ smallest ID, so mostly on the device it had just failed on.
 
 ### Decision
 - The attempt of section 1 whose failed session ended with a start cause (`vm_start_failed`, `sandbox_failed`,
-  `agent_start_failed`, `guest_unreachable`, `vm_set_aside`) before it ever worked avoids that session's device
-  while another device is eligible (`agent_hub.scheduler.health.avoided`, `core.choose(avoid=...)`, the log line ends
-  with `avoided=<device>`); with no other eligible device it takes the same device again rather than waiting.
-- A device with three or more such start failures (and failed work VM starts, `workvm_unavailable`) in the last 30
-  minutes takes no new session while another eligible device has fewer (`03-api.md` §4.6.2 point 8); the hub's
-  textfile reports the count per device and the alert `agent-hub-device-start-failing` names the device.
-- Nothing is stored: the counts come from the session and operation rows, and a repaired device takes work again once
-  its failures leave the window.
+  `agent_start_failed`, `guest_unreachable`, `vm_set_aside`) before it ever worked avoids that session's device: it
+  is left out of the devices the whole judgment found eligible while another of them remains, so avoiding never makes
+  a strained or failing device eligible (`agent_hub.scheduler.health.avoided`, `core.choose(avoid=...)`, the log line
+  ends with `avoided=<device>`); with no other eligible device it takes the same device again rather than waiting.
+- A device with three or more sessions whose start failed (a start cause before they worked, or a work VM request
+  that failed `workvm_unavailable`; each session once) in the last 30 minutes takes no new session while another
+  eligible device has fewer (`03-api.md` §4.6.2 point 8); the hub's textfile reports the count per device and the
+  alert `agent-hub-device-start-failing` names the device. It complements the runner's own
+  `agent-runner-vm-start-failed`, which fires on any failed VM start of a device; the new count is what the scheduler
+  excludes a device on.
+- Nothing is stored: the counts come from the session and operation rows (partial indexes, migration
+  `20261211210149_device_start_failures`), and a repaired device takes work again once its failures leave the window.
 
 ### Consequences
 - An attempt after a start that failed on a disturbed device starts on another eligible device instead of waiting for
   the same device to recover.
+- Still open (KONZEPT part D, row E-78): a work VM whose start failed is requested again on the session's own device,
+  and a child session whose start failed gets no attempt on another device (section 1 covers main sessions only).
 - No contract change: the log line and the textfile are internal.
 
 ## Alternatives

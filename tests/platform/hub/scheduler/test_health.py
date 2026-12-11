@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.capacity import room
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import NoPlacement, Placement, choose
 from agent_hub.scheduler.reschedule import reschedule
@@ -17,7 +18,7 @@ from agent_hub.storage.sizes import Sizes
 from agent_hub.storage.textfile import render
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.failover.test_sweep import operation
-from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.scheduler.test_core import NOW, A, B, C, dev
 from tests.platform.hub.tasks.support import CAPACITY, Desk
 
@@ -49,6 +50,39 @@ def test_avoiding_a_device_that_is_not_the_choice_changes_nothing() -> None:
     assert isinstance(plain, Placement)
     assert isinstance(avoided, Placement)
     assert (avoided.device_id, avoided.detail) == (plain.device_id, plain.detail)
+
+
+def test_avoiding_a_device_never_makes_a_failing_one_eligible() -> None:
+    """The whole judgment first: B keeps failing, so A - the avoided device - is the only eligible one and takes the
+    attempt again; B stays named `failing(5)`."""
+    found = choose([dev(A, load=10, start_failures=1), dev(B, load=60, start_failures=5)], now=NOW, avoid=A)
+    assert isinstance(found, Placement)
+    assert found.device_id == A
+    assert "avoided=" not in found.detail
+    assert f"{B}:failing(5)" in found.detail
+
+
+def test_avoiding_a_device_never_makes_a_strained_one_eligible() -> None:
+    """B has no free slot and no ready pool VM (strained `slots`) while A has room: A takes the attempt again."""
+    found = choose([dev(A, load=10), dev(B, load=5, vm="running", free=0, pool=0)], now=NOW, avoid=A)
+    assert isinstance(found, Placement)
+    assert found.device_id == A
+    assert "avoided=" not in found.detail
+    assert f"{B}:strained(" in found.detail
+
+
+def test_the_avoided_device_is_left_out_of_the_order_only() -> None:
+    """Three eligible devices: the avoided one with the lowest score is left out, the others keep their order."""
+    found = choose([dev(A, load=10), dev(B, load=40), dev(C, load=30)], now=NOW, avoid=A)
+    assert isinstance(found, Placement)
+    assert found.device_id == C
+    assert f"candidates={C}:30,{B}:40 " in found.detail
+
+
+def test_the_targets_of_moves_and_children_skip_a_failing_device_too() -> None:
+    """`capacity.room.eligible` judges without point 7 but with point 8."""
+    found = room.eligible([dev(A, load=10, start_failures=health.FAILING_THRESHOLD), dev(B, load=60)], NOW)
+    assert [item.device_id for item, _fit in found] == [B]
 
 
 def test_a_failing_device_takes_no_new_work_while_another_can() -> None:
@@ -203,22 +237,63 @@ def test_only_starts_that_failed_count(two: Desk) -> None:
         assert health.avoided(connection, attempt_of(two, offline)) is None
 
 
-def test_a_failed_work_vm_start_counts_for_the_device_of_its_session(two: Desk) -> None:
+def failed_request(desk: Desk, task: str, session: str, code: str = health.WORKVM_START_FAILED) -> str:
+    found = operation(desk, task, session, "workvm.request", "failed")
+    desk.execute(
+        "UPDATE hub.operation SET error_code = %s, finished_at = %s WHERE id = %s", code, desk.hub.clock(), found
+    )
+    return found
+
+
+def test_a_failed_work_vm_start_counts_for_the_device_of_the_operation(two: Desk) -> None:
+    """The operation's own device counts (not where its session is now), once per session: a session that asks three
+    times while work VMs are not ready there counts once; another error code does not count."""
     task, session = two.started()
     device = str(two.session(session)["device_id"])
-    found = operation(two, task, session, "workvm.request", "failed")
+    failed_request(two, task, session, "params_invalid")
+    assert counts(two) == {}
+    for _ in range(3):
+        failed_request(two, task, session)
+    assert counts(two) == {device: 1}
+    # a second session with a failed request there counts as a second one
+    task2, session2 = two.started()
+    on = str(two.session(session2)["device_id"])
+    failed_request(two, task2, session2)
+    assert counts(two) == ({device: 2} if on == device else {device: 1, on: 1})
+    # the operation names the device it ran on: the count follows it, not the session's row
+    elsewhere = other(two, device).id
+    two.execute("UPDATE hub.operation SET device_id = %s WHERE session_id = %s", elsewhere, session)
+    assert counts(two)[elsewhere] >= 1
+    with two.hub.pool.connection() as connection:
+        assert health.failures(connection, two.hub.clock(), [device]) == ({device: 1} if on == device else {})
+        assert health.failures(connection, two.hub.clock(), []) == {}
+
+
+def test_a_session_whose_start_and_work_vm_failed_counts_once(two: Desk) -> None:
+    task, session = two.started()
+    device = str(two.session(session)["device_id"])
+    failed_request(two, task, session)
+    two.walk(session, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", device=device_actor(two, device))
+    two.transition(session, "failed", "agent_start_failed", device=device_actor(two, device))
+    assert counts(two) == {device: 1}
+
+
+def test_a_child_session_whose_start_failed_counts(two: Desk) -> None:
+    """03-api.md section 4.6.2 point 8: main or child sessions."""
+    _task, main = two.started()
+    device = str(two.session(main)["device_id"])
+    actor = device_actor(two, device)
+    two.walk(main, "vm_assigning", "prompt_delivering", "working", device=actor)
+    child = new_id()
     two.execute(
-        "UPDATE hub.operation SET error_code = %s, finished_at = %s WHERE id = %s",
-        health.WORKVM_START_FAILED,
-        two.hub.clock(),
-        found,
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, parent_session_id, state,"
+        " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 1, id, 'suspended', created_at"
+        " FROM hub.session WHERE id = %s",
+        child,
+        main,
     )
-    refused = operation(two, task, session, "workvm.request", "failed")
-    two.execute(
-        "UPDATE hub.operation SET error_code = 'params_invalid', finished_at = %s WHERE id = %s",
-        two.hub.clock(),
-        refused,
-    )
+    two.transition(child, "resuming", device=actor)
+    two.transition(child, "failed", "sandbox_failed", device=actor)
     assert counts(two) == {device: 1}
 
 

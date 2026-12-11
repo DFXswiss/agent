@@ -50,8 +50,9 @@ that fails one point is no candidate, whatever its score:
    eligible, so a workgroup with one device is never stopped by it. Judged with and without `strain`.
 
 **An attempt after a start failure goes elsewhere** (`choose(avoid=...)`, `agent_hub.scheduler.health.avoided`): the
-device the failed start was on is left out while another candidate is eligible, and the placement log names it
-(`avoided=<device>`); without another eligible device it is judged as always.
+device the failed start was on is left out of the devices the whole judgment (points 1-8 over all candidates) found
+eligible while another one of them remains, and the placement log names it (`avoided=<device>`); without another
+eligible device it is judged as always. Avoiding a device never makes a strained or failing one eligible.
 
 Nothing eligible: `device_offline` without an online device; `credit_exhausted` when an online device was skipped for
 the credit (the task waits and is placed once credit is added); `load_unknown` when the online devices with the keys
@@ -610,15 +611,18 @@ def choose(
 ) -> Decision:
     """The placement of a new session at the hub's time `now` (module docstring): the eligible device with the lowest
     stored score, the smallest device ID among equal scores; `avoid`: a device the session's failed start was on,
-    left out while another candidate is eligible (module docstring)."""
+    left out of the devices the whole judgment found eligible while another one is (module docstring): points 7 and
+    8 are judged over all candidates first, so avoiding a device never makes a strained or failing one eligible."""
     items = list(candidates)
-    if avoid is not None:
-        rest = [item for item in items if item.device_id != avoid]
-        if len(rest) < len(items) and judge(rest, now, strain=True).eligible:
-            found = choose(rest, now=now, pinned=pinned)
-            return replace(found, detail=f"{found.detail} avoided={avoid}")
     judged = judge(items, now, strain=True)
     if not judged.eligible:
         return NoPlacement(_reason(items, now, pinned=pinned), detail=_not_eligible(judged))
+    note = ""
+    rest = tuple(row for row in judged.eligible if row[1].device_id != avoid)
+    if avoid is not None and rest and len(rest) < len(judged.eligible):
+        judged = replace(judged, eligible=rest)
+        note = f" avoided={avoid}"
     _score, item, fit = judged.eligible[0]
-    return Placement(device_id=item.device_id, estimate_ms=item.estimate_ms(fit), detail=_placed(judged, pinned=pinned))
+    return Placement(
+        device_id=item.device_id, estimate_ms=item.estimate_ms(fit), detail=_placed(judged, pinned=pinned) + note
+    )

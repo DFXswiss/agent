@@ -4,10 +4,10 @@ The hub counts what failed to *start* on a device - not what a session or a job 
 
 - **sessions** that ended `failed` with a start cause (`START_CAUSES`: the VM, the sandbox, the agent or the guest
   did not come up, or the runner set the VM aside) before they ever worked (`first_working_at` NULL);
-- **work VM starts**: `workvm.request` operations of a session on the device that ended `failed` with
-  `workvm_unavailable` (the runner could not start the VM).
+- **work VM starts**: sessions with a `workvm.request` operation on the device that ended `failed` with
+  `workvm_unavailable` (the runner could not start the VM, or work VMs are not enabled or not ready there).
 
-`START_WINDOW_SECONDS` back from the hub's clock. Two consequences:
+`START_WINDOW_SECONDS` back from the hub's clock, each session at most once. Two consequences:
 
 1. **The next attempt goes elsewhere** (`avoided`): the platform's attempt after a start failure
    (`agent_hub.sessions.recovery`, `session.recovery_of` with a cause of `START_CAUSES`) avoids the device the failed
@@ -23,6 +23,7 @@ The hub counts what failed to *start* on a device - not what a session or a job 
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -41,13 +42,19 @@ FAILING_THRESHOLD = 3
 """Start failures in the window from which a device takes no new work while another device is eligible."""
 
 FAILURES_SQL = (
-    "(SELECT count(*) FROM hub.session f WHERE f.device_id = {device} AND f.state = 'failed'"
-    " AND f.state_reason = ANY(%(start_causes)s) AND f.first_working_at IS NULL AND f.ended_at >= %(start_since)s)"
-    " + (SELECT count(*) FROM hub.operation o JOIN hub.session os ON os.id = o.session_id"
-    " WHERE os.device_id = {device} AND o.type = 'workvm.request' AND o.state = 'failed'"
-    " AND o.error_code = %(workvm_failed)s AND o.finished_at >= %(start_since)s)"
+    "SELECT device_id::text, count(*) FROM ("
+    " SELECT f.device_id, f.id FROM hub.session f WHERE f.state = 'failed' AND f.first_working_at IS NULL"
+    " AND f.device_id IS NOT NULL"
+    " AND f.ended_at >= %(start_since)s AND f.state_reason = ANY(%(start_causes)s) AND {sessions}"
+    " UNION"
+    " SELECT o.device_id, o.session_id FROM hub.operation o WHERE o.type = 'workvm.request' AND o.state = 'failed'"
+    " AND o.error_code = %(workvm_failed)s AND o.finished_at >= %(start_since)s AND {operations}"
+    ") failed GROUP BY device_id ORDER BY device_id"
 )
-"""SQL of the start failures of the device `{device}` (a column expression) in the window; with `params`."""
+"""SQL of the start failures per device in the window (the partial indexes of migration
+`20261211210149_device_start_failures`): one per session - a session whose start failed and whose work VM requests
+failed too, or that asked for a work VM several times, counts once (`UNION` of device and session), since the runner
+answers `workvm_unavailable` also while work VMs are not enabled or not ready and the session asks again later."""
 
 
 def params(now: datetime) -> dict[str, Any]:
@@ -59,14 +66,20 @@ def params(now: datetime) -> dict[str, Any]:
     }
 
 
-def failures(connection: Connection, now: datetime) -> dict[str, int]:
-    """The devices with at least one start failure in the window and their counts, by device ID."""
-    rows = connection.execute(
-        "SELECT d.id::text, " + FAILURES_SQL.format(device="d.id") + " AS n FROM hub.device d"
-        " WHERE d.state <> 'removed' ORDER BY d.id",
-        params(now),
-    ).fetchall()
-    return {str(row[0]): int(row[1]) for row in rows if int(row[1]) > 0}
+def failures(connection: Connection, now: datetime, devices: Collection[str] | None = None) -> dict[str, int]:
+    """The devices with at least one start failure in the window and their counts, by device ID: of `devices` (the
+    candidates of a placement), or of every device (the textfile)."""
+    found = params(now)
+    if devices is None:
+        query = FAILURES_SQL.format(sessions="TRUE", operations="TRUE")
+    else:
+        if not devices:
+            return {}
+        query = FAILURES_SQL.format(
+            sessions="f.device_id = ANY(%(devices)s::uuid[])", operations="o.device_id = ANY(%(devices)s::uuid[])"
+        )
+        found["devices"] = sorted(devices)
+    return {str(row[0]): int(row[1]) for row in connection.execute(query, found).fetchall()}
 
 
 def avoided(connection: Connection, session_id: UUID | str) -> str | None:
