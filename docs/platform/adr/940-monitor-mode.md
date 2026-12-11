@@ -1,0 +1,309 @@
+# ADR-940: The working mode `monitor` – a check script of the task runs on the hub's schedule without a model, only a new hit wakes the session, and the hosted orchestrator carries hits and questions over Telegram
+
+Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the hub) with this ADR
+
+- [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-69](../KONZEPT.md#e-69), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§10 Punkt 3](../KONZEPT.md#k-10-b3)
+- Deviates from DESIGN.md: no
+- Summary: A new working mode `monitor` (ADR-098) for long-running watchers. The session writes a check script once and publishes it (`monitor.set_check`, versioned and sealed at the hub). The hub decides when each run is due (default every 3 min, at least 1 min). The device runs the check in the task's main-session VM, without a model, as an account with no network whose only door is `dfx.debug` and `loki.query`; these go through the session's ordinary operation pipeline. The device reports the hits as digests only. The hub decides which hits are new, changed or cleared and wakes the session only for those: it resumes or restarts the session, and the device writes the hits into the platform prompt. The hub also holds the brakes (a degraded monitor, a cap on wake-ups per hour, a daily cost cap, pause and resume) and the monitor of the monitors (a push when no run succeeded for three intervals). The owner's hosted orchestrator gets every monitor report, and every question the user asks it, as a platform notice and relays it, so Telegram works both ways through the existing channel of ADR-706
+
+## Context
+
+- Two monitoring tasks run today as ordinary tasks: a watcher of the API's mail delivery (`loki.query`) and a watcher of
+  liquidity and payouts (`dfx.debug` and `loki.query`). Each loops inside its session: it waits in the work VM, then
+  sends a fixed set of queries, and it ends a turn with `result: ❗ …` on a finding. A turn ends when the session's
+  runtime is used up. After that nothing continues until someone writes "weiter". Today a shell loop in the user's local
+  session does that (`agent-platform task wait`, then `task prompt "weiter"`). When that session closes, the monitors
+  stop. The model reads empty results around the clock and is paid for each of them.
+- The owner's order (2026-12-11, summarized): a task type `monitor` whose recurring, simple checks run as a script on
+  the platform's schedule, without a session and without tokens; only a hit wakes the session with the hit as its
+  prompt; the session analyses, reports with `result: ❗ …` and may adjust the script; the platform keeps monitors alive
+  by itself; brakes against storms and costs; a monitor of the monitors; the hits reach the user over Telegram and the
+  user can talk to a monitor from the Telegram chat (ask, acknowledge or mute a hit, pause or resume, give an
+  instruction), routed by the orchestrator, with no second bot or channel.
+- What exists and is built on:
+  - working modes with their record, their ways of choice and the wake of a session by a platform prompt
+    ([ADR-098](098-working-modes.md), `agent_runner.modes.drivers`: the wake path with the cause `mode`);
+  - the read operations `dfx.debug` ([ADR-110](110-dfx-debug-queries-by-the-platform.md)) and `loki.query`
+    ([ADR-775](775-production-logs-through-the-hub.md)) with their rights checks, releases, limits and audit;
+  - the hosted orchestrator ([ADR-320](320-hosted-orchestrator.md), [ADR-763](763-one-hosted-orchestrator-per-user.md))
+    and its Telegram channel ([ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md),
+    [ADR-835](835-telegram-voice-messages-and-files.md));
+  - in-app notifications and web push ([ADR-020](020-notifications-in-app-and-session-pings.md),
+    [ADR-456](456-installable-web-app-with-push-notifications.md)).
+- Rules that shape the design:
+  - [E-76](../KONZEPT.md#e-76) / [ADR-820](820-a-device-decides-nothing.md): a device decides nothing (no schedule, no
+    threshold, no admission of its own). The hub decides and the device executes and reports.
+  - [§5 Punkt 2](../KONZEPT.md#k-5-b2): the hub sees no content. The check script, its state and the hits are content.
+  - [E-62](../KONZEPT.md#e-62) / [ADR-538](538-a-runner-is-only-hardware.md): nothing new holds a credential on a
+    runner device.
+  - [E-66](../KONZEPT.md#e-66): the hub deletes nothing it received.
+  - ADR-098 §4: drivers run no repository code on the device. A check script is no repository code. It is the
+    session's own content and runs where the session's own commands run: in the session's VM, never on the device.
+
+## Decision
+
+### 1. A working mode, chosen like every other
+
+- Catalogue entry `monitor` (`contracts/modes/monitor.json`, not a test mode). Its operations are `monitor.set_check`,
+  `monitor.result`, `monitor.mute` and `monitor.configure` (§8), and its brief is the harness section "Working mode:
+  monitor". It needs no other mode and no access of ADR-098 §7. The data reads of a check are the session's own
+  operations `dfx.debug` and `loki.query`, with their own releases.
+- It is chosen like every mode (ADR-098 §3): in the web, with `agent-platform task create --mode monitor` (shorthand
+  `--monitor [INTERVAL]`, which also sets the interval of §2), or by a sentence of the instruction ("als Monitor",
+  "run this as a monitor") through `task.mode`. It is never on by default.
+- A task with the mode is a **monitor**. It keeps its task, its chat and its history. The hub keeps one monitor record
+  per task (`hub.monitor`, §9) from the first time the mode is switched on. Switching the mode off stops every run at
+  once and keeps the record (E-66).
+
+### 2. The check script
+
+- The session writes the check once in its workspace, for example `monitor/check.py`. It publishes the check with
+  `monitor.set_check {path, interpreter?}`. The interpreter is `python3` (the default), `node` or `bash`, whichever the
+  golden carries. The guest reads the file, at most 256 KiB, and seals it under the task's workgroup key together with
+  the monitor's **key salt** (32 random bytes drawn at the first `set_check` and carried into every later version,
+  §5). The hub stores it as the next version of `hub.monitor_check` (§9) and audits `monitor.check_set` with the
+  version, the size and the SHA-256 of the sealed body. The hub never sees the script. Every version stays readable,
+  and the chat shows a notice line "check version N published". Changing the check is recorded in the task's history.
+- **Contract of a run** (`contracts/monitor/run.json`):
+  - **Input**, as a JSON object on stdin: `{run_id, task_id, started_at, last_ok_at|null, state}`, where `state` is the
+    `state` the previous successful run returned, else `null`.
+  - **Door to the platform**: a Unix socket whose path is in `AGENT_MONITOR_SOCKET`, speaking one JSON request per
+    line, `{"type": "dfx.debug" | "loki.query", "params": {…}}`. The answer is `{"ok": true, "result": …}` or
+    `{"ok": false, "code", "message"}`, exactly as a session gets them. A small helper `agent_monitor.py` in the golden
+    wraps it.
+  - **Output**, as one JSON object on stdout:
+    `{"hits": [{"key", "severity": "info" | "warn" | "critical", "text", "data"?}], "state"?, "note"?}`. An empty
+    `hits` list means ok. Bounds: at most 50 hits; `key` at most 200 characters; `text` at most 500; `data` at most
+    8 KiB of JSON; `state` at most 256 KiB of JSON; `note` at most 500 characters.
+  - **Anything else is an error of the run**: a non-zero exit, output that is no such object, a bound broken, or the
+    time limit (§3) passed.
+- The bounds are those of the contract. The guest checks them. They are no choice of the device's own (ADR-820 §3: a
+  format check of a contract).
+
+### 3. The hub's schedule, the device's run
+
+- **Interval** (`hub.monitor.interval_s`): default 180 s, at least 60 s, at most 86 400 s. A person sets it
+  (`PUT /v1/tasks/{task}/monitor`, §8), and so does the session (`monitor.configure`). The time limit of a run is
+  min(interval / 2, 120 s).
+- **The hub decides when a run is due**: a monitor that is `running`, whose mode is on and whose check has a version is
+  due at `last_started_at + interval`. A run is ordered while its task's main session is live on a device. The section
+  `monitor` of `GET /v1/device/state` lists for the device the runs it is to execute:
+  `{task_id, run_id, check_version, due_at, timeout_s}`. The run is a row of `hub.monitor_run` in the state `ordered`,
+  with its ID drawn by the hub. While the task has no live main session (it ended, for example because its runtime was
+  used up), the hub places the task's main session again through the ordinary path of a resumed task (Idee 40,
+  [ADR-072](072-session-context-resume.md)), with the start reason `monitor` and no prompt. A run waits until the
+  session is live. The platform therefore keeps a monitor alive by itself. Nobody has to write "weiter".
+- **The device executes a run** (P2): it resumes the session's VM if it is suspended, but never the model's turn. It
+  hands the guest the sealed check version and the sealed state of the last successful run, and the guest opens both
+  (§5). The guest runs the check as the account `agent-monitor`: no network, no workspace, an empty temporary
+  directory, the cgroup bounds of a work VM command, and the time limit of the order. Each request on the socket
+  becomes an operation of the task's main session (acting user: the person who chose the mode, for the audit only,
+  ADR-636) and goes through the ordinary pipeline. That pipeline is the hub's checks, the releases of `dfx.debug` and
+  `loki.query`, their limits per minute and per day, the Anthropic rule of `loki.query` and the audit. A run gets
+  exactly what the session would get. Any other type is refused on the socket (`rights_denied`) before it becomes an
+  operation. Afterwards the VM is suspended again as the hub's pause of an idle session says.
+- **The device reports a run** (`PUT /v1/device/tasks/{task}/monitor/runs/{run}`, P1):
+  `{outcome: "ok" | "error" | "timeout", error_code?, started_at, ended_at, hits: [{digest, fingerprint, severity}],
+  operations: n, result_sealed, state_sealed?}`. The sealed result holds the hits as the check wrote them and the note.
+  The sealed state is the new state, sealed under the workgroup key. The hub stores both and reads neither (§9). It
+  keeps the run ordered until a report arrives. A run that is not reported within its time limit plus 60 s counts as
+  `timeout` (the device was lost).
+
+### 4. New, changed, cleared: the hub's decision
+
+For each reported hit the hub compares its `digest` with the monitor's hits that are open (`hub.monitor_hit`):
+
+- **New**: no open hit with that digest, and no mute of it. The hit opens and wakes the session.
+- **Changed**: an open hit whose `fingerprint` or `severity` changed, unless the hit is acknowledged. It wakes the
+  session.
+- **Known**: open, unchanged (or acknowledged). It does not wake again.
+- **Cleared**: an open hit that a **successful** run no longer reports. It closes and wakes the session once, which
+  reports the clear without ❗.
+- A hit of severity `info` opens and clears like every other but never wakes the session. The task page shows it.
+- A run with `error` or `timeout` changes no hit: a broken check clears nothing.
+- A muted digest (`monitor.mute`, §8) is recorded and never wakes until its mute ends. The mute is carried into a new
+  opening of the same digest.
+
+The hub batches into one **wake order** everything that wakes from one run (new, changed, cleared).
+The wake order names the run. The device of the task's main session delivers it through the existing wake of working
+modes (ADR-098 §4, cause `mode`; resumed or placed again as in §3). The device opens the run's sealed result, so the
+**hits are the prompt**: the platform sentence names the run, then lists for each hit its class (new, changed,
+cleared), severity, key and text. It ends with the rule of the brief (§10). The data of the hits and the note are read
+with `monitor.result {run_id}`. The prompt is the platform's, not a person's (`instruction from: the platform (not a
+person)`).
+
+### 5. What the hub sees
+
+- The hub sees no content of a check (§5 Punkt 2). The script, the state, the hit keys, texts and data and the note
+  stay sealed under the workgroup key, or in the VM.
+- The hub decides on **digests**: `digest = b64u(HMAC-SHA-256(salt, "monitor-key\0" ‖ key))` and
+  `fingerprint = b64u(HMAC-SHA-256(salt, "monitor-hit\0" ‖ key ‖ "\0" ‖ severity ‖ "\0" ‖ text))`. The `salt` lives
+  only in the sealed check (§2), so a reader of the hub cannot test a guessed key (for example a transaction ID)
+  against the digests. The guest computes both. The device carries them.
+- Plaintext at the hub, classified in [04-crypto.md](../spec/04-crypto.md) §7: the interval and the bounds, states,
+  times, counters, digests, fingerprints, severities, the sizes and hashes of sealed versions, error codes, the number
+  of operations of a run, the cost figures of §6.
+
+### 6. Brakes
+
+All of them are the hub's (E-76). Each one changes the monitor's `state` and sends **one** notice (§7), never one per
+run:
+
+- **Degraded**: a run ended `error` or `timeout`. The monitor becomes `degraded` and the session is woken once with
+  the error code (the session may fix the check). Runs go on at the interval. Each further failed run counts but sends
+  nothing. The first successful run makes the monitor `running` again and sends one notice "recovered".
+- **Wake cap**: more than `wakes_per_hour` wakes (default 6, a setting of persons, at least 1, at most 60) within one
+  hour pause the monitor (`paused`, reason `wake_cap`). Runs stop until a person resumes it.
+- **Daily cost cap**: when the cost the hub records for the task's sessions on the UTC day
+  ([ADR-062](062-prepaid-credit-and-usage-billing.md), the usage the hub already counts) reaches
+  `daily_cost_cap_micro_usd` (default 10 USD, a setting of persons), the monitor pauses (reason `cost_cap`). It
+  resumes by itself at 00:00 UTC unless a person paused it as well. The runs themselves cost no tokens. The cap bounds
+  the wakes.
+- **Pause and resume by a person** (`paused`, reason `person`): `PUT /v1/tasks/{task}/monitor {paused}` and
+  `agent-platform task pause|resume --task ID`. A paused monitor orders no run and no wake. Open hits stay open.
+  Resume orders the next run at once.
+- Switching the mode off or closing the task ends the monitor (`off`). A closed task is never placed again for a run.
+
+### 7. Notices to the owner, the monitor of the monitors, and Telegram
+
+- **Notices**: each brake of §6 and each stale monitor (below) writes an in-app notification of the kind
+  `monitor.alert` for the task's owner, with `ref` = `<reason>:<task>` and no content. Web push carries it as every
+  notification (ADR-456). The same event is handed to the owner's hosted orchestrator (below).
+- **Monitor of the monitors**: a job of the hub (`monitor.sweep`, every 60 s) finds every monitor that is `running` or
+  `degraded` whose last successful run is older than max(3 × interval, 600 s), or that has never succeeded that long
+  after it was switched on. It marks the monitor `stale` with one notice. A successful run ends `stale` with one
+  notice "recovered". That covers a lost device, a session that cannot be placed and a broken pipeline alike.
+- **To the hosted orchestrator** (Telegram both ways, building on ADR-706, ADR-320 and ADR-763, with no second bot or
+  channel):
+  - The hub hands the owner's hosted orchestrator a **platform notice** for these events: a brake, `stale` or
+    `recovered`; and the end of a turn of a monitor's main session that a wake started, or that the orchestrator's own
+    prompt started. The notice is delivered as a platform prompt of the orchestrator's session (cause `monitor`), by
+    the device that serves it, resumed as the Telegram inbound resumes it (ADR-706 §4). It carries no content, only
+    the monitor's task number and the event, for example: "Monitor task #1249 ended a turn after a wake; read its last
+    answer (`agent-platform task show`) and pass it on to the user." The orchestrator reads the answer through its
+    ordinary reads and writes it into its chat. The mirror of ADR-706 §5 sends every assistant text of the
+    orchestrator to the linked Telegram chats, so the ❗ of a monitor reaches the user's Telegram exactly as the
+    orchestrator writes it. A monitor whose owner has no hosted orchestrator, or none that runs, still gets the in-app
+    notification and the web push, and the notice waits as every platform prompt waits for its session.
+  - **From Telegram to a monitor**: a text of a linked account is a prompt of the orchestrator (ADR-706 §4). The
+    orchestrator routes it with the tools it already has. A question or an instruction ("status #1249?", "why did
+    147851 hang?", "also watch X") becomes `agent-platform task prompt` to the monitor's task. The monitor's answer
+    comes back by the turn-end notice above and goes to the same chats. Pause and resume become
+    `agent-platform task pause|resume`. Acknowledging or muting a hit becomes a prompt to the monitor, whose session
+    requests `monitor.mute` (§8): only the session can turn a key into its digest. `agent-platform monitor list` and
+    `task show` give the monitor's state without waking it, so "status #1249?" needs no wake.
+  - The orchestrator gains **no working permission**. The one route it gets is pause/resume, and it is an
+    orchestration write like stopping a session. It joins `ORCHESTRATION_WRITES`. The notices are prompts of the
+    platform, not instructions of a person. ADR-706 §8 (no send tool, no added permission) holds.
+
+### 8. Operations and routes
+
+| Kind | Name | Who | What |
+|---|---|---|---|
+| operation (`write`) | `monitor.set_check {path, interpreter?}` | the session | publishes the next check version (§2) |
+| operation (`read`) | `monitor.result {run_id}` | the session | the sealed result of a run of its task, opened: hits with data and note, outcome, error |
+| operation (`write`) | `monitor.mute {key, hours?, ack?}` | the session | mutes a hit's digest for `hours` (default: until it clears), or acknowledges it (`ack: true`: no wake for a change) |
+| operation (`write`) | `monitor.configure {interval_s}` | the session | sets the interval (§3), never a brake |
+| route | `GET /v1/tasks/{task}/monitor` | `task:read` | state, reason, interval, bounds, last run, last success, last hit, open hits (digest, severity, opened_at), wakes in the last hour, cost of the day, check version |
+| route | `PUT /v1/tasks/{task}/monitor` | `wg:write` | `{paused?, interval_s?, wakes_per_hour?, daily_cost_cap_micro_usd?}`; audited `monitor.update` |
+| route | `GET /v1/monitors` | `user` | the monitors of the tasks the user may read, newest first, each with the fields of the task page's overview |
+| device route | `PUT /v1/device/tasks/{task}/monitor/runs/{run}` | `device:wg` | the report of a run (§3); answers the wake order if any; audited `monitor.run` |
+| device route | `PUT /v1/device/tasks/{task}/monitor/wakes/{wake}` | `device:wg` | the wake was delivered; audited `monitor.delivered` |
+| device route (P2) | `PUT /v1/device/tasks/{task}/monitor/check` | `device:wg` | the outcome of an executing `monitor.set_check` with the sealed version |
+| device route (P2) | `GET /v1/device/tasks/{task}/monitor/check/{version}` | `device:wg` | a sealed check version for a run |
+| device route (P2) | `GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed` | `device:wg` | a run's sealed result and state |
+| device state | section `monitor` | – | runs to execute and wake orders (P1); orchestrator notices to deliver (P3) |
+
+The agent tool adds `task create --monitor [INTERVAL]`, `task pause|resume --task ID` and `monitor list|show --task ID`,
+with rows in `agent-parity.md`. The web shows the monitor's state, last run, last hit and open hits on the task page,
+and the task list shows a chip with the state. The page "Monitors" is the full list on request ([ADR-796](796-calm-pages.md)).
+
+### 9. Records (hub migration of P1)
+
+- `hub.monitor (task_id PK, state running|degraded|stale|paused|off, reason, interval_s, wakes_per_hour,
+  daily_cost_cap_micro_usd, check_version, last_started_at, last_ok_at, last_hit_at, last_error_code, paused_by,
+  state_at, created_at, updated_at)`.
+- `hub.monitor_check (task_id, version, sealed, sha256, size, set_by_session, set_at)`. Every version is kept.
+- `hub.monitor_run (id, task_id, device_id, check_version, state ordered|ok|error|timeout, error_code, ordered_at,
+  started_at, ended_at, operations, hits, woke, result_sealed, state_sealed)`. Every run is kept (E-66). The size is
+  bounded by the interval (at most 1440 rows per monitor and day, a few hundred bytes each without hits).
+- `hub.monitor_hit (task_id, digest, fingerprint, severity, state open|cleared, opened_run, cleared_run, opened_at,
+  cleared_at, acked, muted_until)`. A cleared hit keeps its row. A new opening is a new row.
+- `hub.monitor_wake (id, task_id, run_id, kind hits|degraded, new_hits, changed_hits, cleared_hits, ordered_at,
+  delivered_at, delivered_by)`; P3 adds `hub.monitor_notice (id, task_id, owner_id, event, ordered_at,
+  delivered_at)`.
+- Audit: `monitor.update`, `monitor.state` (each change of the state with its reason and the state it replaced),
+  `monitor.wake`, `monitor.run` and `monitor.delivered`; P2 adds `monitor.check_set`.
+
+### 10. The brief (harness section "Working mode: monitor")
+
+A session of a monitor:
+
+- writes and publishes the check (`monitor.set_check`) instead of looping, and never waits or sleeps in a loop;
+- answers a wake by analysing the hits it names (with `monitor.result`, `dfx.debug` and `loki.query` as needed). It
+  reports each new or changed hit once, ending with `result: ❗ …` when the user has to act or know at once, and each
+  cleared hit once without ❗;
+- fixes the check when a hit is a false alarm or the check failed, and publishes the next version;
+- mutes or acknowledges a hit when the user asks for it;
+- ends its turn. The platform wakes it again.
+
+### 11. Build packages
+
+| Package | Content | Needs |
+|---|---|---|
+| P1 (this pull request) | ADR; the catalogue entry (test-only, `test: true`, until P2); hub migration; records; the hub's decisions (schedule, new/changed/cleared, wake orders, brakes, stale sweep, `monitor.alert`); the person routes, the run report and the wake delivery of §8; device state section `monitor`; contracts; harness brief; tests | – |
+| P2 | The four operations (contracts, classes, profiles) and their device routes; runner and guest: the run in the session VM (account `agent-monitor`, socket, bounds), sealing and opening, the report, the wake delivery with the hits as prompt, placing the main session for a run; the catalogue entry offered everywhere (`test: false`) | P1 |
+| P3 | Orchestrator: `hub.monitor_notice` and its delivery as platform prompts of the hosted orchestrator, `PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`, `task pause|resume`, `monitor list|show`, `task create --monitor`, the orchestrator guide's routing of monitor questions from Telegram | P1, P2 |
+| P4 | Web: the task page's monitor block, the chip in the task list, the page "Monitors", the text of `monitor.alert` | P1 |
+
+Until P2 the mode is offered only on hubs configured for tests. A monitor there records its settings and shows
+`running` without a check version, and the hub orders no run.
+
+## Migration of the two existing monitors
+
+After P1 to P3 are deployed (hub first, then runners and goldens), the user migrates each task. The order is a prompt
+to the task, which the session carries out:
+
+1. Mail-delivery watcher: "Nutze den Monitor-Modus, Intervall 5 min." The session switches the mode on (`task.mode`)
+   and turns its loop into `monitor/check.py`:
+   - the error query of both API containers and the relay query, each since `last_ok_at` (a bounded window);
+   - the rebuilt deferred queue kept in `state` (queue ID, arrival, last status; dropped after 4.5 h);
+   - the heartbeat (no line for 15 min) as hit `heartbeat`;
+   - the hourly count of deliveries in `state`, with hit `no-delivery` for three hours without one between 07 and
+     22 Europe/Zurich;
+   - the known noise of its brief as filters in the script.
+   The session publishes the check and ends its turn. Keys: the queue ID for a deferred mail, the cause for an
+   error class. Domains only, addresses masked, as its brief says.
+2. Liquidity and payout watcher: the same with interval 3 min. Its seven checks become queries of `check.py`, and the
+   known cases of its start brief become a list in the script. Keys: the purchase ID (`buy-<id>`), the payout ID
+   (`fiat_output-<id>`), the rule or action of a ping-pong (`pingpong-<action>`), the price rule (`price-<id>`). The
+   "always report from CHF 50 000" rule becomes a hit of severity `critical` per new payment, and its follow-up until
+   the payout becomes the same key with a new text, so the change wakes the session.
+3. The local `task wait` / `task prompt "weiter"` loop is stopped once both monitors show `running` with a successful
+   run.
+
+## Consequences
+
+- A monitor costs tokens only when something new happened. Between hits it costs only the VM's resume and suspend.
+- A broken check or a lost device is reported once, never as a storm. A monitor that goes silent is noticed within
+  three intervals.
+- New plaintext at the hub: the figures of §5. New sealed records at the hub: check versions, run results and states.
+- The orchestrator gets platform notices and one more orchestration write. Its permission is otherwise unchanged.
+
+## Alternatives considered
+
+- **A declarative check (queries plus thresholds) evaluated by the hub**: it cannot express the state the two watchers
+  keep (the rebuilt mail queue, ping-pong across orders), and it would put content (results) under a rule at the hub.
+- **A fresh VM per run** (as `test.run`): a boot every few minutes per monitor. Its operations would also belong to no
+  session, so the pipeline's checks, which are keyed to a session, would have to be rebuilt. The session VM already has
+  all of it.
+- **The script on the runner**: a device runs no session content and decides nothing (ADR-098 §4, E-76).
+- **A driver in the runner with its own schedule** (the frame of ADR-098 §4): the schedule and the thresholds are
+  decisions, and they belong to the hub (E-76, inventory package WP-12).
+- **A second Telegram bot for monitors**: refused by the order; the hosted orchestrator's channel is the one channel.
+
+## Open decisions named
+
+- The Telegram channel itself stays under ADR-706's open points: the owner's decision on E-57, and the open deviation
+  from E-62 (the bridge on a runner device until the central executor runs it). This ADR adds nothing to either. A
+  monitor's notices reach the user in-app and by web push whatever those decisions are.

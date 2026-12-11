@@ -5,6 +5,10 @@
     {
       "name": "test",
       "file": "modes/test.json"
+    },
+    {
+      "name": "monitor",
+      "file": "modes/monitor.json"
     }
   ]
 }

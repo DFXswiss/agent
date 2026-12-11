@@ -70,6 +70,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "vm_upgrade_version": lambda: OMIT,  # HOT-24: always provided by `vmswitch` (2: `checkpoint_impossible` known)
     "agent_profiles": lambda: OMIT,
     "task_modes": lambda: OMIT,
+    "monitor": lambda: OMIT,  # ADR-940: always provided by the monitor area (`agent_hub.monitor`)
     "restore_reports": lambda: OMIT,  # always provided by the sessions area (`agent_hub.contexts.start_failures`)
     "platform_join": lambda: OMIT,  # ADR-471: the organizations a platform device may still join
     "contexts": lambda: OMIT,  # ADR-111: the object limits; `size` of a chunk upload is accepted

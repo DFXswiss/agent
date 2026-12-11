@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/monitors-list.response.json",
+  "title": "GET /v1/monitors response",
+  "description": "the monitors of the tasks the user reads, the newest change first, at most 100 (ADR-940 section 8)",
+  "type": "object",
+  "properties": {
+    "monitors": {
+      "type": "array",
+      "items": {
+        "$ref": "../common.json#/$defs/monitor"
+      },
+      "maxItems": 100
+    }
+  },
+  "required": [
+    "monitors"
+  ],
+  "additionalProperties": false
+}
