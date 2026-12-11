@@ -66,6 +66,16 @@ NOT_RUNNING = (
     "\n\n"
     'Dein Orchestrator läuft nicht. Öffne im Web-Client die Seite "Orchestrator", um ihn wieder zu starten.'
 )
+NOT_CONNECTED = (
+    'Your orchestrator is not connected yet, so your message was not passed on. Open the page "Orchestrator" in the'
+    " web client once to connect it, then send your message again."
+    "\n\n"
+    "Dein Orchestrator ist noch nicht verbunden, deshalb wurde deine Nachricht nicht weitergegeben. Öffne im Web-Client"
+    ' einmal die Seite "Orchestrator", um ihn zu verbinden, und sende deine Nachricht dann noch einmal.'
+)
+"""The orchestrator's session runs or is paused, but no person connected its orchestrator (the request, the keys, the
+approval and the handover of the page "Orchestrator", ADR-082 section 6) and the hub names nothing on its way: only the
+orchestrator's tool signs a prompt, so no text can reach it until then (`inbound._not_connected`)."""
 NOTICE = (
     "This chat is linked to your orchestrator. Telegram bot chats are not end-to-end encrypted: do not send"
     " confidential content here."
@@ -133,6 +143,7 @@ ALL = (
     STATUS_STARTING,
     TEXT_ONLY,
     NOT_RUNNING,
+    NOT_CONNECTED,
     NOTICE,
     MAY_NOT_HAVE_ARRIVED,
     NOT_DELIVERED,
