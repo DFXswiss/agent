@@ -788,6 +788,7 @@ one records the exception and its reason in its amendment of this ADR.
     one exception: inside the part of a query the client evaluates, the client makes every day-dependent comparison,
     a function of the reader's day and a time value compared with a day alike, for the same time zone it sends to the
     hub (section 6; D-906-11, case 1).
+    *Why:* a day is a figure like any other (invariant 7), and a job has no reader whose day it could take.
 16. **A reader who cannot open the organization's sealed events sees no name sealed for the organization.** Today
     that is a support person, who reads the workgroup scope only and never holds the organization key
     ([ADR-096](096-support-release.md) §2, ADR-636 point 3). Nothing is released to such a reader for work
@@ -801,7 +802,6 @@ one records the exception and its reason in its amendment of this ADR.
     pages get no page of work management: this covers only where an existing support page names a task or shows its
     fields. *Why:* the organization key carries every name of the organization (ADR-096 §2), and a hub that held a
     name in clear would break zero knowledge.
-    *Why:* a day is a figure like any other (invariant 7), and a job has no reader whose day it could take.
 
 ## 13. Reused and added
 
