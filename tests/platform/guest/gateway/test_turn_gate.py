@@ -257,6 +257,94 @@ def test_outside_the_window_only_the_usage_events_are_read() -> None:
     assert (meter.tool_use, meter.unread) == (False, False)
 
 
+TOOL_START = (
+    b'{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"Read","input":{}}}'
+)
+START = b'{"type":"message_start","message":{"usage":{"input_tokens":7,"output_tokens":1}}}'
+DELTA = b'{"type":"message_delta","usage":{"output_tokens":9}}'
+
+
+def framed(line_end: bytes, event_end: bytes, *datas: bytes) -> bytes:
+    """Events of `datas` with the given line and event ends, as an upstream may frame them."""
+    return b"".join(b"event: x" + line_end + b"data: " + data + event_end for data in datas)
+
+
+@pytest.mark.parametrize(
+    ("line_end", "event_end"),
+    [(b"\r", b"\n\n"), (b"\r", b"\r\r"), (b"\n", b"\n\r\n"), (b"\r\n", b"\r\n\r\n"), (b"\n", b"\n\n")],
+    ids=["cr-lines", "cr-cr", "lf-crlf", "crlf", "lf"],
+)
+def test_every_framing_the_client_reads_is_checked(line_end: bytes, event_end: bytes) -> None:
+    """Review finding: the client's SDK ends a line at `\\r\\n`, `\\r` or `\\n` and an event at an empty line; the
+    window check reads the same events, so a tool call framed with lone `\\r` or `\\n\\r\\n` is seen as well."""
+    found = window_meter(framed(line_end, event_end, START, TOOL_START, DELTA))
+    assert (found.tool_use, found.unread) == (True, False)
+    assert found.tokens == {"input_tokens": 7, "output_tokens": 9}
+
+
+def test_a_crlf_split_between_two_chunks_is_one_line_end() -> None:
+    stream = framed(b"\r\n", b"\r\n\r\n", START, TOOL_START)
+    cut = stream.index(b"\r\n") + 1  # the chunk ends after the `\r` of a `\r\n`
+    found = window_meter(stream[:cut], stream[cut:])
+    assert (found.tool_use, found.unread) == (True, False)
+    harmless = window_meter(b"data: " + START + b"\r", b"\r")  # a lone `\r` at the end of a chunk, then another
+    assert (harmless.tool_use, harmless.unread, harmless.tokens) == (
+        False,
+        False,
+        {"input_tokens": 7, "output_tokens": 1},
+    )
+
+
+def test_a_cr_at_the_end_of_a_chunk_waits_for_its_lf() -> None:
+    """One event whose JSON spans two data lines (the SDK joins them with `\\n`), cut between the `\\r` and the `\\n`
+    of the first line's end: read as one event, not as an event ended early by an empty line."""
+    first, second = b'{"type":"content_block_start",', TOOL_START[len(b'{"type":"content_block_start",') :]
+    found = window_meter(b"data: " + first + b"\r", b"\ndata: " + second + b"\r\n\r\n")
+    assert (found.tool_use, found.unread) == (True, False)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [b"data: " + TOOL_START, b"data: " + TOOL_START + b"\n", b"event: x", b"data: " + TOOL_START + b"\r"],
+    ids=["no-line-end", "no-empty-line", "field-only", "cr-only"],
+)
+def test_an_unterminated_last_event_is_unread(tail: bytes) -> None:
+    """Whatever is left at the end of the stream is no event the client would act on; it is not passed on either."""
+    found = window_meter(framed(b"\n", b"\n\n", START), tail)
+    assert found.unread
+
+
+def test_white_space_after_the_last_event_and_other_fields_pass() -> None:
+    found = window_meter(
+        b": keep-alive\r\n\r\n",
+        b"id: 1\nretry: 5\nevent: message_start\ndata:" + START + b"\n\n",
+        b"data\n\n",  # a data field without a colon: empty data, which does not parse
+    )
+    assert (found.tool_use, found.unread) == (False, True)
+    clean = window_meter(framed(b"\n", b"\n\n", START, DELTA), b"\n \t\n")
+    assert (clean.tool_use, clean.unread, clean.tokens) == (False, False, {"input_tokens": 7, "output_tokens": 9})
+
+
+def test_a_line_too_long_to_read_is_unread() -> None:
+    meter = UsageMeter(streaming=True, window=True)
+    meter.feed(b"data: " + b"x" * (gateway_module.MAX_SSE_EVENT + 1))
+    meter.feed(b"\n\n" + framed(b"\n", b"\n\n", TOOL_START))  # nothing after it is read: it is refused already
+    meter.finish()
+    assert (meter.unread, meter.tool_use) == (True, False)
+
+
+@pytest.mark.parametrize(("line_end", "event_end"), [(b"\n", b"\n\n"), (b"\r\n", b"\r\n\r\n")], ids=["lf", "crlf"])
+def test_the_usage_of_an_ordinary_answer_is_metered_as_before(line_end: bytes, event_end: bytes) -> None:
+    """Outside the window the meter keeps its own reading of the usage events (the window parser is not used)."""
+    meter = UsageMeter(streaming=True)
+    stream = framed(line_end, event_end, START, TOOL_START, DELTA)
+    for at in range(0, len(stream), 7):  # in small chunks
+        meter.feed(stream[at : at + 7])
+    meter.finish()
+    assert meter.tokens == {"input_tokens": 7, "output_tokens": 9}
+    assert (meter.tool_use, meter.unread) == (False, False)
+
+
 def test_an_unconfirmed_request_is_refused_again_once_the_compaction_ended(
     start_double: StartDouble, provision: Provision, api: Api, context: ControlContext, session: Session
 ) -> None:

@@ -65,8 +65,11 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
   Section 1's reason holds unchanged, and it does not rest on the upstream alone: the gateway reads the answer of a
   window request to its end before anything of it reaches Claude Code and passes it on only when it holds no content
   block that calls a tool (`tool_use`, `server_tool_use`, `mcp_tool_use`, in a `content_block_start` or already in
-  `message_start`; every event is parsed, no byte filter) and every part of it could be read (an event or a JSON
-  answer that does not parse, an event above 1 MiB or an answer above 16 MiB is not passed on); otherwise `502` and `turn_unconfirmed` (fail closed). So a
+  `message_start`; every event is parsed, no byte filter, and the event stream is split as the client's SDK splits it:
+  a line ends at `\r\n`, `\r` or `\n`, an empty line ends an event) and every part of it could be read (an event or a
+  JSON answer that does not parse, an event without its empty line or any other byte left at the end of the stream,
+  an event above 1 MiB or an answer above 16 MiB is not passed on); otherwise `502` and `turn_unconfirmed` (fail
+  closed). So a
   prompt the platform did not confirm still never makes the agent act - also when an upstream ignores `tool_choice` -
   and opening the window by a forged `PreCompact` hook (only the session's own agent holds its token) gains nothing
   more than text. The limit: such an answer reaches Claude Code only once it is complete (no streaming in the window),

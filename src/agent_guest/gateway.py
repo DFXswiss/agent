@@ -276,8 +276,14 @@ class UsageMeter:
     _buffer: bytearray = field(default_factory=bytearray)
     _skipping: bool = False
     _overflow: bool = False
+    _data: list[bytes] = field(default_factory=list)
+    """The data lines of the window event being read (`_feed_window`)."""
+    _data_size: int = 0
 
     def feed(self, chunk: bytes) -> None:
+        if self.streaming and self.window:
+            self._feed_window(chunk)
+            return
         self._buffer += chunk
         if not self.streaming:
             if len(self._buffer) > MAX_USAGE_JSON:
@@ -299,7 +305,63 @@ class UsageMeter:
                 self._event(bytes(self._buffer[start:end]).replace(b"\r\n", b"\n"))
             start = end + size
 
+    def _feed_window(self, chunk: bytes) -> None:
+        """The event stream of a window answer, read as the client's SDK reads it (fail closed, ADR-064 section 1a):
+        a line ends at ``\\r\\n``, ``\\r`` or ``\\n``, an empty line ends an event, a ``data`` field's value loses one
+        leading space and the data lines of an event are joined by ``\\n``; other fields and comments are ignored. A
+        ``\\r`` at the end of a chunk waits for the next one (it may start a ``\\r\\n``). A line or an event above
+        `MAX_SSE_EVENT` is not read on: the answer is `unread`."""
+        if self.unread:
+            return  # refused already: nothing more needs to be read
+        self._buffer += chunk
+        start = 0
+        while True:
+            cr, lf = self._buffer.find(b"\r", start), self._buffer.find(b"\n", start)
+            ends = [at for at in (cr, lf) if at >= 0]
+            if not ends:
+                break
+            end = min(ends)
+            if end == cr and end == len(self._buffer) - 1:
+                break  # a `\r` at the end: its line ends here or with a `\n` of the next chunk
+            size = 2 if end == cr and self._buffer[end + 1 : end + 2] == b"\n" else 1
+            self._window_line(bytes(self._buffer[start:end]))
+            start = end + size
+        del self._buffer[:start]
+        if len(self._buffer) > MAX_SSE_EVENT or self._data_size > MAX_SSE_EVENT:
+            self.unread = True
+            self._buffer.clear()
+            self._data.clear()
+
+    def _window_line(self, line: bytes) -> None:
+        if not line:
+            if self._data:
+                self._window_event(b"\n".join(self._data))
+            self._data.clear()
+            self._data_size = 0
+            return
+        name, colon, value = line.partition(b":")
+        if not name and colon:
+            return  # a comment
+        if name == b"data":
+            value = value[1:] if value.startswith(b" ") else value
+            self._data.append(value)
+            self._data_size += len(value) + 1
+
+    def _finish_window(self) -> None:
+        """The end of a window answer's event stream: a pending `\\r` ends its line; what is left then - an event
+        without its empty line, or any byte that is not white space - is not passed on (`unread`, fail closed)."""
+        if self._buffer.endswith(b"\r"):
+            self._window_line(bytes(self._buffer[:-1]))
+            self._buffer.clear()
+        if self._data or self._buffer.strip():
+            self.unread = True
+        self._buffer.clear()
+        self._data.clear()
+
     def finish(self) -> None:
+        if self.streaming and self.window:
+            self._finish_window()
+            return
         if not self.streaming and not self._overflow:
             try:
                 found = parse_json(bytes(self._buffer))
@@ -315,14 +377,8 @@ class UsageMeter:
         self._buffer.clear()
 
     def _event(self, raw: bytes) -> None:
+        """One event of an ordinary answer, for its usage only (a window answer is read by `_feed_window`)."""
         lines = [line[5:].lstrip(b" ") for line in raw.split(b"\n") if line.startswith(b"data:")]
-        if self.window:
-            # every event of a window answer is read, no byte filter (an escaped type would pass one), and an event
-            # whose data cannot be read is not passed on (fail closed, `Gateway._window_answer`); comment and
-            # keep-alive lines carry no data and are ignored
-            if lines:
-                self._window_event(b"\n".join(lines))
-            return
         if b"message_start" not in raw and b"message_delta" not in raw:
             return
         try:
