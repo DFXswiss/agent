@@ -43,7 +43,8 @@ def test_the_types_that_set_labels_are_those_of_the_contracts() -> None:
         and "labels" in schema.get("properties", {})
         and name != "params_github_list_issues"
     }
-    assert setting == set(LABEL_TYPES) == labels.LABEL_TYPES
+    assert setting == set(LABEL_TYPES)
+    assert {*LABEL_TYPES, "web.request"} == labels.LABEL_TYPES  # a web request may reach a GitHub API
     assert API == 2  # the runner sends `label_ci` only to a hub with `limits.api` 2 or more
 
 
@@ -104,6 +105,16 @@ def test_other_labels_a_kept_ci_and_ci_after_a_clean_review_1_are_accepted(ops: 
 def test_a_fact_that_was_not_read_never_lets_ci_through(ops: Ops, label_ci: dict[str, Any]) -> None:
     _task, session = ops.session()
     assert decide(ops, session, "github.update_pull_request", label_ci)[1]["error_code"] == "label_forbidden"
+
+
+def test_a_web_request_that_would_put_ci_on_an_issue_is_rejected(ops: Ops) -> None:
+    """A `web.request` with a vault item may reach a GitHub API: the hub judges it on its facts (it never carries a
+    Review 1), and refuses one without them."""
+    _task, session = ops.session()
+    rejected = {"state": "rejected", "error_code": "label_forbidden"}
+    assert decide(ops, session, "web.request", facts(review1=False, present=None))[1] == rejected
+    assert decide(ops, session, "web.request", None)[1] == rejected
+    assert decide(ops, session, "web.request", facts(requested=False, present=None))[1]["state"] != "rejected"
 
 
 def test_other_types_ignore_the_facts_and_need_none(ops: Ops) -> None:

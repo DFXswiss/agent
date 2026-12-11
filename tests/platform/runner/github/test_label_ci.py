@@ -41,6 +41,8 @@ HEAD = "a" * 40
 OLDER = "b" * 40
 PULL = f"/repos/{REPO}/pulls/1"
 ISSUE = f"/repos/{REPO}/issues/2"
+ISSUE_URL = f"https://api.github.com/repos/{REPO}/issues/5"
+GRAPHQL_URL = "https://api.github.com/graphql"
 SPELLINGS = ("ci", "CI", " Ci ", "\tcI\n")
 """The label `ci` as the owner named it: any case, with surrounding whitespace."""
 OTHERS = ("cic", "ci-light", "a ci", "c i", "bug", "CI ✓")
@@ -456,7 +458,7 @@ def test_the_incident_of_980_is_refused(store_dsn: str) -> None:
         refused = await refusal(env, "github.update_pull_request", {"number": 1, "labels": ["CI"]})
         assert refused.code == "label_forbidden"
         async with _client(env) as client:
-            found = await label_ci.read_facts(client, REPO, 1, ["CI"], "github.update_pull_request")
+            found = await label_ci.read_facts(client, REPO, 1, "github.update_pull_request")
         assert found == label_ci.Facts(requested=True, present=False, review1=False, head=HEAD)
         assert found.blocked()
         assert github.writes == []
@@ -564,16 +566,22 @@ def test_other_labels_need_no_read(store_dsn: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "failing", [PULL, f"/repos/{REPO}/issues/1/comments", f"/repos/{REPO}/collaborators/octo-user/permission"]
+    ("failing", "message"),
+    [
+        (PULL, label_ci.UNREAD),
+        (f"/repos/{REPO}/issues/1/comments", label_ci.UNREAD),
+        # a permission that does not read counts as none (`automerge.may_write`): no Review 1, refused all the same
+        (f"/repos/{REPO}/collaborators/octo-user/permission", label_ci.REFUSED),
+    ],
 )
-def test_a_fact_that_cannot_be_read_refuses_ci(store_dsn: str, failing: str) -> None:
+def test_a_fact_that_cannot_be_read_refuses_ci(store_dsn: str, failing: str, message: str) -> None:
     github = GitHub()
     github.comments = [review()]
     github.failing.add(failing)
 
     async def body(env: Env) -> None:
         refused = await refusal(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]})
-        assert (refused.code, refused.message) == ("label_forbidden", label_ci.UNREAD)
+        assert (refused.code, refused.message) == ("label_forbidden", message)
 
     with_github(store_dsn, github, body)
 
@@ -724,6 +732,109 @@ def test_through_the_pipeline_ci_without_review_1_is_rejected_locally(store_dsn:
         assert not any(line.startswith("PATCH") for line in github.paths())
 
     pipeline_run(store_dsn, github, body)
+
+
+def test_through_the_pipeline_ci_after_a_clean_review_1_reaches_the_double(store_dsn: str, github: Double) -> None:
+    """The allowed path against the GitHub double: a defect-free Review 1 of the pull request's head by a collaborator
+    with write access (`GET …/collaborators/{login}/permission` of the double) lets the label `ci` through, and the
+    registration names the facts."""
+
+    async def body(kit: OKit) -> None:
+        kit.pipeline.env.desired = {"limits": {"api": 2}}
+        world = github.double.world
+        with world.lock:
+            repo = world.repo("octo-org", "hello")
+            assert repo is not None
+            head = repo.head_of(repo.pulls[1])  # type: ignore[index]
+            assert head is not None
+            world.add_comment(repo, 1, review(head)["body"], "octo-user")
+        sid = await kit.session()
+        op = await kit.run(sid, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": ["bug", " CI "]})
+        assert op.state == "succeeded", op.answer
+        (registration,) = kit.hub.requests
+        assert registration["label_ci"] == {"requested": True, "present": False, "review1": True}
+        assert f"GET /repos/{REPO}/collaborators/octo-user/permission" in github.paths()
+        assert f"PATCH /repos/{REPO}/issues/1" in github.paths()
+
+    pipeline_run(store_dsn, github, body)
+
+
+def test_the_double_answers_the_permission_of_a_collaborator(store_dsn: str, github: Double) -> None:
+    async def body(kit: OKit) -> None:
+        world = github.double.world
+        with world.lock:
+            repo = world.repo("octo-org", "hello")
+            assert repo is not None
+            head = repo.head_of(repo.pulls[1])  # type: ignore[index]
+            assert head is not None
+            world.add_comment(repo, 1, review(head)["body"], "nobody-known")
+        sid = await kit.session()
+        kit.hub.decisions.append({"state": "rejected", "error_code": "label_forbidden"})
+        op = await kit.run(sid, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": ["ci"]})
+        assert (op.state, op.error_code) == ("rejected", "label_forbidden")
+
+    pipeline_run(store_dsn, github, body)
+
+
+@pytest.mark.parametrize(
+    ("params", "requested"),
+    [
+        ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":["CI"]}'}, True),
+        ({"url": GRAPHQL_URL, "method": "POST", "body": "mutation { addLabelsToLabelable }"}, True),
+        ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":["bug"]}'}, False),
+        ({"url": ISSUE_URL}, False),
+        ({"url": "not a url"}, False),
+    ],
+)
+def test_the_facts_of_a_web_request(params: dict[str, Any], requested: bool) -> None:
+    found = label_ci.web_facts(params)
+    assert found == label_ci.Facts(requested=requested, present=None, review1=False)
+    assert found.blocked() is requested
+
+
+def test_the_registration_of_a_web_request_names_its_facts(store_dsn: str, github: Double) -> None:
+    """`web.request` reaches a GitHub API with a vault item: the hub judges it on its facts as well (ADR-983)."""
+
+    async def body(kit: OKit) -> None:
+        kit.pipeline.env.desired = {"limits": {"api": 2}}
+        sid = await kit.session()
+        kit.hub.decisions.append({"state": "rejected", "error_code": "rights_denied"})
+        params = {"item": "0193002d-0000-7000-8000-0000000000c3", "url": "https://api.example/v1/x", "method": "GET"}
+        await kit.run(sid, "web.request", params)
+        (registration,) = kit.hub.requests
+        if registration["local_check"] == "passed":
+            assert registration["label_ci"] == {"requested": False, "present": None, "review1": False}
+        else:
+            assert "label_ci" not in registration
+
+    pipeline_run(store_dsn, github, body)
+
+
+def test_a_poster_without_a_login_or_an_answer_without_an_object_refuses(store_dsn: str) -> None:
+    github = GitHub()
+    nameless = review()
+    nameless["user"] = {"type": "User"}
+    github.comments = [nameless]
+
+    async def body(env: Env) -> None:
+        assert (await refusal(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]})).message == (
+            label_ci.REFUSED
+        )
+
+    with_github(store_dsn, github, body)
+
+    class Listing(GitHub):
+        def read(self, path: str) -> httpx.Response | None:
+            return httpx.Response(200, json=[]) if path == PULL else super().read(path)
+
+    listing = Listing()
+
+    async def unread(env: Env) -> None:
+        assert (await refusal(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]})).message == (
+            label_ci.UNREAD
+        )
+
+    with_github(store_dsn, listing, unread)
 
 
 @pytest.mark.parametrize(("api", "sent"), [(2, True), (1, False)])

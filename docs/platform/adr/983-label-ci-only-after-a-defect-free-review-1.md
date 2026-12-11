@@ -53,7 +53,7 @@ head, a Review 1 with defects, a second review and the comment of any other bot 
 | `POST`/`PUT /repos/{r}/issues/{n}/labels` | no operation sends it; the client guard refuses it with `ci` |
 | `PATCH /repos/{r}/labels/{name}` with `new_name` `ci` (renaming a label puts `ci` on every issue that carries it) | no operation sends it; the client guard refuses it |
 | GraphQL mutations that name a label (`addLabelsToLabelable`, `labelIds` of `createIssue`, `updateIssue`, `createPullRequest`, `updatePullRequest`, `createLabel`, ...) | no operation sends one; the client guard refuses every such mutation (label IDs are opaque) |
-| `web.request` with a vault item to a GitHub (or GitHub-shaped) API | its formal check refuses a request whose method, path and body would put `ci` on an issue (`label_guard.outgoing_text`, every host, also a body that is no JSON) |
+| `web.request` with a vault item to a GitHub (or GitHub-shaped) API | the hub refuses on the facts (`requested` when method, path and body would put `ci` on an issue, `label_ci.web_facts`; a web request never carries a Review 1) and refuses a `web.request` without them; its formal check refuses the same request (`label_guard.outgoing_text`, every host, also a body that is no JSON) |
 | `github.create_pull_request`, `github.comment` and every other type | they carry no labels; their writes pass the client guard |
 
 The platform has no generic GitHub pass-through for a session. What stays outside the platform's reach is code a
@@ -85,8 +85,11 @@ every write of section 2 without the executor's allowance for exactly that issue
 (`agent_runner.github.label_guard`). A pre-check that cannot read the pull request, its head, its comments or a
 poster's permission refuses with `label_forbidden` (fail closed), not with `upstream_error`.
 
-This is a refusal by the device of the kind ADR-820 §3 leaves to a device - a formal check of what it is ordered to
-send, like the refusal of vendor and model names in texts (ADR-657) - and the hub decides as well.
+The runner's refusals are admission by a rule of the device's own, which [KONZEPT E-76](../KONZEPT.md#e-76) ([ADR-820](820-a-device-decides-nothing.md)) and
+[E-78](../KONZEPT.md#e-78) forbid and
+which no task order may grant; the owner's task asked for them explicitly ("Runner (second guard): the same refusal in
+the runner's formal checks"). Whether they stay is the owner's decision, asked for on the task; until it is given, this
+section describes them as built, and they are listed under GB-43 of the inventory with the verdict `moves`.
 
 ### 4. The contract
 

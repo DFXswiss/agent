@@ -23,7 +23,7 @@ from tests.platform.hub.outbox.support import Outbox, item
 NOT_CONTRACT = {"contract": False}
 NO_IDENTITY = {"github_identity": None, "triggered_by": None}
 """The identity fields of an `operation.*` audit detail of a registration without them (ADR-078 section 6)."""
-LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request"})
+LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request", "web.request"})
 NO_CI = {"requested": False, "present": None, "review1": None}
 """`label_ci` of a registration whose labels leave out `ci` (ADR-983)."""
 LABELS_UNTOUCHED = object()

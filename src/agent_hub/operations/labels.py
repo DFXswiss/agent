@@ -26,8 +26,10 @@ from __future__ import annotations
 from agent_hub.auth.fields import Strict
 
 CODE = "label_forbidden"
-LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request"})
-"""Every operation type that sets labels (a test compares them with the contracts)."""
+LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request", "web.request"})
+"""Every operation type that can set labels: the `github.*` types with `labels` (a test compares them with the
+contracts) and `web.request`, whose request with a vault item may reach a GitHub API (its facts: `requested` when the
+request would put `ci` on an issue or pull request; it never carries a Review 1)."""
 
 
 class LabelFacts(Strict):

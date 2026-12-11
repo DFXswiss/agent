@@ -32,7 +32,8 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`);
 - `label_ci` (ADR-983): for a type that sets labels (`github.label_ci.LABEL_TYPES`) that passed the local checks, the
   facts its pre-check read - whether the labels it leaves contain `ci`, whether the target carries `ci` now and
-  whether a defect-free Review 1 names the pull request's current head - in plaintext, only towards a hub with
+  whether a defect-free Review 1 names the pull request's current head -, and for a `web.request` whether it would put
+  `ci` on an issue or pull request (`label_ci.web_facts`), in plaintext, only towards a hub with
   `limits.api` 2 or more (`label_facts`, `label_ci.hub_takes_facts`): the hub never sees the parameters and refuses on
   these facts (`label_forbidden`), and it refuses such a type without them.
 
@@ -268,8 +269,8 @@ async def build(
             body["params_event"] = sealed
             return Built(body=body, size_exceeded=False, key_conflict=True)
         body.update({"local_check": "passed", "dedupe": slot})
-        facts = noted.get(label_ci.DATA)
-        if label_facts and isinstance(facts, Mapping) and op.type in label_ci.LABEL_TYPES:
+        facts = label_ci.web_facts(params).registration() if op.type == label_ci.WEB else noted.get(label_ci.DATA)
+        if label_facts and isinstance(facts, Mapping) and op.type in label_ci.HUB_TYPES:
             body[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)

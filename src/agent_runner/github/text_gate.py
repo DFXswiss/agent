@@ -95,19 +95,15 @@ async def labelled(request: PrecheckRequest, result: PrecheckResult) -> Precheck
     on the target it reads just before its write."""
     if request.operation.type not in label_ci.LABEL_TYPES:
         return result
-    params = request.params
-    labels = params.get("labels")
-    number = params.get("number")
-    if not label_guard.has_ci(labels):
+    params, kind = request.params, request.operation.type
+    if not label_guard.has_ci(params.get("labels")):
         facts = label_ci.Facts(requested=False)
-    elif request.operation.type == "github.create_issue":
+    elif kind == "github.create_issue":
         facts = label_ci.Facts(requested=True, present=False, review1=False)
     else:
         try:
             async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
-                facts = await label_ci.read_facts(
-                    client, str(params["repo"]), int(str(number)), labels, request.operation.type
-                )
+                facts = await label_ci.read_facts(client, str(params["repo"]), int(str(params["number"])), kind)
         except (label_ci.Unread, ops.NotConnected, GitHubError):
             raise label_ci.unread() from None
     label_ci.check(facts)

@@ -16,11 +16,12 @@ Review 1: an agent never adds `ci` to it, and a new issue never carries it.
   text, a person with an accepted author association or the platform App), then its script - the guard's
   `a38_review.parse_review_block`, the title in the visible text before the block, `defects` the integer 0 and a full
   SHA as `head`. `tests/platform/runner/github/test_label_ci.py` holds it equal to the gate's script on its cases.
-- `read_facts(client, repo, number, labels, kind)` reads the facts at GitHub: the pull request (`GET
-  /repos/{r}/pulls/{n}`: its labels and head) or the issue (`GET /repos/{r}/issues/{n}`: its labels), then the comments
-  of the pull request (at most `COMMENT_PAGES` pages) and, for a person's comment, the poster's permission (`write`,
-  `maintain` or `admin`, as the gate's `may_write`). A read that fails raises `Unread`: the caller refuses (fail
-  closed).
+- `read_facts(client, repo, number, kind)` reads the facts of an update whose labels name `ci` at GitHub: the pull
+  request (`GET /repos/{r}/pulls/{n}`: its labels and head) or the issue (`GET /repos/{r}/issues/{n}`: its labels),
+  then the comments of the pull request (at most `COMMENT_PAGES` pages) and, for a person's comment, the poster's
+  permission (`write`, `maintain` or `admin`, as the gate's `may_write`; the runner's existing read
+  `automerge.may_write`, where a permission that does not read counts as none). A read of the target or the comments
+  that fails raises `Unread`: the caller refuses (fail closed).
 - `check(facts)` raises the refusal of the runner's local checks (`CheckFailed` `label_forbidden`), `executed(...)` the
   executor's check on fresh facts (`OperationFailed` `label_forbidden`).
 """
@@ -34,14 +35,18 @@ from typing import Any
 
 from agent_cli.a38_review import REVIEW_BEGIN, ReviewError, parse_review_block
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.github.label_guard import has_ci
+from agent_runner.github.label_guard import has_ci, outgoing_text
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 
 CODE = "label_forbidden"
 """The operation error code of a refusal (`contracts/enums/operation-error-codes.json`)."""
 POINTER = "/params/labels"
 LABEL_TYPES = ("github.create_issue", "github.update_issue", "github.update_pull_request")
-"""Every operation type that sets labels (a test compares them with the contracts)."""
+"""Every `github.*` operation type that sets labels (a test compares them with the contracts)."""
+WEB = "web.request"
+"""A request with a vault item may reach a GitHub API as well (`web_facts`)."""
+HUB_TYPES = (*LABEL_TYPES, WEB)
+"""Every type whose registration names `label_ci` (the hub's `agent_hub.operations.labels.LABEL_TYPES`)."""
 DATA = "label_ci"
 """The key of the facts in the pre-check data and in the registration."""
 HEAD = "label_ci_head"
@@ -75,7 +80,6 @@ MOVED = (
 )
 
 TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"})
-WRITERS = frozenset({"write", "maintain", "admin"})
 PLATFORM_APPS = frozenset({"dfx-agent[bot]"})
 TITLES = ("First review with ", "Erster Review mit ")
 COMPACT = '"defects":0'
@@ -155,22 +159,15 @@ def review1_head(comment: object) -> str | None:
 
 
 async def _may_write(client: GitHubClient, repo: str, comment: Mapping[str, Any]) -> bool:
-    """The poster has write, maintain or admin permission; the platform App stands for itself (the gate's
-    `may_write`). A poster who is no collaborator (`404`) has none; any other failure is `Unread`."""
+    """The poster has write, maintain or admin permission (`automerge.may_write`, the same read the gate's `may_write`
+    makes; a permission that does not read counts as none, so `ci` is refused); the platform App stands for itself."""
+    from agent_runner.github.automerge import may_write  # noqa: PLC0415 - automerge imports the executors' modules
+
     if platform_app(comment):
         return True
     user = comment.get("user") or {}
     login = user.get("login") if isinstance(user, Mapping) else None
-    if not isinstance(login, str) or not login:
-        return False
-    try:
-        answer = await client.request("GET", f"/repos/{repo}/collaborators/{login}/permission")
-    except GitHubError as error:
-        if error.kind == "not_found":
-            return False
-        raise Unread from None
-    data = answer.data
-    return isinstance(data, Mapping) and data.get("permission") in WRITERS
+    return isinstance(login, str) and bool(login) and await may_write(client, repo, login)
 
 
 async def review1(client: GitHubClient, repo: str, number: int, head: str) -> bool:
@@ -194,13 +191,9 @@ def head_of(data: Mapping[str, Any]) -> str:
     return head
 
 
-async def read_facts(client: GitHubClient, repo: str, number: int | None, labels: object, kind: str) -> Facts:
-    """The facts of an operation that sets `labels` (module docstring); `kind` is its type. Nothing is read when the
-    labels leave out `ci`, or for a new issue."""
-    if not has_ci(labels):
-        return Facts(requested=False)
-    if kind == "github.create_issue" or number is None:
-        return Facts(requested=True, present=False, review1=False)
+async def read_facts(client: GitHubClient, repo: str, number: int, kind: str) -> Facts:
+    """The facts of an update (`kind`: `github.update_pull_request` or `github.update_issue`) whose labels name `ci`
+    (module docstring); the caller (`text_gate.labelled`) reads nothing when they leave it out, nor for a new issue."""
     pull = kind == "github.update_pull_request"
     path = f"/repos/{repo}/pulls/{number}" if pull else f"/repos/{repo}/issues/{number}"
     try:
@@ -215,6 +208,18 @@ async def read_facts(client: GitHubClient, repo: str, number: int | None, labels
         return Facts(requested=True, present=False, review1=False)  # an issue has no head and no Review 1
     head = head_of(data)
     return Facts(requested=True, present=False, review1=await review1(client, repo, number, head), head=head)
+
+
+def web_facts(params: Mapping[str, Any]) -> Facts:
+    """The facts of a `web.request`: `requested` when its method, path and body would put `ci` on an issue or pull
+    request (`label_guard.outgoing_text`, any host); a web request never carries the check of a Review 1, so `review1`
+    is `False` and nothing is read."""
+    from agent_runner.vaultuse.web import target  # noqa: PLC0415 - vaultuse.web imports the guard of this package
+
+    found = target(params.get("url"))
+    path = "" if found is None else found.path.partition("?")[0]
+    sent = outgoing_text(str(params.get("method", "GET")), path, str(params.get("body", "")))
+    return Facts(requested=sent is not None, present=None, review1=False)
 
 
 def check(facts: Facts) -> None:

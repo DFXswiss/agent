@@ -278,6 +278,7 @@ ROUTES = (
     Route("GET", "/installation/repositories", "api", "token_repositories"),
     Route("GET", "/repos/{owner}/{repo}/installation", "api", "repo_installation"),
     Route("GET", "/repos/{owner}/{repo}", "api", "repository"),
+    Route("GET", "/repos/{owner}/{repo}/collaborators/{login}/permission", "api", "collaborator_permission"),
     Route("GET", "/repos/{owner}/{repo}/forks", "api", "list_forks"),
     Route("POST", "/repos/{owner}/{repo}/forks", "api", "create_fork"),
     Route("POST", "/repos/{owner}/{repo}/merge-upstream", "api", "merge_upstream"),
@@ -1237,6 +1238,28 @@ class _Handler(DoubleHandler):
         if user is None:
             raise not_found()
         return 200, render.public_user(self.double.urls, user, self.double.world.base_time), []
+
+    def _r_collaborator_permission(self, call: Call) -> Result:
+        """``GET /repos/{r}/collaborators/{login}/permission`` (ADR-983, the label `ci` after Review 1): the base
+        permission of a seeded account on the repository - ``admin`` for its owner, ``read`` for one of its ``readonly``
+        list, ``write`` for a repository of its ``collaborator`` list or of an installation it is a user of with
+        ``contents: write``, else ``none``; an unknown login is ``404``, as GitHub answers for an account that does not
+        exist."""
+        world = self.double.world
+        user = world.users.get(call.params["login"].lower())
+        if user is None:
+            raise not_found()
+        repo = call.the_repo
+        inst = world.installation_for(user, repo)
+        if repo.owner.lower() == user.login.lower():
+            permission = "admin"
+        elif repo.key in user.readonly:
+            permission = "read"
+        elif repo.key in user.collaborator or (inst is not None and inst.permissions.get("contents") == "write"):
+            permission = "write"
+        else:
+            permission = "none"
+        return 200, {"permission": permission, "role_name": permission, "user": {"login": user.login}}, []
 
     # --- GitHub Apps of organizations (ADR-681) ----------------------------------------------------
 

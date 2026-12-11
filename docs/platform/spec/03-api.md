@@ -1559,8 +1559,8 @@ all others → `{}`.
 `{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,workspace_copy?:{object_id,memory_mib},label_ci?:{requested,present,review1}}`
 → `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,handed_to?,executor_id?}` (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
-now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that sets labels (`github.create_issue`,
-`github.update_issue`, `github.update_pull_request`) is `rejected` with `label_forbidden` when its registration names no
+now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
+`github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `label_forbidden` when its registration names no
 `label_ci` (the facts the device read at GitHub, in plaintext, sent only to a hub with `limits.api` 2: the hub never
 sees the parameters, so it fails closed) or when `requested` is not `false`, `present` is not `true` and `review1` is not
 `true`; H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
