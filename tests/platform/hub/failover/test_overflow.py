@@ -155,6 +155,16 @@ def test_an_answer_after_the_overflow_ends_nothing_later(desk: Desk) -> None:
     assert run(desk) == 1
 
 
+def test_a_turn_that_finished_after_the_overflow_keeps_a_soon_failure_from_ending_it(desk: Desk) -> None:
+    """The agent program got past the overflow and finished a turn (`turn_finished`), and the next turn failed soon after
+    for another reason - within `TURN_SPAN_SECONDS` of the overflow and without an `answered`: nothing is ended."""
+    _task, first, at = too_long(desk)
+    facts(desk, first, turn_finished_at=at + timedelta(seconds=30), turn_failed_at=at + timedelta(seconds=60))
+    desk.hub.clock.advance(GRACE * 3)
+    keep_online(desk)
+    assert run(desk) == 0
+
+
 def test_a_turn_that_fails_long_after_the_overflow_ends_nothing(desk: Desk) -> None:
     """The failed turn end is not the overflow's consequence when it comes more than `TURN_SPAN_SECONDS` after it (an
     overflow at 10:00, a failed turn end at 11:30); at the bound it still is."""
