@@ -12,14 +12,17 @@ that has not ended after `ROUND_LIMIT_S` (four intervals, well inside the 120 s 
 `agent-runner-textfile-stale`) is logged loudly with the place it waits at, `runner.alert metrics_stalled after_s=60
 at=<frames>`, cancelled, and the next round starts at once; the first round that ends again logs `runner.alert
 metrics_recovered stalled=<rounds>`. A round that does not even end within `CANCEL_GRACE_S` after its cancellation
-cannot be recovered inside the process: `runner.alert metrics_stuck after_s=10 at=<frames>`, and the daemon ends
-itself through `context.restart("metrics_stuck")` (`Supervisor.restart`, exit 75), so launchd starts a new process.
-A cancelled round whose wait was a worker thread ends at once, but its thread runs on in the default executor the
-whole daemon shares; rounds that stall again and again would fill it. So `STALLS_BEFORE_RESTART` (3) stalled rounds in
-a row restart the daemon the same way (`runner.alert metrics_restart stalled=3`, `context.restart("metrics_stalled")`).
-A cancelled round that ends with an error of its own (in its cleanup) logs it: `runner.metrics sample_failed
-error=<type> after=stalled`. The watchdog measures nothing and decides nothing about the device: it bounds the
-daemon's own loop.
+cannot be recovered inside the process: `runner.alert metrics_stuck after_s=10 at=<frames>`, and the watchdog asks for
+a restart of the daemon (reason `metrics_stuck`). A cancelled round whose wait was a worker thread ends at once, but
+its thread runs on in the default executor the whole daemon shares; rounds that stall again and again would fill it.
+So `STALL_THRESHOLD` (3) stalled rounds in a row ask for one as well (`runner.alert metrics_restart stalled=3`,
+reason `metrics_stalled`). Both go through the daemon's check of itself (`selfcheck.tasks.ask`): logged `runner.alert
+self_restart`, stored and counted in `agent_runner_device_self_restarts_total{reason}`, at most
+`selfcheck.check.RESTARTS_PER_HOUR` an hour (beyond: `runner.alert self_restart_held`, the watchdog goes on cutting
+rounds), then `Supervisor.restart` ends the daemon with exit 75 and launchd starts a new process. A cancelled round
+that ends with an error of its own (in its cleanup) logs it: `runner.metrics sample_failed error=<type>
+after=stalled`. The watchdog bounds the daemon's own loop; its thresholds stay on the device (ADR-820 section 3.1,
+item MI-42 of the runner logic inventory).
 
 The task `loop-watch` (`loopwatch.py`, HOT-40) logs the frames of code that keeps the daemon's event loop from
 running for more than two seconds; the task `files-watch` (`agent_runner.files`, HOT-61) warns when the open
@@ -43,13 +46,14 @@ from agent_runner.metrics import loopwatch
 from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.sampler import Sampler
 from agent_runner.registry import TaskSpec
+from agent_runner.selfcheck import tasks as selfcheck_tasks
 
 INTERVAL_S = 15.0
 ROUND_LIMIT_S = 4 * INTERVAL_S
 """A round that has not ended after this long is stalled (module docstring)."""
 CANCEL_GRACE_S = 10.0
 """How long a cancelled round may take to end before the daemon restarts itself (module docstring)."""
-STALLS_BEFORE_RESTART = 3
+STALL_THRESHOLD = 3
 """Stalled rounds in a row after which the daemon restarts itself (module docstring)."""
 FRAMES = 6
 SAMPLER_KEY = "_metrics_sampler"
@@ -148,15 +152,8 @@ async def one_round(
             sampler.line(f"sample_failed error={failure} after=stalled")
         return STALLED
     sampler.runner_line(f"alert metrics_stuck after_s={grace_s:g} at={waiting_at(work)}")
-    _restart(context, "metrics_stuck")
+    await selfcheck_tasks.ask(context, "metrics_stuck", limit_s + grace_s)
     return STUCK
-
-
-def _restart(context: Any, reason: str) -> None:
-    """End the daemon so launchd starts a new process (`Supervisor.restart`); nothing without it (tests)."""
-    restart = getattr(context, "restart", None)
-    if callable(restart):
-        restart(reason)
 
 
 async def run(context: Any) -> None:
@@ -168,10 +165,10 @@ async def run(context: Any) -> None:
         outcome = await one_round(context, sampler, limit_s=ROUND_LIMIT_S, grace_s=CANCEL_GRACE_S)
         if outcome in (STALLED, STUCK):
             stalled += 1
-            if outcome == STALLED and stalled >= STALLS_BEFORE_RESTART:
+            if outcome == STALLED and stalled >= STALL_THRESHOLD:
                 # the threads of the cancelled rounds may still run in the shared executor (module docstring)
                 sampler.runner_line(f"alert metrics_restart stalled={stalled}")
-                _restart(context, "metrics_stalled")
+                await selfcheck_tasks.ask(context, "metrics_stalled", stalled * ROUND_LIMIT_S)
             continue  # the next round at once: the sinks are behind already
         if stalled:
             sampler.runner_line(f"alert metrics_recovered stalled={stalled}")

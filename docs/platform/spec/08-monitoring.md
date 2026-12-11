@@ -119,8 +119,10 @@ Both sinks come from the same round, so a round that hangs stops both (2026-12-1
 Each round therefore runs under a watchdog (`agent_runner/metrics/tasks.py`): a round that has not ended after 60 s
 is logged `runner.alert metrics_stalled after_s=60 at=<frames where it waits>`, cancelled, and the next round starts
 at once (`runner.alert metrics_recovered stalled=<n>` once a round ends again); a round that does not end within 10 s
-of its cancellation logs `runner.alert metrics_stuck` and the daemon restarts itself (exit 75, launchd starts it), as
-after three stalled rounds in a row (`runner.alert metrics_restart`: the threads of cancelled rounds may still run).
+of its cancellation logs `runner.alert metrics_stuck`, and three stalled rounds in a row log `runner.alert
+metrics_restart` (the worker threads of cancelled rounds may still run); both ask the daemon's check of itself for a
+restart (05-runner.md §1.1: `runner.alert self_restart`, stored, counted in `agent_runner_device_self_restarts_total`
+with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it).
 
 ## 3. Sink A – Prometheus via the existing stack
 
@@ -343,7 +345,10 @@ VM waits because that VM has no room, with the reason `stay=`; no session is pla
 05-runner.md §3.3.1, ADR-364 addendum 1; formerly `vm_placed_full`, HOT-48), `vm_memory` (a VM entered a memory alarm,
 §1.1; also the alert `agent-runner-vm-memory` through its gauge), `vm_disk_low` (the free disk inside a workgroup VM
 fell below `VM_DISK_FREE_MIN_MIB`, ADR-539; `runner.metrics vm_disk_ok` when it is above again; also the alert
-`agent-runner-vm-disk-low` through its gauge) -, some also outbox audit rows
+`agent-runner-vm-disk-low` through its gauge), `metrics_stalled`, `metrics_stuck`, `metrics_restart` and
+`metrics_recovered` (the watchdog of the sampling round, §2; a restart it asks for also counts in
+`agent_runner_device_self_restarts_total{reason="metrics_stalled"|"metrics_stuck"}` and so raises
+`agent-runner-self-check-failed`) -, some also outbox audit rows
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),
 `outbox_items_lost` (audit; items lost after a hub restore below the runner's 1 h outbox retention, `05-runner.md`
 §2.3, KOR-10), `outbox_conflict_recovered` (audit; items the store lost in a power cut while the hub had them, the

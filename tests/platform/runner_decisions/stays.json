@@ -132,6 +132,11 @@
     "agent_runner.metrics.outbox": {
       "MAX_AGE_S": "CT-36"
     },
+    "agent_runner.metrics.tasks": {
+      "CANCEL_GRACE_S": "MI-42",
+      "ROUND_LIMIT_S": "MI-42",
+      "STALL_THRESHOLD": "MI-42"
+    },
     "agent_runner.model.merge": {
       "TICK_S": "MQ-45",
       "WINDOW_S": "MQ-45"

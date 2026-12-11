@@ -5,6 +5,7 @@ never stop silently again."""
 from __future__ import annotations
 
 import asyncio
+import io
 import threading
 from types import SimpleNamespace
 from typing import Any
@@ -84,7 +85,11 @@ def context_with(plan: list[str], *, restart: bool = True) -> tuple[Any, Rounds]
         sleeps.append(seconds)
 
     context = SimpleNamespace(
-        stopping=asyncio.Event(), host=SimpleNamespace(clock=lambda: 0.0, sleep=sleep), sleeps=sleeps, restarts=[]
+        stopping=asyncio.Event(),
+        host=SimpleNamespace(clock=lambda: 0.0, sleep=sleep),
+        sleeps=sleeps,
+        restarts=[],
+        log=io.StringIO(),  # the daemon's check of itself, through which the watchdog restarts, writes here
     )
     if restart:
         context.restart = context.restarts.append
@@ -138,6 +143,8 @@ def test_a_round_that_ignores_its_cancellation_restarts_the_daemon(short: None) 
     ]
     assert "stubborn_probe" in rounds.lines[1]
     assert context.restarts == ["metrics_stuck"]
+    # through the daemon's check of itself: logged, stored and bound like its own restarts
+    assert "runner.alert self_restart reason=metrics_stuck failed_s=0" in context.log.getvalue()
 
 
 def test_a_stuck_round_without_restart_goes_on_with_the_next_round(short: None) -> None:
@@ -170,7 +177,7 @@ def test_rounds_that_stall_in_worker_threads_again_and_again_restart_the_daemon(
         return context, rounds
 
     context, rounds = asyncio.run(scenario())
-    assert tasks.STALLS_BEFORE_RESTART == 3
+    assert tasks.STALL_THRESHOLD == 3
     assert [line.split(" at=")[0] for line in rounds.lines] == [
         "runner.alert metrics_stalled after_s=0.05",
         "runner.alert metrics_stalled after_s=0.05",
@@ -179,6 +186,7 @@ def test_rounds_that_stall_in_worker_threads_again_and_again_restart_the_daemon(
     ]
     assert rounds.lines[0].split(" at=")[1].startswith("Future <- ")  # the round waited for a worker thread
     assert context.restarts == ["metrics_stalled"]
+    assert "runner.alert self_restart reason=metrics_stalled failed_s=0" in context.log.getvalue()
 
 
 def test_a_cancelled_round_that_fails_in_its_cleanup_logs_the_error(short: None) -> None:

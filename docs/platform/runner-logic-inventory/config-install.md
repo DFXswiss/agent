@@ -622,11 +622,11 @@
 - risk: medium
 
 ### MI-42  The daemon restarts itself
-- where: `src/agent_runner/selfcheck/check.py` `SelfCheck.look` (238), `SelfCheck._decide` (267), `SelfCheck._threads` (232), `probe` (165); `src/agent_runner/selfcheck/tasks.py` `watch` (71), `_restart` (57)
-- names: `agent_runner.selfcheck.check:SelfCheck.look`, `agent_runner.selfcheck.check:SelfCheck._decide`, `agent_runner.selfcheck.check:PROBE_S`, `agent_runner.selfcheck.check:RESTART_AFTER_S`, `agent_runner.selfcheck.check:RESTART_MEMORY_BYTES`, `agent_runner.selfcheck.check:RESTARTS_PER_HOUR`, `agent_runner.selfcheck.check:RESTART_REASONS`, `agent_runner.selfcheck.check:OWN_SHARE`, `agent_runner.selfcheck.check:CLEAR_ROUNDS`, `agent_runner.selfcheck.tasks:SAVE_TIMEOUT_S`
+- where: `src/agent_runner/selfcheck/check.py` `SelfCheck.look` (248), `SelfCheck.ask` (277), `SelfCheck._decide` (284), `SelfCheck._threads` (242), `probe` (175); `src/agent_runner/selfcheck/tasks.py` `watch` (119), `ask` (106), `_restart` (65); `src/agent_runner/metrics/tasks.py` `one_round` (128), `run` (159)
+- names: `agent_runner.selfcheck.check:SelfCheck.look`, `agent_runner.selfcheck.check:SelfCheck._decide`, `agent_runner.selfcheck.check:PROBE_S`, `agent_runner.selfcheck.check:RESTART_AFTER_S`, `agent_runner.selfcheck.check:RESTART_MEMORY_BYTES`, `agent_runner.selfcheck.check:RESTARTS_PER_HOUR`, `agent_runner.selfcheck.check:RESTART_REASONS`, `agent_runner.selfcheck.check:OWN_SHARE`, `agent_runner.selfcheck.check:CLEAR_ROUNDS`, `agent_runner.selfcheck.tasks:SAVE_TIMEOUT_S`, `agent_runner.metrics.tasks:ROUND_LIMIT_S`, `agent_runner.metrics.tasks:CANCEL_GRACE_S`, `agent_runner.metrics.tasks:STALL_THRESHOLD`
 - kind: measure-decide, threshold, local-state, retry-policy
-- decides: That the daemon ends itself for a restart when it cannot start a thread or open a file, or holds more than 4 GiB, for a minute; at most three times an hour.
-- inputs: Probes of the process itself every 15 s, its memory, the restart times in `runner.sync_state`.
+- decides: That the daemon ends itself for a restart when it cannot start a thread or open a file, or holds more than 4 GiB, for a minute, or when its sampling round hangs (not ended 10 s after its cancel at 60 s, or cut three times in a row; 2026-12-11); at most three times an hour.
+- inputs: Probes of the process itself every 15 s, its memory, the sampling round's own progress, the restart times in `runner.sync_state`.
 - hub knows today: nothing directly (a log alarm and a local metric); it sees the reconnect.
 - two devices differ: Nothing beyond the device; the restart interrupts what the daemon was carrying for a moment.
 - verdict: stays
