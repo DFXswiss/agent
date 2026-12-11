@@ -171,7 +171,14 @@ def test_the_door_lets_only_the_two_reads_through(short_tmp: Path) -> None:
         assert refused.value.code == "rights_denied"
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as raw, raw.makefile("rwb") as stream:
             raw.connect(path)
-            for line in (b"nonsense\n", b'{"type": "dfx.debug"}\n', b'{"type": "dfx.debug", "params": []}\n'):
+            for line in (
+                b"nonsense\n",
+                b'{"type": "dfx.debug"}\n',
+                b'{"type": "dfx.debug", "params": []}\n',
+                b'{"type": 1, "params": {}}\n',  # a type that is no string is no request, not a crash
+                b'{"type": ["dfx.debug"], "params": {}}\n',
+                b'{"type": null, "params": {}}\n',
+            ):
                 stream.write(line)
                 stream.flush()
                 assert json.loads(stream.readline())["code"] == "params_invalid"
@@ -183,6 +190,47 @@ def test_the_door_lets_only_the_two_reads_through(short_tmp: Path) -> None:
     assert [item[0] for item in asked] == ["dfx.debug", "loki.query", "dfx.debug"]
     assert door.operations == 3
     door.close()  # closing twice changes nothing
+
+
+def test_the_door_serves_a_bounded_number_of_connections_at_once(
+    short_tmp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor, "DOOR_CALLS", 1)
+    entered, release = threading.Event(), threading.Event()
+
+    def ask(op_type: str, params: dict[str, Any], seconds: float) -> dict[str, Any]:
+        entered.set()
+        assert release.wait(10)
+        return {"ok": True, "result": {"rows": []}}
+
+    path = str(short_tmp / "door.sock")
+    door = monitor.Door(path, ask, time.monotonic() + 30)
+    door.start((os.getuid(), os.getgid()))
+    answers: list[Any] = []
+    try:
+        first = threading.Thread(target=lambda: answers.append(agent_monitor.request("dfx.debug", {}, path)))
+        first.start()
+        assert entered.wait(10)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as raw, raw.makefile("rb") as stream:
+            raw.connect(path)
+            refused = json.loads(stream.readline())
+            assert (refused["ok"], refused["code"]) == (False, "limit_exceeded")
+            assert stream.readline() == b""  # then closed
+        release.set()
+        first.join(10)
+        assert answers == [{"rows": []}]
+        assert agent_monitor.request("loki.query", {}, path) == {"rows": []}  # the place is free again
+    finally:
+        release.set()
+        door.close()
+    assert door.operations == 2
+
+
+def test_a_refused_connection_that_is_gone_already() -> None:
+    left, right = socket.socketpair()
+    right.close()
+    monitor.Door.refuse(left)  # the peer is gone: nothing to answer, no error
+    assert left.fileno() == -1
 
 
 def test_a_door_that_never_started_closes() -> None:
@@ -273,19 +321,30 @@ def _order(script: str, interpreter: str = "python3", state: Any = None, timeout
 
 
 class Local(monitor.Sandbox):
-    """The sandbox without systemd: the check runs as this test's user, with the door and the helper."""
+    """The sandbox without systemd: the check runs as this test's user, with the door and the helper, through the
+    guest's own reading of its output (`Sandbox.execute`); `stopped` records the stops of the unit."""
 
-    def execute(
-        self, order: monitor.Order, directory: str, script: str, stdin: str
-    ) -> subprocess.CompletedProcess[str]:
-        env = {"AGENT_MONITOR_SOCKET": f"{directory}/{monitor.SOCKET_NAME}", "PYTHONPATH": monitor.HELPER_DIR}
-        return subprocess.run(
-            [sys.executable, script], input=stdin, capture_output=True, text=True, check=False, timeout=20, env=env
-        )
+    stopped: list[list[str]]
+
+    def command(self, run_id: str, directory: str, interpreter: str, script: str, timeout_s: int) -> list[str]:
+        return [sys.executable, script]
+
+    def environment(self, directory: str) -> dict[str, str]:
+        return {"AGENT_MONITOR_SOCKET": f"{directory}/{monitor.SOCKET_NAME}", "PYTHONPATH": monitor.HELPER_DIR}
 
 
 def _local(short_tmp: Path) -> Local:
-    return Local(root=str(short_tmp / "runs"), owner=lambda _name: (os.getuid(), os.getgid()))
+    stopped: list[list[str]] = []
+
+    def run_command(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[bytes]:
+        stopped.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    sandbox = Local(
+        root=str(short_tmp / "runs"), run_command=run_command, owner=lambda _name: (os.getuid(), os.getgid())
+    )
+    sandbox.stopped = stopped
+    return sandbox
 
 
 CHECK = """
@@ -317,38 +376,78 @@ def test_a_run_reports_its_hits_with_digests(short_tmp: Path) -> None:
     assert list((short_tmp / "runs").iterdir()) == []  # the run's directory is removed
 
 
+STOP = ["systemctl", "stop", f"agent-monitor-{RUN}.service"]
+
+
 @pytest.mark.parametrize(
     ("script", "code"),
     [
         ("import sys; sys.exit(3)", "exit_nonzero"),
         ("print('nothing')", "output_invalid"),
+        ('import sys; sys.stdout.buffer.write(b\'{"hits": [], "note": "\\xff"}\')', "output_invalid"),  # no UTF-8
         ("print('x' * (4 * 1024 * 1024 + 1))", "bounds"),
+        ("import sys\nwhile True: sys.stdout.write('x' * 65536)", "bounds"),  # endless: stopped, not read to the end
+        ("import sys, os; os.close(0); sys.stderr.write('e' * 10_000_000); print('{\"hits\": []}')", "ok"),
     ],
 )
 def test_a_failed_run_is_reported_with_its_code(short_tmp: Path, script: str, code: str) -> None:
-    report = monitor.run(_order(script), lambda *_: {}, _local(short_tmp))
-    assert (report["outcome"], report["error_code"], report["hits"], report["state"]) == ("error", code, [], None)
+    sandbox = _local(short_tmp)
+    report = monitor.run(_order(script), lambda *_: {}, sandbox)
+    if code == "ok":  # stderr is discarded, an input never read is no error
+        assert (report["outcome"], report["error_code"]) == ("ok", None)
+    else:
+        assert (report["outcome"], report["error_code"], report["hits"], report["state"]) == ("error", code, [], None)
+    assert sandbox.stopped == [STOP]  # the unit is stopped after every run
 
 
-def test_a_run_past_its_time_is_a_timeout(short_tmp: Path) -> None:
+def test_output_is_never_held_beyond_its_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(monitor, "OUTPUT_MAX", 10)
+    reader, writer = os.pipe()
+    os.write(writer, b"x" * 100)
+    os.close(writer)
+    with os.fdopen(reader, "rb", buffering=0) as stream:
+        with pytest.raises(monitor.RunError) as refused:
+            monitor._read(stream, time.monotonic() + 5)
+        assert refused.value.code == "bounds"
+        assert len(stream.read()) == 89  # only OUTPUT_MAX + 1 bytes were read
+    reader, writer = os.pipe()
+    os.write(writer, b"x" * 10)
+    os.close(writer)
+    with os.fdopen(reader, "rb", buffering=0) as stream:
+        assert monitor._read(stream, time.monotonic() + 5) == b"x" * 10
+
+
+def test_a_run_past_its_time_is_a_timeout(short_tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     times = iter([100.0, 200.0, 200.0])
     report = monitor.run(_order("print('{\"hits\": []}')"), lambda *_: {}, _local(short_tmp), clock=lambda: next(times))
     assert (report["outcome"], report["error_code"]) == ("timeout", "timeout")
+    monkeypatch.setattr(monitor, "GRACE_SECONDS", 0.0)
+    sandbox = _local(short_tmp)
+    silent = monitor.run(_order("import time; time.sleep(30)", timeout_s=1), lambda *_: {}, sandbox)
+    assert (silent["outcome"], silent["error_code"]) == ("timeout", "timeout")  # no output by the deadline
+    assert sandbox.stopped == [STOP]
+    closed = monitor.run(_order("import os, time; os.close(1); time.sleep(30)", timeout_s=1), lambda *_: {}, sandbox)
+    assert closed["error_code"] == "timeout"  # its output ended, the unit did not
 
 
-def _completed(code: int = 0, stdout: str = '{"hits": []}') -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess([], code, stdout, "")
+def _python(code: str) -> list[str]:
+    return [sys.executable, "-c", code]
 
 
 def test_the_unit_runs_as_the_account_without_network(short_tmp: Path) -> None:
     calls: list[tuple[list[str], dict[str, Any]]] = []
+    stopped: list[list[str]] = []
 
-    def run_command(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+    def spawn(argv: list[str], **options: Any) -> subprocess.Popen[bytes]:
         calls.append((argv, options))
-        return _completed()
+        return subprocess.Popen(_python("import sys; sys.stdin.read(); print('{\"hits\": []}')"), **options)
+
+    def run_command(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[bytes]:
+        stopped.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
 
     sandbox = monitor.Sandbox(
-        root=str(short_tmp / "runs"), run_command=run_command, owner=lambda _n: (os.getuid(), os.getgid())
+        root=str(short_tmp / "runs"), run_command=run_command, spawn=spawn, owner=lambda _n: (os.getuid(), os.getgid())
     )
     report = monitor.run(_order("echo", interpreter="bash", timeout_s=45), lambda *_: {}, sandbox)
     assert report["outcome"] == "ok"
@@ -360,31 +459,28 @@ def test_the_unit_runs_as_the_account_without_network(short_tmp: Path) -> None:
     assert any(item.startswith("InaccessiblePaths=/srv/sessions") for item in properties)
     assert argv[-2].endswith("/usr/bin/bash") or argv[-2] == "/usr/bin/bash"
     assert argv[-1].endswith("/check.sh")
-    assert json.loads(options["input"])["run_id"] == RUN
-    assert options["timeout"] == 45 + monitor.GRACE_SECONDS
+    assert (options["stdout"], options["stderr"], options["env"]) == (
+        subprocess.PIPE,
+        subprocess.DEVNULL,
+        monitor.SYSTEM_ENV,
+    )
+    assert "text" not in options  # bytes, read by the guest itself
+    assert "capture_output" not in options
     assert any(item.startswith("--setenv=AGENT_MONITOR_SOCKET=") for item in argv)
+    assert stopped == [STOP]
 
 
-def test_a_unit_that_hangs_or_does_not_start(short_tmp: Path) -> None:
-    stopped: list[list[str]] = []
-
-    def hangs(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
-        if argv[0] == "systemctl":
-            stopped.append(argv)
-            raise OSError("no systemctl")
-        raise subprocess.TimeoutExpired(argv, 1)
-
+def test_a_unit_that_does_not_start_or_whose_stop_fails(short_tmp: Path) -> None:
     def owner(_name: str) -> tuple[int, int]:
         return os.getuid(), os.getgid()
 
-    sandbox = monitor.Sandbox(root=str(short_tmp / "runs"), run_command=hangs, owner=owner)
-    assert monitor.run(_order("x"), lambda *_: {}, sandbox)["error_code"] == "timeout"
-    assert stopped == [["systemctl", "stop", f"agent-monitor-{RUN}.service"]]
-
-    def missing(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
+    def missing(argv: list[str], **_options: Any) -> subprocess.Popen[bytes]:
         raise FileNotFoundError(argv[0])
 
-    sandbox = monitor.Sandbox(root=str(short_tmp / "runs"), run_command=missing, owner=owner)
+    def no_systemctl(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[bytes]:
+        raise OSError("no systemctl")
+
+    sandbox = monitor.Sandbox(root=str(short_tmp / "runs"), run_command=no_systemctl, spawn=missing, owner=owner)
     report = monitor.run(_order("x"), lambda *_: {}, sandbox)
     assert (report["outcome"], report["error_code"]) == ("error", "start_failed")
 

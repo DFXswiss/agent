@@ -31,16 +31,33 @@ def test_the_section_s_notices_are_read() -> None:
             notices.section({"monitor": {"notices": [broken]}})
 
 
+NEWER = "0193000c-0000-7000-8000-0000000000f8"
+OTHER_SESSION = "0193000c-0000-7000-8000-0000000000f9"
+SECOND = {**ENTRY, "notice_id": NEWER, "task_id": OTHER_SESSION, "task_number": 1250, "event": "degraded"}
+
+
 def test_the_prompt_names_the_task_number_and_the_event_only() -> None:
-    text = notices.prompt(notices.Notice(NOTICE, TASK, 1249, "turn_end", MAIN))
+    text = notices.prompt(notices.Batch(MAIN, (notices.Notice(NOTICE, TASK, 1249, "turn_end", MAIN),)))
     assert text.startswith("Monitor task #1249 ended a turn")
     assert "agent-platform task show" in text
     assert text.endswith(notices.RULE)
     for event in notices.EVENTS:
-        assert "#?" in notices.prompt(notices.Notice(NOTICE, TASK, None, event, MAIN))
+        assert "#?" in notices.prompt(notices.Batch(MAIN, (notices.Notice(NOTICE, TASK, None, event, MAIN),)))
 
 
-def test_a_notice_is_delivered_with_the_cause_monitor_and_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_owner_s_notices_are_one_batch_and_one_prompt() -> None:
+    other = {**ENTRY, "notice_id": OTHER_SESSION, "session_id": OTHER_SESSION}
+    listed = notices.section({"monitor": {"notices": [ENTRY, other, SECOND]}})
+    first, second = notices.batches(listed)
+    assert (first.session_id, [n.notice_id for n in first.notices], first.key) == (MAIN, [NOTICE, NEWER], NEWER)
+    assert (second.session_id, second.key) == (OTHER_SESSION, OTHER_SESSION)
+    text = notices.prompt(first)
+    assert text.startswith("2 monitor tasks have reports:\n- Monitor task #1249 ended a turn")
+    assert "\n- Monitor task #1250 is degraded" in text
+    assert text.count(notices.RULE) == 1
+
+
+def test_a_batch_is_delivered_with_the_cause_monitor_and_reported_once(monkeypatch: pytest.MonkeyPatch) -> None:
     hub = Hub()
     monkeypatch.setattr(notices, "runtime", lambda _context: sync(hub))
     delivered: list[tuple[Any, ...]] = []
@@ -53,30 +70,33 @@ def test_a_notice_is_delivered_with_the_cause_monitor_and_reported(monkeypatch: 
         return outcomes.pop(0)
 
     monkeypatch.setattr(drivers, "deliver", deliver)
-    notice = notices.section({"monitor": {"notices": [ENTRY]}})[0]
+    [batch] = notices.batches(notices.section({"monitor": {"notices": [ENTRY, SECOND]}}))
 
     async def body() -> None:
         hub.queue("device-monitor-notice-put", {}, UNREACHABLE)
-        assert await notices.deliver(None, notice)
-        (session, prompt_id, text, line, cause, actor) = delivered[0]
+        assert await notices.deliver(None, batch)
+        [(session, prompt_id, text, line, cause, actor)] = delivered
         assert (session, line, cause, actor) == (MAIN, notices.LINE, "monitor", None)
-        assert prompt_id == stable_ping_id(notices.KIND, NOTICE)
+        assert prompt_id == stable_ping_id(notices.KIND, NEWER)
         assert "#1249" in text
-        assert hub.calls[-1][1] == f"/v1/device/monitor/notices/{NOTICE}"
-        assert not await notices.deliver(None, notice)  # the session could not take it now
-        assert not await notices.deliver(None, notice)  # the hub did not take the report: listed again
+        assert "#1250" in text
+        [report] = [call for call in hub.calls if call[0] == "PUT"]
+        assert report[1] == f"/v1/device/monitor/notices/{NEWER}"
+        assert report[2] == {"notices": [NOTICE, NEWER]}
+        assert not await notices.deliver(None, batch)  # the session could not take it now
+        assert not await notices.deliver(None, batch)  # the hub did not take the report: listed again
         monkeypatch.setattr(notices, "runtime", lambda _context: None)
-        assert not await notices.deliver(None, notice)
+        assert not await notices.deliver(None, batch)
 
     run_async(body)
     assert refused(404, "not_found").status == 404
 
 
-def test_the_step_starts_each_notice_once(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_step_starts_each_batch_once(monkeypatch: pytest.MonkeyPatch) -> None:
     started: list[str] = []
 
-    async def deliver(_context: Any, notice: notices.Notice) -> bool:
-        started.append(notice.notice_id)
+    async def deliver(_context: Any, batch: notices.Batch) -> bool:
+        started.append(batch.key)
         return True
 
     async def nothing(*_args: Any) -> bool:

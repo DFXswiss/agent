@@ -1109,7 +1109,7 @@
             "notices": {
               "type": "array",
               "maxItems": 100,
-              "description": "P3: the undelivered notices of owners whose hosted orchestrator's newest main session is live on this device, oldest first (ADR-940 section 7); optional for older hubs",
+              "description": "P3: for every owner whose hosted orchestrator's newest main session is live on this device, the newest undelivered notice of each of the owner's tasks (it supersedes the older ones), oldest first; the device hands a session its notices as one prompt and reports them with one report (ADR-940 section 7); optional for older hubs",
               "items": {
                 "type": "object",
                 "properties": {

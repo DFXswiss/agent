@@ -277,7 +277,8 @@ def as_json(connection: Connection, monitor: Monitor, *, on: bool, now: datetime
 
 def alert(connection: Connection, task: TaskRow, event: str, now: datetime) -> list[Notification]:
     """One `monitor.alert` for the task's owner while the owner reads the task's workgroup (`ref` = the event), and the
-    same event as a notice to the owner's hosted orchestrator (`agent_hub.monitorops.notices`, ADR-940 section 7)."""
+    same event as a notice to the owner's hosted orchestrator while the owner has one (`agent_hub.monitorops.notices`,
+    ADR-940 section 7)."""
     if not rights.can(connection, task.owner_id, rights.TASK_READ, wg_id=task.wg_id):
         return []
     notices.order(connection, task, event, now)

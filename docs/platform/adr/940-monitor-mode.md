@@ -220,15 +220,21 @@ run:
     answer (`agent-platform task show`) and pass it on to the user." The orchestrator reads the answer through its
     ordinary reads and writes it into its chat. The mirror of ADR-706 §5 sends every assistant text of the
     orchestrator to the linked Telegram chats, so the ❗ of a monitor reaches the user's Telegram exactly as the
-    orchestrator writes it. A monitor whose owner has no hosted orchestrator, or none that runs, still gets the in-app
-    notification and the web push, and the notice waits as every platform prompt waits for its session.
-    Built (P3): the hub writes a `hub.monitor_notice` where it writes `monitor.alert`, and on the signal of an ended
-    turn (`task.state` `idle`) one `turn_end` per start - the newest delivered wake of the task, or the newest prompt
-    the agent of the owner's hosted orchestrator session wrote to the task (`hub.monitor.asked_at`), whichever is later,
-    told once. The section `monitor` of the device state lists the undelivered notices for the device of the owner's
-    orchestrator session while it is live; that device hands them over through the wake of working modes (an
-    instruction of a person goes first, a paused session is resumed) as a prompt for nobody with the cause `monitor`
-    and reports each delivered (`PUT /v1/device/monitor/notices/{notice}`, audited `monitor.notice`).
+    orchestrator writes it. A monitor whose owner has no hosted orchestrator gets the in-app notification and the web
+    push only: the hub orders no notice for it, so nothing piles up for an orchestrator that may never come. While the
+    owner has one whose session does not run, the notice waits as every platform prompt waits for its session.
+    Built (P3): the hub writes a `hub.monitor_notice` where it writes `monitor.alert` while the owner has a hosted
+    orchestrator, and on the signal of an ended turn (`task.state` `idle`) one `turn_end` per start - the newest
+    delivered wake of the task, or the newest prompt the agent of the task owner's own hosted orchestrator session
+    wrote to the task (`hub.monitor.asked_at`; another member's orchestrator never counts), whichever is later, told
+    once. The section `monitor` of the device state takes the owners from the hosted orchestrator sessions live on the
+    requesting device and lists, per owner, the newest undelivered notice of each task: a newer event of a task
+    supersedes its older pending ones. The device hands an owner's listed notices to the session as **one** platform
+    prompt (one turn of the orchestrator, not one per notice; each task's number with its latest event) through the
+    wake of working modes (an instruction of a person goes first, a paused session is resumed), for nobody with the
+    cause `monitor`, and reports them with one report (`PUT /v1/device/monitor/notices/{notice}`: the newest in the
+    path, all listed ones in the body). Each listed notice is delivered with the older notices of its task it
+    superseded, audited `monitor.notice` per listed notice (with the delivery and the number it superseded).
   - **From Telegram to a monitor**: a text of a linked account is a prompt of the orchestrator (ADR-706 §4). The
     orchestrator routes it with the tools it already has. A question or an instruction ("status #1249?", "why did
     147851 hang?", "also watch X") becomes `agent-platform task prompt` to the monitor's task. The monitor's answer
@@ -258,8 +264,8 @@ run:
 | device route (P2) | `GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed` | `device:wg` | a run's sealed result and state |
 | device route (P2) | `PUT /v1/device/tasks/{task}/monitor/mutes/{digest}` | `device:wg` | the outcome of an executing `monitor.mute` (the device turned the key into its digest); audited `monitor.mute` |
 | device route (P2) | `PUT /v1/device/tasks/{task}/monitor/interval` | `device:wg` | the outcome of an executing `monitor.configure`; audited `monitor.update` |
-| device route (P3) | `PUT /v1/device/monitor/notices/{notice}` | `device:any` | the notice was delivered to the owner's hosted orchestrator by the device of its live session; audited `monitor.notice` |
-| device state | section `monitor` | – | runs to execute and wake orders (P1); orchestrator notices to deliver `{notice_id, task_id, task_number, event, session_id}` (P3) |
+| device route (P3) | `PUT /v1/device/monitor/notices/{notice}` | `device:any` | body `{notices}`: the listed notices of one owner were delivered as one prompt to the owner's hosted orchestrator by the device of its live session, `{notice}` the newest; each with the older ones of its task it superseded; audited `monitor.notice` |
+| device state | section `monitor` | – | runs to execute and wake orders (P1); orchestrator notices to deliver, the newest per task `{notice_id, task_id, task_number, event, session_id}` (P3) |
 
 The agent tool adds `task create --monitor [INTERVAL]`, `task pause|resume --task ID` and `monitor list|show --task ID`,
 with rows in `agent-parity.md`. The web shows the monitor's state, last run, last hit and open hits on the task page. The page "Monitors" is the full list on request ([ADR-796](796-calm-pages.md)).

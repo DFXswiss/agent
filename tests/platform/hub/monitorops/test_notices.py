@@ -12,9 +12,10 @@ from typing import Any
 import pytest
 
 from agent_hub.audit.chain import ACTING_AGENT
+from agent_hub.crypto.ids import uuid7
 from agent_hub.device import signals as device_signals
 from agent_hub.monitorops import notices, signals
-from tests.platform.hub.monitor.test_monitor import _checked, _now, _on, _report, _run, _section
+from tests.platform.hub.monitor.test_monitor import _alerts, _checked, _now, _on, _report, _run, _section
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -39,35 +40,96 @@ def _notices(ops: Ops, task: str) -> list[tuple[str, Any]]:
     return [(row[0], row[1]) for row in rows]
 
 
-def _put(ops: Ops, notice: str, device: Any = None) -> Any:
-    return ops.fleet.client(device or ops.device).put(f"/v1/device/monitor/notices/{notice}", json={})
+def _put(ops: Ops, notice: str, carried: list[str] | None = None, device: Any = None) -> Any:
+    body = {"notices": [notice] if carried is None else carried}
+    return ops.fleet.client(device or ops.device).put(f"/v1/device/monitor/notices/{notice}", json=body)
 
 
-def test_a_brake_orders_a_notice_that_waits_for_the_orchestrator(ops: Ops) -> None:
+def _insert(ops: Ops, task: str, event: str, at: Any, owner: str | None = None) -> str:
+    """A notice ordered at `at` (as `notices.order` writes it)."""
+    notice = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.monitor_notice (id, task_id, owner_id, event, ordered_at) VALUES (%s, %s, %s, %s, %s)",
+        notice,
+        task,
+        owner or ops.scene.writer.id,
+        event,
+        at,
+    )
+    return notice
+
+
+def test_a_brake_without_an_orchestrator_orders_no_notice(ops: Ops) -> None:
     now = _now(ops)
     task, _session = _on(ops)
     _checked(ops, task)
     run = _run(ops, task, now)
     assert _report(ops, task, run, outcome="error", error_code="exit_nonzero", hits=[]).status_code == 200
-    assert [event for event, _at in _notices(ops, task)] == ["degraded"]
-    assert _section(ops)["notices"] == []  # the owner has no hosted orchestrator: the notice waits
+    assert _alerts(ops, task) == ["degraded"]  # the in-app notification and its push tell the owner
+    assert _notices(ops, task) == []  # nothing piles up for an orchestrator that may never come
     orchestrator = _orchestrator(ops)
+    assert _report(ops, task, _run(ops, task, now + timedelta(seconds=60))).status_code == 200  # recovered
     [listed] = _section(ops)["notices"]
-    assert (listed["task_id"], listed["event"], listed["session_id"]) == (task, "degraded", orchestrator)
+    assert (listed["task_id"], listed["event"], listed["session_id"]) == (task, "recovered", orchestrator)
     assert isinstance(listed["task_number"], int)
     assert _section(ops, ops.scene.other_device)["notices"] == []  # not the orchestrator's device
-    assert _put(ops, listed["notice_id"], ops.scene.other_device).status_code == 404
-    assert _put(ops, new_id()).status_code == 404
+    assert _put(ops, listed["notice_id"], device=ops.scene.other_device).status_code == 404
+    assert _put(ops, str(uuid7())).status_code == 404
+    assert _put(ops, listed["notice_id"], [str(uuid7())]).status_code == 404  # the path is not among the notices
     delivered = _put(ops, listed["notice_id"])
     assert delivered.status_code == 200, delivered.text
     assert _put(ops, listed["notice_id"]).status_code == 200  # a repeat changes nothing
     assert _section(ops)["notices"] == []
     [row] = audit_rows(ops.desk, "monitor.notice")
-    assert (row[0], row[3]) == ("device", {"notice_id": listed["notice_id"], "event": "degraded"})
-    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", orchestrator)
-    assert _report(ops, task, _run(ops, task, now + timedelta(seconds=60))).status_code == 200  # recovered
+    detail = {"notice_id": listed["notice_id"], "event": "recovered", "delivery_id": listed["notice_id"]}
+    assert (row[0], row[3]) == ("device", {**detail, "superseded": 0})
+    stale = _insert(ops, task, "stale", now + timedelta(seconds=90))
+    # a newer main session of the orchestrator on another device: this device's older one serves nothing
+    ops.desk.execute(
+        "INSERT INTO hub.session SELECT (jsonb_populate_record(NULL::hub.session, to_jsonb(s)"
+        " || jsonb_build_object('id', %s::uuid, 'created_at', s.created_at + interval '1 second',"
+        " 'device_id', %s::uuid))).* FROM hub.session s WHERE s.id = %s",
+        str(uuid7()),
+        ops.scene.other_device.id,
+        orchestrator,
+    )
+    assert _section(ops)["notices"] == []
+    ops.desk.execute(
+        "UPDATE hub.session SET state = 'stopped' WHERE task_id = (SELECT task_id FROM hub.session WHERE id = %s)",
+        orchestrator,
+    )
     assert _section(ops)["notices"] == []  # its session is not live: the notice waits
-    assert [event for event, _at in _notices(ops, task)] == ["degraded", "recovered"]
+    assert _section(ops, ops.scene.other_device)["notices"] == []
+    assert _put(ops, stale).status_code == 404  # no live orchestrator session takes a report
+
+
+def test_an_owner_s_notices_are_listed_newest_per_task_and_delivered_by_one_report(ops: Ops) -> None:
+    now = _now(ops)
+    first, _one = _on(ops)
+    second, _two = _on(ops)
+    orchestrator = _orchestrator(ops)
+    stale = _insert(ops, first, "stale", now - timedelta(seconds=30))
+    recovered = _insert(ops, first, "recovered", now - timedelta(seconds=20))
+    degraded = _insert(ops, second, "degraded", now - timedelta(seconds=10))
+    foreign = _insert(ops, second, "stale", now - timedelta(seconds=5), owner=ops.scene.reader.id)
+    listed = _section(ops)["notices"]
+    assert [(item["notice_id"], item["event"]) for item in listed] == [(recovered, "recovered"), (degraded, "degraded")]
+    assert {item["session_id"] for item in listed} == {orchestrator}
+    assert _put(ops, degraded, [recovered, degraded, foreign]).status_code == 404  # notices of two owners
+    assert _put(ops, degraded, [recovered, degraded, str(uuid7())]).status_code == 404  # an unknown notice
+    delivered = _put(ops, degraded, [recovered, degraded])
+    assert delivered.status_code == 200, delivered.text
+    assert [at is not None for _event, at in _notices(ops, first)] == [True, True]  # the stale one was superseded
+    assert _section(ops)["notices"] == []
+    rows = sorted(row[3]["notice_id"] for row in audit_rows(ops.desk, "monitor.notice"))
+    assert rows == sorted([recovered, degraded])
+    details = {row[3]["notice_id"]: row[3] for row in audit_rows(ops.desk, "monitor.notice")}
+    assert (details[recovered]["superseded"], details[degraded]["superseded"]) == (1, 0)
+    assert {detail["delivery_id"] for detail in details.values()} == {degraded}
+    assert stale not in details
+    [row] = ops.desk.rows("SELECT delivered_at FROM hub.monitor_notice WHERE id = %s", foreign)
+    assert row[0] is None  # another owner's notice is untouched
+    assert _put(ops, foreign).status_code == 404  # its owner has no hosted orchestrator
 
 
 def _deliver_wake(ops: Ops, task: str, now: Any) -> None:
@@ -86,6 +148,7 @@ def test_the_end_of_a_turn_after_a_wake_is_told_once(ops: Ops) -> None:
     now = _now(ops)
     task, _session = _on(ops)
     _checked(ops, task)
+    _orchestrator(ops)
     assert _ended(ops, task, now) is None  # no wake, no prompt of the orchestrator
     _deliver_wake(ops, task, now)
     later = _now(ops) + timedelta(seconds=1)
@@ -133,10 +196,18 @@ def test_the_orchestrator_s_prompt_and_the_signal_of_an_ended_turn(ops: Ops, bou
     orchestrator = _orchestrator(ops)
     agent = _agent(ops, ops.scene.writer.id, orchestrator)
     other = _agent(ops, ops.scene.reader.id, None)
+    # another member's own hosted orchestrator, whose agent prompts the writer's monitor: never the owner's
+    foreign_task, foreign_session = ops.session()
+    ops.desk.execute(
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, now(), 1)",
+        foreign_task,
+        ops.scene.reader.id,
+    )
+    foreign = _agent(ops, ops.scene.reader.id, foreign_session)
     now = _now(ops)
     with ops.hub.pool.connection() as connection, connection.transaction():
         assert not notices.asked(connection, uuid.UUID(task), now)  # no acting agent
-        for acting, expected in ((other, False), (new_id(), False), (agent, True)):
+        for acting, expected in ((other, False), (foreign, False), (new_id(), False), (agent, True)):
             token = ACTING_AGENT.set(uuid.UUID(acting))
             try:
                 assert notices.asked(connection, uuid.UUID(task), now) is expected

@@ -22,8 +22,8 @@ async def monitor_step(run: Run) -> None:
         work.start(f"run:{order.run_id}", partial(runs.execute, run.context, order))
     for wake in ordered_wakes:
         work.start(f"wake:{wake.wake_id}", partial(wakes.deliver, run.context, wake))
-    for notice in notices.section(run.desired):
-        work.start(f"notice:{notice.notice_id}", partial(notices.deliver, run.context, notice))
+    for batch in notices.batches(notices.section(run.desired)):
+        work.start(f"notice:{batch.key}", partial(notices.deliver, run.context, batch))
 
 
 STEPS = [ReconcileStep(59, "monitor", monitor_step)]

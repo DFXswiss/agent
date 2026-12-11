@@ -23,7 +23,9 @@ are those of the contract ``contracts/monitor/run.json`` (ADR-820 section 3: a f
      (the sessions' directories and the guest's sockets are inaccessible), the empty run directory as its only
      writable place, the cgroup bounds of a session command (``sandbox.unit.RESOURCES``) and the run's time limit
      (``RuntimeMaxSec``). Its input on stdin is ``{run_id, task_id, started_at, last_ok_at, state}``.
-  4. **Its output** (``checked``): one JSON object ``{"hits": [{key, severity, text, data?}], "state"?, "note"?}``
+  4. **Its output** (``checked``; stdout read in bytes and never held beyond ``OUTPUT_MAX + 1`` bytes - more stops
+     the unit, ``bounds`` - and decoded as strict UTF-8; stderr is discarded; the unit is stopped after every run):
+     one JSON object ``{"hits": [{key, severity, text, data?}], "state"?, "note"?}``
      within the bounds of the contract; anything else - a non-zero exit (``exit_nonzero``), output that is no such
      object (``output_invalid``), a bound broken (``bounds``), a unit that could not start (``start_failed``) - is an
      error of the run, and the time limit passed is ``timeout``.
@@ -41,6 +43,7 @@ import hmac
 import json
 import os
 import pwd
+import selectors
 import shutil
 import socket
 import stat
@@ -51,7 +54,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, cast
 
 from agent_guest import files
 from agent_guest.clock import iso_ms, uuid7
@@ -83,6 +86,11 @@ SOCKET_NAME = "door.sock"
 NOT_ALLOWED = "Only dfx.debug and loki.query are open to a monitor's check."
 NOT_A_REQUEST = 'A request is one JSON object per line: {"type": ..., "params": {...}}.'
 NO_ANSWER = "The platform did not answer within the run's time."
+DOOR_CALLS = 4
+"""Connections the door serves at once; one more is answered `limit_exceeded` and closed (each is a thread of the
+root guest process)."""
+TOO_MANY = f"At most {DOOR_CALLS} connections to the door at once."
+READ_CHUNK = 65_536
 
 
 class RunError(Exception):
@@ -251,6 +259,7 @@ class Door:
     _server: socket.socket | None = None
     _threads: list[threading.Thread] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _slots: threading.BoundedSemaphore = field(default_factory=lambda: threading.BoundedSemaphore(DOOR_CALLS))
 
     def answer(self, line: bytes) -> dict[str, Any]:
         """The answer to one request line."""
@@ -261,6 +270,7 @@ class Door:
         if (
             not isinstance(request, dict)
             or set(request) != {"type", "params"}
+            or not isinstance(request["type"], str)
             or not isinstance(request["params"], dict)
         ):
             return {"ok": False, "code": "params_invalid", "message": NOT_A_REQUEST}
@@ -268,16 +278,29 @@ class Door:
             return {"ok": False, "code": "rights_denied", "message": NOT_ALLOWED}
         with self._lock:
             self.operations += 1
-        return self.ask(str(request["type"]), request["params"], max(self.deadline - time.monotonic(), 0.0))
+        return self.ask(request["type"], request["params"], max(self.deadline - time.monotonic(), 0.0))
 
     def serve(self, connection: socket.socket) -> None:
-        with connection, connection.makefile("rwb") as stream:
-            while True:
-                line = stream.readline(LINE_MAX + 1)
-                if not line or len(line) > LINE_MAX:
-                    return
-                stream.write(json.dumps(self.answer(line)).encode("utf-8") + b"\n")
-                stream.flush()
+        """Answer the connection's requests until it ends; then its place is free again."""
+        try:
+            with connection, connection.makefile("rwb") as stream:
+                while True:
+                    line = stream.readline(LINE_MAX + 1)
+                    if not line or len(line) > LINE_MAX:
+                        return
+                    stream.write(json.dumps(self.answer(line)).encode("utf-8") + b"\n")
+                    stream.flush()
+        finally:
+            self._slots.release()
+
+    @staticmethod
+    def refuse(connection: socket.socket) -> None:
+        """A connection beyond `DOOR_CALLS` at once: one answer `limit_exceeded`, then closed."""
+        with connection, contextlib.suppress(OSError):
+            connection.settimeout(1.0)
+            connection.sendall(
+                json.dumps({"ok": False, "code": "limit_exceeded", "message": TOO_MANY}).encode() + b"\n"
+            )
 
     def start(self, owner: tuple[int, int]) -> None:
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -300,8 +323,12 @@ class Door:
                 continue
             except OSError:
                 return
+            if not self._slots.acquire(blocking=False):
+                self.refuse(connection)
+                continue
             connection.settimeout(None)
             worker = threading.Thread(target=self.serve, args=(connection,), name="monitor-door-call", daemon=True)
+            self._threads = [thread for thread in self._threads if thread.is_alive()]
             self._threads.append(worker)
             worker.start()
 
@@ -334,14 +361,53 @@ def account_ids(name: str = ACCOUNT) -> tuple[int, int]:
     return entry.pw_uid, entry.pw_gid
 
 
+@dataclass(frozen=True)
+class Finished:
+    """A unit that ended by itself: its exit code and its output (at most ``OUTPUT_MAX`` bytes)."""
+
+    returncode: int
+    stdout: bytes
+
+
+def _feed(stream: IO[bytes], data: bytes) -> None:
+    """The run's input; a check that ends without reading it is no error."""
+    with contextlib.suppress(OSError), stream:
+        stream.write(data)
+
+
+def _read(stream: IO[bytes], deadline: float) -> bytes:
+    """The unit's output until it ends: ``RunError`` ``bounds`` beyond ``OUTPUT_MAX`` bytes, ``timeout`` at the
+    deadline. Never more than ``OUTPUT_MAX + 1`` bytes are held."""
+    found = bytearray()
+    with selectors.DefaultSelector() as selector:
+        selector.register(stream.fileno(), selectors.EVENT_READ)
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise RunError(TIMEOUT)
+            if not selector.select(left):
+                continue
+            chunk = os.read(stream.fileno(), min(READ_CHUNK, OUTPUT_MAX + 1 - len(found)))
+            if not chunk:
+                return bytes(found)
+            found += chunk
+            if len(found) > OUTPUT_MAX:
+                raise RunError("bounds")
+
+
 @dataclass
 class Sandbox:
     """The transient unit of a run (module docstring, step 3) and the place of its files."""
 
     root: str = RUN_ROOT
     account: str = ACCOUNT
-    run_command: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+    run_command: Callable[..., subprocess.CompletedProcess[Any]] = subprocess.run
+    spawn: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen
     owner: Callable[[str], tuple[int, int]] = account_ids
+
+    def environment(self, directory: str) -> dict[str, str]:
+        """The environment of the program that starts the unit (the unit's own is in `command`)."""
+        return dict(SYSTEM_ENV)
 
     def command(self, run_id: str, directory: str, interpreter: str, script: str, timeout_s: int) -> list[str]:
         program, _name = INTERPRETERS[interpreter]
@@ -392,17 +458,35 @@ class Sandbox:
         os.chmod(script, 0o500)
         return directory, script, owner
 
-    def execute(self, order: Order, directory: str, script: str, stdin: str) -> subprocess.CompletedProcess[str]:
+    def execute(self, order: Order, directory: str, script: str, stdin: bytes) -> Finished:
+        """Start the unit, feed it its input and read its output in bytes, bounded in size and time (`_read`); the
+        program that started it is killed whatever happens (`run` stops the unit itself)."""
         argv = self.command(order.run_id, directory, order.interpreter, script, order.timeout_s)
-        return self.run_command(
+        deadline = time.monotonic() + order.timeout_s + GRACE_SECONDS
+        process = self.spawn(
             argv,
-            input=stdin,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=order.timeout_s + GRACE_SECONDS,
-            env=SYSTEM_ENV,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=self.environment(directory),
         )
+        stdout = cast(IO[bytes], process.stdout)  # both are pipes (above)
+        try:
+            feeder = threading.Thread(
+                target=_feed, args=(cast(IO[bytes], process.stdin), stdin), name="monitor-input", daemon=True
+            )
+            feeder.start()
+            output = _read(stdout, deadline)
+            try:
+                code = process.wait(timeout=max(deadline - time.monotonic(), 0.0))
+            except subprocess.TimeoutExpired:
+                raise RunError(TIMEOUT) from None
+            return Finished(code, output)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            stdout.close()
 
     def stop(self, run_id: str) -> None:
         with contextlib.suppress(OSError, subprocess.SubprocessError):
@@ -428,28 +512,29 @@ def _report(outcome_: str, code: str | None, started: float, ended: float, opera
 TIMEOUT = "timeout"
 
 
-def _execute(
-    order: Order, sandbox: Sandbox, directory: str, script: str, stdin: str
-) -> subprocess.CompletedProcess[str]:
-    """The finished unit (`RunError` `timeout` when it outlasted its limit and the grace, `start_failed`)."""
+def _execute(order: Order, sandbox: Sandbox, directory: str, script: str, stdin: bytes) -> Finished:
+    """The finished unit (`RunError` `timeout` when it outlasted its limit and the grace, `bounds` for output beyond
+    `OUTPUT_MAX`, `start_failed`); the unit is stopped afterwards in every case (a no-op for one that ended)."""
     try:
         return sandbox.execute(order, directory, script, stdin)
-    except subprocess.TimeoutExpired:
-        sandbox.stop(order.run_id)
-        raise RunError(TIMEOUT) from None
     except (OSError, subprocess.SubprocessError):
         raise RunError("start_failed") from None
+    finally:
+        sandbox.stop(order.run_id)
 
 
-def _evaluate(done: subprocess.CompletedProcess[str], took: float, timeout_s: int) -> dict[str, Any]:
-    """The checked output of a finished unit (module docstring, step 4)."""
+def _evaluate(done: Finished, took: float, timeout_s: int) -> dict[str, Any]:
+    """The checked output of a finished unit (module docstring, step 4); output that is no UTF-8 is
+    `output_invalid`."""
     if took > timeout_s:
         raise RunError(TIMEOUT)
     if done.returncode != 0:
         raise RunError("exit_nonzero")
-    if len(done.stdout) > OUTPUT_MAX:
-        raise RunError("bounds")
-    return checked(done.stdout)
+    try:
+        text = done.stdout.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        raise RunError("output_invalid") from None
+    return checked(text)
 
 
 def run(order: Order, ask: Ask, sandbox: Sandbox, clock: Callable[[], float] = time.time) -> dict[str, Any]:
@@ -463,7 +548,7 @@ def run(order: Order, ask: Ask, sandbox: Sandbox, clock: Callable[[], float] = t
             "last_ok_at": order.last_ok_at,
             "state": order.state,
         }
-    )
+    ).encode("utf-8")
     directory, script, owner = sandbox.prepare(order)
     door = Door(f"{directory}/{SOCKET_NAME}", ask, time.monotonic() + order.timeout_s)
     try:

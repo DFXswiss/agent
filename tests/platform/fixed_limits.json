@@ -3219,6 +3219,9 @@
   "contracts/api/device-monitor-mute-put.request.json": {
    "/properties/hours/maximum": "time"
   },
+  "contracts/api/device-monitor-notice-put.request.json": {
+   "/properties/notices/maxItems": "page"
+  },
   "contracts/api/device-monitor-run-put.request.json": {
    "/properties/hits/maxItems": "answer",
    "/properties/operations/maximum": "integer"

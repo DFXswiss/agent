@@ -24,7 +24,7 @@ from uuid import UUID
 
 from pydantic import Field, StrictBool, StrictInt
 
-from agent_hub.auth.fields import Empty, Strict, Uuid7, b64u_text, decode
+from agent_hub.auth.fields import Strict, Uuid7, b64u_text, decode
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -67,6 +67,13 @@ class IntervalBody(Strict):
 
     operation_id: Uuid7
     interval_s: Annotated[StrictInt, Field(ge=rules.MIN_INTERVAL_S, le=rules.MAX_INTERVAL_S)]
+
+
+class NoticesBody(Strict):
+    """Body of `PUT /v1/device/monitor/notices/{notice}`: every notice the one prompt carried (the path's among
+    them)."""
+
+    notices: Annotated[list[Uuid7], Field(min_length=1, max_length=notices.LIST_MAX)]
 
 
 def version_of(text: str) -> int:
@@ -185,10 +192,12 @@ async def put_mute(context: Context, principal: ActiveDevice, task: str, digest:
 
 
 @router.put("/v1/device/monitor/notices/{notice}", auth="device", right="device:any")
-async def put_notice(context: Context, principal: ActiveDevice, notice: str, _body: Empty) -> dict[str, Any]:
-    """The notice was delivered to the owner's hosted orchestrator (`agent_hub.monitorops.notices.delivered`)."""
+async def put_notice(context: Context, principal: ActiveDevice, notice: str, body: NoticesBody) -> dict[str, Any]:
+    """The listed notices were delivered to the owner's hosted orchestrator as one prompt, `notice` the newest of them
+    (`agent_hub.monitorops.notices.delivered`)."""
     device, notice_id, now = device_id(principal), path_id(notice), context.clock()
-    await _in_transaction(context, lambda connection: notices.delivered(connection, notice_id, device, now))
+    carried = [UUID(item) for item in body.notices]
+    await _in_transaction(context, lambda connection: notices.delivered(connection, notice_id, carried, device, now))
     return {}
 
 

@@ -1,15 +1,18 @@
 """The notices of monitors to the owner's hosted orchestrator (ADR-940 section 7, P3; `notices` of the section
 `monitor` of `GET /v1/device/state`).
 
-The hub ordered each notice and lists it for the device that serves the owner's hosted orchestrator session. This
-device hands the session a platform prompt through the wake of working modes (`agent_runner.modes.drivers.deliver`:
-an instruction of a person goes first, a paused session is resumed as every wake and the Telegram inbound resume it,
-the prompt is stored with the cause `monitor` for nobody - a notice is the platform's, never a person's instruction -
-under a stable ID per notice), then reports it delivered (`PUT /v1/device/monitor/notices/{notice}`). A notice that
-cannot go out now stays listed and goes out at a later pass.
+The hub ordered each notice and lists, for the device that serves the owner's hosted orchestrator session, the newest
+undelivered notice of each of the owner's tasks. This device hands the session all of its listed notices as **one**
+platform prompt (`batches`: one per session, so the orchestrator takes one turn, not one per notice) through the wake
+of working modes (`agent_runner.modes.drivers.deliver`: an instruction of a person goes first, a paused session is
+resumed as every wake and the Telegram inbound resume it, the prompt is stored with the cause `monitor` for nobody - a
+notice is the platform's, never a person's instruction - under a stable ID per batch, the ID of its newest notice),
+then reports them with one report (`PUT /v1/device/monitor/notices/{newest}` with every listed notice in the body; the
+hub delivers each with the older notices of its task it superseded). A batch that cannot go out now stays listed and
+goes out at a later pass.
 
-**The prompt** (`prompt`) carries no content: the task's number and the event, and what the orchestrator does with it
-(read the task with its own tool and pass it on to the user, whose Telegram chat its answers reach, ADR-706).
+**The prompt** (`prompt`) carries no content: per task its number and the event, and what the orchestrator does with
+it (read the task with its own tool and pass it on to the user, whose Telegram chat its answers reach, ADR-706).
 """
 
 from __future__ import annotations
@@ -73,22 +76,51 @@ def section(desired: dict[str, Any]) -> list[Notice]:
     return [_notice(item) for item in wire.array(data.get("notices", []), SECTION)]
 
 
-def prompt(notice: Notice) -> str:
-    """The platform's prompt of the notice (module docstring)."""
+@dataclass(frozen=True)
+class Batch:
+    """The listed notices of one orchestrator session, oldest first: one prompt, one report."""
+
+    session_id: str
+    notices: tuple[Notice, ...]
+
+    @property
+    def key(self) -> str:
+        """The newest notice: the path of the report and the stable ID of the prompt."""
+        return self.notices[-1].notice_id
+
+
+def batches(notices: list[Notice]) -> list[Batch]:
+    """The section's notices grouped by their session, in the order of each session's first notice."""
+    grouped: dict[str, list[Notice]] = {}
+    for notice in notices:
+        grouped.setdefault(notice.session_id, []).append(notice)
+    return [Batch(session, tuple(items)) for session, items in grouped.items()]
+
+
+def _line(notice: Notice) -> str:
     number = "?" if notice.task_number is None else str(notice.task_number)
-    return f"{EVENTS[notice.event].format(n=number)}\n{RULE}"
+    return EVENTS[notice.event].format(n=number)
 
 
-async def deliver(context: Any, notice: Notice) -> bool:
-    """Hand the notice to the orchestrator's session and report it delivered (module docstring)."""
+def prompt(batch: Batch) -> str:
+    """The platform's one prompt of the batch (module docstring)."""
+    if len(batch.notices) == 1:
+        return f"{_line(batch.notices[0])}\n{RULE}"
+    lines = "\n".join(f"- {_line(notice)}" for notice in batch.notices)
+    return f"{len(batch.notices)} monitor tasks have reports:\n{lines}\n{RULE}"
+
+
+async def deliver(context: Any, batch: Batch) -> bool:
+    """Hand the batch to the orchestrator's session as one prompt and report it with one report (module docstring)."""
     sync = runtime(context)
     if sync is None:
         return False
-    prompt_id = stable_ping_id(KIND, notice.notice_id)
-    if not await drivers.deliver(context, notice.session_id, prompt_id, prompt(notice), line=LINE, cause=CAUSE):
+    prompt_id = stable_ping_id(KIND, batch.key)
+    if not await drivers.deliver(context, batch.session_id, prompt_id, prompt(batch), line=LINE, cause=CAUSE):
         return False
+    body = {"notices": [notice.notice_id for notice in batch.notices]}
     try:
-        await sync.client.request("PUT", f"/v1/device/monitor/notices/{notice.notice_id}", {})
+        await sync.client.request("PUT", f"/v1/device/monitor/notices/{batch.key}", body)
     except (HubRefusal, HubTransportError):
-        return False  # listed again: the prompt's ID is stable, the guest keeps it once
+        return False  # listed again: the prompt's ID is stable while the batch is the same, the guest keeps it once
     return True
