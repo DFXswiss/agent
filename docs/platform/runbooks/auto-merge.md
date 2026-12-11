@@ -35,18 +35,18 @@ below fails closed: until all of them are done, nothing merges and the pull requ
    switch and the merge account), or
 
    ```sh
-   agent-platform workgroup auto-merge set --wg <workgroup> --enabled true --identity <identity id>
+   agent-platform wg auto-merge --wg <workgroup> --on --identity <identity id>
    ```
 
-   `agent-platform workgroup auto-merge --wg <workgroup>` shows the setting. `--enabled false` stops every auto-merge of
-   the workgroup at once; the settings of tasks and pull requests stay.
+   `agent-platform wg auto-merge --wg <workgroup>` shows the setting. `--off` stops every auto-merge of the workgroup at
+   once; the settings of tasks and pull requests stay.
 
 ## Per task and per pull request (a person)
 
 - With the task: `agent-platform task create ... --auto-merge` (the same as `--mode auto_merge`), or the mode
   "Auto-merge" in the web's task form. Later: `agent-platform task mode on --task <task> --mode auto_merge`, or the
   task's page. A session may only switch it off.
-- One pull request: `agent-platform pr auto-merge --task <task> --pr <n> on|off|inherit` (optional extra conditions,
+- One pull request: `agent-platform pr auto-merge --task <task> --pr <owner/name#n | address | n> on|off|inherit` (optional extra conditions,
   decision D1: `--approvals N`, `--check <name>` repeatable, `--quiet-minutes M`), or the pull request on the task's
   page. The pull request's setting wins over the task's mode.
 
