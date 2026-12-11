@@ -55,6 +55,9 @@ class MailboxHub:
     puts: list[Json] = field(default_factory=list)
     """The bodies of `PUT /v1/device/mailboxes/{id}` (ADR-904 stage S2c), validated against the contract."""
     put_refusals: list[tuple[int, Json]] = field(default_factory=list)
+    uses: list[Json] = field(default_factory=list)
+    """The bodies of `POST /v1/device/mailboxes/{id}/use` with the record ID (`record_id`)."""
+    use_refusals: list[tuple[int, Json]] = field(default_factory=list)
 
     def install(self) -> MailboxHub:
         original = self.hub.route
@@ -63,6 +66,8 @@ class MailboxHub:
             split = urlsplit(target)
             if method == "GET" and split.path == "/v1/device/mailboxes":
                 return self.listing(parse_qs(split.query))
+            if method == "POST" and split.path.startswith("/v1/device/mailboxes/") and split.path.endswith("/use"):
+                return self.use(split.path.split("/")[4], body)
             if method == "PUT" and split.path.startswith("/v1/device/mailboxes/"):
                 return self.put(split.path.rsplit("/", 1)[1], body)
             answer: tuple[int, dict[str, Any]] = original(method, target, body)
@@ -70,6 +75,15 @@ class MailboxHub:
 
         self.hub.route = route  # type: ignore[method-assign]
         return self
+
+    def use(self, record_id: str, body: Json) -> tuple[int, Json]:
+        """`POST /v1/device/mailboxes/{id}/use`: allowed unless a refusal is queued."""
+        self.hub.check("api/device-mailbox-use.request.json", body)
+        self.uses.append({**body, "record_id": record_id})
+        if self.use_refusals:
+            return self.use_refusals.pop(0)
+        self.hub.check("api/device-mailbox-use.response.json", {})
+        return 200, {}
 
     def put(self, record_id: str, body: Json) -> tuple[int, Json]:
         """`PUT /v1/device/mailboxes/{id}`: the next version in place of the served one at `expected_version`."""

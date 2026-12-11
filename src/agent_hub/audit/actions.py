@@ -123,6 +123,7 @@ AUDIT_ACTIONS = frozenset(
         "vault.vm",
         "vault.confirm",
         "vault.use",
+        "mailbox.use",
         "vault.web_request",
         "vault.ssh",
         "read.vault.items",

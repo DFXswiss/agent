@@ -8,7 +8,9 @@ requires one for a desktop client) come with the command and are sealed into the
 `authorize(...)` runs the OAuth 2.0 authorization-code flow with PKCE (RFC 7636, `S256`) through a loopback redirect
 (RFC 8252 section 7.3):
 
-1. a listener on `127.0.0.1` with a free port; the redirect address is `http://127.0.0.1:<port>/callback`;
+1. a listener on `127.0.0.1` with a free port - the pairing's (`pairing.serve_loopback`), which gives every accepted
+   connection at most the time left, so a connection that sends nothing never holds the wait past its end; the
+   redirect address is `http://127.0.0.1:<port>/callback`;
 2. the provider's authorization address with `response_type=code`, the client ID, the redirect, the scope, a random
    `state`, the code challenge and the provider's extra parameters is opened in the browser (`pairing.open_browser`,
    `AGENT_PLATFORM_BROWSER`) and printed to stderr for a browser on another computer (forward the port, `ssh -L`);
@@ -32,21 +34,19 @@ import base64
 import hashlib
 import secrets
 import sys
-import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 
 from agent_platform.errors import PlatformError
-from agent_platform.pairing import open_browser
+from agent_platform.pairing import open_browser, serve_loopback
 
 SIGN_IN_TIMEOUT_S = 300.0
 TOKEN_TIMEOUT_S = 30.0
-POLL_S = 0.5
 CALLBACK = "/callback"
 DONE_PAGE = b"<!doctype html><title>Signed in</title><p>The sign-in is done. Return to the terminal.</p>"
 FAILED_PAGE = b"<!doctype html><title>Not signed in</title><p>The sign-in did not finish. Return to the terminal.</p>"
@@ -101,7 +101,7 @@ def pkce() -> tuple[str, str]:
     return verifier, challenge
 
 
-def _handler(found: dict[str, str]) -> type[BaseHTTPRequestHandler]:
+def _handler(found: dict[str, str], done: Callable[[], None]) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             """Nothing of the callback is logged (it carries the code)."""
@@ -120,39 +120,40 @@ def _handler(found: dict[str, str]) -> type[BaseHTTPRequestHandler]:
             self.send_header("content-length", str(len(page)))
             self.end_headers()
             self.wfile.write(page)
+            if found:
+                done()
 
     return Handler
 
 
 def _callback(client: Client, environ: Mapping[str, str], browse: Browse, timeout: float) -> tuple[str, str, str]:
-    """Steps 1 to 3 of the module docstring: `(code, redirect_uri, verifier)`."""
+    """Steps 1 to 3 of the module docstring: `(code, redirect_uri, verifier)`. The listener is the pairing's
+    (`pairing.serve_loopback`), which bounds every connection by the time left."""
     found: dict[str, str] = {}
-    server = HTTPServer(("127.0.0.1", 0), _handler(found))
-    server.timeout = POLL_S
-    redirect = f"http://127.0.0.1:{server.server_address[1]}{CALLBACK}"
     verifier, challenge = pkce()
     state = secrets.token_urlsafe(24)
-    query = {
-        "response_type": "code",
-        "client_id": client.client_id,
-        "redirect_uri": redirect,
-        "scope": client.scope,
-        "state": state,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
-        **client.extra,
-    }
-    url = f"{client.authorize_url}?{urlencode(query)}"
-    deadline = time.monotonic() + timeout
-    try:
+    redirects: list[str] = []
+
+    def ready(port: int) -> None:
+        redirect = f"http://127.0.0.1:{port}{CALLBACK}"
+        redirects.append(redirect)
+        query = {
+            "response_type": "code",
+            "client_id": client.client_id,
+            "redirect_uri": redirect,
+            "scope": client.scope,
+            "state": state,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            **client.extra,
+        }
+        url = f"{client.authorize_url}?{urlencode(query)}"
         print(f"agent-platform: sign in to the mailbox in the browser ({int(timeout)} s): {url}", file=sys.stderr)
         browse(environ, url, f"agent-platform: open {url}")
-        while not found:
-            if time.monotonic() >= deadline:
-                raise PlatformError("sign_in_failed", reason="timeout")
-            server.handle_request()
-    finally:
-        server.server_close()
+
+    expired = PlatformError("sign_in_failed", reason="timeout")
+    serve_loopback(lambda _port, done: _handler(found, done), ready, timeout, expired)
+    redirect = redirects[0]
     if "code" not in found:
         raise PlatformError("sign_in_failed", reason="denied")
     if not secrets.compare_digest(found.get("state", ""), state):

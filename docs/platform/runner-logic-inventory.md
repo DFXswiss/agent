@@ -1219,7 +1219,7 @@ covers that.
 | `src/agent_runner/mail/__init__.py` | none - docstring only |
 | `src/agent_runner/mail/executors.py` | CR-42 |
 | `src/agent_runner/mail/mailboxes.py` | CR-40, CR-41 |
-| `src/agent_runner/mail/oauth.py` | none - carries out the hub-decided use of a mailbox's provider sign-in (ADR-904 S2c): the public-address check protects the device (zero trust), the token timeout is transport, nothing is cached or scheduled, and the hub decides the write-back of a rotated refresh token |
+| `src/agent_runner/mail/oauth.py` | none - carries out what the hub decides (ADR-904 S2c): the hub decides each use of a mailbox's provider sign-in (`POST /v1/device/mailboxes/{id}/use`, rule E-62: never a platform runner device) and the write-back of a rotated refresh token; the device writes once and never retries (a failed write keeps the documented residual), caches and schedules nothing; the public-address check protects the device (zero trust), the token timeout is transport; the device classifies a failure as retryable or not like every executor (CR-42), it repeats nothing itself |
 | `src/agent_runner/mail/reader.py` | CR-42 |
 | `src/agent_runner/metrics/__init__.py` | none - empty file |
 | `src/agent_runner/metrics/counters.py` | CT-37 |

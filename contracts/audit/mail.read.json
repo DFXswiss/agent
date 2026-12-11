@@ -39,7 +39,8 @@
         "not_found",
         "upstream_error",
         "timeout",
-        "rights_denied"
+        "rights_denied",
+        "hub_unreachable"
       ]
     }
   },

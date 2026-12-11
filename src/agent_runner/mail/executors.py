@@ -14,10 +14,12 @@ workgroup (`mailboxes.choose`), the runner opens the record on the device and lo
   address, subject, text, link or the password.
 - **Failures**: `not_found` (no such mailbox released here, or the mail of `id` is gone), `upstream_error` (the server
   refused the sign-in or a command), `timeout` (the server did not answer in time; retryable), `hub_unreachable`.
-- **The provider's own sign-in** (ADR-904 stage S2c): a mailbox with `oauth` first gets a short-lived access token and
-  the checked address of its IMAP host from `oauth.access` (once per operation; every look of a wait signs in with
-  it, `AUTHENTICATE XOAUTH2`). Its failures (`upstream_error` with the remedy "sign in again", `rights_denied` for an
-  address that is not public, `timeout`) are audited like every outcome, with nothing looked at.
+- **The provider's own sign-in** (ADR-904 stage S2c): a mailbox with `oauth` first gets the hub's yes for this use
+  and then a short-lived access token and the checked address of its IMAP host from `oauth.access` (once per
+  operation; every look of a wait signs in with it, `AUTHENTICATE XOAUTH2`). Its failures (`rights_denied` when the hub
+  refuses this device - on a platform runner device always, rule E-62 - or for an address that is not public,
+  `hub_unreachable`, `upstream_error` with the remedy "sign in again", `timeout`) are audited like every outcome, with
+  nothing looked at.
 """
 
 from __future__ import annotations
@@ -151,7 +153,7 @@ async def _server(ctx: OperationContext, mailbox: mailboxes.Mailbox) -> reader.S
     if mailbox.grant is None:
         return mailbox.server
     try:
-        found = await oauth.access(ctx.context, mailbox, ctx.operation.id, ctx.session.wg_id)
+        found = await oauth.access(ctx.context, mailbox, ctx.operation.id)
     finally:
         mailbox.grant.body.clear()
     return replace(mailbox.server, token=found.token, address=found.address)

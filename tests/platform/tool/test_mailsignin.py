@@ -6,9 +6,12 @@ refused for such a mailbox, and every way the sign-in does not finish."""
 from __future__ import annotations
 
 import json
+import socket
 import threading
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -229,6 +232,7 @@ def test_another_attempts_state_and_an_unreachable_token_address_are_refused(
     tool: Tool, account: User, provider: ProviderDouble, ca: DoubleCA, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pages: list[int] = []
+    visitors: list[threading.Thread] = []
 
     def wrong_state(_environ: Any, url: str, _fallback: str) -> None:
         def visit() -> None:
@@ -238,10 +242,12 @@ def test_another_attempts_state_and_an_unreachable_token_address_are_refused(
                 pages.append(client.get(location.split("?")[0]).status_code)
                 pages.append(client.get(location.replace("state=", "state=x")).status_code)
 
-        threading.Thread(target=visit, daemon=True).start()
+        visitors.append(threading.Thread(target=visit, daemon=True))
+        visitors[-1].start()
 
     monkeypatch.setattr(mailsignin, "open_browser", wrong_state)
     assert _failed(tool, provider) == "state"
+    visitors[0].join(timeout=10)
     assert pages == [404, 200, 200]
 
     def follow(_environ: Any, url: str, _fallback: str) -> None:
@@ -257,6 +263,25 @@ def test_another_attempts_state_and_an_unreachable_token_address_are_refused(
         "--name", "work", "--email", "owner@example.org", "--imap-host", "imap.example.org", stdin=SECRET,
     )  # fmt: skip
     assert (code, failed["error"], failed["reason"]) == (1, "sign_in_failed", "unreachable")
+
+
+def test_an_idle_connection_never_holds_the_sign_in_past_its_end(
+    tool: Tool, account: User, provider: ProviderDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A connection to the loopback listener that sends nothing ends with the wait (the pairing's listener,
+    `pairing.serve_loopback`): before, `handle_request` blocked on it without a bound."""
+    idle: list[socket.socket] = []
+
+    def connect_and_stay_silent(_environ: Any, url: str, _fallback: str) -> None:
+        port = int(parse_qs(urlsplit(url).query)["redirect_uri"][0].split(":")[2].split("/")[0])
+        idle.append(socket.create_connection(("127.0.0.1", port)))
+
+    monkeypatch.setattr(mailsignin, "SIGN_IN_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(mailsignin, "open_browser", connect_and_stay_silent)
+    started = time.monotonic()
+    assert _failed(tool, provider) == "timeout"
+    assert time.monotonic() - started < 5
+    idle[0].close()
 
 
 def test_a_client_without_a_secret_signs_in_as_a_public_client(

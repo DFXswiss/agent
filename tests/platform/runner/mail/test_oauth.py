@@ -22,6 +22,7 @@ from agent_runner.credentials import cache
 from agent_runner.mail import executors, mailboxes, oauth, reader
 from agent_runner.mail.executors import find
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.sync.http import HubTransportError
 from agent_runner.vaultuse import web
 from tests.platform.runner.credentials.kit import ALICE, Env, kit_env
 
@@ -278,7 +279,7 @@ def test_an_imap_host_that_is_not_public_is_refused(
     assert imaps is not None
 
     async def resolve(host: str, port: int) -> list[str]:
-        return ["10.0.0.7"] if port == imaps.port else [host]
+        return ["192.0.2.7"] if port == imaps.port else [host]  # a documentation address: not public
 
     monkeypatch.setattr(web, "resolve", resolve)
 
@@ -310,23 +311,25 @@ async def _mailbox(env: Env, hub: MailboxHub) -> mailboxes.Mailbox:
     return mailboxes.choose(await mailboxes.released(env.context, session()), "work")
 
 
-def test_a_conflicting_change_of_the_owner_is_merged_and_a_newer_sign_in_wins(
+def test_a_version_conflict_is_one_write_and_the_record_keeps_its_token(
     store_dsn: str, provider: ProviderDouble
 ) -> None:
+    """Rule E-76 (CR-06): the device writes once and never decides on a second attempt; a conflicting change of the
+    owner keeps the record as the owner wrote it (the residual of ADR-904 stage S2c)."""
+
     async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:
         first = provider.issue_refresh()
-        record_id = hub.add(oauth_body(provider, first))
+        record_id = hub.add(oauth_body(provider, first, scope=None))
         mailbox = await _mailbox(env, hub)
-        hub.add({**oauth_body(provider, first), "purpose": "renamed by the owner"}, record_id=record_id, version=2)
-        assert await oauth.store(env.context, mailbox, "01930070-0000-7000-8000-000000000070", "rt-new", WG)
-        assert [put["expected_version"] for put in hub.puts] == [1, 2]
-        stored = await _opened(env, hub.record(record_id))
-        assert (stored["purpose"], stored["oauth"]["refresh_token"]) == ("renamed by the owner", "rt-new")
-        hub.add(oauth_body(provider, "rt-signed-in-again"), record_id=record_id, version=5)
-        assert not await oauth.store(env.context, mailbox, "01930070-0000-7000-8000-000000000071", "rt-x", WG)
-        assert "rotation_kept" in env.log()
-        hub.served.clear()
-        assert not await oauth.store(env.context, mailbox, "01930070-0000-7000-8000-000000000072", "rt-y", WG)
+        hub.add({**oauth_body(provider, first, scope=None), "purpose": "renamed"}, record_id=record_id, version=2)
+        assert not await oauth.store(env.context, mailbox, "01930070-0000-7000-8000-000000000070", "rt-new")
+        assert [put["expected_version"] for put in hub.puts] == [1]
+        assert "rotation_unsaved" in env.log()
+        assert "code=version_conflict" in env.log()
+        assert (await _opened(env, hub.record(record_id)))["oauth"]["refresh_token"] == first
+        found = await find(operation_context(env, op_env, {"mailbox": record_id}))
+        assert len(found["messages"]) == 1
+        assert provider.requests[-1] == "refresh_token client_id client_secret grant_type refresh_token"
 
     run(store_dsn, body)
 
@@ -339,50 +342,64 @@ def test_a_store_back_the_hub_refuses_is_a_fact_line_and_the_read_goes_on(
         hub.put_refusals.append((403, {"error": "forbidden"}))
         found = await find(operation_context(env, op_env, {"mailbox": "work"}))
         assert len(found["messages"]) == 1
+        assert len(hub.puts) == 1
         assert "rotation_unsaved" in env.log()
         assert "code=forbidden" in env.log()
-        mailbox = await _mailbox(env, hub)
-        hub.put_refusals.extend([(409, {"error": "version_conflict"})] * 3)
-        assert not await oauth.store(env.context, mailbox, "01930070-0000-7000-8000-000000000073", "rt-z", WG)
-        assert "error=version_conflict" in env.log()
 
     run(store_dsn, body)
 
 
-def test_a_record_the_list_no_longer_names_keeps_what_it_holds(store_dsn: str, provider: ProviderDouble) -> None:
+@pytest.mark.parametrize(
+    ("refusal", "code", "retryable"),
+    [
+        ((403, {"error": "forbidden"}), "rights_denied", False),
+        ((400, {"error": "request_invalid"}), "upstream_error", False),
+        ((503, {"error": "unavailable"}), "hub_unreachable", True),
+    ],
+)
+def test_the_hub_decides_the_use_before_anything_is_sent(
+    store_dsn: str, provider: ProviderDouble, refusal: tuple[int, dict[str, Any]], code: str, retryable: bool
+) -> None:
+    """Rules E-62 and E-76: a platform runner device (or any device the hub does not name for the operation) is refused
+    before the token request - visibly, `rights_denied` naming the central executor."""
+
     async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:
-        record_id = hub.add(oauth_body(provider, scope=None))
-        hub.add({**oauth_body(provider), "name": "other"})
-        mailbox = await _mailbox(env, hub)
-        hub.put_refusals.append((409, {"error": "version_conflict"}))
-        hub.served = [item for item in hub.served if item[0] != record_id]
-        assert not await oauth.store(env.context, mailbox, "01930070-0000-7000-8000-000000000076", "rt-u", WG)
-        hub.put_refusals.append((409, {"error": "version_conflict"}))
-        hub.raw = {"mailboxes": None}
-        assert not await oauth.store(env.context, mailbox, "01930070-0000-7000-8000-000000000077", "rt-t", WG)
-        hub.raw = None
-        hub.add(oauth_body(provider, scope=None), record_id=record_id)
-        found = await find(operation_context(env, op_env, {"mailbox": record_id}))
-        assert len(found["messages"]) == 1
-        assert provider.requests[-1] == "refresh_token client_id client_secret grant_type refresh_token"
+        record_id = hub.add(oauth_body(provider))
+        hub.use_refusals.append(refusal)
+        failed = await _fails(env, op_env, {"mailbox": "work"})
+        assert (failed.code, failed.retryable) == (code, retryable)
+        if code == "rights_denied":
+            assert failed.message == oauth.CENTRAL
+        (asked,) = hub.uses
+        assert (asked["owner_id"], asked["record_id"]) == (ALICE, record_id)
+        assert provider.requests == []
+        assert hub.puts == []
+        (row,) = op_env.audits()
+        assert row["detail"]["result"] == code
+        env.hub.check("audit/mail.read.json", row["detail"])
 
     run(store_dsn, body)
 
 
-def test_a_record_that_no_longer_opens_keeps_what_it_holds(
+def test_a_hub_out_of_reach_for_the_decision_is_hub_unreachable(
     store_dsn: str, provider: ProviderDouble, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:
         hub.add(oauth_body(provider))
         mailbox = await _mailbox(env, hub)
-        hub.put_refusals.append((409, {"error": "version_conflict"}))
+        client = cache._sync(env.context).client
+        original = client.request
 
-        async def refuse(*_args: Any) -> dict[str, Any]:
-            raise cache.CredentialUnavailable("invalid")
+        async def request(method: str, target: str, *args: Any, **kwargs: Any) -> Any:
+            if target.endswith("/use"):
+                raise HubTransportError("hub_unreachable")
+            return await original(method, target, *args, **kwargs)
 
-        monkeypatch.setattr(cache, "_open", refuse)
-        assert not await oauth.store(env.context, mailbox, "01930070-0000-7000-8000-000000000074", "rt-w", WG)
-        assert "reason=newer_sign_in" in env.log()
+        monkeypatch.setattr(client, "request", request)
+        with pytest.raises(OperationFailed) as failed:
+            await oauth.access(env.context, mailbox, "01930070-0000-7000-8000-000000000078")
+        assert (failed.value.code, failed.value.retryable, failed.value.message) == ("hub_unreachable", True, oauth.HUB)
+        assert provider.requests == []
 
     run(store_dsn, body)
 
@@ -398,7 +415,7 @@ def test_a_device_without_the_owners_key_cannot_store(
             return None
 
         monkeypatch.setattr(cache, "newest_epoch", none)
-        assert not await oauth.store(env.context, mailbox, "01930070-0000-7000-8000-000000000075", "rt-v", WG)
+        assert not await oauth.store(env.context, mailbox, "01930070-0000-7000-8000-000000000075", "rt-v")
         assert "error=CredentialUnavailable" in env.log()
         assert hub.puts == []
 

@@ -555,4 +555,5 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | next:claude_unreadable | `claude connect` | outside |
 | next:mac_unsupported | `device assign` (a DFX execution device needs no Mac; fixing the Mac itself – macOS update, free space – is the Mac's, not the platform's) | outside |
 | next:admin_cancelled | `device assign` (a DFX execution device; the administrator dialog of an own Mac belongs to macOS, ADR-074) | outside |
+| next:state | `mailbox signin` (the sign-in at a mailbox's provider is the provider's login of the mailbox's owner, ADR-904 stage S2c: an agent that drives a browser on the owner's computer - named by the variable AGENT_PLATFORM_BROWSER - completes it like the owner; a mailbox with an IMAP password needs none, `mailbox add`) | outside |
 | next:mode_needs_instruction | `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3) | built |

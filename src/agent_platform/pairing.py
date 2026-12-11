@@ -59,6 +59,7 @@ tests), and the result names it.
 
 from __future__ import annotations
 
+import functools
 import hmac
 import html
 import os
@@ -487,22 +488,40 @@ def make_handler(pairing: Pairing, port: int, done: Callable[[], None]) -> type[
     return Handler
 
 
-def listen(pairing: Pairing, on_ready: Callable[[int], None], timeout: float | None = None) -> None:
-    """Serve the loopback listener until one claim ends the pairing or the timeout passes (`pairing_timeout`)."""
+HandlerFor = Callable[[int, Callable[[], None]], type[BaseHTTPRequestHandler]]
+"""`handler_for(port, done)`: the request handler of a loopback listener; it calls `done()` when the wait is over."""
+
+
+def serve_loopback(
+    handler_for: HandlerFor, on_ready: Callable[[int], None], timeout: float, expired: PlatformError
+) -> None:
+    """Serve a listener on `127.0.0.1` (a free port) until the handler calls `done` or `timeout` seconds passed
+    (`expired` is raised). Every accepted connection gets at most the time that is left (the handler's socket
+    timeout, `StreamRequestHandler.timeout`), so a connection that sends nothing never holds the loop past the
+    deadline. Used by the pairing (`listen`) and the mailbox sign-in (`mailsignin`)."""
     finished: list[bool] = []
     server = HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
     port = server.server_address[1]
-    server.RequestHandlerClass = make_handler(pairing, port, lambda: finished.append(True))
+    handler = handler_for(port, lambda: finished.append(True))
+    server.RequestHandlerClass = handler
     server.timeout = POLL_S
-    deadline = time.monotonic() + (PAIRING_TIMEOUT_S if timeout is None else timeout)
+    deadline = time.monotonic() + timeout
     try:
         on_ready(port)
         while not finished:
-            if time.monotonic() >= deadline:
-                raise PlatformError("pairing_timeout")
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise expired
+            handler.timeout = left
             server.handle_request()
     finally:
         server.server_close()
+
+
+def listen(pairing: Pairing, on_ready: Callable[[int], None], timeout: float | None = None) -> None:
+    """Serve the loopback listener until one claim ends the pairing or the timeout passes (`pairing_timeout`)."""
+    wait = PAIRING_TIMEOUT_S if timeout is None else timeout
+    serve_loopback(functools.partial(make_handler, pairing), on_ready, wait, PlatformError("pairing_timeout"))
 
 
 def pair(

@@ -7,6 +7,7 @@
 | `PUT /v1/mailboxes/{id}` | `user`: an own mailbox record (also the primary one) |
 | `DELETE /v1/mailboxes/{id}` | `user`: an own mailbox record (also the primary one) |
 | `GET /v1/device/mailboxes?wg_id=` | `device_eligible`: the records released to the workgroup the device can open |
+| `POST /v1/device/mailboxes/{id}/use` | `device_eligible`: may this device use the provider sign-in (ADR-904 S2c) |
 | `PUT /v1/device/mailboxes/{id}` | `device_eligible`: the next version after a rotated refresh token (ADR-904 S2c) |
 
 A browser write is signed by the caller's identity or the caller's own-identity agent (ADR-082 section 9.5) and sealed
@@ -15,14 +16,18 @@ mailbox becomes primary (the mailbox of the automatic login), further ones never
 plaintext mirror of the record's sealed release (`store.set_use`, `403 forbidden` for a workgroup the caller has no
 access to); without it the mirror stays. Reads and deletes of a record that is not the caller's are `404 not_found`.
 
-A device reads through the workgroup list (`store.released_to`). It writes a mailbox only in one case (ADR-904 stage
-S2c): a mailbox with the provider's own sign-in whose refresh token the provider rotated while the device executed a
-`mail.find` with it. The device seals the next version under the owner's current `CK` epoch (author the device) and
-names the operation; the hub decides (`store.device_write_allowed`, rule E-76) - an open `mail.find` this device
-executes, of a workgroup the record's mirror names, a device eligible for the owner's `CK` - and `403 forbidden`
-otherwise. The mirror stays as it is (the device sends no `use`). After a committed change the noticed devices get
-`credentials {owner_id}`; a write or delete of the user writes the account notification `credential_changed` (target
-`mailbox`), a device's write none (the owner changed nothing).
+A device reads through the workgroup list (`store.released_to`). A mailbox with the provider's own sign-in (ADR-904
+stage S2c) is used only after the hub said yes for the operation (`POST /v1/device/mailboxes/{id}/use` → `{}`), and a
+device writes a mailbox only in one case: the provider rotated that mailbox's refresh token during such a use. The
+device seals the next version under the owner's current `CK` epoch (author the device) and names the operation. The hub
+decides both (`store.device_use_allowed`, rules E-76 and E-62): an open `mail.find` this device executes - for a
+session on a platform device only as the valid central executor the hub routed it to, never the runner device itself
+-, of a workgroup the record's mirror names, a device eligible for the owner's `CK`; `403 forbidden` otherwise. Every
+decision on a use is audited as `mailbox.use` (`{operation_id}`, result `ok` or `denied`, the mailbox as target,
+the device) - never content; a write is audited as `credential.put`. The mirror stays as it is (the device sends no
+`use`). After a committed change the noticed devices get `credentials {owner_id}`; a write or delete of the user
+writes the account notification `credential_changed` (target `mailbox`), a device's write none (the owner changed
+nothing).
 """
 
 from __future__ import annotations
@@ -35,8 +40,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.notify import account_change
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.credentials import notices, records
-from agent_hub.credentials.eligibility import is_eligible
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -152,6 +157,43 @@ async def list_device_mailboxes(
     return {"mailboxes": await _in_transaction(context, lambda c: store.released_to(c, device, wg))}
 
 
+class DeviceUseBody(BaseModel):
+    """Body of `POST /v1/device/mailboxes/{id}/use` (ADR-904 stage S2c)."""
+
+    model_config = ConfigDict(extra="forbid")
+    owner_id: Uuid
+    operation_id: Uuid
+
+
+@router.post("/v1/device/mailboxes/{id}/use", auth="device", right="device_eligible")
+async def use_device_mailbox(context: Context, principal: ActiveDevice, id: str, body: DeviceUseBody) -> dict[str, Any]:
+    device, record_id, now = device_id(principal), _path(id, write=True), context.clock()
+    root_key, operation = context.config.platform_root_key, UUID(body.operation_id)
+
+    def work(connection: Any) -> bool:
+        owner = UUID(body.owner_id)
+        allowed = store.device_use_allowed(connection, record_id, owner, device, operation=operation, root_key=root_key)
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind="device",
+                actor_id=device,
+                action="mailbox.use",
+                result="ok" if allowed else "denied",
+                device_id=device,
+                target_kind="credential",
+                target_id=str(record_id),
+                detail={"operation_id": str(operation)},
+            ),
+        )
+        return allowed
+
+    if not await _in_transaction(context, work):
+        raise HubError("forbidden")
+    return {}
+
+
 class DevicePutBody(BaseModel):
     """Body of `PUT /v1/device/mailboxes/{id}` (ADR-904 stage S2c)."""
 
@@ -168,8 +210,8 @@ async def put_device_mailbox(context: Context, principal: ActiveDevice, id: str,
     owner = UUID(body.owner_id)
 
     def work(connection: Any) -> records.Change:
-        allowed = store.device_write_allowed(connection, record_id, owner, device, UUID(body.operation_id))
-        if not allowed or not is_eligible(connection, device, owner):
+        root_key, operation = context.config.platform_root_key, UUID(body.operation_id)
+        if not store.device_use_allowed(connection, record_id, owner, device, operation=operation, root_key=root_key):
             raise HubError("forbidden")
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         return records.put_identity(

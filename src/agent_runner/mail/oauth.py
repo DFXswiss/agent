@@ -6,6 +6,12 @@ own client at the provider (`agent-platform mailbox signin`). `access(context, m
 function of the mailbox path that turns it into a short-lived access token at every use - `mail.find` calls it, and
 every later operation on a released mailbox (the writing operations of stage S2a) calls the same function:
 
+0. **The hub decides the use** (rules E-76 and E-62): `POST /v1/device/mailboxes/{id}/use` with the owner and the
+   operation, before anything else is sent. The hub allows it only to the device rule E-62 names for the operation -
+   for a session on a platform device the valid central executor it routed the operation to, never the runner device
+   the session runs on; for a session on a device of an organization that device - and only for a mailbox released to
+   the operation's workgroup. Its `403` is `rights_denied` (`CENTRAL`), any other refusal `upstream_error`
+   (`REFUSED`), a hub that cannot be asked `hub_unreachable` (retryable).
 1. **Addresses.** The token endpoint must be an `https` address (`vaultuse.web.target`), and the token endpoint's host
    and the IMAP host must each resolve to public internet addresses only (`vaultuse.web.public`, the rule of the web
    request: no private, loopback, link-local, multicast or IPv4-embedding address); the connections go to the first
@@ -25,12 +31,12 @@ every later operation on a released mailbox (the writing operations of stage S2a
    `SIGN_IN_AGAIN`.
 4. **Rotation.** An answer with a new `refresh_token` is stored back at once, before the token is used: the opened
    body with the new refresh token is sealed as the record's next version under the owner's newest `CK` epoch (author
-   this device, `cache.seal`) and written with `PUT /v1/device/mailboxes/{id}` naming the operation - the hub decides
-   whether this device may (an open `mail.find` it executes, of a workgroup the record's release mirror names; rule
-   E-76) and sees only ciphertext. A `version_conflict` (the owner changed the mailbox meanwhile) reads the record
-   again: while it still holds the refresh token this use replaced, the new one is merged into it and written again
-   (at most `cache.PUT_ATTEMPTS` times); a record that holds another refresh token (the owner signed in again) or is
-   gone keeps what it holds. A write that fails otherwise is a fact line; the read goes on with the access token.
+   this device, `cache.seal`) and written once with `PUT /v1/device/mailboxes/{id}` naming the operation - the hub
+   decides whether this device may (as in step 0) and sees only ciphertext. The device tries no second write: a write
+   that fails - a `version_conflict` because the owner changed the mailbox meanwhile, a refusal, a hub out of reach -
+   is a fact line `rotation_unsaved`, and the read goes on with the access token. The record then keeps the refresh
+   token this use replaced (the residual of ADR-904 stage S2c): the next use works where the provider keeps it valid,
+   otherwise it says `SIGN_IN_AGAIN`.
 
 The device keeps nothing: no token is cached and nothing is scheduled - every use asks the provider anew, so no timing
 decision lies on the device. The tokens exist in memory only for the request and the seal; no message, log line,
@@ -51,7 +57,7 @@ import httpx
 from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.httpshare import tls_context
-from agent_runner.mail.mailboxes import KIND, LIST_TARGET, Grant, Mailbox
+from agent_runner.mail.mailboxes import KIND, Mailbox
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vaultuse import web
@@ -60,6 +66,7 @@ TOKEN_TIMEOUT_S = 30.0
 MAX_TOKEN_ANSWER_BYTES = 64 * 1024
 TOKEN_RE = re.compile(r"[!-~]{1,4096}")
 PUT_TARGET = "/v1/device/mailboxes/{id}"
+USE_TARGET = "/v1/device/mailboxes/{id}/use"
 FORM = "application/x-www-form-urlencoded"
 REFUSED_GRANT = "invalid_grant"
 REFUSED_CLIENT = frozenset({"invalid_client", "unauthorized_client"})
@@ -84,6 +91,13 @@ PRIVATE = (
 UNRESOLVED = "The mailbox's token endpoint or IMAP host could not be resolved; try again later."
 UNREACHABLE = "The mailbox's token endpoint could not be reached (connection or TLS failed); try again later."
 SLOW = "The mailbox's token endpoint did not answer in time; try again later."
+CENTRAL = (
+    "This device may not use the mailbox's provider sign-in for this operation; nothing was sent. For a session on a"
+    " platform device only the central executor of the platform signs in (rule E-62, ADR-538), and none serves this"
+    " workgroup yet."
+)
+HUB = "The platform could not ask the hub about the mailbox's sign-in; try again."
+REFUSED = "The hub refused the mailbox's sign-in for this device ({code}); nothing was sent."
 
 TRANSPORT: httpx.AsyncBaseTransport | None = None
 """The transport of the token request (None: httpx's own; a test sets one that fails on purpose)."""
@@ -184,16 +198,33 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and TOKEN_RE.fullmatch(value) else None
 
 
-async def access(context: Any, mailbox: Mailbox, operation_id: str, wg_id: str) -> Access:
+async def allowed(context: Any, mailbox: Mailbox, operation_id: str) -> None:
+    """The hub's decision on this use (module docstring, step 0): `rights_denied` (`CENTRAL`) when it refuses,
+    `hub_unreachable` (retryable) when it cannot be asked."""
+    body = {"owner_id": mailbox.owner_id, "operation_id": operation_id}
+    try:
+        await cache._sync(context).client.request("POST", USE_TARGET.format(id=mailbox.id), body)
+    except HubTransportError:
+        raise OperationFailed("hub_unreachable", retryable=True, message=HUB) from None
+    except HubRefusal as refused:
+        if refused.status == 403:
+            raise OperationFailed("rights_denied", message=CENTRAL) from None
+        if refused.status == 429 or refused.status >= 500:
+            raise OperationFailed("hub_unreachable", retryable=True, message=HUB) from None
+        raise OperationFailed("upstream_error", message=REFUSED.format(code=refused.code)) from None
+
+
+async def access(context: Any, mailbox: Mailbox, operation_id: str) -> Access:
     """A short-lived access token for the mailbox's provider sign-in (module docstring); `OperationFailed` otherwise.
-    The mailbox must carry a `grant` (`mailboxes.Mailbox.grant`); `operation_id` is the operation that uses it and
-    `wg_id` its workgroup (the hub decides a write-back on both)."""
+    The mailbox must carry a `grant` (`mailboxes.Mailbox.grant`); `operation_id` is the operation that uses it (the hub
+    decides the use and a write-back on it)."""
     grant = mailbox.grant
     assert grant is not None
     fields = grant.body["oauth"]
     target = web.target(fields.get("token_url"))
     if target is None:
         raise OperationFailed("upstream_error", message=ADDRESS.format(id=mailbox.id))
+    await allowed(context, mailbox, operation_id)
     token_address = await checked(target.host, target.port)
     imap_address = await checked(mailbox.server.host, mailbox.server.port)
     status, answer = await _post(target, token_address, _form(fields))
@@ -203,63 +234,31 @@ async def access(context: Any, mailbox: Mailbox, operation_id: str, wg_id: str) 
             raise _refusal(status, answer, mailbox.id)
         rotated = _text(answer.get("refresh_token"))
         if rotated is not None and rotated != fields["refresh_token"]:
-            await store(context, mailbox, operation_id, rotated, wg_id)
+            await store(context, mailbox, operation_id, rotated)
     finally:
         answer.clear()
     return Access(token, imap_address)
 
 
-def _with(body: Mapping[str, Any], refresh_token: str) -> dict[str, Any]:
-    """`body` with the new refresh token in its `oauth`."""
-    return {**body, "oauth": {**body["oauth"], "refresh_token": refresh_token}}
-
-
-async def _put(context: Any, mailbox: Mailbox, operation_id: str, version: int, body: Mapping[str, Any]) -> bool:
-    """Seal and write `body` as the version after `version`; False after a `version_conflict`."""
-    record = await cache.seal(context, mailbox.owner_id, KIND, mailbox.id, version=version, body=body)
-    out = {"owner_id": mailbox.owner_id, "record": record, "expected_version": version, "operation_id": operation_id}
-    target = PUT_TARGET.format(id=mailbox.id)
-    try:
-        await cache._sync(context).client.request("PUT", target, out)
-    except HubRefusal as refusal:
-        if refusal.code == "version_conflict":
-            return False
-        raise
-    return True
-
-
-async def _current(context: Any, mailbox: Mailbox, wg_id: str) -> Grant | None:
-    """The record as the hub holds it now (the workgroup list), opened; None when it is gone or does not open."""
-    answer = await cache._sync(context).client.request("GET", f"{LIST_TARGET}?wg_id={wg_id}")
-    items = answer.get("mailboxes") if isinstance(answer, dict) else None
-    for item in items if isinstance(items, list) else []:
-        if isinstance(item, dict) and item.get("id") == mailbox.id and item.get("owner_id") == mailbox.owner_id:
-            try:
-                body = await cache._open(context, mailbox.owner_id, KIND, item.get("record"))
-            except CredentialUnavailable:
-                return None
-            return Grant(body, int(item["record"]["header"]["version"]))
-    return None
-
-
-async def store(context: Any, mailbox: Mailbox, operation_id: str, rotated: str, wg_id: str) -> bool:
-    """Store the rotated refresh token back (module docstring, step 4); True when the hub holds it."""
+async def store(context: Any, mailbox: Mailbox, operation_id: str, rotated: str) -> bool:
+    """Store the rotated refresh token back with one write (module docstring, step 4); True when the hub holds it."""
     grant = mailbox.grant
     assert grant is not None
-    replaced = grant.body["oauth"]["refresh_token"]
-    current: Grant | None = grant
+    body = {**grant.body, "oauth": {**grant.body["oauth"], "refresh_token": rotated}}
     try:
-        for _attempt in range(cache.PUT_ATTEMPTS):
-            if current is None or current.body.get("oauth", {}).get("refresh_token") != replaced:
-                _line(context, f"rotation_kept id={mailbox.id} reason=newer_sign_in")
-                return False
-            if await _put(context, mailbox, operation_id, current.version, _with(current.body, rotated)):
-                _line(context, f"rotation_stored id={mailbox.id} version={current.version + 1}")
-                return True
-            current = await _current(context, mailbox, wg_id)
+        record = await cache.seal(context, mailbox.owner_id, KIND, mailbox.id, version=grant.version, body=body)
+        out = {
+            "owner_id": mailbox.owner_id,
+            "record": record,
+            "expected_version": grant.version,
+            "operation_id": operation_id,
+        }
+        await cache._sync(context).client.request("PUT", PUT_TARGET.format(id=mailbox.id), out)
     except (CredentialUnavailable, HubRefusal, HubTransportError) as exc:
         detail = f" code={exc.code}" if isinstance(exc, HubRefusal) else ""
         _line(context, f"rotation_unsaved id={mailbox.id} error={type(exc).__name__}{detail}")
         return False
-    _line(context, f"rotation_unsaved id={mailbox.id} error=version_conflict")
-    return False
+    finally:
+        body.clear()
+    _line(context, f"rotation_stored id={mailbox.id} version={grant.version + 1}")
+    return True

@@ -243,15 +243,26 @@ Note (2026-12-12, stage S2c: mailboxes that allow only the provider's own sign-i
   the platform keeps no client or secret of its own, and the web has no sign-in form (it shows such a mailbox, releases
   and deletes it).
 - **Every use** (`agent_runner.mail.oauth.access`, the one function of the mailbox path; the writing operations of
-  stage S2a adopt it): the central executor - or, until a central executor serves the workgroup, the session's
-  device - gets a short-lived access token with the refresh token, checks the token address and the IMAP host
-  against the public-address rule of `web.request`, and signs in with `AUTHENTICATE XOAUTH2`. Nothing is cached or
-  scheduled on the device. A refused sign-in (`invalid_grant`) is `upstream_error` naming the remedy (sign in again).
+  stage S2a adopt it) is decided by the hub first (`POST /v1/device/mailboxes/{id}/use`, rules E-76 and E-62, audited
+  as `mailbox.use`): for a session on a platform device only the valid central executor the hub routed the
+  `mail.find` to may use the sign-in - never the runner device the session runs on, also when nothing was routed (the
+  rule of `vault.store.session`); that device gets `rights_denied` before anything is sent. For a session on a device
+  of an organization that device itself (ADR-538 §6, D-538-1). The allowed device then gets a short-lived access token
+  with the refresh token, checks the token address and the IMAP host against the public-address rule of
+  `web.request`, and signs in with `AUTHENTICATE XOAUTH2`. Nothing is cached or scheduled on the device. A refused
+  sign-in (`invalid_grant`) is `upstream_error` naming the remedy (sign in again).
 - **A rotated refresh token** is sealed back as the record's next version under the owner's `CK` (author the device)
-  with `PUT /v1/device/mailboxes/{id}`; the hub decides the write (rule E-76): an open `mail.find` of that device in a
-  workgroup the record is released to. The hub sees ciphertext only. Residual: a write that fails after the provider
-  rotated the token leaves the old one in the record; the next use then succeeds where the provider keeps old refresh
-  tokens valid, and otherwise asks the owner to sign in again.
+  with one `PUT /v1/device/mailboxes/{id}`; the hub decides the write by the same rule. The hub sees ciphertext only.
+  The device tries no second write (rule E-76: a retry rule is no device's). Residual: a write that fails after the
+  provider rotated the token - a conflicting change of the owner, a refusal, a hub out of reach - leaves the old
+  token in the record; the next use then succeeds where the provider keeps old refresh tokens valid, and otherwise
+  asks the owner to sign in again.
+- **What the hub cannot narrow.** The parameters of `mail.find` are sealed under the workgroup key, so the hub does not
+  know which mailbox an operation names. During an open `mail.find` the executing device may therefore use the
+  provider sign-in of, and store a rotated token for, any mailbox released to that workgroup - not only the one the
+  session named. That is acceptable: these are exactly the records the hub answers that device for the workgroup
+  (`GET /v1/device/mailboxes`) and that it opens with the owner's `CK` it already holds; the decision adds no access,
+  it only bounds the use to the time of an open operation of that device and workgroup, and every use is audited.
 - **Not in this stage:** the automatic Claude login and `mailbox.check` keep signing in with a password only.
 
 ### 7. Decisions of the owner
