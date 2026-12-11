@@ -28,11 +28,17 @@
         ],
         "additionalProperties": false
       }
+    },
+    "subscription_requests": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "how many of the caller's subscriptions ask their owner to act (a login or the provider's check for humans), counted by the hub from the database (owner rule 2026-12-10): every own subscription record the hub verifies whose need names a blocker, and for the holder of the platform role operator every token file of a granted organization that cannot be read. The tile \"Needs a decision\" shows them beside open_decision."
     }
   },
   "required": [
     "total",
-    "orgs"
+    "orgs",
+    "subscription_requests"
   ],
   "additionalProperties": false
 }

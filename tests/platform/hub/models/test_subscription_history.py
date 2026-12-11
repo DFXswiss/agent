@@ -217,6 +217,10 @@ def test_every_token_file_of_a_snapshot_keeps_its_sample(keys: Keys) -> None:
         "state": "exhausted",
         "readable": True,
         "used_percent": 100,
+        # what is left and the time the page names, by the hub (owner rule 2026-12-10); without a release of the
+        # device (`until`) the reset of the fullest window
+        "free_percent": 0.0,
+        "release_at": soon,
         "resets_at": soon,
         "limited_at": None,
         "until": None,
@@ -550,6 +554,12 @@ def test_a_read_sample_beats_a_newer_one_never_read_and_the_span_may_end_in_the_
     assert inside["later"] == [
         {
             "from": resets,
-            "entry": {**inside["entry"], "used_percent": 0, "fable": {**inside["entry"]["fable"], "used_percent": 0}},
+            "entry": {
+                **inside["entry"],
+                "used_percent": 0,
+                # what is left, as the hub computes it (owner rule 2026-12-10)
+                "free_percent": 100.0,
+                "fable": {**inside["entry"]["fable"], "used_percent": 0},
+            },
         }
     ]

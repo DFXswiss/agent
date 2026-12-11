@@ -11,7 +11,7 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
-import { freePercent, type QuotaBar, quotaBars } from './quotas';
+import { type QuotaBar, quotaBars } from './quotas';
 
 /** The states of an operator subscription (`operator_quota` of ADR-081 section 6). */
 export const SUBSCRIPTION_STATES = ['usable', 'exhausted', 'blocked', 'deferred', 'ignored'] as const;
@@ -31,6 +31,11 @@ export interface OperatorSubscription {
   readonly state: string;
   readonly readable: boolean;
   readonly usedPercent: number | null;
+  /** What is left of its fullest window, as the hub computed it at its answer (owner rule 2026-12-10); null without a
+   *  window and from an older hub. */
+  readonly freePercent: number | null;
+  /** The time the page names (the hub's choice): an exhausted one's release, else the reset; null when unknown. */
+  readonly releaseAt: number | null;
   readonly resetsAt: number | null;
   readonly limitedAt: number | null;
   readonly until: number | null;
@@ -85,14 +90,18 @@ export function operatorSubscription(value: unknown): OperatorSubscription | nul
   if (typeof value.state !== 'string' || typeof value.readable !== 'boolean') return null;
   const used = value.used_percent ?? null;
   if (used !== null && (typeof used !== 'number' || !Number.isFinite(used) || used < 0)) return null;
-  const times = [value.resets_at, value.limited_at, value.until, value.fetched_at].map(when);
+  const free = value.free_percent ?? null;
+  if (free !== null && (typeof free !== 'number' || !Number.isFinite(free) || free < 0 || free > 100)) return null;
+  const times = [value.resets_at, value.limited_at, value.until, value.fetched_at, value.release_at].map(when);
   if (!times.every(([ok]) => ok)) return null;
-  const [resetsAt, limitedAt, until, fetchedAt] = times.map(([, at]) => at);
+  const [resetsAt, limitedAt, until, fetchedAt, releaseAt] = times.map(([, at]) => at);
   return {
     label: value.label,
     state: value.state,
     readable: value.readable,
     usedPercent: used,
+    freePercent: free,
+    releaseAt: releaseAt!,
     resetsAt: resetsAt!,
     limitedAt: limitedAt!,
     until: until!,
@@ -130,6 +139,7 @@ export async function loadOrgQuotas(context: RequestsContext, org: string): Prom
   return parseOrgQuotas(await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/quotas`));
 }
 
-/** What is left of a subscription's binding window for a meter: 0…1 (`freePercent`), null when unknown. */
-export const subscriptionShare = (row: OperatorSubscription, now: number): number | null =>
-  row.usedPercent === null ? null : freePercent(row.usedPercent, row.resetsAt, now) / 100;
+/** What is left of a subscription's binding window for a meter: 0…1, the hub's `free_percent` as it is (owner rule
+ *  2026-12-10: never computed on the browser's clock); null when the hub names none. */
+export const subscriptionShare = (row: OperatorSubscription): number | null =>
+  row.freePercent === null ? null : row.freePercent / 100;

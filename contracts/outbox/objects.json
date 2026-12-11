@@ -3573,11 +3573,11 @@
             },
             "target_id": {
               "type": "string",
-              "description": "the opaque keyed ID of a pull request head (ci:<24 hex>) or of one of its checks (ci:<24 hex>:<8 hex>), docs/platform/spec/16-ci-runners.md section 18.1; never a pull request number, commit or check name",
+              "description": "the opaque keyed ID of a pull request head (ci:<24 hex>) or of one of its checks (ci:<24 hex>:<8 hex>), docs/platform/spec/16-ci-runners.md section 18.1, or of a branch head a build rule builds (ci:<24 hex> of repository, branch and head, ADR-865); never a pull request number, commit or check name",
               "pattern": "^ci:[0-9a-f]{24}(:[0-9a-f]{8})?$"
             },
             "detail": {
-              "description": "detail of audit rows with action ci.job: one step of the platform's own checks of a pull request head, no GitHub Actions (docs/platform/spec/16-ci-runners.md section 18.1): accepted (the checks of the head run, with the basis of its task), refused (not checked, with the reason; written under the repository's fixed task) or ended (one check ended and its VM went, with the check's state as result and the reason). Metadata only (02-data-model.md section 2.9): no repository, branch, workflow or person names.",
+              "description": "detail of audit rows with action ci.job: one step of the platform's own checks of a pull request head, no GitHub Actions (docs/platform/spec/16-ci-runners.md section 18.1), or of the image build of a branch head for a build rule (ADR-865 section 2, docs/platform/spec/16-ci-runners.md section 18.8: event push, basis repository_task, written under the repository's fixed task; accepted when the build's CI VM is asked for, ended with the build's outcome as result): accepted (the checks of the head run, with the basis of its task), refused (not checked, with the reason; written under the repository's fixed task) or ended (one check ended and its VM went, with the check's state as result and the reason). Metadata only (02-data-model.md section 2.9): no repository, branch, workflow or person names.",
               "type": "object",
               "properties": {
                 "stage": {

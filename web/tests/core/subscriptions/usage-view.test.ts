@@ -50,6 +50,7 @@ function usage(
     ownerId: 'owner',
     primary: false,
     own: total !== undefined,
+    workspace: false,
     since: 0,
     until: 1,
     measured: used === null ? null : { usedPercent: used, resetsAt: 2, fetchedAt: 1 },

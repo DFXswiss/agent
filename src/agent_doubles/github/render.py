@@ -778,8 +778,8 @@ def review(urls: Urls, world: World, repo: Repo, item: Review) -> dict[str, Any]
 
 
 def check_run(urls: Urls, repo: Repo, item: CheckRun) -> dict[str, Any]:
-    """A check run (``GET …/commits/{ref}/check-runs``, KOR-51)."""
-    return {
+    """A check run (``GET …/commits/{ref}/check-runs``, KOR-51); ``app`` and ``external_id`` only when set."""
+    found: dict[str, Any] = {
         "id": item.id,
         "name": item.name,
         "head_sha": item.head_sha,
@@ -787,6 +787,11 @@ def check_run(urls: Urls, repo: Repo, item: CheckRun) -> dict[str, Any]:
         "conclusion": item.conclusion,
         "url": f"{urls.api}/repos/{repo.full_name}/check-runs/{item.id}",
     }
+    if item.app is not None:
+        found["app"] = {"slug": item.app}
+    if item.external_id is not None:
+        found["external_id"] = item.external_id
+    return found
 
 
 def workflow_run(urls: Urls, repo: Repo, item: WorkflowRun) -> dict[str, Any]:

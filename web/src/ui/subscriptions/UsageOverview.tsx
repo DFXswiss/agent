@@ -6,8 +6,9 @@
 // the reset, the people who used most of it). "Show all {n}" leads to the full list (`/subscriptions/usage/all`), the
 // unused subscriptions are one line that leads to that list filtered by them, and a row leads to the page of its
 // subscription, where its people, their tokens (input, output, cache read, cache write, total) and their sessions
-// are. The owner sees every person on their subscriptions; another person's subscription the user used is a row with
-// the user's own use only, marked as such. The explanations (the share of the quota is an estimate, what the total
+// are. The owner sees every person on their subscriptions, a member of a workspace every person of the member's
+// organizations on the workspace's (ADR-896); another person's subscription outside the workspace the user used is a
+// row with the user's own use only, marked as such. The explanations (the share of the quota is an estimate, what the total
 // adds up, why a subscription has no reading, the command of the agent tool) are closed until asked for. Below, what
 // the usage through DFX access is, with the link to the page "Credit and usage" of the organization, where it is
 // shown per person (ADR-083, ADR-642). Numbers only, no content.

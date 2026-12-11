@@ -1,7 +1,9 @@
-"""U-HUB-usage (token use per hour, SUB-HOURS): `GET /v1/me/subscriptions/usage/hours` answers per hour of a span the
-tokens the usage overview counts - every use of the caller's own subscriptions and the caller's own use of other
-owners' subscriptions, nothing else -, every hour of the span also without use, its sum equal to the overview's for the
-same span, hours that begin at the viewer's minute after the full UTC hour, and refuses a malformed span."""
+"""U-HUB-usage (token use per hour, SUB-HOURS, ADR-896): `GET /v1/me/subscriptions/usage/hours` answers per hour of a
+span the tokens the usage overview shows - every use of the caller's own subscriptions, the use of the caller's
+workspace subscriptions by the sessions of the caller's organizations, and the caller's own use of other owners'
+subscriptions, nothing else -, split into the lines of the course "net free" (`workspace`, `view`) and `other`, every
+hour of the span also without use, its sum equal to the overview's for the same span, hours that begin at the viewer's
+minute after the full UTC hour, and refuses a malformed span."""
 
 from __future__ import annotations
 
@@ -9,12 +11,16 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
+from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import hours
+from agent_hub.subscriptions import verdict as verdict_rule
+from agent_hub.subscriptions.shared import Shared
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter
@@ -41,9 +47,29 @@ def _record(meter: Meter, owner: Actor) -> str:
     return record
 
 
-def _use(meter: Meter, record: str, *, owner: Actor, person: Actor, slot: datetime, tokens: int) -> None:
+def _release(meter: Meter, record: str, owner: Actor, orgs: list[str]) -> None:
+    """The use mirror of a further record (ADR-090 section 3): its sessions may run in `orgs`."""
+    meter.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        record,
+        owner.id,
+        Jsonb(orgs),
+        meter.hub.clock(),
+    )
+
+
+def _use(
+    meter: Meter,
+    record: str,
+    *,
+    owner: Actor,
+    person: Actor,
+    slot: datetime,
+    tokens: int,
+    org: str | None = None,
+) -> None:
     """A row of `hub.subscription_usage` (as `agent_hub.subscriptions.outbox` writes it) whose four token counts add
-    up to `tokens`."""
+    up to `tokens`, of a session of `org` (default the scene's)."""
     meter.execute(
         "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
         " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
@@ -51,7 +77,7 @@ def _use(meter: Meter, record: str, *, owner: Actor, person: Actor, slot: dateti
         record,
         owner.id,
         person.id,
-        meter.desk.org,
+        org or meter.desk.org,
         new_id(),
         slot,
         tokens - 3,
@@ -72,9 +98,26 @@ def _hours(actor: Actor, **query: str) -> list[tuple[str, int]]:
     return [(item["start"], item["tokens"]) for item in answer["hours"]]
 
 
+def _lines(actor: Actor, **query: str) -> list[tuple[str, list[int]]]:
+    answer = _get(actor, "/v1/me/subscriptions/usage/hours", **query)
+    assert {line["provider"] for line in answer["lines"]} <= {"claude"}
+    # every line has one value per hour, and the hours are their sums
+    assert all(len(line["tokens"]) == len(answer["hours"]) for line in answer["lines"])
+    sums = [sum(line["tokens"][index] for line in answer["lines"]) for index in range(len(answer["hours"]))]
+    assert sums == [item["tokens"] for item in answer["hours"]]
+    return [(line["category"], line["tokens"]) for line in answer["lines"]]
+
+
+def _categories(actor: Actor) -> list[str]:
+    """The categories of the summary's sections: the lines of the course "net free" the page draws."""
+    response = actor.browser.get("/v1/me/subscriptions/summary")
+    assert response.status_code == 200, response.text
+    return [section["category"] for section in response.json()["general"]["sections"]]
+
+
 def _overview(actor: Actor, since: datetime, until: datetime) -> int:
-    """The tokens the usage overview counts for the span: the totals of the own subscriptions and the caller's row on
-    the others."""
+    """The tokens the usage overview shows for the span: the totals of the own and the workspace's subscriptions and
+    the caller's row on the others."""
     answer = _get(
         actor,
         "/v1/me/subscriptions/usage",
@@ -84,7 +127,11 @@ def _overview(actor: Actor, since: datetime, until: datetime) -> int:
     )
     found = 0
     for entry in answer["subscriptions"]:
-        found += entry["total"]["tokens"] if entry["own"] else sum(person["tokens"] for person in entry["people"])
+        if entry["own"] or entry["workspace"]:
+            found += entry["total"]["tokens"]
+        else:
+            assert entry["total"] is None
+            found += sum(person["tokens"] for person in entry["people"])
     return found
 
 
@@ -125,6 +172,14 @@ def test_every_hour_of_the_span_with_the_tokens_the_overview_counts(meter: Meter
     ]
     assert sum(item["tokens"] for item in answer["hours"]) == _overview(writer, since, until) == 1427
     assert audit_rows(meter.desk, "read.me.subscriptions.usage.hours")
+    # the writer's record does not verify by the hub's own verdict (a header and signature of no writer): in "DFX
+    # Workspace", as the summary puts it; the own use of the reader's record, which the page does not list, is a line of
+    # its own
+    assert _lines(writer, since=format_time(since), until=format_time(until)) == [
+        ("workspace", [0, 1300, 0, 120]),
+        ("other", [0, 0, 7, 0]),
+    ]
+    assert _categories(writer) == ["workspace"]
 
 
 def test_the_reader_sees_the_own_subscription_and_the_own_use_of_others(meter: Meter, scene: dict[str, Any]) -> None:
@@ -139,10 +194,70 @@ def test_the_reader_sees_the_own_subscription_and_the_own_use_of_others(meter: M
         (format_time(_at(11)), 0),
     ]
     assert sum(tokens for _start, tokens in found) == _overview(reader, since, until)
-    # an hour in which nothing of the stranger's counts (the stranger's own use is later): 0
+    assert _lines(reader, since=format_time(since), until=format_time(until)) == [
+        ("workspace", [0, 0, 16, 0]),
+        ("other", [0, 200, 0, 0]),
+    ]
+    # an hour in which nothing of the stranger's counts (the stranger's own use is later): 0, and no line but the
+    # stranger's own record's
     assert _hours(scene["stranger"], since=format_time(_at(9)), until=format_time(_at(10))) == [
         (format_time(_at(9)), 0)
     ]
+    assert _lines(scene["stranger"], since=format_time(_at(9)), until=format_time(_at(10))) == [("workspace", [0])]
+
+
+def test_the_workspace_counts_the_use_of_its_organizations(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-896: a subscription of the caller's workspace counts with the use of every session of the caller's
+    organizations, in the line `workspace`; the use by another organization's sessions is not the caller's to see. An
+    own record that verifies and that no session may use is "view only"; one that does not verify counts in
+    `workspace`, as the summary puts it (`summary._records`)."""
+    writer, reader, stranger = meter.scene.writer, meter.scene.reader, meter.scene.stranger
+    desk, elsewhere = meter.desk.org, new_id()
+    shared = _record(meter, reader)  # the reader's, released to the scene's organization
+    _release(meter, shared, reader, [desk])
+    released = _record(meter, writer)  # the writer's own, released: "DFX Workspace"
+    _release(meter, released, writer, [desk])
+    measured = _record(meter, writer)  # the writer's own, used by no session ("view only" once it verifies)
+    for record, owner, person, slot, tokens, org in (
+        (shared, reader, reader, _at(9, 5), 100, desk),  # the reader's use in the scene's organization
+        (shared, reader, writer, _at(9, 10), 10, desk),  # the writer's own use
+        (shared, reader, stranger, _at(9, 15), 1000, elsewhere),  # another organization's session: hidden
+        (released, writer, stranger, _at(10, 0), 3, elsewhere),  # an own record: every use counts
+        (measured, writer, reader, _at(11, 0), 5, desk),
+    ):
+        _use(meter, record, owner=owner, person=person, slot=slot, tokens=tokens, org=org)
+    since, until = format_time(_at(9)), format_time(_at(12))
+    # the test records do not verify: every own record is in "DFX Workspace", as in the summary
+    assert _lines(writer, since=since, until=until) == [("workspace", [110, 3, 5])]
+    assert _categories(writer) == ["workspace"]
+    # the writer's unreleased record verifies (the hub's verdict, here given): "view only", as in the summary
+    real = verdict_rule.verdicts
+
+    def verified(connection: Any, owner: UUID, identities: Any, platform: Any) -> dict[UUID, str]:
+        found = real(connection, owner, identities, platform)
+        return {**found, UUID(measured): verdict_rule.VERIFIED} if UUID(measured) in found else found
+
+    monkeypatch.setattr(verdict_rule, "verdicts", verified)
+    assert _lines(writer, since=since, until=until) == [("workspace", [110, 3, 0]), ("view", [0, 0, 5])]
+    assert _categories(writer) == ["workspace", "view"]
+    monkeypatch.undo()
+    assert _overview(writer, _at(9), _at(12)) == 118
+    # the owner of the shared record sees all of its use; the writer's released record is in the reader's workspace,
+    # but only another organization used it; the writer's other record is not the reader's to see but the reader used it
+    assert _lines(reader, since=since, until=until) == [("workspace", [1110, 0, 0]), ("other", [0, 0, 5])]
+    assert _overview(reader, _at(9), _at(12)) == 1115
+    # the admin of the organization used nothing: the workspace's use all the same
+    assert _lines(meter.scene.admin, since=since, until=until) == [("workspace", [110, 0, 0])]
+    assert _overview(meter.scene.admin, _at(9), _at(12)) == 110
+
+
+def test_the_workspace_organizations_of_a_subscription() -> None:
+    """The caller's organizations whose sessions may use a subscription of another owner: named by its use or reached
+    through the operator's pool, each once, sorted."""
+    record, owner = UUID(new_id()), UUID(new_id())
+    assert Shared(record, owner, True, ("b", "a"), ("c", "a")).workspace() == ["a", "b", "c"]
+    assert Shared(record, owner, False, ("b",)).workspace() == ["b"]
+    assert Shared(record, owner, True, (), ("c",)).workspace() == ["c"]
 
 
 def test_the_span_starts_with_the_hour_that_holds_since_and_ends_before_until(

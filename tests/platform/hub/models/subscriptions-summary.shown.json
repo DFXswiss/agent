@@ -4,7 +4,7 @@
       "accounts": [
         {
           "key": "0193002d-0000-7000-8000-0000000000a6",
-          "net": null
+          "net": "70%"
         },
         {
           "key": "0193002d-0000-7000-8000-0000000000a5",
@@ -34,18 +34,18 @@
       "sections": [
         {
           "category": "workspace",
-          "counted": 5,
+          "counted": 4,
           "net": "13%",
           "next_release": "2026-11-21T13:00:00.123Z",
-          "subscriptions": 6,
+          "subscriptions": 5,
           "usable": 2
         },
         {
           "category": "view",
           "counted": 0,
-          "net": "33.5%",
+          "net": "51.8%",
           "next_release": null,
-          "subscriptions": 1,
+          "subscriptions": 2,
           "usable": 0
         }
       ]
@@ -54,7 +54,7 @@
       "accounts": [
         {
           "key": "0193002d-0000-7000-8000-0000000000a6",
-          "net": null
+          "net": "70%"
         },
         {
           "key": "0193002d-0000-7000-8000-0000000000a5",
@@ -84,18 +84,18 @@
       "sections": [
         {
           "category": "workspace",
-          "counted": 5,
+          "counted": 4,
           "net": "20.5%",
           "next_release": "2026-11-21T13:00:00.123Z",
-          "subscriptions": 6,
+          "subscriptions": 5,
           "usable": 2
         },
         {
           "category": "view",
           "counted": 0,
-          "net": "33.5%",
+          "net": "51.8%",
           "next_release": null,
-          "subscriptions": 1,
+          "subscriptions": 2,
           "usable": 0
         }
       ]

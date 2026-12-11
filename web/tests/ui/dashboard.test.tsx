@@ -190,8 +190,10 @@ describe('task dashboard', () => {
     // every organization shown: one answer of the hub over every membership, without a list of organizations, and no
     // answer per organization added up here
     expect(new Set(countCalls(t).map((call) => call.target))).toEqual(new Set(['/v1/me/tasks/counts']));
-    // an organization whose log is not verified is neither listed nor counted: the hub leaves it out
+    // an organization whose log this browser has not verified yet is not listed, but the hub counts it all the same
+    // (owner rule 2026-12-10: the counters are the database's, never shaped by what this browser verified)
     const gamma = '0190f000-0000-7000-8000-0000000000c9';
+    const before = countCalls(t).length;
     act(() =>
       t.store.update('me', (me) => ({
         ...me,
@@ -203,9 +205,8 @@ describe('task dashboard', () => {
         },
       })),
     );
-    await waitFor(() =>
-      expect(countCalls(t).map((call) => call.target)).toContain(`/v1/me/tasks/counts?exclude_org=${gamma}`),
-    );
+    await waitFor(() => expect(countCalls(t).length).toBeGreaterThan(before));
+    expect(countCalls(t).every((call) => !call.target.includes('exclude_org'))).toBe(true);
     expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']);
     expect(count('status.inProgress')).toBe('1');
     expect(count('status.completed')).toBe('0');
@@ -309,7 +310,7 @@ describe('task dashboard', () => {
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(3));
     fireEvent.click(screen.getAllByTestId('views.option').find((node) => node.getAttribute('data-view') === VIEW)!);
-    // the hub counts the two chosen organizations: the third is left out like an unverified one
+    // the hub counts the two chosen organizations: the third, which the view does not choose, is left out
     await waitFor(() =>
       expect(countCalls(t).map((call) => call.target)).toContain(`/v1/me/tasks/counts?exclude_org=${gamma.org}`),
     );
@@ -442,8 +443,18 @@ describe('task dashboard', () => {
     });
     act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
     expect(await screen.findByTestId('dashboard.counts.error')).toHaveTextContent('The counts could not be loaded.');
-    // the last counts stay
-    expect(count('status.todo')).toBe('2');
+    // never the counts of an earlier read as if they were current (owner rule 2026-12-10)
+    expect(count('status.todo')).not.toBe('2');
+  });
+
+  it('loads the counters again when a task changes its situation only in its attention record', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(count('status.todo')).toBe('2'));
+    const before = countCalls(t).length;
+    // a question answered, a merge ready, a pause: no row frame, only the attention record changes
+    act(() => t.store.update('attention', (attention) => ({ ...attention, changes: attention.changes + 1 })));
+    await waitFor(() => expect(countCalls(t).length).toBeGreaterThan(before));
   });
 
   it('shows dashes until the first counters arrive, and an organization without a read name generically', async () => {
