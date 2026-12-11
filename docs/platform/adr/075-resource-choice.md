@@ -476,6 +476,9 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   that org until they update).
 
 ### 6. Choosing device and VM
+> Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a customer and a
+> customer's agent choose no device. What follows is what is built, an open deviation, and no permission.
+
 - `POST /v1/tasks` takes an optional `placement {device_id, vm_id?}` or `placement: "automatic"` (the scheduler
   chooses and the workgroup default does not apply); without one the workgroup's default applies
   (`GET`/`PUT /v1/workgroups/{wg}/placement`, `wg:write`, audit `wg.placement`), otherwise the choice is automatic.

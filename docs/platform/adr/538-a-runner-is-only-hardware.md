@@ -8,7 +8,10 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
 owner): the registry token of the CI controller's image builds is a recorded exception until package P4 (section 6,
 "Registry token of the CI controller"). **That exception is withdrawn by rule E-78 of the owner (2026-12-11,
 [KONZEPT](../KONZEPT.md#e-78)): runner devices are plain, interchangeable VM hosts without exception; no registry token is
-set up on a device.**
+set up on a device.** By the same rule the CI controller itself leaves the runner devices with package P4 and runs
+centrally: wherever section 2 or P4 leaves "the pool device's controller" on a device, that part is superseded, and a
+device only runs the CI VMs the hub orders, like any other VM. A table of P4 that would keep data only on a device
+reaches the hub as ciphertext.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -543,7 +546,7 @@ path is removed only after every running session moved over by itself.
    [model-access.md](../runbooks/model-access.md)); the runner devices stop issuing keys when the desired state says
    so.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers,
-   the GitHub calls of the CI controller and the key conversion and installation reads of `agent-ci setup`, the
+   the CI controller itself with its GitHub calls (E-78) and the key conversion and installation reads of `agent-ci setup`, the
    registry calls (reads and pushes) of the CI controller's image builds with their token (section 6), the
    revocation of minted tokens (the runner devices hand their `github_minted` hashes to the central executor), the pull
    requests' outcome reads, the branch keeper's reads and merge commit

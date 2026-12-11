@@ -15,7 +15,8 @@ of `src/agent_cli/pr_lifecycle.py` names) may change as well, and so may the leg
 the same day so that no text agent_cli posts to GitHub names a vendor, a model or a driver id (`ORDERED_NAME_FILES`,
 ADR-657), the legacy files ordered changed on 8 December so that the agent tool in the VM image imports again
 (`ORDERED_IMPORT_FILES`), the review rules, which name what counts as a defect under the owner's rule on calm pages
-of 8 December (`ORDERED_RULE_FILES`, E-70, ADR-796) and under the rule that a device decides nothing (E-76, ADR-820),
+of 8 December (`ORDERED_RULE_FILES`, E-70, ADR-796) under the rule that a device decides nothing (E-76, ADR-820) and, with `AGENTS.md`, under the rule that runner
+devices are plain, interchangeable VM hosts (E-78),
 and the legacy files whose statements about when CI runs the order of 9 December changed (`ORDERED_LEAN_CI_FILES`,
 ADR-854).
 """

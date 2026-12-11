@@ -154,7 +154,7 @@ it. No test of this repository catches these mistakes. Each of these is a defect
 
 ## A runner device is only hardware (E-62)
 
-A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform (the login VMs a central executor starts for its own logins do not make its host one, ADR-538) - a new way to hold, store, open, renew, measure or log in a subscription or credential, to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)). So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file. Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; changes that devices of an organization need under the recorded exception of ADR-538 §6 until D-538-1; and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
+A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform (the login VMs a central executor starts for its own logins do not make its host one, ADR-538) - a new way to hold, store, open, renew, measure or log in a subscription or credential, to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)). So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file. Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; fixes of the functions that devices of an organization have under the recorded exception of ADR-538 §6 until D-538-1 (no extension, E-78); and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
 
 ## Runner devices are plain, interchangeable VM hosts (E-78)
 
@@ -178,16 +178,18 @@ task goes on while the hub is unreachable. Each of these is a blocking defect, w
   it began (an operator may place a single piece of work by hand; the hub still moves it when the device fails), or gives a device a role, task or right another one does not have.
 - A change adds or extends something the rows on E-62, E-76 and E-78 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen)
   list as a deviation, also the rows on E-50 they name, or tells a person to set it up on a device. A fix that only
-  keeps such a function working until it is removed is no defect.
+  keeps such a function working until it is removed is no defect, and neither is enrolling a device of an organization
+  with the functions A25 point 3 names.
 - A change places a private key or a part of the key management on a runner device instead of centrally. The key a
-  device signs in with is none, as long as it opens nothing and can be re-issued without loss (A25).
+  device signs in with is none, as long as it opens nothing and can be re-issued without loss, nor are keys that are created inside a VM and
+  end with it (A25).
 - A change offers a VM larger than fits on an M6 Mac mini with 32 GB of RAM, adds a fixed size in place of freely
   chosen CPU cores and RAM, or lets a customer choose the hardware (E-79, [KONZEPT](docs/platform/KONZEPT.md#e-79)).
 - A change records an exception to E-62, E-76, E-78 or E-79, weakens their text, adds an entry to `SERVICES` or
   `DEVIATIONS` of `tests/platform/test_runner_only_hosts_vms.py` or removes one from its `RULE_TEXTS`. Only the owner
   changes these rules. Not a defect: a row in part D and its `DEVIATIONS` entry for a contradiction that already exists
   on the base branch, when the pull request names the base commit and the place. A row about a runner device that does
-  not name E-78 in its first cell is a defect, except the rows on E-50 and E-62 that exist today.
+  not name E-78 in its first cell is a defect, except the rows that exist today.
 
 ## A device decides nothing (E-76)
 

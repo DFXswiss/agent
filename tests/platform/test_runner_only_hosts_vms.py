@@ -43,7 +43,7 @@ RULE_TEXTS = {
         "**Runner devices are plain, interchangeable VM hosts**",
         "no work tied to one device",
         "The hub makes every decision.",
-        "All private keys lie centrally, never on a device.",
+        "All private keys lie centrally, never on a device",
         "no VM is larger than fits on an M6 Mac mini with 32 GB",
     ),
     "CONTRIBUTING.md": (
@@ -70,7 +70,7 @@ RULE_TEXTS = {
 }
 
 # The LaunchDaemons of a runner device. `swiss.dfx.agent-ci` is an open deviation (KONZEPT part D, row E-78) and goes
-# with package P4 of ADR-538.
+# with package P4 of ADR-538 as E-78 changes it.
 SERVICES = frozenset(
     {
         "swiss.dfx.agent-runner",
