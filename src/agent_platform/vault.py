@@ -9,14 +9,13 @@ the kind's values (`FIELDS`), read as one JSON object from stdin and never print
 plain value into its output, a log or an error (ADR-101 decision 5).
 
 - `vault add --kind --name [--purpose] [--tag]... [--wg|--org] [--expires]`: a new item (UUIDv7, version 1).
-- `vault list [--wg|--org]`: every item of the collection, opened and checked (the header names the item, its
-  collection and kind; the author is a writer of the collection - for a personal item the user, the actor or another
-  active agent of the user, never a device (04-crypto.md section 4.4a); for a workgroup's a writer of it and for an
-  organization's an admin in a state of the verified log in which the collection's epoch was the record's epoch, so
-  an item stays readable after its author lost the right or was replaced; the signature; the scope key of the
-  record's epoch; a body of the contract): `name`,
-  `purpose`, `tags`, kind, version, expiry, revocation and policy. One that does not open is `unverifiable` with its
-  code.
+- `vault list [--wg|--org]`: every item of the collection (`listed`: page by page along the hub's cursor), opened
+  and checked (the header names the item, its collection and kind; the author is a writer of the collection - for
+  a personal item the user, the actor or another active agent of the user, never a device (04-crypto.md section
+  4.4a); for a workgroup's a writer of it and for an organization's an admin in a state of the verified log in which
+  the collection's epoch was the record's epoch, so an item stays readable after its author lost the right or was
+  replaced; the signature; the scope key of the record's epoch; a body of the contract): `name`, `purpose`, `tags`,
+  kind, version, expiry, revocation and policy. One that does not open is `unverifiable` with its code.
 - `vault rotate --id [--expires]`: the item opened, its `fields` replaced by stdin and sealed again as version + 1
   under the collection's newest key; one retry after `version_conflict`/`epoch_stale`.
 - `vault revoke --id`: the revocation (a mark at the hub; no device gets the item again).
@@ -83,6 +82,8 @@ MAX_PURPOSE = 500
 MAX_POLICY_WGS = 50
 MAX_POLICY_TASKS = 100
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
+PAGE = 200
+"""Items per page of `GET /v1/vault/items` (its largest `limit`; ADR-086 section 2)."""
 
 
 class Unverifiable(Exception):
@@ -280,6 +281,25 @@ def _meta(item: object) -> dict[str, Any]:
     return item
 
 
+def listed(account: Account, scope: str, scope_id: str) -> list[dict[str, Any]]:
+    """Every item of a collection: `GET /v1/vault/items` page by page (`PAGE` items each) along `next_before` until
+    the hub names none; a cursor that is no text or repeats is `response_invalid` (a hub cannot keep the tool
+    looping)."""
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    query = {"scope": scope, "scope_id": scope_id, "limit": str(PAGE)}
+    while True:
+        answer = account.call("GET", f"/v1/vault/items?{urlencode(query)}")
+        items.extend(_meta(item) for item in rows_of(answer, "items"))
+        cursor = answer.get("next_before")
+        if cursor is None:
+            return items
+        if not isinstance(cursor, str) or cursor in seen:
+            raise unverified("response_invalid")
+        seen.add(cursor)
+        query["before"] = cursor
+
+
 def fetch(account: Account, item_id: str) -> dict[str, Any]:
     """`GET /v1/vault/items/{id}`."""
     return _meta(account.call("GET", f"/v1/vault/items/{segment(item_id)}"))
@@ -368,8 +388,7 @@ def _entry(account: Account, meta: dict[str, Any], resigner: Resigner) -> dict[s
 
 def list_items(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     found = collection(account, args)
-    query = urlencode({"scope": found.scope, "scope_id": found.scope_id})
-    items = [_meta(item) for item in rows_of(account.call("GET", f"/v1/vault/items?{query}"), "items")]
+    items = listed(account, found.scope, found.scope_id)
     resigner = Resigner(account)  # reads the logs only for a personal item a former author wrote
     entries = [_entry(account, item, resigner) for item in items]
     return {"scope": found.scope, "scope_id": found.scope_id, "items": entries}
@@ -423,10 +442,9 @@ def reseal_personal(account: Account, resigner: Resigner | None) -> int:
     (`version_conflict`/`epoch_stale`: the next run sees it again); another refusal of the hub fails the step, which
     runs again - raised once every other item was tried."""
     epoch, _key = account.cred_key()
-    query = urlencode({"scope": CRED, "scope_id": account.user_id})
     done = 0
     failure: PlatformError | None = None
-    for meta in [_meta(item) for item in rows_of(account.call("GET", f"/v1/vault/items?{query}"), "items")]:
+    for meta in listed(account, CRED, account.user_id):
         if meta.get("revoked_at") is not None:
             continue
         found = _resealable(account, meta, resigner)

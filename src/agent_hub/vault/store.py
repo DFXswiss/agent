@@ -67,6 +67,7 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.orgs import rights
 from agent_hub.sessions.derive import FINAL
 from agent_hub.wraps.rules import cred_epoch
@@ -258,13 +259,25 @@ def writable(connection: Connection, user: UUID, item_id: UUID) -> Item:
     return found
 
 
-def items_of(connection: Connection, found: Collection) -> list[dict[str, Any]]:
-    """Every item of the collection, newest change first (then ID descending)."""
-    rows = connection.execute(
-        f"SELECT {COLUMNS} FROM hub.vault_item WHERE scope = %s AND scope_id = %s ORDER BY updated_at DESC, id DESC",
-        (found.scope, found.scope_id),
-    ).fetchall()
-    return [_item(row).meta() for row in rows]
+def items_of(connection: Connection, found: Collection, window: paging.Window) -> dict[str, Any]:
+    """One page of the items of the collection, newest first (`created_at DESC, id DESC`, keyset paging of
+    `agent_hub.events.paging`: a page stays stable while items are added or changed), with `next_before`; no cap - a
+    collection holds any number of items (KONZEPT A5), the caller pages."""
+    clauses, params = ["scope = %s", "scope_id = %s"], [found.scope, found.scope_id]
+    if window.before is not None:
+        clauses.append("(created_at, id) < (%s, %s)")
+        params.extend(window.before)
+    rows, more = paging.cut(
+        connection.execute(
+            f"SELECT {COLUMNS} FROM hub.vault_item WHERE {' AND '.join(clauses)}"
+            " ORDER BY created_at DESC, id DESC LIMIT %s",
+            (*params, window.limit + 1),
+        ).fetchall(),
+        window.limit,
+    )
+    items = [_item(row) for row in rows]
+    last = (items[-1].created_at, str(items[-1].id)) if more else None
+    return {"items": [item.meta() for item in items], **window.extra(last)}
 
 
 # --- writes ---

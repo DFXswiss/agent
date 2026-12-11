@@ -180,6 +180,28 @@ def test_items_of_a_workgroup_and_of_an_organization(tool: Tool, hub: HubFake, a
     assert (refused["error"], refused["reason"]) == ("invalid_argument", "collection")
 
 
+def test_list_follows_the_cursor_of_the_hub_until_the_end(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`GET /v1/vault/items` answers one page at a time (ADR-086 section 2): the tool reads page after page along
+    `next_before`; a cursor that is no text or comes again ends the listing as a malformed answer."""
+    monkeypatch.setattr(vault, "PAGE", 2)
+    ids = [add(tool, name=f"item {n}")[1]["item_id"] for n in range(5)]
+    state_of(hub).lists.clear()
+    code, listed = tool.run("vault", "list")
+    assert code == 0, listed
+    assert [entry["id"] for entry in listed["items"]] == ids[::-1]
+    assert [(query["limit"], query.get("before")) for query in state_of(hub).lists] == [
+        ("2", None),
+        ("2", ids[3]),
+        ("2", ids[1]),
+    ]
+    for raw in ({"items": [], "next_before": 5}, {"items": [], "next_before": "again"}):
+        state_of(hub).raw_list = raw
+        refused = tool.run("vault", "list")[1]
+        assert (refused["error"], refused["reason"]) == ("hub_refused", "response_invalid"), raw
+
+
 def test_add_refuses_what_does_not_fit_before_anything_is_stored(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:

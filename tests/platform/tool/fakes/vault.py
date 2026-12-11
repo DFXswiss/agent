@@ -2,7 +2,8 @@
 4.8), installed by `HubFake.start` (a rotation of `CK` lists the personal items, `credkey.FURTHER`):
 
 - `items` by ID: the hub's `vault_item` object (metadata, policy and the record as stored);
-- `GET /v1/vault/items?scope=&scope_id=`: the items of a collection (`raw_list` sent as it is instead);
+- `GET /v1/vault/items?scope=&scope_id=&before=&limit=`: one page of a collection, newest first, with `next_before`
+  (here the ID of the page's last item; `raw_list` sent as it is instead; every query kept in `lists`);
 - `GET /v1/vault/items/{id}`: one item (`404` for an unknown one);
 - `PUT /v1/vault/items/{id}`: a record signed by the caller (the user or its agent) under the collection's current
   epoch (`400 epoch_stale`: the user's `CK` epoch, or the scope's epoch in the organization's log), at the stored
@@ -31,6 +32,7 @@ class Vault:
     conflicts: int = 0
     refuse_put: bool = False
     raw_list: Json | None = None
+    lists: list[dict[str, str]] = field(default_factory=list)
 
 
 def state_of(hub: HubFake) -> Vault:
@@ -75,15 +77,25 @@ def store_item(hub: HubFake, record: Json, *, policy: Json | None = None, expire
     return item_id
 
 
+def page(rows: list[Json], query: dict[str, str]) -> Json:
+    """One page of `rows` (newest first) after the item `before` names, at most `limit` items, with `next_before`."""
+    before = query.get("before")
+    if before is not None:
+        rows = rows[[row["id"] for row in rows].index(before) + 1 :]
+    limit = int(query.get("limit", "50"))
+    return {"items": rows[:limit], "next_before": rows[limit - 1]["id"] if len(rows) > limit else None}
+
+
 def install(hub: HubFake) -> None:
     found = state_of(hub)
 
     def listing(request: Request, body: Any) -> tuple[int, Any]:
+        found.lists.append(dict(request.query))
         if found.raw_list is not None:
             return 200, found.raw_list
         scope, scope_id = request.query.get("scope"), request.query.get("scope_id")
         rows = [item for item in found.items.values() if (item["scope"], item["scope_id"]) == (scope, scope_id)]
-        return 200, {"items": rows}
+        return 200, page(rows[::-1], request.query)
 
     def get(request: Request, body: Any, item_id: str) -> tuple[int, Any]:
         item = found.items.get(item_id)

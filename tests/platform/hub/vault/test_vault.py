@@ -18,6 +18,7 @@ from agent_hub.crypto import vault
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
+from agent_hub.events import paging
 from tests.platform.hub.credentials.support import CANARY, Desk, Json
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, OrgDraft
@@ -203,6 +204,34 @@ def test_a_workgroup_writer_stores_versions_and_its_readers_read_them(desk: Desk
     stranger = desk.scene.stranger
     assert stranger.browser.get(f"/v1/vault/items/{item}").status_code == 404
     assert stranger.browser.get("/v1/vault/items", params={"scope": "wg", "scope_id": wg}).status_code == 404
+
+
+def test_the_items_of_a_collection_are_listed_page_by_page(desk: Desk) -> None:
+    """ADR-086 section 2: always one page, newest first, with the cursor of the next page; no cap (KONZEPT A5)."""
+    writer, wg = desk.scene.writer, desk.scene.wg
+    ids = [_stored(writer, _record(writer, "wg", wg)) for _ in range(3)]
+    query = {"scope": "wg", "scope_id": wg}
+
+    def page(**params: str) -> Any:
+        response = writer.browser.get("/v1/vault/items", params={**query, **params})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    first = page(limit="2")
+    assert [entry["id"] for entry in first["items"]] == ids[:0:-1]
+    second = page(limit="2", before=first["next_before"])
+    assert ([entry["id"] for entry in second["items"]], second["next_before"]) == ([ids[0]], None)
+    assert [entry["id"] for entry in page()["items"]] == ids[::-1]
+    # a change does not move an item between pages: the order is the creation
+    _stored(writer, _record(writer, "wg", wg, item_id=ids[0], version=2))
+    assert [entry["id"] for entry in page(limit="2", before=first["next_before"])["items"]] == [ids[0]]
+    # limits outside 1 to 200 and cursors that are none
+    for params in ({"limit": "0"}, {"limit": "201"}, {"limit": "x"}, {"before": "x"}):
+        response = writer.browser.get("/v1/vault/items", params={**query, **params}, extensions={"contract": False})
+        assert response.status_code == 400, params
+    foreign = paging.encode_cursor(desk.hub.clock(), "not-an-id")
+    response = writer.browser.get("/v1/vault/items", params={**query, "before": foreign})
+    assert _refused(response) == (400, {"error": "request_invalid", "detail": {"pointers": ["/before"]}})
 
 
 def test_a_personal_collection_is_only_its_owners(desk: Desk) -> None:

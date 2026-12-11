@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/vault-items-list.response.json",
   "title": "GET /v1/vault/items response",
-  "description": "Every item of the collection, newest change first.",
+  "description": "One page of the items of the collection, newest first (created_at, then ID descending), and next_before: the cursor of the next page, null at the end (ADR-086 section 2).",
   "type": "object",
   "properties": {
     "items": {
@@ -10,10 +10,14 @@
       "items": {
         "$ref": "objects.json#/$defs/vault_item"
       }
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
     }
   },
   "required": [
-    "items"
+    "items",
+    "next_before"
   ],
   "additionalProperties": false
 }

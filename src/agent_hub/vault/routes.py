@@ -2,7 +2,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/vault/items?scope=&scope_id=` | `user`: the items of a collection the caller reads (`store.require`) |
+| `GET /v1/vault/items?scope=&scope_id=&before=&limit=` | `user`: one page of a collection the caller reads |
 | `GET /v1/vault/items/{id}` | `user`: one item the caller reads |
 | `PUT /v1/vault/items/{id}` | `user`: a version of an item in a collection the caller writes (`store.put_item`) |
 | `PUT /v1/vault/items/{id}/policy` | `user`: the policy of an item the caller writes (`store.set_policy`) |
@@ -31,6 +31,8 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import paging
+from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs.routes import parse_id, user_id
@@ -105,18 +107,33 @@ def _expiry(text: str | None) -> Any:
 
 @router.get("/v1/vault/items", auth="browser", right="user", read_resource="vault.items")
 async def get_items(
-    context: Context, principal: CurrentPrincipal, *, scope: str = "", scope_id: str = ""
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    scope: str = "",
+    scope_id: str = "",
+    before: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     user, found_id = user_id(principal), _path(scope_id)
     if scope not in store.SCOPES:
         raise HubError("not_found")
+    window = _page(before, limit)
 
-    def work(connection: Any) -> list[dict[str, Any]]:
+    def work(connection: Any) -> dict[str, Any]:
         found = store.collection(connection, scope, found_id)
         store.require(connection, user, found, write=False)
-        return store.items_of(connection, found)
+        return store.items_of(connection, found, window)
 
-    return {"items": await _in_transaction(context, work)}
+    return await _in_transaction(context, work)
+
+
+def _page(before: str | None, limit: str | None) -> paging.Window:
+    """Always one page (`agent_hub.events.paging`; no capped mode: a collection has no fixed count, KONZEPT A5):
+    `limit` 1 to `LIST_MAX` (default `LIST_DEFAULT`), `before` the cursor of the previous page (`400
+    request_invalid` otherwise)."""
+    count = parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
+    return paging.Window(paged=True, limit=count, before=None if before is None else paging.decode_cursor(before, UUID))
 
 
 @router.get("/v1/vault/items/{id}", auth="browser", right="user", read_resource="vault.item")
