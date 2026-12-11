@@ -391,7 +391,9 @@ and the gate's `agent/approval` reach GitHub as check runs of the App, not as co
 - `agent_runner.ci.github.AppGitHub.check_run`: the first report of a check on a head creates the run (`POST
   /repos/{r}/check-runs`), every later one updates it in place (`PATCH …/check-runs/{id}`): `queued` while the check
   is held for Review 1 or waits for capacity, `in_progress` with `started_at` once it runs, `completed` with its
-  conclusion (`success`, `failure`, `cancelled` for a head a newer one superseded) and `completed_at`, so GitHub shows
+  conclusion (`success`; `failure` for a check that failed or timed out; `cancelled` for every `error` - superseded,
+  closed, stopped, cancelled, the runner restarted -, which is no result, as in statuses mode; #900) and `completed_at`,
+  so GitHub shows
   the duration; a check reported again after its run completed (a head checked again after the base changed its
   definition, a head that comes back) gets a new run of that name, because GitHub never moves a completed run back;
   `details_url` is the head's page on agent.dfx.swiss (ADR-691), `external_id` the definition's digest

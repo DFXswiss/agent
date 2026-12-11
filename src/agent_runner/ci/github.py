@@ -23,8 +23,9 @@ written anywhere and never leave the controller.
   (`Repository.reports`), and as check run while it reports as check runs (`check_run`);
 - `check_run` (ADR-871 section 10): the same result as a check run of the app named `context`: created on the first
   report (`POST /repos/{repo}/check-runs`), then updated in place (`PATCH …/check-runs/{id}`): `queued` while held or
-  waiting for capacity, `in_progress` with `started_at` once it runs, `completed` with the conclusion and
-  `completed_at` (`run_phase`), so GitHub shows its duration; `details_url` the head's page, `external_id` the
+  waiting for capacity, `in_progress` with `started_at` once it runs, `completed` with the conclusion (`failure` for a
+  check that failed or timed out, `cancelled` for every `error`, which is no result) and `completed_at` (`run_phase`),
+  so GitHub shows its duration; `details_url` the head's page, `external_id` the
   definition's digest (the merge gate counts it as the status's stamp, `merge.app_runs_of`), the title and summary
   the result's text (Checks: write);
 - `first_review` (spec 16 section 18.6): `GET /repos/{repo}/issues/{number}/comments`. A comment releases the head's
@@ -51,7 +52,14 @@ written anywhere and never leave the controller.
   nothing changed) -> every comment with a line `/agent-ci run <40-hex head sha> [<check> ...]` (`COMMAND`) whose
   author is a person's account (`user.type` `User`, never a bot or an app) with write access to the repository
   (`GET /repos/{repo}/collaborators/{login}/permission` answers `admin` or `write`; Metadata read) as
-  `Order(comment_id, number, sha, names, created_at)`. The login is used for that one read and kept nowhere.
+  `Order(comment_id, number, sha, names, created_at)`, together in `Commands`. The login is used for that one read and
+  kept nowhere. An answer that does not have GitHub's shape is `invalid_response`, no read - comments that are no list,
+  a permission that is no object with a `permission` text (Review 2 of #900). A single comment that `order_of` cannot
+  judge (no object or no `body` text; with the command: no numeric `id`, no issue in `issue_url`, no `created_at`
+  time, no `user` with `login` and `type` texts - GitHub sends `user: null` for some accounts) fails only itself: the
+  read goes on and names it in `Commands.unjudged`, so the read is incomplete (`Commands.complete` False). The
+  controller applies the judged commands of an incomplete read, but forgets no handled command and ends no seeding
+  with it (Review 1 of #900 at b4030829).
 
 Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write, Checks write. Every
 failure is
@@ -121,13 +129,15 @@ def iso(wall: float) -> str:
 def run_phase(state: str, description: str) -> tuple[str, str | None]:
     """The check run's `status` and `conclusion` for a status `state` and its description (module docstring,
     `check_run`): `pending` is `in_progress` once the check runs (its description, after the digest, starts with
-    `running`), else `queued` (held, waiting for capacity); `success` and `failure` complete as such; `error` completes
-    `cancelled` for a head a newer one superseded, else `failure`."""
+    `running`), else `queued` (held, waiting for capacity); `success` and `failure` (a check that failed or timed out)
+    complete as such; every `error` completes `cancelled`: it is no result of the check - superseded, closed,
+    stopped, cancelled, the runner restarted - as in statuses mode, where the merge gate counts only a `failure` as one
+    (`merge.failed_earlier`, Review 1 pass 2 of #900)."""
     text = STAMP.sub("", description, count=1)
     if state == "pending":
         return ("in_progress" if text.startswith("running") else "queued"), None
     if state == "error":
-        return "completed", "cancelled" if "superseded" in text else "failure"
+        return "completed", "cancelled"
     return "completed", state
 
 
@@ -185,22 +195,45 @@ class Order:
     """When the comment was posted (Unix seconds)."""
 
 
+@dataclass(frozen=True)
+class Commands:
+    """One read of the manual commands of a repository (module docstring, `orders`)."""
+
+    orders: tuple[Order, ...] = ()
+    """The commands of persons with write access among the comments that could be judged."""
+    unjudged: tuple[int | None, ...] = ()
+    """The IDs of the comments `order_of` could not judge (None: a comment without a numeric ID)."""
+
+    @property
+    def complete(self) -> bool:
+        """Every comment of the read was judged: only then can a command missing from it never be read again."""
+        return not self.unjudged
+
+
 def order_of(item: object) -> tuple[Order, str] | None:
     """`(order, author login)` of a repository issue comment that carries the command (`COMMAND`) and was posted by a
-    person's account (`user.type` `User`), None otherwise."""
-    if not isinstance(item, dict):
+    person's account (`user.type` `User`); None for a comment without the command or of a bot or an app. A comment
+    whose fields do not have GitHub's shape - no object, no `body` text, or with the command but without a numeric
+    `id`, an `issue_url` of an issue, a `created_at` time, or a `user` with `login` and `type` texts - raises
+    `ValueError`: it may be a command, so the read is incomplete (`AppGitHub.orders`, `Commands.unjudged`)."""
+    body = item.get("body") if isinstance(item, dict) else None
+    if not isinstance(item, dict) or not isinstance(body, str):
+        raise ValueError("comment")
+    found = COMMAND.search(body)
+    if found is None:
         return None
-    body, user, ident, url = item.get("body"), item.get("user"), item.get("id"), item.get("issue_url")
+    user, ident, url = item.get("user"), item.get("id"), item.get("issue_url")
+    number = ISSUE_URL.search(url) if isinstance(url, str) else None
     created = _time(item.get("created_at"))
-    if not isinstance(body, str) or not isinstance(user, dict) or not isinstance(url, str) or created is None:
-        return None
-    if type(ident) is not int or user.get("type") != "User" or not isinstance(user.get("login"), str):
-        return None
-    found, number = COMMAND.search(body), ISSUE_URL.search(url)
-    if found is None or number is None:
+    login, kind = (user.get("login"), user.get("type")) if isinstance(user, dict) else (None, None)
+    if type(ident) is not int or number is None or created is None:
+        raise ValueError("comment")
+    if not isinstance(login, str) or not isinstance(kind, str):
+        raise ValueError("comment")
+    if kind != "User":
         return None
     names = tuple(dict.fromkeys(found.group(2).split()))
-    return Order(ident, int(number.group(1)), found.group(1), names, created), str(user["login"])
+    return Order(ident, int(number.group(1)), found.group(1), names, created), login
 
 
 def _labels(value: object) -> tuple[str, ...]:
@@ -625,20 +658,28 @@ class AppGitHub:
         found: str | None = await self._call(repository, read)
         return found
 
-    async def orders(self, repository: Repository) -> list[Order]:
+    async def orders(self, repository: Repository) -> Commands:
         """The manual starts of checks among the newest comments of the repository (module docstring, `orders`)."""
 
-        async def read(client: GitHubClient) -> list[Order]:
+        async def read(client: GitHubClient) -> Commands:
             answer = await client.request(
                 "GET",
                 f"/repos/{repository.repo}/issues/comments",
                 params={"sort": "created", "direction": "desc", "per_page": ORDER_PAGE},
             )
-            items = answer.data if isinstance(answer.data, list) else []
+            if not isinstance(answer.data, list):
+                # no read: the controller forgets handled commands and ends seeding only on a successful, complete one
+                raise GitHubError("invalid_response", status=answer.status)
             found: list[Order] = []
+            unjudged: list[int | None] = []
             allowed: dict[str, bool] = {}
-            for item in items:
-                parsed = order_of(item)
+            for item in answer.data:
+                try:
+                    parsed = order_of(item)
+                except ValueError:
+                    ident = item.get("id") if isinstance(item, dict) else None
+                    unjudged.append(ident if type(ident) is int else None)
+                    continue
                 if parsed is None:
                     continue
                 order, login = parsed
@@ -652,14 +693,17 @@ class AppGitHub:
                             raise
                         allowed[login] = False  # not a collaborator
                     else:
-                        data = permission.data if isinstance(permission.data, dict) else {}
-                        allowed[login] = data.get("permission") in WRITE
+                        data = permission.data
+                        level = data.get("permission") if isinstance(data, dict) else None
+                        if not isinstance(level, str):
+                            raise GitHubError("invalid_response", status=permission.status)
+                        allowed[login] = level in WRITE
                 if allowed[login]:
                     found.append(order)
-            return found
+            return Commands(tuple(found), tuple(unjudged))
 
-        orders: list[Order] = await self._call(repository, read)
-        return orders
+        commands: Commands = await self._call(repository, read)
+        return commands
 
     async def released(self, repository: Repository, ref: str, directory: str) -> migration_numbers.Released:
         found: migration_numbers.Released = await self._call(

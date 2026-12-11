@@ -563,21 +563,32 @@ explicit order - comments on the pull request, on a line of its own:
 ```
 
 The first form starts every heavy check of the base's `.agent/ci.json` on that head, the second the named checks
-(light ones too). The SHA must be the pull request's current head (`gh pr view <n> --json headRefOid`); a command for
-an older head is dropped (`ci.order_dropped number=<n> reason=not_the_head`). The account must be a person's
+(light ones too). The SHA should be the pull request's current head (`gh pr view <n> --json headRefOid`); a command for
+another head starts nothing while that head is not the current one (`ci.order_dropped number=<n> reason=not_the_head`,
+logged once), but it is read again every poll and applies once that head is the head again (a push back, or a head
+pushed after the poll listed the pull requests); there is no bound other than the newest 100 comments. The account must be a person's
 (`user.type` `User`, never a bot or an app) with the collaborator permission `admin` or `write` (`maintain` answers
 `write`); other comments are ignored. The controller reads the newest 100 comments of each repository once per poll,
 so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
-(push a new commit to run it again).
+(push a new commit to run it again). A light check the command names runs also on a draft without the label `ci`, also
+one that waits there already (queued, or stopped when the pull request became such a draft).
+
+When a pull request becomes a draft without the label `ci`, a light check of it that runs and that no command ordered
+is stopped in the runner (`ci.check_paused number=<n> check=<name> check_id=<id>`, a `cancel` with reason `stopped`,
+audited `ended` `cancelled`/`stopped`); its status says "waiting for the label ci or ready for review". The label `ci`
+or ready for review starts it again under the key `<repo>#<n>@<sha>/<digest>/<name>#<k>` (`k`: how often it was
+stopped), so the runner never joins the stopped check.
 
 Every heavy check that has a run on a head gets its own status `agent/<name>` on GitHub, in every setting of `statuses`
 (§9), also `aggregate`.
 
 **After a restart of the controller** (an update, `launchctl kickstart`): a replay never starts a check again; only a
-new comment does. The ledger (`open-heads.json` in the spool) keeps every handled command that names a current head
-(`orders`: comment ID, head and names) and every command not applied yet (`pending`); the restarted controller skips
-the comments it names (no `ci.order` line for them) and applies the pending ones once. A heavy check that was queued
+new comment does. The ledger (`open-heads.json` in the spool) keeps every handled command (`orders`: comment ID, head
+and names) as long as the read of the newest 100 comments returns it - also while the pull request is closed or its
+head is pushed over, since a reopen or a push back makes that head current again - and every command not applied yet
+(`pending`); the restarted controller skips the comments it names (no `ci.order` line for them) and applies the
+pending ones once. A heavy check that was queued
 or running at the restart comes back from the ledger's heads (the heads with open checks), also on a draft without the
 label `ci`: the restarted controller follows it again and it ends with its result (`ci.orphan_resumed`). One that had
 ended is not started again, also when the runner no longer knows its key: the restarted controller starts the head's
@@ -586,10 +597,20 @@ digest. The heavy check's own `agent/<name>` from before the restart stays on
 the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
 digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says. A repository that
 requires only `agent/ci` in its GitHub branch protection does not see that `agent/<name>`; there only the merge gate of
-`github.merge` holds it. To run the heavy check again, post the command again. A command for an older head is dropped as
-before. A ledger that was lost or unreadable (`ci.ledger_invalid`) knows no handled command: then the commands among the
-newest 100 comments apply once more. A command posted while the controller was stopped takes effect at its next poll if it is still among the newest 100
-comments; otherwise post it again. GitHub Actions' heavy suites start separately with
+`github.merge` holds it. To run the heavy check again, post the command again. A command for another head applies once
+that head is the head again, as above. A ledger that was lost or unreadable (`ci.ledger_invalid`) knows no handled
+command: then the commands among the newest 100 comments apply once more. A command posted while the controller was
+stopped takes effect at its next poll if it is still among the newest 100 comments; otherwise post it again.
+`ci.order_unjudged comment=<id>` (once per comment and start; `unknown` for a comment without an ID) names a comment
+among the newest 100 whose fields do not have GitHub's shape (for example `user: null`): the controller cannot tell
+whether it is a command, so while it is read, the other commands still apply, but no handled command is forgotten and
+a repository still seeding stays seeding and applies nothing; it clears by itself once 100 newer comments push it out.
+
+**The first start after the deploy of #900** finds a ledger without `orders` (written before #895): the first
+successful and complete read of the comments of each repository marks every command it returns handled without
+applying it (`ci.orders_seeded commands=<n>`), so the deploy starts no check again; until then the repository stays
+seeding, also across restarts, and applies no command. A command posted shortly before that start, whose checks had not
+started yet, is not applied either: post it again. GitHub Actions' heavy suites start separately with
 `gh workflow run <workflow>.yml --ref <branch>` (CONTRIBUTING.md, "Heavy test suites").
 
 **The merge gate** (spec 16 §18.1 step 7) requires every light check, and a heavy check only when it ran for the head
