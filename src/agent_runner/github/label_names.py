@@ -6,6 +6,8 @@ hub decides (`agent_hub.operations.labels`); the runner refuses nothing by a rul
 module only tells what a request is, so the runner can name it to the hub (`label_ci.web_facts`):
 
 - `is_ci(name)`, `has_ci(labels)`: a label name, a label list (plain names or label objects) that names `ci`;
+  `sends_ci(labels)`: the labels a request sends may name `ci` - also a single string, and a label object given by its
+  ID or without a name, which counts as `ci` (fail closed);
 - `adds_ci(method, path, body)`: a write request that would put `ci` on an issue or pull request - `POST
   /repos/{r}/issues` or `PATCH /repos/{r}/issues/{n}` with `labels` naming `ci`, `POST`/`PUT
   /repos/{r}/issues/{n}/labels` naming `ci`, `PATCH /repos/{r}/labels/{name}` with `new_name` `ci` (a rename puts `ci`
@@ -79,10 +81,25 @@ def _sent(labels: object) -> object:
     return [labels] if isinstance(labels, str) else labels
 
 
+def sends_ci(labels: object) -> bool:
+    """Whether the labels a request sends may name `ci`: a name that is `ci` (`is_ci`), or a label object that names a
+    label by its `id` or has no name as a string - GitHub resolves a label by its ID, which tells nothing of its name,
+    so such an object counts as `ci` (fail closed). Labels as GitHub answers them carry IDs and names: `has_ci`."""
+    items = _sent(labels)
+    if not isinstance(items, list | tuple):
+        return False
+    return any(
+        is_ci(item)
+        or (isinstance(item, Mapping) and ("id" in item or "node_id" in item or not isinstance(item.get("name"), str)))
+        or (isinstance(item, Mapping) and is_ci(item.get("name")))
+        for item in items
+    )
+
+
 def _labels_of(body: object) -> object:
     """The labels of an add or replace request: `{"labels": [...]}`, or the plain list or the single string GitHub also
     takes."""
-    return _sent(body.get("labels") if isinstance(body, Mapping) else body)
+    return body.get("labels") if isinstance(body, Mapping) else body
 
 
 def adds_ci(method: str, path: str, body: object) -> bool:
@@ -94,9 +111,9 @@ def adds_ci(method: str, path: str, body: object) -> bool:
         text = json.dumps(body, default=str, ensure_ascii=False)
         return bool(_MUTATION.search(text) and _LABEL.search(text))
     if (verb == "POST" and _CREATE.fullmatch(path)) or (verb == "PATCH" and _EDIT.fullmatch(path)):
-        return isinstance(body, Mapping) and has_ci(_sent(body.get("labels")))
+        return isinstance(body, Mapping) and sends_ci(body.get("labels"))
     if verb in ("POST", "PUT") and _ADD.fullmatch(path):
-        return has_ci(_labels_of(body))
+        return sends_ci(_labels_of(body))
     renamed = isinstance(body, Mapping) and is_ci(body.get("new_name"))
     return verb == "PATCH" and bool(_RENAME.fullmatch(path)) and renamed
 

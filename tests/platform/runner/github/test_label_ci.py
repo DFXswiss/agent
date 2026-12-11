@@ -193,6 +193,11 @@ def test_every_write_that_puts_ci_on_an_issue_is_named(name: str) -> None:
         ("POST", f"/repos/{REPO}/issues/5/labels", {"labels": name}),
         ("PATCH", f"/repos/{REPO}/issues/5", {"labels": name}),
         ("POST", f"/repos/{REPO}/issues", {"title": "T", "labels": name}),
+        # a label given by its ID tells nothing of its name: it counts as ci
+        ("PATCH", f"/repos/{REPO}/issues/5", {"labels": [{"id": 123}]}),
+        ("POST", f"/repos/{REPO}/issues", {"title": "T", "labels": [{"name": "bug", "id": 1}]}),
+        ("POST", f"/repos/{REPO}/issues/5/labels", {"labels": [{"node_id": "LA_x"}]}),
+        ("PUT", f"/repos/{REPO}/issues/5/labels", [{"color": "fff"}]),
         # the HTTP client removes dot segments before it sends the request
         ("POST", f"/repos/{REPO}/issues/5/x/../labels", [name]),
         ("POST", f"/repos/{REPO}/issues/5/./labels", [name]),
@@ -717,6 +722,8 @@ def test_the_double_answers_the_permission_of_an_account(github: Double) -> None
         ({"url": GRAPHQL_URL, "method": "POST", "body": json.dumps(VARIABLES_MUTATION)}, True),
         ({"url": f"{ISSUE_URL}/labels", "method": "PUT", "body": '"CI"'}, True),
         ({"url": f"{ISSUE_URL}/labels", "method": "PUT", "body": '"bug"'}, False),
+        ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":[{"id":123}]}'}, True),
+        ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":[{"name":"bug"}]}'}, False),
         ({"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '["CI"]'}, False),
         (
             {"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '{"labels":["CI"]}'},
