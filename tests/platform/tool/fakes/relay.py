@@ -9,10 +9,11 @@
   `replayed` when identical, else `409 id_conflict`; a new root request ends an active one of the same user, device,
   kind and plaintext `slot` (`failed`; KOR-73: roots of different slots run side by side) - a `telegram.link` ends the
   user's open one on any device, and goes only to the device of the newest main session of the user's hosted
-  orchestrator (`403 device_not_assigned` otherwise, `agent_hub.requests.store._telegram_slot`); a follow-up is accepted
-  only while its root is active and is itself no follow-up (`400 params_invalid`, `agent_hub.requests.store`); a
-  `telegram.link` of the user's agent is taken as the hub takes it (the hosted orchestrator's agent, which the hub
-  refuses at its gate, runs no command of the tool, `relay.SESSION_ALLOWED`);
+  orchestrator (`403 device_not_assigned` otherwise, `agent_hub.requests.store._telegram_slot`) whose announced
+  features (`features`, when set) name `telegram` (`409 peer_outdated` with the device otherwise); a follow-up is
+  accepted only while its root is active and is itself no follow-up (`400 params_invalid`,
+  `agent_hub.requests.store`); a `telegram.link` of the user's agent is taken as the hub takes it (the hosted
+  orchestrator's agent, which the hub refuses at its gate, runs no command of the tool, `relay.SESSION_ALLOWED`);
 - `GET /v1/device-requests/{id}` (owner, else `404`): state, expiry and the responses in `seq` order;
 - `GET /v1/me/devices` without seeded rows lists the devices the logs make eligible (assigned to a workgroup the user
   can access), online unless named in `offline`, with the `features` set for them.
@@ -191,6 +192,11 @@ def install(hub: HubFake) -> None:
         link = header["kind"] == LINK
         if link and header["device"] != newest_main_device(hub, user.id):
             return 403, {"error": "device_not_assigned"}  # only the device of the hub's newest main session
+        announced = found.features.get(cast(str, header["device"]))
+        if link and announced is not None and "telegram" not in announced:
+            # a runner without the Telegram bridge (`features.TELEGRAM`); a device without an entry stands for a
+            # current runner, as for the tests before the gate
+            return 409, {"error": "peer_outdated", "detail": {"devices": [header["device"]]}}
         if not follows:
             for other in found.requests.values():
                 # one open root per device, kind and slot; a `telegram.link` is one per user on any device

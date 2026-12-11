@@ -31,14 +31,23 @@ of it as `effect`):
   new login), a token file until a reading of it taken after the block (`read`) - the hub knows no identity of a
   file's content, and only a working content is read;
 - a **streak** of `STREAK` counted `429` within `STREAK_WINDOW` without a success in between marks the access
-  `exhausted` until `at + PROBE`, unless it is marked already. A success is an answered request of a session on the
+  `exhausted` until `at + PROBE`, unless it is marked already;
+- a counted `429` (`deferred` or `counted`) whose provider asks for a wait longer than `STREAK_WINDOW` (`retry_after`,
+  FIX-02 amendment 2026-12-11) marks the access `exhausted` until `at + retry_after` at once - at most `LONGEST_WAIT`
+  (8 days, the longest limit of a subscription: the runner's `model.retry.LIMIT_WAIT_S`) - unless it is marked
+  already; the mark carries the reason `retry_after`. The continuations of the runner follow that wait, so no streak
+  would come together within the window, and the session would leave the access only after the next quota reading.
+  A shorter wait counts towards the streak as before. The wait is the untrusted guest's word: besides the cap, a
+  later reading that shows the access free ends such a mark (`read`), so a forged wait cannot keep a subscription
+  away beyond its next reading. A success is an answered request of a session on the
   access (`success`, from its `usage` item; kept as a row only while a streak is open).
 
 `at` is the device's time, never later than the hub's (`agent_hub.models.outbox` bounds it).
 
 A limit ends by its `until`, by a new version of its record, or by a newer fact (`read`: a reading that shows the
 access used up carries the provider's own release, so it replaces a streak mark; a streak mark that a reading does not
-confirm keeps its probe time, because the figures may lag). Nothing is deleted (E-66).
+confirm keeps its probe time, because the figures may lag; a mark from a provider's `retry_after` ends at a reading
+that shows the access free). Nothing is deleted (E-66).
 
 **The runner's own check** (ADR-818 section 5): a runner that refuses an access order provisions nothing and reports
 `access_refused`. `refuse` keeps that as a limit of kind `runner_refused` on the access the order named, with the
@@ -86,6 +95,11 @@ STREAK = 3
 STREAK_WINDOW = timedelta(seconds=300)
 PROBE = timedelta(seconds=900)
 DEFER = timedelta(seconds=300)
+LONGEST_WAIT = timedelta(days=8)
+"""The longest mark a provider's `retry_after` makes: the longest limit of a subscription, a week and a day of margin
+(the same time as the runner's `agent_runner.model.retry.LIMIT_WAIT_S`)."""
+RETRY_AFTER = "retry_after"
+"""The reason of an `exhausted` mark made from a provider's `retry_after` (a free reading ends it, `read`)."""
 GRACE = timedelta(seconds=60)
 ONE_ACT = timedelta(seconds=600)
 DFX_KEY_TIME = timedelta(seconds=120)
@@ -250,6 +264,8 @@ class Observed:
     model: str | None
     at: datetime
     provisioned: datetime
+    retry_after: int | None = None
+    """The provider's `Retry-After` of a `429` in seconds, else None."""
 
 
 _ORDERED = (
@@ -323,14 +339,14 @@ def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
 
 _OBSERVED = (
     "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, model, effect,"
-    " at, received_at) VALUES (%(id)s, %(session)s, %(seq)s, %(org)s, %(device)s, %(key)s, %(status)s, %(model)s,"
-    " %(effect)s, %(at)s, %(now)s)"
+    " at, received_at, retry_after) VALUES (%(id)s, %(session)s, %(seq)s, %(org)s, %(device)s, %(key)s, %(status)s,"
+    " %(model)s, %(effect)s, %(at)s, %(now)s, %(retry_after)s)"
 )
 _LIMITED = (
     "INSERT INTO hub.access_limit (id, access_key, kind, model, identity, at, until, org_id, session_id, device_id,"
-    " created_at) VALUES (%(id)s, %(key)s, %(kind)s, %(model)s,"
+    " created_at, reason) VALUES (%(id)s, %(key)s, %(kind)s, %(model)s,"
     " (SELECT version::text FROM hub.credential WHERE id = %(record)s), %(at)s, %(until)s, %(org)s, %(session)s,"
-    " %(device)s, %(now)s)"
+    " %(device)s, %(now)s, %(reason)s)"
 )
 _OPEN = (
     " AND o.at > COALESCE((SELECT max(x.at) FROM hub.access_observation x WHERE x.access_key = %(key)s"
@@ -344,7 +360,15 @@ _STREAK = (
 )
 
 
-def _limit(connection: Connection, seen: Observed, kind: str, until: datetime | None, now: datetime) -> None:
+def _limit(
+    connection: Connection,
+    seen: Observed,
+    kind: str,
+    until: datetime | None,
+    now: datetime,
+    *,
+    reason: str | None = None,
+) -> None:
     key = seen.key
     assert key is not None  # only an access with a key is limited
     values = {
@@ -359,8 +383,14 @@ def _limit(connection: Connection, seen: Observed, kind: str, until: datetime | 
         "session": seen.session,
         "device": seen.device,
         "now": now,
+        "reason": reason,
     }
     connection.execute(_LIMITED, values)
+
+
+def _marked(connection: Connection, key: str, at: datetime) -> bool:
+    """The access is marked used up already at `at`."""
+    return any(limit.kind == EXHAUSTED for limit in active(connection, [key], at).get(key, []))
 
 
 def _streak(connection: Connection, seen: Observed) -> bool:
@@ -369,8 +399,18 @@ def _streak(connection: Connection, seen: Observed) -> bool:
     assert key is not None  # only an access with a key counts
     row = connection.execute(_STREAK, {"key": key, "since": seen.at - STREAK_WINDOW}).fetchone()
     assert row is not None  # an aggregate
-    marked = any(limit.kind == EXHAUSTED for limit in active(connection, [key], seen.at).get(key, []))
-    return int(row[0]) >= STREAK and not marked
+    return int(row[0]) >= STREAK and not _marked(connection, key, seen.at)
+
+
+def _long_wait(connection: Connection, seen: Observed) -> datetime | None:
+    """The end of the provider's wait of a counted `429` when it is longer than the streak window and the access is
+    not marked used up already (module docstring), else None."""
+    key = seen.key
+    assert key is not None  # only an access with a key counts
+    wait = None if seen.retry_after is None else timedelta(seconds=seen.retry_after)
+    if wait is None or wait <= STREAK_WINDOW or _marked(connection, key, seen.at):
+        return None
+    return seen.at + min(wait, LONGEST_WAIT)
 
 
 def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
@@ -388,12 +428,19 @@ def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
         "effect": effect,
         "at": seen.at,
         "now": now,
+        "retry_after": seen.retry_after,
     }
     connection.execute(_OBSERVED, values)
     made = [effect] if effect in (EXHAUSTED, BLOCKED, DEFERRED, REFUSED_MODEL) else []
     for kind in made:
         _limit(connection, seen, kind, until, now)
-    if effect in (DEFERRED, COUNTED) and _streak(connection, seen):
+    if effect not in (DEFERRED, COUNTED):
+        return made
+    ends = _long_wait(connection, seen)
+    if ends is not None:
+        _limit(connection, seen, EXHAUSTED, ends, now, reason=RETRY_AFTER)
+        made.append(EXHAUSTED)
+    elif _streak(connection, seen):
         _limit(connection, seen, EXHAUSTED, seen.at + PROBE, now)
         made.append(EXHAUSTED)
     return made
@@ -432,6 +479,7 @@ def success(connection: Connection, session: UUID, now: datetime) -> bool:
         "effect": SUCCESS,
         "at": now,
         "now": now,
+        "retry_after": None,
     }
     connection.execute(_OBSERVED, values)
     return True
@@ -439,17 +487,23 @@ def success(connection: Connection, session: UUID, now: datetime) -> bool:
 
 def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> int:
     """A readable reading of the access `key` taken at `fetched` (module docstring): it ends the block of a token
-    file made before it and, when it shows the access used up (`full`), a streak mark made before it. The number of
-    limits it ended."""
+    file made before it, when it shows the access used up (`full`) a streak mark made before it, and when it shows the
+    access free a mark from a provider's `retry_after` made before it. The number of limits it ended."""
     kinds = [*([BLOCKED] if key.startswith(OPERATOR) else []), *([EXHAUSTED] if full else [])]
-    if not kinds:
-        return 0
-    ended = connection.execute(
-        "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = ANY(%s) AND ended_at IS NULL"
-        " AND at < %s",
-        (fetched, key, kinds, fetched),
-    )
-    return ended.rowcount
+    ended = 0
+    if kinds:
+        ended += connection.execute(
+            "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = ANY(%s) AND ended_at IS NULL"
+            " AND at < %s",
+            (fetched, key, kinds, fetched),
+        ).rowcount
+    if not full:
+        ended += connection.execute(
+            "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = %s AND reason = %s"
+            " AND ended_at IS NULL AND at < %s",
+            (fetched, key, EXHAUSTED, RETRY_AFTER, fetched),
+        ).rowcount
+    return ended
 
 
 _SESSIONS = (

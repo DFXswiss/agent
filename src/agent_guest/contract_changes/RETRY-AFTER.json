@@ -1,0 +1,6 @@
+{
+  "summary": "A usage record of a provider's error answer carries retry_after, the whole seconds of its Retry-After, and a StopFailure without a known error class whose text names an HTTP 429 is a rate limit (FIX-02 amendment 2026-12-11).",
+  "parts": [
+    "contracts/guest/journal/record.json"
+  ]
+}

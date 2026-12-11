@@ -87,7 +87,8 @@ Small decisions of the package (05-runner.md §1.2, §2.1, §2.2 steps 4, 7, 9 (
     command prints the failed `os` check only), `lima` (>= 2.3.0), `vz` (`limactl info` `vmTypes`), `postgresql`
     (warn `store_missing` before the first run), `golden`, `landlock` (from the golden's host build record), `hub`
     (signed state request verified with the pinned key; not enrolled: anonymous `/v1/config`), `clock` (skew < 5 s
-    against `hub_time`), `textfile`, `test_mode` (warn when on), `sync` (one failure per operator marker). Exit 1 when a
+    against `hub_time`; since PR 905 the distance of `hub_time` outside the round trip of the signed state request,
+    so a slow answer is no skew), `textfile`, `test_mode` (warn when on), `sync` (one failure per operator marker). Exit 1 when a
     check failed.
 19. `doctor --clear NAME` removes `sync_fatal`, `platform_stopped` or `org_stopped_<hex>` (decisions/RUN-03.md item 11
     left the clearing to this package); `device_revoked` is not clearable (a revoked device enrolls again). It takes

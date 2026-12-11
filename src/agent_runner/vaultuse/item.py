@@ -1,7 +1,7 @@
 """One vault item for one use of one session (ADR-101 decisions 2 and 4, ADR-904 stage S1b; 03-api.md section 4.8).
 
 `use(context, session, item_id, tool, kinds)` asks the hub for the item (`POST /v1/device/vault/items/{id}/use` with
-the session and the tool, `device:session`). The hub decides every use and audits it as `vault.use` (rule E-71): it
+the session and the tool, `device:session`). The hub decides every use and audits it as `vault.use` (rule E-76): it
 answers the sealed record only to the device rule E-62 names - for a session on a platform device the central executor
 that serves its workgroup, never the runner device the session runs on; for a session on a device of an organization
 that device - and only while the item's policy names the session's workgroup, task and tool. Its refusals reach the

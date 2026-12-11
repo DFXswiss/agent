@@ -76,7 +76,7 @@ without network it fails within seconds with a message. Run the lines as they ar
 ```sh
 curl -LsSf https://astral.sh/uv/0.13.10/install.sh | env UV_UNMANAGED_INSTALL="$HOME/.agent-platform-uv" sh
 ~/.agent-platform-uv/uv venv --no-config --managed-python --clear --python 3.12 ~/.agent-platform-venv
-~/.agent-platform-uv/uv pip install --no-config --python ~/.agent-platform-venv --reinstall-package dfx-agent "dfx-agent[platform] @ https://github.com/DFXswiss/agent/archive/refs/heads/ad5f2026-live.tar.gz"
+~/.agent-platform-uv/uv pip install --no-config --python ~/.agent-platform-venv --reinstall-package dfx-agent "dfx-agent[platform] @ https://github.com/DFXswiss/agent/archive/refs/heads/main.tar.gz"
 mkdir -p ~/.local/bin
 [ -e ~/.local/bin/agent-platform ] || ln -s ~/.agent-platform-venv/bin/agent-platform ~/.local/bin/agent-platform
 ~/.local/bin/agent-platform guide   # the short start, as shipped with the tool
@@ -1312,28 +1312,28 @@ user has exactly one hosted orchestrator, always the same one (ADR-763): the hub
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 
-**Telegram channel of the hosted orchestrator (ADR-706).** Your user may connect their own Telegram bot and link
-Telegram accounts in the web (settings, "Telegram"); through you they read its state, link and unlink accounts and
-disconnect the bot (`telegram status`, `link`, `unlink`, `disconnect` below). Connecting the bot is your user's own
-step: in the web, or with `telegram connect` run in their own terminal. An agent never runs `telegram connect`
-through the connector (the `USERS_OWN` refusal, reason `users_own_command`); the only exception is an account that is
-only an agent, whose agent runs `agent-platform telegram connect` on its own command line with the token on stdin,
-never in a conversation. Such an account's linking still needs a hosted orchestrator, whose session
-only a person's browser approves (the hub refuses an agent, ADR-082 §6.4): without one, `telegram link` answers
-`no_device` with the reason `no_orchestrator`. The hosted orchestrator's
+**Telegram channel of the hosted orchestrator (ADR-706).** Your user's own Telegram bot carries the hosted
+orchestrator's conversation: you connect the bot, read its state, link and unlink Telegram accounts and disconnect it
+(`telegram connect`, `status`, `link`, `unlink`, `disconnect` below), as your user can in the web (settings,
+"Telegram"). Linking needs a hosted orchestrator, whose session your user's browser approves with the passkey (the
+approval signs the handover with your user's identity key, which no agent holds, ADR-082 §6.4): without one,
+`telegram link` answers `no_device` with the reason `no_orchestrator`. The hosted orchestrator's
 conversation then also runs there: its text answers are mirrored to the linked chats, and a text from such a chat
 becomes a prompt of its task, marked as coming over Telegram. Telegram bot chats are not end-to-end encrypted: what is
-written to the bot passes through Telegram's servers in a form Telegram can read. Tell your user this; they pass
-`--confirm-notice` only after they agreed. The bot's token (from @BotFather) goes on stdin, never on the command line,
-and the tool never prints it. Never ask your user for the token in the chat and never take one written there: your
-user enters it in the web (settings, "Telegram") or runs the command in their own terminal, which reads it without
-echo (`read -rs TOKEN`, as below). A bot serves one account only (`bot_in_use`). A new token of the same
+written to the bot passes through Telegram's servers in a form Telegram can read. Tell your user this; pass
+`--confirm-notice` only after they agreed. The bot's token (from @BotFather) reaches you from your user in any way -
+also written in the chat - and goes on stdin (through the connector: the `stdin` of `run`), never on the command line
+or in `args`; the tool never prints it, and you never repeat it in an answer, a file or a log. A bot serves one
+account only (`bot_in_use`). A new token of the same
 bot (after `token_revoked`) keeps the linked accounts; another bot starts without them. Linking an account needs the
 hosted orchestrator running, connecting or paused: `telegram link` gives a one-time code, the line `/start <code>`
 (`send`) and, only while `telegram status` shows the state `ok`, the link to the bot (`link`, otherwise null); the
-Telegram account sends `/start <code>` to the bot within 10 minutes, and `telegram link --request <request_id> --wait
+Telegram account to link sends `/start <code>` to the bot within 10 minutes - a step at Telegram, from that account
+itself, because Telegram tells the bot only the account that sent it - and `telegram link --request <request_id> --wait
 60` tells whether it was linked (`linked`, `waiting`, `expired`); a Telegram account that sent five wrong codes is
-barred from that request, which stays open for the others. A Telegram text reaches the
+barred from that request, which stays open for the others. `telegram link` refused with `hub_error: peer_outdated`
+names the `devices` of the hosted orchestrator whose runner has no Telegram bridge yet: it needs the platform's runner
+update, and until then the state stays `unchecked` (no device checks the bot). A Telegram text reaches the
 orchestrator only while it is running, connecting or paused; a paused one is resumed for it, except while the
 organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept like the one of
 a starting orchestrator below. A text sent while it is `starting` or `waiting` is kept by
@@ -1342,14 +1342,11 @@ was not delivered; while no device serves the session (for example before its ma
 reads the bot and Telegram itself keeps the text (up to 24 hours) until a device serves it again. Otherwise the chat
 gets a fixed text that it is not running, and nothing restarts it: the hub itself refuses a Telegram prompt that would
 start a new main session or reopen the closed task, also when the orchestrator ended just before the text came.
-The commands (the two lines that read the token and connect the bot, `read -rs TOKEN` and `telegram connect`, are
-your user's, in their own terminal; an agent never runs them through the connector, and only the agent of an account
-that is only an agent runs them, on its own command line with the token on stdin, never in a conversation; the others
-are yours):
+The commands (the token on stdin: through the connector as the `stdin` of `run`, on a command line from a variable,
+never as an argument):
 
 ```sh
 agent-platform telegram status
-read -rs TOKEN   # your user's own terminal (or the own command line of an account that is only an agent), never a chat
 printf '%s' "$TOKEN" | agent-platform telegram connect --username my_orchestrator_bot --confirm-notice
 agent-platform telegram link   # answers the code at once (`--wait` only with `--request`)
 agent-platform telegram link --request <request_id> --wait 60

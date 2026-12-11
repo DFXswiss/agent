@@ -17,7 +17,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   optional extra `agent-runner[login]` adds Playwright for Python (§11.3). macOS arm64 only (KONZEPT §3).
 - Runs as an unprivileged dedicated OS user that owns the Lima instances (`$LIMA_HOME` default of that user).
 - Service: system LaunchDaemon `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner
-  user>`, `RunAtLoad`, `KeepAlive`, `ProcessType=Interactive`, `EnvironmentVariables {AGENT_RUNNER_HOME, PATH}`,
+  user>`, `RunAtLoad`, `KeepAlive`, `ProcessType=Interactive`, `EnvironmentVariables {AGENT_RUNNER_HOME, PATH, HOME}`
+  (`HOME`: the runner account's home, so a command run with exactly this environment, `env -i`, finds `~/.lima`),
   logs to `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Chosen over a LaunchAgent because execution devices are
   headless servers without a GUI login. `agent-runner service install|uninstall` writes/removes the plist and
   runs `launchctl bootout`/`bootstrap system` (requires `sudo`); under pytest the plist is written into the test
@@ -115,7 +116,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner enroll --hub URL (--code CODE \| --code-file PATH) [--platform]` | §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16) |
 | `agent-runner run` | foreground daemon (development, tests, launchd target) |
 | `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs (per VM `cordoned=no|cordon|replace|cordon,replace`: closed for new sessions, §3.3), sessions, pool, capacity; per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9) |
-| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6: ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program in the daemon's `PATH`, the `login` extra, the Chromium of the login, each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value; it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`; the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
+| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6: ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program in the daemon's `PATH`, the `login` extra, the Chromium of the login, each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value; it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time (`clock`: how far the `hub_time` of the signed state answer lies outside the round trip of its request, so the time the hub takes to build and send the answer is no skew; a clock that is off counts with its skew less at most the round trip; fail `skew_seconds`), the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`; the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
 | `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION` | §3.1 |
 | `agent-runner pool status` | pool VMs and refill state |
 | `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5); from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon` |
@@ -918,7 +919,8 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
 A live workgroup VM (`running` or `stopped`, not made for one task, §3.10) whose golden is not the newest `ready` one
 is *outdated*. An `idle` main session works no more than a suspended one (HOT-38): once nothing else holds the VM,
 the switch pauses it first (retire hook `pause`, the prompts area: the guest's `suspend` as after
-`SESSION_IDLE_SECONDS`; never a session with an open prompt, the main orchestrator's session or a session a person's
+`SESSION_IDLE_SECONDS`; never a session with an open prompt, the main orchestrator's session - except the hosted
+orchestrator's main session the hub marks `orchestrator_kept` whose state is kept (§17.7) - or a session a person's
 terminal is attached to, ADR-544) and judges again; one
 that cannot be paused holds the VM as `session_active`. It **may
 move** when every session on it that is not `stopped`/`failed` is a main session in `suspended` whose newest context
@@ -929,7 +931,8 @@ has nothing to save (HOT-24): it never worked (no prompt accepted for it on this
 its newest request found no complete turn and it never had a checkpoint (`nothing`: guest `state_conflict`, archive
 `context_incomplete`).
 Otherwise it is *held*; each cause is reported with `since` (persisted, `runner.golden_switch_hold`):
-`session_active` (a session that is not paused, also the main orchestrator, which is never suspended; at the last
+`session_active` (a session that is not paused, also the main orchestrator, which is never suspended - except the
+hosted orchestrator's main session of §17.7, which the switch pauses once its state is kept; at the last
 check before the stop also a paused session whose agent unit still runs, or without `session_id` a VM whose agent
 units cannot be read, step 3 below), `subagent` (a
 child on the VM that has not ended: it has its own workspace and no checkpoint; it ends with its turn,
@@ -2405,7 +2408,9 @@ What stays on the runner is execution, its own check, measurement and reporting:
   status of the gateway's `usage` records feeds no pool: `401`, `403`, `429`, `402` and a model not in the plan go
   to the hub as `access_observation` (§10.1), and the hub blocks, defers and marks the access used up
   (`hub.access_limit`: the 60 s grace after a provisioning, one session against at most one subscription per 10 min,
-  the deferral of 300 s for new placements only; ADR-818 §6). The runner moves no session to another file; the
+  the deferral of 300 s for new placements only; ADR-818 §6). A `429` carries the provider's `Retry-After` of the
+  record (`retry_after`) to a hub with `model_fallback.api` 4: a wait longer than the hub's streak window marks the
+  access used up until it ends, so the next continuation runs on the next access at once (FIX-02, 2026-12-11). The runner moves no session to another file; the
   session's next order does.
 - No credential (it is memory only in `agent-guest-api`; a restart loses it): journal `guest.error
   credential_missing` and hold the request without a model slot, polling every 0.2 s, until the runner provisions
@@ -2427,7 +2432,10 @@ What stays on the runner is execution, its own check, measurement and reporting:
   also while the rest is read on, and its `usage` record is taken also when the session stopped meanwhile. An
   error
   answer of the provider whose message says the subscription does not cover the requested model ("Usage credits are
-  required for this model", "not included in your plan", …) adds `refusal: "model_not_in_plan"` (HOT-26, §10.7).
+  required for this model", "not included in your plan", …) adds `refusal: "model_not_in_plan"` (HOT-26, §10.7). An
+  error answer with a provider's `Retry-After` of whole seconds adds them as `retry_after` (FIX-02 amendment
+  2026-12-11, guest change `RETRY-AFTER`): the continuation of the turn it ends is not due before that time
+  (`model.retry`, the section on model rate limits below).
 - OpenRouter provider allow-list (catalog `providers_allowed`, empty = any): a `provider` outside the list is
   recorded as audit `model.provider_outside_allowlist` (metadata) and counted; the request is not blocked
   (provider is only known after the response starts).
@@ -2579,7 +2587,8 @@ what the runner does: it carries the order out and reports facts.
   new subagent session fails with `model_quota_exhausted`; an order without an access fails the session with the
   hub's reason (`model_access_unavailable`). The hub wrote the wait of the session with its order
   (`hub.session.wait_until`, `dfx_choice`, `wait_at`); the runner sends no `session_wait` for a model wait (the item
-  stays for the wait on GitHub quota, cause `github_quota`).
+  stays for the wait on GitHub quota, cause `github_quota`, and for the continuation after a model error, cause
+  `model_retry`, below).
 - **Running sessions** (reconcile step `model_fallback`, after `billing`, on every desired state and every 5 s; one
   run at a time per daemon – a run that starts while another is still working waits for it, so two runs never pause
   or resume the same session concurrently). The occasion to act is the session's access order:
@@ -2627,7 +2636,16 @@ what the runner does: it carries the order out and reports facts.
   `model_access_unavailable`.
 - **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a session (main session or subagent) whose
   turn Claude Code ended with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle`
-  `stop_error`) is continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn
+  `stop_error`; since 2026-12-11 also a class that is missing or `unknown` while the hook's error text names an HTTP
+  `429`) is continued by the platform after 10 s, 180 s and 600 s - never before the provider's `Retry-After` of the
+  refused request (counted for at most 8 days, `LIMIT_WAIT_S`, the bound of the hub's mark as well) (the guest's `usage` record, `retry_after`; `runner.turn_retry.not_before`; only the turn's last refusal counts:
+  a later answered request of the session - status below 400, no `Retry-After` - forgets the noted wait
+  (`retry.answered`), otherwise it is kept in memory until the turn ends, so after a daemon restart only the own wait
+  counts) while the session stays on the access of the
+  order the refusal came under (`not_before_seq`: the order the gateway holds, else the newest one the device state
+  lists): only a known, newer order without a wait - also a move to another access of the same kind in place -
+  releases it, and the continuation is due at its own time on the new access; the same, an older or an unknown order
+  keeps it - at most three continuations until a turn
   ends normally; a `rate_limit` then every 15 minutes (`limits.PROBE_S`, the time for a release the runner does not
   know) for up to 8 days, the longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
@@ -2636,7 +2654,12 @@ what the runner does: it carries the order out and reports facts.
   an ended session drops it; while a credit or model pause holds the session it stays due. A model pause counts the
   idle session as interrupted, so it continues the turn with its own sentence when the pause ends (and marks the
   retry handed over, so the turn is not continued twice; the same after a renewal sentence); after a credit pause the
-  retry continues the session itself. The retry itself reports nothing to the hub. A subagent's turn ended this way
+  retry continues the session itself. Towards a hub with `model_fallback.api` 4 the retry reports its time as the
+  item `session_wait` with the cause `model_retry` and `null` once nothing is due any more (continued, handed over,
+  dropped, given up), so the task shows `working/model_retry` ("continues by itself at 14:05") instead of an idle
+  session that seems to need a person; that report holds no prompt (FIX-02, later change 2026-12-11). A prompt of a
+  person or of the platform (the wake of a finished subagent) that the guest accepts first drops the continuation:
+  it starts a turn anyway, and when that turn ends on a model error again, it is continued in its turn. A subagent's turn ended this way
   stays its instruction's turn (no `agent_exited`, no ping; the continuation bounds nothing); instead of the subagent
   being stopped, its continuation waits while its order waits - not before the hub's `until`, and at its own backoff
   time again once the order waits no more (`retry.align` at every run of the step) -, and when the platform gives up
@@ -3840,7 +3863,8 @@ An own Mac becomes an org device through one signed, versioned package (`agent_r
 | Updates | `install/update.py` | Feed read at most hourly, verified with the installed version's keys; installed when no session works, inside 02:00–05:00 or after 7 days of waiting; store kept as an APFS clone; kept only when the runner reports a new hub connection within 10 min, else the way back; two failures mark a version bad. |
 | Agent way | `install/admin.py`, `agent_platform/ownmac.py` | One `osascript … with administrator privileges` with a constant root script (package copied, digest checked on the copy, request and owner moved into the spool, `installer`). |
 
-Settings of an own device's runner (plist `EnvironmentVariables`): `HOME=~/.local/share/dfx-agent-runner`, the
+Settings of an own device's runner (plist `EnvironmentVariables`): `AGENT_RUNNER_HOME=~/.local/share/dfx-agent-runner`,
+`HOME=<the owner's home>` (so `limactl` run with exactly this environment finds `~/.lima`), the
 manifest's `HUB_URL` and `PLATFORM_ROOT_KEY`, no `MEMORY_RESERVE_MIB` (§1.3.1) and no pool setting (the warm pool is 1
 like on every device, §3.2), `GOLDEN_TEMPLATE` of the
 payload, `LOGIN_AUTOMATION=off`, `VM_PREFIX=dfx-` (`TEST_MODE=1` only for a test build whose hub is loopback HTTP).
@@ -4013,8 +4037,11 @@ deleted (retire hook `orchestrator.state`), it reads the state (`.../orchestrato
 `nonce ‖ AES-256-GCM(CK_epoch, canonical({pairing_id, files}))` under the task owner's newest credential key it holds,
 AAD `P‖"orchestrator-state\0"‖canonical({"epoch","owner","pairing","session"})`; without a `CK` nothing is kept
 (`cred_key_missing`). The row never leaves the device. The retire hook vouches for a paused orchestrator session whose
-state is kept for the pairing it holds, so the golden switch moves it although it has no context checkpoint; once the
-session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
+state is kept for the pairing it holds, so the golden switch moves it although it has no context checkpoint. Before the
+move the golden switch pauses such a session itself (`Deliverer.pause`: an idle main session the hub marks
+`orchestrator_kept` in the desired state, `hosted.keeps_on_suspend`, whose state is kept here), the one exception to §17.6's rule that an orchestrator session is never suspended:
+without it the VM of the hosted orchestrator stayed on the old golden after a runner release (2026-12-10, its old guest
+without the route `orchestrator/telegram`). Once the session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
 session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another
 device does not carry the state (the user's next click on "Orchestrator" sets it up again in the background).
 
@@ -4036,10 +4063,11 @@ transcribes it offline; the transcript becomes the prompt. The owner's options (
 until the central executor runs the bridge, at the latest until P6, with its package step added to ADR-538; B - hold
 back polling, sending and linking until the central executor exists and ship only the parts without the token.
 
-**Client** (`agent_runner.telegram.client`): only six Bot API methods - `getMe`, `getUpdates` (long polling; never a
+**Client** (`agent_runner.telegram.client`): only eight Bot API methods - `getMe`, `getUpdates` (long polling; never a
 webhook – the runner has no inbound port; it asks only for the update kinds `message` and `edited_message` - a
 `channel_post` would only be refused, and one that arrives anyway is), `sendMessage` (plain text, or for the mirror
-`parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`), `sendChatAction` (`typing` only, item 4),
+`parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`), `sendChatAction` (`typing` only, item 4), `setMessageReaction` (the receipt, ADR-706 §12),
+`setMyCommands` (the command menu, ADR-706 §12),
 `deleteWebhook` (`drop_pending_updates` false: only to remove
 a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835), `getFile` - and the
 download of a path `getFile` named (`GET <API>/file/bot<token>/<path>`, the path of plain segments only, read with a
@@ -4302,6 +4330,16 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    row not served or its record not confirmed and when the device stops serving the owner; the bot's pause sends none,
    a `429` sets the pause, a `401` is `token_revoked`, any other failure is logged by its kind (`typing_failed`) and
    the next renewal tries again.
+   Commands, receipts and reply context (ADR-706 §12): after the hub took its status, the poller sets the bot's
+   command menu (`setMyCommands`: `/status`, `/help`, the default and German) once per record version and start of
+   the owner's bridge (`bridge._command_menu`; a failure logged, a `429` the pause, a `401` `token_revoked`). A linked
+   account's `/help` or `/status` alone (`inbound.command`) is answered with a fixed text and never handed over;
+   `/status` reads the session's local state. A prompt or voice message the guest took gets the receipt 👀
+   (`setMessageReaction`, `receipts.mark`); when the mirror delivers a message to that chat (not one blocked or failed) the marks until then are
+   owed to come off (`receipts.answered`), and every pass takes off what is owed (`receipts.clear_owed`, also after a
+   pass the pause ended); best effort, the marks in the daemon's memory. A prompt that replies to a message carries the
+   quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096
+   characters; nothing for a forwarded message).
 5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
    of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
    `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,

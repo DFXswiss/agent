@@ -8,10 +8,13 @@ sections 1.3, 2.2, ADR-007, ADR-024 and ADR-026 were silent or ambiguous.
 1. **The hub re-verifies its own stored log.** Every decision that needs the membership log (append, wraps,
    catch-up) replays the stored entries with `agent_hub.log.verify` against the pinned founder key and the platform
    log against `AGENT_HUB_PLATFORM_ROOT_KEY` (`orgs/logs.py`). The founder key is the registered identity of
-   `org.created_by` (L3, "pinned at org creation"). Verified logs are cached per process under
-   `(org, head seq, head hash)` (the hash chain fixes every entry; a log cached during a rolled-back append can only
-   match a stored log with identical entries). A stored log that does not verify, a head that does not match, or a
-   founder without identity is never acted on (`503 unavailable`).
+   `org.created_by` (L3, "pinned at org creation"). Verified logs are cached per process, one log per org at its
+   newest committed head (`OrgLogs` in `orgs/logs.py`, since 2026-12-10; before, an LRU of 256 entries keyed by
+   `(org, head seq, head hash)` that a device's sweep over its orgs evicted again and again): a lookup hits only when
+   the asked head (seq and hash) matches the cached one exactly, and a log is cached only after its commit (a stored
+   log that verified, or `remember` after an append committed), so a rolled-back append never reaches the cache and
+   a log of an older head never replaces a newer one. A stored log that does not verify, a head that does not match,
+   or a founder without identity is never acted on (`503 unavailable`).
 2. **Entries are authored by the caller.** Every entry of a batch must have `by` = the appending principal
    (`403 forbidden`, before the log rules), and every event of a batch `header.author` = the appending principal.
    A client never submits entries or events signed by somebody else, even if their signatures are valid.

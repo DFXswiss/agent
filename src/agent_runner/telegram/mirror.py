@@ -78,9 +78,15 @@ one renews it at once), and renews it when the next pass would come after Telegr
 the session's local state, which the pass reads anyway: no hub request. It stops with the turn (the session leaves
 `WORKING`), when the row is no longer served or its record not confirmed, and when the bridge stops serving the
 owner - nothing renews it, and Telegram ends it within five seconds. The bot's pause after a `429` sends none, a `429`
-of it sets the pause like any other, a `401` is `Revoked` as for a message; any other failure is logged
-(`typing_failed`, the kind only) and the next renewal tries again. A chat action carries no text, and the times live
+of it sets the pause like any other, a `401` is `Revoked` as for a message, a `403` (the chat blocked the bot) is
+logged once and that chat gets none for the rest of the turn; any other failure is logged (`typing_failed`, the kind
+only) and the next renewal tries again. A chat action carries no text, and the times live
 in this daemon's memory only.
+
+**Receipts** (ADR-706 section 12): when a pass delivers a message to a chat (`DONE`; not one blocked or failed,
+`GIVEN_UP`), the receipt reactions of that chat's prompts marked until then are owed to come off
+(`receipts.answered`), and every pass that gets this far takes off what is owed (`receipts.clear_owed`) - also what a
+pass ended by the bot's pause or a `429` owed.
 """
 
 from __future__ import annotations
@@ -97,7 +103,7 @@ from agent_runner.subagents.results import BATCH, MARGIN
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.outbox import event_drafts, position
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import bot, inbound, markup, store, texts
+from agent_runner.telegram import bot, inbound, markup, receipts, store, texts
 from agent_runner.telegram.bot import Account, Revoked
 from agent_runner.telegram.client import TelegramClient, TelegramError, unparsable
 
@@ -108,11 +114,15 @@ KEEP_PENDING = frozenset({"server", "unreachable"})
 """Failures of a send (a `5xx`, a timeout, an unreachable Telegram) that keep the message pending with backoff until
 its draft is gone or older than the read window (module docstring); `429` keeps it pending as well and pauses the
 bot."""
-DONE, RETRY = "done", "retry"
+DONE, RETRY, GIVEN_UP = "done", "retry", "given_up"
+"""What `send` reports for a chat: every part went out (`DONE`), the chat waits (`RETRY`), or the message is settled
+without reaching the chat - blocked (`403`) or failed (`400`; `GIVEN_UP`)."""
 MARKS = "_telegram_mirror_marks"
 """The attribute of the daemon's context that holds the high-water marks (module docstring)."""
 TYPED = "_telegram_typed"
 """The attribute of the daemon's context that holds when "typing…" last went out (`_typing`)."""
+TYPING_BLOCKED = "_telegram_typing_blocked"
+"""The attribute of the daemon's context that holds the chats that blocked the bot in the current turn (`_typing`)."""
 WORKING = frozenset({"prompt_delivering", "working"})
 """The session states of a turn in progress (`sessions.records`): a prompt is being delivered or the agent works on it -
 thinking, tools, subagents. Every other state (`idle`, paused, ended) shows nothing."""
@@ -335,7 +345,7 @@ async def send(
                 await _put(context, session_id, message, chat_id, state=store.BLOCKED, parts_sent=index)
                 async with session(context.pool) as conn:
                     await store.count(conn, owner, blocked=1)
-                return DONE
+                return GIVEN_UP
             if error.kind == "rate_limited":
                 wait = float(error.retry_after or 1)
                 later = now + timedelta(seconds=wait)
@@ -344,7 +354,7 @@ async def send(
                 return wait
             if error.kind == "bad_request":
                 await _put(context, session_id, message, chat_id, state=store.FAILED, parts_sent=index)
-                return DONE
+                return GIVEN_UP
             attempts += 1
             kept = error.kind in KEEP_PENDING or attempts < MAX_ATTEMPTS  # until the draft is gone (module docstring)
             state = store.PENDING if kept else store.FAILED
@@ -390,6 +400,7 @@ async def mirror_once(context: Any, owner: str, idle: float, every: float) -> fl
             )
             # a message ends the indicator at Telegram: renewed at once after one
             await _typing(context, owner, client, current, chats=found.accounts, every=every, renew=bool(delivered))
+            await receipts.clear_owed(context, owner, client)  # also what a pass ended by a pause owed
         except Revoked:
             raise Revoked((found.version, found.record_id)) from None
         return delay
@@ -404,6 +415,15 @@ def _typed(context: Any) -> dict[tuple[str, str], float]:
     return cast(dict[tuple[str, str], float], found)
 
 
+def _typing_blocked(context: Any) -> dict[tuple[str, str], set[int]]:
+    """Per `(owner, session_id)` the chats that refused "typing…" with `403` in the current turn (`TYPING_BLOCKED`)."""
+    found = getattr(context, TYPING_BLOCKED, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, TYPING_BLOCKED, found)
+    return cast(dict[tuple[str, str], set[int]], found)
+
+
 async def _typing(
     context: Any,
     owner: str,
@@ -416,10 +436,11 @@ async def _typing(
 ) -> None:
     """Show "typing…" in every linked chat while the session works on a turn (`WORKING`; module docstring); `renew`:
     the pass delivered a message, which ended the indicator, so it goes again at once."""
-    typed = _typed(context)
+    typed, blocked = _typed(context), _typing_blocked(context)
     key = (owner, current.id)
     if current.state not in WORKING:
         typed.pop(key, None)
+        blocked.pop(key, None)
         return
     last = typed.get(key)
     now = context.host.clock()
@@ -427,6 +448,8 @@ async def _typing(
         return
     typed[key] = now
     for account in chats:
+        if account.chat_id in blocked.get(key, set()):
+            continue
         try:
             await client.send_chat_action(account.chat_id)
         except TelegramError as error:
@@ -434,8 +457,30 @@ async def _typing(
                 raise Revoked from None
             context.log.write(f"runner.telegram typing_failed owner={owner} kind={error.kind}\n")
             context.log.flush()
+            if error.kind == "forbidden":  # the chat blocked the bot: not again in this turn
+                blocked.setdefault(key, set()).add(account.chat_id)
             if error.kind == "rate_limited":  # the bot's pause holds now (`client.Pause`): nothing more until it ends
                 return
+
+
+def _settle_chat(
+    context: Any,
+    owner: str,
+    client: TelegramClient,
+    chat_id: int,
+    *,
+    outcome: str,
+    waiting: set[int],
+    delivered: set[int],
+) -> None:
+    """What a `send` to a chat leaves for the rest of the pass: a chat that waits (`RETRY`) holds its later messages;
+    an answer that reached it (`DONE`) renews "typing…" and owes the receipts of its prompts (`receipts.answered`); a
+    message blocked or failed (`GIVEN_UP`) does neither."""
+    if outcome == RETRY:
+        waiting.add(chat_id)
+    elif outcome == DONE:
+        delivered.add(chat_id)
+        receipts.answered(context, owner, client.bot_id, chat_id)
 
 
 async def _mirror(
@@ -478,7 +523,7 @@ async def _mirror(
             outcome = await send(context, owner, client, current.id, message=message, chat_id=account.chat_id, row=row)
             if isinstance(outcome, float):
                 return outcome
-            (waiting if outcome == RETRY else delivered).add(account.chat_id)
+            _settle_chat(context, owner, client, account.chat_id, outcome=outcome, waiting=waiting, delivered=delivered)
     if not waiting:  # every message read is settled for every chat it is due to
         marks[(owner, current.id)] = Mark(due.seq, due.numbering, _chats(chats))
     return every

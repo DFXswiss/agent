@@ -77,6 +77,8 @@
   "reason.skills_unavailable": "Die Skills der Organisation ließen sich nicht laden – die Admins sind benachrichtigt",
   "reason.github_wait": "Wartet auf GitHub-Kontingent",
   "reason.github_wait.at": "Wartet auf GitHub-Kontingent – weiter um {time}",
+  "reason.model_retry": "Läuft nach einem Fehler des Modellanbieters weiter",
+  "reason.model_retry.at": "Modellanbieter ausgelastet – läuft um {time} von selbst weiter",
   "reason.idle": "Ergebnis liegt vor – wartet darauf, dass du abschließt oder weitermachst",
   "reason.closed": "Abgeschlossen",
   "generic.needs_decision": "Braucht eine Entscheidung",

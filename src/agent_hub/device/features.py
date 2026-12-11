@@ -81,6 +81,10 @@ runner refuses unknown fields of that answer).
 `ci.checks` (ADR-631 section 8): the device has a CI area that runs checks (`ci/area.json` with a spool). The hub hands
 a CI check of a device short of room only to such a device (`agent_hub.handover.target`).
 
+`telegram` (ADR-706): the runner has the Telegram bridge of the hosted orchestrator and handles `telegram.link`. The
+hub refuses a `telegram.link` to a device that has not announced it (`agent_hub.requests.store`, `409 peer_outdated`
+with the device): an older runner answers it `upstream_error` at once and never checks the bot (production 2026-12-10).
+
 `orchestrator.lookups` (ADR-912): the runner takes the hosted orchestrator by the profile name the hub sends and maps
 the browser tools that act in a page to the right `browser.input`. The hub sends the built-in `orchestrator` with its
 read-only lookups only to such a device and without them to any other (`agent_hub.profiles.device_state.for_device`),
@@ -125,14 +129,17 @@ CI_CHECKS = "ci.checks"
 """The runner has a CI area that runs checks: the hub hands CI checks only to such a device (ADR-631 section 8)."""
 TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
+TELEGRAM = "telegram"
+"""The runner has the Telegram bridge and handles `telegram.link` (ADR-706)."""
 MODEL_ACCESS_ORDER = "model.access_order"
 """The runner obeys the access order of a session and chooses no model access itself (ADR-818 section 5)."""
 ORCHESTRATOR_LOOKUPS = "orchestrator.lookups"
 """The runner knows the hosted orchestrator's read-only lookups and the right `browser.input` (ADR-912)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 27 since `orchestrator.lookups`, ADR-912, after a CI area, ADR-631:
-the 23 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and some more; a token cut off here
-would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
+"""Room for every token a runner announces (at most 28 since `telegram`, ADR-706, and `orchestrator.lookups`, ADR-912,
+after a CI area, ADR-631: the 24 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and some
+more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full
+announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
