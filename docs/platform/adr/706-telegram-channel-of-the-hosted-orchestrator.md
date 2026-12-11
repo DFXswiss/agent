@@ -339,7 +339,7 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   The fixed text that settles a prompt, a voice message or a file is sent as a reply to that message
   (`reply_parameters` with `allow_sending_without_reply`), so a text held for minutes is never taken for the answer to
   a later one (production 2026-12-11), and the runner logs every hold of such an update with its reason and every
-  settle with a fixed text after it waited, was refused or could not be handed over (`runner.telegram held|not_delivered|not_fetched|not_running|answered|uncertain`,
+  settle with a fixed text after it waited, was refused or could not be handed over (`runner.telegram held|not_delivered|not_fetched|not_running|not_connected|answered|uncertain`,
   IDs, counts and fixed words only).
 - Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: the
   clients of one bot share one pause (in the runner's memory, per owner and bot), none of them calls Telegram

@@ -139,12 +139,11 @@ offers it again):
 - every hold of a prompt, a voice message or a file is logged with its reason and pass (`held ... attempt=N
   reason=...`; also a pass inside a voice wait, `voice_wait`, and a keep for the bot's pause, `bot_paused`), and so
   is a settle with a fixed text after it waited, was refused or could not be handed over (`not_delivered`,
-  `not_fetched`, `not_running` or `answered ... reason=...`; "may not have arrived" logs `uncertain` with the same
-  fields; the other files of an album answered once log their settle without a text, `answered` or, for a file that
-  names nothing to download, `not_fetched`): the reasons are fixed words,
-  the session's state and the guest's checked codes (production 2026-12-11: texts were held for minutes and ended
-  "not delivered" without a line). Settled means its text was sent, or given up after a failure that `send_fixed`
-  logged.
+  `not_fetched`, `not_running`, `not_connected` or `answered ... reason=...`; "may not have arrived" logs `uncertain`
+  with the same fields; the other files of an album answered once log their settle without a text, `answered` or,
+  for a file that names nothing to download, `not_fetched`): the reasons are fixed words, the session's state and
+  the guest's checked codes (production 2026-12-11: texts were held for minutes and ended "not delivered" without a
+  line). Settled means its text was sent, or given up after a failure that `send_fixed` logged.
 
 Every hand-over is logged with its outcome: `handed_over ... event_id=` once the guest took it, `handover_refused ...
 error= cause=` with the guest's checked codes when it refused it (`_handover_ids`).
