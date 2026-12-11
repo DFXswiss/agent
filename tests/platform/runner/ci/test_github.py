@@ -1,4 +1,4 @@
-"""The controller's calls with the GitHub App "agent CI" against the GitHub double (`agent_doubles.ci.github`): open
+"""The controller's calls with the GitHub App "DFX Agent" against the GitHub double (`agent_doubles.ci.github`): open
 pull requests, `.agent/ci.json`, the head archive and commit statuses - no GitHub Actions."""
 
 from __future__ import annotations

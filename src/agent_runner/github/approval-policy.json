@@ -8,7 +8,7 @@
   },
   "repositories": ["DFXswiss/*"],
   "a38": {
-    "inline": [],
+    "inline": ["DFXswiss/agent"],
     "guard_removed": [],
     "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"]
   },

@@ -6812,10 +6812,13 @@ def test_second_lanes_still_start_when_the_checklist_is_n_a(
     }
 
 
+@pytest.mark.parametrize("a38", [False, True])
 def test_parallel_key_file_lanes_record_usage_and_tools(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, a38: bool
 ) -> None:
-    from agent_cli.coordinator_lanes import phase_pr_gates
+    from dataclasses import replace
+
+    from agent_cli.coordinator_lanes import A38_QUALITY_RULES_PROMPT, phase_pr_gates
 
     store = Store(tmp_path)
     write_accounts(store.home)
@@ -6836,7 +6839,7 @@ def test_parallel_key_file_lanes_record_usage_and_tools(
     config_path.write_text(json.dumps(data))
     make_session(store, "worker-session", ["spine", "review-loop", "pr-review"])
     make_session(store, "review-session", ["pr-review"])
-    worker = make_worker(tmp_path)
+    worker = replace(make_worker(tmp_path), a38=a38)
     tid = "aa000001-0000-4000-8000-0000000000e2"
     task = _seed_posted_second_task(
         store,
@@ -6899,6 +6902,8 @@ def test_parallel_key_file_lanes_record_usage_and_tools(
         assert "diff excerpt" not in launched
         assert attached_dirs[str(agent["role"])] in launched
         assert len(launched) <= 20_000
+        # Only an A38 worker's lanes check the A38 pull request quality rules (docs/a38.md, Review completion).
+        assert (A38_QUALITY_RULES_PROMPT in launched) is a38
 
 
 def test_parallel_key_file_missing_key_records_reason(
@@ -7054,6 +7059,23 @@ def test_pr_review_scope_keeps_the_compliance_reminder_and_states_a_missing_issu
     assert "and the linked issue" in logic
     assert "Quality:" in quality
     assert "Logic:" in logic
+
+
+def test_pr_review_scope_has_both_lanes_check_the_a38_quality_rules() -> None:
+    """docs/a38.md, Review completion: every pass lane's prompt carries the sentence of the quality rules."""
+    from agent_cli.a38_review import COMPLIANCE_PROMPT
+    from agent_cli.coordinator_lanes import A38_QUALITY_RULES_PROMPT, _pr_review_scope
+
+    assert A38_QUALITY_RULES_PROMPT == (
+        "Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent)."
+    )
+    for dimension in ("quality", "logic"):
+        scope = _pr_review_scope(dimension, a38=True)
+        assert scope.startswith(f"{COMPLIANCE_PROMPT} {A38_QUALITY_RULES_PROMPT} ")
+        # A worker without A38 reviews a repository the A38 rules do not bind.
+        plain = _pr_review_scope(dimension)
+        assert A38_QUALITY_RULES_PROMPT not in plain
+        assert plain == scope.replace(f"{A38_QUALITY_RULES_PROMPT} ", "", 1)
 
 
 def test_execution_binding_includes_explicit_models_block(tmp_path: Path) -> None:

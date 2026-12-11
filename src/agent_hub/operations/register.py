@@ -104,7 +104,7 @@ from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
-from agent_hub.device.features import MODEL_ACCESS_ORDER, announced
+from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.github import identities
@@ -120,6 +120,7 @@ from agent_hub.outbox.bodies import OperationErrorCode, Time
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
+from agent_hub.profiles.device_state import for_device
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
@@ -254,10 +255,13 @@ def _answer(
     *,
     with_profile: bool = False,
     with_access: bool = False,
+    lookups: bool = False,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
-    named one (an older runner never does and would not know the field), `child_access` (the child's access order,
-    null without a decision) and `child_model` (the model that order was decided for and whether it is required,
+    named one (an older runner never does and would not know the field), as the device gets it
+    (`profiles.device_state.for_device`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4 - a runner
+    stores this answer and starts the child with it before the next desired state), `child_access` (the child's access
+    order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
     `access.model_of`) only with `with_access`: for a device whose runner obeys the orders."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
@@ -279,7 +283,7 @@ def _answer(
             body["child_elsewhere"] = True
         if with_profile:
             found = profiles.effective(connection, child)
-            body["child_profile"] = None if found is None else found.as_json()
+            body["child_profile"] = None if found is None else for_device(found, lookups).as_json()
         if with_access:
             body["child_access"] = access.orders(connection, [child]).get(str(child))
             # the model that order was decided for: the child starts on it, required where the hub says so
@@ -361,6 +365,7 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
         child,
         with_profile=request.child_profile is not None,
         with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
+        lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
     )
     captured = requests.request_task(connection, operation)
     if captured is not None:
@@ -707,6 +712,7 @@ def register(
         child,
         with_profile=request.child_profile is not None,
         with_access=announced(connection, device, MODEL_ACCESS_ORDER),
+        lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
     )
     _announce_executor(outcome, executor)
     if copy is not None:
