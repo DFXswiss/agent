@@ -1,10 +1,12 @@
 {
-  "description": "Endpoints added by ADR-538 step P1 (rule E-62): the central certificates of the central executors, written and read by the operator (03-api.md section 4.16a).",
+  "description": "Endpoints added by ADR-538 (rule E-62). Step P1: the central certificates of the central executors, written and read by the operator. Step P2: the pending renewals a runner device hands to a central executor and the executor's confirmation (03-api.md section 4.16a).",
   "rights": [
-    "root"
+    "root",
+    "device"
   ],
   "auth": [
-    "root"
+    "root",
+    "device"
   ],
   "endpoints": [
     {
@@ -20,6 +22,22 @@
       "path": "/v1/platform/central",
       "rights": [
         "root"
+      ],
+      "section": "4.16a"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/renewal-handovers",
+      "rights": [
+        "device"
+      ],
+      "section": "4.16a"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/renewal-handovers/confirm",
+      "rights": [
+        "device"
       ],
       "section": "4.16a"
     }

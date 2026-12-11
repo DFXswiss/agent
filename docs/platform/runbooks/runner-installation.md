@@ -8,7 +8,8 @@ LaunchDaemon, checking it with `doctor`, and the faults that need an operator
 
 **A runner device is only hardware** ([KONZEPT E-62](../KONZEPT.md#e-62),
 [ADR-538](../adr/538-a-runner-is-only-hardware.md)). It provides Lima VMs to the platform and nothing else; every
-credential function belongs to the central executor of the platform. Until that central path is live (ADR-538 P2–P4),
+credential function belongs to the central executor of the platform ([central-executor.md](central-executor.md): its
+installation and what it takes since step P2). Until that central path is live (ADR-538 P2–P4),
 the runner devices still carry the functions: the steps of this runbook that install Claude Code, the `login` extra or
 credential settings are marked as **legacy path**. A device installed before the strip follows them like the existing
 ones, so its sessions keep their model access; nothing beyond them is put on a device. They end with the strip (§7),
@@ -292,8 +293,9 @@ lose model access.
 7. `runner.subscription_renewal` of the device is empty: a row there holds a provider's new refresh token that the
    hub has not confirmed yet (ADR-092 §2), and the provider no longer accepts the old one. From the release of P2 the
    runner hands such a row sealed to the central executor, which writes it to the hub, and deletes it once the
-   central executor confirms; if `hardware_only` still names `store:subscription_renewal`, restart the runner once
-   (it hands the rows over at its start) and check again. Never delete the row by hand: that would force a new login
+   central executor confirms ([central-executor.md §5](central-executor.md#5-verify)); it hands its rows over every
+   30 s while the hub says the measurement runs centrally, so if `hardware_only` still names
+   `store:subscription_renewal`, read the lines `runner.central` of its log (a hand-over that waits) and check again. Never delete the row by hand: that would force a new login
    of that subscription.
 8. The release of P4 has handed the device's `github_minted` hashes to the central executor (ADR-538 §6), so a
    `github disconnect` after the strip still revokes the tokens this device minted. The central executor's list

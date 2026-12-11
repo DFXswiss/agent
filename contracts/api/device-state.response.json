@@ -1215,19 +1215,20 @@
         },
         "central": {
           "type": "object",
-          "description": "rule E-62, ADR-538 step P1 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour. Always sent by a hub of this release, absent from older hubs",
+          "description": "rule E-62, ADR-538 steps P1 and P2 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes, measurement central.measurement - the election of the device that measures and renews an owner's subscriptions runs among such executors, and a runner device hands its pending renewals to them), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour; renewals (api 2, step P2) - for a central executor, the pending renewals runner devices handed to it that nobody confirmed, oldest first (agent_hub.central.renewals; 04-crypto.md section 4.15b). Always sent by a hub of this release, absent from older hubs",
           "properties": {
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "central interface version"
+              "description": "central interface version (2 since ADR-538 step P2: the function measurement and the field renewals)"
             },
             "functions": {
               "type": "array",
-              "maxItems": 3,
+              "maxItems": 4,
               "items": {
                 "type": "string",
                 "enum": [
+                  "measurement",
                   "operations",
                   "pull_outcomes",
                   "requests"
@@ -1366,6 +1367,49 @@
                   "state",
                   "error_code",
                   "result_event_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "renewals": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "handover_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "device_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "subscription_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "owner_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "base_version": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "sealed": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]+$",
+                    "minLength": 64,
+                    "maxLength": 262144
+                  },
+                  "sig": {
+                    "$ref": "../common.json#/$defs/b64u_64"
+                  }
+                },
+                "required": [
+                  "handover_id",
+                  "device_id",
+                  "subscription_id",
+                  "owner_id",
+                  "base_version",
+                  "sealed",
+                  "sig"
                 ],
                 "additionalProperties": false
               }

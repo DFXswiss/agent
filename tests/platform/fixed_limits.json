@@ -1749,6 +1749,12 @@
   },
   "src/agent_runner/telegram/receipts.py": {
    "MARKED_MAX": "answer"
+  },
+  "src/agent_hub/central/renewals.py": {
+   "MAX_ITEMS": "answer"
+  },
+  "src/agent_hub/central/routes.py": {
+   "SEALED_MAX": "size"
   }
  },
  "slices": {
@@ -2034,7 +2040,8 @@
    "/oneOf/1/properties/task_modes/properties/tasks/additionalProperties/maxItems": "answer",
    "/oneOf/1/properties/vm_switch/maxItems": "answer",
    "/oneOf/1/properties/vm_switch_at/maxProperties": "answer",
-   "/oneOf/1/properties/vm_upgrade_version/maximum": "integer"
+   "/oneOf/1/properties/vm_upgrade_version/maximum": "integer",
+   "/oneOf/1/properties/central/properties/renewals/maxItems": "page"
   },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"
@@ -3115,6 +3122,16 @@
   },
   "contracts/api/device-loki-claim.request.json": {
    "/properties/position/maximum": "integer"
+  },
+  "contracts/api/device-renewal-handovers-post.request.json": {
+   "/properties/items/maxItems": "answer"
+  },
+  "contracts/audit/renewal_handover.confirm.json": {
+   "/properties/base_version/maximum": "integer"
+  },
+  "contracts/audit/renewal_handover.put.json": {
+   "/properties/base_version/maximum": "integer",
+   "/properties/executors/maximum": "answer"
   }
  }
 }

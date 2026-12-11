@@ -830,6 +830,16 @@ def test_every_credential_setting_is_named_without_its_value(case: Case, tmp_pat
     assert "01a1ee56" not in out
 
 
+def test_a_central_executor_is_no_runner_device(case: Case) -> None:
+    """ADR-538 section 1, step P2: on an installation with `CENTRAL_EXECUTOR=on` the credential functions belong
+    there - the login program and a credential setting are no leftovers; `off` judges it like every device."""
+    case.env["AGENT_RUNNER_CLAUDE_OAUTH_CLIENT_ID"] = "double-client"
+    case.env["AGENT_RUNNER_CENTRAL_EXECUTOR"] = "on"
+    assert hardware_only(case)[1] == [("ok", "central_executor", None)]
+    case.env["AGENT_RUNNER_CENTRAL_EXECUTOR"] = "off"
+    assert hardware_only(case)[1] == [("warn", "credential_functions", "setting:CLAUDE_OAUTH_CLIENT_ID,program:claude")]
+
+
 def test_settings_of_the_installed_daemon_count_as_well(case: Case) -> None:
     """The daemon's settings live in its plist: one set there is left on the device even when the caller has none."""
     without_login_program(case)

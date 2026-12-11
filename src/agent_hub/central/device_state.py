@@ -1,6 +1,7 @@
 """The section `central` of `GET /v1/device/state` (rule E-62, ADR-538 section 7 step P1; 03-api.md section 6.1).
 
-`{"api": 1, "functions", "executor", "certificates", "operations", "routed"}`, sent to every active device:
+`{"api": 2, "functions", "executor", "certificates", "operations", "routed", "renewals"}`, sent to every active
+device (`api` 2 since step P2: the function `measurement` and the field `renewals`):
 
 - `functions` - the flag of the desired state: the functions that run centrally now (`agent_hub.central.store`:
   `requests`, `operations`, `pull_outcomes`, each while a valid central executor announced its feature), sorted. A
@@ -17,7 +18,10 @@
   person's credential and reports the result event and the steps in its own outbox (`operation_transition`);
 - `routed` - for the device of the sessions: its operations routed to a central executor that are open or ended within
   the last `ROUTED_WINDOW`, with their state and result event, at most `PAGE`: the open ones first, each group oldest
-  decision first, so the bound cuts only ended operations while fewer than `PAGE` are open.
+  decision first, so the bound cuts only ended operations while fewer than `PAGE` are open;
+- `renewals` - for a central executor: the pending renewals runner devices handed to it that nobody confirmed
+  (`agent_hub.central.renewals.listed`, ADR-538 section 6, step P2), oldest first: it opens each with its device key,
+  writes the renewed record and confirms the hand-over.
 """
 
 from __future__ import annotations
@@ -26,11 +30,11 @@ from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
-from agent_hub.central import store
+from agent_hub.central import renewals, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
 
-API = 1
+API = 2
 PAGE = 500
 ROUTED_WINDOW = timedelta(hours=1)
 OPEN = ["accepted", "executing"]
@@ -101,6 +105,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "certificates": store.valid_certificates(request.connection, root) if platform else [],
             "operations": _operations(request) if executor else [],
             "routed": _routed(request) if platform else [],
+            "renewals": renewals.listed(request.connection, request.device_id) if executor else [],
         }
     }
 
