@@ -1,0 +1,803 @@
+"""The hub part of a query (ADR-906 section 6; work package WM-10): a tree of IDs, codes, numbers and dates as one
+more filter of the task list and of the task counters, the order of the list by hub fields and the count of a result
+per value of a hub field.
+
+The hub never sees the text of a query: names are sealed, so the client parses the text, resolves every name to its
+ID through the sealed profiles and sends the hub the part the hub can evaluate (ADR-046: the hub evaluates only what
+it holds in clear). That part is the query parameter `query` of `GET /v1/workgroups/{wg}/tasks`,
+`GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`, the JSON text of a `query_tree`
+(`contracts/api/objects.json`):
+
+    {"where": <node>, "order": [{"field": <name>, "dir": "asc" | "desc"}, …]}
+
+    <node> = {"and": [<node>, …]} | {"or": [<node>, …]} | {"not": <node>}
+           | {"field": <name>, "op": "=" | "!=" | "<" | "<=" | ">" | ">=", "value": <value>}
+           | {"field": <name>, "op": "in" | "not_in", "values": [<value>, …]}
+           | {"field": <name>, "op": "in" | "not_in", "list": {"fn": <list function>, "args": [<argument>, …]}}
+           | {"field": <name>, "op": "empty" | "not_empty"}
+
+A value is what the field's kind takes (`QueryField.kind`): an ID in canonical form (`id`, `user`), a task - its ID
+or `{"number": n}`, the number of the handle `#n` in the organization of the row - (`task`), a code of the field's
+closed list (`code`), an integer (`number`), and for a time (`time`) a calendar day `YYYY-MM-DD`, an instant in the
+API's time form, `{"duration": "-7d"}` (now moved by the duration) or a function of the reader's day. A function is
+`{"fn": <name>, "args": [...]}` and answers one value; a list function answers a list and stands only after `in` and
+`not_in` (`QueryFunction`).
+
+**Two-valued.** A comparison with a field that has no value is false - also `!=` and `not_in` -, so both evaluators of
+a query, the hub here and the client over its rows, agree without a third truth value; `not` is the plain negation of
+its node, and `empty` asks for the missing value itself.
+
+**Days** (invariant 15 of ADR-906 section 12). A time compared with a calendar day is compared with that day of the
+reader: `=` is "on that day", `<` before its first instant, `<=` up to its last, `>` after its last, `>=` from its
+first. The day, like every function of the reader's day, is taken in the time zone the request names (`tz`,
+`agent_hub.tasks.days`), UTC without one.
+
+**Fields and functions are extension points** (ADR-027 section 4): an area registers the fields of its columns as
+`agent_hub/<area>/query_fields.py:FIELDS` and its functions as `FUNCTIONS` in the same file. The field's entry is its
+description: its kind, its expression over `hub.task t`, whether it can be empty, whether the list is ordered by it
+and a result counted per value of it, and `row`, the place of its value in the task row the hub answers - None when
+the rows do not carry it. A client can evaluate a predicate over a hub field only where the rows carry the value; a
+query that cannot be split into a hub part and a client part and holds a predicate over a field without `row` is
+refused by the clients (`not_evaluable`, `contracts/query/fields.json`). `described` is the registry in the form of
+that contract file; a test keeps both equal.
+
+**Bounds** (ADR-086): the parameter is at most `MAX_TEXT` characters, a tree at most `MAX_DEPTH` nodes deep with at
+most `MAX_LEAVES` clauses, a list at most `MAX_VALUES` values, an order at most `MAX_ORDER` fields, a function at most
+`MAX_ARGS` arguments; a grouped count answers at most `GROUPS_MAX` values and says whether those are all.
+
+Every refusal is `400 request_invalid` with the pointer of the place inside the parameter (`/query/where/and/1/value`).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta, tzinfo
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.attention.store import with_attention
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.device.tasks import EPOCH
+from agent_hub.errors import HubError
+from agent_hub.registry import ExtensionPoint, RegistryError, merge_mappings
+from agent_hub.sessions import rows
+from agent_hub.tasks import days
+
+Connection = psycopg.Connection[Any]
+QUERY_FIELDS = ExtensionPoint("query_fields", "FIELDS")
+QUERY_FUNCTIONS = ExtensionPoint("query_fields", "FUNCTIONS")
+ID, USER, TASK, CODE, NUMBER, TIME, DURATION = "id", "user", "task", "code", "number", "time", "duration"
+FIELD_KINDS = (ID, USER, TASK, CODE, NUMBER, TIME)
+ARGUMENT_KINDS = (DURATION, TASK, CODE)
+MAX_TEXT = 8192
+MAX_DEPTH = 8
+MAX_LEAVES = 50
+MAX_VALUES = 100
+MAX_ORDER = 3
+MAX_ARGS = 4
+GROUPS_MAX = 200
+"""The values one grouped count answers at most (`groups.complete` says whether those are all)."""
+NUMBER_MAX = 2**53 - 1
+EQ, NE, LT, LE, GT, GE = "=", "!=", "<", "<=", ">", ">="
+IN, NOT_IN, EMPTY, NOT_EMPTY = "in", "not_in", "empty", "not_empty"
+COMPARE = (EQ, NE, LT, LE, GT, GE)
+ORDERED = (LT, LE, GT, GE)
+ASC, DESC = "asc", "desc"
+NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+FUNCTION_RE = re.compile(r"[a-z][A-Za-z0-9]{0,31}")
+CODE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}")
+"""A code of a field: it is written into the statement of an order by rank."""
+DAY_RE = days.DAY_RE
+TIME_RE = re.compile(
+    r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z"
+)
+"""A time of the API form (`contracts/common.json#/$defs/time`)."""
+
+
+def _invalid(pointer: str) -> HubError:
+    return HubError("request_invalid", detail={"pointers": [pointer]})
+
+
+@dataclass(frozen=True)
+class Reader:
+    """Who asks and for which day: the caller, the time of the request, the time zone it names and the workgroups
+    the caller reads among those a function may look into (asked only by a function that names a task)."""
+
+    user: UUID
+    now: datetime
+    zone: tzinfo = UTC
+    readable: Callable[[], list[UUID]] = list
+
+
+@dataclass(frozen=True)
+class TaskRef:
+    """A task a query names: its ID, or the number of its handle in the organization of the row."""
+
+    id: UUID | None = None
+    number: int | None = None
+
+
+@dataclass(frozen=True)
+class QueryField:
+    """One field of the query language that the hub evaluates (module docstring)."""
+
+    kind: str
+    """`id`, `user`, `task`, `code`, `number` or `time`."""
+    sql: str | None = None
+    """The expression of its value over `hub.task t`; None for a code the hub derives from other rows (`match`)."""
+    codes: tuple[str, ...] = ()
+    """The closed list of a `code` field, in its order."""
+    ranked: bool = False
+    """The codes are ordered (low before urgent): `<`, `<=`, `>` and `>=` compare, and an order sorts, by position."""
+    nullable: bool = False
+    """A task may have no value (`IS EMPTY` can be true; an order puts such tasks last)."""
+    row: str | None = None
+    """The place of the value in the task row the hub answers (a dotted path of `task_row`); None: the rows do not
+    carry it, so no client can evaluate a predicate over it."""
+    group: bool = False
+    """A result is counted per value of it (`group` of the counters)."""
+    order: bool = False
+    """The list is ordered by it (`order` of the tree)."""
+    match: Callable[[str], tuple[str, list[Any]]] | None = None
+    """For a code without a column: the condition over `hub.task t` (with its parameters) of the tasks with that
+    code; a task matches at most one code."""
+    aliases: tuple[str, ...] = ()
+    """Further names the clients read the field by; the tree names it by its key."""
+
+
+@dataclass(frozen=True)
+class QueryFunction:
+    """One function of the query language that the hub resolves (module docstring)."""
+
+    result: str
+    """The kind of its value, or of the members of its list."""
+    args: tuple[str, ...] = ()
+    """The kinds of its arguments: `duration`, `task` or `code` (one of `codes`)."""
+    optional: int = 0
+    """How many of the last arguments may be left out."""
+    codes: tuple[str, ...] = ()
+    reader: bool = False
+    """It resolves against the reader (the current user, the reader's day): no rule may use it (ADR-906 section 8)."""
+    value: Callable[[Reader, tuple[Any, ...]], Any] | None = None
+    """A function of one value: the value for the reader and the parsed arguments."""
+    members: Callable[[Reader, tuple[Any, ...]], tuple[str, list[Any]]] | None = None
+    """A list function: a sub-select (with its parameters) of the values of its list; it may refer to `t`."""
+
+    @property
+    def is_list(self) -> bool:
+        return self.members is not None
+
+
+_lock = threading.Lock()
+_state: dict[str, dict[str, Any]] = {}
+
+
+def _check_field(name: object, entry: object) -> None:
+    if not isinstance(name, str) or NAME_RE.fullmatch(name) is None or not isinstance(entry, QueryField):
+        raise RegistryError("query_fields.py FIELDS must map field names to QueryField entries")
+    if entry.kind not in FIELD_KINDS or (entry.sql is None) == (entry.match is None):
+        raise RegistryError(f"query_fields.py FIELDS: {name} needs a kind and either sql or match")
+    coded = entry.kind == CODE
+    if coded != bool(entry.codes) or not all(CODE_RE.fullmatch(code) for code in entry.codes):
+        raise RegistryError(f"query_fields.py FIELDS: {name} needs codes exactly as a code field")
+    if (entry.ranked or entry.match is not None) and not coded:
+        raise RegistryError(f"query_fields.py FIELDS: {name} is ranked or matched but no code field")
+    if entry.order and (entry.sql is None or not (entry.kind in (NUMBER, TIME) or entry.ranked)):
+        raise RegistryError(f"query_fields.py FIELDS: {name} cannot order the list")
+    if entry.group and (entry.sql is None or entry.kind not in (ID, USER, CODE)):
+        raise RegistryError(f"query_fields.py FIELDS: {name} cannot group a count")
+    if not all(isinstance(alias, str) and NAME_RE.fullmatch(alias) for alias in entry.aliases):
+        raise RegistryError(f"query_fields.py FIELDS: {name} has an alias out of form")
+
+
+def _check_function(name: object, entry: object) -> None:
+    if not isinstance(name, str) or FUNCTION_RE.fullmatch(name) is None or not isinstance(entry, QueryFunction):
+        raise RegistryError("query_fields.py FUNCTIONS must map function names to QueryFunction entries")
+    if entry.result not in FIELD_KINDS or (entry.value is None) == (entry.members is None):
+        raise RegistryError(f"query_fields.py FUNCTIONS: {name} needs a result and either value or members")
+    if not set(entry.args) <= set(ARGUMENT_KINDS) or not 0 <= entry.optional <= len(entry.args) <= MAX_ARGS:
+        raise RegistryError(f"query_fields.py FUNCTIONS: {name} has arguments out of form")
+    if (CODE in entry.args) != bool(entry.codes):
+        raise RegistryError(f"query_fields.py FUNCTIONS: {name} needs codes exactly with a code argument")
+
+
+def configure(
+    found: Mapping[str, QueryField] | None = None, functions: Mapping[str, QueryFunction] | None = None
+) -> dict[str, QueryField]:
+    """Set the fields and functions (None discovers `<area>/query_fields.py`, areas in sorted order) and return the
+    fields. A name is one name of the language: no two fields share a name or an alias, and no two functions a name
+    whatever its case (the clients read keywords, field and function names without case)."""
+    known = dict(merge_mappings(QUERY_FIELDS) if found is None else found)
+    calls = dict(merge_mappings(QUERY_FUNCTIONS) if functions is None else functions)
+    for name, entry in known.items():
+        _check_field(name, entry)
+    for name, function in calls.items():
+        _check_function(name, function)
+    names = [*known, *(alias for entry in known.values() for alias in entry.aliases)]
+    folded = [name.lower() for name in calls]
+    if len(set(names)) != len(names) or len(set(folded)) != len(folded):
+        raise RegistryError("query_fields.py: a field name, an alias or a function name is defined twice")
+    with _lock:
+        _state["fields"] = known
+        _state["functions"] = calls
+    return known
+
+
+def registered() -> dict[str, QueryField]:
+    """The registered fields by name. The app discovers them when it is built (`agent_hub.app.create_app`), so no
+    request imports a module on the event loop; code that runs without an app discovers them on first use."""
+    found = _state.get("fields")
+    return cast(dict[str, QueryField], found) if found is not None else configure()
+
+
+def functions() -> dict[str, QueryFunction]:
+    """The registered functions by name (discovered with the fields)."""
+    registered()
+    return cast(dict[str, QueryFunction], _state["functions"])
+
+
+def operators(entry: QueryField) -> list[str]:
+    """The operators a field takes: every field equality, lists and the question for an empty value; a number, a time
+    and a ranked code also the four comparisons; a time no list (a day is a range, not a value)."""
+    found = [EQ, NE]
+    if entry.kind in (NUMBER, TIME) or entry.ranked:
+        found += ORDERED
+    if entry.kind != TIME:
+        found += [IN, NOT_IN]
+    return [*found, EMPTY, NOT_EMPTY]
+
+
+def described() -> dict[str, Any]:
+    """The registry in the form of the hub part of `contracts/query/fields.json` (module docstring)."""
+    return {
+        "fields": [
+            {
+                "name": name,
+                "aliases": list(entry.aliases),
+                "kind": entry.kind,
+                "codes": list(entry.codes),
+                "ranked": entry.ranked,
+                "nullable": entry.nullable,
+                "row": entry.row,
+                "group": entry.group,
+                "order": entry.order,
+                "operators": operators(entry),
+            }
+            for name, entry in registered().items()
+        ],
+        "functions": [
+            {
+                "name": name,
+                "list": entry.is_list,
+                "result": entry.result,
+                "args": list(entry.args),
+                "optional": entry.optional,
+                "codes": list(entry.codes),
+                "reader": entry.reader,
+            }
+            for name, entry in functions().items()
+        ],
+    }
+
+
+# --- the parsed tree ---
+
+
+@dataclass(frozen=True)
+class Day:
+    """A calendar day of the reader."""
+
+    day: date
+
+
+@dataclass(frozen=True)
+class Moment:
+    """Now, moved by a duration."""
+
+    duration: tuple[int, str]
+
+
+@dataclass(frozen=True)
+class Call:
+    """A function with its parsed arguments."""
+
+    name: str
+    function: QueryFunction
+    args: tuple[Any, ...]
+
+
+@dataclass(frozen=True)
+class Leaf:
+    """One clause: a field, an operator and its operands (a list function instead of them after `in`)."""
+
+    name: str
+    field: QueryField
+    op: str
+    operands: tuple[Any, ...] = ()
+    call: Call | None = None
+
+
+@dataclass(frozen=True)
+class Group:
+    """`and` or `or` of its children."""
+
+    op: str
+    children: tuple[Any, ...]
+
+
+@dataclass(frozen=True)
+class Not:
+    child: Any
+
+
+@dataclass(frozen=True)
+class Query:
+    """A parsed `query_tree`: its condition (None: every task) and its order (empty: the order of the request)."""
+
+    where: Leaf | Group | Not | None = None
+    order: tuple[tuple[str, bool], ...] = ()
+    """`(field, descending)` per order field."""
+
+    @property
+    def reads_reader(self) -> bool:
+        """Whether a function of the tree resolves against the reader (ADR-906 section 8: none in a rule)."""
+        return any(call.function.reader for call in _calls(self.where))
+
+
+def _calls(node: Leaf | Group | Not | None) -> list[Call]:
+    if node is None:
+        return []
+    if isinstance(node, Not):
+        return _calls(node.child)
+    if isinstance(node, Group):
+        return [call for child in node.children for call in _calls(child)]
+    found = [operand for operand in node.operands if isinstance(operand, Call)]
+    return found if node.call is None else [node.call, *found]
+
+
+@dataclass
+class _Budget:
+    """The clauses of one tree, counted against `MAX_LEAVES`."""
+
+    leaves: int = 0
+
+
+def _keys(node: object, pointer: str, *allowed: frozenset[str]) -> dict[str, Any]:
+    """`node` as an object with exactly one of the key sets (`request_invalid` at the pointer otherwise)."""
+    if not isinstance(node, dict) or frozenset(node) not in allowed:
+        raise _invalid(pointer)
+    return node
+
+
+def _uuid(raw: object, pointer: str) -> UUID:
+    try:
+        found = UUID(raw) if isinstance(raw, str) else None
+    except ValueError:
+        found = None
+    if found is None or str(found) != raw:
+        raise _invalid(pointer)
+    return found
+
+
+def _integer(raw: object, pointer: str, minimum: int = -NUMBER_MAX) -> int:
+    if type(raw) is not int or not minimum <= raw <= NUMBER_MAX:
+        raise _invalid(pointer)
+    return raw
+
+
+def _task(raw: object, pointer: str) -> TaskRef:
+    if isinstance(raw, dict):
+        return TaskRef(number=_integer(_keys(raw, pointer, frozenset({"number"}))["number"], f"{pointer}/number", 1))
+    return TaskRef(id=_uuid(raw, pointer))
+
+
+def _duration(raw: object, pointer: str) -> tuple[int, str]:
+    found = days.parse_duration(raw) if isinstance(raw, str) else None
+    if found is None:
+        raise _invalid(pointer)
+    return found
+
+
+def _call(raw: dict[str, Any], pointer: str, *, as_list: bool, kind: str) -> Call:
+    """A function of the tree: known, of the wanted form (one value or a list) and kind, its arguments in form."""
+    entry = _keys(raw, pointer, frozenset({"fn", "args"}), frozenset({"fn"}))
+    name, given = entry["fn"], entry.get("args", [])
+    function = functions().get(name) if isinstance(name, str) else None
+    if function is None or function.is_list != as_list or function.result != kind:
+        raise _invalid(f"{pointer}/fn")
+    if not isinstance(given, list) or not len(function.args) - function.optional <= len(given) <= len(function.args):
+        raise _invalid(f"{pointer}/args")
+    parsed: list[Any] = []
+    for index, (item, wanted) in enumerate(zip(given, function.args, strict=False)):
+        place = f"{pointer}/args/{index}"
+        if wanted == DURATION:
+            parsed.append(_duration(_keys(item, place, frozenset({"duration"}))["duration"], f"{place}/duration"))
+        elif wanted == TASK:
+            parsed.append(_task(item, place))
+        elif isinstance(item, str) and item in function.codes:
+            parsed.append(item)
+        else:
+            raise _invalid(place)
+    return Call(name, function, tuple(parsed))
+
+
+def _time(raw: object, pointer: str) -> Any:
+    """A time value: a day, an instant, now moved by a duration, or a function of the reader's day."""
+    if isinstance(raw, dict):
+        if "fn" in raw:
+            return _call(raw, pointer, as_list=False, kind=TIME)
+        return Moment(_duration(_keys(raw, pointer, frozenset({"duration"}))["duration"], f"{pointer}/duration"))
+    if isinstance(raw, str) and DAY_RE.fullmatch(raw):
+        day = days.parse_day(raw)
+        if day is None:
+            raise _invalid(pointer)
+        return Day(day)
+    if isinstance(raw, str) and TIME_RE.fullmatch(raw):
+        try:
+            return datetime.fromisoformat(raw)
+        except ValueError:
+            raise _invalid(pointer) from None
+    raise _invalid(pointer)
+
+
+def _value(raw: object, entry: QueryField, pointer: str) -> Any:
+    """One value of a clause for the field's kind (module docstring)."""
+    if entry.kind == TIME:
+        return _time(raw, pointer)
+    if entry.kind == TASK:
+        return _task(raw, pointer)
+    if entry.kind == NUMBER:
+        return _integer(raw, pointer)
+    if entry.kind == CODE:
+        if not isinstance(raw, str) or raw not in entry.codes:
+            raise _invalid(pointer)
+        return raw
+    if entry.kind == USER and isinstance(raw, dict):
+        return _call(raw, pointer, as_list=False, kind=USER)
+    return _uuid(raw, pointer)
+
+
+_COMPARE_KEYS = frozenset({"field", "op", "value"})
+_LIST_KEYS = frozenset({"field", "op", "values"})
+_CALL_KEYS = frozenset({"field", "op", "list"})
+_EMPTY_KEYS = frozenset({"field", "op"})
+
+
+def _leaf(node: dict[str, Any], pointer: str, budget: _Budget) -> Leaf:
+    budget.leaves += 1
+    if budget.leaves > MAX_LEAVES:
+        raise _invalid(pointer)
+    name = node["field"]
+    entry = registered().get(name) if isinstance(name, str) else None
+    if entry is None:
+        raise _invalid(f"{pointer}/field")
+    op = node["op"]
+    if not isinstance(op, str) or op not in operators(entry):
+        raise _invalid(f"{pointer}/op")
+    keys = frozenset(node)
+    if op in COMPARE and keys == _COMPARE_KEYS:
+        return Leaf(name, entry, op, (_value(node["value"], entry, f"{pointer}/value"),))
+    if op in (IN, NOT_IN) and keys == _LIST_KEYS:
+        given = node["values"]
+        if not isinstance(given, list) or not 1 <= len(given) <= MAX_VALUES:
+            raise _invalid(f"{pointer}/values")
+        return Leaf(
+            name, entry, op, tuple(_value(item, entry, f"{pointer}/values/{index}") for index, item in enumerate(given))
+        )
+    if op in (IN, NOT_IN) and keys == _CALL_KEYS and isinstance(node["list"], dict):
+        return Leaf(name, entry, op, call=_call(node["list"], f"{pointer}/list", as_list=True, kind=entry.kind))
+    if op in (EMPTY, NOT_EMPTY) and keys == _EMPTY_KEYS:
+        return Leaf(name, entry, op)
+    raise _invalid(pointer)
+
+
+def _node(node: object, pointer: str, depth: int, budget: _Budget) -> Leaf | Group | Not:
+    if depth > MAX_DEPTH or not isinstance(node, dict):
+        raise _invalid(pointer)
+    for op in ("and", "or"):
+        if frozenset(node) == {op}:
+            children = node[op]
+            if not isinstance(children, list) or not 1 <= len(children) <= MAX_LEAVES:
+                raise _invalid(f"{pointer}/{op}")
+            return Group(
+                op,
+                tuple(
+                    _node(child, f"{pointer}/{op}/{index}", depth + 1, budget) for index, child in enumerate(children)
+                ),
+            )
+    if frozenset(node) == {"not"}:
+        return Not(_node(node["not"], f"{pointer}/not", depth + 1, budget))
+    return _leaf(_keys(node, pointer, _COMPARE_KEYS, _LIST_KEYS, _CALL_KEYS, _EMPTY_KEYS), pointer, budget)
+
+
+def _order(given: object, pointer: str) -> tuple[tuple[str, bool], ...]:
+    if not isinstance(given, list) or not 1 <= len(given) <= MAX_ORDER:
+        raise _invalid(pointer)
+    found: list[tuple[str, bool]] = []
+    for index, item in enumerate(given):
+        place = f"{pointer}/{index}"
+        entry = _keys(item, place, frozenset({"field", "dir"}))
+        name = entry["field"]
+        known = registered().get(name) if isinstance(name, str) else None
+        if known is None or not known.order or name in [earlier for earlier, _desc in found]:
+            raise _invalid(f"{place}/field")
+        if entry["dir"] not in (ASC, DESC):
+            raise _invalid(f"{place}/dir")
+        found.append((name, entry["dir"] == DESC))
+    return tuple(found)
+
+
+def parse(text: str, pointer: str = "/query") -> Query:
+    """The `query_tree` of the parameter's text (module docstring); every refusal names its place."""
+    if len(text) > MAX_TEXT:
+        raise _invalid(pointer)
+    try:
+        tree = json.loads(text)
+    except (ValueError, RecursionError):
+        raise _invalid(pointer) from None
+    if not isinstance(tree, dict) or not set(tree) <= {"where", "order"}:
+        raise _invalid(pointer)
+    where = _node(tree["where"], f"{pointer}/where", 1, _Budget()) if "where" in tree else None
+    return Query(where, _order(tree["order"], f"{pointer}/order") if "order" in tree else ())
+
+
+# --- the condition over `hub.task t` ---
+
+
+def _instant(operand: Any, reader: Reader) -> datetime:
+    if isinstance(operand, Moment):
+        return days.shifted(reader.now, reader.zone, operand.duration)
+    return cast(datetime, _plain(operand, reader))
+
+
+def _time_sql(column: str, op: str, operand: Any, reader: Reader) -> tuple[str, list[Any]]:
+    """A time against a day of the reader (a range of instants) or against an instant (module docstring)."""
+    if not isinstance(operand, Day):
+        return f"{column} {'<>' if op == NE else op} %s", [_instant(operand, reader)]
+    first = days.day_start(operand.day, reader.zone)
+    after = days.day_start(operand.day + timedelta(days=1), reader.zone)
+    if op == EQ:
+        return f"{column} >= %s AND {column} < %s", [first, after]
+    if op == NE:
+        return f"{column} < %s OR {column} >= %s", [first, after]
+    bound, sign = {LT: (first, "<"), LE: (after, "<"), GT: (after, ">="), GE: (first, ">=")}[op]
+    return f"{column} {sign} %s", [bound]
+
+
+def accepted_codes(entry: QueryField, op: str, named: Sequence[str]) -> list[str]:
+    """The codes of the field a clause accepts: the named ones, the others, or those on one side of the named one."""
+    if op in (EQ, IN):
+        return [code for code in entry.codes if code in named]
+    if op in (NE, NOT_IN):
+        return [code for code in entry.codes if code not in named]
+    at = entry.codes.index(named[0])
+    keep: Callable[[int], bool] = {
+        LT: lambda index: index < at,
+        LE: lambda index: index <= at,
+        GT: lambda index: index > at,
+        GE: lambda index: index >= at,
+    }[op]
+    return [code for index, code in enumerate(entry.codes) if keep(index)]
+
+
+def _any_code(entry: QueryField, codes: Sequence[str]) -> tuple[str, list[Any]]:
+    """The tasks whose code is one of `codes`."""
+    if entry.match is None:
+        return f"{entry.sql} = ANY(%s::text[])", [list(codes)]
+    parts = [entry.match(code) for code in codes]
+    if not parts:
+        return "FALSE", []
+    return " OR ".join(f"({sql})" for sql, _params in parts), [value for _sql, params in parts for value in params]
+
+
+def _task_sql(ref: TaskRef) -> tuple[str, list[Any]]:
+    return ("t.id = %s", [ref.id]) if ref.id is not None else ("t.number = %s", [ref.number])
+
+
+def _plain(operand: Any, reader: Reader) -> Any:
+    """The value of an operand of an ID, a person or a number."""
+    if isinstance(operand, Call):
+        return cast(Callable[[Reader, tuple[Any, ...]], Any], operand.function.value)(reader, operand.args)
+    return operand
+
+
+_CASTS = {ID: "uuid", USER: "uuid", NUMBER: "bigint"}
+
+
+def _missing_sql(entry: QueryField, op: str) -> tuple[str, list[Any]]:
+    """The tasks without a value of the field (`empty`) or with one (`not_empty`)."""
+    if entry.match is None:
+        return f"{entry.sql} IS {'' if op == EMPTY else 'NOT '}NULL", []
+    sql, params = _any_code(entry, entry.codes)
+    return (f"NOT ({sql})" if op == EMPTY else f"({sql})"), params
+
+
+def _plain_sql(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
+    """A clause over an ID, a person or a number."""
+    entry = leaf.field
+    values = [_plain(operand, reader) for operand in leaf.operands]
+    if leaf.op in (IN, NOT_IN):
+        sign = "= ANY" if leaf.op == IN else "<> ALL"
+        return f"{entry.sql} {sign}(%s::{_CASTS[entry.kind]}[])", [values]
+    return f"{entry.sql} {'<>' if leaf.op == NE else leaf.op} %s", values
+
+
+def _leaf_sql(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
+    entry = leaf.field
+    if leaf.op in (EMPTY, NOT_EMPTY):
+        return _missing_sql(entry, leaf.op)
+    if leaf.call is not None:
+        members = cast(Callable[[Reader, tuple[Any, ...]], tuple[str, list[Any]]], leaf.call.function.members)
+        sql, params = members(reader, leaf.call.args)
+        return f"{entry.sql} {'IN' if leaf.op == IN else 'NOT IN'} ({sql})", params
+    if entry.kind == CODE:
+        return _any_code(entry, accepted_codes(entry, leaf.op, cast(Sequence[str], leaf.operands)))
+    if entry.kind == TASK:
+        parts = [_task_sql(ref) for ref in leaf.operands]
+        sql = " OR ".join(part for part, _params in parts)
+        params = [value for _part, found in parts for value in found]
+        return (f"NOT ({sql})" if leaf.op in (NE, NOT_IN) else sql), params
+    if entry.kind == TIME:
+        return _time_sql(cast(str, entry.sql), leaf.op, leaf.operands[0], reader)
+    return _plain_sql(leaf, reader)
+
+
+def _sql(node: Leaf | Group | Not, reader: Reader) -> tuple[str, list[Any]]:
+    if isinstance(node, Leaf):
+        sql, params = _leaf_sql(node, reader)
+        # two-valued (module docstring): a clause over a missing value is false, never unknown
+        return f"COALESCE(({sql}), FALSE)", params
+    if isinstance(node, Not):
+        sql, params = _sql(node.child, reader)
+        return f"NOT {sql}", params
+    parts = [_sql(child, reader) for child in node.children]
+    joined = f" {node.op.upper()} ".join(sql for sql, _params in parts)
+    return f"({joined})", [value for _sql_text, params in parts for value in params]
+
+
+def condition(query: Query | None, reader: Reader) -> tuple[list[str], list[Any]]:
+    """The conditions over `hub.task t` (with their parameters) of a query's `where` for the reader; none without."""
+    if query is None or query.where is None:
+        return [], []
+    sql, params = _sql(query.where, reader)
+    return [sql], params
+
+
+# --- the order of the list by hub fields ---
+
+
+def _rank_sql(entry: QueryField) -> str:
+    cases = " ".join(f"WHEN '{code}' THEN {index}" for index, code in enumerate(entry.codes))
+    return f"(CASE {entry.sql} {cases} END)"
+
+
+def _order_keys(order: Sequence[tuple[str, bool]]) -> list[tuple[str, bool, str]]:
+    """`(expression, descending, form)` per key of the order: a field that can be empty first orders the tasks with
+    a value before those without, in either direction; the task ID, descending, ends every order."""
+    keys: list[tuple[str, bool, str]] = []
+    for name, descending in order:
+        entry = registered()[name]
+        if entry.nullable:
+            keys.append((f"({entry.sql} IS NULL)", False, "flag"))
+        if entry.kind == TIME:
+            keys.append((cast(str, entry.sql), descending, "time"))
+        else:
+            keys.append((_rank_sql(entry) if entry.kind == CODE else cast(str, entry.sql), descending, "number"))
+    return keys
+
+
+def _signature(order: Sequence[tuple[str, bool]]) -> str:
+    """The mark of an order in its cursors: short, so that a cursor fits the cursor form of the API (`q_before`)."""
+    text = ",".join(f"{name}:{DESC if descending else ASC}" for name, descending in order)
+    return hashlib.sha256(text.encode()).hexdigest()[:8]
+
+
+def _encode_cursor(order: Sequence[tuple[str, bool]], values: Sequence[Any], task: UUID) -> str:
+    found = [(value - EPOCH) // timedelta(microseconds=1) if isinstance(value, datetime) else value for value in values]
+    return b64u_encode(canonical({"id": str(task), "k": found, "o": _signature(order)}))
+
+
+def _decode_cursor(text: str, order: Sequence[tuple[str, bool]], forms: Sequence[str]) -> tuple[list[Any], UUID]:
+    """The key values and the ID of a cursor of this order; anything else is `400 request_invalid` at `/before`."""
+    try:
+        data = json.loads(b64u_decode(text))
+        given, task = data["k"], UUID(data["id"])
+        if data["o"] != _signature(order) or not isinstance(given, list) or len(given) != len(forms):
+            raise ValueError("not a cursor of this order")
+        values: list[Any] = []
+        for value, form in zip(given, forms, strict=True):
+            if form == "flag":
+                if type(value) is not bool:
+                    raise ValueError("not a flag")
+                values.append(value)
+            elif value is None:
+                values.append(None)
+            elif type(value) is not int:
+                raise ValueError("not a number")
+            else:
+                values.append(EPOCH + timedelta(microseconds=value) if form == "time" else value)
+        if _encode_cursor(order, values, task) != text:
+            raise ValueError("not a cursor")
+    except (CryptoError, ValueError, TypeError, KeyError, OverflowError):
+        raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+    return values, task
+
+
+def _after(keys: Sequence[tuple[str, bool, str]], values: Sequence[Any], task: UUID) -> tuple[str, list[Any]]:
+    """The rows after a cursor in the order of `keys`, then the ID descending: per key the rows equal in every earlier
+    key and beyond the cursor in this one."""
+    steps = [*((sql, descending, value) for (sql, descending, _form), value in zip(keys, values, strict=True))]
+    steps.append(("t.id", True, task))
+    parts: list[str] = []
+    params: list[Any] = []
+    for index, (sql, descending, value) in enumerate(steps):
+        same = [f"{earlier} IS NOT DISTINCT FROM %s" for earlier, _desc, _value in steps[:index]]
+        parts.append("(" + " AND ".join([*same, f"{sql} {'<' if descending else '>'} %s"]) + ")")
+        params += [*(earlier for _sql, _desc, earlier in steps[:index]), value]
+    return "(" + " OR ".join(parts) + ")", params
+
+
+def ordered_page(
+    connection: Connection,
+    clauses: list[str],
+    params: list[Any],
+    order: Sequence[tuple[str, bool]],
+    *,
+    before: str | None,
+    limit: int,
+) -> dict[str, Any]:
+    """One page of the task list in the order of a query (`ORDER BY`): each field ascending or descending, a task
+    without a value after those with one, then the task ID descending; the cursor names the order it belongs to."""
+    keys = _order_keys(order)
+    if before is not None:
+        values, task = _decode_cursor(before, order, [form for _sql, _desc, form in keys])
+        sql, more = _after(keys, values, task)
+        clauses, params = [*clauses, sql], [*params, *more]
+    ordering = ", ".join(f"{sql} {'DESC' if descending else 'ASC'}" for sql, descending, _form in keys)
+    picked = ", ".join(sql for sql, _desc, _form in keys)
+    found = connection.execute(
+        f"SELECT {rows.TASK_COLUMNS}, {picked} FROM hub.task t WHERE {' AND '.join(clauses)}"
+        f" ORDER BY {ordering}, t.id DESC LIMIT %s",
+        [*params, limit + 1],
+    ).fetchall()
+    width = len(keys)
+    page = found[:limit]
+    last = page[-1] if len(found) > limit else None
+    return {
+        "tasks": with_attention(connection, [rows.task_row_json(row[:-width]) for row in page]),
+        "next_before": None if last is None else _encode_cursor(order, last[-width:], last[0]),
+    }
+
+
+# --- the count of a result per value of a hub field ---
+
+
+def group_field(name: str, pointer: str = "/group") -> str:
+    """The name of a field a result is counted by (`400 request_invalid` with the pointer otherwise)."""
+    entry = registered().get(name)
+    if entry is None or not entry.group:
+        raise _invalid(pointer)
+    return name
+
+
+def group_sql(name: str) -> str:
+    """The expression over `hub.task t` of the value a result is counted by, as a text (an ID or a code)."""
+    return f"({registered()[name].sql})::text"
+
+
+def groups(name: str, found: Sequence[tuple[str | None, int]]) -> dict[str, Any]:
+    """`groups` of the counters from the counted values in their order - the largest count first, then the value, a
+    task without a value under null -: at most `GROUPS_MAX` values, `complete` false when there are more."""
+    return {
+        "field": name,
+        "values": [{"value": value, "count": count} for value, count in found[:GROUPS_MAX]],
+        "complete": len(found) <= GROUPS_MAX,
+    }

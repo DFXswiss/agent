@@ -1,0 +1,709 @@
+"""Resolver, splitter and client evaluator of the query language (ADR-906 section 6; work package WM-10).
+
+`agent_platform.taskquery` reads the text of a query; this module turns its tree into what is asked where:
+
+1. **Resolve** (`resolve`): every field is looked up in the field lists, every operator and value checked against
+   the field's kind, and every name - a workgroup, a topic, a person, a label, a custom field with its options -
+   replaced by its ID through the sealed profiles the client opened (`Names`). After this step the tree holds IDs,
+   codes, numbers and dates only, so its hub part can go to the hub, which never sees a name or the text.
+2. **Split** (`split`): the top-level `AND` parts whose clauses are all over hub fields form the hub part, the others
+   the client part. A query that cannot be split that way (an `OR` or `NOT` over both kinds) has no hub part.
+   **The client can evaluate a predicate over a hub field only when the rows the hub answers carry its value**
+   (`Field.row`): a client part that holds a predicate over a field the rows do not carry - today the list function
+   `linkedTasks` - is refused with `not_evaluable`. The order goes to the hub when the query has no client part and
+   every order field is one the hub orders by; otherwise the client orders the rows it scanned, which needs every
+   order field in the rows.
+3. **Evaluate** (`matches`, `sort_rows`): the client part over the rows of the bounded scan, with the hub's rules -
+   a comparison with a missing value is false, also `!=` and `NOT IN`; `NOT` is the plain negation - and, for a time
+   compared with a day or a function of the reader's day, the same time zone the client sends to the hub
+   (`agent_platform.querydays`; invariant 15 of ADR-906 section 12).
+
+The field lists are `HUB_FIELDS` - the twin of the hub's registry (`agent_hub.tasks.query`), kept equal through
+`contracts/query/fields.json` - and `CLIENT_FIELDS`, the sealed values only a client opens: `title`, `description`,
+`text` (both), `label`, `repository`, `github_org` and the custom fields `cf["<name>"]` (ADR-455). A package that adds
+a field to tasks adds it here, to the contract file and to the hub's registry in the same change.
+
+A row the evaluator reads is `{"row": <task_row of the hub>, "sealed": {title, description, labels, repository,
+github_org, values, locked}}`; the shared vectors `contracts/vectors/query/split.json` and `evaluate.json` are in the
+forms of this module and are read by the web client's twin as well.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta, tzinfo
+from typing import Any, cast
+
+from agent_platform import querydays
+
+ID, USER, TASK, CODE, NUMBER, TIME = "id", "user", "task", "code", "number", "time"
+TEXT, LABELS, CUSTOM = "text", "labels", "custom"
+DURATION = "duration"
+HUB, CLIENT = "hub", "client"
+EQ, NE, LT, LE, GT, GE, LIKE, UNLIKE = "=", "!=", "<", "<=", ">", ">=", "~", "!~"
+IN, NOT_IN, EMPTY, NOT_EMPTY = "in", "not_in", "empty", "not_empty"
+ORDERED = (LT, LE, GT, GE)
+NUMBER_MAX = 2**53 - 1
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+TIME_RE = re.compile(
+    r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z"
+)
+STATUSES = ("todo", "inProgress", "completed")
+URGENCIES = ("low", "normal", "high", "urgent")
+STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
+OVERVIEWS = ("working", "waiting", "no_agent")
+SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "result", "todo", "working")
+LINK_KINDS = ("relates", "blocks", "duplicates")
+CODES = (
+    "field_unknown",
+    "field_ambiguous",
+    "operator",
+    "value",
+    "value_unknown",
+    "value_ambiguous",
+    "function_unknown",
+    "function_form",
+    "function_args",
+    "order",
+    "not_evaluable",
+)
+"""The refusals of resolving and splitting: no such field; a custom field name that several topics have; an
+operator the field does not take; a value of another form than the field's; a name that resolves to nothing; a name
+that several things have; no such function; a list function where one value stands or a value function after `IN`,
+or a function of another kind than the field; arguments the function does not take; a field no side can order by;
+and `not_evaluable` (module docstring, point 2)."""
+
+
+class PlanError(ValueError):
+    """A query that cannot be resolved or split: a code of `CODES` and the field (or function) it concerns."""
+
+    def __init__(self, code: str, name: str) -> None:
+        super().__init__(code)
+        self.code = code
+        self.name = name
+
+
+@dataclass(frozen=True)
+class Field:
+    """One field of the language as a client reads it (the hub's entries: `agent_hub.tasks.query.QueryField`)."""
+
+    kind: str
+    evaluator: str = HUB
+    codes: tuple[str, ...] = ()
+    ranked: bool = False
+    nullable: bool = False
+    row: str | None = None
+    """Where the rows carry the value: a dotted path of the hub's task row, or the key of `sealed` for a client
+    field; None: the rows do not carry it."""
+    group: bool = False
+    order: bool = False
+    """The hub orders the list by it."""
+    aliases: tuple[str, ...] = ()
+    names: str | None = None
+    """The table of `Names` that resolves a name of it to an ID."""
+    sort: bool = False
+    """A client field the client can order its scanned rows by."""
+
+
+HUB_FIELDS: Mapping[str, Field] = {
+    "task": Field(TASK, row="task_id"),
+    "number": Field(NUMBER, row="number", order=True),
+    "workgroup": Field(ID, row="wg_id", group=True, names="workgroups"),
+    "topic": Field(ID, nullable=True, row="topic_id", group=True, aliases=("project",), names="topics"),
+    "status": Field(CODE, codes=STATUSES, row="status", group=True),
+    "priority": Field(CODE, codes=URGENCIES, ranked=True, row="urgency", group=True, order=True, aliases=("urgency",)),
+    "assignee": Field(USER, nullable=True, row="assignee_id", group=True, names="people"),
+    "reporter": Field(USER, row="owner_id", group=True, aliases=("owner",), names="people"),
+    "created": Field(TIME, row="created_at", order=True),
+    "updated": Field(TIME, row="last_activity_at", order=True, aliases=("activity",)),
+    "closed": Field(TIME, nullable=True, row="closed_at", order=True),
+    "state": Field(CODE, codes=STATES, row="state", group=True),
+    "overview": Field(CODE, codes=OVERVIEWS, nullable=True, row="attention.overview"),
+    "situation": Field(CODE, codes=SITUATIONS, nullable=True, row="attention.situation"),
+}
+CLIENT_FIELDS: Mapping[str, Field] = {
+    "title": Field(TEXT, CLIENT, nullable=True, row="title", aliases=("summary",), sort=True),
+    "description": Field(TEXT, CLIENT, nullable=True, row="description"),
+    "text": Field(TEXT, CLIENT, nullable=True, row="text"),
+    "label": Field(LABELS, CLIENT, nullable=True, row="labels", aliases=("labels",), names="labels"),
+    "repository": Field(TEXT, CLIENT, nullable=True, row="repository", aliases=("repo",)),
+    "github_org": Field(TEXT, CLIENT, nullable=True, row="github_org"),
+}
+FIELDS: Mapping[str, Field] = {**HUB_FIELDS, **CLIENT_FIELDS}
+_BY_NAME: Mapping[str, str] = {
+    **{name: name for name in FIELDS},
+    **{alias: name for name, entry in FIELDS.items() for alias in entry.aliases},
+}
+TEXT_OPERATORS = (LIKE, UNLIKE, EQ, NE, IN, NOT_IN, EMPTY, NOT_EMPTY)
+SET_OPERATORS = (EQ, NE, IN, NOT_IN, EMPTY, NOT_EMPTY)
+CUSTOM_OPERATORS: Mapping[str, tuple[str, ...]] = {
+    "integer": (EQ, NE, *ORDERED, IN, NOT_IN, EMPTY, NOT_EMPTY),
+    "date": (EQ, NE, *ORDERED, EMPTY, NOT_EMPTY),
+    "text": TEXT_OPERATORS,
+    "single": SET_OPERATORS,
+    "multi": SET_OPERATORS,
+    "bool": (EQ, NE, EMPTY, NOT_EMPTY),
+}
+"""The operators of a custom field by its type (ADR-455 section 2)."""
+CUSTOM_SORTS = ("integer", "date", "text")
+"""The types of a custom field the client can order its scanned rows by."""
+YES, NO = ("yes", "ja", "true"), ("no", "nein", "false")
+
+
+def operators(entry: Field) -> tuple[str, ...]:
+    """The operators a field takes (a custom field: `CUSTOM_OPERATORS`); the hub's rule for its own fields."""
+    if entry.kind == TEXT:
+        return TEXT_OPERATORS
+    if entry.kind == LABELS:
+        return SET_OPERATORS
+    found = [EQ, NE]
+    if entry.kind in (NUMBER, TIME) or entry.ranked:
+        found += ORDERED
+    if entry.kind != TIME:
+        found += [IN, NOT_IN]
+    return (*found, EMPTY, NOT_EMPTY)
+
+
+@dataclass(frozen=True)
+class Function:
+    """One function of the language (the hub's entries: `agent_hub.tasks.query.QueryFunction`)."""
+
+    result: str
+    args: tuple[str, ...] = ()
+    optional: int = 0
+    codes: tuple[str, ...] = ()
+    is_list: bool = False
+    reader: bool = False
+
+
+_DAY = Function(TIME, args=(DURATION,), optional=1, reader=True)
+FUNCTIONS: Mapping[str, Function] = {
+    "currentUser": Function(USER, reader=True),
+    "now": Function(TIME, reader=True),
+    "startOfDay": _DAY,
+    "endOfDay": _DAY,
+    "startOfWeek": _DAY,
+    "endOfWeek": _DAY,
+    "linkedTasks": Function(TASK, args=(TASK, CODE), optional=1, codes=LINK_KINDS, is_list=True),
+}
+_FUNCTION_NAMES = {name.lower(): name for name in FUNCTIONS}
+
+
+def folded(text: str) -> str:
+    """The form names are compared in (`agent_platform.customfields.folded`, the web's rule)."""
+    return text.strip().lower()
+
+
+def searched(text: str) -> str:
+    """The form a text search compares in (`agent_platform.customfields.searched`, the web's `searchText`)."""
+    return unicodedata.normalize("NFKC", text).lower().strip()
+
+
+@dataclass(frozen=True)
+class Names:
+    """The names a client resolved from the sealed profiles of one organization: per table ID -> name
+    (`workgroups`, `topics`, `people`, `labels`), and the custom field definitions per topic ID."""
+
+    tables: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    fields: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
+
+    def id_of(self, table: str, text: str, name: str) -> str:
+        """The ID a text names in a table: an ID as it is, else the one thing of that name in any case
+        (`value_unknown`, `value_ambiguous`)."""
+        if UUID_RE.fullmatch(text):
+            return text
+        found = [key for key, value in self.tables.get(table, {}).items() if folded(value) == folded(text)]
+        if len(found) != 1:
+            raise PlanError("value_ambiguous" if found else "value_unknown", name)
+        return found[0]
+
+    def custom(self, text: str) -> Mapping[str, Any]:
+        """The one custom field named `text` (its ID or its name in any case) among every topic's fields."""
+        every = [item for items in self.fields.values() for item in items]
+        found = [item for item in every if item["id"] == text or folded(str(item["name"])) == folded(text)]
+        if len(found) != 1:
+            raise PlanError("field_ambiguous" if found else "field_unknown", text)
+        return found[0]
+
+
+# --- resolve ---
+
+
+def _text_of(value: Mapping[str, Any], name: str) -> str:
+    """A value as the text it was written as (a function is no text)."""
+    if "handle" in value:
+        return f"#{value['handle']}"
+    for key in ("string", "number", "date", "duration", "key"):
+        if key in value:
+            return str(value[key])
+    raise PlanError("function_form", name)
+
+
+def _code(text: str, codes: Sequence[str], name: str) -> str:
+    found = [code for code in codes if code.lower() == text.strip().lower()]
+    if not found:
+        raise PlanError("value_unknown", name)
+    return found[0]
+
+
+def _integer(value: Mapping[str, Any], name: str) -> int:
+    text = value.get("number")
+    if not isinstance(text, str) or "." in text or abs(int(text)) > NUMBER_MAX:
+        raise PlanError("value", name)
+    return int(text)
+
+
+def _duration(value: Mapping[str, Any], name: str) -> dict[str, Any]:
+    text = value.get("duration")
+    if not isinstance(text, str) or querydays.parse_duration(text) is None:
+        raise PlanError("value", name)
+    return {"duration": text}
+
+
+def _task(value: Mapping[str, Any], name: str) -> Any:
+    if "handle" in value and 1 <= value["handle"] <= NUMBER_MAX:
+        return {"number": value["handle"]}
+    text = value.get("string")
+    if isinstance(text, str) and UUID_RE.fullmatch(text):
+        return text
+    raise PlanError("value", name)
+
+
+def _function(value: Mapping[str, Any], *, as_list: bool, kind: str) -> dict[str, Any]:
+    """A function of the tree in its resolved form: known, of the wanted form and kind, its arguments in form."""
+    written = str(value["fn"])
+    name = _FUNCTION_NAMES.get(written)
+    if name is None:
+        raise PlanError("function_unknown", written)
+    entry = FUNCTIONS[name]
+    if entry.is_list != as_list or entry.result != kind:
+        raise PlanError("function_form", name)
+    given = value["args"]
+    if not len(entry.args) - entry.optional <= len(given) <= len(entry.args):
+        raise PlanError("function_args", name)
+    args: list[Any] = []
+    for item, wanted in zip(given, entry.args, strict=False):
+        try:
+            if wanted == DURATION:
+                args.append(_duration(item, name))
+            elif wanted == TASK:
+                args.append(_task(item, name))
+            else:
+                args.append(_code(_text_of(item, name), entry.codes, name))
+        except PlanError:
+            raise PlanError("function_args", name) from None
+    return {"fn": name, "args": args}
+
+
+def _moment(value: Mapping[str, Any], name: str) -> Any:
+    """A value where a time or a day stands: a day, an instant, now moved by a duration, a function of the day."""
+    if "fn" in value:
+        return _function(value, as_list=False, kind=TIME)
+    if "duration" in value:
+        return _duration(value, name)
+    text = value.get("date", value.get("string"))
+    if isinstance(text, str) and (querydays.parse_day(text) is not None or TIME_RE.fullmatch(text)):
+        return text
+    raise PlanError("value", name)
+
+
+def _hub_value(value: Mapping[str, Any], entry: Field, name: str, names: Names) -> Any:
+    if entry.kind == TIME:
+        return _moment(value, name)
+    if entry.kind == TASK:
+        return _task(value, name)
+    if entry.kind == NUMBER:
+        # the number of a task is also written as its handle (`number = #12`)
+        return _task(value, name)["number"] if "handle" in value and name == "number" else _integer(value, name)
+    if entry.kind == USER and "fn" in value:
+        return _function(value, as_list=False, kind=USER)
+    text = _text_of(value, name)
+    if entry.kind == CODE:
+        return _code(text, entry.codes, name)
+    return names.id_of(str(entry.names), text, name)
+
+
+def _yes_no(text: str, name: str) -> bool:
+    if folded(text) not in (*YES, *NO):
+        raise PlanError("value", name)
+    return folded(text) in YES
+
+
+def _option(definition: Mapping[str, Any], text: str, name: str) -> str:
+    found = [
+        str(option["id"])
+        for option in definition.get("options", [])
+        if option["id"] == text or folded(str(option["label"])) == folded(text)
+    ]
+    if len(found) != 1:
+        raise PlanError("value_ambiguous" if found else "value_unknown", name)
+    return found[0]
+
+
+def _custom_value(value: Mapping[str, Any], definition: Mapping[str, Any], name: str) -> Any:
+    kind = definition["type"]
+    if kind == "integer":
+        return _integer(value, name)
+    if kind == "date":
+        found = _moment(value, name)
+        if isinstance(found, str) and TIME_RE.fullmatch(found):
+            raise PlanError("value", name)
+        return found
+    text = _text_of(value, name)
+    if kind == "bool":
+        return _yes_no(text, name)
+    return _option(definition, text, name) if kind in ("single", "multi") else text
+
+
+def _leaf(node: Mapping[str, Any], names: Names) -> dict[str, Any]:
+    written = node["field"]
+    definition: Mapping[str, Any] | None = None
+    if "cf" in written:
+        definition = names.custom(str(written["cf"]))
+        name, allowed = str(definition["name"]), CUSTOM_OPERATORS[definition["type"]]
+        entry = Field(CUSTOM, CLIENT)
+        resolved_field: Any = {"cf": definition["id"], "type": definition["type"]}
+    else:
+        name = _BY_NAME.get(written["name"], "")
+        if not name:
+            raise PlanError("field_unknown", written["name"])
+        entry = FIELDS[name]
+        allowed, resolved_field = operators(entry), name
+    op = node["op"]
+    if op not in allowed:
+        raise PlanError("operator", name)
+
+    def one(value: Mapping[str, Any]) -> Any:
+        if definition is not None:
+            return _custom_value(value, definition, name)
+        if entry.kind == TEXT:
+            return _text_of(value, name)
+        if entry.kind == LABELS:
+            return names.id_of("labels", _text_of(value, name), name)
+        return _hub_value(value, entry, name, names)
+
+    if "list" in node:
+        if entry.evaluator != HUB:
+            raise PlanError("function_form", name)
+        return {"field": resolved_field, "op": op, "list": _function(node["list"], as_list=True, kind=entry.kind)}
+    if "values" in node:
+        return {"field": resolved_field, "op": op, "values": [one(value) for value in node["values"]]}
+    if "value" in node:
+        return {"field": resolved_field, "op": op, "value": one(node["value"])}
+    return {"field": resolved_field, "op": op}
+
+
+def _resolved(node: Mapping[str, Any], names: Names) -> dict[str, Any]:
+    for op in ("and", "or"):
+        if op in node:
+            return {op: [_resolved(child, names) for child in node[op]]}
+    if "not" in node:
+        return {"not": _resolved(node["not"], names)}
+    return _leaf(node, names)
+
+
+def _order_field(written: Mapping[str, Any], names: Names) -> Any:
+    if "cf" in written:
+        definition = names.custom(str(written["cf"]))
+        if definition["type"] not in CUSTOM_SORTS:
+            raise PlanError("order", str(definition["name"]))
+        return {"cf": definition["id"], "type": definition["type"]}
+    name = _BY_NAME.get(written["name"], "")
+    if not name:
+        raise PlanError("field_unknown", written["name"])
+    if not (FIELDS[name].order or FIELDS[name].sort):
+        raise PlanError("order", name)
+    return name
+
+
+def resolve(tree: Mapping[str, Any], names: Names) -> dict[str, Any]:
+    """The resolved form of a parsed tree (module docstring, point 1): `{"where": <node> | None, "order": [...]}`
+    with a field as its name, or `{"cf": <field ID>, "type": <its type>}` for a custom field, and every value in
+    the form the hub's tree takes."""
+    where = None if tree["where"] is None else _resolved(tree["where"], names)
+    order = [{"field": _order_field(item["field"], names), "dir": item["dir"]} for item in tree["order"]]
+    seen: list[Any] = []
+    for item in order:
+        if item["field"] in seen:
+            raise PlanError("order", str(item["field"]))
+        seen.append(item["field"])
+    return {"where": where, "order": order}
+
+
+# --- split ---
+
+
+def _leaves(node: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    children = node.get("and") or node.get("or") or ([node["not"]] if "not" in node else None)
+    return [node] if children is None else [leaf for child in children for leaf in _leaves(child)]
+
+
+def _is_hub(leaf: Mapping[str, Any]) -> bool:
+    return isinstance(leaf["field"], str) and FIELDS[leaf["field"]].evaluator == HUB
+
+
+def _carried(leaf: Mapping[str, Any]) -> bool:
+    """Whether the client can evaluate the clause over its rows: a list function reads rows the client has not."""
+    return "list" not in leaf and (not _is_hub(leaf) or FIELDS[leaf["field"]].row is not None)
+
+
+def _joined(parts: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not parts:
+        return None
+    return parts[0] if len(parts) == 1 else {"and": parts}
+
+
+@dataclass(frozen=True)
+class Plan:
+    """A split query: the hub's tree (its condition and, when the hub orders, its order), the client's condition
+    over the scanned rows and the order the client applies to them."""
+
+    hub: dict[str, Any]
+    client: dict[str, Any] | None
+    client_order: list[dict[str, Any]]
+
+    @property
+    def scans(self) -> bool:
+        """Whether the client evaluates anything itself: the answer is then that of a bounded scan."""
+        return self.client is not None or bool(self.client_order)
+
+
+def split(resolved: Mapping[str, Any]) -> Plan:
+    """The hub part and the client part of a resolved query (module docstring, point 2)."""
+    where, order = resolved["where"], resolved["order"]
+    parts = [] if where is None else (list(where["and"]) if "and" in where else [where])
+    hub: list[dict[str, Any]] = []
+    client: list[dict[str, Any]] = []
+    for part in parts:
+        leaves = _leaves(part)
+        if all(_is_hub(leaf) for leaf in leaves):
+            hub.append(part)
+            continue
+        for leaf in leaves:
+            if not _carried(leaf):
+                raise PlanError("not_evaluable", str(leaf["field"]))
+        client.append(part)
+    tree: dict[str, Any] = {} if not hub else {"where": _joined(hub)}
+    by_hub = all(isinstance(item["field"], str) and FIELDS[item["field"]].order for item in order)
+    if order and by_hub and not client:
+        return Plan({**tree, "order": order}, None, [])
+    # every field a query can be ordered by is in the rows (`_order_field`), so the client can order what it scanned
+    return Plan(tree, _joined(client), list(order))
+
+
+# --- evaluate ---
+
+
+@dataclass(frozen=True)
+class Reader:
+    """Who reads and for which day: the current user, the time of the request and the time zone the client sends to
+    the hub with the same query."""
+
+    user: str
+    now: datetime
+    zone: tzinfo = UTC
+
+
+def _instant(value: Any, reader: Reader) -> datetime:
+    """The instant of a resolved time value that is no day."""
+    if isinstance(value, str):
+        return datetime.fromisoformat(value)
+    if "duration" in value:
+        return querydays.shifted(reader.now, reader.zone, _parsed_duration(value))
+    moved = (
+        querydays.shifted(reader.now, reader.zone, _parsed_duration(value["args"][0])) if value["args"] else reader.now
+    )
+    name = value["fn"]
+    if name == "now":
+        return moved
+    unit = querydays.DAY if name.endswith("Day") else querydays.WEEK
+    return (querydays.start_of if name.startswith("start") else querydays.end_of)(unit, moved, reader.zone)
+
+
+def _parsed_duration(value: Mapping[str, Any]) -> tuple[int, str]:
+    """The duration of a resolved value (its form was checked when the tree was resolved)."""
+    return cast(tuple[int, str], querydays.parse_duration(value["duration"]))
+
+
+def _is_day(value: Any) -> bool:
+    return isinstance(value, str) and querydays.parse_day(value) is not None
+
+
+_COMPARE: Mapping[str, Callable[[Any, Any], bool]] = {
+    EQ: lambda held, wanted: held == wanted,
+    NE: lambda held, wanted: held != wanted,
+    LT: lambda held, wanted: held < wanted,
+    LE: lambda held, wanted: held <= wanted,
+    GT: lambda held, wanted: held > wanted,
+    GE: lambda held, wanted: held >= wanted,
+}
+
+
+def _time_matches(held: datetime, op: str, value: Any, reader: Reader) -> bool:
+    """A time against a day of the reader (a range of instants) or against an instant - the hub's rule."""
+    day = querydays.parse_day(value) if isinstance(value, str) else None
+    if day is None:
+        return _COMPARE[op](held, _instant(value, reader))
+    first = querydays.day_start(day, reader.zone)
+    after = querydays.day_start(day + timedelta(days=1), reader.zone)
+    inside = first <= held < after
+    return {EQ: inside, NE: not inside, LT: held < first, LE: held < after, GT: held >= after, GE: held >= first}[op]
+
+
+def accepted_codes(codes: Sequence[str], op: str, named: Sequence[str]) -> list[str]:
+    """The codes a clause accepts: the named ones, the others, or those on one side of the named one."""
+    if op in (EQ, IN):
+        return [code for code in codes if code in named]
+    if op in (NE, NOT_IN):
+        return [code for code in codes if code not in named]
+    at = codes.index(named[0])
+    return [code for index, code in enumerate(codes) if _COMPARE[op](index, at)]
+
+
+def _held(row: Mapping[str, Any], path: str) -> Any:
+    found: Any = row
+    for key in path.split("."):
+        found = found.get(key) if isinstance(found, dict) else None
+    return found
+
+
+def _values(leaf: Mapping[str, Any]) -> list[Any]:
+    return list(leaf["values"]) if "values" in leaf else [leaf["value"]]
+
+
+def _hub_matches(leaf: Mapping[str, Any], row: Mapping[str, Any], reader: Reader) -> bool:
+    entry, op = FIELDS[leaf["field"]], leaf["op"]
+    held = _held(row, str(entry.row))
+    if op in (EMPTY, NOT_EMPTY):
+        return (held is None) == (op == EMPTY)
+    return bool(held is not None and _held_matches(entry, held, leaf, row, reader))
+
+
+def _held_matches(entry: Field, held: Any, leaf: Mapping[str, Any], row: Mapping[str, Any], reader: Reader) -> bool:
+    """A clause of a hub field against the value the row holds."""
+    op, wanted = leaf["op"], _values(leaf)
+    if entry.kind == CODE:
+        return held in accepted_codes(entry.codes, op, wanted)
+    if entry.kind == TIME:
+        return _time_matches(datetime.fromisoformat(held), op, wanted[0], reader)
+    if entry.kind == TASK:
+        named = any(row.get("number") == ref["number"] if isinstance(ref, dict) else held == ref for ref in wanted)
+        return named == (op in (EQ, IN))
+    plain = [reader.user if isinstance(value, dict) else value for value in wanted]
+    if op in (IN, NOT_IN):
+        return (held in plain) == (op == IN)
+    return bool(_COMPARE[op](held, plain[0]))
+
+
+def _text_matches(held: Sequence[str], op: str, wanted: Sequence[str]) -> bool:
+    """Texts against a clause: `~` contains (the search form), `=` equals in any case; several held texts (the
+    field `text`: title and description) match when one of them does."""
+    if op in (LIKE, UNLIKE):
+        found = any(searched(wanted[0]) in searched(text) for text in held)
+        return found == (op == LIKE)
+    found = any(folded(text) == folded(item) for text in held for item in wanted)
+    return found == (op in (EQ, IN))
+
+
+def _set_matches(held: Sequence[Any], op: str, wanted: Sequence[Any]) -> bool:
+    """A set of IDs (labels, options) against a clause: `=` and `IN` one of the named is held, `!=` and `NOT IN`
+    none of them is."""
+    return bool(set(held) & set(wanted)) == (op in (EQ, IN))
+
+
+def _day_of(value: Any, reader: Reader) -> str:
+    """The calendar day a resolved date value names for the reader."""
+    return value if _is_day(value) else _instant(value, reader).astimezone(reader.zone).date().isoformat()
+
+
+def _custom_matches(leaf: Mapping[str, Any], sealed: Mapping[str, Any], reader: Reader) -> bool:
+    kind, op = leaf["field"]["type"], leaf["op"]
+    if sealed.get("locked"):
+        return False  # values that cannot be opened pass no clause, not even the question for an empty value
+    held = sealed.get("values", {}).get(leaf["field"]["cf"])
+    missing = held is None or held == []
+    if op in (EMPTY, NOT_EMPTY):
+        return missing == (op == EMPTY)
+    return bool(not missing and _custom_held_matches(kind, held, leaf, reader))
+
+
+def _custom_held_matches(kind: str, held: Any, leaf: Mapping[str, Any], reader: Reader) -> bool:
+    """A clause of a custom field against the value the task holds."""
+    op, wanted = leaf["op"], _values(leaf)
+    if kind in ("single", "multi"):
+        return _set_matches(held if isinstance(held, list) else [held], op, wanted)
+    if kind == "text":
+        return isinstance(held, str) and _text_matches([held], op, wanted)
+    if kind == "date":
+        wanted = [_day_of(value, reader) for value in wanted]
+    if type(held) is not type(wanted[0]):
+        return False
+    if op in (IN, NOT_IN):
+        return (held in wanted) == (op == IN)
+    return bool(_COMPARE[op](held, wanted[0]))
+
+
+def _sealed_texts(entry: Field, sealed: Mapping[str, Any]) -> list[str]:
+    keys = ("title", "description") if entry.row == "text" else (str(entry.row),)
+    return [text for text in (sealed.get(key) for key in keys) if isinstance(text, str) and text]
+
+
+def _client_matches(leaf: Mapping[str, Any], sealed: Mapping[str, Any], reader: Reader) -> bool:
+    if isinstance(leaf["field"], dict):
+        return _custom_matches(leaf, sealed, reader)
+    entry, op = FIELDS[leaf["field"]], leaf["op"]
+    held: Sequence[Any] = list(sealed.get("labels") or []) if entry.kind == LABELS else _sealed_texts(entry, sealed)
+    if op in (EMPTY, NOT_EMPTY):
+        return (not held) == (op == EMPTY)
+    if not held:
+        return False
+    check = _set_matches if entry.kind == LABELS else _text_matches
+    return check(held, op, _values(leaf))
+
+
+def matches(node: Mapping[str, Any] | None, item: Mapping[str, Any], reader: Reader) -> bool:
+    """Whether a row (`{"row", "sealed"}`, module docstring) passes a resolved condition; None passes every row."""
+    if node is None:
+        return True
+    if "and" in node:
+        return all(matches(child, item, reader) for child in node["and"])
+    if "or" in node:
+        return any(matches(child, item, reader) for child in node["or"])
+    if "not" in node:
+        return not matches(node["not"], item, reader)
+    if _is_hub(node):
+        return _hub_matches(node, item["row"], reader)
+    return _client_matches(node, item["sealed"], reader)
+
+
+def _sort_value(written: Any, item: Mapping[str, Any]) -> Any:
+    """The value a row is ordered by: a number, a time text of the API form, the position of a ranked code, or a
+    text in its name form; None when it has none."""
+    if isinstance(written, dict):
+        held = None if item["sealed"].get("locked") else item["sealed"].get("values", {}).get(written["cf"])
+        if written["type"] == "integer":
+            return held if type(held) is int else None
+        if not isinstance(held, str):
+            return None
+        return folded(held) if written["type"] == "text" else held
+    entry = FIELDS[written]
+    if entry.evaluator == CLIENT:
+        held = item["sealed"].get(str(entry.row))
+        return folded(held) if isinstance(held, str) and held else None
+    held = _held(item["row"], str(entry.row))
+    return entry.codes.index(held) if entry.kind == CODE and held in entry.codes else held
+
+
+def sort_rows(items: Sequence[Mapping[str, Any]], order: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The rows in the order of a query, as the hub orders: each field ascending or descending, a row without a
+    value after those with one in either direction, then the task ID descending."""
+    found = sorted(items, key=lambda item: str(item["row"].get("task_id")), reverse=True)
+    for entry in reversed(order):
+        keyed = [(_sort_value(entry["field"], item), item) for item in found]
+        present = [pair for pair in keyed if pair[0] is not None]
+        present.sort(key=lambda pair: pair[0], reverse=entry["dir"] == "desc")
+        found = [item for _value, item in present] + [item for value, item in keyed if value is None]
+    return found

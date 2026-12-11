@@ -123,10 +123,11 @@ KIND_RULES: tuple[KindRule, ...] = (
     KindRule("member.name", "org", (USER,), ORG_ADMIN, {"wg": "empty", "ref": "subject"}),
     # a topic of captured tasks, created by whoever captures (ADR-107 section 3)
     KindRule("topic.profile", "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"}),
-    # the custom fields of a topic, the labels and the saved views of the organization (ADR-455 sections 2, 3, 6)
+    # the custom fields of a topic, the labels and the saved views of the organization (ADR-455 sections 2, 3, 6),
+    # and its saved filters (ADR-906 section 6)
     *(
         KindRule(kind, "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"})
-        for kind in ("topic.fields", "label.profile", "view.profile")
+        for kind in ("topic.fields", "label.profile", "view.profile", "filter.profile")
     ),
     *(
         rule
