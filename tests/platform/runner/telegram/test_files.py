@@ -16,7 +16,7 @@ import httpx
 import pytest
 
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.telegram import bridge, client, inbound, media, receipts, store, texts
+from agent_runner.telegram import bot, bridge, client, inbound, media, receipts, store, texts
 from agent_runner.telegram.bot import Account, Bot
 
 from ..credentials.kit import ALICE
@@ -318,6 +318,22 @@ def test_a_file_of_a_form_telegram_does_not_send_gets_not_fetched(
         assert rig.bot.sent == [(CHAT, texts.ATTACHMENT_NOT_FETCHED)] * 2
         assert delivery.env.files == []
         assert "getFile" not in rig.bot.calls
+        # each settle is logged (the second file of the album without a text of its own), each a reply to its file
+        for update_id in (1, 2, 3):
+            line = f"not_fetched owner={ALICE} update_id={update_id} session_id={MAIN} attempts=1 reason=no_file\n"
+            assert line in rig.env.log()
+        assert [reply["message_id"] for reply in rig.bot.replies if reply] == [1, 3]
+        # in the bot's pause: kept, its hold logged, no settle line until the text went
+        current = await row(rig)
+        nothing = message(4, None, extra={"document": {"file_unique_id": "no-id"}})
+        async with bot.opened(rig.context, ALICE) as (found, telegram):
+            bot.pause_of(rig.context, ALICE, found.bot_id).hold(5)
+            assert await inbound.handle(rig.context, current, found, telegram, nothing) == inbound.WAIT
+            assert f"held owner={ALICE} update_id=4 session_id={MAIN} attempt=1 reason=bot_paused" in rig.env.log()
+            assert "update_id=4 session_id=" + MAIN + " attempts=1 reason=no_file" not in rig.env.log()
+            rig.env.clock.now += 5
+            assert await inbound.handle(rig.context, current, found, telegram, nothing) == inbound.SETTLED
+        assert f"not_fetched owner={ALICE} update_id=4 session_id={MAIN} attempts=2 reason=no_file" in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 

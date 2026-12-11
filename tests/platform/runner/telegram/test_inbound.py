@@ -1092,6 +1092,17 @@ def test_a_text_to_an_ended_session_logs_its_not_running_settle(
         assert rig.bot.replies == [{"message_id": 1, "allow_sending_without_reply": True}]
         line = f"not_running owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason=session_stopped"
         assert line in rig.env.log()
+        # the bot's pause holds when the text is due: kept and logged `bot_paused`, its settle logged once it went
+        current = await row(rig)
+        async with bot.opened(rig.context, ALICE) as (found, client):
+            bot.pause_of(rig.context, ALICE, BOT_ID).hold(5)
+            assert await inbound.handle(rig.context, current, found, client, message(2, "and now?")) == inbound.WAIT
+            assert f"held owner={ALICE} update_id=2 session_id={MAIN} attempt=1 reason=bot_paused" in rig.env.log()
+            assert "not_running owner=" + ALICE + " update_id=2" not in rig.env.log()
+            rig.env.clock.now += 5
+            assert await inbound.handle(rig.context, current, found, client, message(2, "and now?")) == inbound.SETTLED
+        assert rig.env.log().count(f"not_running owner={ALICE} update_id=2 ") == 1
+        assert rig.bot.sent[-1] == (CHAT, texts.NOT_RUNNING)
 
     run(store_dsn, monkeypatch, body)
 

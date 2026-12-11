@@ -657,15 +657,14 @@ async def _answer(item: _Item, text: str, *, owed: str | None = None) -> bool:
     return await _fixed(item, store.ANSWERED, text, unknown=False, owed=owed)
 
 
-async def _final(item: _Item, text: str, reason: str | None = None) -> bool:
+async def _final(item: _Item, text: str, reason: str) -> bool:
     """Settle an update with a fixed text, or with "may not have arrived" once any hand-over of it had an unknown
-    outcome (`item.unknown`): never a text that says it was not delivered for one that may have arrived. With `reason`
-    (an update settled after it waited, was refused or could not be handed over) the settle is logged
-    (`_settled_line`, `_uncertain`)."""
+    outcome (`item.unknown`): never a text that says it was not delivered for one that may have arrived. The settle is
+    logged with `reason` once the update is settled (`_settled_line`, `_uncertain`)."""
     if item.unknown:
         return await _uncertain(item, reason)
     settled = await _answer(item, text)
-    if settled and reason is not None:
+    if settled:
         _settled_line(item, _outcome(text), reason)
     return settled
 
@@ -1263,9 +1262,18 @@ async def _act(item: _Item, bot: Bot) -> bool:
     if action in (HELP, STATUS):
         return await _answer(item, texts.HELP if action == HELP else await _status(item))
     if item.verdict.download is None:  # a file of a form Telegram does not send has nothing to download
-        return await (_once_per_album(item, texts.ATTACHMENT_NOT_FETCHED) if action == FILES else _prompt(item))
+        return await (_no_file(item) if action == FILES else _prompt(item))
     # a voice message, or a picture or a file (ADR-908) handed over as one
     return await _voice_prompt(item, _early(item.verdict))
+
+
+async def _no_file(item: _Item) -> bool:
+    """A file of a form Telegram does not send names nothing to download: "could not be fetched" once per album, its
+    settle logged `not_fetched` with the reason `no_file`."""
+    settled = await _once_per_album(item, texts.ATTACHMENT_NOT_FETCHED)
+    if settled:
+        _settled_line(item, "not_fetched", "no_file")
+    return settled
 
 
 def _early(verdict: Verdict) -> str | None:
