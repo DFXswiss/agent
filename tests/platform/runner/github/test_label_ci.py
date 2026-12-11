@@ -182,11 +182,31 @@ def test_every_write_that_puts_ci_on_an_issue_is_named(name: str) -> None:
         ("PATCH", "/repos/octo-org/hello/%69ssues/5", {"labels": [name]}),
         ("PATCH", "/repos/octo-org/hello/%2569ssues/5", {"labels": [name]}),
         ("PATCH", "/REPOS/octo-org/hello/ISSUES/5", {"labels": [name]}),
+        # the HTTP client removes dot segments before it sends the request
+        ("POST", f"/repos/{REPO}/issues/5/x/../labels", [name]),
+        ("POST", f"/repos/{REPO}/issues/5/./labels", [name]),
+        ("POST", f"/repos/{REPO}/issues/5/x/%2e%2e/labels", [name]),
+        ("PATCH", f"/repos/{REPO}/pulls/../issues/5", {"labels": [name]}),
         ("POST", "/GraphQL", {"query": "mutation { addLabelsToLabelable }"}),
     ]
     for method, path, body in writes:
         assert label_names.adds_ci(method, path, body), (method, path)
         assert label_names.adds_ci(method.lower(), path, body)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"/repos/{REPO}/issues/5/x/../labels",
+        f"/repos/{REPO}/issues/5/./labels",
+        f"/repos/{REPO}/a/b/../../issues/5/labels",
+        f"/repos/{REPO}/issues/5/labels/.",
+        "/../repos/o/r/issues/5",
+    ],
+)
+def test_a_path_is_read_as_the_http_client_sends_it(path: str) -> None:
+    """`web.request` sends with httpx, which removes dot segments: the path judged is the path that goes out."""
+    assert label_names.normal_path(path) == httpx.Request("POST", f"https://api.github.com{path}").url.path.rstrip("/")
 
 
 def test_other_labels_removals_and_reads_are_not_named() -> None:
@@ -665,6 +685,7 @@ def test_the_double_answers_the_permission_of_an_account(github: Double) -> None
         ({"url": "not a url"}, False),
         ({"url": f"{BY_ID}/labels", "method": "POST", "body": '["ci"]'}, True),
         ({"url": BY_ID, "method": "PATCH", "body": '{"labels":["ci"]}'}, True),
+        ({"url": f"{ISSUE_URL}/x/../labels", "method": "POST", "body": '["ci"]'}, True),
         ({"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '["CI"]'}, False),
         (
             {"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '{"labels":["CI"]}'},

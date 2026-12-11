@@ -12,7 +12,8 @@ module only tells what a request is, so the runner can name it to the hub (`labe
   on every issue that carries the label), and every GraphQL mutation that names a label (label IDs are opaque); a
   repository may be named `/repos/{owner}/{repo}` or `/repositories/{id}` (GitHub serves both), the paths may carry the
   prefix of a GitHub Enterprise or Gitea API (`/api/v3`, `/api/v1`), and they are compared without case, with percent
-  escapes decoded and runs of slashes as one (`normal_path`). Removing a label is none.
+  escapes decoded, runs of slashes as one and dot segments removed, as the request reaches the server
+  (`normal_path`). Removing a label is none.
 - `adds_ci_text(method, path, text)`: the same for a body given as text (`web.request`): JSON is judged as JSON; a
   body that is no JSON counts as naming `ci` wherever the word `ci` stands in it, and as a GraphQL query by its text.
 """
@@ -20,6 +21,7 @@ module only tells what a request is, so the runner can name it to the hub (`labe
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 from collections.abc import Mapping
 from urllib.parse import unquote
@@ -37,14 +39,16 @@ _SLASHES = re.compile(r"/{2,}")
 
 
 def normal_path(path: str) -> str:
-    """The path as a server reads it: percent escapes decoded (repeatedly, so a double escape does not hide a name)
-    and runs of slashes as one."""
+    """The path as it reaches the server: percent escapes decoded (repeatedly, so a double escape does not hide a
+    name), runs of slashes as one and the dot segments `.` and `..` removed."""
     for _ in range(3):
         decoded = unquote(path)
         if decoded == path:
             break
         path = decoded
-    return _SLASHES.sub("/", path)
+    merged = _SLASHES.sub("/", path)
+    # the dot segments, removed as the HTTP client removes them before it sends the request (RFC 3986 5.2.4)
+    return posixpath.normpath(merged) if merged else merged
 
 
 _MUTATION = re.compile(r"\bmutation\b")
