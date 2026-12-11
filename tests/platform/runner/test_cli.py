@@ -1015,8 +1015,6 @@ def test_uninstall_as_root_delegates_to_the_runner_account(
                 "/usr/bin/env",
                 "-i",
                 "AGENT_RUNNER_HOME=/srv/runner",
-                # the plist names no `HOME`: the runner account's, which `env -i` would drop (2026-12-10)
-                f"HOME={captured.host.account('runner').home}",
                 "PATH=/usr/bin",
                 sys.executable,
                 "-m",
@@ -1028,25 +1026,6 @@ def test_uninstall_as_root_delegates_to_the_runner_account(
     ]
     assert captured.stdout.getvalue() == "runner.uninstall service=removed user=runner identity=kept\n"
     assert "runner.uninstall_step runner.uninstall service=absent" in captured.stderr.getvalue()
-
-
-def test_uninstall_as_root_keeps_the_plists_home_and_needs_a_known_account(
-    make_host: Callable[..., Any], env_for: Callable[..., dict[str, str]], runner_home: Path, fake_tools: Any
-) -> None:
-    env = env_for(runner_home)
-    captured = make_host(env, geteuid=lambda: 0)
-    plist = runner_home / "swiss.dfx.agent-runner.plist"
-    installed_plist(plist, env={"AGENT_RUNNER_HOME": "/srv/runner", "HOME": "/var/runner-home", "PATH": "/usr/bin"})
-    fake_tools.answers["sudo"] = [(0, "", "")]
-    assert run_cli(["uninstall"], captured.host) == 0
-    assert [arg for arg in fake_tools.calls[-1][1] if arg.startswith("HOME=")] == ["HOME=/var/runner-home"]
-    # an account the system does not know: nothing is removed
-    fake_tools.calls.clear()
-    installed_plist(plist, user="ghost")
-    assert run_cli(["uninstall"], captured.host) == 1
-    assert captured.stderr.getvalue().endswith("runner.error code=service_user_invalid\n")
-    assert fake_tools.calls == []
-    assert plist.exists()
 
 
 def test_uninstall_as_root_failure_of_the_account_step(

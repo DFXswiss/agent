@@ -18,8 +18,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 - Runs as an unprivileged dedicated OS user that owns the Lima instances (`$LIMA_HOME` default of that user).
 - Service: system LaunchDaemon `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner
   user>`, `RunAtLoad`, `KeepAlive`, `ProcessType=Interactive`, `EnvironmentVariables {AGENT_RUNNER_HOME, PATH, HOME}`
-  (`HOME`: the runner account's home, so a command run with exactly this environment, `env -i`, finds `~/.lima`; the
-  release script and `uninstall` as root add it for a plist written before 2026-12-10),
+  (`HOME`: the runner account's home, so a command run with exactly this environment, `env -i`, finds `~/.lima`),
   logs to `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Chosen over a LaunchAgent because execution devices are
   headless servers without a GUI login. `agent-runner service install|uninstall` writes/removes the plist and
   runs `launchctl bootout`/`bootstrap system` (requires `sudo`); under pytest the plist is written into the test

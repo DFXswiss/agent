@@ -104,8 +104,7 @@ Small decisions of the runner-core package (05-runner.md §1.1–§1.4, 02-data-
 26. `uninstall` needs root for the LaunchDaemon but the runner account for the store and the VMs (PostgreSQL refuses
     root; Lima state belongs to the account). As root it reads `UserName` and `EnvironmentVariables` from the
     installed plist, unloads and removes the service and runs `sudo -u <account> -H -- /usr/bin/env -i <plist env>
-    <python> -m agent_runner uninstall [--keep-identity]` (plus the account's `HOME` when the plist names none, a plist
-    written before 2026-12-10; an account the system does not know is `service_user_invalid` before anything goes); the account step's output is relayed to stderr as
+    <python> -m agent_runner uninstall [--keep-identity]`; the account step's output is relayed to stderr as
     `runner.uninstall_step …`, a failure is `uninstall_failed runner_account`; without a valid plist it refuses
     (`uninstall_as_root`). As the runner account it refuses while the system plist exists (`service_installed`),
     otherwise runs the cleaners with the store running, then deletes the store and the runner data (`pg`, `golden`,
