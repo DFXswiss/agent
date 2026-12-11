@@ -316,7 +316,8 @@ provisional) until the person's own name replaces it, which happens by itself wh
 name with `org member-name`. An admitted account's open invitation is closed by `org admit` itself.
 
 Leave the choice of a device to the platform: a customer orders compute, never a certain device (rules E-78 and E-79
-of the platform; the commands that still choose one will go).
+of the platform). The commands and options below that still choose a device (`wg placement --device`, `--device` and
+`--vm` of a task) will go: use one only when your user asks for exactly that.
 
 A device given to the whole organization runs tasks of every workgroup, also of later ones, and therefore holds
 the keys of all of them: it can read their tasks, chats and whiteboards and the credentials of their members. Give a
