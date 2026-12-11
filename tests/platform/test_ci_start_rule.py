@@ -49,7 +49,7 @@ CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
 CONTROL_PINS = {
-    "a38-guard.yml": "78de8a23a2f40f1e38043d671712bb3177727f1f8871ee3d3b358ab42d472f0f",
+    "a38-guard.yml": "17ee6153a21a3d6c4ceab854ac69d0239b01d37fd4bcaa66b3703bcff07428bd",
     "a38-pr-event.yml": "1126c3080e67e9ada7668ab31f258ebfaaff6f55ee535cc30e66cb6f9b692117",
     "auto-release-pr.yaml": "13bc03d7de1ec3e827c324588ae5da6dd31eede6a76f787bd19ac3efbb95d72b",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
@@ -75,7 +75,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-web.yml": "3ea44c1ca67cf78f6c5b1a5f287bcf9fab165be2925c3c383522ff6bd75c2ee1",
     f"{WF}ci-cancel-platform-web-e2e.yml": "686e1ebc0e176c2e19684c5eccb9322b53c542bbc804b6981572561ed2563de7",
     f"{WF}ci-cancel-test.yml": "d6d32b64777022e69e05e7eb7346ad4829e1adb16cf4f5d36e390f6a3f6d9c4d",
-    f"{WF}a38-guard.yml": "2d818c4c0c59ead607dc34da5f250a532d5c98f6548e93f388ebf286cb41012f",
+    f"{WF}a38-guard.yml": "bd94e0d69282b88cad5171061d3394dca56b0cfc3c671f044abbe84375a5c2d6",
     f"{WF}a38-pr-event.yml": "93082c67ca73ba5a6a167d873556ade5692cefda814177c1f81bc65ba0a87e36",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
