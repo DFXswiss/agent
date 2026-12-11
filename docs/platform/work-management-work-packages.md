@@ -66,14 +66,14 @@ brackets, and no package carries anything its kind does not name.
 | WM-16a | hub | Watchers; the new notification kinds with a person's preferences; mentions named to the hub. | §9 |
 | WM-16b | hub | Time logging with voided and replaced logs; the original and remaining estimate; the sums of a task and its children. | §9 |
 | WM-17 | web | Watchers, the sentences and preferences of the notifications of WM-16a, the mention picker, time tracking and estimates on the task page. | §9, §10 |
-| WM-18 | web | Navigation: the list of topics, the shell of an open topic's views in the sidebar, the header search and "Create" with the capture form's type and parent. | §10 |
-| WM-19 | web | Configuration pages: a topic's settings (workflow, types, key, boards with their quick filters), the workflow editor, the resolutions and the issue types of the organization. | §1, §2, §3, §10 |
+| WM-18 | web | Navigation: the list of topics, the shell of an open topic's views in the sidebar, the header search and "Create" with the capture form's type and parent. | §10, §2 |
+| WM-19 | web | Configuration pages: a topic's settings (workflow, types, key, boards with their quick filters and the unit they count in), the workflow editor, the resolutions and the issue types of the organization. | §1, §2, §3, §4, §10 |
 | WM-20 | web | The status board with drag and drop, swimlanes, WIP marks, quick filters and its sub-pages. | §3, §10 |
 | WM-21 | web | Backlog and sprints: planning by drag and drop, creating, starting and completing a sprint, the sprint choice and sprint health of the board, sprint and points on the task page and in "Create". | §4, §10 |
 | WM-22 | web | The timeline with bars, arrows, zoom and editing; start and due date on the task page and in "Create". | §5, §10 |
 | WM-23 | web, hub (one setting of the person, with its command), agent tool (bulk edit) | Keyboard shortcuts with their central switch, the command palette, bulk edit in the web client and in the agent tool. | §10 |
 | WM-24 | web, contracts (one sealed kind), agent tool (dashboards) | Dashboards and gadgets in the web client and the agent tool, with the sealed kind that holds a dashboard; the label of the Home link to the task overview. | §7 |
-| WM-25 | web, agent tool (list, history, import) | Tickets keep working: the existing table, its groups and filters, the history and the import know the new fields, in the web client and the agent tool. | §1–§5, §9 |
+| WM-25 | web, agent tool (list, history, import) | Tickets keep working: the existing table, its groups and filters, the history and the import know the new fields, in the web client and the agent tool. | Context (the statements of ADR-455 it changes), §12 (invariant 7) |
 | WM-26 | acceptance | The end-to-end flows of section 6, the final screenshots, rule E-76 and its documents marked built. | all |
 
 ## 3. Dependencies
@@ -135,6 +135,7 @@ A package depends on another when it cannot be built or tested without what the 
 | | WM-11 | a quick filter is edited as a query |
 | | WM-18 | the navigation |
 | WM-20 | WM-05 | the computed board |
+| | WM-06 | the card and its drag and drop |
 | | WM-08 | a card opens the task page and uses its status menu |
 | | WM-11 | quick filters are resolved and split by the web's query module |
 | | WM-18, WM-19 | the navigation; the board links to its configuration |
@@ -187,7 +188,7 @@ Only functions that two packages could both claim; everything else belongs to th
 | The label of the existing situation board, so that "Board" names one thing | WM-20, when the status board exists |
 | Sprint health | computed by WM-07; shown on the board by WM-21, its one place; a gadget of WM-24 links there |
 | The unit a board counts in (points, time, tasks) | WM-07, with the points, as part of the board's configuration that WM-05 built; edited on the configuration pages of WM-19 |
-| The time zone of a request (ADR-906 §12, invariant 15) | WM-10 builds it at the hub for the routes that take a query, resolves the functions of the reader's day with it and sends the machine's zone from the agent tool's search; WM-11 sends it from the web's query field; WM-09 extends the same parameter to the per-reader object and puts it into the web's shared read (WM-06's) in the same change – not earlier, because the hub refuses a query parameter a route does not declare (`check_query` of `src/agent_hub/http/pipeline.py`); a later hub package that answers a day-dependent figure declares the same parameter on its routes |
+| The time zone of a request (ADR-906 §12, invariant 15) | WM-10 builds it at the hub for the routes that take a query, resolves the functions of the reader's day with it and sends the machine's zone from the agent tool's search; WM-11 sends it from the web's query field; WM-09 extends the same parameter to the per-reader object and puts it into the web's shared read (WM-06's) in the same change – not earlier, because the hub refuses a query parameter a route does not declare (`check_query` of `src/agent_hub/http/pipeline.py`); a later hub package that answers a day-dependent figure (WM-12 for the reports) declares the same parameter on its routes, and the web package of the page that shows the figure (WM-13) sends it |
 | The label of the Home link to the task overview, once "Dashboards" names the pages of gadgets | WM-24 |
 | The sentence of a notification kind in the web client | WM-17 for the kinds of WM-16a; WM-21 for a sprint's start and end; WM-22 for a due day; WM-15 for an offer and a rule's notice |
 | The detail column of the task page | WM-08 builds it; WM-17 adds watchers and time, WM-21 sprint and points, WM-22 the dates, WM-15 the offer |

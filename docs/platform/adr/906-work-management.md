@@ -112,10 +112,12 @@ task without a topic, uses the built-in default workflow.
 - **The hub's own status changes always apply.** The first prompt of a captured task, a close and a reopening follow
   facts that have happened; they move the task to the default status of the target category without a transition
   or condition check (open decision D-906-10 for the close paths).
-- **Changing configuration never leaves a task without a valid status.** When an admin archives a status or gives a
-  topic another workflow, the admin names for each status concerned a status of the same category, and the hub moves
-  every task concerned (the container rule of invariant 1); a task's category never changes by configuration. A rule
-  or a board that names a status which then goes is handled in the same change and never becomes silently different.
+- **Changing configuration never leaves a task without a valid status.** Which status takes over the tasks of a
+  status that goes is part of the workflow's configuration: whoever may configure the workflow (D-906-2) names, when
+  archiving a status or giving a topic another workflow, the status of the same category that takes over, and where
+  none is named the default status of that category does. The hub then moves every task concerned to it (the
+  container rule of invariant 1); a task's category never changes by configuration. A rule or a board that names a
+  status which then goes is handled in the same change and never becomes silently different.
 
 **Where each datum lives.**
 
@@ -160,7 +162,8 @@ their routes, commands and options, tests.
   answered, so it is stored nowhere and cannot fall out of step. An epic has a colour from the label colours of
   ADR-455, shown on its children's cards.
 - **Keys per topic: a sealed prefix and a hub number.** The key of a task is `<prefix>-<number>`. The number is
-  the hub's, counted per topic from the moment an admin starts the keys of the topic; it is never reused and never
+  the hub's, counted per topic from the moment the keys of the topic are started (configuration, D-906-2); it is
+  never reused and never
   given to another task. A task moved to another topic gets a key there, and **its former key keeps resolving to
   it for good**. The prefix abbreviates a sealed topic name and is therefore sealed itself; a renamed prefix keeps
   its former prefixes, so old keys in old texts still resolve. A task without a key shows its handle `#<number>`
@@ -234,7 +237,8 @@ board:* backlog, sprint and board would disagree. *A rank per workgroup:* a boar
 and could not store the order a person sets across them. *A rank computed by a client:* against E-58. *WIP limits
 that refuse:* a second, hidden workflow rule per board.
 
-Settled by the package WM-05 in its own pull request (the board page by WM-20, its configuration by WM-19): routes
+Settled by the package WM-05 in its own pull request (the board page by WM-20, its configuration by WM-19, the card
+and its drag and drop by WM-06): routes
 and their fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and
 their routes, commands and options, tests.
 
@@ -352,14 +356,17 @@ the shared vectors of WM-10.
   workgroup, the agent's situation – is evaluated by the **hub**, as a filter of the existing task list and of the
   existing counters. A predicate over a sealed value – title, description, label, repository, a custom field – is
   evaluated by the **client** over the rows the hub answers, with the bounded scan of ADR-086 and its count of
-  searched tasks. The client splits a query into the two parts; a query whose parts cannot be split that way is
-  evaluated by the client over the scan.
+  searched tasks. The client splits a query into the two parts: the hub part goes to the hub, and the client part
+  is evaluated by the client. A query that cannot be split that way has no hub part: the client evaluates every
+  predicate of it over the scan, those over a value the hub holds included, which stands in clear in the rows.
 - **Names never reach the hub.** A name in a query (a status, a sprint, a person, a topic) is resolved by the client
   to its ID through the sealed profiles; the hub receives a tree of IDs and codes and never the query text.
 - **Functions** resolve against the reader (the current user, what the reader watches, the reader's day and week)
   or against stored state (the open, planned and closed sprints, the children of a task, the tasks linked to one).
   A function of the reader's day is resolved for the time zone the request names (invariant 15): by the hub in the
-  hub part, and by the client, for the same zone, only in a predicate over a sealed value. The web client names the
+  hub part, and by the client inside the part of a query the client evaluates – the client part of a split query
+  and every predicate of a query that cannot be split –, always for the same time zone it sends to the hub. The web
+  client names the
   reader's zone and the agent tool the zone of the machine it runs on, as it does for the dates of ADR-455.
 - **One grammar and one shared set of vectors** for the web client and the agent tool: both implement parser,
   resolver and splitter and are tested against the same vector files, as the crypto vectors are. A package that
@@ -442,24 +449,25 @@ indexes, bounds, pages and their routes, commands and options, tests.
 
 **Decision.**
 
-- **A rule is trigger → conditions → actions, in codes and IDs, and the hub runs it.** A rule belongs to a topic or
-  to the whole organization. Triggers, conditions and actions come from closed catalogs: a task created, a status
-  or a field changed, all children done, a pull request of the task opened or merged, a due day reached (the UTC
-  day, invariant 15); conditions
-  over hub values; actions that move a task through its workflow, assign it, set a field, add a watcher, notify, or
-  offer to start an agent. The three rules the order names – all sub-tasks done moves the parent to done, a merged
-  pull request moves its task to done, a task in progress without an agent gets the offer – are ready to save.
+- **A rule is trigger → conditions → actions, in codes and IDs, and the hub runs it.** A rule belongs to a topic or to
+  the whole organization. Triggers, conditions and actions come from closed catalogs: a task created, a status or a
+  field changed, all children done, a pull request of the task opened or merged, a due day reached (the UTC day,
+  invariant 15); conditions over hub values; actions that move a task through its workflow, assign it, set a field,
+  add a watcher, notify, or offer to start an agent. The three rules the order names – all sub-tasks done moves the
+  parent to done, a merged pull request moves its task to done, a task in progress without an agent gets the offer –
+  are ready to save.
 - **A rule names no task** (section 12; open decision D-906-9): every member reads the rules.
 - **A condition is the hub part of a query** (section 6), judged on the task of the trigger. **A rule has no
   reader:** a function that resolves against a reader – the current user, what the reader watches, the reader's day
   – is not allowed in a rule; a function that resolves against stored state is.
 - **The actor of a trigger** is who caused the change, and a rule may use it in a condition and as the person an
-  action assigns. For a change by a person it is that person. A change the hub made itself – its own status paths,
-  a pull request reported to it, a due day – and a change made by an agent, or by a device carrying out an agent's
-  operation, have no person as their actor: a condition that asks for a person is false, and an action that names
-  the actor does nothing. The person named with an agent's act stays attribution in the audit and gives a rule
-  nothing ([E-72](../KONZEPT.md#e-72), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)). For a change made
-  by a rule the actor is that rule, never a person.
+  action assigns. It is a value of the trigger's context that WM-14 adds to the conditions of a rule, not a function
+  of the query language of section 6. For a change by a person it is that person. A change the hub made itself – its
+  own status paths, a pull request reported to it, a due day – and a change made by an agent, or by a device carrying
+  out an agent's operation, have no person as their actor: a condition that asks for a person is false, and an action
+  that names the actor does nothing. The person named with an agent's act stays attribution in the audit and gives a
+  rule nothing ([E-72](../KONZEPT.md#e-72), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)). For a change
+  made by a rule the actor is that rule, never a person.
 - **A rule acts with the rights of the admin who last saved it** and changes nothing that admin may not write (open
   decision D-906-7). Every change a rule makes goes through the same hub functions a person's change goes through
   and is an audit row of the changed task that names the rule and the run.
@@ -503,7 +511,8 @@ options, tests.
 **Decision.**
 
 - **Watchers.** A person watches a task by choice, and the creator, each assignee and each mentioned person watch
-  it from that moment. Watchers are notified of the task's changes.
+  it from that moment – each only while that person reads the task (invariant 2). Watchers are notified of the
+  task's changes.
 - **Notifications stay content-free:** a recipient, a kind and IDs, as today; the client composes the sentence. New
   kinds tell of an assignment, a status change, another change of a ticket, a mention, a due day (the UTC day,
   invariant 15), a sprint's start and end, an offer of a rule. The hub writes one only for a recipient who reads the
@@ -584,7 +593,7 @@ are not used.
 Nothing else of this section is stored.
 
 **Compatible.** Every existing address, page and control keeps working; the existing capture buttons open the same
-form. The light theme stays the default look.
+form. The light look is unchanged; a person who has chosen nothing gets the theme of their system.
 
 **Archived, not deleted.** Nothing of this section removes data.
 
@@ -653,18 +662,23 @@ one records the exception and its reason in its amendment of this ADR.
    planning nor a rule may widen it. **The container rule:** an act on a container – a status archived, a topic
    given another workflow, a sprint completed or archived, a board archived or changed to Kanban – that would leave
    tasks in a place that no longer takes them moves all those tasks, as an integrity change of the hub: also the
-   tasks the acting person may not write or cannot read. Such a move always goes to the neutral place of its kind of
-   container – the backlog for a sprint, the default status of the same category for an archived status, the mapped
-   or default status for another workflow – and never to a place the acting person picks for tasks that person may
-   not write. Each move is kept and audited on its task, with the act's actor and marked as the hub's consequence of
-   that act. *Why:* an admin of the organization without explicit
-   access only reads a workgroup (`wg_access` of `src/agent_hub/log/state.py:222`,
+   tasks the acting person may not write or cannot read. Where the tasks go is decided by the kind of container. For
+   a status that goes, the target is part of the workflow's configuration (section 1): the status that takes over,
+   named by whoever may configure the workflow, else the default status of the same category; that is configuration
+   of the container, not planning of tasks. For a sprint or a board, no person places tasks they may not write into
+   a sprint or other planning container of their choice: on completing or archiving a sprint and on archiving a
+   board or changing it to Kanban such tasks go to the backlog. Each move is kept and audited on its task, with the
+   act's actor and marked as the hub's consequence of that act. *Why:* an admin of the organization without
+   explicit access only reads a workgroup (`wg_access` of `src/agent_hub/log/state.py:222`,
    [ADR-058](058-admins-read-every-workgroup.md)), and a task left in an archived status or in a sprint that is
    closed would stand in no workflow and appear in no backlog.
 2. **Nothing reveals a task to a person who cannot read it.** No list, count, figure, refusal or notification tells
    of such a task, and a request that names one is answered like one that names none; the answer and the pages of
    an act under the container rule show the acting person no count and no ID of such tasks. *Why:* reading is a
-   right on the workgroup; a board, a sprint and a rule span workgroups.
+   right on the workgroup; a board, a sprint and a rule span workgroups. Two exceptions are decided here, each
+   telling one bare fact and no ID, count or content: a bound counted over a whole container – the capacity of a
+   sprint (section 4) – says that it is reached, because a bound per reader would be no bound; and a running
+   number – a key, like the existing `#<number>` – tells that other tasks were numbered before it.
 3. **A tree lives in one workgroup, and a task's workgroup never changes.** A parent, its children and their epic
    are tasks of one workgroup. *Why:* whoever reads or writes a task then reads or writes its whole tree, so
    invariants 1 and 2 hold for every figure and act of a hierarchy without an exception. On the base the workgroup
@@ -701,8 +715,8 @@ one records the exception and its reason in its amendment of this ADR.
     report – is computed by the hub for the time zone the reader's request names, an IANA name, and for UTC when
     the request names none. Everything the hub does without a reader – the trigger and the notification of a due
     day, the day bounds of a sprint in stored data – uses the UTC day. No client computes a day-dependent state, with
-    one exception: inside the client part of a query, a predicate over a sealed value, the client evaluates a
-    function of the reader's day, for the same time zone it sends to the hub (D-906-11, case 1).
+    one exception: inside the part of a query the client evaluates, the client evaluates a function of the reader's
+    day, for the same time zone it sends to the hub (section 6; D-906-11, case 1).
     *Why:* a day is a figure like any other (invariant 7), and a job has no reader whose day it could take.
 
 ## 13. Reused and added
@@ -812,18 +826,18 @@ Each has a recommendation; the packages build by it until the owner decides othe
   no longer book its task as done.
 - **D-906-11 – What a client forms itself over sealed values.** The owner rule "The frontend shows what the database
   holds" asks that a case which only a change of what is stored sealed could fix is named for the owner. There are
-  five, in each of which the value is sealed, so the hub can neither filter, sort, group nor count by it: (1) the
-  bounded scan with its count of searched tasks, for a query with a client part – in which the client also
-  evaluates a function of the reader's day (invariant 15) –, a title search and a picker over titles – as the task
-  overview does today; (2) a sort or a search by a sealed value – a title, a label, a custom
-  field, the sealed name of an object; (3) a pie gadget grouped by a sealed field; (4) the count of a table group
-  by a label or a custom field, and of every group while a filter over a sealed value is active (ADR-455 §5a);
-  (5) lists that exist only as sealed objects – dashboards and saved filters –, which the client orders and counts,
-  the "removed" mark being inside the sealed body. Everything else is a hub answer (invariant 7). (a) Keep the five;
-  (b) show no client number and offer no client sort; (c) store the values in plaintext. *Recommendation:* (a):
-  each number says how far the client searched or how many sealed objects it opened and never stands for a figure
-  of the hub; the base has the first, second and fourth today, and (c) weakens the encryption design, which the
-  rule itself excludes.
+  five, in each of which a value is sealed, so the hub can neither filter, sort, group nor count by it: (1) the
+  bounded scan with its count of searched tasks, for the part of a query the client evaluates – inside the part of a
+  query the client evaluates, the client also evaluates a function of the reader's day (invariant 15) –, a title
+  search and a picker over titles – as the task overview does today; (2) a sort or a search by a sealed value – a
+  title, a label, a custom field, the sealed name of an object; (3) a pie gadget grouped by a sealed field; (4) the
+  count of a table group by a label or a custom field, and of every group while a filter over a sealed value is active
+  (ADR-455 §5a); (5) lists that exist only as sealed objects – dashboards and saved filters –, which the client orders
+  and counts, the "removed" mark being inside the sealed body. Everything else is a hub answer (invariant 7). (a) Keep
+  the five; (b) show no client number and offer no client sort; (c) store the values in plaintext. *Recommendation:*
+  (a): each number says how far the client searched or how many sealed objects it opened and never stands for a figure
+  of the hub; the base has the first, second and fourth today, and (c) weakens the encryption design, which the rule
+  itself excludes.
 
 ## Consequences
 

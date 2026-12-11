@@ -2480,8 +2480,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Eintrag entfernt.
 - **Wortlaut:** Auszug aus dem Auftrag (englisch, in der Reihenfolge des Auftrags; jede Auslassung ist mit „[…]“
   gekennzeichnet, siehe [Kürzungen](#d-kuerzungen)): „[…] New features ship behind feature switches in the versioned
-  config files: on in develop, off in staging and production […]. […] Anyone who knows Jira must find their way
-  around agent.dfx.swiss at once: the same
+  config files: on in develop, off in staging and production (skill `entwicklungs-und-freigabeworkflow`). […]
+  Anyone who knows Jira must find their way around agent.dfx.swiss at once: the same
   concepts, the same places, the same flows, with an agent that can execute any ticket as the extra. It must also
   look good: a clean, modern, consistent design that fits the existing design system of the web client, works in
   light and dark mode and on a phone. […] Build on that; do not duplicate it. […] 1. Status board with drag and drop.
@@ -2686,7 +2686,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags. Nicht wiedergegeben ist
   die Auszeichnung des Auftrags (Überschriften, Fettdruck, Aufzählungszeichen). Ausgelassen sind, Teil für Teil:
   der Titel und der Teil über die Rolle des beauftragten Agenten ganz; vom Teil „Repository and rules“ alles ausser
-  dem Satz zu den Schaltern, und in diesem Satz die Klammer mit dem Namen einer Team-Anleitung (ausgelassen sind
+  dem Satz zu den Schaltern (ausgelassen sind
   Repository und Basis-Branch, die zu lesenden Dokumente und Anleitungen, die Aufzählung der Regeln des
   Auftraggebers – der Hub löscht nicht, ruhige Seiten, vollständige Testabdeckung mit echtem PostgreSQL,
   Migrationen, die CI-Startregel – und der Auftrag, ADRs und Spezifikationen zu schreiben); vom Teil „Goal“ der
@@ -2705,8 +2705,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   „Working rules for every package“ ganz; vom Teil „Acceptance“ alles ausser dem letzten Satz (ausgelassen sind der
   erste Punkt – alle sechs Punkte umgesetzt, getestet, dokumentiert, in Web, CLI und API erreichbar und durch beide
   Reviews – und der zweite – die Abläufe, die ein Jira-Nutzer ohne Erklärung kann, mit ihrem Nachweis durch
-  End-to-End-Tests und Screenshots); der Teil „Report“ ganz. Ausser dem Namen der Team-Anleitung ist kein Name, keine Adresse, kein
-  Konto und keine Person gekürzt.
+  End-to-End-Tests und Screenshots); der Teil „Report“ ganz. Keine Auslassung verbirgt einen Namen, eine Adresse, ein Konto
+  oder eine Person: Was hier als ausgelassen genannt ist, fehlt, weil das Zitat ein Auszug ist.
 
 <a id="d-offen"></a>
 
