@@ -2479,8 +2479,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (offener Entscheid D-906-6 in [ADR-906](adr/906-work-management.md) Abschnitt 14); lehnt er ihn ab, wird der
   Eintrag entfernt.
 - **Wortlaut:** Auszug aus dem Auftrag (englisch, in der Reihenfolge des Auftrags; jede Auslassung ist mit „[…]“
-  gekennzeichnet, siehe [Kürzungen](#d-kuerzungen)): „[…] Anyone who knows Jira must find their way around
-  agent.dfx.swiss at once: the same
+  gekennzeichnet, siehe [Kürzungen](#d-kuerzungen)): „[…] New features ship behind feature switches in the versioned
+  config files: on in develop, off in staging and production […]. […] Anyone who knows Jira must find their way
+  around agent.dfx.swiss at once: the same
   concepts, the same places, the same flows, with an agent that can execute any ticket as the extra. It must also
   look good: a clean, modern, consistent design that fits the existing design system of the web client, works in
   light and dark mode and on a phone. […] Build on that; do not duplicate it. […] 1. Status board with drag and drop.
@@ -2501,15 +2502,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   plus keyboard shortcuts as in Jira […]; CLI (`agent-platform`) and API parity for every new function. […] left
   sidebar with the topic (project) and its views (Backlog, Board, Timeline, Reports, Settings) […] Do not
   copy Atlassian's brand: no name "Jira", no Atlassian logo, icons or the Atlassian Sans font, no copied artwork.
-  […] new features ship behind feature switches in the versioned config files: on in develop, off in staging and
-  production; […] existing tasks, views and imports keep working; no data is deleted.“
+  […] Existing tasks, views and imports keep working; no data is deleted. […]“
 - **Bezug:** ergänzt [E-41](#e-41) (Tasks erfassen wie Tickets in Jira) und dessen Auslegung [A22](#a-22): der Status
   eines Tasks bleibt todo, inProgress oder completed als Kategorie, darunter kommen eigene Status. Berührt
   [§2 Punkt 6](#k-2-b6) („Eine separate Projektebene existiert nicht“) und [§12 Punkt 1](#k-12-b1) („Keine
   Projektebene“): Der Auftrag verlangt eine Seitenleiste „with the topic (project) and its views“. Ob ein Thema in
-  Navigation und Wortlaut als Projekt gezeigt wird und diese beiden Aussagen dafür geändert werden, ist der offene
-  Entscheid D-906-1; bis dahin bleiben sie unverändert, und eine Ebene zwischen Workgroup und Task entsteht in keinem
-  Fall. Gilt unter [E-58](#e-58) (der Hub rechnet), [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (der Hub
+  Navigation und Wortlaut als Projekt gezeigt wird, ist der offene Entscheid D-906-1. Entscheidet der Auftraggeber
+  dafür, ersetzt diese Regel die beiden Aussagen für Navigation und Wortlaut, und dieser Absatz nennt sie dann als
+  ersetzt; Teil A bleibt Wortlaut ([Teil D](#teil-d--pflege) Nr. 4), und eine Ebene zwischen Workgroup und Task
+  entsteht in keinem Fall. Bis dahin gelten beide Aussagen unverändert. Gilt unter [E-58](#e-58) (der Hub rechnet), [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (der Hub
   löscht nicht), [E-67](#e-67) (nichts doppelt) und [E-70](#e-70) (ruhige Seiten): auch ein Board, ein Backlog und
   eine Zeitachse sind ruhige Seiten.
 - **Umsetzung:** offen – [ADR-906](adr/906-work-management.md) legt die Entscheide und die Grenzen der Pakete
@@ -2682,21 +2683,26 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - Die Zitate von [E-70](#e-70), [E-71](#e-71) und [E-73](#e-73) sind Auszüge aus längeren gesprochenen Anweisungen; jede Auslassung
   ist mit „[…]“ gekennzeichnet.
 - Das Zitat von [E-76](#e-76) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
-  Auslassung ist mit „[…]“ gekennzeichnet. Ausgelassen sind: die Überschriften der Teile; die Aufzählung dessen, was
-  die Plattform heute schon hat; in Punkt 1 die Bezeichnung „(Jira board)“ und der Inhalt einer Karte; in Punkt 3
-  die Stufen der Hierarchie mit Elternwahl, Kinderliste, Fortschritt, Epic-Farbe und Epic-Abzeichen; in Punkt 4 die
-  Backlog-Ansicht, die Schritte eines Sprints und das Board des aktiven Sprints; in Punkt 5 das Ziehen der Daten und
-  die Zoomstufen; in Punkt 6 die Bestandteile der Abfragesprache, ihre Verwendungsorte und ihr Platz neben den
-  einfachen Filtern, die Namen der Berichte und Gadgets, die Beispielregeln, die Felder der Zeiterfassung und die
-  einzelnen Tastenkürzel; der Teil zum Design bis auf die
-  Seitenleiste und den Satz zur Marke (obere Leiste, Task-Seite, Lozenges, Icons, eigener Name, offenes Icon-Set und
-  eigene Tokens, die Ansprüche an Abstände, Leerzustände, Telefon und Barrierefreiheit, der Design-Abnahmeschritt
-  mit Screenshots); von den Regeln des Auftraggebers alles ausser dem Satz zu den Schaltern (der Hub löscht nicht,
-  ruhige Seiten, vollständige Testabdeckung mit echtem PostgreSQL, Migrationen, die CI-Startregel, ADRs und
-  Spezifikationen schreiben); von der Abnahme alles ausser ihrem Schluss (alle sechs Punkte umgesetzt, getestet,
-  dokumentiert und in Web, CLI und API erreichbar, ein End-to-End-Test je Ablauf); und ganz die Teile über die Rolle
-  des beauftragten Agenten, Repository und Regeln, die Arbeitsregeln für jedes Paket und den Bericht. Keine Namen,
-  Adressen, Konten oder Personen.
+  Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags. Nicht wiedergegeben ist
+  die Auszeichnung des Auftrags (Überschriften, Fettdruck, Aufzählungszeichen). Ausgelassen sind, Teil für Teil:
+  der Titel und der Teil über die Rolle des beauftragten Agenten ganz; vom Teil „Repository and rules“ alles ausser
+  dem Satz zu den Schaltern, und in diesem Satz die Klammer mit dem Namen einer Team-Anleitung (ausgelassen sind
+  Repository und Basis-Branch, die zu lesenden Dokumente und Anleitungen, die Aufzählung der Regeln des
+  Auftraggebers – der Hub löscht nicht, ruhige Seiten, vollständige Testabdeckung mit echtem PostgreSQL,
+  Migrationen, die CI-Startregel – und der Auftrag, ADRs und Spezifikationen zu schreiben); vom Teil „Goal“ der
+  Satz mit der Aufzählung dessen, was die Plattform heute schon hat; vom Teil „Scope“ in Punkt 1 die Bezeichnung
+  „(Jira board)“ und der Inhalt einer Karte, in Punkt 3 die Stufen der Hierarchie mit Elternwahl, Kinderliste,
+  Fortschritt, Epic-Farbe und Epic-Abzeichen, in Punkt 4 die Backlog-Ansicht, die Schritte eines Sprints und das
+  Board des aktiven Sprints, in Punkt 5 das Ziehen der Daten und die Zoomstufen, in Punkt 6 die Bestandteile der
+  Abfragesprache, ihre Verwendungsorte und ihr Platz neben den einfachen Filtern, die Namen der Berichte und
+  Gadgets, die Beispielregeln, die Felder der Zeiterfassung und die einzelnen Tastenkürzel; vom Teil „Design“ alles
+  ausser dem Stück zur Seitenleiste und dem Satz zur Marke (ausgelassen sind obere Leiste, Task-Seite, Lozenges,
+  Icons und Avatare, eigener Name, offenes Icon-Set und eigene Tokens, die Ansprüche an Abstände, Leerzustände,
+  hellen und dunklen Modus, Telefon und Barrierefreiheit und der Design-Abnahmeschritt mit Screenshots); der Teil
+  „Working rules for every package“ ganz; vom Teil „Acceptance“ alles ausser dem letzten Satz (ausgelassen sind die
+  Umsetzung, Prüfung und Dokumentation aller sechs Punkte und der Nachweis der Abläufe mit End-to-End-Tests und
+  Screenshots); der Teil „Report“ ganz. Ausser dem Namen der Team-Anleitung ist kein Name, keine Adresse, kein
+  Konto und keine Person gekürzt.
 
 <a id="d-offen"></a>
 
