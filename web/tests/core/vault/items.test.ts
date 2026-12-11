@@ -305,35 +305,29 @@ describe('writes', () => {
     await expect(addItem(t.context, org, NEW)).rejects.toThrow('rotation_pending');
   });
 
-  it('edits and rotates an item as a new version: given parts replaced, the rest and the expiry kept', async () => {
+  it('rotates an item as a new version: given fields replaced, the rest, name, purpose, tags and expiry kept', async () => {
     const { t, hub } = await vaultWorld();
     await hub.add(ITEM, { row: { expiresAt: '2026-12-31T00:00:00.000Z' } });
-    expect(await updateItem(t.context, ITEM, { fields: { password: 'rotated-not-real' }, tags: [] })).toBe(2);
+    expect(await updateItem(t.context, ITEM, { fields: { password: 'rotated-not-real' } })).toBe(2);
     const opened = async () =>
       parseJson(await openRecord(t.credKey, hub.rows.get(ITEM)!.record, t.me.identity.sigPublic())) as typeof LOGIN;
-    expect(await opened()).toEqual({
-      name: LOGIN.name,
-      purpose: LOGIN.purpose,
-      fields: { ...LOGIN.fields, password: 'rotated-not-real' },
-    });
+    expect(await opened()).toEqual({ ...LOGIN, fields: { ...LOGIN.fields, password: 'rotated-not-real' } });
     expect(hub.puts[0]!.body).toMatchObject({ expected_version: 1, expires_at: '2026-12-31T00:00:00.000Z' });
-    await updateItem(t.context, ITEM, { name: 'Renamed', purpose: null, expiresAt: null });
-    expect(await opened()).toMatchObject({ name: 'Renamed' });
-    expect((await opened()).purpose).toBeUndefined();
+    await updateItem(t.context, ITEM, { fields: {}, expiresAt: null });
+    expect(await opened()).toMatchObject({ name: LOGIN.name, purpose: LOGIN.purpose, tags: LOGIN.tags });
     expect(hub.rows.get(ITEM)!.expiresAt).toBeNull();
-    await updateItem(t.context, ITEM, { purpose: 'again' });
-    expect(await opened()).toMatchObject({ name: 'Renamed', purpose: 'again' });
+    await expect(updateItem(t.context, ITEM, { fields: { password: '' } })).rejects.toThrow('params_invalid');
   });
 
   it('retries an edit once after a concurrent write and refuses a revoked item', async () => {
     const { t, hub } = await vaultWorld();
     await hub.add(ITEM, { scope: 'wg', scopeId: t.wg, body: { name: 'n', tags: ['a'], fields: { password: 'p' } } });
     hub.failPut = [new HubError('epoch_stale', 400)];
-    expect(await updateItem(t.context, ITEM, {})).toBe(2);
+    expect(await updateItem(t.context, ITEM, { fields: {} })).toBe(2);
     hub.failPut = [new HubError('version_conflict', 409), new HubError('version_conflict', 409)];
-    await expect(updateItem(t.context, ITEM, {})).rejects.toThrow('version_conflict');
+    await expect(updateItem(t.context, ITEM, { fields: {} })).rejects.toThrow('version_conflict');
     hub.rows.get(ITEM)!.revokedAt = '2026-11-21T12:00:00.000Z';
-    await expect(updateItem(t.context, ITEM, {})).rejects.toThrow('conflict');
+    await expect(updateItem(t.context, ITEM, { fields: {} })).rejects.toThrow('conflict');
   });
 
   it('reveals one field of an own personal item on request and nothing of another collection', async () => {

@@ -130,21 +130,26 @@ describe('VaultSection', () => {
     const { t, hub } = await page({ seed: (h) => h.add(ITEM, { row: { expiresAt: '2026-12-31T00:00:00.000Z' } }) });
     const card = await screen.findByTestId(`vault.item.${ITEM}`);
     fireEvent.click(within(card).getByTestId('vault.item.edit'));
-    expect(within(card).getByTestId('vault.form.name')).toHaveValue(LOGIN.name);
     expect(within(card).getByTestId('vault.form.field.password')).toHaveValue('');
     expect(within(card).getByTestId('vault.form.expires')).toHaveValue('2026-12-31');
     expect(within(card).getByText(/A value left empty keeps the stored one/)).toBeVisible();
-    expect(within(card).queryByTestId('vault.form.kind')).toBeNull();
-    fireEvent.change(within(card).getByTestId('vault.form.name'), { target: { value: 'Renamed' } });
+    for (const id of ['kind', 'name', 'purpose', 'tags'])
+      expect(within(card).queryByTestId(`vault.form.${id}`)).toBeNull();
     fireEvent.change(within(card).getByTestId('vault.form.field.password'), { target: { value: 'rotated-not-real' } });
     fireEvent.click(within(card).getByTestId('vault.form.save'));
     await waitFor(() => expect(hub.rows.get(ITEM)!.version).toBe(2));
     expect(hub.puts[0]!.body.expires_at).toBe('2026-12-31T00:00:00.000Z');
-    expect(await within(card).findByText('Renamed')).toBeVisible();
+    await ready();
     expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('version 2');
     expect(document.body.innerHTML).not.toContain('rotated-not-real');
-    expect(t.me.id).toBeTruthy();
     noSecret();
+    // a new date replaces the expiry, an empty one removes it
+    fireEvent.click(within(card).getByTestId('vault.item.edit'));
+    fireEvent.change(within(card).getByTestId('vault.form.expires'), { target: { value: '' } });
+    fireEvent.click(within(card).getByTestId('vault.form.save'));
+    await waitFor(() => expect(hub.rows.get(ITEM)!.version).toBe(3));
+    expect(hub.rows.get(ITEM)!.expiresAt).toBeNull();
+    expect(t.me.id).toBeTruthy();
   });
 
   it('shows one value of an own personal item on request until it is hidden, never stored', async () => {

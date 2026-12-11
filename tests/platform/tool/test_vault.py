@@ -257,6 +257,23 @@ def test_rotate_replaces_the_fields_and_keeps_the_rest(tool: Tool, hub: HubFake,
     assert tool.run("vault", "rotate", "--id", uuid7(), stdin="{}")[1]["error"] == "hub_refused"
 
 
+def test_rotate_merge_replaces_only_the_fields_on_stdin(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-904 S1e: `--merge` is the rotation of the web view, where a field left empty keeps its stored value."""
+    item = add(tool, "--tag", "t")[1]["item_id"]
+    renewed = {"key": "VAULTCANARY-merged"}
+    code, rotated = tool.run("vault", "rotate", "--id", item, "--merge", stdin=json.dumps(renewed))
+    assert (code, out(rotated)) == (0, {"item_id": item, "version": 2})
+    assert opened(hub, account, item) == {
+        "name": "tracker",
+        "tags": ["t"],
+        "fields": {"key": "VAULTCANARY-merged", "header": "Authorization"},
+    }
+    assert "VAULTCANARY" not in json.dumps(rotated)
+    # stdin that is no object is refused like a body that does not fit
+    assert tool.run("vault", "rotate", "--id", item, "--merge", stdin="[]")[1]["reason"] == "item"
+    assert tool.run("vault", "rotate", "--id", item, "--merge", stdin=json.dumps({"seed": "x"}))[1]["reason"] == "item"
+
+
 def test_revoke_and_policy(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> None:
     wg = default_wg(hub, account)
     item = add(tool)[1]["item_id"]

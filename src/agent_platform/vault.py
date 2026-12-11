@@ -16,8 +16,9 @@ plain value into its output, a log or an error (ADR-101 decision 5).
   the collection's epoch was the record's epoch, so an item stays readable after its author lost the right or was
   replaced; the signature; the scope key of the record's epoch; a body of the contract): `name`, `purpose`, `tags`,
   kind, version, expiry, revocation and policy. One that does not open is `unverifiable` with its code.
-- `vault rotate --id [--expires]`: the item opened, its `fields` replaced by stdin and sealed again as version + 1
-  under the collection's newest key; one retry after `version_conflict`/`epoch_stale`.
+- `vault rotate --id [--expires] [--merge]`: the item opened, its `fields` replaced by stdin (with `--merge` only the
+  fields stdin names, the others keep their stored values - the change of the web view, ADR-904 stage S1e) and sealed
+  again as version + 1 under the collection's newest key; one retry after `version_conflict`/`epoch_stale`.
 - `vault revoke --id`: the revocation (a mark at the hub; no device gets the item again).
 - `vault policy --id [--wg]... [--no-wg] [--task]... [--any-task] [--tool]... [--any-tool]`: the workgroups, tasks
   and tools that may use the item (ADR-101 decision 4); what is not given stays. A personal item is released only to
@@ -420,7 +421,10 @@ def rotate(account: Account, args: Any, context: Context) -> dict[str, Any]:
         except Unverifiable as error:
             raise unverified(error.code) from None
         kind = str(header["kind"])
-        body["fields"] = new_fields
+        if args.merge and isinstance(new_fields, dict):
+            body["fields"] = {**body["fields"], **new_fields}
+        else:
+            body["fields"] = new_fields
         if not valid_body(kind, body):
             raise PlatformError("invalid_argument", reason="item")
         expires = given if given is not None else meta.get("expires_at")
@@ -589,6 +593,9 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--id", required=True)
     sub.add_argument("--expires", help="the new expiry (default: the item's expiry stays)")
+    sub.add_argument(
+        "--merge", action="store_true", help="replace only the fields on stdin; the others keep their stored values"
+    )
     sub = tree.command(
         group,
         "revoke",

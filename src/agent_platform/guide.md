@@ -972,12 +972,14 @@ while its owner has access to that workgroup. `mailbox list` names a hub mirror 
 sealed one (`mirror`); the sealed one decides. `mailbox check` and `mail.find` below sign in on a platform device;
 rule E-62 (ADR-538) moves them to the central executor of the platform, never a runner device.
 
-**Agent vault** (ADR-101, ADR-904 stages S1a, S1b, S1c and S1d)
+**Agent vault** (ADR-101, ADR-904 stages S1a, S1b, S1c, S1d and S1e; the same vault in the web client: the settings
+section "Agent vault" on the page Connections)
 
 ```sh
 agent-platform vault list                                        # your personal collection; --wg <wg_id> / --org <org_id>
 printf '%s' "$FIELDS_JSON" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>
 printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id>    # new values; name and purpose stay
+printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id> --merge  # only these fields; the rest stays
 agent-platform vault policy --id <item_id> --wg <wg_id> --tool web_request # who may use it; what is not given stays
 agent-platform vault vm --id <item_id> --task <task_id> --minutes 120     # into the work and test VMs of one task
 agent-platform vault vm --id <item_id> --off                     # end that release at once

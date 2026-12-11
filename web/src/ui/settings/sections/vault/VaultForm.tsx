@@ -1,8 +1,9 @@
 // The form of a vault item (ADR-101 decisions 1 and 5, ADR-904 stage S1e): "Add an item" in a collection the user writes
 // (kind, name, purpose, tags, expiry and the kind's fields, `contracts/vault/<kind>.json`), and "Change" of an item -
-// also its rotation: the stored fields are never read into the form; a field left empty keeps its stored value and a
-// field filled in replaces it, sealed again as a new version (`updateItem`). Single-line secrets (a password, a key, a
-// seed) are typed in password fields; a key, a certificate or a note in a text area.
+// its rotation, as the agent tool's `vault rotate --merge [--expires]`: new values and the expiry; the stored fields are
+// never read into the form, a field left empty keeps its stored value and a field filled in replaces it, sealed again
+// as a new version (`updateItem`); name, purpose and tags stay as they were written. Single-line secrets (a password,
+// a key, a seed) are typed in password fields; a key, a certificate or a note in a text area.
 import { type FormEvent, useState } from 'react';
 import { requestErrorCode } from '../../../../core/requests/client';
 import {
@@ -52,9 +53,9 @@ export function VaultForm({
   const { t } = useI18n();
   const reason = useReason();
   const [kind, setKind] = useState<VaultKind>(item?.meta.kind ?? 'login');
-  const [name, setName] = useState(item?.name ?? '');
-  const [purpose, setPurpose] = useState(item?.purpose ?? '');
-  const [tags, setTags] = useState((item?.tags ?? []).join(', '));
+  const [name, setName] = useState('');
+  const [purpose, setPurpose] = useState('');
+  const [tags, setTags] = useState('');
   const [expires, setExpires] = useState(item?.meta.expiresAt?.slice(0, 10) ?? '');
   const [fields, setFields] = useState<Readonly<Record<string, string>>>({});
   const [state, setState] = useState<{ kind: 'idle' | 'saving' } | { kind: 'error'; code: string }>({ kind: 'idle' });
@@ -64,11 +65,13 @@ export function VaultForm({
       .filter(([field, value]) => value !== '' && [...required, ...optional].includes(field))
       .map(([field, value]) => [field, fieldValue(field, value)]),
   );
+  // a change sets new values and the expiry; name, purpose and tags are written once (as `vault rotate` of the tool)
   const ready =
-    isVaultName(name) &&
-    (purpose === '' || isPurpose(purpose)) &&
-    isTags(tagsOf(tags)) &&
-    (item !== null || required.every((field) => Object.hasOwn(given, field)));
+    item !== null ||
+    (isVaultName(name) &&
+      (purpose === '' || isPurpose(purpose)) &&
+      isTags(tagsOf(tags)) &&
+      required.every((field) => Object.hasOwn(given, field)));
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setState({ kind: 'saving' });
@@ -76,9 +79,10 @@ export function VaultForm({
       // an unchanged date keeps the stored expiry to the millisecond
       const stored = item?.meta.expiresAt ?? null;
       const expiresAt = stored !== null && stored.slice(0, 10) === expires ? stored : expiryOfDate(expires);
-      const shared = { name, purpose: purpose === '' ? null : purpose, tags: tagsOf(tags), expiresAt };
-      if (item === null) await addItem(app.tasks, collection!, { kind, ...shared, fields: given });
-      else await updateItem(app.tasks, item.meta.id, { ...shared, fields: given });
+      if (item === null) {
+        const shared = { name, purpose: purpose === '' ? null : purpose, tags: tagsOf(tags), expiresAt };
+        await addItem(app.tasks, collection!, { kind, ...shared, fields: given });
+      } else await updateItem(app.tasks, item.meta.id, { fields: given, expiresAt });
       setFields({});
       onSaved();
     } catch (error) {
@@ -115,49 +119,51 @@ export function VaultForm({
       data-testid="vault.form"
     >
       {item === null && (
-        <label className="flex flex-col gap-1">
-          <span>{t('vault-view.form.kind')}</span>
-          <select
-            className={INPUT}
-            value={kind}
-            onChange={(event) => setKind(event.target.value as VaultKind)}
-            data-testid="vault.form.kind"
-          >
-            {VAULT_KINDS.map((option) => (
-              <option key={option} value={option}>
-                {t(`vault-view.kind.${option}`)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <>
+          <label className="flex flex-col gap-1">
+            <span>{t('vault-view.form.kind')}</span>
+            <select
+              className={INPUT}
+              value={kind}
+              onChange={(event) => setKind(event.target.value as VaultKind)}
+              data-testid="vault.form.kind"
+            >
+              {VAULT_KINDS.map((option) => (
+                <option key={option} value={option}>
+                  {t(`vault-view.kind.${option}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span>{t('vault-view.form.name')}</span>
+            <input
+              className={INPUT}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              data-testid="vault.form.name"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span>{t('vault-view.form.purpose')}</span>
+            <input
+              className={INPUT}
+              value={purpose}
+              onChange={(event) => setPurpose(event.target.value)}
+              data-testid="vault.form.purpose"
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span>{t('vault-view.form.tags')}</span>
+            <input
+              className={INPUT}
+              value={tags}
+              onChange={(event) => setTags(event.target.value)}
+              data-testid="vault.form.tags"
+            />
+          </label>
+        </>
       )}
-      <label className="flex flex-col gap-1">
-        <span>{t('vault-view.form.name')}</span>
-        <input
-          className={INPUT}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          data-testid="vault.form.name"
-        />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span>{t('vault-view.form.purpose')}</span>
-        <input
-          className={INPUT}
-          value={purpose}
-          onChange={(event) => setPurpose(event.target.value)}
-          data-testid="vault.form.purpose"
-        />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span>{t('vault-view.form.tags')}</span>
-        <input
-          className={INPUT}
-          value={tags}
-          onChange={(event) => setTags(event.target.value)}
-          data-testid="vault.form.tags"
-        />
-      </label>
       <label className="flex flex-col gap-1">
         <span>{t('vault-view.form.expires')}</span>
         <input

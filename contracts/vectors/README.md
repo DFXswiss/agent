@@ -115,6 +115,8 @@ Arguments are JSON; byte strings b64u. Private keys are passed as raw bytes (`*_
 | `open_event` | `scope_key`, `event`, `author_sig_pk` | `event.open_event` |
 | `verify_credential` | `record`, `author_sig_pk` | `credential.verify_credential` |
 | `open_credential` | `cred_key`, `record`, `author_sig_pk` | `credential.open_credential` |
+| `verify_vault_item` | `record`, `author_sig_pk` | `vault.verify_item` (`vault.json`, section `agent_hub/vault/vectors.py`) |
+| `open_vault_item` | `scope_key`, `record`, `author_sig_pk` | `vault.open_item` |
 | `verify_request` / `verify_response` | `envelope`, `user_sig_pk` / `device_sig_pk` | `request.verify_request` / `verify_response` |
 | `open_request` / `open_response` | `device_kem_sk` / `user_kem_sk`, `envelope`, `user_sig_pk` / `device_sig_pk` | `request.open_request` / `open_response` |
 | `parse_code` / `parse_recovery_code` | `text` | `invite.parse_code` / `recovery.parse_recovery_code` |
@@ -134,6 +136,7 @@ Arguments are JSON; byte strings b64u. Private keys are passed as raw bytes (`*_
 | `wrap.json` | three HPKE wraps of one workgroup key (`alice`, `bob`, `device`) with `ephemeral_sk`, `info`, `wrap`, and the wrapper signature `sig` by `alice` over `P‖"wrap\0"‖canonical({epoch,recipient,scope,scope_id,wrap})`. |
 | `event.json` | one `wg` event (`prompt`) and one `org` event (`org.profile`) with non-ASCII bodies: `scope_key`, `author_sig_pk`, `body_json`, `aad` (= canonical header), sealed `event` (salt and nonce in the header); E8 `limits`. |
 | `credential.json` | a `github` record: `cred_key` (CK), `body_json`, sealed `record`. |
+| `vault.json` | vault item records of 04-crypto.md §4.4a (ADR-904 S1e): `items` - one per collection (`cred`, `wg`, `org`) with `label`, `scope_key`, `k_vault`, `author_sig_sk`, `author_sig_pk`, `body_json` (a body of `contracts/vault/<kind>.json`) and the sealed `record`; `limits.ct_max`. Consumed by the reference, the agent tool's runner copy and `web/src/core/crypto/vault.ts`. |
 | `request.json` | user and device keys; two requests (`claude.login` and its follow-up with `follows`) and two responses (`seq` 1 and 2, the last `final:true`), each with `ephemeral_sk`, `body_json`, `envelope`. |
 | `invite.json` | `code`, `text`, `parse` cases (case and separators), `invite_id`, `package_key`, `pk_inv`, `package` with non-ASCII names, `package_body_json`, `package_aad`, `nonce`, `sealed`. |
 | `recovery.json` | `code`, `text`, `recovery_id`, `kek`, recovery `proof` (`identity_sig_pk`, `user_id`, `challenge`, `proof`, signed `text`). |

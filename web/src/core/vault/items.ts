@@ -289,7 +289,7 @@ export function metaOf(item: unknown): Meta {
   };
 }
 
-const path = (id: string): string => `/v1/vault/items/${encodeURIComponent(id)}`;
+const seg = encodeURIComponent;
 
 /** Every item of a collection: `GET /v1/vault/items` page by page along `next_before` until the hub names none; a
  *  cursor that is no text or repeats is `unavailable` (a hub cannot keep the browser looping). */
@@ -314,7 +314,7 @@ export async function listItems(
 
 /** `GET /v1/vault/items/{id}`. */
 export async function fetchItem(context: RequestsContext, id: string): Promise<Meta> {
-  return metaOf(await context.client.request('GET', path(id)));
+  return metaOf(await context.client.request('GET', `/v1/vault/items/${seg(id)}`));
 }
 
 // --- keys ---
@@ -513,7 +513,7 @@ async function sealPut(
   const put: Record<string, unknown> = { record, expected_version: options.version };
   if (options.expiresAt !== null) put.expires_at = options.expiresAt;
   try {
-    const answer = await context.client.request('PUT', path(item.id), { body: put });
+    const answer = await context.client.request('PUT', `/v1/vault/items/${seg(item.id)}`, { body: put });
     if (!isRecord(answer) || answer.version !== options.version + 1) throw new HubError('unavailable', 200);
     return options.version + 1;
   } catch (error) {
@@ -566,29 +566,23 @@ export async function addItem(context: RequestsContext, collection: Collection, 
   return id;
 }
 
-/** What an edit changes: each given part replaces the stored one; `fields` replaces only the fields it names (an empty
- *  form field keeps the stored value, which the view never holds). */
+/** What a change of an item - its rotation - sets (the agent tool's `vault rotate --merge [--expires]`): `fields`
+ *  replaces only the fields it names (an empty form field keeps the stored value, which the view never holds); an
+ *  absent `expiresAt` keeps the stored expiry, null removes it. Name, purpose and tags stay as they were written. */
 export interface ItemChange {
-  readonly name?: string;
-  readonly purpose?: string | null;
-  readonly tags?: readonly string[];
-  readonly fields?: Readonly<Record<string, string | number>>;
+  readonly fields: Readonly<Record<string, string | number>>;
   readonly expiresAt?: string | null;
 }
 
-/** Edits an item - also its rotation, new values of its fields - as version + 1 under the collection's newest key
- *  (module comment); returns the new version. */
+/** Changes an item - new values of its fields, its expiry - as version + 1 under the collection's newest key (module
+ *  comment); returns the new version. */
 export async function updateItem(context: RequestsContext, id: string, change: ItemChange): Promise<number> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const meta = await fetchItem(context, id);
     if (meta.revokedAt !== null) refuse('conflict');
     const { body } = await openItem(context, meta, await openers(context, meta));
-    const next = bodyOf(meta.kind, {
-      name: change.name ?? body.name,
-      purpose: change.purpose === undefined ? (body.purpose ?? null) : change.purpose,
-      tags: change.tags ?? body.tags ?? [],
-      fields: { ...body.fields, ...change.fields },
-    });
+    const next: VaultBody = { ...body, fields: { ...body.fields, ...change.fields } };
+    if (!validBody(meta.kind, next)) refuse('params_invalid');
     const collection = { scope: meta.scope, scopeId: meta.scopeId, org: meta.org };
     const stored = await sealPut(context, collection, meta, next, {
       version: meta.version,
@@ -612,7 +606,7 @@ export async function revealField(context: RequestsContext, id: string, field: s
 
 /** `POST /v1/vault/items/{id}/revoke`: no device gets the item again; returns the hub's time of the revocation. */
 export async function revokeItem(context: RequestsContext, id: string): Promise<string | null> {
-  const answer = await context.client.request('POST', `${path(id)}/revoke`, { body: {} });
+  const answer = await context.client.request('POST', `/v1/vault/items/${seg(id)}/revoke`, { body: {} });
   return isRecord(answer) ? optionalText(answer.revoked_at) : null;
 }
 
@@ -630,7 +624,9 @@ export async function setPolicy(context: RequestsContext, id: string, policy: Po
   ) {
     refuse('params_invalid');
   }
-  const answer = await context.client.request('PUT', `${path(id)}/policy`, { body: { policy: { wgs, tasks, tools } } });
+  const answer = await context.client.request('PUT', `/v1/vault/items/${seg(id)}/policy`, {
+    body: { policy: { wgs, tasks, tools } },
+  });
   const stored = isRecord(answer) ? policyOf(answer.policy) : null;
   if (stored === null) throw new HubError('unavailable', 200);
   return stored;
@@ -656,7 +652,7 @@ export async function setVmRelease(
     release === null
       ? { task_id: null }
       : { task_id: release.taskId, minutes: release.minutes, confirm: release.confirm };
-  const answer = await context.client.request('PUT', `${path(id)}/vm`, { body });
+  const answer = await context.client.request('PUT', `/v1/vault/items/${seg(id)}/vm`, { body });
   return isRecord(answer) ? vmOf(answer.vm) : null;
 }
 
@@ -667,7 +663,7 @@ export async function confirmSession(
   sessionId: string,
 ): Promise<VmRelease | null> {
   if (!isUuid7(sessionId)) refuse('params_invalid');
-  const answer = await context.client.request('PUT', `${path(id)}/vm/sessions/${encodeURIComponent(sessionId)}`, {
+  const answer = await context.client.request('PUT', `/v1/vault/items/${seg(id)}/vm/sessions/${seg(sessionId)}`, {
     body: {},
   });
   return isRecord(answer) ? vmOf(answer.vm) : null;
