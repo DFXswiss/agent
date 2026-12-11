@@ -24,4 +24,5 @@ INSTALLERS: tuple[str, ...] = (
     "main_agents",
     "support",
     "session_starts",
+    "vault",
 )

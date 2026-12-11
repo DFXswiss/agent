@@ -56,6 +56,7 @@ describe('session.error in the chat', () => {
     act(() =>
       putEvents(t.store, t.wg, [
         verified(t, 'session.error', { code: 'turn_unconfirmed' }, { session: MAIN }),
+        verified(t, 'session.error', { code: 'context_overflow' }, { session: MAIN }),
         verified(t, 'session.error', { code: 'brand_new' }, { session: MAIN }),
         verified(t, 'session.error', { code: 'Not A Code' }, { session: MAIN }),
         verified(t, 'session.error', null, { session: MAIN }),
@@ -64,13 +65,17 @@ describe('session.error in the chat', () => {
     const rows = screen.getAllByTestId('chat.guest-error');
     expect(rows.map((row) => row.getAttribute('data-code'))).toEqual([
       'turn_unconfirmed',
+      'context_overflow',
       'brand_new',
       'unknown',
       'unknown',
     ]);
     expect(rows[0]).toHaveTextContent('Session error: A model call without a confirmed prompt was refused.');
-    expect(rows[1]).toHaveTextContent('Unknown error (brand_new).');
-    expect(GUEST_ERROR_CODES.size).toBe(14);
+    expect(rows[1]).toHaveTextContent(
+      'Session error: The model refused a request because the conversation no longer fits its context window.',
+    );
+    expect(rows[2]).toHaveTextContent('Unknown error (brand_new).');
+    expect(GUEST_ERROR_CODES.size).toBe(15);
   });
 });
 

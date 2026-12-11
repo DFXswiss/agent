@@ -1,0 +1,613 @@
+"""Items of the agent vault at the hub (ADR-101 decisions 1, 4 and 6; ADR-904 decisions 2 and 13; 02-data-model.md
+section 2.7, 03-api.md section 4.8).
+
+The hub stores an item `{header, ct, sig}` as it was sent (04-crypto.md section 4.4a) and sees only what it needs for
+routing (ADR-003): the collection, kind, version, key epoch, expiry, policy and revocation. Name, purpose, tags and
+the item's fields stay sealed.
+
+**Collections.** `cred` (a personal collection, `scope_id` the owner; ADR-904 decision 2): only the owner reads and
+writes it, another user gets `404 not_found` (its existence does not leak). `wg`: readers of the workgroup read,
+writers write (`wg:read` / `wg:write`). `org`: members read, admins write (`org:member` / `org:admin`). These are the
+holders of the collection's key; the policy limits sessions and tools, not key holders (ADR-904 section 3).
+
+**Writes** (`put_item`) check, in this order: the record form and the author's signature (the caller's identity or
+the caller's own-identity agent, `credentials.routes.user_author`); the record's ID; the collection named by the header
+and the caller's right on it; the header's author; under a lock of the collection, the collection's current key epoch
+(`epoch_stale`), `version` = `expected_version + 1`, an item of the ID in another collection or of another kind
+(`409 id_conflict`), a revoked item (`409 conflict`, reason `revoked`), a repeat of the stored bytes and expiry (an
+idempotent retry), `expected_version` against the stored version (`409 version_conflict`). A collection holds any
+number of items (no fixed count of things people create, KONZEPT A5). A new item gets the default policy: a
+workgroup's item is usable in its workgroup, every other item nowhere until its policy names workgroups.
+
+**Policy** (`set_policy`, ADR-101 decision 4): `wgs` the workgroups whose tasks may use the item, `tasks` the tasks
+(None: every task of those workgroups) and `tools` the tools (None: every tool of `TOOLS`). A personal item is released
+only to workgroups of the owner's private organization in which the owner is the only member with write access now
+and that has no active write release to support (ADR-096) (`403 forbidden`; `owner_only`, ADR-904 decision 13, E-72
+point 1B): never to a workgroup of a team organization; a workgroup's item only to its workgroup and an
+organization's item only to the organization's workgroups (`request_invalid`); a named task must belong to a named
+workgroup (`request_invalid`).
+
+**Revocation** (`revoke`): a mark, never a delete (E-66); from then on no device gets the record and no write is taken.
+
+**Use** (`use`, ADR-101 decision 2): a device asks for an item for one session and one tool (`device:session`). Which
+device may ask follows rule E-62 (ADR-538 sections 1 and 4, ADR-904 section 3): for a session on a platform device
+only a valid central executor (named in a valid central certificate, `central.store.is_executor`) assigned to the
+session's workgroup - never the runner device the session runs on (`403 forbidden`); for a session on a device of an
+organization (the recorded exception of ADR-538 section 6, D-538-1) only that device, checked by
+`contexts.store.own_session` at any depth (a session of another device or in a workgroup the device is not assigned to
+`403 forbidden`). An unknown session is `404 not_found`, and the session must not have ended (`404 not_found`,
+`session`). The item is asked for the session's task. The device gets the sealed record only when it holds the
+collection's key (personal: `credentials.eligibility.holds`; workgroup: assigned to it; organization: a device of it) -
+otherwise, like an unknown item, `404 not_found` - and `refusal` finds nothing: `revoked`, `expired`, `workgroup`,
+`task`, `tool` or `owner` (a personal item serves only its owner's tasks, and only while the task's workgroup is one
+of the owner's private organization - private, created by the owner, no other user a member - in which the owner is
+the only member with write access and that has no active write release to support - checked again at each use,
+ADR-904 decision 13).
+Every use is audited as `vault.use` with the tool and, for a refusal, its reason - never content.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from agent_hub.agents import hosted
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.central import store as central
+from agent_hub.contexts.store import own_session
+from agent_hub.credentials.eligibility import holds
+from agent_hub.credentials.records import Author, record_json
+from agent_hub.crypto import vault as vault_format
+from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.device.access import DeviceView
+from agent_hub.errors import HubError
+from agent_hub.events import paging
+from agent_hub.orgs import rights
+from agent_hub.sessions.derive import FINAL
+from agent_hub.wraps.rules import cred_epoch
+
+Connection = psycopg.Connection[Any]
+SCOPES = vault_format.SCOPES
+CRED, WG, ORG = SCOPES
+TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env")
+"""The tools that use an item without showing it (ADR-101 decision 2; `work_env` the amendment of ADR-904 question 3).
+None of them is built in stage S1a: their operations ask `use` once they are."""
+REASONS = ("revoked", "expired", "workgroup", "task", "tool", "owner")
+MAX_POLICY_WGS = 50
+MAX_POLICY_TASKS = 100
+COLUMNS = (
+    "id, scope, scope_id, org_id, kind, version, epoch, header_text, ct, sig, expires_at, policy_wgs, policy_tasks,"
+    " policy_tools, policy_set_at, policy_set_by, created_at, created_by, updated_at, updated_by, revoked_at,"
+    " revoked_by"
+)
+
+
+@dataclass(frozen=True)
+class Collection:
+    """A collection: its scope, the scope's ID and the organization it belongs to (None for a personal one)."""
+
+    scope: str
+    scope_id: UUID
+    org_id: UUID | None
+
+
+@dataclass(frozen=True)
+class Policy:
+    """Who may use an item (module docstring)."""
+
+    wgs: tuple[str, ...]
+    tasks: tuple[str, ...] | None
+    tools: tuple[str, ...] | None
+
+    def json(self) -> dict[str, Any]:
+        return {"wgs": list(self.wgs), "tasks": _listed(self.tasks), "tools": _listed(self.tools)}
+
+
+def _listed(values: tuple[str, ...] | None) -> list[str] | None:
+    return None if values is None else list(values)
+
+
+def _optional(values: object) -> tuple[str, ...] | None:
+    return None if values is None else tuple(cast(list[str], values))
+
+
+@dataclass(frozen=True)
+class Item:
+    """A stored item with its routing metadata."""
+
+    id: UUID
+    collection: Collection
+    kind: str
+    version: int
+    epoch: int
+    header_text: str
+    ct: bytes
+    sig: bytes
+    expires_at: datetime | None
+    policy: Policy
+    policy_set_at: datetime
+    policy_set_by: UUID
+    created_at: datetime
+    created_by: UUID
+    updated_at: datetime
+    updated_by: UUID
+    revoked_at: datetime | None
+    revoked_by: UUID | None
+
+    def meta(self) -> dict[str, Any]:
+        """The `vault_item` object of the contracts: the metadata and the sealed record."""
+        return {
+            "id": str(self.id),
+            "scope": self.collection.scope,
+            "scope_id": str(self.collection.scope_id),
+            "org_id": None if self.collection.org_id is None else str(self.collection.org_id),
+            "kind": self.kind,
+            "version": self.version,
+            "epoch": self.epoch,
+            "expires_at": _time(self.expires_at),
+            "policy": self.policy.json(),
+            "policy_set_at": format_time(self.policy_set_at),
+            "created_at": format_time(self.created_at),
+            "created_by": str(self.created_by),
+            "updated_at": format_time(self.updated_at),
+            "updated_by": str(self.updated_by),
+            "revoked_at": _time(self.revoked_at),
+            "record": record_json(self.header_text, self.ct, self.sig),
+        }
+
+
+def _time(moment: datetime | None) -> str | None:
+    return None if moment is None else format_time(moment)
+
+
+def _item(row: Sequence[Any]) -> Item:
+    return Item(
+        id=row[0],
+        collection=Collection(row[1], row[2], row[3]),
+        kind=row[4],
+        version=row[5],
+        epoch=row[6],
+        header_text=row[7],
+        ct=bytes(row[8]),
+        sig=bytes(row[9]),
+        expires_at=row[10],
+        policy=Policy(tuple(row[11]), _optional(row[12]), _optional(row[13])),
+        policy_set_at=row[14],
+        policy_set_by=row[15],
+        created_at=row[16],
+        created_by=row[17],
+        updated_at=row[18],
+        updated_by=row[19],
+        revoked_at=row[20],
+        revoked_by=row[21],
+    )
+
+
+# --- collections and rights ---
+
+
+def collection(connection: Connection, scope: str, scope_id: UUID) -> Collection:
+    """The collection of a scope (`404 not_found` for an unknown workgroup or organization)."""
+    if scope == CRED:
+        return Collection(CRED, scope_id, None)
+    if scope == WG:
+        org = rights.wg_org(connection, scope_id)
+        if org is None:
+            raise HubError("not_found")
+        return Collection(WG, scope_id, org)
+    if connection.execute("SELECT 1 FROM hub.org WHERE id = %s", (scope_id,)).fetchone() is None:
+        raise HubError("not_found")
+    return Collection(ORG, scope_id, scope_id)
+
+
+def require(connection: Connection, user: UUID, found: Collection, *, write: bool) -> None:
+    """The caller's right on the collection (module docstring); a personal one of another user is `not_found`."""
+    if found.scope == CRED:
+        if user != found.scope_id:
+            raise HubError("not_found")
+        return
+    if found.scope == WG:
+        right = rights.WG_WRITE if write else rights.WG_READ
+        rights.require(connection, user, right, wg_id=found.scope_id, write=write)
+        return
+    right = rights.ORG_ADMIN if write else rights.ORG_MEMBER
+    rights.require(connection, user, right, org_id=found.scope_id, write=write)
+
+
+def current_epoch(connection: Connection, found: Collection) -> int | None:
+    """The collection's current key epoch: the owner's `CK`, the workgroup's `WK` or the organization's `OK`."""
+    if found.scope == CRED:
+        return cred_epoch(connection, str(found.scope_id))
+    row = cast(
+        tuple[int | None],
+        connection.execute(
+            "SELECT max(epoch) FROM hub.scope_epoch WHERE scope = %s AND scope_id = %s", (found.scope, found.scope_id)
+        ).fetchone(),
+    )
+    return row[0]
+
+
+def load(connection: Connection, item_id: UUID, *, lock: bool = False) -> Item | None:
+    """The item, None if there is none."""
+    suffix = " FOR UPDATE" if lock else ""
+    row = connection.execute(f"SELECT {COLUMNS} FROM hub.vault_item WHERE id = %s{suffix}", (item_id,)).fetchone()
+    return None if row is None else _item(row)
+
+
+def readable(connection: Connection, user: UUID, item_id: UUID) -> Item:
+    """An item the caller may read, `404 not_found` otherwise."""
+    found = load(connection, item_id)
+    if found is None:
+        raise HubError("not_found")
+    require(connection, user, found.collection, write=False)
+    return found
+
+
+def writable(connection: Connection, user: UUID, item_id: UUID) -> Item:
+    """An item the caller may change (locked), `404 not_found` for an unknown one, `403 forbidden` without the right
+    on a workgroup or organization."""
+    found = load(connection, item_id, lock=True)
+    if found is None:
+        raise HubError("not_found")
+    require(connection, user, found.collection, write=True)
+    return found
+
+
+def items_of(connection: Connection, found: Collection, window: paging.Window) -> dict[str, Any]:
+    """One page of the items of the collection, newest first (`created_at DESC, id DESC`, keyset paging of
+    `agent_hub.events.paging`: a page stays stable while items are added or changed), with `next_before`; no cap - a
+    collection holds any number of items (KONZEPT A5), the caller pages."""
+    clauses, params = ["scope = %s", "scope_id = %s"], [found.scope, found.scope_id]
+    if window.before is not None:
+        clauses.append("(created_at, id) < (%s, %s)")
+        params.extend(window.before)
+    rows, more = paging.cut(
+        connection.execute(
+            f"SELECT {COLUMNS} FROM hub.vault_item WHERE {' AND '.join(clauses)}"
+            " ORDER BY created_at DESC, id DESC LIMIT %s",
+            (*params, window.limit + 1),
+        ).fetchall(),
+        window.limit,
+    )
+    items = [_item(row) for row in rows]
+    last = (items[-1].created_at, str(items[-1].id)) if more else None
+    return {"items": [item.meta() for item in items], **window.extra(last)}
+
+
+# --- writes ---
+
+
+@dataclass(frozen=True)
+class Write:
+    """One `PUT` of an item."""
+
+    record: Mapping[str, Any]
+    expected_version: int
+    expires_at: datetime | None
+
+
+def _audit(
+    connection: Connection,
+    action: str,
+    *,
+    actor: tuple[str, UUID],
+    now: datetime,
+    item: UUID,
+    found: Collection,
+    detail: Mapping[str, Any],
+    **extra: Any,
+) -> None:
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind=actor[0],
+            actor_id=actor[1],
+            action=action,
+            result=extra.pop("result", "ok"),
+            org_id=extra.pop("org_id", found.org_id),
+            wg_id=extra.pop("wg_id", found.scope_id if found.scope == WG else None),
+            target_kind="vault_item",
+            target_id=str(item),
+            detail=dict(detail),
+            **extra,
+        ),
+    )
+
+
+def _checked(record: Mapping[str, Any], author: Author) -> dict[str, object]:
+    """The record's form and signature; its refusals (`header_invalid`, `non_ascii`, `size_exceeded`,
+    `signature_invalid`) are codes of the API as they are."""
+    try:
+        return vault_format.verify_item(record, author.sig_public)
+    except CryptoError as error:
+        raise HubError(error.code) from None
+
+
+def default_policy(found: Collection) -> Policy:
+    """The policy of a new item (module docstring)."""
+    return Policy((str(found.scope_id),) if found.scope == WG else (), None, None)
+
+
+def put_item(connection: Connection, *, item_id: UUID, write: Write, author: Author, user: UUID, now: datetime) -> int:
+    """Store a version of an item (module docstring); the stored version."""
+    header = _checked(write.record, author)
+    if header["id"] != str(item_id):
+        raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
+    found = collection(connection, str(header["scope"]), UUID(str(header["scope_id"])))
+    require(connection, user, found, write=True)
+    if header["author"] != str(author.id):
+        raise HubError("header_invalid")
+    connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"vault:{found.scope_id}",))
+    if header["epoch"] != current_epoch(connection, found):
+        raise HubError("epoch_stale")
+    if header["version"] != write.expected_version + 1:
+        raise HubError("request_invalid", detail={"pointers": ["/record/header/version"]})
+    content = (canonical(header).decode("ascii"), b64u_decode(write.record["ct"]), b64u_decode(write.record["sig"]))
+    stored = load(connection, item_id, lock=True)
+    if stored is not None and (stored.collection.scope, stored.collection.scope_id, stored.kind) != (
+        found.scope,
+        found.scope_id,
+        header["kind"],
+    ):
+        raise HubError("id_conflict")
+    if stored is not None and stored.revoked_at is not None:
+        raise HubError("conflict", detail={"reason": "revoked"})
+    if stored is not None and (stored.header_text, stored.ct, stored.sig, stored.expires_at) == (
+        *content,
+        write.expires_at,
+    ):
+        unchanged()
+        return stored.version
+    current = 0 if stored is None else stored.version
+    if write.expected_version != current:
+        raise HubError("version_conflict", detail={"expected": current})
+    version = write.expected_version + 1
+    if stored is None:
+        _insert(connection, item_id, found=found, header=header, content=content, write=write, author=author, now=now)
+    else:
+        connection.execute(
+            "UPDATE hub.vault_item SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s,"
+            " expires_at = %s, updated_at = %s, updated_by = %s WHERE id = %s",
+            (version, header["epoch"], *content, write.expires_at, now, author.id, item_id),
+        )
+    detail = {"scope": found.scope, "kind": header["kind"], "version": version}
+    _audit(connection, "vault.put", actor=author.actor, now=now, item=item_id, found=found, detail=detail)
+    return version
+
+
+def _insert(
+    connection: Connection,
+    item_id: UUID,
+    *,
+    found: Collection,
+    header: Mapping[str, object],
+    content: tuple[str, bytes, bytes],
+    write: Write,
+    author: Author,
+    now: datetime,
+) -> None:
+    policy = default_policy(found)
+    connection.execute(
+        f"INSERT INTO hub.vault_item ({COLUMNS}) VALUES"
+        " (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL)",
+        (
+            item_id,
+            found.scope,
+            found.scope_id,
+            found.org_id,
+            header["kind"],
+            header["version"],
+            header["epoch"],
+            *content,
+            write.expires_at,
+            Jsonb(list(policy.wgs)),
+            None,
+            None,
+            now,
+            author.id,
+            now,
+            author.id,
+            now,
+            author.id,
+        ),
+    )
+
+
+def owner_only(connection: Connection, wg: UUID | str, owner: UUID) -> bool:
+    """ADR-904 decision 13: the workgroup belongs to the owner's private organization (`hosted.in_private_org`, the
+    check of the hosted orchestrator: private, created by the owner, no other user a member) and the owner is the only
+    one with write access there now (an unknown workgroup never): the owner writes it, and no active write release to
+    support (ADR-096, `hub.support_release` with `write`, which gives the support people `wg:write`) exists."""
+    if not hosted.in_private_org(connection, owner, wg):
+        return False
+    released = connection.execute(
+        "SELECT 1 FROM hub.support_release WHERE wg_id = %s AND access = 'write'", (wg,)
+    ).fetchone()
+    if released is not None:
+        return False
+    writers = connection.execute(
+        "SELECT a.user_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+        " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
+        " WHERE a.wg_id = %s AND a.access = 'write' AND a.revoked_seq IS NULL",
+        (wg,),
+    ).fetchall()
+    return [row[0] for row in writers] == [owner]
+
+
+def _distinct(values: Sequence[str] | None, pointer: str) -> None:
+    if values is not None and len(set(values)) != len(values):
+        raise HubError("request_invalid", detail={"pointers": [pointer]})
+
+
+def check_policy(connection: Connection, found: Collection, policy: Policy) -> None:
+    """The workgroups and tasks a policy may name (module docstring)."""
+    _distinct(policy.wgs, "/policy/wgs")
+    _distinct(policy.tasks, "/policy/tasks")
+    _distinct(policy.tools, "/policy/tools")
+    for wg in policy.wgs:
+        if found.scope == CRED:
+            if not owner_only(connection, wg, found.scope_id):
+                raise HubError("forbidden")
+        elif (found.scope == WG and wg != str(found.scope_id)) or (
+            found.scope == ORG and rights.wg_org(connection, wg) != found.org_id
+        ):
+            raise HubError("request_invalid", detail={"pointers": ["/policy/wgs"]})
+    if policy.tasks:
+        row = cast(
+            tuple[int],
+            connection.execute(
+                "SELECT count(*) FROM hub.task WHERE id = ANY(%s::uuid[]) AND wg_id = ANY(%s::uuid[])",
+                (list(policy.tasks), list(policy.wgs)),
+            ).fetchone(),
+        )
+        if row[0] != len(policy.tasks):
+            raise HubError("request_invalid", detail={"pointers": ["/policy/tasks"]})
+
+
+def set_policy(connection: Connection, item: Item, policy: Policy, actor: tuple[str, UUID], now: datetime) -> None:
+    """Replace the policy of an item that is not revoked (`409 conflict`, reason `revoked`); an unchanged policy is an
+    idempotent repeat."""
+    if item.revoked_at is not None:
+        raise HubError("conflict", detail={"reason": "revoked"})
+    check_policy(connection, item.collection, policy)
+    if policy == item.policy:
+        unchanged()
+        return
+    connection.execute(
+        "UPDATE hub.vault_item SET policy_wgs = %s, policy_tasks = %s, policy_tools = %s, policy_set_at = %s,"
+        " policy_set_by = %s WHERE id = %s",
+        (
+            Jsonb(list(policy.wgs)),
+            None if policy.tasks is None else Jsonb(list(policy.tasks)),
+            None if policy.tools is None else Jsonb(list(policy.tools)),
+            now,
+            actor[1],
+            item.id,
+        ),
+    )
+    detail = {
+        "wgs": len(policy.wgs),
+        "tasks": None if policy.tasks is None else len(policy.tasks),
+        "tools": None if policy.tools is None else ",".join(policy.tools),
+    }
+    _audit(connection, "vault.policy", actor=actor, now=now, item=item.id, found=item.collection, detail=detail)
+
+
+def revoke(connection: Connection, item: Item, actor: tuple[str, UUID], now: datetime) -> datetime:
+    """Mark an item revoked (a repeat answers the first revocation)."""
+    if item.revoked_at is not None:
+        unchanged()
+        return item.revoked_at
+    connection.execute(
+        "UPDATE hub.vault_item SET revoked_at = %s, revoked_by = %s WHERE id = %s", (now, actor[1], item.id)
+    )
+    detail = {"kind": item.kind, "version": item.version}
+    _audit(connection, "vault.revoke", actor=actor, now=now, item=item.id, found=item.collection, detail=detail)
+    return now
+
+
+# --- use ---
+
+
+@dataclass(frozen=True)
+class Task:
+    """The task an item is asked for: its organization, workgroup and owner."""
+
+    id: UUID
+    org_id: UUID
+    wg_id: UUID
+    owner_id: UUID
+
+
+def refusal(connection: Connection, item: Item, task: Task, tool: str, now: datetime) -> str | None:
+    """Why the item may not be used for the task and tool (`REASONS`, the first that applies), None when it may. A
+    personal item is checked again as at its release (`owner`): the task is its owner's, and the task's workgroup is
+    one of the owner's private organization - private, created by the owner, no other user a member - in which the
+    owner is the only member with write access now (`owner_only`, ADR-904 decision 13)."""
+    policy = item.policy
+    found = (
+        item.revoked_at is not None,
+        item.expires_at is not None and item.expires_at <= now,
+        str(task.wg_id) not in policy.wgs,
+        policy.tasks is not None and str(task.id) not in policy.tasks,
+        policy.tools is not None and tool not in policy.tools,
+        item.collection.scope == CRED
+        and (task.owner_id != item.collection.scope_id or not owner_only(connection, task.wg_id, task.owner_id)),
+    )
+    return next((reason for reason, applies in zip(REASONS, found, strict=True) if applies), None)
+
+
+def session(connection: Connection, view: DeviceView, device: UUID, session_id: str, root_key: bytes) -> Task:
+    """`device:session`: the task of a session that has not ended (`404 not_found`; module docstring). A session on a
+    platform device is answered only to a valid central executor that serves its workgroup (rule E-62, the shape of
+    `tasks.completion._central_session`), never to the runner device it runs on; a session on a device of an
+    organization only to that device (`own_session`, any depth; ADR-538 section 6, D-538-1)."""
+    row = connection.execute(
+        "SELECT s.state, t.owner_id, d.kind, s.org_id, s.wg_id, s.task_id FROM hub.session s"
+        " JOIN hub.task t ON t.id = s.task_id LEFT JOIN hub.device d ON d.id = s.device_id WHERE s.id = %s",
+        (session_id,),
+    ).fetchone()
+    if row is None:
+        raise HubError("not_found")
+    if row[2] == "platform":
+        if not (view.reads_wg(row[4]) and central.is_executor(connection, device, root_key)):
+            raise HubError("forbidden")
+    else:
+        own_session(connection, view, device, session_id, main=False)
+    if row[0] in FINAL:
+        raise HubError("not_found")
+    return Task(row[5], row[3], row[4], row[1])
+
+
+def holds_key(connection: Connection, device: UUID, found: Collection, root_key: bytes) -> bool:
+    """Whether the device holds the collection's key (module docstring)."""
+    if found.scope == CRED:
+        return holds(connection, device, found.scope_id, root_key)
+    if found.scope == WG:
+        return rights.device_assigned(connection, found.scope_id, device)
+    return rights.org_role(connection, found.scope_id, device) == "device"
+
+
+def use(
+    connection: Connection,
+    item_id: UUID,
+    *,
+    view: DeviceView,
+    device: UUID,
+    session_id: str,
+    tool: str,
+    now: datetime,
+    root_key: bytes,
+) -> tuple[Item, str | None]:
+    """The item for one use and the reason of a refusal (None: allowed), audited as `vault.use` (module docstring)."""
+    task = session(connection, view, device, session_id, root_key)
+    item = load(connection, item_id)
+    if item is None or not holds_key(connection, device, item.collection, root_key):
+        raise HubError("not_found")
+    reason = refusal(connection, item, task, tool, now)
+    detail = {"tool": tool} if reason is None else {"tool": tool, "reason": reason}
+    _audit(
+        connection,
+        "vault.use",
+        actor=("device", device),
+        now=now,
+        item=item.id,
+        found=item.collection,
+        detail=detail,
+        result="ok" if reason is None else "denied",
+        org_id=task.org_id,
+        wg_id=task.wg_id,
+        task_id=task.id,
+        session_id=UUID(session_id),
+        device_id=device,
+    )
+    return item, reason

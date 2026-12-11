@@ -41,7 +41,8 @@
         "working",
         "operation",
         "subagents",
-        "github_wait"
+        "github_wait",
+        "model_retry"
       ]
     },
     {

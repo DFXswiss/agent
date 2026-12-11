@@ -73,6 +73,7 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "task.mode": WRITE,
         "task.set_title": WRITE,
         "test.run": RUN,
+        "web.request": WRITE,
         "workvm.release": RUN,
         "workvm.request": RUN,
     }

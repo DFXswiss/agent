@@ -36,6 +36,8 @@
     "session.pr_missing",
     "runner.task_wiped",
     "cloudflare.pages",
-    "session.skills"
+    "session.skills",
+    "vault.web_request",
+    "session.context_fact"
   ]
 }

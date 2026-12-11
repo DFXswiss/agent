@@ -685,7 +685,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
 
   | State | English | Deutsch | When (the hub's record) |
   |---|---|---|---|
-  | `working` | Agent is working | Agent arbeitet | `working/working`, `working/operation`, `working/subagents`, `working/github_wait` |
+  | `working` | Agent is working | Agent arbeitet | `working/working`, `working/operation`, `working/subagents`, `working/github_wait`, `working/model_retry` |
   | `result` | Result ready – waiting for you | Ergebnis liegt vor – wartet auf dich | `done/idle` |
   | `question` | Question for you | Frage an dich | every `needs_decision` record except `assigned` and `merge` |
   | `merge` | Waiting for the merge | Wartet auf Merge | `needs_decision/merge`: the task's own pull request waits for its merge (HOT-53) |
@@ -731,7 +731,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
   quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
   waits for the GitHub account's quota) names its time the same way ("Waiting for GitHub quota – continues at 00:34")
-  and needs nobody; every entry offers "Open task". Users without write access see the entry without controls.
+  and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
+  a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
+  continues by itself at 00:34") and needs nobody; every entry offers "Open task". Users without write access see the entry without controls.
 - **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
   and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without
@@ -1139,7 +1141,7 @@ Below the task header, `ContextNotice` reads `context_restore`/`context_reason` 
 | `restored` / null | muted line "Continued with the full context of the original session" / "Fortgesetzt mit vollem Kontext der ursprünglichen Sitzung" |
 | `restored` / `workspace_partial` | amber line "Continued with the full conversation; the workspace was only partly restored." / "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand wurde nur teilweise wiederhergestellt." |
 | `restored` / `workspace_omitted` | amber line "Continued with the full conversation; the workspace was too large and was not restored." / "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu groß und wurde nicht wiederhergestellt." |
-| `fallback` / reason | warning box (`role="status"`) "This task was continued by a new AI because {reason}." / "Diese Aufgabe wurde mit einer neuen KI fortgesetzt, weil {reason}." with the reason texts of `catalog/resume.*.json` (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed` (ADR-791); an unknown code gets the generic text) |
+| `fallback` / reason | warning box (`role="status"`) "This task was continued by a new AI because {reason}." / "Diese Aufgabe wurde mit einer neuen KI fortgesetzt, weil {reason}." with the reason texts of `catalog/resume.*.json` (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed` (ADR-791), `context_overflow` (ADR-064 section 1a); an unknown code gets the generic text) |
 
 A restored row with a reason the client does not know counts as a full restore (the conversation is complete). The
 error catalog has texts for `quota_exceeded` (a checkpoint over its quota; shown only where a device error reaches a
@@ -2468,10 +2470,8 @@ and loaded lazily inside its own `ChunkBoundary` (`LazyTelegramSection`):
 
 The chat marks prompts that came over Telegram (§5.2). The stored credentials (§8.2) name the bot only, with a link to
 this section instead of "Delete". Nothing else of the app shows the bot. The user's agent does the same with
-`agent-platform telegram status|link|unlink|disconnect`; `telegram connect` is the user's own command in their own
-terminal: an agent never runs `telegram connect` through the connector (the `USERS_OWN` refusal, reason
-`users_own_command`); the only exception is an account that is only an agent, whose agent runs `agent-platform
-telegram connect` on its own command line with the token on stdin, never in a conversation (11-agent-access.md §8.4).
+`agent-platform telegram status|connect|link|unlink|disconnect`, on a command line or through the connector, the token
+on stdin (11-agent-access.md §8.4).
 
 ## 9. Monitoring and audit
 

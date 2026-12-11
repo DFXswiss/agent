@@ -154,7 +154,8 @@ export interface AttentionRow {
   readonly subagents_total: number;
   readonly subagents_active: number;
   readonly updated_at: string;
-  /** When a `quota_wait` / `quota_choice` / `github_wait` record continues by itself (ADR-081 section 5, HOT-52);
+  /** When a `quota_wait` / `quota_choice` / `github_wait` / `model_retry` record continues by itself (ADR-081
+   *  section 5, HOT-52, FIX-02 amendment 2026-12-11);
    *  absent otherwise. */
   readonly wait_until?: string | null;
   /** What the hub derives of the record for every client (contracts/changes/ATTENTION-STATE.md): the one state word,

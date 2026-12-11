@@ -65,8 +65,10 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
     _task, second = desk.started()
     assert desk.session(second)["device_id"] == busy.id
     assert desk.session(second)["estimate_ms"] == 2500  # its running VM: the estimate, never the order
+    # the first session's new VM takes the idle device's only free slot: no room for further work there while the busy
+    # device has it (ADR-910), so it is named, not ordered
     assert placed_lines(caplog)[-1].endswith(
-        f"score=72 new_vm=no pinned=no candidates={busy.id}:72,{idle.id}:97 not_eligible=-"
+        f"score=72 new_vm=no pinned=no candidates={busy.id}:72 not_eligible={idle.id}:strained(slots)"
     )
 
 

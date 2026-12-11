@@ -180,7 +180,7 @@ def _required(contracts: Contracts, rel: str, instance: dict[str, object]) -> se
         ({"properties": {"a": {"if": {}}}, "additionalProperties": False}, ["/properties/a/if"]),
         ({"$defs": {"x": {"items": {"prefixItems": []}}}}, ["/$defs/x/items/prefixItems"]),
         ({"anyOf": [{"type": "integer", "exclusiveMinimum": 0}]}, ["/anyOf/0/exclusiveMinimum"]),
-        ({"type": "object", "additionalProperties": {"uniqueItems": True}}, ["/additionalProperties/uniqueItems"]),
+        ({"type": "object", "additionalProperties": {"contains": {}}}, ["/additionalProperties/contains"]),
         ({"type": "object", "properties": {"format": {"type": "string"}}, "additionalProperties": False}, []),
         ({"enum": [{"format": 1}], "const": {"not": 1}}, []),
     ],

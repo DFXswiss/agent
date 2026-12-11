@@ -45,6 +45,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from agent_runner.model import policy
+
 API = 6
 """`subscriptions.api` of a hub that decides the model access of every session (ADR-818 section 5)."""
 FEATURE = "model.access_order"
@@ -66,6 +68,8 @@ ORDER_INVALID, MODEL_NOT_SERVED, LOGS_READ = "order_invalid", "model_not_served"
 """The reasons of `access_refused` (`contracts/outbox/objects.json#/$defs/body_access_refused`); `logs_read`: an order
 of DFX access for a task that has read production logs (ADR-775 section 3, `model.ordered.outside`)."""
 STATUSES = frozenset({401, 403, 429, 402})
+WAIT_API = 4
+"""`model_fallback.api` of a hub that takes `retry_after` of a `429` in `access_observation` (FIX-02, 2026-12-11)."""
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
 ATTRIBUTE = "model_orders"
 MAX_CHILDREN = 512
@@ -344,9 +348,13 @@ def unreported(context: Any, session_id: str, seq: int) -> None:
         del found.reported[session_id]
 
 
-def observation(session_id: str, seq: int, record: Mapping[str, Any], at: str) -> dict[str, Any] | None:
+def observation(
+    session_id: str, seq: int, record: Mapping[str, Any], at: str, *, wait: bool = False
+) -> dict[str, Any] | None:
     """The body of `access_observation` for one answer of the provider (`status`, `refusal` and `model` of the
-    gateway's usage record), None for an answer that is no fact about the access."""
+    gateway's usage record), None for an answer that is no fact about the access. With `wait` (a hub that takes it,
+    `WAIT_API`) a `429` carries the provider's `Retry-After` of the record (`retry_after`, FIX-02 amendment
+    2026-12-11): the hub decides from it whether the access is used up."""
     status, refusal, model = record.get("status"), record.get("refusal"), record.get("model")
     body: dict[str, Any] = {"session_id": session_id, "seq": seq, "at": at}
     if refusal == MODEL_NOT_IN_PLAN:
@@ -355,7 +363,12 @@ def observation(session_id: str, seq: int, record: Mapping[str, Any], at: str) -
         return {**body, "status": MODEL_NOT_IN_PLAN, "model": model}
     if isinstance(status, bool) or not isinstance(status, int) or status not in STATUSES:
         return None
-    return {**body, "status": str(status)}
+    body["status"] = str(status)
+    seconds = record.get("retry_after")
+    # the contract takes the provider's wait with the status `429` only: relayed as it came, never judged here
+    if wait and body["status"] == "429" and isinstance(seconds, int) and not isinstance(seconds, bool) and seconds >= 0:
+        body["retry_after"] = seconds
+    return body
 
 
 async def observed(env: Any, conn: Any, session_id: str, record: Mapping[str, Any], at: str) -> bool:
@@ -365,7 +378,8 @@ async def observed(env: Any, conn: Any, session_id: str, record: Mapping[str, An
     seq = None if env.context is None else memory(env.context).held.get(session_id)
     if not obeys(env.desired) or seq is None:
         return False
-    body = observation(session_id, seq, record, at if _TIME_RE.fullmatch(at) else env.at())
+    stamp = at if _TIME_RE.fullmatch(at) else env.at()
+    body = observation(session_id, seq, record, stamp, wait=policy.api(env.desired, WAIT_API))
     if body is None:
         return False
     await env.outbox.enqueue(conn, "access_observation", body)

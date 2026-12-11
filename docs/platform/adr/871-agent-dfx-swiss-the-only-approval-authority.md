@@ -32,22 +32,22 @@ GitHub workflows, as a proposal only (section 11).
 ### Measured on 2026-12-09
 
 **Identities.**
-- The platform's GitHub identities of the task owner (`github.list_identities`): one, the user account
-  `TaprootFreakAI` (`source: own`, signing). No company record, no App record: ADR-681's App is built, but the DFX
+- The platform's GitHub identities of the task owner (`github.list_identities`): one, the task owner's own
+  user account (`source: own`, signing). No company record, no App record: ADR-681's App is built, but the DFX
   organization has not stored one (ADR-798 section 7, follow-up 2, still open).
 - `dfx-agent-ci[bot]` is the App "agent CI" of spec 16 section 4.1 (decision D-4), created by `agent-ci setup` through
   GitHub's manifest flow and owned by DFXswiss. Its manifest (`agent_runner.ci.setup.PERMISSIONS`) asks
   `pull_requests: write`, `contents: read`, `statuses: write`; its key lies with the CI controller
   (`/var/agent-ci/app.pem`, runbook `ci-controller.md`). It posts the `agent/<name>` statuses and, since 2026-12-06,
   opens the release pull requests `develop -> staging` (in the API repository #6606 of 2026-12-06, #6656 of 2026-12-07
-  and #6776; before that the account `TaprootFreakAI` opened them).
+  and #6776; before that that user account opened them).
 - The A38 guard workflows: one repository uses its own App (`dfxswiss-pr-guard`, `A38_GUARD_APP_CLIENT_ID` and
   `A38_GUARD_APP_PRIVATE_KEY`, per-run installation token); `agent`, `app`, `wallet-api` and `front-api` use the
   workflow's `GITHUB_TOKEN` (`github-actions[bot]`, the repository's own Actions budget) with `actions: write`.
 - The release workflows `auto-release-pr.yaml` open release pull requests with `GITHUB_TOKEN` (here `agent` #826 by
   `github-actions[bot]`).
 
-**Requests.** Every `github.*` operation of every task runs with the one user token of `TaprootFreakAI`
+**Requests.** Every `github.*` operation of every task runs with the one user token of that user account
 (`ops.actor_client`, ADR-078), so the platform executor is the only consumer of that account's 5 000 `core` requests
 per hour; the guards and the CI controller have budgets of their own. The operation journal of the workgroup DFX
 (`list_workgroup_operations`, group by type), 2026-12-09:
@@ -281,7 +281,7 @@ no session can ask for an approval, and a person or session influences it only t
 
 ### 5. Quota
 
-- With section 1 the account `TaprootFreakAI` carries no platform traffic of the organization any more; the
+- With section 1 that user account carries no platform traffic of the organization any more; the
   installation's budget is at least 5 000 and, with about ninety repositories in DFXswiss, the documented formula gives
   more (at most 12 500).
 - The gate costs per judgment, counted from its code paths (not measured in production yet, follow-up 5): the pull
