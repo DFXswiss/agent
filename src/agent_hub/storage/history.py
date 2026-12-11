@@ -344,7 +344,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 TASK,
                 ("id",),
-                watched=("fingerprint", "severity", "acked", "muted_until", "told_at", "told_wake", "told_before"),
+                watched=("fingerprint", "severity", "acked", "muted_until", "told_at", "told_wake"),
             ),
         ),
         "task_link": (Kept(ORG, ("id",)),),

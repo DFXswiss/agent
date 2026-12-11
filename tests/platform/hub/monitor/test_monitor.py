@@ -155,8 +155,10 @@ def test_a_writer_changes_pauses_and_resumes(ops: Ops, published: MemoryPublishe
     assert (paused["state"], paused["reason"]) == ("paused", "person")
     assert _put(ops, task, {"paused": True}).json()["monitor"]["state"] == "paused"
     resumed = _put(ops, task, {"paused": False}).json()["monitor"]
-    due_now = format_time(_now(ops) - timedelta(seconds=300))  # the next run is due at once
-    assert (resumed["state"], resumed["reason"], resumed["last_started_at"]) == ("running", None, due_now)
+    # no run ever started: the resume writes no start time (the next run is due at once by `cap_since`, rules.due)
+    assert (resumed["state"], resumed["reason"], resumed["last_started_at"]) == ("running", None, None)
+    [cap_since] = ops.desk.rows("SELECT cap_since FROM hub.monitor WHERE task_id = %s", task)
+    assert cap_since == (_now(ops),)
     assert _put(ops, task, {"paused": False}).status_code == 200
     updates = [row[3] for row in audit_rows(ops.desk, "monitor.update")]
     assert updates == [
@@ -319,6 +321,24 @@ def test_a_failed_run_degrades_once_and_a_success_recovers(ops: Ops) -> None:
     assert kind == ("degraded",)
 
 
+def test_the_owner_lists_a_monitor_alert(ops: Ops) -> None:
+    """`GET /v1/notifications` serves a `monitor.alert` row in the form of the contract (the client checks it)."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    run = _run(ops, task, now)
+    assert _report(ops, task, run, outcome="error", error_code="x", state_sealed=None).status_code == 200
+    listed = ops.scene.writer.browser.get("/v1/notifications", extensions={"contract": True})
+    assert listed.status_code == 200, listed.text
+    [row] = [item for item in listed.json()["notifications"] if item["kind"] == "monitor.alert"]
+    assert (row["task_id"], row["ref"], row["detail"], row["target"]) == (
+        task,
+        "degraded",
+        {"event": "degraded"},
+        {"kind": "task", "org": ops.scene.org, "task": task},
+    )
+
+
 def test_a_lost_run_times_out(ops: Ops, published: MemoryPublisher) -> None:
     now = _now(ops)
     task, _session = _on(ops)
@@ -360,8 +380,14 @@ def test_a_report_while_paused_wakes_nothing(ops: Ops) -> None:
 
 
 def _run_after_resume(ops: Ops, task: str, now: datetime) -> str:
+    """Resume a second after the last run started and sweep a second later, long before the interval passed: the
+    resume makes the next run due at once, and the run it ordered keeps its true start time."""
+    _at(ops, now + timedelta(seconds=1))
     assert _put(ops, task, {"paused": False}).status_code == 200
-    return _run(ops, task, now + timedelta(seconds=1))
+    run = _run(ops, task, now + timedelta(seconds=2))
+    [started] = ops.desk.rows("SELECT last_started_at FROM hub.monitor WHERE task_id = %s", task)
+    assert started == (now + timedelta(seconds=2),)
+    return run
 
 
 def test_the_daily_cost_cap(ops: Ops) -> None:
@@ -623,6 +649,50 @@ def test_a_cancelled_wake_restores_only_what_it_told(ops: Ops) -> None:
     again = _report(ops, task, third, hits=[_hit("note", "info"), _hit("a")]).json()["wake_id"]
     [counts] = ops.desk.rows("SELECT new_hits, changed_hits, cleared_hits FROM hub.monitor_wake WHERE id = %s", again)
     assert counts == (1, 0, 1)  # a is new again, the clear of gone is told, the info hit stays quiet
+
+
+def test_cancelled_wakes_in_a_row_leave_nothing_told(ops: Ops) -> None:
+    """Two undelivered wakes, the first told a new hit and the second its change: cancelled together, neither told
+    anything, so the hit is new again - whatever order the cancellation walks them in (ADR-940 section 4)."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    first = _run(ops, task, now)
+    assert _report(ops, task, first, hits=[_hit("a")]).json()["wake_id"] is not None
+    second = _run(ops, task, now + timedelta(seconds=60))
+    assert _report(ops, task, second, hits=[_hit("a", text="worse")]).json()["wake_id"] is not None
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
+    _sweep(ops, now + timedelta(seconds=61))
+    assert ops.desk.rows("SELECT told_at, told_wake FROM hub.monitor_hit WHERE task_id = %s", task) == [(None, None)]
+    tells = ops.desk.rows("SELECT count(*) FROM hub.monitor_tell WHERE task_id = %s", task)
+    assert tells == [(2,)]  # the tellings stay (E-66)
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    third = _run(ops, task, now + timedelta(seconds=120))
+    wake = _report(ops, task, third, hits=[_hit("a", text="worse")]).json()["wake_id"]
+    [counts] = ops.desk.rows("SELECT new_hits, changed_hits, cleared_hits FROM hub.monitor_wake WHERE id = %s", wake)
+    assert counts == (1, 0, 0)
+
+
+def test_a_cancelled_wake_keeps_the_mark_of_a_delivered_one(ops: Ops) -> None:
+    """A wake delivered before a later one is cancelled keeps its telling: the change is told again, not the hit."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    first = _run(ops, task, now)
+    told = _report(ops, task, first, hits=[_hit("a")]).json()["wake_id"]
+    second = _run(ops, task, now + timedelta(seconds=60))
+    assert _report(ops, task, second, hits=[_hit("a", text="worse")]).json()["wake_id"] is not None
+    client = ops.fleet.client(ops.device)
+    assert client.put(f"/v1/device/tasks/{task}/monitor/wakes/{told}", json={}).status_code == 200
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
+    _sweep(ops, now + timedelta(seconds=61))
+    [[told_at, told_wake]] = ops.desk.rows("SELECT told_at, told_wake FROM hub.monitor_hit WHERE task_id = %s", task)
+    assert (told_at, str(told_wake)) == (now, told)
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    third = _run(ops, task, now + timedelta(seconds=120))
+    wake = _report(ops, task, third, hits=[_hit("a", text="worse")]).json()["wake_id"]
+    [counts] = ops.desk.rows("SELECT new_hits, changed_hits, cleared_hits FROM hub.monitor_wake WHERE id = %s", wake)
+    assert counts == (0, 1, 0)
 
 
 def test_the_hub_clock_counts_for_success(ops: Ops) -> None:

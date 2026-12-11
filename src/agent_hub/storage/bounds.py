@@ -332,6 +332,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "monitor_hit": ("record", "one per opening of a hit of a monitor by its digest (ADR-940), never deleted"),
         "monitor_wake": ("record", "one per wake of a monitor's session, at most its wake cap per hour (ADR-940)"),
+        "monitor_tell": (
+            "record",
+            "one per hit a wake of a monitor told, at most 50 open hits and their clears per wake (ADR-940),"
+            " append-only",
+        ),
         "ci_handover": (
             "record",
             "one per CI check a short device handed to a device with room (ADR-631 section 8), kept with its outcome"

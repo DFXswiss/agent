@@ -30,6 +30,16 @@ def test_a_run_is_due_after_its_interval() -> None:
     assert rules.due(NOW - timedelta(seconds=180), 180, NOW)
 
 
+def test_a_run_is_due_at_once_after_a_resume() -> None:
+    started = NOW - timedelta(seconds=10)
+    assert rules.due(started, 180, NOW, resumed_at=started + timedelta(seconds=1))
+    assert rules.due(None, 180, NOW, resumed_at=NOW)
+    # the run ordered after the resume ends it: the next one waits for the interval again
+    assert not rules.due(started, 180, NOW, resumed_at=started)
+    assert not rules.due(started, 180, NOW, resumed_at=started - timedelta(seconds=1))
+    assert not rules.due(started, 180, NOW, resumed_at=None)
+
+
 def test_new_changed_and_cleared() -> None:
     current = [_open("known"), _open("moved", fingerprint="old"), _open("gone"), _open("quiet", severity="info")]
     reported = [

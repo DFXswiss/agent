@@ -18,11 +18,13 @@
 --
 -- `monitor_hit`: the hits by their digest (an HMAC of the check's key under the check's sealed salt): opened by a run,
 -- cleared by a later successful run; a new opening of the same digest is a new row. Acknowledgement, mute, the
--- time the session was told of the hit (`told_at`), the wake that told it (`told_wake`) and the mark it had before
--- (`told_before`, restored when that wake is cancelled) are columns of the row.
+-- time the session was told of the hit (`told_at`) and the wake that told it (`told_wake`) are columns of the row.
 --
 -- `monitor_wake`: every wake the hub ordered for a task's session, with the run it names and when the device
 -- delivered it, or when it was cancelled because the mode went off or the task was closed.
+--
+-- `monitor_tell`: every telling of a hit by a wake, with the mark it replaced (`before_at`, `before_wake`): a cancelled
+-- wake told nothing, so its hits get back the newest mark that no cancelled wake set. Append-only.
 --
 -- `notification.kind` gains `monitor.alert` (ADR-940 section 7).
 --
@@ -110,7 +112,6 @@ CREATE TABLE hub.monitor_hit (
   muted_until  timestamptz NULL,
   told_at      timestamptz NULL,
   told_wake    uuid        NULL,
-  told_before  timestamptz NULL,
   CHECK ((state = 'cleared') = (cleared_at IS NOT NULL)),
   CHECK ((cleared_run IS NULL) = (cleared_at IS NULL))
 );
@@ -135,15 +136,27 @@ CREATE TABLE hub.monitor_wake (
 CREATE INDEX monitor_wake_task ON hub.monitor_wake (task_id, ordered_at DESC, id DESC);
 CREATE INDEX monitor_wake_open ON hub.monitor_wake (task_id, ordered_at) WHERE delivered_at IS NULL AND cancelled_at IS NULL;
 
-REVOKE ALL ON hub.monitor, hub.monitor_check, hub.monitor_run, hub.monitor_hit, hub.monitor_wake FROM PUBLIC;
+CREATE TABLE hub.monitor_tell (
+  wake_id     uuid        NOT NULL,
+  hit_id      uuid        NOT NULL,
+  task_id     uuid        NOT NULL,
+  before_at   timestamptz NULL,
+  before_wake uuid        NULL,
+  told_at     timestamptz NOT NULL,
+  PRIMARY KEY (wake_id, hit_id)
+);
+
+REVOKE ALL ON hub.monitor, hub.monitor_check, hub.monitor_run, hub.monitor_hit, hub.monitor_wake, hub.monitor_tell FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.monitor, hub.monitor_run, hub.monitor_hit, hub.monitor_wake TO {writer};
-GRANT SELECT, INSERT ON hub.monitor_check TO {writer};
+GRANT SELECT, INSERT ON hub.monitor_check, hub.monitor_tell TO {writer};
 
 CREATE TRIGGER monitor_history AFTER UPDATE OR DELETE ON hub.monitor
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'task_id', '', 'state,reason,interval_s,wakes_per_hour,daily_cost_cap_micro_usd,check_version,last_error_code,paused_by,cap_since,cost_day,cost_base_micro_usd', '');
 CREATE TRIGGER monitor_hit_history AFTER UPDATE OR DELETE ON hub.monitor_hit
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'id', '', 'fingerprint,severity,acked,muted_until,told_at,told_wake,told_before', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'id', '', 'fingerprint,severity,acked,muted_until,told_at,told_wake', '');
 CREATE TRIGGER monitor_check_append BEFORE UPDATE OR DELETE ON hub.monitor_check
+  FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
+CREATE TRIGGER monitor_tell_append BEFORE UPDATE OR DELETE ON hub.monitor_tell
   FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
 
 ALTER TABLE hub.notification DROP CONSTRAINT notification_kind_check;
