@@ -27,7 +27,8 @@ ITEM = pid("vault/item/one")
 KEY = "sk-live-0123456789abcdef"
 PASSWORD = "pass-word-of-the-login-9"
 ORIGIN = "https://api.example.com"
-PUBLIC = "93.184.216.34"
+PUBLIC = "1.1.1.1"
+"""A public address the specification names as a test target (07-testing.md section 2.3)."""
 TARGET = "/v1/device/vault/items/{id}/use"
 
 

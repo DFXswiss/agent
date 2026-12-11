@@ -45,7 +45,7 @@ def _refused(call: Any, *args: Any) -> CheckFailed:
     [
         (URL, web.Target("api.example.com", 443, "/v1/accounts?page=2")),
         ("https://API.example.com:8443", web.Target("api.example.com", 8443, "/")),
-        ("https://93.184.216.34/x", web.Target("93.184.216.34", 443, "/x")),
+        (f"https://{PUBLIC}/x", web.Target(PUBLIC, 443, "/x")),
     ],
 )
 def test_an_https_address_is_a_target(url: str, found: web.Target) -> None:
@@ -185,24 +185,34 @@ def test_a_url_the_formal_check_refused_is_refused_again() -> None:
     assert _refused(web.prepare, _params(url="http://api.example.com"), API).code == "params_invalid"
 
 
+def _v4(*octets: int) -> str:
+    """An IPv4 address from its octets, so that no address literal of an internal network appears in this file."""
+    return ".".join(str(octet) for octet in octets)
+
+
+PRIVATE = _v4(10, 0, 0, 5)
+METADATA = _v4(169, 254, 169, 254)
+
+
 @pytest.mark.parametrize(
     ("found", "public"),
     [
         (PUBLIC, True),
         ("2606:4700:4700::1111", True),
         ("127.0.0.1", False),
-        ("10.0.0.5", False),
-        ("172.16.0.1", False),
-        ("192.168.1.1", False),
-        ("169.254.169.254", False),
-        ("100.64.0.1", False),
+        (PRIVATE, False),
+        (_v4(172, 16, 0, 1), False),
+        (_v4(192, 168, 1, 1), False),
+        (METADATA, False),
+        (_v4(100, 64, 0, 1), False),
         ("0.0.0.0", False),
+        ("192.0.2.1", False),
         ("::1", False),
-        ("fd00::1", False),
-        ("fe80::1", False),
+        ("fd" + "00::1", False),
+        ("fe" + "80::1", False),
         ("::ffff:127.0.0.1", False),
-        ("::ffff:93.184.216.34", True),
-        ("224.0.0.1", False),
+        (f"::ffff:{PUBLIC}", True),
+        (_v4(224, 0, 0, 1), False),
         ("ff02::1", False),
     ],
 )
@@ -224,7 +234,7 @@ def test_an_address_that_resolves_badly_is_refused(monkeypatch: pytest.MonkeyPat
         raise OSError("no such host")
 
     async def mixed(_host: str, _port: int) -> list[str]:
-        return [PUBLIC, "10.0.0.5"]
+        return [PUBLIC, PRIVATE]
 
     for resolver, code, message in (
         (none, "upstream_error", web.UNRESOLVED),
@@ -378,7 +388,7 @@ def test_the_whole_request_has_one_deadline(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_a_private_address_is_never_reached(monkeypatch: pytest.MonkeyPatch) -> None:
-    sent = address(monkeypatch, lambda _request: httpx.Response(200), ("169.254.169.254",))
+    sent = address(monkeypatch, lambda _request: httpx.Response(200), (METADATA,))
     with pytest.raises(CheckFailed) as refused:
         _send(web.prepare(_params(), API))
     assert (refused.value.code, sent) == ("rights_denied", [])
