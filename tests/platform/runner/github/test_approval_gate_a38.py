@@ -37,7 +37,10 @@ AUTHOR = {"id": 1001, "login": "author", "type": "User"}
 GUARD_BOT = "github-actions[bot]"
 CHECK = "agent/approval"
 A38_STATUS = "A38 / report (develop)"
-POLICY = approval_policy.load()
+SHIPPED = approval_policy.load()
+"""The shipped policy: this repository is in phase 3 (`a38.guard_removed`, ADR-871)."""
+POLICY = replace(SHIPPED, a38_guard_removed=())
+"""Phase 2 of this repository: the gate's own assessment and the guard's status, both required."""
 RULE = POLICY.rule
 PATTERNS = json.dumps(
     {
@@ -433,8 +436,9 @@ def judged(world: World, policy: approval_policy.Policy = POLICY) -> tuple[str, 
 
 
 def test_the_shipped_policy_judges_a38_inline_for_this_repository() -> None:
-    assert POLICY.a38_for(REPO) == (True, False)
-    assert POLICY.a38_for("DFXswiss/app") == (False, False)  # the other adopters stay on the guard (phase 1)
+    assert SHIPPED.a38_for(REPO) == (True, True)  # phase 3: the gate alone judges A38 here
+    assert POLICY.a38_for(REPO) == (True, False)  # phase 2, as the tests below judge by default
+    assert SHIPPED.a38_for("DFXswiss/app") == (False, False)  # the other adopters stay on the guard (phase 1)
 
 
 APPROVED = "Every condition of the approval policy holds for this head."
@@ -469,7 +473,7 @@ def test_a_stale_policy_error_fixed_on_the_base_branch_does_not_block() -> None:
 
 
 LINT_ABSENT = "policy classifies workflow jobs absent from the current head"
-PHASE_3 = replace(POLICY, a38_guard_removed=(REPO,))
+PHASE_3 = SHIPPED
 """The shipped policy with this repository's guard removed (ADR-871 section 7, phase 3)."""
 
 

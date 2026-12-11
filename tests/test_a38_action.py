@@ -13,11 +13,6 @@ import yaml
 pytestmark = pytest.mark.no_pg
 ROOT = Path(__file__).resolve().parents[1]
 
-# Reviewed guard revision installed by this repository; moving the pin is a
-# reviewed change that updates this.
-GUARD_ACTION_SHA = "3528240c62d72e8f50f8ec5ddda0c4d213f0f04a"
-GUARD_ACTION_USES = f"DFXswiss/agent/.github/actions/a38-guard@{GUARD_ACTION_SHA}"
-
 
 @pytest.mark.parametrize("step_index", [1, 2], ids=["installer", "guard"])
 def test_composite_cannot_import_consumer_modules(tmp_path: Path, step_index: int) -> None:
@@ -112,28 +107,22 @@ def test_example_binds_attribution_patterns_to_the_actions_variable() -> None:
     assert guard_with["attribution_patterns"] == "${{ vars.A38_ATTRIBUTION_PATTERNS }}"
 
 
-def test_repository_guard_workflow_matches_the_example_on_the_default_token() -> None:
-    workflow = yaml.safe_load(
-        (ROOT / ".github/workflows/a38-guard.yml").read_text(encoding="utf-8")
-    )
+def test_the_guard_example_runs_the_pinned_action_on_the_default_token() -> None:
+    """This repository runs no guard workflow any more (ADR-871 phase 3); the consumer example is what other
+    repositories install."""
+    assert not (ROOT / ".github/workflows/a38-guard.yml").exists()
     example = yaml.safe_load(
         (ROOT / "examples/a38-guard.yml").read_text(encoding="utf-8")
     )
     # workflow-level concurrency, so waiting runs collapse before a job exists
-    assert workflow["concurrency"] == {
-        "group": example["concurrency"]["group"],
-        "cancel-in-progress": False,
-    }
-
-    guard_job = workflow["jobs"]["guard"]
-    example_guard_job = example["jobs"]["guard"]
-    assert guard_job["if"] == example_guard_job["if"]
+    assert example["concurrency"]["cancel-in-progress"] is False
+    guard_job = example["jobs"]["guard"]
     assert "concurrency" not in guard_job
 
-    steps = workflow["jobs"]["guard"]["steps"]
+    steps = guard_job["steps"]
 
     # No App token: a token step whose credentials are not configured fails
-    # and skips the guard step, which is how this repository's guard broke.
+    # and skips the guard step.
     assert not any(
         "create-github-app-token" in str(step.get("uses", "")) for step in steps
     )
@@ -146,19 +135,8 @@ def test_repository_guard_workflow_matches_the_example_on_the_default_token() ->
         )
     ]
     assert len(guard_steps) == 1
-    guard_step = guard_steps[0]
-    assert guard_step["uses"] == GUARD_ACTION_USES
-
-    guard_with = guard_step["with"]
-    example_guard_with = next(
-        step
-        for step in example_guard_job["steps"]
-        if str(step.get("uses", "")).startswith(
-            "DFXswiss/agent/.github/actions/a38-guard@"
-        )
-    )["with"]
+    guard_with = guard_steps[0]["with"]
     assert guard_with["token"] == "${{ secrets.GITHUB_TOKEN }}"
-    assert guard_with["token"] == example_guard_with["token"]
     # Without an App there is no slug to name; a stray one would make the
     # guard look for an App identity the token does not have.
     assert "actor_app_slug" not in guard_with
@@ -166,7 +144,6 @@ def test_repository_guard_workflow_matches_the_example_on_the_default_token() ->
     action = yaml.safe_load(
         (ROOT / ".github/actions/a38-guard/action.yml").read_text(encoding="utf-8")
     )
-    # Valid: pinned action.yml declared these same inputs when the pin was set.
     assert set(guard_with) <= set(action["inputs"])
 
 
@@ -209,7 +186,7 @@ def test_no_workflow_and_no_example_uses_pull_request_target() -> None:
         assert "pull_request_target" not in _trigger_names(_triggers(str(path.relative_to(ROOT)))), path
 
 
-@pytest.mark.parametrize("prefix", [".github/workflows", "examples"])
+@pytest.mark.parametrize("prefix", ["examples"])
 def test_the_guard_takes_pull_request_events_from_the_event_signal(prefix: str) -> None:
     guard = _triggers(f"{prefix}/a38-guard.yml")
     assert EVENT_SIGNAL in guard["workflow_run"]["workflows"]
@@ -224,7 +201,7 @@ def test_the_guard_takes_pull_request_events_from_the_event_signal(prefix: str) 
     assert job["timeout-minutes"].endswith("&& 45 || 4 }}")
 
 
-@pytest.mark.parametrize("prefix", [".github/workflows", "examples"])
+@pytest.mark.parametrize("prefix", ["examples"])
 def test_the_event_signal_has_no_permission_and_runs_no_pull_request_code(prefix: str) -> None:
     path = f"{prefix}/a38-pr-event.yml"
     workflow = yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
@@ -247,10 +224,3 @@ def test_the_event_signal_has_no_permission_and_runs_no_pull_request_code(prefix
         assert "uses" not in step  # no checkout, no action
         # pull-request values reach the shell only through the environment, never as text of the script
         assert "${{" not in step["run"]
-
-
-def test_the_repository_installs_the_event_signal_like_the_example() -> None:
-    def body(path: str) -> dict:
-        return yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
-
-    assert body(".github/workflows/a38-pr-event.yml") == body("examples/a38-pr-event.yml")

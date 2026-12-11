@@ -558,3 +558,28 @@ every A38 rule holds, so the separate A38 run in GitHub Actions is no longer nee
   both operator steps outside this repository.
 - **Phase 3** (`a38.guard_removed`, the removal of `a38-guard.yml`, `a38-pr-event.yml` and the review hold) follows in
   its own pull request once phase 2 has judged real pull requests of this repository without disagreement.
+
+## Addendum (2026-12-11): phase 3 for this repository
+
+The owner's order of 2026-12-11 (after #932): remove the guard workflows of this repository and the dependence on
+`A38 / report`, with nothing ungated in between. Pull request #978:
+
+- `a38.guard_removed` names `DFXswiss/agent`: the gate no longer requires `A38 / report ({base})` there; its own
+  assessment (phase 2) is the A38 judgment.
+- `.github/workflows/a38-guard.yml` and `.github/workflows/a38-pr-event.yml` are deleted, and their exclusions leave
+  `.github/a38.json` (the guard classifies the head's workflow jobs, so an exclusion of a missing workflow fails).
+  `tests/platform/test_ci_start_rule.py` refuses either workflow coming back, a `workflow_run` trigger at all and any
+  `issue_comment` job but the gate's.
+- **The review hold** of section 7 is already gone (`platform-review-hold.yml` left with ADR-863); only
+  `scripts/review_hold.py` stays, the stub that answers `released=false` to an old workflow copy, since a missing file
+  would release it.
+- **Kept** for the other repositories of the rule: the composite action `.github/actions/a38-guard`, the consumer
+  examples `examples/a38-guard.yml` and `examples/a38-pr-event.yml` (still pinned whole), the guard's code in
+  `src/agent_cli` (the gate runs it) and `.github/pr-guard.json` (the gate reads `one_review_authors` from it; its
+  `lifecycle` and `workflow_approval` keys have no reader in this repository any more).
+- **Draft and Ready** are the author's: nothing moves a pull request of this repository between them by itself.
+- **Nothing ungated in between.** The deletion is a change below `.github/workflows/`, which the gate never approves
+  (section 4): a person merges it. It may be merged only after the gate runs on the executor of the environment and its
+  `agent/approval` has judged real pull requests of this repository (the "Live state" above is not met on 2026-12-11:
+  no executor runs the gate yet, #944). Merged before, this repository would have no A38 judgment at all.
+- **Rollback** (section 9): revert #978; the guard workflows come back and the gate requires their status again.

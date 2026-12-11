@@ -221,3 +221,14 @@ open pull request by head repository, branch and SHA) and change only their two 
   `a38 pr event` (`event`) must drop it, since an ordinary pull request has none.
 - Not verified on GitHub before the merge: that a completed run dispatched with `GITHUB_TOKEN` starts the guard's
   `workflow_run` (the schedule covers it if not).
+
+## Addendum: this repository's guard workflows are gone (ADR-871 phase 3)
+
+ADR-871 phase 3 removes `.github/workflows/a38-guard.yml` ("dfx pr guard") and `.github/workflows/a38-pr-event.yml`
+("a38 pr event") from this repository: the platform's approval gate judges A38 for it and publishes `agent/approval`.
+Since phase 3 of ADR-871 this repository has no guard workflow and no `a38 pr event`: the stable control workflow files
+pinned whole are the gate, the six cancellers, `release source branch` and the two consumer examples of the guard
+(`CONTROL_FILE_PINS`). No workflow of this repository follows the runs of a pull request (`workflow_run`), and only the
+gate runs on a comment; `tests/platform/test_ci_start_rule.py` fails on either workflow coming back. The sections above
+about the guard's job, its groups and the signal stay the rule for the repositories that still install them from
+`examples/`.
