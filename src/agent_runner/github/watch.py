@@ -105,6 +105,15 @@ differently on the same tip was never told.
    round (`_acting`: the person of the session's last turn, else the person sealed into it; re-checked) and is
    reported as told in the link's own item once the session's agent took it (the hub keeps it until then).
 
+7. **Auto-merge** (ADR-695 section 10, `automerge`): an assignment item that carries `auto_merge` is a link the hub
+   made an auto-merge candidate. Its report item carries `auto_merge {facts, attempt}`: an attempt the assignment
+   orders is carried out first (the facts read again right before the merge call; merged only on the same head key and
+   facts key, with the merge account the hub names, and an attempt ID at most once), then the facts of the head as it
+   is now are read with the merge account (null when they cannot be read, or when the order misses a field), and the
+   oldest outcome the hub has not taken is added. An outcome is reported until the hub's answer names its item
+   (`answered`); an attempt the hub orders in its answer is carried out right after the report, and its outcome goes
+   with the next one. An item without `auto_merge` is read and reported exactly as before.
+
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
 next tick tries again). Nothing is logged with a repository, branch or path.
@@ -126,7 +135,7 @@ from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
-from agent_runner.github import keeper, merge_base, ops, pullbatch, pulls, quota, snapshot
+from agent_runner.github import automerge, keeper, merge_base, ops, pullbatch, pulls, quota, snapshot
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
@@ -176,10 +185,20 @@ class Link:
     """The state the hub keeps for the link (its last report), None for a local link or one never reported."""
     checked_at: datetime | None = None
     """The hub's time of the report that read `state` (`_clean_since`)."""
+    merging: bool = False
+    """The assignment item carries `auto_merge`: the hub made the link an auto-merge candidate (step 7)."""
+    auto_merge: object = None
+    """The item's `auto_merge` as the hub sent it (`automerge.order_of` reads it)."""
+    merge_keys: automerge.Keys | None = None
+    """`k_head` and `k_facts` of the link's workgroup epoch, for a link that is `merging`."""
 
     @property
     def candidate_key(self) -> tuple[str, str, int]:
         return (self.session_id, self.repo.lower(), self.number)
+
+    @property
+    def report_key(self) -> tuple[str, int, str]:
+        return (self.wg_id, self.epoch, self.tag)
 
 
 @dataclass
@@ -285,6 +304,7 @@ async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
     if local is None or local.task_id != task or local.depth != 0:
         return None
     told, kept_state = item.get("told_key"), item.get("state")
+    merging = "auto_merge" in item
     return Link(
         wg_id,
         epoch,
@@ -298,6 +318,9 @@ async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
         prnotice.conflict_mac_key(workgroup_key),
         state=kept_state if isinstance(kept_state, str) else None,
         checked_at=_time(item.get("checked_at")),
+        merging=merging,
+        auto_merge=item.get("auto_merge"),
+        merge_keys=automerge.keys_of(workgroup_key) if merging else None,
     )
 
 
@@ -1163,7 +1186,66 @@ async def _one(deliverer: Any, link: Link, notice: dict[str, Any] | None = None)
         _line(env, f"failed session_id={link.session_id} error={type(exc).__name__}")
     if link.local_only:
         return None
-    return _item(link, found or Found(CHECKING), link.session_id)
+    item = _item(link, found or Found(CHECKING), link.session_id)
+    if link.merging:
+        item["auto_merge"] = await _auto_merge(env, link)
+    return item
+
+
+# -- step 7: auto-merge ----------------------------------------------------------------------------------------------
+
+
+def _target(link: Link) -> automerge.Target:
+    keys = link.merge_keys or automerge.Keys(b"", b"")  # a merging link has its keys (`_open`)
+    return automerge.Target(
+        link.wg_id, link.epoch, link.tag, link.task_id, link.session_id, link.repo, link.number, keys
+    )
+
+
+async def _auto_merge(env: SessionEnv, link: Link) -> dict[str, Any]:
+    """The `auto_merge` of an auto-merge candidate's report item (`automerge.item`: an attempt the assignment orders
+    carried out, the facts of the head, the outcome the hub has not taken); facts and attempt null when the device's
+    own records fail."""
+    try:
+        return await automerge.item(env, _target(link), link.auto_merge)
+    except Exception as exc:  # this link's auto-merge only: nothing merges without facts
+        _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
+        return {"facts": None, "attempt": None}
+
+
+def _field(value: object, key: str) -> object:
+    return value.get(key) if isinstance(value, dict) else None
+
+
+async def answered(
+    env: SessionEnv, links: list[Link], items: list[dict[str, Any]], answers: list[dict[str, Any]]
+) -> None:
+    """Step 7 after the report: an outcome the hub took (its answer names the item) is reported no more
+    (`automerge.acknowledge`), and an attempt the hub orders in its answer is carried out now (`automerge.carry_out`);
+    its outcome goes with the next report."""
+    sent = {key: item for item in items if (key := _notice_key(item)) is not None}
+    merging = {link.report_key: link for link in links if link.merging and not link.local_only}
+    taken: list[str] = []
+    ordered: list[tuple[Link, automerge.Attempt]] = []
+    for answer in answers:
+        key = _notice_key(answer)
+        if key is None or key not in sent:
+            continue
+        reported = _field(_field(sent[key], "auto_merge"), "attempt")
+        if isinstance(_field(reported, "id"), str):
+            taken.append(str(_field(reported, "id")))
+        attempt = automerge.attempt_of(_field(_field(answer, "auto_merge"), "attempt"))
+        if attempt is not None and key in merging:
+            ordered.append((merging[key], attempt))
+    await automerge.acknowledge(env, taken)
+    for link, attempt in ordered:
+        order = automerge.order_of(link.auto_merge)
+        if order is None:
+            continue
+        try:
+            await automerge.carry_out(env, _target(link), order, attempt)
+        except Exception as exc:  # this attempt only; a row it wrote is settled by the next report
+            _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
 
 
 def _unread(item: dict[str, Any]) -> dict[str, Any] | None:
@@ -1226,5 +1308,5 @@ async def run_once(deliverer: Any) -> int:
         items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
     items += [item for item in map(_unread, unopened) if item is not None]
     if items:
-        await report(deliverer, items)
+        await answered(env, links, items, await report(deliverer, items))
     return len(items)

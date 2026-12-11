@@ -1155,13 +1155,19 @@ def test_a_refused_merge_call_is_refused_with_its_code(
 
 
 def test_the_merge_account_cannot_be_opened(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    @asynccontextmanager
-    async def none(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
-        if args:
-            raise ops.NotConnected
-        yield None  # pragma: no cover - never reached
+    class Refused:
+        """A merge account that cannot be opened."""
 
-    monkeypatch.setattr(automerge, "merger_client", none)
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self.args = args
+
+        async def __aenter__(self) -> Any:
+            raise ops.NotConnected
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(automerge, "merger_client", Refused)
 
     async def body(env: Any) -> None:
         assert await automerge.merge_call(env, TARGET, ORDER, HEAD) == ("refused", "github_not_connected")
@@ -1373,12 +1379,10 @@ def test_the_merge_accounts_client_is_scoped_to_the_repository(monkeypatch: pyte
         ]
         scope["data"] = None
         with pytest.raises(ops.NotConnected):
-            async with automerge.merger_client(env, TARGET, ORDER, automerge.MERGE_TYPE):
-                pass  # pragma: no cover - never reached
+            await automerge.merger_client(env, TARGET, ORDER, automerge.MERGE_TYPE).__aenter__()
         scope["value"] = None
         with pytest.raises(ops.NotConnected):
-            async with automerge.merger_client(env, TARGET, ORDER, automerge.MERGE_TYPE):
-                pass  # pragma: no cover - never reached
+            await automerge.merger_client(env, TARGET, ORDER, automerge.MERGE_TYPE).__aenter__()
         assert len(opened) == 2
 
     asyncio.run(body())

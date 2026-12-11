@@ -3151,6 +3151,33 @@ is sealed for the hub; a notice is attributed in the audit to the person of the 
 into a notice the hub relays for the link (ADR-636: attribution only). A link the device could not read or open is reported `checking`, so it goes
 behind the others in the hub's order.
 
+**Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
+the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
+candidate; an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
+attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
+an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
+the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
+(`none`, `held`, `pending`, `unavailable`); the base against `auto_merge.bases` of the trusted `.github/pr-guard.json`
+on the default branch (default `develop`), the hub's `release_bases`, the default branch, `a38.exclude` and the bases of
+the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts;
+the newest second-run review comment the guard counts on the head (`clean` only with defects 0, `waived` for an opener
+in `one_review_authors` without a second run); the checks of the head and of GitHub's merge commit as Ready reads them;
+`agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
+`clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
+merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
+list GitHub cuts counts as protected); the approvals of the head; the named checks; the head commit's time. Only flags,
+state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
+04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch). A fact that cannot be read is
+its failing value; a pull request, trusted file or head that cannot be read, a head that moved while the facts were
+read, or an `auto_merge` that misses a field (ADR-820 §4) is `facts` null. An `attempt` the assignment or the answer of
+a report orders is carried out once per ID (`runner.auto_merge_attempt`, written before anything else, so a restart
+never repeats it): the facts are read again right before the merge call, and only with the same `head_key` and
+`facts_key` does the device call `PUT …/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`; `405` is
+`refused` `rights_denied`, `409` `refused` `merge_outdated`, another failure `refused` `upstream_error`
+(`github_not_connected` without the merge account), otherwise the attempt is `outdated` and nothing is called. The
+outcome goes with the link's next report until the hub's answer names the item; an attempt the daemon stopped in during
+the merge call is settled by the pull request (`merged` when GitHub reports it merged, else `outdated`).
+
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of
