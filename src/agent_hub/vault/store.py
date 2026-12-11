@@ -57,7 +57,7 @@ Every use is audited as `vault.use` with the tool and, for a refusal, its reason
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -620,16 +620,24 @@ def refusal(connection: Connection, item: Item, task: Task, tool: str, now: date
     item's release for the task (`vm`, ADR-904 decision 3): it names the task, has not ended, was set by the task's
     owner, and the task's workgroup is still one where the owner alone writes."""
     policy = item.policy
-    checks = (
+    checks: tuple[Callable[[], bool], ...] = (
         lambda: item.revoked_at is not None,
         lambda: item.expires_at is not None and item.expires_at <= now,
         lambda: str(task.wg_id) not in policy.wgs,
         lambda: policy.tasks is not None and str(task.id) not in policy.tasks,
         lambda: policy.tools is not None and tool not in policy.tools,
-        lambda: item.collection.scope == CRED
-        and (task.owner_id != item.collection.scope_id or not owner_only(connection, task.wg_id, task.owner_id)),
-        lambda: tool in VM_TOOLS
-        and (item.vm is None or not item.vm.serves(task, now) or not owner_only(connection, task.wg_id, task.owner_id)),
+        lambda: (
+            item.collection.scope == CRED
+            and (task.owner_id != item.collection.scope_id or not owner_only(connection, task.wg_id, task.owner_id))
+        ),
+        lambda: (
+            tool in VM_TOOLS
+            and (
+                item.vm is None
+                or not item.vm.serves(task, now)
+                or not owner_only(connection, task.wg_id, task.owner_id)
+            )
+        ),
     )
     return next((reason for reason, check in zip(REASONS, checks, strict=True) if check()), None)
 

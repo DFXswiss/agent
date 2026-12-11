@@ -71,8 +71,9 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import bulkio, sealfile
-from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
+from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.workvm import jobmemory, jobs, records, resources, sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
@@ -390,6 +391,7 @@ class TestRuns:
                 size,
                 str(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
                 digest,
+                json.dumps(params.get("vault", []), sort_keys=True),
             )
             joined = next((found for found in self.active.values() if found.key == key and not found.cancel), None)
             if joined is None:
@@ -442,6 +444,7 @@ class TestRuns:
     ) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         size = choice.size
+        placed = await self._vault(ctx) if params.get("vault") else []
         begun = self.clock()
         vm = await self.workvms.obtain(session, scope=RUN_SCOPE, size=size, triggered_by=ctx.operation.actor_id)
         ready_ms = int((self.clock() - begun) * 1000)
@@ -467,22 +470,50 @@ class TestRuns:
             self.store.log(f"runner.testrun ready run_id={active.run_id} ready_ms={ready_ms} workvm_id={vm.id}")
             await self._insert(run, vm, digest)
             await self._event(run, "running")
-            await self._execute_job(vm, session, run=run, active=active, exported=exported, outcome=outcome)
+            await self._execute_job(
+                vm, session, run=run, active=active, exported=exported, outcome=outcome, placed=placed
+            )
         finally:
+            placed.clear()
             await asyncio.shield(asyncio.ensure_future(self._finish(vm, run, outcome, active)))
         return run.result
 
+    async def _vault(self, ctx: OperationContext) -> list[vault_vm.Placed]:
+        """The vault items of the run (ADR-904 stage S1c, `vault_vm.place` with the tool `test_env` or `vm_file`), asked
+        before any VM is used: a refusal fails the operation with its reason and nothing runs."""
+        entries = ctx.params["vault"]
+        try:
+            vault_vm.check(entries, [])
+            return await vault_vm.place(ctx.context, ctx.session.id, entries, vault_vm.TEST_ENV)
+        except CheckFailed as refused:
+            retryable = refused.code == "hub_unreachable"
+            raise OperationFailed(refused.code, retryable=retryable, message=refused.message) from None
+
     async def _execute_job(
-        self, vm: WorkVm, session: LocalSession, *, run: Run, active: Active, exported: Path, outcome: Outcome
+        self,
+        vm: WorkVm,
+        session: LocalSession,
+        *,
+        run: Run,
+        active: Active,
+        exported: Path,
+        outcome: Outcome,
+        placed: Sequence[vault_vm.Placed] = (),
     ) -> None:
         try:
             await self.workvms.push_export(vm, session, ".", exported)
         except (WorkVmError, CallFailed):
             outcome.end("error", reason="transfer_failed")
             return
-        spec = jobs.start_input(run.command, [], None)
-        job_id = jobs.new_job_id()
         shell = self.workvms.deps.shell_for(vm)
+        if placed:  # the run VM's helper must place the items and mask them (ADR-904 stage S1c)
+            found = jobs.helper_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
+            if found is None or found < jobs.VAULT_HELPER:
+                self.store.log(f"runner.testrun vault_old_helper run_id={run.run_id}")
+                outcome.end("error", reason="start_failed")
+                return
+        spec = jobs.start_input(run.command, [], None, [item.spec() for item in placed])
+        job_id = jobs.new_job_id()
         started = await shell(jobs.start_argv(job_id, run.cwd, run.timeout), stdin=spec, timeout=30.0, limit=4096)
         if started.returncode != 0:
             outcome.end("error", reason="start_failed")
