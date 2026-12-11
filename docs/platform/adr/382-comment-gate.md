@@ -77,6 +77,10 @@ nothing in it is refused (`summary_missing`) without a request.
 The **kind** of a comment comes first:
 
 - An A38 review comment: the guard's marker `A38-REVIEW:v1` (`a38_review.looks_like_review`) or `a38_review: true`.
+  Since [KONZEPT E-80](../KONZEPT.md#e-80) the markers of both kinds are read from the raw text as the guard reads
+  them, also inside code (the report's by `a38_guard.looks_like_report`), so no record passes as text in a code block;
+  and every pass lane names the model its review session ran with, checked against the hub's record of the task's
+  subagent sessions (`a38_models`), the one exception of ADR-657.
   Its visible text is fixed by `docs/a38.md` ("Review completion"), so the visible rule does not apply; the
   executor posts it only when the guard's own parser would count it (`a38_review.check_comment`, FIX-02). The marker
   alone now starts that check as well, so a review comment without the flag is no longer posted unchecked. Both runs

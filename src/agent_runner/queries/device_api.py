@@ -136,6 +136,27 @@ async def _get(context: Any, target: str) -> dict[str, object] | None:
         raise HUB_UNAVAILABLE from None
 
 
+async def session_models(context: Any, task_id: str) -> dict[str, str]:
+    """Session ID -> `model_id` of every subagent session (depth >= 1) of the session's own task `task_id`, as the
+    hub's `GET /v1/device/tasks/{task}` names it (`session_row.model_id`, the model the session runs or ran with; a
+    session without one is left out). For the model of an A38 review record (KONZEPT E-80, `github.a38_models`): no
+    read scope is applied, the caller reads only its own task. `HUB_UNAVAILABLE` when the hub cannot be asked,
+    `HUB_INVALID` for an answer without the task or a session list (fail closed: the caller refuses)."""
+    answer = await _get(context, f"/v1/device/tasks/{quote(task_id)}")
+    raw = None if answer is None else answer.get("task")
+    sessions = None if answer is None else answer.get("sessions")
+    if not isinstance(raw, Mapping) or raw.get("task_id") != task_id or not isinstance(sessions, list):
+        raise HUB_INVALID
+    found: dict[str, str] = {}
+    for row in sessions[:MAX_SESSIONS]:
+        if not isinstance(row, Mapping):
+            continue
+        session_id, depth, model = row.get("session_id"), row.get("depth"), row.get("model_id")
+        if _uuid(session_id) and type(depth) is int and depth >= 1 and isinstance(model, str) and model:
+            found[str(session_id)] = model
+    return found
+
+
 async def tasks(
     context: Any, scope: ReadScope, wg_id: str, *, state: str | None, before: str | None, limit: int | None
 ) -> tuple[list[TaskRow], str | None]:

@@ -29,9 +29,10 @@ belongs to, `_block`) or HTML (`section_unknown`) - and no `EN:` / `DE:` label (
 after a closed `<details>` belongs to the summary, as before. Before the first section everything is the summary, as
 before; a section before the summary is refused (`summary_missing`). A comment has no sections.
 
-**Kinds of text** (`kind`): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged
-by the guard's own parser when it is posted (`github.a38`), in every repository, adopter of A38 or not (KONZEPT
-E-80); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by the existing parser of its machine block
+**Kinds of text** (`kind`, read from the raw text as the guard reads a comment: a marker inside code counts too,
+KONZEPT E-80): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged by the
+guard's own parser when it is posted (`github.a38`), in every repository, adopter of A38 or not; an A38 local CI
+report (the guard's `looks_like_report`: its markers or the name `DFX-LOCAL-CI`) by the existing parser of its block
 (`agent_cli.local_ci.parse_comment`) and, because the guard reads only that block, by the visible shape `agent a38 run`
 writes (`REPORT_RULE`), and when it is posted by the guard's report gate (`github.a38_report`); a text carrying both is
 refused with the guard's reason. Without the review marker, a text - also a local CI report - that has the shape of an
@@ -39,10 +40,10 @@ A38 review comment (a line that starts with its title - `First review with`, `Se
 mit`, `Zweiter Review mit` -, `titled`, KONZEPT E-80; its status line or lane lines) or that reports
 a review result (`_REPORTED`: a result - `no defects`, `3 findings`, `approved`, `keine Mängel` - that belongs to the
 review run(s) named right before it - `Review 1:`, `Review #2 (Model B) -`, `Review 1 result:`, `Review 1 and Review 2
-found`, `Reviews 1 and 2:`, `Review 1/2:`, with a dash or an arrow as well -, also inside `<details>`; markers,
-titles and results inside code are quoted, not used) is refused with the guard's reason for a missing marker, and with
-the reason for both runs in one comment when it names both runs (`reports_review`); a result word elsewhere in a
-sentence is no review result. A pull request text and its title never carry a review or a local CI report
+found`, `Reviews 1 and 2:`, `Review 1/2:`, with a dash or an arrow as well -, also inside `<details>`; titles and
+results inside code are quoted, not used, markers are not) is refused with the guard's reason for a missing marker,
+and with the reason for both runs in one comment when it names both runs (`reports_review`); a result word elsewhere
+in a sentence is no review result. A pull request text and its title never carry a review or a local CI report
 (`pull_shape`: no marker, no review record's title, no report marker): the guard reads both only from a comment of
 their own. Every other text follows the visible rule; the word "review" alone changes nothing.
 """
@@ -256,11 +257,14 @@ def titled(body: str) -> bool:
 
 
 def kind(body: str, *, a38_review: bool) -> str:
-    """`REVIEW`, `REPORT` or `TEXT` (module docstring); a marker inside code is quoted, not used."""
-    text = without_code(body)
-    if a38_review or looks_like_review(text):
+    """`REVIEW`, `REPORT` or `TEXT` (module docstring), read as the guard reads a comment: from the raw text, a marker
+    inside code included (`a38_review.looks_like_review`, `a38_guard.looks_like_report`, KONZEPT E-80), so no review
+    record and no report reaches GitHub past the guard's check by sitting in a code block."""
+    from agent_cli.a38_guard import looks_like_report  # noqa: PLC0415 - the guard's module is large
+
+    if a38_review or looks_like_review(body):
         return REVIEW
-    if BEGIN_MARK in text or END_MARK in text:
+    if looks_like_report(body):
         return REPORT
     return TEXT
 
@@ -652,7 +656,7 @@ def _once(found: list[Broken]) -> list[Broken]:
 
 def shape(body: str, *, a38_review: bool) -> list[Broken]:
     """The refusals that depend on the kind of the text alone (module docstring)."""
-    if mixes_report_and_review(without_code(body)):
+    if mixes_report_and_review(body):  # the raw text, as the guard reads it (KONZEPT E-80)
         return [Broken("review_mixed", f"The guard says: {GUARD_MIXED}; post the report and the review apart.")]
     found = kind(body, a38_review=a38_review)
     if found == REVIEW:

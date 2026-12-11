@@ -581,8 +581,10 @@ def test_a_pull_request_text_may_mention_reviews() -> None:
     assert text_rules.pull_shape("EN:\nThe parser reads the `A38-REVIEW:v1` block.") == []
     quoted = "EN:\nA review starts with its title.\n<details>\n\n```\nFirst review with Model A\n```\n\n</details>"
     assert text_rules.pull_shape(quoted) == []
-    assert kind("The `A38-REVIEW:v1` marker is quoted.", a38_review=False) == text_rules.TEXT
-    assert shape("`<!-- DFX-LOCAL-CI:v1 -->` and `<!-- A38-REVIEW:v1 -->` are quoted.", a38_review=False) == []
+    # in a comment a marker counts also inside code, as the guard reads it (KONZEPT E-80): no record passes as text
+    assert kind("The `A38-REVIEW:v1` marker is quoted.", a38_review=False) == text_rules.REVIEW
+    both = shape("`<!-- DFX-LOCAL-CI:v1 -->` and `<!-- A38-REVIEW:v1 -->` are quoted.", a38_review=False)
+    assert [item.code for item in both] == ["review_mixed"]
 
 
 def test_the_review_markers_are_the_guards() -> None:

@@ -2662,7 +2662,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      mit dem Grund des Guards; ein lokaler CI-Bericht (Marker `DFX-LOCAL-CI:v1`) nur, wenn die Berichtsprüfung des
      Guards ihn als Bericht des Autors annähme, auch in seiner Reihenfolge zum mängelfreien Review 1 des Heads; ein
      Pull-Request-Text und sein Titel tragen keinen A38-Marker und keinen Review-Titel; jeder andere Kommentar auch
-     nicht. Die Prüfung ist der Code des Guards selbst, keine zweite Fassung der Regeln.
+     nicht. Ein Marker zählt in einem Kommentar wie beim Guard auch innerhalb von Code: kein Bericht und kein
+     Review-Datensatz gelangt in einem Code-Block an der Prüfung vorbei. Die Prüfung ist der Code des Guards selbst,
+     keine zweite Fassung der Regeln.
+     **Das echte Modell.** Jeder Review-Datensatz nennt in Titel und Lane-Feldern das Modell, mit dem seine
+     Review-Session tatsächlich lief: `Provider` (zum Beispiel `Anthropic`), `Model` (die Bezeichnung des
+     Modellkatalogs, zum Beispiel `Claude Opus 5.5`) und `Model number` (die Modell-ID, zum Beispiel
+     `claude-opus-5-5`), nie eine Session-ID. Die Plattform prüft das gegen das Modell, das der Hub für eine
+     Subagent-Session der Aufgabe festhält, und lehnt jeden anderen Wert ab. Das ist die einzige Ausnahme von
+     [ADR-657](adr/657-no-vendor-or-model-names-in-github-texts.md): nur diese drei geprüften Texte, nur in Titel,
+     Lane-Zeilen und Maschinenblock des Datensatzes.
   2. **Unabhängig von der Übernahme.** Das gilt in jedem Ziel-Repository, ob es A38 übernommen hat (Guard,
      `.github/a38.json`) oder nicht.
   3. **Der ganze Standard, nicht nur die Texte.** Für jede Aufgabe der Organisation DFX setzt die Plattform den ganzen
@@ -2673,7 +2682,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Repositorys nicht bestimmen lässt, wird nicht durch eine schwächere Fassung ersetzt.
 - **Wortlaut:** „agent hub darf keine comments oder pr beschreibungstexte zulassen die nicht dem vorgeschriebenen a38
   format entsprechen“ – „ich erwarte dass der DFX Agent auf alle seine arbeiten A38 Qualitätsstandards durchsetzt. Das
-  ist eine Entscheidung für das gesamte DFX Workspace auf Agent.“
+  ist eine Entscheidung für das gesamte DFX Workspace auf Agent.“ – Zum Modell und zur Lücke in Code-Blöcken, am selben
+  Tag: „Model fields must name the model the review subagent actually ran with, never a session id“, „The hub must
+  refuse a review record whose model is a session id or does not match the model the subagent actually ran with“,
+  „that gap must be closed in this PR, not left open“.
 - **Geltungsbereich:** die Organisation (der Workspace) DFX auf agent.dfx.swiss. Private Organisationen gehören nicht
   dazu. Die Formprüfung von Punkt 1 gilt für jeden Text, der sich als A38-Review-Datensatz oder A38-Bericht ausgibt,
   in jeder Organisation: ein Gerät hält keine eigene Liste von Organisationen ([E-76](#e-76)), und ein solcher Text ist
@@ -2683,16 +2695,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [ADR-871](adr/871-agent-dfx-swiss-the-only-approval-authority.md) (die Plattform als einzige Freigabe-Instanz) ist der
   Ort für Punkt 3. Steht in Spannung zu [E-76](#e-76) nur dort, wo eine Organisationsliste auf dem Gerät nötig wäre:
   deshalb entscheidet der Hub den Geltungsbereich.
-- **Umsetzung:** teilweise – Punkt 1, 2 und 4 für Kommentare und Pull-Request-Texte (`agent_runner.github.text_rules`,
-  `text_gate`, `comments`, `a38`, `a38_report`). Offen: Punkt 3 (Einstellung „A38-Standard“ der Organisation im Hub,
-  Draft zuerst und nie selbst „Ready“ als Prüfung der Operationen, die Freigabe-Prüfung von ADR-871 für jedes
-  Repository der Organisation); die Jobs eines Repositorys ohne `.github/a38.json` (heute lehnt die Plattform dort
-  jeden Bericht ab, wie der Guard mit `not_configured`); das echte Modell im Feld `Model` widerspricht heute der Regel
-  „keine Anbieter- oder Modellnamen auf GitHub“ (ADR-657) – der Auftraggeber entscheidet. Offen ist auch: Ein Marker
-  innerhalb von Code (zum Beispiel ein ganzer Bericht in einem Code-Block) gilt der Plattform als zitiert
-  (`text_rules.kind`, wie vor E-80), der Guard liest aber den rohen Text; ein solcher Kommentar wird heute ohne die
-  Prüfung des Guards gepostet und erst vom Guard beurteilt. Die Lücke schliesst ein eigener Pull Request
-  (Marker auch in Code als Bericht oder Review behandeln, oder dort ablehnen).
+- **Umsetzung:** teilweise – Punkt 1 (mit dem echten Modell), 2 und 4 für Kommentare und Pull-Request-Texte
+  (`agent_runner.github.text_rules`, `text_gate`, `comments`, `a38`, `a38_report`, `a38_models`, `vendor_names`).
+  Offen: Punkt 3 (Einstellung „A38-Standard“ der Organisation im Hub, Draft zuerst und nie selbst „Ready“ als Prüfung
+  der Operationen, die Freigabe-Prüfung von ADR-871 für jedes Repository der Organisation); die Jobs eines
+  Repositorys ohne `.github/a38.json` (heute lehnt die Plattform dort jeden Bericht ab, wie der Guard mit
+  `not_configured`).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
