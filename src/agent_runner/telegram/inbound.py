@@ -50,13 +50,22 @@ offers it again):
 
 - **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer known
   on this device, or running with its orchestrator revoked (`runner.orchestrator` `ended`) - : the fixed "not running"
-  text, nothing is started. Paused or running without a `runner.orchestrator` row: the hub is asked whether its
-  orchestrator is on its way (`_connection`, `GET /v1/device/sessions/{id}/orchestrator`: a request of the owner's
-  browser that waits for keys, or a live pairing) - only the owner's browser connects one (the page "Orchestrator",
-  ADR-082 section 6), so a main session started without that page has none; when the hub names neither, the fixed
-  text `texts.NOT_CONNECTED` goes at once and the session is not resumed for it (production 2026-12-11: such a session
-  was woken for every text and each text ended "not delivered" after `MAX_HOLDS` silent passes); a running one whose
-  connection runs, or whose answer did not come, is kept with a `held ... reason=` line. Paused
+  text, nothing is started. Paused or running without a `runner.orchestrator` row, or with a row whose keys are only
+  `registered`: the hub is asked how its orchestrator's connection stands (`_connection`,
+  `GET /v1/device/sessions/{id}/orchestrator`: a request of the owner's browser that waits for keys, or the session's
+  live pairing with its state) - only the owner's browser connects one (the page "Orchestrator", ADR-082 section 6),
+  so a main session started without that page has none. Where waiting cannot connect it (`_judge`) the fixed text
+  goes at once and the session is not resumed for it (production 2026-12-11: such a session was woken for every text
+  and each text ended "not delivered" after `MAX_HOLDS` silent passes): `texts.NOT_CONNECTED` when the hub names
+  neither (nobody connected it, or the row's pairing expired), and for a live pairing this device has no row of or
+  another one than the row's (it never hands that pairing over); `texts.NOT_APPROVED` for the row's own pairing still
+  `open` (only the owner's browser approves it). A running one whose connection runs (keys on their way, the row's
+  pairing `confirmed` with its handover to come), or whose answer did not come, is kept with a `held ... reason=` line;
+  the row's pairing `active` goes on to the hand-over. A session waiting in its terminal (`prompt_delivering` without
+  an open prompt of the runner's queue, KONZEPT E-56) gets `texts.FIRST_MESSAGE` at once: its orchestrator cannot be
+  connected before a prompt of the web client makes it run (`_first_prompt`); one whose first prompt is on its way is
+  kept with its reason. Each such text is logged once settled (`not_connected`, `not_approved`, `first_message` with
+  `reason=`). Paused
   (`deliver.RESUMABLE`): resumed by the existing path (`prompts.resume` under the
   delivery's lock, as `prompts.deliver` resumes; read again under that lock, resumed only while still resumable and not
   `pause.deferred`, not during its backoff after a `retry`, and a `resuming` session only while the resumer counts a
@@ -71,10 +80,13 @@ offers it again):
   device after a lost answer, or by another device that served the bot) stores `accepted` too and sends nothing;
   `state_conflict` with the cause
   `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed "not running" text
-  at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent, and this text never
-  will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest, `unavailable`, an
-  outcome nobody can tell - keeps it too, and it is handed over again with the same event ID: the hub refuses a repeat
-  (`prompt_taken`, then `accepted`), so the text arrives at most once (but for the residual risk above).
+  at once; a `state_conflict` without a cause (the orchestrator is not claimed in the VM) asks the hub as above
+  (`_unclaimed`) and gets its fixed text at once where waiting cannot claim it - the row's pairing expired unclaimed,
+  or a live pairing that is not the row's -; any other `state_conflict` or `not_found` keeps it; `request_invalid`
+  (nothing was sent, and this text never will be) gets the fixed "not delivered" text; anything else - a timeout, an
+  unreachable guest, `unavailable`, an outcome nobody can tell - keeps it too, and it is handed over again with the
+  same event ID: the hub refuses a repeat (`prompt_taken`, then `accepted`), so the text arrives at most once (but for
+  the residual risk above).
 - **voice** (ADR-835): the same path as a prompt, with three differences. A voice message longer than
   `media.VOICE_MAX_SECONDS` or larger than Telegram's download bound by its named size gets its fixed text at once ("too
   long", "too large"). Only a guest with the change `ADR-835` (`VOICE_GUEST`, the route
@@ -160,6 +172,7 @@ from agent_runner.guestlink.client import VOICE_TIMEOUT_S
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs.db import session
+from agent_runner.prompts import queue
 from agent_runner.prompts.deliver import RESUMABLE, Deliverer, deliverer_for
 from agent_runner.prompts.resume import RETRY, vm_running
 from agent_runner.sessions import records
@@ -305,9 +318,29 @@ VOICE_GUEST = guest_features.Change("ADR-835")
 RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({*records.FINAL, "stopping"})
 CONNECTING, NOT_CONNECTED = "orchestrator_connecting", "orchestrator_not_connected"
-"""What the hub says of the connection of an orchestrator whose session has no `runner.orchestrator` row here
-(`_connection`): its keys are on their way (a request of the owner's browser, or a live pairing), or nothing is (no
-person connected it: a main session the page "Orchestrator" never opened)."""
+"""What the hub says of the connection of an orchestrator not handed over here (`_connection`): a request of the
+owner's browser waits for keys, or nothing is on its way and no pairing of the session is live (no person connected
+it - a main session the page "Orchestrator" never opened -, or its pairing expired or was revoked)."""
+LIVE = {"open": "pairing_open", "confirmed": "pairing_confirmed", "active": "pairing_active"}
+"""The word of each state of a live pairing the hub names in its device view (`_connection`,
+`contracts/api/device-session-orchestrator-get.response.json`)."""
+OPEN, CONFIRMED, ACTIVE = LIVE["open"], LIVE["confirmed"], LIVE["active"]
+NO_ROW, OTHER_PAIRING, EXPIRED = "pairing_without_row", "pairing_mismatch", "pairing_expired"
+"""The reasons of `texts.NOT_CONNECTED` beside `NOT_CONNECTED` (`_judge`): a live pairing at the hub without a
+`runner.orchestrator` row here, one that is not the row's, and a row whose pairing is no longer live at the hub."""
+REGISTERED = "registered"
+"""The state of a `runner.orchestrator` row whose keys are registered and not handed over yet."""
+TERMINAL = "prompt_delivering"
+"""The session state of a start whose agent is up and waits for its first prompt: in its terminal when no prompt is
+open for it (KONZEPT E-56, `_first_prompt`)."""
+FIRST_PROMPT, NO_PROMPT = "first_prompt_delivering", "waiting_in_terminal"
+"""The reasons of a session in `TERMINAL` (`_first_prompt`): its first prompt is on its way, or none is."""
+OUTCOMES = {
+    texts.NOT_CONNECTED: "not_connected",
+    texts.NOT_APPROVED: "not_approved",
+    texts.FIRST_MESSAGE: "first_message",
+}
+"""The word of the log line of each text that settles an update whose orchestrator cannot take it (`_unconnected`)."""
 
 
 @dataclass(frozen=True)
@@ -781,17 +814,20 @@ async def _not_ready(
     """The outcome for a session that cannot take the prompt now (not connected, paused, starting, not relaying), else
     None.
 
-    A paused or running session without a `runner.orchestrator` row first asks the hub whether its orchestrator is on
-    its way (`_connection`): one the hub names as not connected gets `texts.NOT_CONNECTED` at once and is not resumed;
-    one whose connection runs, or whose answer did not come, goes on as before. A paused session
+    A session waiting in its terminal is answered or kept by `_first_prompt`. A paused or running session without a
+    `runner.orchestrator` row, or with a row whose keys are only `registered`, first asks the hub how its
+    orchestrator's connection stands (`_hub_word`, `_judge`): one that waiting cannot connect - nothing on its way, a
+    pairing that expired, a live pairing that is not this device's, or one that waits for the owner's approval - gets
+    its fixed text at once and is not resumed for it; one whose connection runs (keys on their way, a confirmed
+    pairing whose handover comes), or whose answer did not come, is kept with that reason in the log (a paused one is
+    resumed); a pairing the hub names `active` for the row goes on to the hand-over. A paused session
     (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept meanwhile."""
-    if pairing is None and current.state in RESUMABLE | RUNNING:
-        connection = await _connection(item.context, item.poll.session_id)
-        if connection == NOT_CONNECTED:
-            return await _not_connected(item)
-        if current.state in RUNNING:  # its keys are on their way, or the hub could not tell: kept
-            _hold_line(item, connection)
-            return await _hold(item)
+    if current.state == TERMINAL and pairing is None:
+        return await _first_prompt(item)
+    if (pairing is None or pairing.state == REGISTERED) and current.state in RESUMABLE | RUNNING:
+        judged, pairing = await _judged(item, current, pairing)
+        if judged is not None:
+            return judged
     if current.state in RESUMABLE:
         await _resume(item, deliverer)
         return await _hold(item)
@@ -802,42 +838,148 @@ async def _not_ready(
     return None
 
 
-async def _connection(context: Any, session_id: str) -> str:
+async def _connection(context: Any, session_id: str) -> tuple[str, str | None]:
     """What the hub says of the connection of the session's orchestrator, which only the owner's browser makes (ADR-082
-    section 6: the request, the keys, the approval and the handover of the page "Orchestrator"; ADR-320 section 2):
-    `CONNECTING` while it names a request the device has to answer with keys or a live pairing of the session
-    (`GET /v1/device/sessions/{id}/orchestrator`, `requested` or `pairing`), `NOT_CONNECTED` when its view of this
-    session names neither, or why it could not tell (`hub_unreachable`, `hub_<code>` of its refusal,
-    `hub_response_invalid` for an answer that is no view of this session - another `session_id`, `requested` no
-    boolean, no `pairing` -, `no_runtime` without an enrolled device): only the hub's own word settles a text."""
+    section 6: the request, the keys, the approval and the handover of the page "Orchestrator"; ADR-320 section 2), with
+    the ID of the live pairing it names (`GET /v1/device/sessions/{id}/orchestrator`): `CONNECTING` while it names a
+    request the device has to answer with keys (`requested`), the word of the state of the session's live pairing
+    (`LIVE`: `open`, `confirmed`, `active`) with its `pairing_id`, `NOT_CONNECTED` when its view of this session names
+    neither; or why it could not tell (`hub_unreachable`, `hub_<code>` of its refusal, `hub_response_invalid` for an
+    answer that is no view of this session - another `session_id`, `requested` no boolean, no `pairing`, a pairing
+    without its ID or with another state -, `no_runtime` without an enrolled device): only the hub's own word settles
+    a text."""
     sync = runtime(context)
     if sync is None:
-        return "no_runtime"
+        return "no_runtime", None
     try:
         view = await sync.client.request("GET", f"/v1/device/sessions/{session_id}/orchestrator")
     except HubRefusal as refusal:
-        return f"hub_{refusal.code}"
+        return f"hub_{refusal.code}", None
     except HubTransportError:
-        return "hub_unreachable"
-    requested = view.get("requested")
+        return "hub_unreachable", None
+    return _word_of(view, session_id)
+
+
+def _word_of(view: Mapping[str, Any], session_id: str) -> tuple[str, str | None]:
+    """The hub's word in its device view of the session (`_connection`); `hub_response_invalid` for an answer that is
+    no view of this session: kept, never taken for "not connected"."""
+    requested, live = view.get("requested"), view.get("pairing")
     if view.get("session_id") != session_id or not isinstance(requested, bool) or "pairing" not in view:
-        return "hub_response_invalid"  # no word of the hub on this session: kept, never taken for "not connected"
-    return CONNECTING if requested or view["pairing"] is not None else NOT_CONNECTED
+        return "hub_response_invalid", None
+    if requested:
+        return CONNECTING, None
+    if live is None:
+        return NOT_CONNECTED, None
+    found = live.get("pairing_id") if isinstance(live, Mapping) else None
+    state = live.get("state") if isinstance(live, Mapping) else None
+    word = LIVE.get(state) if isinstance(state, str) else None
+    if not isinstance(found, str) or word is None:
+        return "hub_response_invalid", None
+    return word, found
 
 
-async def _not_connected(item: _Item) -> bool:
-    """The orchestrator of the session is not connected and nothing is on its way (`_connection`): no text can become
-    a prompt (only its tool signs one, ADR-706 section 4), so the chat gets `texts.NOT_CONNECTED` at once instead of
-    "not delivered" after `MAX_HOLDS` passes, and the session is not woken for it ("may not have arrived" after an
-    unknown outcome, `_final`, which logs its own `uncertain` line). Logged once settled with that text."""
-    settled = await _final(item, texts.NOT_CONNECTED)
+Row = orchestrator_store.Pairing | None
+"""The session's `runner.orchestrator` row (None without one)."""
+
+
+async def _hub_word(item: _Item, row: Row) -> tuple[str | None, str, Row]:
+    """The fixed text and the reason for the session's orchestrator by the hub's word (`_connection`, `_judge`) and the
+    session's `runner.orchestrator` row, with the row judged - read again when the hub names a live pairing that is not
+    the row's, because a registration whose answer came while the hub was asked writes its row only then
+    (`orchestrator.work._register`)."""
+    word, live = await _connection(item.context, item.poll.session_id)
+    if live is not None and (row is None or row.pairing_id != live):
+        async with session(item.context.pool) as conn:
+            row = await orchestrator_store.get(conn, item.poll.session_id)
+    text, reason = _judge(word, live, row)
+    return text, reason, row
+
+
+async def _judged(item: _Item, current: records.LocalSession, row: Row) -> tuple[bool | None, Row]:
+    """The outcome by the hub's word (`_hub_word`) for a paused or running session whose orchestrator is not handed over
+    here, with the row judged: its fixed text at once where waiting cannot connect it (`_unconnected`), a running one
+    kept with the reason in the log while its connection runs or the hub could not tell; None to go on (`_not_ready`:
+    the row's pairing `active` is handed over, a paused session resumed)."""
+    text, reason, row = await _hub_word(item, row)
+    if text is not None:
+        return await _unconnected(item, text, reason), row
+    if reason == ACTIVE or current.state not in RUNNING:
+        return None, row
+    _hold_line(item, reason)
+    return await _hold(item), row
+
+
+def _judge(word: str, live: str | None, row: orchestrator_store.Pairing | None) -> tuple[str | None, str]:
+    """`(text, reason)` for a text to a session whose orchestrator is not handed over here, by the hub's word on its
+    connection (`_connection`: `word`, and `live`, the ID of the live pairing it names) and the session's
+    `runner.orchestrator` row; `text` None when waiting can still connect it (the reason is logged with the hold) or,
+    for `ACTIVE` of the row's own pairing, when the hand-over may go on:
+
+    - nothing on its way and no live pairing (`NOT_CONNECTED`): `texts.NOT_CONNECTED` - nobody connected it, or the
+      row's pairing expired unapproved or unclaimed (`EXPIRED`): only the page "Orchestrator" asks for new keys;
+    - a request that waits for keys (`CONNECTING`), or no word of the hub: kept;
+    - a live pairing without a row here (`NO_ROW`) or another than the row's (`OTHER_PAIRING`): `texts.NOT_CONNECTED`
+      - this device registered no such keys, so it never hands that pairing over (`orchestrator.work.handover`,
+      `not_ours`) and never relays for it; the row is not restored from the hub's word (the hub is untrusted, and its
+      device view carries no proof that this device registered the pairing), and the page connects the orchestrator
+      anew once that pairing is no longer live;
+    - the row's own pairing `open` (`OPEN`): `texts.NOT_APPROVED` - only the owner's browser approves it;
+    - `confirmed` (`CONFIRMED`): kept - the owner approved it and its handover comes (claimed within
+      `ORCHESTRATOR_CLAIM_SECONDS` of the hub, else it is closed and answered `EXPIRED`);
+    - `active` (`ACTIVE`): the hand-over goes on (the guest is the judge)."""
+    if word == NOT_CONNECTED:
+        return texts.NOT_CONNECTED, NOT_CONNECTED if row is None else EXPIRED
+    if live is None:  # keys on their way, or the hub could not tell
+        return None, word
+    if row is None:
+        return texts.NOT_CONNECTED, NO_ROW
+    if row.pairing_id != live:
+        return texts.NOT_CONNECTED, OTHER_PAIRING
+    return (texts.NOT_APPROVED, OPEN) if word == OPEN else (None, word)
+
+
+async def _prompt_open(item: _Item) -> bool:
+    """Whether a prompt of the runner's queue is open for the session (`queue.OPEN`: its first prompt on its way)."""
+    async with session(item.context.pool) as conn:
+        return item.poll.session_id in await queue.sessions_with_open_rows(conn)
+
+
+async def _first_prompt(item: _Item) -> bool:
+    """A session in `TERMINAL` without a row: kept while its first prompt is on its way (`FIRST_PROMPT`, a short step of
+    its start, logged); without an open prompt it waits in its terminal (`NO_PROMPT`, KONZEPT E-56) - its orchestrator
+    cannot be connected before it runs (`orchestrator.work.fit`, the hub's `not_running`), nothing makes it run but a
+    prompt of the web client, and no Telegram text can become one: `texts.FIRST_MESSAGE` at once instead of "not
+    delivered" after `MAX_HOLDS` silent passes."""
+    if await _prompt_open(item):
+        _hold_line(item, FIRST_PROMPT)
+        return await _hold(item)
+    return await _unconnected(item, texts.FIRST_MESSAGE, NO_PROMPT)
+
+
+async def _unconnected(item: _Item, text: str, reason: str, *, handed: bool = False) -> bool:
+    """The orchestrator of the session cannot take a text and waiting cannot change that (`_judge`, `_first_prompt`): no
+    text can become a prompt (only its tool signs one, ADR-706 section 4), so the chat gets `text` at once - what to do
+    - instead of "not delivered" after `MAX_HOLDS` passes, and the session is not woken for it ("may not have arrived"
+    after an unknown outcome, `_final`, which logs its own `uncertain` line; `handed`: after a hand-over,
+    `_final_handed`). Logged once settled with that text (`OUTCOMES`) and the reason."""
+    settled = await (_final_handed(item, text) if handed else _final(item, text))
     if settled and not item.unknown:
         log_line(
             item.context,
-            f"not_connected owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
-            f" attempts={item.attempts + 1}",
+            f"{OUTCOMES[text]} owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
+            f" attempts={item.attempts + 1} reason={reason}",
         )
     return settled
+
+
+async def _unclaimed(item: _Item) -> bool | None:
+    """The guest refused a hand-over with `state_conflict` and no cause (its orchestrator is not claimed): the outcome
+    when the hub's word says waiting cannot claim it (`_hub_word`: the pairing of the session's row expired or is not
+    this device's), else None (kept as before, `KEEP`)."""
+    async with session(item.context.pool) as conn:
+        row = await orchestrator_store.get(conn, item.poll.session_id)
+    text, reason, _row = await _hub_word(item, row)
+    return None if text is None else await _unconnected(item, text, reason, handed=True)
 
 
 def _hold_line(item: _Item, reason: str) -> None:
@@ -1101,7 +1243,9 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
         await receipts.mark(item.context, item.owner, item.client, item.verdict.chat_id, item.verdict.message_id)
         return True
     if refused.error in KEEP:
-        return await _hold_handed(item)
+        # not claimed in the VM (`state_conflict` without a cause): the hub's word tells whether it still can be
+        unclaimed = await _unclaimed(item) if refused.error == "state_conflict" and refused.cause is None else None
+        return unclaimed if unclaimed is not None else await _hold_handed(item)
     voice = item.verdict.voice is not None
     if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
         return await _unavailable(item, former)
@@ -1237,9 +1381,11 @@ def _early(verdict: Verdict) -> str | None:
 async def _status(item: _Item) -> str:
     """The text of `/status`: the state of the orchestrator's session as this device holds it - not
     running (ended, unknown here, or its orchestrator revoked), working on a turn, waiting for a message, paused (a
-    message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or starting. A
-    paused or running session without a `runner.orchestrator` row whose orchestrator the hub names as not connected
-    (`_connection`, the only hub request of `/status`) is `texts.NOT_CONNECTED`, as a text to it would be answered."""
+    message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or starting. As a
+    text to it would be answered: a session waiting in its terminal without an open prompt is `texts.FIRST_MESSAGE`
+    (`_first_prompt`), and a paused or running session without a `runner.orchestrator` row, or with a `registered`
+    one, whose orchestrator the hub's word says waiting cannot connect (`_hub_word`, the only hub request of
+    `/status`) gets that text (`texts.NOT_CONNECTED`, `texts.NOT_APPROVED`)."""
     async with session(item.context.pool) as conn:
         current = await records.get(conn, item.poll.session_id)
         pairing = await orchestrator_store.get(conn, item.poll.session_id)
@@ -1247,14 +1393,28 @@ async def _status(item: _Item) -> str:
         return texts.NOT_RUNNING
     if pairing is not None and pairing.state not in orchestrator_store.RELAYING:
         return texts.NOT_RUNNING
-    unpaired = pairing is None and current.state in RESUMABLE | RUNNING
-    if unpaired and await _connection(item.context, item.poll.session_id) == NOT_CONNECTED:
-        return texts.NOT_CONNECTED
+    unconnected = await _status_unconnected(item, current, pairing)
+    if unconnected is not None:
+        return unconnected
     if current.state in RESUMABLE:
         return texts.STATUS_PAUSED
     if pairing is None or current.state not in RUNNING | WORKING:
         return texts.STATUS_STARTING
     return texts.STATUS_WORKING if current.state in WORKING else texts.STATUS_WAITING
+
+
+async def _status_unconnected(
+    item: _Item, current: records.LocalSession, pairing: orchestrator_store.Pairing | None
+) -> str | None:
+    """The text `/status` shares with a text to the session (`_status`): `texts.FIRST_MESSAGE` for a session waiting in
+    its terminal without an open prompt, the text of the hub's word for a paused or running one whose orchestrator is
+    not handed over here (`_hub_word`); else None."""
+    if current.state == TERMINAL and pairing is None:
+        return None if await _prompt_open(item) else texts.FIRST_MESSAGE
+    if (pairing is None or pairing.state == REGISTERED) and current.state in RESUMABLE | RUNNING:
+        text, _reason, _row = await _hub_word(item, pairing)
+        return text
+    return None
 
 
 async def _voice_prompt(item: _Item, early: str | None) -> bool:

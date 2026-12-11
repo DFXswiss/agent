@@ -75,7 +75,31 @@ NOT_CONNECTED = (
 )
 """The orchestrator's session runs or is paused, but no person connected its orchestrator (the request, the keys, the
 approval and the handover of the page "Orchestrator", ADR-082 section 6) and the hub names nothing on its way: only the
-orchestrator's tool signs a prompt, so no text can reach it until then (`inbound._not_connected`)."""
+orchestrator's tool signs a prompt, so no text can reach it until then (`inbound._unconnected`). Also for a connection
+that ended without the orchestrator (its pairing expired or was replaced) or that this device cannot complete (a live
+pairing at the hub that is not the one this device registered, `inbound._judge`)."""
+NOT_APPROVED = (
+    "Your orchestrator's connection waits for your approval, so your message was not passed on. Open the page"
+    ' "Orchestrator" in the web client to approve it, then send your message again.'
+    "\n\n"
+    "Die Verbindung deines Orchestrators wartet auf deine Bestätigung, deshalb wurde deine Nachricht nicht"
+    ' weitergegeben. Öffne im Web-Client die Seite "Orchestrator", um sie zu bestätigen, und sende deine Nachricht'
+    " dann noch einmal."
+)
+"""The keys of the orchestrator are registered, but its pairing is still open at the hub: only the owner's browser
+approves it (the page "Orchestrator", ADR-082 section 6), so no text can reach it until then (`inbound._judge`)."""
+FIRST_MESSAGE = (
+    "Your orchestrator has started but waits for its first message in the web client, so your message was not passed"
+    ' on. Write to it once in the web client, then open the page "Orchestrator" to connect it and send your message'
+    " here again."
+    "\n\n"
+    "Dein Orchestrator ist gestartet, wartet aber auf seine erste Nachricht im Web-Client, deshalb wurde deine"
+    ' Nachricht nicht weitergegeben. Schreibe ihm dort einmal, öffne dann die Seite "Orchestrator", um ihn zu'
+    " verbinden, und sende deine Nachricht hier noch einmal."
+)
+"""The orchestrator's main session started without a prompt and waits in its terminal (`prompt_delivering` without an
+open prompt, KONZEPT E-56): its orchestrator cannot be connected before it runs, and only a prompt of the web client
+makes it run (`inbound._first_prompt`)."""
 NOTICE = (
     "This chat is linked to your orchestrator. Telegram bot chats are not end-to-end encrypted: do not send"
     " confidential content here."
@@ -144,6 +168,8 @@ ALL = (
     TEXT_ONLY,
     NOT_RUNNING,
     NOT_CONNECTED,
+    NOT_APPROVED,
+    FIRST_MESSAGE,
     NOTICE,
     MAY_NOT_HAVE_ARRIVED,
     NOT_DELIVERED,
