@@ -14,7 +14,8 @@ module only tells what a request is, so the runner can name it to the hub (`labe
   fails closed instead:
   - a GraphQL request (the path names `graphql`) whose body or query string - every decoded text of them: query,
     variables, every operation of a batch, and the texts of every text that is itself JSON (`graphql_texts`) - holds
-    `mutation` and `label` anywhere, in any case (label IDs are opaque), or cannot be read to the end;
+    `mutation` and `label` or `template` anywhere, in any case (label IDs are opaque, and an issue template assigns
+    its labels), or cannot be read to the end;
   - any other write whose path names `issues` or `labels` in any case and in any reading - the path as
     sent and every decoding of its percent escapes, until nothing changes; a path still escaped after `DECODE_ROUNDS`
     counts as naming them - and whose body, at any depth, sends labels that may name `ci` (`sends_ci` on every
@@ -45,7 +46,8 @@ _TARGETS = re.compile(r"issues|labels", re.IGNORECASE)
 `/repositories/{id}` alike)."""
 _GRAPHQL = re.compile(r"graphql", re.IGNORECASE)
 _MUTATION = re.compile(r"mutation", re.IGNORECASE)
-_LABEL = re.compile(r"label", re.IGNORECASE)
+_LABEL = re.compile(r"label|template", re.IGNORECASE)
+"""A label, or an issue template, which assigns its labels (`CreateIssueInput.issueTemplate`)."""
 
 
 def is_ci(name: object) -> bool:

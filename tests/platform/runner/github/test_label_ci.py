@@ -366,6 +366,13 @@ def test_every_graphql_mutation_that_names_a_label_is_named() -> None:
     assert not label_names.adds_ci("POST", "/graphql", created)
     created["variables"] = {"i": {"repositoryId": "R", "title": "T", "labelIds": ["L"]}}
     assert label_names.adds_ci("POST", "/graphql", created)
+    # an issue template assigns its labels (Review 1 of #983 at 506991c)
+    template = 'mutation{createIssue(input:{repositoryId:"R",title:"t",issueTemplate:"x"}){issue{id}}}'
+    assert label_names.adds_ci("POST", "/graphql", {"query": template})
+    created["variables"] = {"i": {"repositoryId": "R", "title": "T", "issueTemplate": "x"}}
+    assert label_names.adds_ci("POST", "/graphql", created)
+    sent = {"url": GRAPHQL_URL, "method": "POST", "body": json.dumps({"query": template})}
+    assert label_ci.web_facts(sent).requested
 
 
 def test_a_graphql_mutation_in_the_query_string_or_in_a_json_text_is_named() -> None:
