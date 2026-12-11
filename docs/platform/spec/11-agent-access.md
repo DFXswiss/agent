@@ -735,7 +735,9 @@ the browser tools that open and read a page; it offers no file tool that writes,
 that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; its agent tool runs only `task
 create|start|prompt|queue|show|follow|wait|list|overview|close` and `session show|stop|interrupt`; the hub admits its
 agent's writes only on `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `POST /v1/tasks/{task}/prompts/{event}/withdraw`,
-`POST /v1/tasks/{task}/close` and `POST /v1/sessions/{session}/control`, and the runner's relay the same; the profile
+`POST /v1/tasks/{task}/close`, `POST /v1/sessions/{session}/control`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}`
+and, for a picture or file it passes on (ADR-908), `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` and
+`POST /v1/workgroups/{wg}/attachments/{object}/commit`, and the runner's relay the same; the profile
 is sent with every start of the agent, also a resume. The harness block "Hosted orchestrator" names the fixed
 instructions.
 
