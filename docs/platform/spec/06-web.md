@@ -1146,7 +1146,17 @@ gains the switch
 bulk edit in the table (WM-23; the one list of §5.7: status, assignee, sprint,
 urgency, parent, points, labels, a custom field, watch), and columns, filters and groups for the new fields
 (WM-25; a saved view may name a new column or group; a web client from before WM-25 applies such a view without them and refuses to write it, `view_locked` – what the older agent tool does is ADR-906 §6 item 6; a table filter over a new field is not part of a view, and the save dialog says so and offers to keep it as a saved filter); the label of Home's link to this page
-becomes "All tasks" (WM-24).
+becomes "All tasks" (WM-24). **Two statements of this section change with WM-25** (ADR-906 §6 items 5 and 6; the
+package turns them): (1) "Activity, creation and urgency descending are hub orders; every other order sorts the
+loaded rows" – every sort by a hub value becomes a request with the task list's `order` and `direction` (number,
+urgency, created, activity, status, points, start, due, estimate, remaining; the key as the number while one
+project is filtered, not sortable otherwise), and only a sort by a sealed value sorts the loaded rows; (2) "The
+groups are formed in the browser over every loaded row and count all of them" – with one organization shown the
+count of a group by a hub value (topic, status, urgency, person and the new type, sprint, epic, status name) is
+the hub's, from that organization's counts route with `group_by`; with several organizations shown such a group
+has no count (`GET /v1/me/tasks/counts` gains nothing, and no client adds the counts of several answers); only a
+group by a label or a custom field, and every group while a filter over a sealed value is active, is counted
+over the loaded rows as today (D-906-11).
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -1863,15 +1873,17 @@ answer) –, the client computes none and compares no date with its clock, and a
 request with the task list's `order`. A page reads again what it shows when the data changes: after a frame of a
 task it shows, or of a child of a parent it shows, it re-reads its readers before a per-reader figure of that task
 (children progress, time sums, the overdue mark, "watching") is shown again – loading until the answer is there,
-never the value read before. The re-read is one read per page and window of the client's existing throttle
-(`throttled` with `SUMMARY_MS`, one second, of `core/attention/load.ts`), whatever the number of tasks shown: the
-page's own list read for a list, a board, a backlog and a timeline, `GET /v1/tasks/{task}` only on the task page;
+never the value read before. The re-read happens once per page and window of the client's existing throttle
+(`throttled` with `SUMMARY_MS`, one second, of `core/attention/load.ts`): the page repeats the list reads it has
+made – every loaded page of every list request it shows (per workgroup, per column, per backlog list, the pages of
+"Load more" included) –, and `GET /v1/tasks/{task}` only on the task page; its cost is bounded by what the page
+has loaded, not by the number of frames;
 a page also reads again on every round of the live channel (`useLiveReload`). `overdue` on a page left open past
 the reader's midnight stays as read until the page's next read (the one read helper of `core/work/`, WM-06;
 ADR-906, Context). A paged full list shows what it has loaded and loads the next page with "Load more" (§12.4).
 What a client forms itself over opened sealed values – the count of searched tasks of the bounded scan, a sort or
-a search by a sealed value, a pie by a sealed field, the count of a group by a label or a custom field, the
-number of a person's dashboards – are the five sealed-only cases of the open decision D-906-11 of ADR-906 §13;
+a search by a sealed value, a pie by a sealed field, the count of a group by a label or a custom field and of
+every group while a filter or search over a sealed value is active, the number of a person's dashboards – are the five sealed-only cases of the open decision D-906-11 of ADR-906 §13;
 nothing else is counted or sorted in the client.
 
 **Routes.** `:topic` is the topic's ID; a key never stands in a path. Screens live in `ui/screens/work/`, shared

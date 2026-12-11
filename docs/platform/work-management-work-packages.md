@@ -104,7 +104,7 @@ specification sections it names).
      the dashboards, the saved filters – takes the client's order ADR-906 §10
      item 11 names). A paged full list shows the pages it has loaded and loads the next with "Load more"
      (06-web.md §12.4), never by itself while a person scrolls. **Sorting:** the one hub sort is the task list's
-     existing `order`, which gains the values `rank`, `due`, `start`, `points`, `status`, `estimate` and
+     existing `order`, which gains the values `number`, `rank`, `due`, `start`, `points`, `status`, `estimate` and
      `remaining` and the parameter `direction`; every sort of tasks by a hub value is a request with it, and no other route gains an `order`
      parameter. A client sorts only by a sealed value – a title, a label, a custom field over the scanned tasks;
      the name of an object over a configuration list, whole where the route answers it whole, else over the
@@ -252,7 +252,7 @@ specification sections it names).
 
 ## 2. The packages
 
-"Hub" stands for hub, contracts and agent tool in one pull request; "Web" for the web client – with the one exception of rule 8: a web package that adds a page also enters it in the hub's `src/agent_hub/static_routes.py` and its test.
+"Hub" stands for hub, contracts and agent tool in one pull request; "Web" for the web client – with the one exception of rule 8: a web package that adds a page also enters it in the hub's `src/agent_hub/static_routes.py` and its test. **A second exception, the other way round, for one package:** WM-09, of kind "Hub", adds the reader option `tz` to the web's read helper of the readers (`web/src/core/work/`, WM-06) in the pull request that makes the hub take the parameter – the hub refuses a query parameter no route declares, so the entry cannot come earlier and must not come later – and owes the web unit test of that entry.
 
 | ID | Title | ADR-906 | Kind | Depends on |
 |---|---|---|---|---|
@@ -264,7 +264,7 @@ specification sections it names).
 | WM-06 | Work kit of the web client: lozenge, icons, avatar, key link, progress, drag and drop; the ticket parts of the existing row and card | §10.6, §10.7, §3.8 | Web | WM-04 |
 | WM-07 | Sprints, backlog, story points; the sprint choice and figures of the board view | §4, §3.5 | Hub | WM-03, WM-05, WM-10, WM-16a, WM-16b |
 | WM-08 | Task page: two columns, status button, type, parent, children, keys | §1, §2, §10.5 | Web | WM-02, WM-03, WM-05, WM-06 |
-| WM-09 | Start and due date, timeline data; the overdue state with the reader parameter `tz` | §5 | Hub (and the entry `tz` of the web's read helper of the readers) | WM-02, WM-03, WM-05, WM-06, WM-10, WM-16a |
+| WM-09 | Start and due date, timeline data; the overdue state with the reader parameter `tz` | §5 | Hub (with the second exception stated above the table: the entry `tz` of the web's read helper of the readers) | WM-02, WM-03, WM-05, WM-06, WM-10, WM-16a |
 | WM-10 | Query core: grammar, vectors, the parser of the agent tool, `where` on the list and count routes, saved filters | §6 | Hub | WM-01 |
 | WM-11 | Query language in the web client: the parser, the query field, saved filters, the query in the header search | §6, §10.3 | Web | WM-10, WM-18 |
 | WM-12 | Report projections and report routes | §7.1, §7.2 | Hub | WM-02, WM-07, WM-16b |
@@ -362,12 +362,12 @@ it:
 | "only a scrum board has sprints": the refusal of a sprint on a kanban board (`board_not_scrum`) and of a change of a board's mode while it has an active or future sprint (`sprints_exist`) WM-07; the web sentence of the mode change WM-19, "Create sprint" offered on a scrum board only WM-21; the agent tool reports the hub's refusal in its existing form, `hub_refused` with `hub_error`, and lifts `detail.reason` into a field of its JSON object (agent-parity.md, "Refusals a command opens"; rule 16) | as named |
 | what `POST /v1/tasks` gains (ADR-906 §10 item 4): `issue_type`, `type_id`, `parent_id`, `color` WM-03; `sprint_id`, `points` WM-07; `start_date`, `due_date` WM-09; `estimate_seconds` WM-16b – each with its option of `task capture`; in the "Create" form: type and parent WM-18, sprint and points WM-21, the dates WM-22 | as named |
 | the marker `task: true` of a query field: the schema and `linkedTasks()` WM-10; `parent`, `epic`, `key`, `childrenOf()` WM-03; refused in rules by WM-14 | as named |
-| the options of `task list` for the plain filters and orders | the package of each column: `--status` WM-02; `--type`, `--parent` WM-03; `--order rank` WM-05; `--sprint` WM-07; `--due-before`, `--due-after`, `--order due` WM-09 |
+| the options of `task list` for the plain filters and orders | the package of each column, the same list as agent-parity.md: `--status`, `--order status` WM-02; `--type`, `--parent`, `--order number` WM-03; `--order rank` WM-05; `--sprint`, `--order points` WM-07; `--due-before`, `--due-after`, `--order due\|start` WM-09; `--order estimate\|remaining` WM-16b; `--direction asc\|desc` WM-10 |
 | the calm pages of one workflow (`…/:workflow`, `…/statuses`, `…/transitions`), of the types offered (`…/settings/types`, `…/all`) and of the board settings | WM-19 |
 | what a bulk edit changes – one list in the web client and in `task bulk`: status, assignee, sprint, urgency, parent, points, labels, a custom field, watch | WM-23 |
 | the groups of `group_by`: `statusCategory`, `priority`, `assignee`, `project` WM-10; `status` WM-02; `type`, `parent`, `epic` WM-03; `sprint` WM-07 | as named |
-| the values of the task list's `order`: `created`, `activity`, `urgency` exist; `status` WM-02; `rank` WM-05; `points` WM-07; `due`, `start` WM-09; `estimate`, `remaining` WM-16b; the parameter `direction` and the mapping of `ORDER BY` to `order` WM-10 (the agent tool) and WM-11 (web); the table's column sorts by a hub value as requests with `order` WM-25 | as named |
-| the count of a group of the grouped table: from the counts route's `group_by` for a group by a hub value (the base's topic, status, urgency and person, and the new type, sprint, epic and status name) WM-25; over the loaded rows only for a group by a label or a custom field, and while a filter over a sealed value is active (D-906-11) | WM-25 |
+| the values of the task list's `order`: nine exist (`created`, `activity`, `urgency` and the six consumption figures of ADR-477); `status` WM-02; `number` WM-03; `rank` WM-05; `points` WM-07; `due`, `start` WM-09; `estimate`, `remaining` WM-16b; the parameter `direction`, for every value old and new, and the mapping of `ORDER BY` to `order` WM-10 (the agent tool) and WM-11 (web); the table's column sorts by a hub value as requests with `order` WM-25 | as named |
+| the count of a group of the grouped table: with one organization shown, from that organization's counts route with `group_by` for a group by a hub value (the base's topic, status, urgency and person, and the new type, sprint, epic and status name); with several organizations shown no count per group; over the loaded rows only for a group by a label or a custom field, and while a filter over a sealed value is active (D-906-11) | WM-25 |
 | the projects pages `/o/:org/p` and `/o/:org/p/all` from the one hub list of the topics' configuration (its rows with `open_tasks`, its `total`): the list WM-02, the pages WM-18 | as named |
 | the hub's numbers of a part of a list: `live_statuses`, `live_transitions` of a workflow's read WM-02; `offered`, `hidden` of a topic's types WM-03; `live`, `archived` of a topic's boards WM-05; `sprints_planned` of the backlog WM-07 | as named; shown by WM-19 and WM-21 |
 | what holds for every writer: the triggers `task_status_sync` (WM-02), `task_key_assign`, `task_subtask_topic` and `task_tree_workgroup` (WM-03), `task_rank_assign` (WM-05), `task_sprint_topic` (WM-07) | as named |
@@ -603,7 +603,9 @@ Shared files and how the parallel packages avoid each other:
   own type with the audit rows `issue_type.archive` and `issue_type.unarchive` (an archived type stays on its
   tasks; `level` set once), a move that is refused for the moved task's type only (its sub-tasks keep theirs), the type change that parent or children
   forbid (`409 hierarchy_invalid`), the groups `type`,
-  `parent` and `epic` (by the row's `epic_id`) of `group_by`, `offered` and `hidden` in the read of a topic's
+  `parent` and `epic` (by the row's `epic_id`) of `group_by`, the value `number` of the task list's `order`
+  (`task list --order number`; the table's sort by the number column and, within one project, by the key; read
+  through the base's unique constraint `task_org_number`), `offered` and `hidden` in the read of a topic's
   types (the hub's numbers of the types it offers and hides), the condition
   `children_completed`, the rule that a sub-task always has
   its parent's topic while an epic may hold children of
@@ -700,19 +702,22 @@ Shared files and how the parallel packages avoid each other:
   entry `tz`, the browser's time zone, is added to it by WM-09 in the pull request that makes the hub take the
   parameter (the hub refuses a query parameter no route declares, `check_query` of
   `src/agent_hub/http/pipeline.py`, so no client sends it earlier) –, and it re-reads a page's readers after a frame of a task the page shows or of a child
-  of a parent it shows – the page's own list read for a list, a board, a backlog and a timeline, `GET
-  /v1/tasks/{task}` only for the task page –, the figures of the tasks concerned shown as loading meanwhile,
-  never as the value read before, a failed read shown as failed. **Bounded per page by the base's throttle:**
-  the re-read runs through `throttled` of `web/src/core/attention/load.ts` with its window `SUMMARY_MS`, which
-  this package exports from that module (no second throttle, no second window), so a burst of frames costs a
-  page one read per window; and a page reads again on every round of the live channel through the existing
+  of a parent it shows – the page repeats the list reads it has made, every loaded page of every list request
+  it shows (per workgroup, per column, per backlog list, the pages of "Load more" included), and `GET
+  /v1/tasks/{task}` only for the task page –, the figure of a task shown as loading until the read that answers
+  it is there, never as the value read before, a failed read shown as failed. **Bounded per page by the base's
+  throttle:** the re-read runs through `throttled` of `web/src/core/attention/load.ts` with its window
+  `SUMMARY_MS`, which this package exports from that module (no second throttle, no second window), so a burst
+  of frames costs a page one repetition of its loaded reads per window – bounded by what the page has loaded,
+  not by the number of frames –; and a page reads again on every round of the live channel through the existing
   `useLiveReload`. The helper keeps no reader past a frame; if its state takes a form that
   `web/tests/core/database-truth.test.ts` looks for (a module-level map in a module that reads the hub), this
   package extends that test's list with the entry and its reason. The progress part of the row and the card
   shows its figure through the helper, and the task page and every list page of the later packages use it.
 - **Tests:** web unit (every component and state, the keyboard drag; the helper: an option of its list is sent
   with every reader read; a frame of a shown task and a frame of a child each cause one read of the page, the figure is loading
-  until the answer; frames of a hundred shown tasks inside one window cause one list read and no read per task;
+  until the answer; frames of a hundred shown tasks inside one window cause one repetition of the page's loaded list reads – every
+  loaded page of every list request, a page of "Load more" included – and no read per task or per frame;
   a call inside the window is answered by one read at its end; a new round of the live channel causes a read;
   a failed read shows its failure; `database-truth.test.ts` stays green; test WM-WEB-reader); end-to-end (the kit page in both themes and
   sizes, axe).
@@ -730,7 +735,8 @@ Shared files and how the parallel packages avoid each other:
   sprint of another topic), the group `sprint` of `group_by`, **the sprint part of archiving a board** (WM-05's route: `409 conflict` `sprint_active`, the future
   sprints archived with it), the backlog answer (open tasks in no sprint or in a closed or archived one; `sprints_planned`, the number of the
   board's future sprints) and its
-  pages, the value `points` of the task list's `order` (`task list --order points`; index `task_points`), the
+  pages (they answer `readers` through `reader.readers()` and so take the reader parameter `tz` through the
+  reader mechanism once WM-09 is merged – this package declares no `tz` of its own), the value `points` of the task list's `order` (`task list --order points`; index `task_points`), the
   list of a board's sprints through the index `sprint_board`, the sprint
   of a task that moves to another topic, kanban `backlog_split` (the backlog is the default status of `todo`; a task created with its agent starts in
   `inProgress` and is therefore never in that backlog), **the sprint of a sub-task – the one rule of ADR-906 §4 item 2** (the hub sets it to the followed sprint:
@@ -821,7 +827,10 @@ Shared files and how the parallel packages avoid each other:
   hub time for a task due yesterday, today and tomorrow in a time zone east and one west of UTC and without `tz`,
   never for a completed task, an unknown `tz` refused – on every route that answers `reader` or `readers`,
   found by the test from the routes that call `reader.readers()`, not from a list –, `task.due`
-  only to an assignee who reads the task, on the two UTC days and once each; WM-HUB-timeline, WM-HUB-reader, WM-HUB-rights); contract; agent tool.
+  only to an assignee who reads the task, on the two UTC days and once each; WM-HUB-timeline, WM-HUB-reader, WM-HUB-rights); contract; agent tool;
+  web unit (the entry of the read helper: the browser's time zone is sent as `tz` by every read that answers
+  `reader` or `readers` – the task page's read and each list read –, with full coverage of the changed helper
+  code under the thresholds of the web suite; WM-WEB-reader).
 
 ### WM-10 – Query core: grammar, vectors, the agent tool's parser, `where` at the hub
 
@@ -836,8 +845,10 @@ Shared files and how the parallel packages avoid each other:
   the filter `where` on `GET /v1/workgroups/{wg}/tasks` and on `GET /v1/orgs/{org}/tasks/counts`, the counts'
   `group_by` and `groups` for the groups of today's columns (`statusCategory`, `priority`, `assignee`, `project`;
   a group is registered with its field, so `status`, `type`, `parent`, `epic` and `sprint` come with WM-02, WM-03 and
-  WM-07; **the parameter `direction`** (`asc` | `desc`) of the task list's `order`, for the three orders the
-  route has and for every order a later package adds, and the mapping of `ORDER BY` a hub field to `order` in
+  WM-07; **the parameter `direction`** (`asc` | `desc`) of the task list's `order`, for the nine orders the
+  route has (`created`, `activity`, `urgency` and the six consumption figures) and for every order a later
+  package adds – without it each keeps the direction it has, an unknown value is `400` at `/direction`, and the
+  cursor keeps its names `before` and `next_before` under either direction –, and the mapping of `ORDER BY` a hub field to `order` in
   the tool's parser – exactly `created`, `updated`, `priority`, `rank`, `due`, `start`, `points`, `status`,
   `originalEstimate`, `remainingEstimate`, each from the package of its order; a sealed field sorts the scanned rows; any other field is `op_invalid`; **the groups paged** in the one paging form – `cursor`, `limit`, `next_cursor`, by `count` descending,
   then `key`, with `groups_total` and `groups_rest`, ADR-906 §6 item 4 –, so the answer stays bounded), with the compiler of the tree and its discovered fields (`src/agent_hub/work/where/`);
@@ -1239,7 +1250,7 @@ Shared files and how the parallel packages avoid each other:
 
 - **Scope:** the table's columns, sort and filters for type, key, parent, sprint, points, dates, estimates and the
   status name, drawn with the kit's type icon, key link and lozenge (WM-06; the filter `parent` itself comes with
-  WM-08); grouping by type, sprint, epic and status name; **the count of a group by a hub value is the hub's** – this package takes it from the counts route's `group_by` under the table's hub filters, for its four new groups (`type`, `sprint`, `epic`, `status`) and for the base's groups by a hub value it touches with them (topic → `project`, status → `statusCategory`, urgency → `priority`, person → `assignee`), which the base counts over the loaded rows today (ADR-455 §5a); only a group by a label or a custom field, and every group while a filter or search over a sealed value is active, is counted over the loaded rows as today (the sealed-only case of D-906-11); **a column sort by a hub value is a request** with the task list's `order` and `direction`, and only a sort by a sealed value (title, label, custom field, a name) sorts loaded rows; the reader of a row of the table and the list read again on a frame of its task or of a child, where the row shows a per-reader figure (the re-read of WM-06); the history entries of the new fields (old → new, from the audit
+  WM-08); grouping by type, sprint, epic and status name; **the count of a group by a hub value is the hub's, where one hub answer gives it** – with one organization shown this package takes it from that organization's counts route with `group_by` under the table's hub filters; with several organizations shown the table groups without a count per group (the me-counts route, `GET /v1/me/tasks/counts`, gains nothing, no client adds the counts of several answers, and the page's total stays that route's figure) –, for its four new groups (`type`, `sprint`, `epic`, `status`) and for the base's groups by a hub value it touches with them (topic → `project`, status → `statusCategory`, urgency → `priority`, person → `assignee`), which the base counts over the loaded rows today (ADR-455 §5a); only a group by a label or a custom field, and every group while a filter or search over a sealed value is active, is counted over the loaded rows as today (the sealed-only case of D-906-11); **a column sort by a hub value is a request** with the task list's `order` and `direction` (the column list of ADR-906 §6 item 5: number, urgency, created, activity, status and the status name, points, start, due, estimate, remaining; the key as `number` while one project is filtered and not sortable otherwise), and only a sort by a sealed value (title, GitHub organisation and repository, labels, a custom field, and the names of person, topic, workgroup, type, parent and sprint) sorts loaded rows; **the base texts this changes** – 06-web.md §5.1a ("The groups are formed in the browser over every loaded row and count all of them"; "Activity, creation and urgency descending are hub orders; every other order sorts the loaded rows") and ADR-455 §5 ("every other column sorts the loaded rows") and §5a ("the count is the count of loaded rows") – are turned by this package (rule 10), as their planned notes say; the reader of a row of the table and the list read again on a frame of its task or of a child, where the row shows a per-reader figure (the re-read of WM-06); the history entries of the new fields (old → new, from the audit
   rows `task.fields`, `task.rank`, `task.key`, `task.worklog`, `task.worklog_void`, `task.watch`, `task.unwatch`
   and `task.mention` – in the web's History tab and in `task history` of the agent tool, each by the existing
   rules of its reader; the entry field names are this package's to settle and to write into ADR-906 and
@@ -1302,7 +1313,12 @@ of the tables below: the workflows (`workflow_org`), the topics' configuration (
 gives the order), the own issue types (100), the open watchers of a task (200). The lanes of a board and the groups
 of the counts route are aggregates, which no index orders: each request groups the tasks its filters select – the
 tasks of one topic through `task_topic_rank`, or the tasks of the readable workgroups as the base's counts route
-reads them – in one statement under the statement timeout of 5 s (ADR-906 §6, Bounds; 03-api.md §4.18).
+reads them – in one statement under the statement timeout of 5 s, which ADR-906 §6, Bounds, gives to every
+request with `where` or `group_by` and to the lanes request (03-api.md §4.18); the base's counts request without
+either is unchanged. Two lists are filtered beyond their index and stay sound: the rules list with `?topic=`
+filters the range of `automation_rule_org`, and an organization holds at most 200 live rules (ADR-906 §8, Bounds;
+archived ones are read page by page in the index order); the run lists leave out the runs on tasks the caller
+does not read while they read their index in its order, so a page is filled by reading on in that order.
 
 **Storage.** Below each package's table stands the place of every one of its tables in `agent_hub.storage.history`
 (02-data-model.md §2.10): `HISTORY` (the trigger `<table>_history` with `hub.keep_row()`; a route overwrites
