@@ -987,7 +987,7 @@ rule E-62 (ADR-538) moves them to the central executor of the platform, never a 
 section "Agent vault" on the page Connections)
 
 ```sh
-agent-platform vault list                                        # your personal collection; --wg <wg_id> / --org <org_id>
+agent-platform vault list --wg <wg_id>                           # a workgroup's collection; --org <org_id>; neither: yours
 printf '%s' "$FIELDS_JSON" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>
 printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id>    # new values; name and purpose stay
 printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id> --merge  # only these fields; the rest stays

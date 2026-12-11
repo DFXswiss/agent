@@ -173,9 +173,13 @@ Which of these statuses reach GitHub is the repository's setting `statuses` (`re
 statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
 (`aggregate`; a heavy check gets its `agent/<name>` here as well, step 2a), or both (`both`, the default of the
 transition). The aggregate is `pending` while a check waits for
-Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than `passed` (naming it), `success`
-only when every check passed, and `error` "superseded by a newer head" when its head is superseded while a check was
-open (a superseded head whose checks had ended gets its final aggregate if GitHub had not taken it). That last word of
+Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than `passed` (naming it), `pending`
+"N light not started" while a light check of the definition has no run (`Head.unstarted`: a draft without the label
+`ci` on which a command ran only a heavy check, until the next poll after it becomes ready), `success` only once every
+check that ran passed and every light check of the definition has a run that passed (`Head.summary`), and `error`
+"superseded by a newer head" when its head is superseded while a check was open or while its checks had ended but a
+light check never ran (`_end_head`); any other superseded head whose checks had ended gets its final aggregate if
+GitHub had not taken it, so a `failure` or `error` of its ended checks stays its last word. That last word of
 a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not stay `pending`: at
 most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for good (`PERMANENT`: the
 commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
@@ -496,10 +500,23 @@ class Head:
         never joins a check of the earlier one in the runner, and in front of each status description of the head."""
         return version_of(self.definition)
 
+    def unstarted(self) -> tuple[str, ...]:
+        """The light checks of the definition that have no run for the head: a draft without the label `ci` queues
+        none (ADR-889 rule 1), also while a manual command runs a heavy check on it."""
+        known = {run.check.name for run in self.runs}
+        return tuple(check.name for check in self.checks if not check.heavy and check.name not in known)
+
     def summary(self) -> tuple[str, str]:
-        """The aggregate status of the head's checks (`aggregate.aggregate`)."""
+        """The aggregate status of the head's checks (`aggregate.aggregate`). It stands for every light check of the
+        definition: while one has no run (`unstarted`), checks that all passed leave it `pending`, so `agent/ci`
+        `success` never covers a light check that did not run - the merge gate takes that `success` for every required
+        check (`merge.AGGREGATE`; post-merge Review 2 of #889)."""
         held = any(self.held(run) for run in self.runs)
-        return aggregate.aggregate([(run.check.name, run.state) for run in self.runs], held=held)
+        state, description = aggregate.aggregate([(run.check.name, run.state) for run in self.runs], held=held)
+        unstarted = self.unstarted()
+        if state == "success" and unstarted:
+            return "pending", aggregate.shorten(f"{description}; {len(unstarted)} light not started: {PAUSED}")
+        return state, description
 
 
 LEFTOVER_KEEP_S = 3600.0
@@ -1485,10 +1502,12 @@ class Controller:
         """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
         definition; a superseded head's open checks, and its aggregate while one was open, become `error` with `note`
         ("superseded by a newer head" or by a changed definition of the base). A superseded head whose checks had all
-        ended gets its final aggregate when GitHub had not taken it yet. Each of these statuses carries the head's
-        digest (`definition.stamped`)."""
+        ended gets its final aggregate when GitHub had not taken it yet; one whose checks all passed but whose light
+        checks never ran (`unstarted`) had no final aggregate - it is `pending` - so it gets `error` with `note` as
+        well, while a `failure` or `error` of its ended checks stays its final word. Each of these statuses carries the
+        head's digest (`definition.stamped`)."""
         repository = head.repository
-        superseded = reason == "superseded" and not head.done
+        superseded = reason == "superseded" and (not head.done or head.summary()[0] == "pending")
         last = ("error", note) if superseded else head.summary()
         for run in head.runs:
             if run.state in FINAL:
@@ -2574,6 +2593,7 @@ async def operator_setup(
 
 def _parser() -> argparse.ArgumentParser:
     from agent_runner.ci.install import ACCOUNT, BASE, PROGRAM_DIR, RUNNER_ACCOUNT  # noqa: PLC0415
+    from agent_runner.ci.setup import APP_NAME  # noqa: PLC0415
 
     parser = argparse.ArgumentParser(prog="agent-ci")
     parser.add_argument("--config", type=Path, required=True)
@@ -2584,7 +2604,7 @@ def _parser() -> argparse.ArgumentParser:
     setup_parser.add_argument("step", nargs="?", choices=("manifest", "convert", "finish"), default=None)
     setup_parser.add_argument("--org", default=None)
     setup_parser.add_argument("--form", type=Path, default=None)
-    setup_parser.add_argument("--name", default=None, help='the app\'s name (default "agent CI")')
+    setup_parser.add_argument("--name", default=None, help=f'the app\'s name (default "{APP_NAME}")')
     install_parser = commands.add_parser("install", help="install the controller on this pool device (root)")
     install_parser.add_argument("--repository", action="append", default=[])
     install_parser.add_argument("--task-url", default=None)

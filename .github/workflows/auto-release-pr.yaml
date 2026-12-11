@@ -7,6 +7,13 @@ name: Auto Release PR
 # (scripts/release-ancestry.sh): one merge base, and into main no main commit outside staging but the release merges of
 # staging. When it fails, the release pull request of that pair is neither opened nor left to wait silently: the run
 # fails with the offending commits and the repair, after the other pair.
+#
+# The release pull request must appear within seconds of a merge (owner, 2026-12-11). So the job reads only what the
+# decision needs: the commit graph of the branches (a treeless fetch, no trees and no files, about one second instead of
+# the full checkout's 16 to 23) and the ancestry script of the pushed commit. Each branch has its own concurrency group:
+# a push to staging neither waits behind a run of develop nor is replaced by one while it waits. Runs of two branches
+# may then decide at the same time; GitHub keeps one open pull request per pair, so the loser's `gh pr create` fails,
+# and the run looks again and passes when the pull request is open.
 on:
   push:
     branches: [develop, staging]
@@ -17,7 +24,7 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: auto-release-pr
+  group: auto-release-pr-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -26,23 +33,30 @@ jobs:
     # Release pull requests develop -> staging -> main: only here, never in a fork (ADR-061).
     if: github.repository == 'DFXswiss/agent'
     runs-on: ubuntu-latest
-    # a run may wait for the one before it (cancel-in-progress false): wait and run together stay under ten minutes
-    timeout-minutes: 4
+    # the job takes seconds; the wait for a runner and for the run before it in the group is not counted here
+    timeout-minutes: 2
     env:
       # head:base, in the order of the release path
       PAIRS: 'develop:staging staging:main'
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
       - name: Open the missing release pull requests
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          # the commit graph of every branch without trees and files: what the ancestry check and the count read
+          git init --quiet .
+          git remote add origin "https://github.com/${REPO}.git"
+          git fetch --quiet --no-tags --filter=tree:0 origin '+refs/heads/*:refs/remotes/origin/*'
+          # the ancestry script of the pushed commit, as the checkout of it ran before (its tree and blob on demand)
+          git show "${SHA}:scripts/release-ancestry.sh" > "$RUNNER_TEMP/release-ancestry.sh"
+          open_release() {
+            # a pull request from a fork's branch of the same name is no release pull request
+            gh pr list --base "$2" --head "$1" --state open --json isCrossRepository \
+              --jq '[.[] | select(.isCrossRepository | not)] | length'
+          }
           failed=""
           for pair in $PAIRS; do
             head="${pair%%:*}"
@@ -54,16 +68,15 @@ jobs:
               continue
             fi
             # also with a release pull request already open: a push to its head updates it
-            if ! bash scripts/release-ancestry.sh "$base" "origin/$base" "origin/$head"; then
+            if ! bash "$RUNNER_TEMP/release-ancestry.sh" "$base" "origin/$base" "origin/$head"; then
               echo "::error::$head -> $base: the ancestry check failed; the release pull request is not opened; an open one stays blocked (conflicting on GitHub, or failing platform-release-source) until the history is repaired (see above)."
               failed="$failed $head->$base"
               continue
             fi
-            # a pull request from a fork's branch of the same name is no release pull request. GitHub allows one open
-            # pull request per pair of branches, so one a person or a session opened from this repository's branch
-            # stands in the way until it is closed: platform-release-source fails it and names its author.
-            open=$(gh pr list --base "$base" --head "$head" --state open --json isCrossRepository \
-              --jq '[.[] | select(.isCrossRepository | not)] | length')
+            # GitHub allows one open pull request per pair of branches, so one a person or a session opened from this
+            # repository's branch stands in the way until it is closed: platform-release-source fails it and names its
+            # author.
+            open=$(open_release "$head" "$base")
             if [ "$open" -gt 0 ]; then
               echo "$head -> $base: the release pull request is open"
               continue
@@ -90,14 +103,22 @@ jobs:
               "- [ ] Verify CI passes" \
               "- [ ] The environment that follows $head runs these commits and is healthy" \
               > /tmp/pr-body.md
-            gh pr create \
+            if ! gh pr create \
               --draft \
               --base "$base" \
               --head "$head" \
               --title "Release: $head -> $base" \
-              --body-file /tmp/pr-body.md
+              --body-file /tmp/pr-body.md; then
+              # the run of the other branch opened it in the same seconds: then it is open, and this run passes
+              if [ "$(open_release "$head" "$base")" -gt 0 ]; then
+                echo "$head -> $base: the release pull request is open (opened by a parallel run)"
+                continue
+              fi
+              echo "::error::$head -> $base: the release pull request could not be opened (see above)."
+              failed="$failed $head->$base"
+            fi
           done
           if [ -n "$failed" ]; then
-            echo "::error::Ancestry check failed for:$failed"
+            echo "::error::No release pull request for:$failed (see above)"
             exit 1
           fi

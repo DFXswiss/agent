@@ -726,9 +726,13 @@ list and no way to create a second one. The page shows the orchestrator's state 
 The task's profile `orchestrator` is never changed or cleared (`PUT /v1/tasks/{task}/agent-profile` → `403
 forbidden`, reason `orchestrator`), and no other task gets it by a change (the same refusal); the task's own snapshot
 decides, not the user's row of `hub.hosted_orchestrator`. By the owner's decision of 2026-12-01 the orchestrator only captures tasks and
-manages other sessions (ADR-320 §3): its profile allows no operation type; the guest offers it no file tool, no
-`AskUserQuestion`, no web search and of the platform tools only `get_context`, `list_tasks`, `get_task`,
-`get_task_messages`, `get_notifications`, and its hook refuses every withheld tool; its agent tool runs only `task
+manages other sessions (ADR-320 §3); since the owner's decision of 2026-12-10 it may look up code and web pages itself,
+read only (ADR-912): its profile allows only the GitHub reads, `github.checkout`, `browser.open` and `browser.close`,
+without the right `browser.input`; the guest offers it `Read`, `Grep` and `Glob` in its workspace, web search where
+its model access has it, of the untyped platform tools only `get_context`, `list_tasks`, `get_task`,
+`get_task_messages`, `get_notifications`, `request_operation`, `get_operation` and `list_operations`, and by its types
+the browser tools that open and read a page; it offers no file tool that writes, no `AskUserQuestion`, no browser tool
+that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; its agent tool runs only `task
 create|start|prompt|queue|show|follow|wait|list|overview|close` and `session show|stop|interrupt`; the hub admits its
 agent's writes only on `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `POST /v1/tasks/{task}/prompts/{event}/withdraw`,
 `POST /v1/tasks/{task}/close` and `POST /v1/sessions/{session}/control`, and the runner's relay the same; the profile

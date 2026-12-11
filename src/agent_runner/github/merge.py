@@ -25,7 +25,7 @@
   `ran_of`, ADR-889: a heavy check without any status of the app under the base's digest did not run and is not
   missing, one that ran and failed blocks, also when it failed under an earlier definition of the base
   (`failed_earlier`); none defined is a refusal), the newest status on
-  `agent/<name>` that the app "agent CI" created `success` under the digest of that file (`green_of`; statuses of any
+  `agent/<name>` that the app "DFX Agent" created `success` under the digest of that file (`green_of`; statuses of any
   other account or of an earlier definition do not count, and a device that names no app refuses; the aggregate
   `agent/ci` of the app `success` under that digest stands for all of them, `AGGREGATE`), `rights_denied`
   otherwise, whatever the workgroup's criteria say. On a base that declares migration series (`.agent/migrations.json`)
@@ -532,9 +532,10 @@ def failed_earlier(statuses: tuple[Status, ...], login: str, version: str) -> fr
 
 
 AGGREGATE = "agent/ci"
-"""The aggregate status of all checks of a head (`ci.aggregate.CONTEXT`): `success` only when every check of the
-definition it is stamped with passed, so under the base's current digest it stands for every required check (a
-repository whose setting `statuses` is `aggregate` posts no `agent/<name>`)."""
+"""The aggregate status of all checks of a head (`ci.aggregate.CONTEXT`): `success` only when every check that
+ran passed and every light check of the definition it is stamped with has a run that passed
+(`controller.Head.summary`), so under the base's current digest it stands for every required check (a repository whose
+setting `statuses` is `aggregate` posts no `agent/<name>`)."""
 GATE = (
     "This repository's merges need green checks of agent CI on head_sha, and they are {state}; wait for the checks or"
     " fix them."
@@ -552,7 +553,7 @@ GATE_NO_APP = (
 @dataclass(frozen=True)
 class Gate:
     """The merge gate of agent CI for one repository: `login` is the account whose statuses count (`<slug>[bot]` of
-    the app "agent CI" the controller named, `ci.tasks.checks_login`), None while it has named none."""
+    the app "DFX Agent" the controller named, `ci.tasks.checks_login`), None while it has named none."""
 
     login: str | None
 

@@ -3,8 +3,8 @@
 // use, the session starts, the device registers its keys and the page approves them in the background (no dialog, no
 // passkey gesture), hands over and waits for the claim, then opens the orchestrator's task (Claude Code view); opening
 // the menu entry again opens the same task without a new pairing; a pause of the session keeps the orchestrator;
-// closing its task keeps it the same one, and the next opening reopens it; the task's profile `orchestrator` withholds
-// the development types and can never be changed; a failed read offers "Try again". (The hub's refusal of a second one
+// closing its task keeps it the same one, and the next opening reopens it; the task's profile `orchestrator` holds only
+// its read-only lookups (ADR-912), withholds the development types and can never be changed; a failed read offers "Try again". (The hub's refusal of a second one
 // is tested in tests/platform/hub/agents/test_hosted.py and against the real hub in
 // tests/platform/tool/realhub/test_hosted_realhub.py: the page offers no way to create one.)
 import type { Page } from '@playwright/test';
@@ -95,12 +95,27 @@ test('the menu entry always opens the same hosted orchestrator, created on first
   // the session's agent is one of Ada's orchestrators, acting with its own key
   expect((await agent.request('GET', `/v1/orgs/${ada.org}`)).status).toBe(200);
 
-  // it orchestrates only: the fixed profile withholds the development types and never changes
+  // it orchestrates and looks things up read only (ADR-912): the fixed profile holds exactly its lookups, no write, no
+  // work VM and not the right browser.input, and it never changes
   const task = (await user.request('GET', `/v1/tasks/${found.task_id}`)) as {
     task: { agent_profile: { name: string; operations: string[] } };
   };
   expect(task.task.agent_profile.name).toBe('orchestrator');
-  for (const type of ['github.commit', 'github.push', 'github.checkout', 'test.run', 'workvm.request']) {
+  expect(task.task.agent_profile.operations).toEqual([
+    'browser.close',
+    'browser.open',
+    'github.checkout',
+    'github.get_checks',
+    'github.get_issue',
+    'github.get_job_logs',
+    'github.get_pull_request',
+    'github.list_commits',
+    'github.list_issues',
+    'github.list_pull_requests',
+    'github.list_repositories',
+    'github.list_reviews',
+  ]);
+  for (const type of ['github.commit', 'github.push', 'test.run', 'workvm.request', 'browser.input', 'web.request']) {
     expect(task.task.agent_profile.operations).not.toContain(type);
   }
   await expect(
