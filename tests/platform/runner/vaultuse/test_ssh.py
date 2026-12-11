@@ -307,6 +307,24 @@ def test_host_entries_are_known_hosts_lines() -> None:
         assert (refused.value.code, refused.value.message) == ("params_invalid", ssh.HOSTS_UNUSABLE)
 
 
+@pytest.mark.parametrize(
+    "hosts",
+    ["# only a comment\n# and another", "\n \n\t\n", "# a comment\n\n  # an indented one\n   \n"],
+    ids=["comments-only", "blank-only", "mixed"],
+)
+def test_a_hosts_field_that_names_no_host_fails_closed(hosts: str) -> None:
+    """Review 2 of #921: only an item without `hosts` signs for any host; a field that names no host is refused with
+    its reason, never read as an empty set (which `Agent._permitted` takes as any host)."""
+    with pytest.raises(CheckFailed) as refused:
+        ssh.host_keys(hosts)
+    assert (refused.value.code, refused.value.message) == ("params_invalid", ssh.HOSTS_EMPTY)
+    private = ed25519.Ed25519PrivateKey.generate()
+    opened = item.Opened(FIRST, "wg", "ssh_key", {"private_key": text(private), "hosts": hosts})
+    with pytest.raises(CheckFailed) as at_use:
+        ssh.key_of(opened)
+    assert at_use.value.message == ssh.HOSTS_EMPTY
+
+
 def test_forget_drops_the_private_key() -> None:
     found = key(ed25519.Ed25519PrivateKey.generate())
     found.forget()

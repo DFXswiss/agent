@@ -641,8 +641,12 @@ class Relay:
         self.selector.register(client, selectors.EVENT_READ, "client")
 
     def from_client(self, client: socket.socket) -> None:
-        """Whole agent messages of a client go to the runner; its end or a message beyond `AGENT_MAX` ends it."""
-        channel = self.channels[client]
+        """Whole agent messages of a client go to the runner; its end or a message beyond `AGENT_MAX` ends it. A client
+        the runner's part of the same `select` already closed (an empty frame, a failed send) is gone: its event is
+        skipped, never a `KeyError` that would end the relay."""
+        channel = self.channels.get(client)
+        if channel is None:
+            return
         try:
             data = client.recv(PUMP_CHUNK)
         except OSError:
@@ -664,7 +668,8 @@ class Relay:
 
     def from_runner(self) -> bool:
         """The runner's answers to their clients; False at the end of its stream or for a frame outside the
-        protocol."""
+        protocol. A frame for a channel that is gone (its client ended, also earlier in the same `select`) is
+        dropped."""
         data = os.read(self.source.fileno(), PUMP_CHUNK)
         if not data:
             return False

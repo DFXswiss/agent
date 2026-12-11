@@ -22,9 +22,11 @@ connects to by its name - the VM's root, which is the session, could claim any -
 own key over the session's ID, which this agent verifies. So a key with hosts signs only when every bind of the
 connection names one of the owner's host keys with a valid signature, the last bind is an authentication (not a
 forwarding), and the data to sign is an authentication request of exactly that session. A connection without a bind
-(an older client, a client of its own) gets no signature of such a key. Without `hosts` a key signs for any host -
-which hosts are production the platform does not know: the owner keeps production out of the hosts of an item, and
-production is reached only through the bastion and its existing rules (ADR-904 decision 9).
+(an older client, a client of its own) gets no signature of such a key. Only an item without the field `hosts` signs
+for any host - which hosts are production the platform does not know: the owner keeps production out of the hosts of an
+item, and production is reached only through the bastion and its existing rules (ADR-904 decision 9). A `hosts` field
+that names no host (only blank lines or comments) fails closed: the key is refused with its reason (`HOSTS_EMPTY`),
+never read as "any host" (Review 2 of #921).
 
 **How long a decision holds.** Each answer of the hub for the tool `ssh` says how long its decision holds
 (`valid_seconds`); the device asks again before it answers a message after that time (`still_allowed`,
@@ -147,6 +149,11 @@ HOSTS_UNUSABLE = (
     "The hosts of the SSH key's vault item are not known_hosts lines (host patterns, key type, public key; at most"
     f" {MAX_HOSTS}, no marker); no SSH key was forwarded. The owner stores them again with agent-platform vault rotate."
 )
+HOSTS_EMPTY = (
+    "The hosts of the SSH key's vault item name no host (only blank lines or comments); such a key signs for no host,"
+    " so no SSH key was forwarded. The owner names the hosts with agent-platform vault rotate, or removes the field"
+    " hosts to let the key sign for any host."
+)
 
 
 class _Short(Exception):
@@ -241,7 +248,9 @@ def private_key(text: str) -> Any:
 
 
 def host_keys(text: str | None) -> tuple[frozenset[bytes], int]:
-    """The public key blobs of the owner's host entries and their count (module docstring); `CheckFailed` otherwise."""
+    """The public key blobs of the owner's host entries and their count (module docstring); `CheckFailed` otherwise.
+    Only an item without the field (None) has no entries, which means any host; a field without an entry fails closed
+    (`HOSTS_EMPTY`)."""
     if text is None:
         return frozenset(), 0
     blobs: list[bytes] = []
@@ -259,6 +268,8 @@ def host_keys(text: str | None) -> tuple[frozenset[bytes], int]:
         if kind != words[1].encode("ascii", errors="replace"):
             raise CheckFailed("params_invalid", message=HOSTS_UNUSABLE)
         blobs.append(blob)
+    if not blobs:
+        raise CheckFailed("params_invalid", message=HOSTS_EMPTY)
     return frozenset(blobs), len(blobs)
 
 

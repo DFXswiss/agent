@@ -256,7 +256,9 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   the hub's `Retry-After` has passed, else the transport backoff of the device's sync client (1 s doubling to 30 s); at most 64
   connections are open at once, a further one is closed at once; at most 8 jobs with SSH keys run at once in one VM, a
   further one is `unavailable` before the hub is asked. A key whose item names `hosts` signs only in a
-  connection bound to one of those host keys. The socket ends with the job on every path; its audit says `ended` when
+  connection bound to one of those host keys; only an item without the field signs for any host, and a `hosts` field
+  that names no host (only blank lines or comments) fails closed - the key is refused with its reason, nothing is
+  forwarded and nothing runs. The socket ends with the job on every path; its audit says `ended` when
   the job ended and `stopped` when the VM or the device went. As for `vault`, on a platform device the hub refuses the runner the item (rule E-62).
 - Job object: `{job_id, command (first 256 characters), state: "running"|"exited"|"killed"|"timed_out", exit_code
   (integer or null), output, output_start, output_bytes, duration_ms, synced?}`. `output` is UTF-8 (invalid bytes and
