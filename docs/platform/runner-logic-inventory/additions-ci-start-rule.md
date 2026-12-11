@@ -20,7 +20,7 @@ of the pull request that added this file.
 ## Items
 
 ### ED-01  The controller decides from a pull request's draft state and labels whether its light checks run, and stops them
-- where: `src/agent_runner/ci/controller.py` `light_allowed` (316), `CI_LABEL` (304), `PAUSED` (307), `Head.light`, `Head.held` (475), `Head.paused` (480), `Head.unstarted` (499), `Head.summary` (505), `Controller._followed` (1609), `Controller._pause` (1629)
+- where: `src/agent_runner/ci/controller.py` `light_allowed` (316), `CI_LABEL` (304), `PAUSED` (307), `Head.light`, `Head.held` (475), `Head.paused` (480), `Head.unstarted` (499), `Head.summary` (505), `Controller._followed` (1610), `Controller._pause` (1630)
 - names: `agent_runner.ci.controller:light_allowed`, `agent_runner.ci.controller:Head.paused`, `agent_runner.ci.controller:Head.unstarted`, `agent_runner.ci.controller:Controller._pause`
 - kind: admit, policy-check
 - decides: that a head's light checks may start only while its pull request is no draft or carries the label `ci` (compared without case); that a running light check no command ordered is cancelled `stopped` in the runner and queued again, paused, when its pull request becomes such a draft again, and starts under a new key (`Run.attempt`) once the label or ready for review comes back; that every check, light ones included, waits for the head's Review 1 comment (`Head.held`, ADR-902, extending MQ-07); and that `agent/ci` stays `pending` while a light check of the definition has no run, so its `success` stands for every light check (post-merge Review 2 of #889).
@@ -33,7 +33,7 @@ of the pull request that added this file.
 - risk: high
 
 ### ED-02  The device decides which checks of a definition are heavy and which a head runs
-- where: `src/agent_runner/ci/definition.py` `LIGHT, HEAVY` (50), `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1710), `Controller._grow_runs` (1733)
+- where: `src/agent_runner/ci/definition.py` `LIGHT, HEAVY` (50), `Check.kind` (68), `Check.heavy` (76), `_check` (98-101); `src/agent_runner/ci/controller.py` `ALL_HEAVY` (309), `posts_check` (322), `Controller._grow` (1711), `Controller._grow_runs` (1734)
 - names: `agent_runner.ci.definition:Check.heavy`, `agent_runner.ci.controller:posts_check`, `agent_runner.ci.controller:Controller._grow`, `agent_runner.ci.controller:Controller._grow_runs`
 - kind: admit, policy-check, fallback
 - decides: that a check without `kind` is heavy (the fallback of ADR-889); that a head queues its light checks by itself (ED-01) and a heavy check only when a person's command named it or named no check (`ALL_HEAVY`); that a check that already has a run on the head is not queued again, and a command marks an open run ordered; and that a heavy check posts its own `agent/<name>` in every setting of the repository's `statuses` (`posts_check`), which the merge gate reads (`merge.ran_of`).
@@ -59,7 +59,7 @@ of the pull request that added this file.
 - risk: high
 
 ### ED-04  A restarted controller decides from its own ledger which heads it follows again and how their checks continue
-- where: `src/agent_runner/ci/controller.py` `Controller._entry` (1186), `Controller._settle` (1243), `Controller._resume` (1273), `Controller._orphaned` (1596), `Controller._adopt` (1722), `Orphan.live`; `src/agent_runner/ci/area.py` `NOT_JOINED`, `Area._check`
+- where: `src/agent_runner/ci/controller.py` `Controller._entry` (1186), `Controller._settle` (1243), `Controller._resume` (1273), `Controller._orphaned` (1597), `Controller._adopt` (1723), `Orphan.live`; `src/agent_runner/ci/area.py` `NOT_JOINED`, `Area._check`
 - names: `agent_runner.ci.controller:Controller._orphaned`, `agent_runner.ci.controller:Controller._settle`, `agent_runner.ci.controller:Controller._resume`, `agent_runner.ci.controller:Controller._adopt`, `agent_runner.ci.area:NOT_JOINED`
 - kind: local-state, admit, retry-policy
 - decides: that a draft without the label `ci` is followed again after a restart only when the ledger names an open check of exactly its head that was started or ordered; that an orphan of a closed, newer, refused or redefined head ends (its checks cancelled, its statuses `error`), one with paused light checks only waits; that a queued check comes back queued, a started one is followed under its check ID, with its stop count and order; and that the runner joins a check of the same key unless the controller cancelled it `superseded` or `stopped`, so a stopped attempt never answers for a later one (post-merge Review 1 of #895).
