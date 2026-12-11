@@ -3,7 +3,7 @@
 The pictures of rule 8 of [work-management-work-packages.md](../../work-management-work-packages.md) for work package
 WM-04 ([ADR-906](../../adr/906-work-management.md) section 10, "Tokens, light and dark"; the specification is
 [06-web.md section 12.3a](../../spec/06-web.md#123a-visual-design-dfx-work)). A record of its time: the pictures show
-the web client at the head of pull request #972 and are not kept up to date afterwards.
+the web client as pull request #972 built it and are not kept up to date afterwards.
 
 **How they were made.** With Playwright (Chromium) in a work VM, against the hub test server of the web client's
 end-to-end suite (a real hub with a real PostgreSQL, work management switched on), with a freshly onboarded person and
@@ -16,7 +16,7 @@ middle.
 
 | Pictures | Screen | What it shows |
 |---|---|---|
-| `01-landing-keeps-its-look` | the public landing page `/` | identical in both themes: what has a look of its own keeps it |
+| `01-landing-keeps-its-look` | the public landing page `/` | what has a look of its own keeps it: the light and the dark picture are the same file byte for byte, on the desktop and on the phone, because no look is applied to the document while the page is shown (these four were taken again at the head that settled this; in the first set the two phone pictures differed in one pixel column) |
 | `02-login-follows-the-device` | the sign-in page | before anybody chose, the page follows the device |
 | `03-home` | the start page with the composer | the page on the token `surface-page`, header and navigation on `surface`, text fields on `surface`, the logo with light letters in the dark theme |
 | `04-preferences-appearance-like-the-device` | "Preferences", section "Appearance" | the new part: the three choices, "Like the device" pressed for a person who chose nothing |

@@ -2916,7 +2916,13 @@ look of the client on a hub with the feature off.
 - **What keeps its own look** takes no part in the theme: the public landing page (§2.4a, `.landing-page`), the page
   "Claude Code" of a task with its text protocol (KONZEPT E-43; `.claude-protocol` and the page's `theme-base`). These
   parts – and whatever names the class `theme-base` – carry the light set themselves, so every class inside them
-  draws what it drew on the base, in both themes.
+  draws what it drew on the base, in both themes. While one of these two pages is shown, no look is applied to the
+  document at all: the root carries no `data-theme`, so the canvas behind the page, the scheme of the root's scroll
+  bar and the browser's `theme-color` (`#ffffff`) are those of before the theme, whatever the person chose and
+  whatever the device asks for – the landing page is drawn pixel for pixel the same for a light and a dark device.
+  The page says so itself (it renders `OwnLook` of `ui/theme/ownLook.tsx`), so this holds on a first load, on a
+  navigation inside the app to and from the page, and when the task page changes between its tab "Claude Code" and
+  its other tabs, which take part in the theme.
 - **The choice** is a setting of the person at the hub (`settings.theme` of `GET /v1/me`, `PUT /v1/me/settings`,
   03-api.md §4.1): `system` – "Like the device", the value of a person who chose nothing –, `light` or `dark`. The
   section "Appearance" of `/settings/preferences` shows the hub's stored value as a group of three buttons and saves
@@ -2928,7 +2934,7 @@ look of the client on a hub with the feature off.
   set answers to, with `color-scheme` for the browser's own parts (form controls, scroll bars; a text field stands on
   `surface`) and the browser's `theme-color` (the token `surface`). Before the hub's configuration is read – the
   start loader, the blocking error page, the unsupported-browser page – the client cannot know the switch and
-  applies nothing: these pages are light. The header's logo has light letters in the dark theme. A chart draws on a
+  applies nothing: these pages are light. On a page that keeps its own look nothing is applied either (above). The header's logo has light letters in the dark theme. A chart draws on a
   canvas and in SVG attributes: it reads its colours from the chart tokens when it is drawn and is drawn again when
   the look changes (`ui/charts/colors.ts`); in the light theme its axes are uPlot's own.
 - **Contrast** (§12.3) holds in both themes: the token test computes WCAG AA for every pair of a text token and the

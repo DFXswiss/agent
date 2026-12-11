@@ -35,6 +35,7 @@ import { taskTabs } from '../../registries/task-tabs';
 import { useAppEnv } from '../../shell/context';
 import { RUNTIME_TICK_MS } from '../../task-tabs/sessions/SessionsTab';
 import { THEME } from '../../task-tabs/terminal/theme';
+import { OwnLook } from '../../theme/ownLook';
 import { LoadError } from '../errors/pages';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
 import { AgentStateLine } from '../home/AgentStateLine';
@@ -184,6 +185,8 @@ function TaskView({ row }: { readonly row: TaskRow }) {
         data-testid="task.screen"
         data-layout="terminal"
       >
+        {/* the page keeps its own dark look: no theme is applied to the document while it is shown */}
+        <OwnLook />
         <header className="flex min-w-0 items-center gap-3 border-b border-white/10 px-2 text-xs">
           <Link
             to={`/o/${encodeURIComponent(row.org_id)}/w/${encodeURIComponent(row.wg_id)}`}

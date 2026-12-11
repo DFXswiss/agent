@@ -130,6 +130,14 @@ function sources(directory: string): string[] {
   });
 }
 
+/** What a failure of the scan of `src/` says: where the rule is written, and the ways out. */
+const UNDECIDED =
+  'web/src names colour classes that nobody decided (listed below). The rule is docs/platform/spec/06-web.md, ' +
+  'section 12.3a ("Theme: light and dark"). For each class: make it a token in web/theme/tokens.ts ' +
+  "(PALETTE_TOKENS: add the palette step to a token's `uses`, or add a token with its dark value), or, when it is " +
+  'the same in both themes on purpose, enter it on SAME there with its reason. A value in brackets that is no ' +
+  'colour gets its type hint, for example text-[length:var(--x)].';
+
 /** The sources of the app, read once. */
 const SOURCES = sources('src').map((path) => readFileSync(path, 'utf8'));
 
@@ -406,7 +414,10 @@ describe('the colour classes', () => {
   });
 
   it('leaves no colour class and no arbitrary colour of the app undecided', () => {
-    expect([...new Set(SOURCES.flatMap((text) => undecided(text)))]).toEqual([]);
+    expect([...new Set(SOURCES.flatMap((text) => undecided(text)))], UNDECIDED).toEqual([]);
+    // the message of a failure names where the rule is written and the ways out
+    expect(UNDECIDED).toContain('docs/platform/spec/06-web.md, section 12.3a');
+    for (const way of ['web/theme/tokens.ts', 'PALETTE_TOKENS', 'SAME', 'length:']) expect(UNDECIDED).toContain(way);
     // the bracket values the app has on colour utilities are sizes, and are read as none
     expect(arbitraryColours('text-[11px] text-[0.875em]')).toEqual([]);
   });

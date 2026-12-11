@@ -23,6 +23,7 @@ import {
   useRootLook,
 } from '../../src/ui/theme/useTheme';
 import { CONFIG, HubFailure, ORIGIN } from '../core/account/hub';
+import { OwnLook, ownLookShown } from '../../src/ui/theme/ownLook';
 import { renderApp } from './harness';
 
 const withSwitch = (on: boolean): PlatformConfig => ({ ...CONFIG, features: { [WORK_MANAGEMENT]: on } });
@@ -344,6 +345,52 @@ describe('the app on a hub with work management switched off', () => {
     // a section's feature is a name of the hub's switches or absent
     expect(() => settingsSections({ './x/index.tsx': { section: { ...plain, feature: true } } })).toThrow('section');
     expect(settingsSections({ './x/index.tsx': { section: gated } })).toEqual([gated]);
+  });
+});
+
+describe('a page that keeps its own look', () => {
+  it('has no look applied to the document while it is shown, however many such pages there are', () => {
+    const store = createStore();
+    device.dark = true;
+    const applied = renderHook(() => useAppliedTheme(ON, store));
+    expect(root().dataset.theme).toBe('dark');
+    expect(ownLookShown()).toBe(false);
+    const page = render(<OwnLook />);
+    // the document is the one of before the theme: no attribute, the browser theme colour of the base
+    expect(ownLookShown()).toBe(true);
+    expect(root().hasAttribute('data-theme')).toBe(false);
+    expect(meta.content).toBe('#ffffff');
+    // a stored choice changes nothing while the page is shown
+    act(() => setTheme(store, 'dark'));
+    expect(root().hasAttribute('data-theme')).toBe(false);
+    const second = render(<OwnLook />);
+    page.unmount();
+    expect(ownLookShown()).toBe(true);
+    expect(root().hasAttribute('data-theme')).toBe(false);
+    second.unmount();
+    expect(ownLookShown()).toBe(false);
+    expect(root().dataset.theme).toBe('dark');
+    expect(meta.content).toBe('#111b2e');
+    applied.unmount();
+  });
+
+  it('is the landing page: no look on `/`, also on the way there and back inside the app', async () => {
+    device.dark = true;
+    const harness = await renderApp('/', { config: ON });
+    await screen.findByTestId('landing.page');
+    expect(root().hasAttribute('data-theme')).toBe(false);
+    expect(meta.content).toBe('#ffffff');
+    // client-side to the sign-in page, which follows the device, and back
+    await act(async () => harness.router.navigate('/login'));
+    await screen.findByTestId('login.page');
+    expect(root().dataset.theme).toBe('dark');
+    expect(meta.content).toBe('#111b2e');
+    await act(async () => harness.router.navigate('/'));
+    await screen.findByTestId('landing.page');
+    expect(root().hasAttribute('data-theme')).toBe(false);
+    expect(meta.content).toBe('#ffffff');
+    harness.view.unmount();
+    expect(ownLookShown()).toBe(false);
   });
 });
 
