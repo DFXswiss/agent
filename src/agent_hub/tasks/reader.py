@@ -1,4 +1,4 @@
-"""The per-reader object of a task, `task_reader` (ADR-906, Context "Per-reader figures"; work package WM-01).
+"""The per-reader object of a task, `task_reader` (ADR-906 section 11; work package WM-01).
 
 The task row (`task_row`) is one object for every reader and is sent as a live frame to every browser that reads the
 task, so it holds only what is the same for all of them. What depends on the caller stands in `task_reader`

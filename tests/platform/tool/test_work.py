@@ -1,4 +1,4 @@
-"""The agent tool and the switch of work management (ADR-906 section 11 item 3, work package WM-01) against the hub
+"""The agent tool and the switch of work management (ADR-906 section 11, work package WM-01) against the hub
 double: a command of work management reads `features.work_management` of the hub's `GET /v1/config` with its signed
 request, once per run and before its work - outside a platform session and inside one, through the relay. Off, or a
 hub that names no `features`, ends the command as `hub_refused` with `reason` `work_management_off` and its sentence,

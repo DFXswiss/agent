@@ -191,7 +191,7 @@ def test_a_configuration_built_without_the_file_has_every_feature_off(hub_config
 
 
 def test_config_publishes_the_switches(hub: HubHarness) -> None:
-    """A client reads the switch from the hub and holds none of its own (ADR-906 section 11 item 3)."""
+    """A client reads the switch from the hub and holds none of its own (ADR-906 section 11)."""
     assert hub.anon.get("/v1/config").json()["features"] == {"work_management": True}
 
 

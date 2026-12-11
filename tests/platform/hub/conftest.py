@@ -464,7 +464,7 @@ SWITCHED_OFF = Switches("stg")
 """A hub in an environment where every feature is off (ADR-906 section 11)."""
 switched_off = pytest.mark.parametrize("switches", [SWITCHED_OFF], ids=["switched-off"])
 """Marks a test that runs against a hub with every feature off: it replaces the fixture `switches`, so `hub_config`,
-`hub` and every fixture built on them belong to that hub. Every package tests both states (ADR-906 section 11 item 4):
+`hub` and every fixture built on them belong to that hub. Every package tests both states (ADR-906 sections 11 and 12):
 its function switched on, which is the test hub's own state, and with this mark the `404`, the refused fields and the
 unchanged old behaviour."""
 

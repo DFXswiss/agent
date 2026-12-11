@@ -296,7 +296,7 @@ def test_switched_off_the_field_is_refused_and_the_old_fields_work(
     desk: Desk, published: MemoryPublisher, with_test_field: dict[str, TaskField]
 ) -> None:
     """Off: the field of the feature is `400 request_invalid` at its pointer and nothing is written; the four ticket
-    fields behave as before; what the hub keeps in step on a move is still kept (ADR-906 section 11 item 2)."""
+    fields behave as before; what the hub keeps in step on a move is still kept (ADR-906 section 12, invariant 10)."""
     task, topic = _capture(desk), _topic(desk)
     desk.execute(f"UPDATE hub.task SET {FLAG} = true WHERE id = %s", task)
     refusal = _put(desk, task, {FLAG: False, "urgency": "high"})
