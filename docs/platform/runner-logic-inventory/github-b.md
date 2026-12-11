@@ -561,7 +561,7 @@
 - where: `src/agent_runner/github/text_gate.py` `checked`, `judge`, `binding_rule`, `base_ref`, `contributing` (85-173)
 - names: `agent_runner.github.text_gate:checked`, `agent_runner.github.text_gate:judge`, `agent_runner.github.text_gate:binding_rule`, `agent_runner.github.text_gate:base_ref`, `agent_runner.github.text_gate:contributing`, `agent_runner.github.text_gate:CONTRIBUTING`, `agent_runner.github.text_gate:GATED`
 - kind: policy-check, choose, fallback, admit
-- decides: whether a comment or pull request text is refused (`params_invalid`), and which rule judges it: the repository's `Visible summary:` line at the base branch (three paths in order), else the team rule; an unreadable rule is `upstream_error`; a pull request title with an A38 marker or a review record's title is refused (KONZEPT E-80).
+- decides: whether a comment or pull request text is refused (`params_invalid`), and which rule judges it: the repository's `Visible summary:` line at the base branch (three paths in order), else the team rule; an unreadable rule is `upstream_error`; a pull request title is judged by `text_rules.pull_shape` like its text (no A38 marker, no review record's title, no review result; KONZEPT E-80).
 - inputs: the operation's text, the repository's `CONTRIBUTING.md` read with the identity's token.
 - hub knows today: the outcome (the local rejection is registered in the task's operations and audit).
 - two devices differ: the same text is posted from one device and refused on another.

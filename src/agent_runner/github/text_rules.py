@@ -693,8 +693,9 @@ def _unmarked(body: str) -> list[Broken]:
 
 
 def pull_shape(body: str) -> list[Broken]:
-    """The refusals of a pull request text by its content: the guard reads a review only from a comment of its own, so a
-    pull request text carries no review block and no review results."""
+    """The refusals of a pull request text or title by its content: the guard reads a review and a local CI report only
+    from a comment of its own, so a pull request text carries no review block, no review record's title (`titled`), no
+    review results and no report marker (KONZEPT E-80); `text_gate.judge` applies it to a given title as well."""
     if looks_like_review(without_code(body)):
         return [
             Broken(
