@@ -51,10 +51,11 @@ have no fresh score; `keys_pending` when only devices without the key had room; 
 
 **A chosen device is a preference, never a bond** (rule E-78 point 6: a platform operator may place a single piece of
 work by hand, and when it fails there the hub gives it to another device). A chosen device (`preferred`, with a chosen
-VM `Candidate.pinned_vm` whose room alone counts there) is taken when it is eligible on its own - its score decides
-nothing then. When it is not (offline, closed, without keys, unpaid, without a fresh score, full or refused; strain
-does not count against it, judged alone it is never strained), the decision is made among all candidates as without
-a choice, the chosen device judged without its chosen VM, and the
+VM `Candidate.pinned_vm` whose room alone counts there) is taken when it is eligible among all candidates - its score
+decides nothing then. When it is not (offline, closed, without keys, unpaid, without a fresh score, full, refused, or
+strained while another device is not, point 7, so a task placed by hand does not come back to a device the moves of
+ADR-631 take it off), the decision is made among all candidates as without a choice, the chosen device judged without
+its chosen VM, and the
 placement log names the chosen device with the point it failed on (`preferred=<device>:<reason>`). So a session never
 waits for one device; `placement_offline` and `placement_full` are no longer given (kept as known reasons of stored
 tasks).
@@ -595,17 +596,19 @@ def _reason(items: list[Candidate], now: datetime) -> str:
 
 def choose(candidates: Iterable[Candidate], *, now: datetime, preferred: str | None = None) -> Decision:
     """The placement of a new session at the hub's time `now` (module docstring): the chosen device `preferred` when
-    it is eligible on its own, else the eligible device with the lowest stored score, the smallest device ID among
-    equal scores."""
+    it is eligible among all candidates, else the eligible device with the lowest stored score, the smallest device ID
+    among equal scores."""
     items = list(candidates)
     left = ""
-    chosen = [item for item in items if item.device_id == preferred]
-    if chosen:
-        alone = judge(chosen, now, strain=True)
-        if alone.eligible:
-            _score, item, fit = alone.eligible[0]
-            return Placement(item.device_id, item.estimate_ms(fit), detail=_placed(alone, pinned=True))
-        left = f"preferred={preferred}:{alone.not_eligible[0][1]}"
+    if any(item.device_id == preferred for item in items):
+        judged = judge(items, now, strain=True)
+        for row in judged.eligible:
+            if row[1].device_id == preferred:
+                # the chosen device first, every other candidate as judged
+                shown = Judged((row, *(other for other in judged.eligible if other is not row)), judged.not_eligible)
+                return Placement(row[1].device_id, row[1].estimate_ms(row[2]), detail=_placed(shown, pinned=True))
+        reason = next(why for item, why in judged.not_eligible if item.device_id == preferred)
+        left = f"preferred={preferred}:{reason}"
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
     judged = judge(items, now, strain=True)

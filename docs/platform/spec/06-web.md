@@ -874,7 +874,7 @@ workgroup uploads nothing again and re-sends the identical prompt.
   – the task starts as soon as it is back"), `no_device` ("No execution device is assigned to this workgroup" with
   the button "Assign a device" for admins, which assigns the first candidate as in §4.3 step 1, else "An admin of the
   organization can assign one"), `platform_access_required` ("This organization has no execution device yet – DFX
-  has been notified"). A chosen device that is busy or offline says so with its name. **Interrupted**
+  has been notified"). A task that still waits for a device chosen before rule E-78 (`placement_full`, `placement_offline`, no longer given) says so with its name. **Interrupted**
   (category `interrupted`, ADR-087) – `device_failed` ("Interrupted: the device failed – the task continues once the
   device is back or another suitable device can take it over"); no action: it moves by itself, also when a
   device was chosen for it (rule E-78 point 6).

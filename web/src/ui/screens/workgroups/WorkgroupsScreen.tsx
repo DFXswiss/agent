@@ -318,7 +318,7 @@ function PlacementDialog(props: {
     setBusy(true);
     setCode(null);
     try {
-      await setWorkgroupPlacement(app.tasks, row.id, null, vmPerTask);
+      await setWorkgroupPlacement(app.tasks, row.id, vmPerTask);
       onSaved();
     } catch (failure) {
       setCode(actionErrorCode(failure));
@@ -367,12 +367,14 @@ function PlacementDialog(props: {
   );
 }
 
-/** The row's placement ("Device: Automatic", a test workgroup marked), read from the hub. */
+/** The row's placement ("Device: Automatic", a default stored before rule E-78 named as no longer applied, a test
+ * workgroup marked), read from the hub. */
 function PlacementLine({ devices }: { readonly devices: WorkgroupDevices }) {
   const { t } = useI18n();
   return (
     <span data-testid="workgroups.item.placement">
       {t('workgroups.placement.line', { device: t('workgroups.placement.auto') })}
+      {devices.stale && <span data-testid="workgroups.item.stale">{` · ${t('workgroups.placement.stale')}`}</span>}
       {devices.vmPerTask && (
         <span data-testid="workgroups.item.vm_per_task">{` · ${t('workgroups.placement.vm_per_task')}`}</span>
       )}

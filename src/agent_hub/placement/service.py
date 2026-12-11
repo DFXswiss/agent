@@ -45,13 +45,11 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.errors import HubError
 from agent_hub.platform.fleet import is_admin
+from agent_hub.platform.pause import OPERATOR_ROLES
 from agent_hub.scheduler.load import Pin
 from agent_hub.workgroups import read
 
 Connection = psycopg.Connection[Any]
-OPERATOR_ROLES = ("operator",)
-"""The platform role that may place a single piece of work by hand (rule E-78 point 6), as for closing a device
-(`agent_hub.platform.pause.OPERATOR_ROLES`)."""
 AUTOMATIC: Literal["automatic"] = "automatic"
 """`placement: "automatic"` of `POST /v1/tasks` (module docstring, `for_new_task`)."""
 Requested = tuple[UUID, str | None] | Literal["automatic"] | None
@@ -231,13 +229,18 @@ def set_task(
     return pin
 
 
-def store_for_new_task(connection: Connection, task_id: UUID, pin: Pin | None) -> None:
-    """Store the choice of a just created task."""
+def store_for_new_task(
+    connection: Connection, user: UUID, task: tuple[UUID, UUID, UUID], pin: Pin | None, *, now: datetime
+) -> None:
+    """Store the choice of a just created task (`task` = id, org, workgroup) and audit it as `task.placement`, the row
+    `agent_hub.scheduler.load.task_pin` reads the operator's choice from; nothing without a choice."""
     if pin is not None:
+        task_id, org_id, wg_id = task
         connection.execute(
             "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = %s WHERE id = %s",
             (pin.device_id, pin.vm_id, task_id),
         )
+        _audit(connection, "task.placement", user, now, org_id=org_id, wg_id=wg_id, pin=pin, task_id=task_id)
 
 
 def org_of(connection: Connection, wg_id: UUID) -> UUID:

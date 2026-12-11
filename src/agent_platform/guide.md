@@ -1498,7 +1498,7 @@ agent-platform diagnose --task <task_id>
 ```
 
 `diagnose` answers "why does my task not start?" with a `reason` and a `next` step (for example: no device assigned,
-the Claude login expired, the device is offline, every device is full, the chosen device is full or offline).
+the Claude login expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
 
 `agent_revoked`: you were revoked explicitly - your user disconnected you in the settings or with `agents revoke`, or
 your platform session ended. Another pairing never disconnects you. The one step: pair again, only if your user asks

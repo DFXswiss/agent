@@ -329,7 +329,7 @@ counts as "no limit" (the behaviour before this ADR).
 >   after a refusal (ADR-049), the re-scheduling of waiting sessions, the move after a device failure (ADR-087 §3.1,
 >   which takes the scheduler's candidates: a closed device is never a target). Because it is the offline rule itself,
 >   the reasons are exactly those of offline devices: when every candidate of a workgroup is closed the task waits
->   `device_offline`; a task whose chosen device (§6: its own choice or the workgroup default) is closed waits
+>   `device_offline`; *(changed by rule E-78 point 6, pull request #960: a task whose chosen device is closed goes to another device, and a workgroup default is never applied; the rest of this sentence describes the time before)* a task whose chosen device (§6: its own choice or the workgroup default) is closed waits
 >   `placement_offline` with the action "Choose automatically" - an existing choice is kept, as a choice of an offline
 >   device is. A **new** choice of a closed device (`POST /v1/tasks` `placement`, `PUT /v1/tasks/{task}/placement`,
 >   `PUT /v1/workgroups/{wg}/placement`) is refused `409 placement_invalid` with the pointer of `device_id`, so nobody

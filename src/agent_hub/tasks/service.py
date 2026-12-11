@@ -487,10 +487,10 @@ def create_task(
             "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, %s)",
             (task_id, state, now, user),
         )
-        placement.store_for_new_task(connection, task_id, pin)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
         detail = _create_detail(checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported)
         audit(connection, actor, "task.create", task, now, detail=detail)
+        placement.store_for_new_task(connection, user, (task_id, org_id, wg_id), pin, now=now)
         outcome = Outcome(body={}, stored=stored)
         _choose_modes(
             context, connection, principal=principal, user=user, task=task, modes=modes, effects=outcome.effects

@@ -364,7 +364,7 @@ def test_a_chosen_device_is_taken_while_eligible_and_its_score_decides_nothing()
     decision = pick([dev(A, load=100), dev(B, load=1)], preferred=A)
     assert decision == Placement(A, 8000)
     assert isinstance(decision, Placement)
-    assert decision.detail == f"score=100 new_vm=yes pinned=yes candidates={A}:100 not_eligible=-"
+    assert decision.detail == f"score=100 new_vm=yes pinned=yes candidates={A}:100,{B}:1 not_eligible=-"
 
 
 def test_a_chosen_device_that_cannot_take_the_session_is_left_for_another() -> None:

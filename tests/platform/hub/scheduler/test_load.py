@@ -184,7 +184,7 @@ def test_a_chosen_device_is_a_preference_whatever_its_score(desk: Desk, caplog: 
     chosen = decide(desk, pin)
     assert chosen == Placement(loaded.id, 3000)
     assert isinstance(chosen, Placement)
-    assert chosen.detail == f"score=100 new_vm=yes pinned=yes candidates={loaded.id}:100 not_eligible=-"
+    assert chosen.detail == f"score=100 new_vm=yes pinned=yes candidates={loaded.id}:100,{idle.id}:0 not_eligible=-"
     desk.hub.clock.advance(31)
     desk.online(loaded, load=None)
     desk.online(idle, load=(0, 0))

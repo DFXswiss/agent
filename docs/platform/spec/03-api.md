@@ -493,9 +493,10 @@ the room is that number minus its occupying sessions (states `requested` … `st
 workgroup's sessions placed there without a VM yet). The former `AGENT_HUB_VMS_PER_WG` is ignored. Each placement of
 a re-scheduling round is booked on its device (a pending session and, when it needs a new VM, a slot): that is room,
 not order - no start in flight is counted for the order (ADR-819 §7). A task with a chosen
-device (`placement`, a platform operator's preference, rule E-78 point 6) takes that device while it is eligible on
-its own (with a VM, only that VM's room counts there) - its score is logged and decides nothing, and strain does not
-count against it; otherwise the decision is made among all candidates as without a choice, the chosen device judged
+device (`placement`, a platform operator's preference, rule E-78 point 6) takes that device while it is eligible
+among all candidates (with a VM, only that VM's room counts there) - its score is logged and decides nothing; strain
+counts against it while another device is not strained, so a task placed by hand does not come back to a device the
+moves of §4.6.3 take it off; otherwise the decision is made among all candidates as without a choice, the chosen device judged
 without its VM, and the log names it (`preferred=<device>:<reason>`). When the device is no longer assigned the choice
 is ignored (automatic). A device whose
 inbox is still catching up (`device_presence.inbox_drained`, written by the pull of §6.1) and a device whose work

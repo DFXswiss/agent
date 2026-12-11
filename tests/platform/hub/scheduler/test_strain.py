@@ -174,11 +174,22 @@ def test_a_single_strained_device_still_takes_the_session() -> None:
     assert placed(device(MINI, mini(), 99, vm=True)).device_id == MINI
 
 
-def test_a_chosen_strained_device_keeps_its_rule() -> None:
-    """A device an operator chose is judged on its own: its strain decides nothing."""
+def test_a_chosen_strained_device_is_left_while_another_one_is_not() -> None:
+    """A device an operator chose is judged among all candidates: alone, or beside devices strained as well, it takes
+    the session; beside one that is not strained it is left (rule E-78 point 6), so a task placed by hand does not come
+    back to a device the moves of ADR-631 take it off."""
     decision = choose([device(MINI, mini(), 99, vm=True)], now=NOW, preferred=MINI)
     assert isinstance(decision, Placement)
     assert decision.device_id == MINI
+    strained = [device(MINI, mini(), 10, vm=True), device(STUDIO, studio(vms_queued=2), 45)]
+    both = choose(strained, now=NOW, preferred=STUDIO)
+    assert isinstance(both, Placement)
+    assert both.device_id == STUDIO
+    assert both.detail == f"score=45 new_vm=yes pinned=yes candidates={STUDIO}:45,{MINI}:10 not_eligible=-"
+    left = choose([device(MINI, mini(), 99, vm=True), device(STUDIO, studio(), 45)], now=NOW, preferred=MINI)
+    assert isinstance(left, Placement)
+    assert left.device_id == STUDIO
+    assert f"preferred={MINI}:strained(" in left.detail
 
 
 def test_equal_devices_keep_the_order_of_adr_819() -> None:

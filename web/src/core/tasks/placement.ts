@@ -1,8 +1,8 @@
 // Choosing device and VM (06-web.md sections 4.1, 4.4, 7.3; 03-api.md sections 4.5, 4.6; ADR-075 sections 6, 7).
 //
 // - `loadWorkgroupDevices`: `GET /v1/workgroups/{wg}` – the devices assigned to the workgroup (directly or through
-//   the organization) with presence, capacity and the workgroup's live VMs, and `effective_placement`, which the hub
-//   serves as null since a workgroup has no default device (rule E-78; KONZEPT E-58: this client never re-checks it).
+//   the organization) with presence, capacity and the workgroup's live VMs, and `default_stale` (`stale`): a default
+//   device stored before rule E-78, which the hub no longer applies (KONZEPT E-58: this client never re-checks it).
 //   Display data only: no client chooses a device (rules E-78 and E-79; only a platform operator places a single task,
 //   with the agent tool); keys are never derived from it.
 // - `setWorkgroupPlacement`: `PUT /v1/workgroups/{wg}/placement` (writers; `null` = automatic, the only value the hub
@@ -10,7 +10,6 @@
 // - `setTaskPlacement`: `PUT /v1/tasks/{task}/placement` – "Choose automatically" of a task that still waits for a
 //   device chosen before rule E-78 (`placement_full`, `placement_offline`); the answered task row enters the `tasks`
 //   slice.
-// - `AUTOMATIC_PLACEMENT`: `placement: "automatic"` of `POST /v1/tasks`.
 // Which waiting task offers "Choose automatically" the hub says on the task row (`waiting_action`, contracts/changes/
 // ATTENTION-STATE.md); the client derives it from no reason.
 import { HubError } from '../net/signedFetch';
@@ -50,20 +49,14 @@ export interface WorkgroupDevice {
   readonly name_hint?: string;
 }
 
-/** What `GET /v1/workgroups/{wg}` says about the workgroup's devices; `effective`: the default as new tasks get it
- * (`effective_placement`, null: automatic); `vmPerTask`: a test workgroup whose every task runs in a fresh VM of its
- * own (ADR-112; false from an older hub). */
+/** What `GET /v1/workgroups/{wg}` says about the workgroup's devices; `stale`: the hub's `default_stale`, a default
+ * device stored before rule E-78 that it no longer applies (the client decides nothing of it, KONZEPT E-58);
+ * `vmPerTask`: a test workgroup whose every task runs in a fresh VM of its own (ADR-112; false from an older hub). */
 export interface WorkgroupDevices {
   readonly devices: readonly WorkgroupDevice[];
-  readonly effective: Placement | null;
+  readonly stale: boolean;
   readonly vmPerTask: boolean;
 }
-
-/** "Automatic" as `POST /v1/tasks` names it: the scheduler chooses, the workgroup default does not apply. */
-export const AUTOMATIC_PLACEMENT = 'automatic';
-
-/** The composer's choice: a device (and VM), `AUTOMATIC_PLACEMENT`, or null (none named: the effective default). */
-export type PlacementChoice = Placement | typeof AUTOMATIC_PLACEMENT | null;
 
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
@@ -101,7 +94,7 @@ const deviceOf = (value: unknown): WorkgroupDevice | null => {
   };
 };
 
-/** `GET /v1/workgroups/{wg}`: the devices (malformed rows dropped) and the effective default placement. */
+/** `GET /v1/workgroups/{wg}`: the devices (malformed rows dropped), `default_stale` and `vm_per_task`. */
 export async function loadWorkgroupDevices(
   context: Pick<TasksContext, 'client'>,
   wg: string,
@@ -111,7 +104,7 @@ export async function loadWorkgroupDevices(
   const devices = body.devices.map(deviceOf).filter((device) => device !== null);
   return {
     devices,
-    effective: placementOf(body.effective_placement),
+    stale: body.default_stale === true,
     vmPerTask: body.vm_per_task === true,
   };
 }
@@ -122,15 +115,15 @@ export const placementBody = (placement: Placement | null) => ({
   vm_id: placement?.vm_id ?? null,
 });
 
-/** `PUT /v1/workgroups/{wg}/placement`; returns the stored default. `vmPerTask` (ADR-112) is sent only when given. */
+/** `PUT /v1/workgroups/{wg}/placement` with no device (the only form the hub accepts, rule E-78; it clears a default
+ * stored before); returns the stored default. `vmPerTask` (ADR-112) is sent only when given. */
 export async function setWorkgroupPlacement(
   context: Pick<TasksContext, 'client'>,
   wg: string,
-  placement: Placement | null,
   vmPerTask?: boolean,
 ): Promise<Placement | null> {
   const answer = await context.client.request('PUT', `/v1/workgroups/${encodeURIComponent(wg)}/placement`, {
-    body: { ...placementBody(placement), ...(vmPerTask === undefined ? {} : { vm_per_task: vmPerTask }) },
+    body: { ...placementBody(null), ...(vmPerTask === undefined ? {} : { vm_per_task: vmPerTask }) },
   });
   if (!isRecord(answer) || !Object.hasOwn(answer, 'placement')) throw new HubError('unavailable', 200);
   return placementOf(answer.placement);
@@ -155,9 +148,3 @@ export const taskPlacement = (task: TaskRow): Placement | null => placementOf(ta
 
 /** The VM of a session row (null before `vm_ready` or from an older hub). */
 export const sessionVm = (row: SessionRow): string | null => (typeof row.vm_id === 'string' ? row.vm_id : null);
-
-/** Both choices are the same: the same device and VM, both `AUTOMATIC_PLACEMENT`, or both none. */
-export const samePlacement = (a: PlacementChoice, b: PlacementChoice): boolean =>
-  typeof a === 'string' || typeof b === 'string'
-    ? a === b
-    : a?.device_id === b?.device_id && (a?.vm_id ?? null) === (b?.vm_id ?? null);

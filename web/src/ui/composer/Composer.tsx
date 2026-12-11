@@ -128,7 +128,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               wg,
               prompt: text,
               attachments: refs,
-              placement: null,
               modes,
               ...(identity !== AUTOMATIC && { githubIdentity: identity }),
               ...(chosenModel !== DEFAULT_MODEL && { modelId: chosenModel }),

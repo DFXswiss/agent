@@ -102,6 +102,10 @@ describe('workgroup screen', () => {
       expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent('Device: Automatic'),
     );
     expect(within(row()).getByTestId('workgroups.item.placement')).not.toHaveAttribute('data-device');
+    // the hub's `default_stale`: the old default is named as no longer applied
+    expect(within(row()).getByTestId('workgroups.item.stale')).toHaveTextContent(
+      'an old default device is no longer applied',
+    );
     fireEvent.click(opener);
     expect(screen.getByTestId('workgroups.placement.loading')).toBeVisible();
     expect(screen.getByTestId('workgroups.placement.save')).toBeDisabled();

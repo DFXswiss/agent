@@ -307,7 +307,8 @@ def test_a_chosen_device_that_cannot_take_the_task_is_left(operator: Desk) -> No
     assert full["session"]["device_id"] == desk.scene.device.id
     response = desk.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": other.id, "vm_id": None})
     assert response.status_code == 200
-    assert len(audit_rows(desk, "task.placement")) == 1
+    # the two creations with a device and the change: each a `task.placement` row (the row `load.task_pin` reads)
+    assert len(audit_rows(desk, "task.placement")) == 3
     released = desk.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert released.status_code == 200
     assert "placement" not in released.json()["task"]
@@ -500,6 +501,32 @@ def test_a_chosen_device_that_is_no_longer_assigned_counts_as_automatic(operator
         pin = load.task_pin(connection, body["task"]["task_id"])
     assert pin == load.Pin(other.id)
     assert load.pinned(found, pin) == (found, None)
+
+
+def test_only_a_choice_an_operator_stored_counts(desk: Desk, fleet: Fleet) -> None:
+    """Rule E-79 point 4 for stored data: a device a member stored on a task before rule E-78 counts as no choice; a
+    choice of an operator counts while that person holds the role (the newest `task.create`/`task.placement` row)."""
+    other = desk.scene.other_device.id
+    task, _session = desk.started()
+    desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", other, task)  # a member's old choice
+
+    def pin() -> load.Pin | None:
+        with desk.hub.pool.connection() as connection:
+            return load.task_pin(connection, task)
+
+    assert pin() is None
+    grant_operator(desk, fleet, desk.scene.writer)
+    assert pin() is None  # the role now does not make the member's old choice the operator's
+    put = desk.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": other, "vm_id": None})
+    assert put.status_code == 200, put.text
+    assert pin() == load.Pin(other)
+    fleet.platform.post({"type": "role_revoke", "subject": desk.scene.writer.id, "role": "operator"})
+    assert pin() is None
+    # a new task an operator created with a device counts from its creation
+    grant_operator(desk, fleet, desk.scene.writer)
+    created = create(desk, {"device_id": other}).json()["task"]["task_id"]
+    with desk.hub.pool.connection() as connection:
+        assert load.task_pin(connection, created) == load.Pin(other)
 
 
 def test_a_chosen_device_is_one_candidate_among_all(operator: Desk) -> None:

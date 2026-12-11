@@ -335,9 +335,19 @@ def without_device(connection: Connection, wg_id: UUID | str) -> NoPlacement:
 
 
 def task_pin(connection: Connection, task_id: UUID | str) -> Pin | None:
-    """The chosen device and VM of a task."""
+    """The chosen device and VM of a task while a platform operator made the choice (rule E-78 point 6): the newest
+    `task.placement` audit row of the task (written by `PUT /v1/tasks/{task}/placement` and, since rule E-78, by a
+    `POST /v1/tasks` that names a device) names the person who stored it, and that person holds the platform role
+    `operator` now. A choice a member stored before rule E-78 (with the task's creation, which wrote no such row, or by
+    a member's own `PUT`), or one of an operator whose role is revoked, counts as none (the stored row stays, KONZEPT
+    E-66). The role is read from `hub.platform_role`, as `agent_hub.platform.fleet.is_admin` does (that module imports
+    this one)."""
     row = connection.execute(
-        "SELECT placement_device_id, placement_vm_id FROM hub.task WHERE id = %s", (task_id,)
+        "SELECT t.placement_device_id, t.placement_vm_id FROM hub.task t WHERE t.id = %s"
+        " AND EXISTS (SELECT 1 FROM hub.platform_role r WHERE r.role = 'operator' AND r.revoked_seq IS NULL"
+        " AND r.user_id = (SELECT a.actor_id FROM hub.audit a WHERE a.task_id = t.id"
+        " AND a.action = 'task.placement' AND a.result = 'ok' ORDER BY a.seq DESC LIMIT 1))",
+        (task_id,),
     ).fetchone()
     if row is None or row[0] is None:
         return None

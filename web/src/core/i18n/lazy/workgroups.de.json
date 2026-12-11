@@ -41,6 +41,7 @@
   "placement.cancel": "Abbrechen",
   "placement.auto": "Automatisch",
   "placement.line": "Gerät: {device}",
+  "placement.stale": "ein altes Standardgerät gilt nicht mehr",
   "vm-switch.line": "{vm}: Eine neue Fassung ist verfügbar ({golden}).",
   "vm-switch.moves": "Sie wechselt auf die neue Fassung, sobald ihre Sitzungen pausiert sind.",
   "vm-switch.switching": "Sie wechselt gerade auf die neue Fassung.",
