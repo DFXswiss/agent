@@ -19,9 +19,7 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import { type Collection, collectionKey, collections, loadVault, type VaultEntry } from '../../../../core/vault/items';
 import { FullListPage } from '../../../calm/FullListPage';
 import { Overview, OverviewList } from '../../../calm/Overview';
-import { CLOCK_MS } from '../../../calm/TimeLabel';
 import { useQueryParam } from '../../../calm/useQuery';
-import { useNow } from '../../../countdown/useNow';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
@@ -52,11 +50,6 @@ const sameRow = (a: Row, b: Row): boolean =>
   a.entry === b.entry && a.writable === b.writable && a.onChanged === b.onChanged;
 const rowText = (row: Row): string => [row.entry.name ?? '', row.entry.purpose ?? '', ...row.entry.tags].join(' ');
 
-/** The item is released into the VMs of a task now: the hub keeps the release of an item after its time has passed
- *  and on a revoked item, and treats both as no release (`agent_hub.vault.store`). */
-const releasedNow = (entry: VaultEntry, now: number): boolean =>
-  entry.meta.vm !== null && entry.meta.revokedAt === null && Date.parse(entry.meta.vm.until) > now;
-
 function ItemRow({ item }: RowProps<Row>) {
   return <VaultItem item={item.entry} writable={item.writable} onChanged={item.onChanged} />;
 }
@@ -76,17 +69,20 @@ function useCollections(): Collection[] {
 }
 
 /** The items of `current`, read again on `reload`; a state read for another collection is never shown: another key
- *  starts reading `current` (the chosen collection changed, or left the user's collections). */
+ *  starts reading `current` (the chosen collection changed, or left the user's collections). Every `reload` starts a
+ *  read of its own (`generation`), keeps the items while they are known - also during an earlier re-read - and an
+ *  older answer is discarded, so a second action during a re-read is shown once its own read arrives. */
 function useVault(current: Collection | undefined) {
   const { app } = useAppEnv();
   const key = current === undefined ? '' : collectionKey(current);
   const [read, setState] = useState<State>({ kind: 'loading', key, items: null });
+  const [generation, setGeneration] = useState(0);
   const state: State = read.key === key ? read : { kind: 'loading', key, items: null };
   if (read !== state) setState(state);
-  const reload = useCallback(
-    () => setState((was) => ({ kind: 'loading', key: was.key, items: was.kind === 'ready' ? was.items : null })),
-    [],
-  );
+  const reload = useCallback(() => {
+    setState((was) => ({ kind: 'loading', key: was.key, items: was.kind === 'error' ? null : was.items }));
+    setGeneration((was) => was + 1);
+  }, []);
   const loading = state.kind === 'loading';
   useEffect(() => {
     if (current === undefined || !loading) return;
@@ -98,7 +94,7 @@ function useVault(current: Collection | undefined) {
     return () => {
       live = false;
     };
-  }, [app, current, key, loading]);
+  }, [app, current, key, loading, generation]);
   const items = state.kind === 'error' ? null : state.items;
   const rows = useMemo(
     () => (items ?? []).map((entry): Row => ({ entry, writable: current?.writable === true, onChanged: reload })),
@@ -174,8 +170,6 @@ export function VaultSection() {
   const current = found.find((item) => collectionKey(item) === chosen) ?? found[0];
   const { state, reload, rows } = useVault(current);
   const [adding, setAdding] = useState(false);
-  // the clock of the view's time labels (`TimeLabel`): a release whose time has passed counts no more
-  const now = useNow(true, CLOCK_MS);
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
   const key = collectionKey(current);
   const byOrg = [...new Set(found.flatMap((item) => (item.org === null ? [] : [item.org])))];
@@ -186,11 +180,6 @@ export function VaultSection() {
       id: 'revoked',
       label: t('vault-view.figure.revoked'),
       value: count(rows.filter((row) => row.entry.meta.revokedAt !== null).length),
-    },
-    {
-      id: 'vm',
-      label: t('vault-view.figure.vm'),
-      value: count(rows.filter((row) => releasedNow(row.entry, now)).length),
     },
   ];
   return (

@@ -178,6 +178,37 @@ describe('VaultSection', () => {
     expect(t.me.id).toBeTruthy();
   });
 
+  it('never shows an answer in flight under another field, nor its failure', async () => {
+    const { hub } = await page({ seed: (h) => h.add(ITEM) });
+    await screen.findByTestId(`vault.item.${ITEM}`);
+    // the next reads of the item wait until the test lets each go
+    const gates: (() => void)[] = [];
+    const handle = hub.handle.bind(hub);
+    hub.handle = ((method: string, id: string, rest: string, body: Record<string, unknown>) =>
+      method === 'GET'
+        ? new Promise<void>((resolve) => gates.push(resolve)).then(() => handle(method, id, rest, body))
+        : handle(method, id, rest, body)) as never;
+    choose(ITEM, 'reveal');
+    const reveal = screen.getByTestId('vault.reveal');
+    fireEvent.click(within(reveal).getByTestId('vault.reveal.show'));
+    await waitFor(() => expect(gates).toHaveLength(1));
+    // another field is chosen while the password is on its way: the password never appears, under no label
+    fireEvent.change(within(reveal).getByTestId('vault.reveal.field'), { target: { value: 'username' } });
+    await act(async () => gates[0]!());
+    await act(async () => undefined);
+    expect(within(reveal).queryByTestId('vault.reveal.value')).toBeNull();
+    noSecret();
+    // a failure that belongs to an earlier choice is not shown either
+    fireEvent.click(within(reveal).getByTestId('vault.reveal.show'));
+    await waitFor(() => expect(gates).toHaveLength(2));
+    fireEvent.change(within(reveal).getByTestId('vault.reveal.field'), { target: { value: 'password' } });
+    hub.rows.delete(ITEM);
+    await act(async () => gates[1]!());
+    await act(async () => undefined);
+    expect(within(reveal).queryByTestId('vault.reveal.failed')).toBeNull();
+    expect(within(reveal).queryByTestId('vault.reveal.value')).toBeNull();
+  });
+
   it('shows one value of an own personal item on request until it is hidden, never stored', async () => {
     const { hub } = await page({ seed: (h) => h.add(ITEM) });
     await screen.findByTestId(`vault.item.${ITEM}`);
@@ -458,22 +489,24 @@ describe('VaultSection', () => {
     const { t, router } = await page({
       seed: async (h, w) => {
         await seedTwelve(h);
-        const release = (until: string) => ({ task_id: TASK, until, set_by: w.me.id, confirm: false, sessions: [] });
-        // a revoked item keeps its release at the hub, which counts it as none
         h.rows.get(TWELVE[0]!)!.revokedAt = '2026-11-21T12:00:00.000Z';
-        h.rows.get(TWELVE[0]!)!.vm = release('2099-01-01T00:00:00.000Z');
-        // a release that has not ended, and one whose time has passed (also kept by the hub, also none)
-        h.rows.get(TWELVE[1]!)!.vm = release('2099-01-01T00:00:00.000Z');
-        h.rows.get(TWELVE[2]!)!.vm = release('2026-11-21T14:00:00.000Z');
+        h.rows.get(TWELVE[1]!)!.vm = {
+          task_id: TASK,
+          until: '2099-01-01T00:00:00.000Z',
+          set_by: w.me.id,
+          confirm: false,
+          sessions: [],
+        };
       },
     });
-    // the calm landing page (ADR-796): the hub's figures and the first three items, "Show all 12" to the sub-page
+    // the calm landing page (ADR-796): the hub's row counts and the first three items, "Show all 12" to the sub-page
     const list = await screen.findByTestId('vault.items');
     expect(list.children).toHaveLength(3);
     expect(screen.getByTestId('vault.overview.figure.items')).toHaveTextContent('12');
     expect(screen.getByTestId('vault.overview.figure.revoked')).toHaveTextContent('1');
-    // only the release that has not ended, on an item that is not revoked
-    expect(screen.getByTestId('vault.overview.figure.vm')).toHaveTextContent('1');
+    // no figure the browser computes from its clock: a VM release stays in the item's details
+    expect(screen.queryByTestId('vault.overview.figure.vm')).toBeNull();
+    expect(screen.getByTestId('vault.overview.figures').children).toHaveLength(2);
     const all = screen.getByTestId('vault.overview.show-all');
     expect(all).toHaveTextContent('Show all 12');
     expect(all).toHaveAttribute('href', `/settings/connections/vault?collection=cred%3A${t.me.id}`);
@@ -522,6 +555,46 @@ describe('VaultSection', () => {
     await waitFor(() => expect(hub.rows.get(ITEM)!.policy).toMatchObject({ wgs: [] }));
     expect(screen.getByTestId('vault.all.rows').children).toHaveLength(2);
     expect(within(screen.getByTestId(`vault.item.${ITEM2}`)).getByTestId('vault.revoke')).toBeVisible();
+  });
+
+  it('starts a read of its own for a second action during a re-read and shows both changes', async () => {
+    const { t, hub } = await vaultWorld();
+    await hub.add(ITEM);
+    await hub.add(ITEM2);
+    mount(t, ROUTES, '/settings/connections/vault');
+    await screen.findByTestId(`vault.item.${ITEM2}`);
+    // the next read of the list waits until the test lets it go; later reads answer at once
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const list = hub.list.bind(hub);
+    let reads = 0;
+    hub.list = (async (target: string) => {
+      reads += 1;
+      if (reads === 1) await gate;
+      return list(target);
+    }) as never;
+    const card = (id: string) => within(screen.getByTestId(`vault.item.${id}`));
+    // first action: revoke one item (its re-read is held)
+    choose(ITEM, 'revoke');
+    fireEvent.click(card(ITEM).getByTestId('vault.revoke.yes'));
+    await waitFor(() => expect(reads).toBe(1));
+    expect(screen.getByTestId('vault.all.rows').children).toHaveLength(2);
+    // second action during that re-read: revoke the other item
+    choose(ITEM2, 'revoke');
+    fireEvent.click(card(ITEM2).getByTestId('vault.revoke.yes'));
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByTestId('vault.all.rows').children).toHaveLength(2);
+    expect(screen.queryByTestId('vault.items-loading')).toBeNull();
+    // the second read shows both revocations; the held, older answer that arrives later is discarded
+    expect(await card(ITEM2).findByTestId('vault.item.revoked')).toBeVisible();
+    expect(card(ITEM).getByTestId('vault.item.revoked')).toBeVisible();
+    await act(async () => release());
+    expect(card(ITEM).getByTestId('vault.item.revoked')).toBeVisible();
+    expect(card(ITEM2).getByTestId('vault.item.revoked')).toBeVisible();
+    expect(screen.getByTestId('vault.all.rows').children).toHaveLength(2);
+    expect(reads).toBe(2);
   });
 
   it('shows the full list of a workgroup the address names, and the personal one for an unknown name', async () => {

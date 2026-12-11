@@ -387,8 +387,11 @@ the routes of S1a-S1d only; no hub route is new.
   tool's rotation gains `--merge` so a field left empty in the view has its counterpart; revoking asks once, like every
   destructive action of the web client (the tool asks nothing, E-11); a calm landing page (ADR-796, after Review 1 at
   f922b9a): the section shares the page "Connections" with GitHub, the mailboxes and Telegram and an item is a card with
-  its actions, so ten cards would take the page beyond C2 (1385 px at 1470 x 923) - the section shows the hub's figures
-  of the collection (items, revoked, released into VMs) and its first three items (`Overview`, `OverviewList`), and
+  its actions, so ten cards would take the page beyond C2 (1385 px at 1470 x 923) - the section shows two figures -
+  the items the hub listed and those it marks revoked (row counts over a field of the hub, ADR-796 C14; a count of
+  current VM releases would compare the browser's clock with the release's end, a threshold of the client, so the
+  release stays in each item's "Details", decision of the main agent after Review 2 at c458ab0) - and its first three
+  items (`Overview`, `OverviewList`), and
   "Show all {n}" leads to the full list on the sub-page `/settings/connections/vault?collection=<key>` (`FullListPage`
   with the windowed list `settings.vault` and a search over name, purpose and tags; ADR-642: the route below its
   landing page, the navigation entry "Connections" `nested`); the items shown always belong to the collection they were

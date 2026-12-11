@@ -3,7 +3,7 @@
 // or until another field is chosen. The value lives only in this component's state: it is never stored, logged, put
 // into the address or sent anywhere, and it is gone with the panel. Only for an item of the personal collection, which
 // only the user can open (ADR-904 decision 2); an item of a workgroup or an organization is never shown.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { revealField, type VaultEntry } from '../../../../core/vault/items';
 import { useI18n } from '../../../i18n';
@@ -18,12 +18,17 @@ export function VaultReveal({ item, onClose }: { readonly item: VaultEntry; read
   const [field, setField] = useState(item.fields[0]!);
   const [value, setValue] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  // the request an answer belongs to: choosing another field (or asking again) makes an answer in flight stale, so it
+  // never shows under the label of a field it is not the value of
+  const request = useRef(0);
   const show = async () => {
+    const asked = (request.current += 1);
     setFailure(null);
     try {
-      setValue(await revealField(app.tasks, item.meta.id, field));
+      const found = await revealField(app.tasks, item.meta.id, field);
+      if (request.current === asked) setValue(found);
     } catch (error) {
-      setFailure(requestErrorCode(error));
+      if (request.current === asked) setFailure(requestErrorCode(error));
     }
   };
   return (
@@ -35,8 +40,10 @@ export function VaultReveal({ item, onClose }: { readonly item: VaultEntry; read
           className="min-h-11 rounded border border-gray-400 px-2"
           value={field}
           onChange={(event) => {
+            request.current += 1;
             setField(event.target.value);
             setValue(null);
+            setFailure(null);
           }}
           data-testid="vault.reveal.field"
         >

@@ -2488,10 +2488,9 @@ are the lazily added area `vault-view`, its title the area `vault` of the first 
 - **Items.** `GET /v1/vault/items` page by page (200 per page, along `next_before`), each record opened and checked in
   the browser (ADR-101 section S1e). A card per item: name, kind, version, expiry (relative, the exact time on demand),
   revocation, purpose and tags; behind "Details" the policy and the VM release. The section is a calm overview
-  (ADR-796; it shares the page with three sections, and ten cards would exceed C2): the hub's figures of the collection
-  (items, revoked, released into VMs - a release whose time has not passed on an item that is not revoked, the hub's
-  own rule: it keeps an ended release and the release of a revoked item but treats both as none) and its first three
-  items, then "Show all {n}" to the full list
+  (ADR-796; it shares the page with three sections, and ten cards would exceed C2): two figures, the number of items
+  the hub listed and the number of them it marks revoked (row counts over a field of the hub, C14; the VM release of an
+  item stays in its "Details", no figure counts it), and its first three items, then "Show all {n}" to the full list
   `/settings/connections/vault?collection=<scope>:<id>` (`FullListPage`: the windowed list `settings.vault`, a search
   over name, purpose and tags, the collection named in words above it; an unknown or missing `collection` is the
   personal one). The items shown always belong to the collection they were read for: a chosen collection that leaves the
