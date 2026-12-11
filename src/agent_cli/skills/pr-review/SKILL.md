@@ -137,8 +137,11 @@ Empty, partial, timeout, or unavailable output is not zero findings.
 A reported point that contradicts a verified repo rule or fact may be
 dismissed with that evidence; it is not a defect.
 
-A finding gates the stage only when this change introduced it; a bug is the
-exception and follows rule 5 of the A38 pull request quality rules (below). A rule the
+A finding gates the stage only when this change introduced it. The A38 pull
+request quality rules make three exceptions: a function the change adds or
+changes is in scope as a whole, so its missing tests (rule 2) and a fake test
+offered for it (rule 3) gate even where they are older than the change, and a
+bug follows rule 5 (below). A rule the
 surrounding code already broke is reported, not gated: put it in the `--evidence`
 of the verdict you do record, say that it is inherited, and leave it to the
 author. Judge against the diff to the merge base, not the file as it now stands —
@@ -155,7 +158,8 @@ author can undo the exposure without owning the fault.
 
 A pre-existing bug falls under rule 5 of the A38 pull request quality rules: the
 review reports it with its place and evidence, and decides in writing whether
-it is fixed in this pull request or deferred, with the reason under `Set aside:`.
+it is fixed in this pull request or deferred; a deferral it grants is listed
+with its reason under `Set aside:`.
 A bug left neither fixed nor granted a deferral is a defect.
 
 ## Coverage, handbook, contributing
