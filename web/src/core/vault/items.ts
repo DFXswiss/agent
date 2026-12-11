@@ -292,12 +292,31 @@ export function metaOf(item: unknown): Meta {
 
 const seg = encodeURIComponent;
 
-/** Every item of a collection: `GET /v1/vault/items` page by page along `next_before` until the hub names none; a
- *  cursor that is no text or repeats is `unavailable` (a hub cannot keep the browser looping). */
-export async function listItems(
+/** The hub's figures of a collection (`counts` of `GET /v1/vault/items`): every item and the revoked ones among them,
+ *  counted by the hub over the whole collection - the client counts nothing (CONTRIBUTING.md, "The frontend shows what
+ *  the database holds"). */
+export interface VaultCounts {
+  readonly items: number;
+  readonly revoked: number;
+}
+
+const countOf = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+function countsOf(value: unknown): VaultCounts {
+  const items = isRecord(value) ? countOf(value.items) : null;
+  const revoked = isRecord(value) ? countOf(value.revoked) : null;
+  if (items === null || revoked === null) throw new HubError('unavailable', 200);
+  return { items, revoked };
+}
+
+/** Every item of a collection and the hub's figures of it: `GET /v1/vault/items` page by page along `next_before`
+ *  until the hub names none, the figures of the last page read; a cursor that is no text or repeats is `unavailable` (a
+ *  hub cannot keep the browser looping), and so is a page without its figures. */
+export async function listCollection(
   context: RequestsContext,
   collection: Pick<Collection, 'scope' | 'scopeId'>,
-): Promise<Meta[]> {
+): Promise<{ readonly items: Meta[]; readonly counts: VaultCounts }> {
   const items: Meta[] = [];
   const seen = new Set<string>();
   const query = new URLSearchParams({ scope: collection.scope, scope_id: collection.scopeId, limit: String(PAGE) });
@@ -305,12 +324,21 @@ export async function listItems(
     const answer = await context.client.request('GET', `/v1/vault/items?${query.toString()}`);
     if (!isRecord(answer) || !Array.isArray(answer.items)) throw new HubError('unavailable', 200);
     items.push(...answer.items.map(metaOf));
+    const counts = countsOf(answer.counts);
     const cursor = answer.next_before;
-    if (cursor === null || cursor === undefined) return items;
+    if (cursor === null || cursor === undefined) return { items, counts };
     if (!isText(cursor) || seen.has(cursor)) throw new HubError('unavailable', 200);
     seen.add(cursor);
     query.set('before', cursor);
   }
+}
+
+/** Every item of a collection (`listCollection` without the figures). */
+export async function listItems(
+  context: RequestsContext,
+  collection: Pick<Collection, 'scope' | 'scopeId'>,
+): Promise<Meta[]> {
+  return (await listCollection(context, collection)).items;
 }
 
 /** `GET /v1/vault/items/{id}`. */
@@ -427,10 +455,25 @@ export interface VaultEntry {
   readonly fields: readonly string[];
 }
 
-/** Every item of a collection, opened and checked: the view's entries (module comment), in the hub's order (newest
- *  created first). */
+/** What the view reads of a collection: its entries and the hub's figures of it. */
+export interface VaultRead {
+  readonly entries: readonly VaultEntry[];
+  readonly counts: VaultCounts;
+}
+
+/** Every item of a collection, opened and checked, with the hub's figures: the view's entries (module comment), in the
+ *  hub's order (newest created first). */
+export async function readVault(context: RequestsContext, collection: Collection): Promise<VaultRead> {
+  const { items, counts } = await listCollection(context, collection);
+  return { entries: await entriesOf(context, collection, items), counts };
+}
+
+/** Every item of a collection, opened and checked (`readVault` without the figures). */
 export async function loadVault(context: RequestsContext, collection: Collection): Promise<VaultEntry[]> {
-  const items = await listItems(context, collection);
+  return entriesOf(context, collection, await listItems(context, collection));
+}
+
+async function entriesOf(context: RequestsContext, collection: Collection, items: Meta[]): Promise<VaultEntry[]> {
   const keys = items.length === 0 ? { cred: [] } : await openers(context, collection);
   const entries: VaultEntry[] = [];
   for (const meta of items) {

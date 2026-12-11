@@ -26,5 +26,9 @@
       "updated_by": "0193000a-0000-7000-8000-00000000000a",
       "revoked_at": null
     }
-  ]
+  ],
+  "counts": {
+    "items": 1,
+    "revoked": 0
+  }
 }

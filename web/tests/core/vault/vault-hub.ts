@@ -44,6 +44,8 @@ export class VaultHub {
   failPut: HubError[] = [];
   failList: HubError | null = null;
   pageSize = 200;
+  /** The figures the list answers name instead of the counted ones (`null`: count the collection). */
+  counts: unknown = null;
   /** A cursor the list repeats (a hub that keeps the client looping). */
   loopCursor = false;
 
@@ -96,6 +98,8 @@ export class VaultHub {
     return {
       items: page.map(([id, row]) => this.meta(id, row)),
       next_before: this.loopCursor ? '0' : next,
+      // the hub's figures of the whole collection, on every page (a test may name its own)
+      counts: this.counts ?? { items: all.length, revoked: all.filter(([, row]) => row.revokedAt !== null).length },
     };
   }
 

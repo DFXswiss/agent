@@ -499,7 +499,8 @@ describe('VaultSection', () => {
         };
       },
     });
-    // the calm landing page (ADR-796): the hub's row counts and the first three items, "Show all 12" to the sub-page
+    // the calm landing page (ADR-796): the hub's figures of the collection (`counts` of the list answer, counted by the
+    // hub, never by the browser) and the first three items, "Show all 12" to the sub-page
     const list = await screen.findByTestId('vault.items');
     expect(list.children).toHaveLength(3);
     expect(screen.getByTestId('vault.overview.figure.items')).toHaveTextContent('12');
@@ -523,6 +524,19 @@ describe('VaultSection', () => {
     noSecret();
     fireEvent.click(screen.getByTestId('vault.all.back'));
     expect(router.state.location.pathname).toBe('/settings/connections');
+  });
+
+  it("shows the hub's figures of the collection, not a count of the items the browser read", async () => {
+    await page({
+      seed: async (h) => {
+        await seedTwelve(h);
+        h.counts = { items: 4321, revoked: 17 };
+      },
+    });
+    await screen.findByTestId('vault.items');
+    expect(screen.getByTestId('vault.overview.figure.items')).toHaveTextContent('4,321');
+    expect(screen.getByTestId('vault.overview.figure.revoked')).toHaveTextContent('17');
+    expect(screen.getByTestId('vault.overview.show-all')).toHaveTextContent('Show all 4,321');
   });
 
   it('keeps the rows, their count and the cards of the full list while it reads them again after an action', async () => {

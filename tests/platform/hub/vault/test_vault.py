@@ -241,6 +241,36 @@ def test_the_items_of_a_collection_are_listed_page_by_page(desk: Desk) -> None:
     assert _refused(response) == (400, {"error": "request_invalid", "detail": {"pointers": ["/before"]}})
 
 
+def test_the_hub_counts_the_items_of_a_collection_on_every_page(desk: Desk) -> None:
+    """ADR-904 stage S1e: the list names the figures the web shows - every item of the collection and the revoked ones
+    - counted by the hub over the whole collection, the same on every page, so the client counts nothing."""
+    writer, reader, wg = desk.scene.writer, desk.scene.reader, desk.scene.wg
+    query = {"scope": "wg", "scope_id": wg}
+
+    def page(user: Any, params: dict[str, str]) -> Any:
+        response = user.browser.get("/v1/vault/items", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert page(writer, query)["counts"] == {"items": 0, "revoked": 0}
+    ids = [_stored(writer, _record(writer, "wg", wg)) for _ in range(3)]
+    assert writer.browser.post(f"/v1/vault/items/{ids[0]}/revoke", json={}).status_code == 200
+    # a new version is still one item
+    _stored(writer, _record(writer, "wg", wg, item_id=ids[1], version=2))
+    first = page(writer, {**query, "limit": "2"})
+    second = page(writer, {**query, "limit": "2", "before": first["next_before"]})
+    assert first["counts"] == second["counts"] == {"items": 3, "revoked": 1}
+    assert (len(first["items"]), len(second["items"])) == (2, 1)
+    # a reader of the workgroup sees the same figures; another collection counts its own items only
+    assert page(reader, query)["counts"] == {"items": 3, "revoked": 1}
+    _stored(writer, _record(writer, "cred", writer.id))
+    assert page(writer, {"scope": "cred", "scope_id": writer.id})["counts"] == {"items": 1, "revoked": 0}
+    assert page(reader, {"scope": "cred", "scope_id": reader.id})["counts"] == {"items": 0, "revoked": 0}
+    # a personal collection's figures are its owner's only (ADR-101 decision 13): another user learns nothing
+    other = reader.browser.get("/v1/vault/items", params={"scope": "cred", "scope_id": writer.id})
+    assert _refused(other) == (404, {"error": "not_found"})
+
+
 def test_a_personal_collection_is_only_its_owners(desk: Desk) -> None:
     writer, reader = desk.scene.writer, desk.scene.reader
     item = _stored(writer, _record(writer, "cred", writer.id, kind="api_key"))

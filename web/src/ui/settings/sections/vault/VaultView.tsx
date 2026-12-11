@@ -16,7 +16,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../../../../core/i18n/lazy/vault-view';
 import { formatNumber } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
-import { type Collection, collectionKey, collections, loadVault, type VaultEntry } from '../../../../core/vault/items';
+import {
+  type Collection,
+  collectionKey,
+  collections,
+  readVault,
+  type VaultEntry,
+  type VaultRead,
+} from '../../../../core/vault/items';
 import { FullListPage } from '../../../calm/FullListPage';
 import { Overview, OverviewList } from '../../../calm/Overview';
 import { useQueryParam } from '../../../calm/useQuery';
@@ -54,10 +61,10 @@ function ItemRow({ item }: RowProps<Row>) {
   return <VaultItem item={item.entry} writable={item.writable} onChanged={item.onChanged} />;
 }
 
-/** What was read, always for the collection `key` names. */
+/** What was read, always for the collection `key` names: the entries and the hub's figures of the collection. */
 type State =
-  | { readonly kind: 'loading'; readonly key: string; readonly items: readonly VaultEntry[] | null }
-  | { readonly kind: 'ready'; readonly key: string; readonly items: readonly VaultEntry[] }
+  | { readonly kind: 'loading'; readonly key: string; readonly read: VaultRead | null }
+  | { readonly kind: 'ready'; readonly key: string; readonly read: VaultRead }
   | { readonly kind: 'error'; readonly key: string; readonly code: string };
 
 /** The user's collections, from the verified logs of the store. */
@@ -75,16 +82,16 @@ function useCollections(): Collection[] {
 function useVault(current: Collection | undefined) {
   const { app } = useAppEnv();
   const key = current === undefined ? '' : collectionKey(current);
-  const [read, setState] = useState<State>({ kind: 'loading', key, items: null });
+  const [held, setState] = useState<State>({ kind: 'loading', key, read: null });
   const [generation, setGeneration] = useState(0);
-  const state: State = read.key === key ? read : { kind: 'loading', key, items: null };
-  if (read !== state) setState(state);
+  const state: State = held.key === key ? held : { kind: 'loading', key, read: null };
+  if (held !== state) setState(state);
   // The read in force, stamped at once by `reload`: an answer of an older read that lands after `reload` and before
   // the next commit (the cleanup of its effect has not run yet) is discarded too.
   const request = useRef(0);
   const reload = useCallback(() => {
     request.current += 1;
-    setState((was) => ({ kind: 'loading', key: was.key, items: was.kind === 'error' ? null : was.items }));
+    setState((was) => ({ kind: 'loading', key: was.key, read: was.kind === 'error' ? null : was.read }));
     setGeneration((was) => was + 1);
   }, []);
   const loading = state.kind === 'loading';
@@ -93,20 +100,21 @@ function useVault(current: Collection | undefined) {
     let live = true;
     const stamp = request.current;
     const inForce = (): boolean => live && stamp === request.current;
-    loadVault(app.tasks, current).then(
-      (items) => inForce() && setState({ kind: 'ready', key, items }),
+    readVault(app.tasks, current).then(
+      (read) => inForce() && setState({ kind: 'ready', key, read }),
       (error: unknown) => inForce() && setState({ kind: 'error', key, code: requestErrorCode(error) }),
     );
     return () => {
       live = false;
     };
   }, [app, current, key, loading, generation]);
-  const items = state.kind === 'error' ? null : state.items;
+  const read = state.kind === 'error' ? null : state.read;
   const rows = useMemo(
-    () => (items ?? []).map((entry): Row => ({ entry, writable: current?.writable === true, onChanged: reload })),
-    [items, current, reload],
+    () =>
+      (read?.entries ?? []).map((entry): Row => ({ entry, writable: current?.writable === true, onChanged: reload })),
+    [read, current, reload],
   );
-  return { state, reload, rows };
+  return { state, reload, rows, counts: read?.counts ?? null };
 }
 
 /** The options of one organization: its own collection and those of its workgroups, by their names. */
@@ -150,7 +158,7 @@ function CollectionName({ collection }: { readonly collection: Collection }) {
 function LoadState({ state, reload }: { readonly state: State; readonly reload: () => void }) {
   const { t } = useI18n();
   const reason = useReason();
-  if (state.kind === 'loading' && state.items === null)
+  if (state.kind === 'loading' && state.read === null)
     return (
       <p aria-live="polite" data-testid="vault.items-loading">
         {t('vault-view.loading')}
@@ -174,20 +182,19 @@ export function VaultSection() {
   const found = useCollections();
   const [chosen, setChosen] = useState<string | null>(null);
   const current = found.find((item) => collectionKey(item) === chosen) ?? found[0];
-  const { state, reload, rows } = useVault(current);
+  const { state, reload, rows, counts } = useVault(current);
   const [adding, setAdding] = useState(false);
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
   const key = collectionKey(current);
   const byOrg = [...new Set(found.flatMap((item) => (item.org === null ? [] : [item.org])))];
-  const count = (value: number) => formatNumber(value, locale);
-  const figures = [
-    { id: 'items', label: t('vault-view.figure.items'), value: count(rows.length) },
-    {
-      id: 'revoked',
-      label: t('vault-view.figure.revoked'),
-      value: count(rows.filter((row) => row.entry.meta.revokedAt !== null).length),
-    },
-  ];
+  // the hub's figures of the collection (`counts` of the list answer): the client counts nothing
+  const figures =
+    counts === null
+      ? []
+      : [
+          { id: 'items', label: t('vault-view.figure.items'), value: formatNumber(counts.items, locale) },
+          { id: 'revoked', label: t('vault-view.figure.revoked'), value: formatNumber(counts.revoked, locale) },
+        ];
   return (
     <div
       className="flex flex-col gap-3"
@@ -240,10 +247,10 @@ export function VaultSection() {
         ))}
       <LoadState state={state} reload={reload} />
       {state.kind === 'ready' && rows.length === 0 && <p data-testid="vault.empty">{t('vault-view.empty')}</p>}
-      {rows.length > 0 && (
+      {counts !== null && rows.length > 0 && (
         <Overview
           figures={figures}
-          total={rows.length}
+          total={counts.items}
           limit={LANDING}
           allTo={`${ALL_PATH}?${COLLECTION_KEY}=${encodeURIComponent(key)}`}
           testId="vault.overview"
@@ -273,7 +280,7 @@ export function VaultAllPage() {
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
   // ready once the items are known: a re-read after an action keeps the rows, their count and the acted-on card (as the
   // landing page does); only the first read and a failure show the load state
-  const known = state.kind !== 'error' && state.items !== null;
+  const known = state.kind !== 'error' && state.read !== null;
   return (
     <FullListPage<Row>
       title={t('vault-view.all.title')}

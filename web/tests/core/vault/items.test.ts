@@ -21,11 +21,13 @@ import {
   expiryOf,
   fetchItem,
   fieldValue,
+  listCollection,
   listItems,
   loadVault,
   metaOf,
   openers,
   openItem,
+  readVault,
   resealPersonalVault,
   revealField,
   revokeItem,
@@ -143,8 +145,28 @@ describe('the hub metadata', () => {
     await expect(listItems(t.context, collection)).rejects.toThrow('unavailable');
     t.client.request = async () => null;
     await expect(listItems(t.context, collection)).rejects.toThrow('unavailable');
-    t.client.request = async () => ({ items: [], next_before: 7 });
+    t.client.request = async () => ({ items: [], next_before: 7, counts: { items: 0, revoked: 0 } });
     await expect(listItems(t.context, collection)).rejects.toThrow('unavailable');
+    // the hub's figures are part of every page: a page without them, or with figures that are no count, is refused
+    for (const counts of [undefined, null, { items: 1 }, { items: -1, revoked: 0 }, { items: 1, revoked: 0.5 }]) {
+      t.client.request = async () => ({ items: [], next_before: null, counts });
+      await expect(listItems(t.context, collection)).rejects.toThrow('unavailable');
+    }
+  });
+
+  it("takes the collection's figures from the hub, never from the items it read", async () => {
+    const { t, hub } = await vaultWorld();
+    await hub.add(ITEM);
+    await hub.add(ITEM2);
+    await hub.add(ITEM3);
+    hub.pageSize = 2;
+    const collection = { scope: CRED, scopeId: t.me.id };
+    expect((await listCollection(t.context, collection)).counts).toEqual({ items: 3, revoked: 0 });
+    // the figures the hub names win over the number of items the browser holds
+    hub.counts = { items: 41, revoked: 7 };
+    const read = await readVault(t.context, collections(t.store.getState())[0]!);
+    expect(read.counts).toEqual({ items: 41, revoked: 7 });
+    expect(read.entries.map((entry) => entry.meta.id)).toEqual([ITEM, ITEM2, ITEM3]);
   });
 
   it('reads a collection page by page and stops at a repeated cursor', async () => {

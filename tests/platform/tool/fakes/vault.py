@@ -87,12 +87,18 @@ def store_item(hub: HubFake, record: Json, *, policy: Json | None = None, expire
 
 
 def page(rows: list[Json], query: dict[str, str]) -> Json:
-    """One page of `rows` (newest first) after the item `before` names, at most `limit` items, with `next_before`."""
+    """One page of `rows` (newest first) after the item `before` names, at most `limit` items, with `next_before` and
+    the hub's figures of all of `rows` (`counts`)."""
+    counts = {"items": len(rows), "revoked": sum(1 for row in rows if row["revoked_at"] is not None)}
     before = query.get("before")
     if before is not None:
         rows = rows[[row["id"] for row in rows].index(before) + 1 :]
     limit = int(query.get("limit", "50"))
-    return {"items": rows[:limit], "next_before": rows[limit - 1]["id"] if len(rows) > limit else None}
+    return {
+        "items": rows[:limit],
+        "next_before": rows[limit - 1]["id"] if len(rows) > limit else None,
+        "counts": counts,
+    }
 
 
 def release_route(found: Vault) -> Any:

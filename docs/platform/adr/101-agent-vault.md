@@ -388,7 +388,9 @@ the routes of S1a-S1d only; no hub route is new.
   destructive action of the web client (the tool asks nothing, E-11); a calm landing page (ADR-796, after Review 1 at
   f922b9a): the section shares the page "Connections" with GitHub, the mailboxes and Telegram and an item is a card with
   its actions, so ten cards would take the page beyond C2 (1385 px at 1470 x 923) - the section shows two figures -
-  the items the hub listed and those it marks revoked (row counts over a field of the hub, ADR-796 C14; a count of
+  the items of the collection and the revoked ones among them, counted by the hub (`counts` of `GET /v1/vault/items`,
+  over the whole collection on every page; the client counts nothing, decision of the main agent after Review 1 of
+  #922 at 1b5d1af; ADR-796 C14; a count of
   current VM releases would compare the browser's clock with the release's end, a threshold of the client, so the
   release stays in each item's "Details", decision of the main agent after Review 2 at c458ab0) - and its first three
   items (`Overview`, `OverviewList`), and
