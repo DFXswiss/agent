@@ -357,6 +357,29 @@ def test_the_keys_are_opaque_and_bind_head_facts_and_link() -> None:
         prnotice.facts_key(KEYS.facts, facts={"x": 0.5}, head_sha=HEAD, tag=TAG)
 
 
+def test_the_facts_key_leaves_the_head_time_out() -> None:
+    """`head_at` may be the time of the read: facts that differ only in it are the same facts (no ordered/outdated
+    loop), every other fact still changes the key."""
+    later = {**PASSING, "head_at": "2026-12-11T10:05:00.000Z"}
+    found = prnotice.facts_key(KEYS.facts, facts=PASSING, head_sha=HEAD, tag=TAG)
+    assert found == prnotice.facts_key(KEYS.facts, facts=later, head_sha=HEAD, tag=TAG)
+    without = {name: value for name, value in PASSING.items() if name != "head_at"}
+    assert found == prnotice.facts_key(KEYS.facts, facts=without, head_sha=HEAD, tag=TAG)
+    assert frozenset({"head_at"}) == prnotice.UNKEYED
+    for name in without:
+        changed = {**later, name: "other" if not isinstance(PASSING[name], str) else 7}
+        assert prnotice.facts_key(KEYS.facts, facts=changed, head_sha=HEAD, tag=TAG) != found, name
+
+
+def test_without_the_exclusion_the_head_time_would_change_the_facts_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mutation check: the test above fails once `head_at` is keyed again."""
+    monkeypatch.setattr(prnotice, "UNKEYED", frozenset())
+    later = {**PASSING, "head_at": "2026-12-11T10:05:00.000Z"}
+    assert prnotice.facts_key(KEYS.facts, facts=PASSING, head_sha=HEAD, tag=TAG) != prnotice.facts_key(
+        KEYS.facts, facts=later, head_sha=HEAD, tag=TAG
+    )
+
+
 # --- the facts ------------------------------------------------------------------------------------------------------
 
 
@@ -1562,6 +1585,44 @@ def test_an_attempt_on_the_same_head_and_facts_merges_exactly_that_head_once(
         assert await carried(env, read_as()) is None  # the same ID again: never carried out twice
         assert len(merger.puts()) == 1
         assert any("outcome=merged" in line for line in env.lines)
+
+    with_env(store_dsn, body)
+
+
+def test_an_attempt_without_a_push_time_on_both_reads_merges(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No push time: `head_at` is the time of each read and differs between the hub's read and the one right before the
+    merge call, yet the facts key stays the same - the ordered merge is carried out, no ordered/outdated loop."""
+    merger = Merger()
+    merger.install(monkeypatch)
+    times = iter([datetime(2026, 12, 11, 10, 0, tzinfo=UTC), datetime(2026, 12, 11, 10, 7, tzinfo=UTC)])
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> Any:
+            return next(times)
+
+    monkeypatch.setattr(automerge, "datetime", Clock)
+
+    async def read() -> automerge.Read:
+        client: Any = FakeClient(routes())
+        client.routes[("GET", f"/repos/{REPO}/activity")] = []
+        return await automerge.read_facts(client, pool=None, settings=SETTINGS, target=TARGET, order=ORDER)
+
+    async def body(env: Any) -> None:
+        decided = await read()
+        attempt = automerge.Attempt(ATTEMPT_ID, decided.facts["head_key"], decided.facts["facts_key"])
+        again: list[automerge.Read] = []
+
+        async def reader() -> automerge.Read:
+            again.append(await read())
+            return again[-1]
+
+        assert await automerge.carry_out(env, TARGET, ORDER, attempt, read=reader) == automerge.MERGED
+        assert (decided.facts["head_at"], again[0].facts["head_at"]) == (
+            "2026-12-11T10:00:00.000Z",
+            "2026-12-11T10:07:00.000Z",
+        )
+        assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
 
     with_env(store_dsn, body)
 

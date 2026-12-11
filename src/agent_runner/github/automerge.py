@@ -62,7 +62,10 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
 - `head_at`: when the head reached the pull request's branch - the newest of the head commit's committer time (which
   the author sets and may backdate) and the time GitHub's repository activity (`GET /activity` of the head branch)
   names for the push that set the branch to the head; without such a push time (none listed, a fork, a list that does
-  not read) the time of the read, so a quiet time always waits a full period.
+  not read) the time of the read, so a quiet time always waits a full period. `facts_key` leaves `head_at` out
+  (`prnotice.UNKEYED`): a time of the read differs on every read and would turn every ordered merge `outdated`, an
+  endless loop of orders; the head key pins the head and the hub checks the quiet time on the reported `head_at` - with
+  the time of the read a quiet time never passes (fail closed), without a quiet time the merge goes on.
 
 **Attempt** (`carry_out`): an attempt ID is carried out at most once on this device - its row in
 `runner.auto_merge_attempt` is written before anything else (`begin`), and an ID with a row is never carried out again,

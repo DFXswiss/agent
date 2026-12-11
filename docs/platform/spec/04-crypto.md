@@ -536,8 +536,11 @@ the same way as the conflict key, each under its own key:
 - `k_head = HKDF(WK_e, info=P‖"pr-automerge-head")` and `head_key = b64u(HMAC-SHA256(k_head, canonical({"head":
   head_sha, "tag": tag})))`: equal keys are the same head of the same link;
 - `k_facts = HKDF(WK_e, info=P‖"pr-automerge-facts")` and `facts_key = b64u(HMAC-SHA256(k_facts, canonical({"facts":
-  facts, "head": head_sha, "tag": tag})))`, `facts` the reported facts without the two keys (flags, state words, counts
-  and a time; canonical JSON of section 1): equal keys are the same facts of the same head.
+  facts, "head": head_sha, "tag": tag})))`, `facts` the reported facts without the two keys and without `head_at`
+  (flags, state words and counts; canonical JSON of section 1), with the head: equal keys are the same facts of the
+  same head. `head_at` stays out because it may be the time of the read (no push time found) and would change the key
+  on every read, so every ordered merge would be `outdated`; the head key pins the head, and the hub checks the quiet
+  time on the reported `head_at` (with the time of the read it never passes: fail closed).
 
 The hub only compares them (an ordered merge is carried out only when the device reads the same `head_key` and
 `facts_key` right before the merge call); like the conflict key they are runner-only and have no reference in

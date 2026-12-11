@@ -25,8 +25,11 @@ own key of the workgroup epoch, so the hub compares heads and facts without lear
 - `k_head = HKDF(ikm=WK_e, info=P || "pr-automerge-head")`, `head_key = b64u(HMAC-SHA256(k_head, canonical({"head":
   head_sha, "tag": tag})))`: equal keys are the same head of the same link;
 - `k_facts = HKDF(ikm=WK_e, info=P || "pr-automerge-facts")`, `facts_key = b64u(HMAC-SHA256(k_facts,
-  canonical({"facts": facts, "head": head_sha, "tag": tag})))` over the reported facts without the two keys: equal
-  keys are the same facts of the same head.
+  canonical({"facts": facts, "head": head_sha, "tag": tag})))` over the reported facts without the two keys and
+  without `head_at` (`UNKEYED`), with the head: equal keys are the same facts of the same head. `head_at` may be the
+  time of the read and would change the key on every read, so an ordered merge would always be `outdated`; the head
+  key pins the head, and the hub checks the quiet time on the reported `head_at` (a read-time `head_at` never lets a
+  quiet time pass: fail closed).
 """
 
 from __future__ import annotations
@@ -63,6 +66,9 @@ TEXT_MAX = 12000
 migration note is added: a text that does not fit (this or the padded body) is sealed in its short form, without its
 file list and notes (`agent_runner.github.watch._seal`)."""
 _SHA_LENGTHS = (40, 64)
+UNKEYED = frozenset({"head_at"})
+"""The facts `facts_key` leaves out: `head_at` may be the time of the read (no push time found) and so differ on every
+read; the head key pins the head, and the hub checks a quiet time on the reported `head_at` itself."""
 
 
 def conflict_mac_key(workgroup_key: bytes) -> bytes:
@@ -110,9 +116,10 @@ def head_key(key: bytes, *, head_sha: str, tag: str) -> str:
 
 
 def facts_key(key: bytes, *, facts: Mapping[str, Any], head_sha: str, tag: str) -> str:
-    """The opaque key of the facts of one head of a link under `k_facts` (module docstring): flags, state words,
-    counts and a time only, as canonical JSON takes them."""
-    return _mac(key, {"facts": dict(facts), "head": _sha(head_sha), "tag": tag})
+    """The opaque key of the facts of one head of a link under `k_facts` (module docstring): flags, state words and
+    counts only, as canonical JSON takes them; `head_at` is left out (`UNKEYED`)."""
+    kept = {name: value for name, value in facts.items() if name not in UNKEYED}
+    return _mac(key, {"facts": kept, "head": _sha(head_sha), "tag": tag})
 
 
 def _aad(wg_id: str, epoch: int, tag: str, task_id: str) -> bytes:
