@@ -3310,8 +3310,9 @@ Pipeline for every `request_operation`:
    upstream's tip and the central conflict watch of every linked pull request (ADR-608), `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
    new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
-   `push.workflows_between` and opened with `ops.widened_client`, and a commit whose tree entries reach there,
-   `app.touches_workflows`, since GitHub refuses such a `POST /git/trees` without it; never for any other commit),
+   `push.workflows_between` and opened with `ops.widened_client`, and a commit or a replayed tree of a rebase whose
+   tree entries reach there, `app.touches_workflows`, since GitHub refuses such a `POST /git/trees` without it; never
+   for any other commit or tree),
    narrowed to what the installation grants; a `403 Resource not accessible by integration` of such a token is a
    missing permission (`reach.permission_refusal`: `upstream_error` naming what the token lacks), never the step to
    install the App. A read of

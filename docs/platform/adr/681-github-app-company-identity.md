@@ -110,9 +110,10 @@ both):
   Workflow files:
   `workflows` write for every ref move of the App that brings a change below `.github/workflows/` - a push, a new
   branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, decided from the commits between
-  the ref's old and new tip -, and for a `github.commit` whose tree entries reach below `.github/workflows/` (GitHub
-  refuses `POST /git/trees` with such an entry to a token without it, `403 Resource not accessible by integration`);
-  never for a commit whose entries stay outside nor for anything else. A `403 Resource not accessible by integration`
+  the ref's old and new tip -, and for every tree the App writes with an entry below `.github/workflows/`: a
+  `github.commit` whose tree entries reach there and each replayed tree of `github.rebase` that does (GitHub refuses
+  `POST /git/trees` with such an entry to a token without it, `403 Resource not accessible by integration`); never
+  for a commit or tree whose entries stay outside nor for anything else. A `403 Resource not accessible by integration`
   of an App token is a missing permission, not a missing installation: it ends `upstream_error` with a sentence that
   names what the token lacks of what the operation asked for (the installation does not grant it), or says that the
   operation asked too few; a keeper merge that needs it while the installation does not grant it writes nothing and

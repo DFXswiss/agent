@@ -49,10 +49,10 @@ another repository than the scope's is refused by GitHub like any request the to
 for exactly the permissions of the endpoints its path calls (`WANTED`). Every write of the App that brings a change
 below `.github/workflows/` widens the scope by `workflows: write` (`widened`, `EXTRA`, `ops.widened_client`): a push,
 a new branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, each decided from the commits
-between the ref's old and new tip (`push.workflows_between`), and a `github.commit` whose tree entries reach there
-(`touches_workflows`, decided by its pre-check): GitHub gates both the move of such a ref and `POST /git/trees` with
-such an entry (`403 Resource not accessible by integration` without it). A commit whose entries stay outside, and every
-other type, never asks for it.
+between the ref's old and new tip (`push.workflows_between`), a `github.commit` whose tree entries reach there
+(`touches_workflows`, decided by its pre-check) and each replayed tree of `github.rebase` that does (`rebase._upload`):
+GitHub gates both the move of such a ref and `POST /git/trees` with such an entry (`403 Resource not accessible by
+integration` without it). A commit or tree whose entries stay outside, and every other type, never asks for it.
 
 What a token lacks of what its operation asked for (`lacking`: a permission the installation does not grant, or grants
 at a lower level) is kept on its grant and its client (`Grant.lacking`, `GitHubClient.app_lacking`), so a `403
