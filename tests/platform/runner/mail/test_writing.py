@@ -163,12 +163,21 @@ def test_a_send_that_fails_is_never_retried_and_says_what_to_check(
         failed = await _fails(executors.send, env, op_env, {"mailbox": "nosmtp", **params})
         assert (failed.code, failed.message) == ("upstream_error", executors.NO_SMTP)
         assert hub.uses == []  # every local precondition before the hub is asked (and may hold the send)
-        # a subject a mail header refuses (the formal checks refuse it first; here past them): nothing is asked or sent
-        for broken in ("a\u2028b", "a\u0085b", "a\u2029b", "\ud800"):
-            failed = await _fails(executors.send, env, op_env, {"mailbox": "office", **params, "subject": broken})
+        # a subject or body a mail cannot hold - a line break in a header, text UTF-8 cannot encode (the formal checks
+        # refuse both first; here past them): nothing is asked or sent
+        for field, broken in (
+            ("subject", "a\u2028b"),
+            ("subject", "a\u0085b"),
+            ("subject", "a\u2029b"),
+            ("subject", "\ud800"),
+            ("body", "text \udc00 more"),
+        ):
+            failed = await _fails(executors.send, env, op_env, {"mailbox": "office", **params, field: broken})
             assert (failed.code, failed.message, failed.retryable) == ("params_invalid", executors.NOT_COMPOSED, False)
-            failed = await _fails(executors.draft, env, op_env, {"mailbox": "office", "subject": broken})
+            failed = await _fails(executors.draft, env, op_env, {"mailbox": "office", field: broken})
             assert failed.code == "params_invalid"
+        assert "UTF-8" in executors.NOT_COMPOSED
+        assert "line break" not in executors.NOT_COMPOSED
         assert hub.uses == []
         failed = await _fails(executors.send, env, op_env, {"mailbox": "office", **params})
         assert (failed.code, failed.message, failed.retryable) == ("upstream_error", executors.SEND_REFUSED, False)
@@ -176,7 +185,7 @@ def test_a_send_that_fails_is_never_retried_and_says_what_to_check(
         assert (failed.code, failed.message) == ("upstream_error", executors.SIGN_IN_REFUSED)
         assert executors.SIGN_IN_REFUSED.endswith("Nothing was sent or stored.")
         audits = [row[3] for row in _audit(op_env)]
-        assert audits == ["upstream_error"] + ["params_invalid"] * 8 + ["upstream_error"] * 2
+        assert audits == ["upstream_error"] + ["params_invalid"] * 10 + ["upstream_error"] * 2
         op_env.outbox.items.clear()
 
         def unreachable(*_args: Any, **_kwargs: Any) -> Any:

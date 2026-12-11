@@ -218,11 +218,13 @@ _MAIL_ID_RE = re.compile(r"(inbox|spam):[1-9][0-9]{0,9}")
 # ADR-904 stage S2a (`contracts/ops/objects.json` `mail_address`, `mail_subject`, `mail_flag`)
 # an address of at most 254 characters (the contract's `maxLength`, RFC 5321); a subject without a character that ends
 # a line for Python's `str.splitlines` (C0 controls, DEL, NEL, LINE and PARAGRAPH SEPARATOR), which `EmailMessage`
-# refuses in a header
+# refuses in a header; a subject and a body only of text UTF-8 can encode (no lone surrogate, which JSON can carry but a
+# mail cannot); the addresses, the mailbox, the id and the flags are ASCII by their patterns
 _MAIL_ADDRESS_RE = re.compile(
     r"(?=.{3,254}\Z)[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}", re.DOTALL
 )
-_MAIL_SUBJECT_RE = re.compile(r"[^\x00-\x1f\x7f\x85\u2028\u2029]{0,998}")
+_MAIL_SUBJECT_RE = re.compile(r"[^\x00-\x1f\x7f\x85\u2028\u2029\ud800-\udfff]{0,998}")
+_MAIL_BODY_RE = re.compile(r"[^\ud800-\udfff]{0,65536}", re.DOTALL)
 _MAIL_FLAG_RE = re.compile(r"\$?[A-Za-z0-9_-]{1,63}")
 _LOGQL_RE = re.compile(r"[ -~]{1,2048}")
 
@@ -249,7 +251,7 @@ MAIL_MESSAGE: Mapping[str, Rule] = {
     "cc": MAIL_RECIPIENTS,
     "bcc": MAIL_RECIPIENTS,
     "subject": _matches(_MAIL_SUBJECT_RE),
-    "body": _text(0, 65536),
+    "body": _matches(_MAIL_BODY_RE),
 }
 
 

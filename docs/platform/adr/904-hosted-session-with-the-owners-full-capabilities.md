@@ -305,7 +305,8 @@ Row 2b, decisions 8 and 13; Telegram is stage S2b, mailboxes with the provider's
   item, `vault.store.owner_only`); the owner marks a **business** mailbox (`PUT /v1/mailboxes/{id}/write`,
   `business`), which serves every task of a workgroup it is released to, as ADR-099 releases it. The device keeps its
   zero-trust check of the sealed release (ADR-099 section 3). Every local precondition - an SMTP server in the record,
-  a mail a header accepts (the formal checks refuse every character that ends a line, `params_invalid`) - is checked
+  a mail a header accepts and UTF-8 can encode (the formal checks refuse every character that ends a line in the
+  subject and a lone surrogate in subject or body, `params_invalid`) - is checked
   before the hub is asked, so a send that could never leave is never held for the owner. **Devices of an
   organization** execute the three operations themselves with the mailbox credential under the recorded exception of
   ADR-538 section 6 until D-538-1, as for `mail.find` and `web.request` (ADR-101); the hub decides their uses alike.

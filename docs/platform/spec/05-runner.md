@@ -3517,7 +3517,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   password, then the copy in the sent folder unless `smtp_saves_sent` (a lost copy is `sent_copy: false`, no failure);
   `UID STORE` and `UID MOVE` (a server without `MOVE` is `upstream_error`, nothing is copied).
 - **Before the hub is asked**: the SMTP server of the record (`mail.send`) and the mail composed and serialised once
-  (a text a header refuses: `params_invalid`, nothing asked or sent).
+  (text that cannot be encoded - the formal checks refuse a lone surrogate in subject or body first -:
+  `params_invalid`, nothing asked or sent).
 - **Failures**: `not_found` (no such folder or mail), `upstream_error` (sign-in or command refused - a refused sign-in
   or a server without one says nothing was sent or stored -, the SMTP server refused every recipient, no SMTP server in
   the record, TLS), `timeout` - retryable for `mail.label` and for a server that could not be reached at all (nothing

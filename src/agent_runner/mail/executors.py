@@ -195,8 +195,8 @@ DRAFT_UNSURE = (
 SIGN_IN_REFUSED = f"{REFUSED} Nothing was sent or stored."
 NOT_REACHED = "The mailbox server could not be reached; nothing was sent or stored. Try again later."
 NOT_COMPOSED = (
-    "The mail cannot be written: a header refuses a character of the subject (a line break of any kind); nothing was"
-    " sent or stored."
+    "The mail cannot be written: its subject or body holds text that cannot be encoded as UTF-8 (for example a lone"
+    " surrogate character); nothing was sent or stored. Remove those characters and request it again."
 )
 smtp_factory: writer.SmtpFactory | None = None
 """Tests replace the SMTP connection factory (None: `smtplib.SMTP_SSL`)."""

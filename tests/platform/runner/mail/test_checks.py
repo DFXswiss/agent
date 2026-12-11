@@ -66,6 +66,10 @@ def test_valid_writing_operations_pass_unchanged() -> None:
         ("mail.send", {**SEND, "subject": "a\u0085Bcc: eve@example.com"}, "/params/subject"),
         ("mail.send", {**SEND, "subject": "a\u2028b"}, "/params/subject"),
         ("mail.draft", {"mailbox": "office", "subject": "a\u2029b"}, "/params/subject"),
+        # text UTF-8 cannot encode (a lone surrogate, which JSON can carry) in the subject or the body
+        ("mail.send", {**SEND, "subject": "a\ud800b"}, "/params/subject"),
+        ("mail.send", {**SEND, "body": "Hello \udfff"}, "/params/body"),
+        ("mail.draft", {"mailbox": "office", "body": "\ud83d"}, "/params/body"),
         # an address of 255 characters and more, as the contract's maxLength 254
         ("mail.send", {**SEND, "to": ["a" * 64 + "@" + ".".join(["b" * 63] * 3) + ".cc"]}, "/params/to"),
         ("mail.send", {**SEND, "to": ["a" * 64 + "@" + ".".join(["b" * 63] * 4)]}, "/params/to"),
