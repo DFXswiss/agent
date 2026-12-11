@@ -66,6 +66,24 @@
     "vm_per_task": {
       "type": "boolean",
       "description": "the workgroup is a test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-112); absent from an older hub"
+    },
+    "codex": {
+      "type": "object",
+      "description": "where a Codex task of the reader can start now (ADR-431, agent_hub.tasks.codex): the devices of the workgroup, in the scheduler's order; empty when none can or the hub's catalog has no enabled OpenAI route; absent from an older hub",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

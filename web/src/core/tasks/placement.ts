@@ -6,7 +6,8 @@
 //   (KONZEPT E-58), this client never re-checks it. Display data only: the hub decides and checks every choice (`403
 //   placement_forbidden` for a device that is no candidate, `409 placement_invalid` for a device a platform operator
 //   closed for new sessions (ADR-075 addendum 11) or a VM that is no live VM of the workgroup on it); keys are never
-//   derived from it.
+//   derived from it. `codex.devices` names where a Codex task of the reader can start now (ADR-431); the composer
+//   offers Codex from it alone.
 // - `setWorkgroupPlacement`: `PUT /v1/workgroups/{wg}/placement` (writers; `null` = automatic), with the test
 //   workgroup's "a VM of its own per task" (`vm_per_task`, ADR-112) when given.
 // - `setTaskPlacement`: `PUT /v1/tasks/{task}/placement` – "Choose automatically" of a task that waits for its chosen
@@ -59,6 +60,9 @@ export interface WorkgroupDevices {
   readonly devices: readonly WorkgroupDevice[];
   readonly effective: Placement | null;
   readonly vmPerTask: boolean;
+  /** The devices a Codex task of the reader can start on now (`codex.devices`, ADR-431); the hub decides it, empty
+   * from an older hub. */
+  readonly codexDevices: readonly string[];
 }
 
 /** "Automatic" as `POST /v1/tasks` names it: the scheduler chooses, the workgroup default does not apply. */
@@ -115,7 +119,14 @@ export async function loadWorkgroupDevices(
     devices,
     effective: placementOf(body.effective_placement),
     vmPerTask: body.vm_per_task === true,
+    codexDevices: codexDevicesOf(body.codex),
   };
+}
+
+/** `codex.devices` of the answer: the hub's list, empty when it is absent or malformed. */
+function codexDevicesOf(value: unknown): readonly string[] {
+  if (!isRecord(value) || !Array.isArray(value.devices)) return [];
+  return value.devices.filter((device): device is string => typeof device === 'string');
 }
 
 /** The request body of the `PUT …/placement` routes (`null` = automatic). */

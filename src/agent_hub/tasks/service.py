@@ -103,7 +103,7 @@ from agent_hub.sessions.lifecycle import CODEX_AGENT_KIND, DEFAULT_AGENT_KIND, c
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, close_task, lock_task, refresh_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
 from agent_hub.stream import presence
-from agent_hub.tasks import fields
+from agent_hub.tasks import codex, fields
 
 Connection = psycopg.Connection[Any]
 KINDS = ("task.meta", "prompt")
@@ -356,10 +356,9 @@ def _placed(
         return pin, None
     required = CODEX_APP_SERVER if agent_kind == CODEX_AGENT_KIND else None
     if required is not None:
-        available = load.inputs(
-            connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user
-        ).candidates
-        if not any(item.online and item.keys and required in item.features for item in available):
+        window, catalog = context.config.device_online_seconds, context.config.model_catalog
+        if not codex.ready(connection, wg_id, now, window, owner=user, catalog=catalog, pin=pin):
+            available = load.inputs(connection, wg_id, now, window, pin=pin, owner=user).candidates
             raise HubError("peer_outdated", detail={"devices": [item.device_id for item in available]})
     return pin, load.decide(
         connection,

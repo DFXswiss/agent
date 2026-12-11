@@ -68,19 +68,7 @@ describe('composer', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
       devices: [{ device_id: device, kind: 'org', online: true, vms: [] }],
       placement: null,
-    }));
-    t.client.on('GET /v1/me/devices', () => ({
-      devices: [
-        {
-          device_id: device,
-          kind: 'org',
-          org_id: t.org,
-          wg_ids: [t.wg],
-          online: true,
-          last_seen_at: '2026-11-21T12:00:00.000Z',
-          features: ['agent.codex-app-server'],
-        },
-      ],
+      codex: { devices: [device] },
     }));
     t.client.on(`GET /v1/orgs/${t.org}/models`, () => MODELS);
     t.client.on('POST /v1/tasks', (body) => created(t, body));
@@ -101,44 +89,44 @@ describe('composer', () => {
     expect(body).toMatchObject({ agent_kind: 'codex-app-server' });
     expect(body).not.toHaveProperty('model_id');
   });
-
-  it('does not offer Codex when the authenticated device list lacks the capability', async () => {
+  it('offers Codex from the hub alone and computes no capability of its own (E-58)', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [] }));
-    t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+    const capable = '0190f000-0000-7000-8000-0000000000d1';
+    const other = '0190f000-0000-7000-8000-0000000000d2';
+    const answer = { codex: { devices: [capable] } };
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
+      devices: [
+        { device_id: capable, kind: 'org', online: true, vms: [] },
+        { device_id: other, kind: 'org', online: true, vms: [] },
+      ],
+      placement: null,
+      ...answer,
+    }));
     mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
-    await waitFor(() => expect(t.client.of('GET /v1/me/devices')).toHaveLength(1));
-    expect(screen.queryByTestId('composer.agent-kind')).toBeNull();
+    // "Automatic": the hub names a device, so Codex is offered without any read of the device list
+    await waitFor(() => expect(screen.getByTestId('composer.agent-kind')).toBeVisible());
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    // a chosen device the hub does not name: no Codex; the device it names: Codex again
+    fireEvent.change(screen.getByTestId('home.device'), { target: { value: other } });
+    await waitFor(() => expect(screen.queryByTestId('composer.agent-kind')).toBeNull());
+    fireEvent.change(screen.getByTestId('home.device'), { target: { value: capable } });
+    await waitFor(() => expect(screen.getByTestId('composer.agent-kind')).toBeVisible());
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
   });
-
-  it('keeps Codex selected and refuses submission when its capability disappears', async () => {
+  it('keeps Codex selected and says so when the hub finds no device that runs it at sending', async () => {
     const t = await taskWorld();
     const device = '0190f000-0000-7000-8000-0000000000d1';
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
       devices: [{ device_id: device, kind: 'org', online: true, vms: [] }],
       placement: null,
+      codex: { devices: [device] },
     }));
-    let reads = 0;
-    t.client.on('GET /v1/me/devices', () => {
-      reads += 1;
-      return {
-        devices:
-          reads === 1
-            ? [
-                {
-                  device_id: device,
-                  kind: 'org',
-                  org_id: t.org,
-                  wg_ids: [t.wg],
-                  online: true,
-                  last_seen_at: '2026-11-21T12:00:00.000Z',
-                  features: ['agent.codex-app-server'],
-                },
-              ]
-            : [],
-      };
+    t.client.on('POST /v1/tasks', (body) => {
+      if ((body as { agent_kind?: string }).agent_kind === 'codex-app-server') {
+        throw new HubError('peer_outdated', 409);
+      }
+      return created(t, body);
     });
-    t.client.on('POST /v1/tasks', (body) => created(t, body));
     mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
     await waitFor(() => expect(screen.getByTestId('composer.agent-kind')).toBeVisible());
     fireEvent.change(screen.getByTestId('composer.agent-kind'), { target: { value: 'codex-app-server' } });
@@ -147,13 +135,26 @@ describe('composer', () => {
     await waitFor(() => expect(screen.getByTestId('composer.codex-unavailable')).toBeVisible());
     expect(screen.getByTestId('composer.agent-kind')).toHaveValue('codex-app-server');
     expect(screen.getByTestId('composer.send')).toBeDisabled();
-    expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
 
     fireEvent.change(screen.getByTestId('composer.agent-kind'), { target: { value: 'claude-code' } });
     expect(screen.queryByTestId('composer.codex-unavailable')).toBeNull();
     fireEvent.click(screen.getByTestId('composer.send'));
-    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
-    expect(t.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('agent_kind');
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    expect(t.client.of('POST /v1/tasks')[1]!.body).not.toHaveProperty('agent_kind');
+  });
+  it('does not offer Codex when the hub names no device for it', async () => {
+    const t = await taskWorld();
+    const device = '0190f000-0000-7000-8000-0000000000d1';
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
+      devices: [{ device_id: device, kind: 'org', online: true, vms: [] }],
+      placement: null,
+      codex: { devices: [] },
+    }));
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
+    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}`).length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getByTestId('composer.prompt')).toBeVisible());
+    expect(screen.queryByTestId('composer.agent-kind')).toBeNull();
   });
 
   it('fills from the chips, shows the GitHub hint and sends with Ctrl+Enter to the task page', async () => {

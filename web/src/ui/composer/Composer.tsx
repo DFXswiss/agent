@@ -41,7 +41,7 @@ import {
   sendErrorCode,
   sendTask,
 } from '../../core/tasks/send';
-import { hasCodexCapability, PlacementSelect, useCodexCapability, useDeviceChoice } from './DeviceChoice';
+import { codexOffered, PlacementSelect, useDeviceChoice } from './DeviceChoice';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -106,7 +106,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
   const { devices, choice, picked, setChoice } = useDeviceChoice(wg);
-  const codexCapable = useCodexCapability(wg, choice);
+  const codexCapable = codexOffered(devices, choice);
   // the choice is shown once the devices are read and there is one; its "Automatic" is named in the request, so no
   // default - also a stale one that holds again by the time of sending - applies; not shown, no field is sent. A device
   // the person left preselected is the hub's default: no field is sent, so the hub applies its default when the task
@@ -138,20 +138,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     const startedAt = Date.now();
     setStatus({ kind: 'sending', startedAt, assigning: false });
     try {
-      if (agentKind === CODEX_AGENT_KIND) {
-        let capable = false;
-        try {
-          capable = await hasCodexCapability(app.tasks, wg, choice?.device_id ?? null);
-        } catch {
-          // A capability that cannot be confirmed is unavailable; never fall back to another runtime.
-        }
-        if (!capable) {
-          prepared.current = null;
-          setCodexLost(true);
-          setStatus({ kind: 'idle' });
-          return;
-        }
-      }
       // the files first: the prompt names only objects the hub holds complete (ADR-109)
       const refs = await attachments.upload(app.tasks, org, wg);
       const known = prepared.current;
@@ -191,6 +177,12 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       const code = sendErrorCode(failure);
       // only a retry that can succeed re-uses the request; anything else is prepared anew (e.g. after a rotation)
       if (!RETRYABLE.has(code)) prepared.current = null;
+      if (agentKind === CODEX_AGENT_KIND && code === 'peer_outdated') {
+        // the hub found no device that can run Codex now: the composer says so and never falls back to Claude
+        setCodexLost(true);
+        setStatus({ kind: 'idle' });
+        return;
+      }
       setStatus({ kind: 'error', code });
     }
   };

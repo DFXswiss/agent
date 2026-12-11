@@ -29,12 +29,14 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import secrets
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -50,6 +52,8 @@ from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE
 TEST_POSTGRES = "AGENT_HUB_TEST_POSTGRES"
 ROLE_ATTRIBUTES = sql.SQL("LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
 MODEL_CATALOG = Path(__file__).resolve().parents[1] / "contracts" / "model-catalog.example.json"
+CODEX_TEST_MODEL = "gpt-codex-test"
+"""The OpenAI model of the suite's catalog (`catalog_file`): synthetic, never sent anywhere."""
 DIRECTOR = Path(__file__).resolve().parent / "hub_test_director.py"
 VOLUME_CACHE = Path(__file__).resolve().parent / "hub_test_volume_cache.py"
 ANONYMOUS_PER_MINUTE = 100_000
@@ -67,6 +71,17 @@ LAUNCH = (
     "sys.argv = ['agent_hub', 'serve']\n"
     "runpy.run_module('agent_hub', run_name='__main__', alter_sys=True)\n"
 )
+
+
+def catalog_file() -> Path:
+    """`MODEL_CATALOG` with an enabled OpenAI route (`CODEX_TEST_MODEL`), written to a fresh temporary file: the hub
+    offers Codex only with such a route (ADR-431, `agent_hub.tasks.codex`), and the web suite starts Codex tasks."""
+    document = json.loads(MODEL_CATALOG.read_text(encoding="utf-8"))
+    document["models"][CODEX_TEST_MODEL] = dict(next(iter(document["models"].values())))
+    document["access"]["openai_api_key"] = {"default": CODEX_TEST_MODEL, "allowed": [CODEX_TEST_MODEL]}
+    path = Path(tempfile.mkdtemp(prefix="hub-test-catalog-")) / "model-catalog.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
 
 
 def admin_params(environ: dict[str, str]) -> dict[str, Any]:
@@ -206,7 +221,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "AGENT_HUB_PLATFORM_ROOT_KEY": args.root_key,
             "AGENT_HUB_HOST": "127.0.0.1",
             "AGENT_HUB_PORT": str(args.port),
-            "AGENT_HUB_MODEL_CATALOG": str(MODEL_CATALOG),
+            "AGENT_HUB_MODEL_CATALOG": str(catalog_file()),
         }
         hub = subprocess.Popen(
             [

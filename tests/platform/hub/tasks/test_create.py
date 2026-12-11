@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -11,6 +14,7 @@ import pytest
 from agent_hub.device.features import CODEX_APP_SERVER
 from agent_hub.scheduler import load
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
@@ -72,7 +76,58 @@ def test_first_task_is_placed_with_an_estimate(
     ]
 
 
-def test_authenticated_codex_selection_requires_and_pins_an_explicit_device_capability(desk: Desk) -> None:
+GPT = "gpt-codex-test"
+
+
+@pytest.fixture
+def codex_route(desk: Desk) -> Iterator[None]:
+    """The hub's catalog with an enabled OpenAI route (ADR-431): only then does the hub offer Codex."""
+    state = desk.hub.app.state
+    original = state.hub
+    document = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
+    document["access"]["openai_api_key"] = {"default": GPT, "allowed": [GPT]}
+    catalog = original.config.model_catalog
+    enabled = replace(catalog, allowed={**catalog.allowed, "openai_api_key": (GPT,)}, document=document)
+    state.hub = replace(original, config=replace(original.config, model_catalog=enabled))
+    yield
+    state.hub = original
+
+
+def test_the_workgroup_names_where_a_codex_task_can_start_by_the_rule_of_task_creation(
+    desk: Desk, codex_route: None
+) -> None:
+    """KONZEPT E-58: the hub decides once where Codex runs and serves it (`codex.devices` of `GET
+    /v1/workgroups/{wg}`); the composer offers Codex from it alone. The same rule refuses `POST /v1/tasks`."""
+    writer, device = desk.scene.writer, desk.scene.device
+
+    def offered() -> list[str]:
+        answer = writer.browser.get(f"/v1/workgroups/{desk.wg}")
+        assert answer.status_code == 200, answer.text
+        return list(answer.json()["codex"]["devices"])
+
+    assert offered() == []  # no device announces the runtime
+    desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CODEX_APP_SERVER], device.id)
+    assert offered() == [device.id]
+    desk.offline(device)
+    assert offered() == []  # an offline device is no candidate
+
+
+def test_without_an_enabled_openai_route_the_hub_offers_and_creates_no_codex_task(desk: Desk) -> None:
+    """A device that runs Codex is not enough: without an enabled OpenAI route of the hub's catalog a Codex task would
+    get no model access, so the hub names no device and refuses the task (`409 peer_outdated`)."""
+    writer, device = desk.scene.writer, desk.scene.device
+    desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CODEX_APP_SERVER], device.id)
+    assert writer.browser.get(f"/v1/workgroups/{desk.wg}").json()["codex"] == {"devices": []}
+    task_id = new_id()
+    body = {"task_id": task_id, "wg_id": desk.wg, "events": desk.task_events(writer, task_id)}
+    refused = writer.browser.post("/v1/tasks", json={**body, "agent_kind": "codex-app-server"})
+    assert (refused.status_code, refused.json()["error"]) == (409, "peer_outdated")
+    assert desk.rows("SELECT 1 FROM hub.task WHERE id = %s", task_id) == []
+
+
+def test_authenticated_codex_selection_requires_and_pins_an_explicit_device_capability(
+    desk: Desk, codex_route: None
+) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     task_id = new_id()
     events = desk.task_events(writer, task_id)
