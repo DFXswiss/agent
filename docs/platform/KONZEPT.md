@@ -825,6 +825,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   der Pool des Betreibers bleibt ohne Besitzer – [ADR-754](adr/754-the-owner-of-an-organizations-shared-subscription.md).
   **Geschärft durch [E-73](#e-73)** (2026-12-08): Die Zahl „netto frei“ je Abo ist auch die Zahl, nach der der Hub
   das Abo einer Session wählt ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
+  **Geändert 2026-12-11** (der Owner zur Seite „Meine Abos“: „Die Diagramme sind ja das Spannende. Die müssen nach
+  oben. Die will ich sehen. Und irgendwelche Listen, die kannst du verstecken.“): Unter den Kennzahlen stehen die zwei
+  Diagramme („Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“) offen oben auf der Seite, darunter nur die (bis
+  zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
+  (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahme von C6 für diese Seite).
 
 <a id="e-31"></a>
 
@@ -2260,6 +2265,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ihrem Zielbild und ihrem Arbeitspaket (WP-1 … WP-8) in
   [calm-pages-work-packages.md](calm-pages-work-packages.md) und unter [Offene Abweichungen](#d-offen); die offenen
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
+  **Geändert 2026-12-11** für „Meine Abos“ (`/subscriptions`): die zwei Diagramme stehen offen oben, die Liste ist
+  zugeklappt – eine Ausnahme von C6 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
 
 <a id="e-71"></a>
 

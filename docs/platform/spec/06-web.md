@@ -144,7 +144,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1), Telegram (§8.4) | user |
-| `/subscriptions` | the overview of the category "AI subscriptions", "My subscriptions": the hub's figures and the ten subscriptions with the least left, the charts on request (§4.0 "My subscriptions", ADR-091, ADR-796) | user |
+| `/subscriptions` | the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796) | user |
 | `/subscriptions/all` | its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions: the figures and the ten fullest subscriptions in use (§4.0 "Who used how much", ADR-103) | user |
 | `/subscriptions/usage/all` | its full list: every subscription of the period with search, order and filters (§4.0, ADR-796) | user |
@@ -433,22 +433,33 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   heading have one name, "My subscriptions" ("Meine Abos"; the entry said "Overview" before). The landing page
   `/subscriptions` opens with six figures, each the hub's except the fourth: subscriptions, usable now ("12 of 40",
   the total of "DFX Workspace"), its "net free", action needed (the subscriptions that ask their owner for a login or
-  a check, as the line of a category counts them), the next release, and how many are only to look at. Then at most
-  ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
+  a check, as the line of a category counts them), the next release, and how many are only to look at. Directly
+  below the figures, open without a click or a parameter, the two charts described below with their range switch
+  (the visible label "Time range"; on a phone a sparkline per line, as before). The owner, 2026-12-11, on the page as
+  it was (charts closed below the list): „Die Diagramme sind ja das Spannende. Die müssen nach oben. Die will ich
+  sehen. Und irgendwelche Listen, die kannst du verstecken." Below the charts, only when there are some, the
+  subscriptions that offer their owner a login or a check (the rows with a button "Log in now" or "Check now",
+  `rowAction`; the first three in the hub's order, under "Waiting for your login or check", so the page keeps the
+  height of C2 below its two open charts; further ones are in the closed list), so the action is not hunted for.
+  Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other subscriptions (n)" below
+  the ones that need an action; each row is shown once), its open state in the address (`?list=1`); opened, at
+  most ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
   subscription by its owner or "Shared subscription", its ID behind the copy control), one word about its use
   ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
   left as a bar with "net 23.5% free" and the time to its reset or until it is usable again; a subscription that asks
   for a login or a check, or holds no token, has that one action as a button, and the login opens on the page.
   "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
-  of every subscription" – leads to the full list `/subscriptions/all`, which keeps everything described below: the
+  of every subscription" –, in sight whether the list is closed or open, leads to the full list `/subscriptions/all`
+  (unchanged), which keeps everything described below: the
   two categories, the three levels, every (i), the order ("Sort by", in the address, `?sort=`; until ADR-796 "Sorted
   by") and the facts of the third level. It stands in the shell of every full list (`FullListPage` with a body of
   its own, §12.3c: way back, heading, the marker of a full list) and has a search over the names of the subscriptions
   (`#q=`): the search narrows the lines of the subscriptions on the second level and holds the levels open, so what
   it finds is seen without a click on each; the totals of the first level and every (i) stay the hub's figures of all
-  their subscriptions. "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it. Below the list of
-  the landing page, closed until asked for (`?charts=1`): the two charts described below, their range switch with the
-  visible label "Time range". `?login=<id>` opens a login on either page. Every percentage follows the locale
+  their subscriptions. "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it. The
+  parameter `?charts=1` that opened the charts from 2026-12-08 to 2026-12-11 is no longer read: the charts are always
+  open, so an older link with it shows the page as it is, and nothing replaces it; what can be closed now is the list,
+  with `?list=1`. `?login=<id>` opens a login on either page. Every percentage follows the locale
   ("23,5 %" in German).
   The pages show every subscription of the user, measured centrally, showing everywhere what is
   LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again – the hub's
@@ -537,8 +548,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   it is listed in "DFX Workspace" as "Subscription (not verifiable)" with its code, why and the error catalog's text
   (§2.5), and counts in none of its figures (named apart, "1 not verifiable"; its (i) names it among the ones left
   out). The page and its texts load lazily.
-  **"Net free" over time** (SUB-HISTORY, SUB-SUMMARY, ADR-091 §3c, 2026-12-02; below the list of the landing page
-  and closed until asked for since ADR-796, at the very top of the page before), a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
+  **"Net free" over time** (SUB-HISTORY, SUB-SUMMARY, ADR-091 §3c, 2026-12-02; open at the top of the landing page,
+  directly below its figures, since the owner's decision of 2026-12-11 – from ADR-796 until then below the list and
+  closed until asked for, at the very top of the page before), a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
   total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
   x the time, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
   sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable". Every point is the hub's
@@ -2832,7 +2844,7 @@ bookmark). A **sub-page** is a route below it that a person opens on purpose.
 | C3 | A list on a landing page has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`). A list with more shows its first ten in the page's main order and the link "Alle {n} anzeigen" / "Show all {n}" to its sub-page. |
 | C4 | A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a window, more only on request) and filters as in C5. Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4). The list rules of §12.4 stay; newest first, where it applies, is the default sort. |
 | C5 | At most three filter controls are visible, the search included; every other filter is behind one control "Weitere Filter" / "More filters" that shows the number of active hidden filters. Every active filter is a removable chip; "Zurücksetzen" / "Reset" is offered while any is active. The state stands in the address as in C4. |
-| C6 | Detail is collapsed by default behind a disclosure: charts, explanations, per-item breakdowns, technical IDs. Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it. |
+| C6 | Detail is collapsed by default behind a disclosure: charts, explanations, per-item breakdowns, technical IDs. Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it. Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open at the top; its list is closed instead (§4.0 "My subscriptions", ADR-796 §2 C6). |
 | C7 | Time for people never shows milliseconds. Overviews and lists show relative time ("vor 5 Min.") with the exact local date and time on demand, by keyboard and by touch, not by hover only. Logs (chat, terminal, audit, operations) show absolute local `HH:MM:SS`, with the date in front when not today; milliseconds only inside an opened technical detail (§12.4). |
 | C8 | A state is shown in a word of the interface language from the catalogs, never as the raw code (`running`, `pool`, `active`, `stopped`, `stopping`, `starting`, `pending`, `failed`, `succeeded`, `queued`, `idle`, `working`, `closed`, `error`, `unknown`, `parked`, `ready`). The same holds for types and actions: a label first, the code on demand. |
 | C9 | No UUID is visible on a landing page, in full or shortened (`xxxxxxxx-…`). Where a name cannot be shown, the page says in words what the thing is. An ID is available on demand behind a copy control ("ID kopieren" / "Copy ID"). |
