@@ -92,9 +92,9 @@ every pull request: a required workflow that a path filter skips would hold ever
 stay GitHub checks of the pull requests they concern, and `develop` runs them on every push. The guard already
 reconciles when any of these workflows completes (`workflow_run`).
 
-This repository sets `"public_ci_on_github": true` in its trusted `.github/pr-guard.json` (task 01a25f9c, after
-the pin of its guard workflow moved): its pull requests need no author report any more, and their GitHub checks stay
-the Ready gate.
+Once the pin of its guard workflow has moved (#935), this repository sets `"public_ci_on_github": true` in its
+trusted `.github/pr-guard.json` (task 01a25f9c); its pull requests then need no author report, and their GitHub
+checks stay the Ready gate. Until then the key stays unset (#954).
 
 ## Consequences
 

@@ -1,0 +1,29 @@
+{
+  "name": "auto_merge",
+  "version": 1,
+  "title": {
+    "de": "Auto-Merge",
+    "en": "Auto-merge"
+  },
+  "summary": {
+    "de": "Die Plattform merged die Pull Requests der Aufgabe in eine erlaubte Basis.",
+    "en": "The platform merges the task's pull requests into an allowed base."
+  },
+  "brief": "Working mode: auto_merge",
+  "operations": [],
+  "drivers": [
+    "Auto Merge"
+  ],
+  "settings": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "needs": {
+    "modes": [],
+    "prerequisites": []
+  },
+  "accesses": [],
+  "passes_on": false,
+  "test": false
+}

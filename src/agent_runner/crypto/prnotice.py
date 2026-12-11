@@ -18,10 +18,23 @@ purpose, as the tag and the body of a link in section 4.11a):
 
 `open_notice` refuses a sealed text of another length (`header_invalid`), a body that does not open
 (`decrypt_failed`) and a padding or plaintext that is not exactly the sealed form (`header_invalid`).
+
+The auto-merge keys of a link (ADR-695 section 10 point 3) are made the same way as the conflict key, each under its
+own key of the workgroup epoch, so the hub compares heads and facts without learning either:
+
+- `k_head = HKDF(ikm=WK_e, info=P || "pr-automerge-head")`, `head_key = b64u(HMAC-SHA256(k_head, canonical({"head":
+  head_sha, "tag": tag})))`: equal keys are the same head of the same link;
+- `k_facts = HKDF(ikm=WK_e, info=P || "pr-automerge-facts")`, `facts_key = b64u(HMAC-SHA256(k_facts,
+  canonical({"facts": facts, "head": head_sha, "tag": tag})))` over the reported facts without the two keys and
+  without `head_at` (`UNKEYED`), with the head: equal keys are the same facts of the same head. `head_at` may be the
+  time of the read and would change the key on every read, so an ordered merge would always be `outdated`; the head
+  key pins the head, and the hub checks the quiet time on the reported `head_at` (a read-time `head_at` never lets a
+  quiet time pass: fail closed).
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from cryptography.hazmat.primitives import hashes, hmac
@@ -42,6 +55,8 @@ from agent_runner.crypto.kdf import KEY_BYTES, hkdf
 
 CONFLICT_INFO = b"pr-notice-key"
 NOTICE_INFO = b"pr-notice-body"
+HEAD_INFO = b"pr-automerge-head"
+FACTS_INFO = b"pr-automerge-facts"
 LABEL = b"pr-notice\x00"
 NOTICE_BYTES = 16384
 """The padded plaintext of a sealed notice."""
@@ -51,6 +66,9 @@ TEXT_MAX = 12000
 migration note is added: a text that does not fit (this or the padded body) is sealed in its short form, without its
 file list and notes (`agent_runner.github.watch._seal`)."""
 _SHA_LENGTHS = (40, 64)
+UNKEYED = frozenset({"head_at"})
+"""The facts `facts_key` leaves out: `head_at` may be the time of the read (no push time found) and so differ on every
+read; the head key pins the head, and the hub checks a quiet time on the reported `head_at` itself."""
 
 
 def conflict_mac_key(workgroup_key: bytes) -> bytes:
@@ -74,6 +92,34 @@ def conflict_key(key: bytes, *, base_sha: str, head_sha: str, tag: str) -> str:
     mac = hmac.HMAC(require_bytes(key, KEY_BYTES), hashes.SHA256())
     mac.update(canonical({"base": _sha(base_sha), "head": _sha(head_sha), "tag": tag}))
     return b64u_encode(mac.finalize())
+
+
+def head_mac_key(workgroup_key: bytes) -> bytes:
+    """`k_head = HKDF(WK_e, info=P || "pr-automerge-head")`: the HMAC key of `head_key`."""
+    return hkdf(require_bytes(workgroup_key, KEY_BYTES), P + HEAD_INFO)
+
+
+def facts_mac_key(workgroup_key: bytes) -> bytes:
+    """`k_facts = HKDF(WK_e, info=P || "pr-automerge-facts")`: the HMAC key of `facts_key`."""
+    return hkdf(require_bytes(workgroup_key, KEY_BYTES), P + FACTS_INFO)
+
+
+def _mac(key: bytes, value: dict[str, Any]) -> str:
+    mac = hmac.HMAC(require_bytes(key, KEY_BYTES), hashes.SHA256())
+    mac.update(canonical(value))
+    return b64u_encode(mac.finalize())
+
+
+def head_key(key: bytes, *, head_sha: str, tag: str) -> str:
+    """The opaque key of one head of a link under `k_head` (module docstring)."""
+    return _mac(key, {"head": _sha(head_sha), "tag": tag})
+
+
+def facts_key(key: bytes, *, facts: Mapping[str, Any], head_sha: str, tag: str) -> str:
+    """The opaque key of the facts of one head of a link under `k_facts` (module docstring): flags, state words and
+    counts only, as canonical JSON takes them; `head_at` is left out (`UNKEYED`)."""
+    kept = {name: value for name, value in facts.items() if name not in UNKEYED}
+    return _mac(key, {"facts": kept, "head": _sha(head_sha), "tag": tag})
 
 
 def _aad(wg_id: str, epoch: int, tag: str, task_id: str) -> bytes:

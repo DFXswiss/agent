@@ -39,6 +39,32 @@ export interface PullLink {
   readonly outcome: PullOutcome | null;
   /** GitHub's time of the outcome; null exactly when `outcome` is null. */
   readonly outcomeAt: string | null;
+  /** The link's auto-merge as the hub decided it (ADR-695 §10, `core/pulls/autoMerge.ts`); absent from a hub before
+   *  it. The client computes none of it (E-58). */
+  readonly autoMerge?: AutoMerge;
+}
+
+/** The auto-merge setting of a link: on, off, or as the task's working mode (`inherit`, the default). */
+export type AutoMergeSetting = 'on' | 'off' | 'inherit';
+
+/** The extra conditions of a link (ADR-695 D1), each optional. */
+export interface AutoMergeConditions {
+  readonly githubApprovals?: number;
+  readonly checks?: readonly string[];
+  readonly quietMinutes?: number;
+}
+
+/** `pr_link_auto_merge` of contracts/api/objects.json. */
+export interface AutoMerge {
+  readonly setting: AutoMergeSetting;
+  readonly conditions: AutoMergeConditions | null;
+  /** The hub's decision whether the link is a candidate. */
+  readonly effective: boolean;
+  readonly state: 'waiting' | 'merging' | 'merged' | 'stopped' | null;
+  /** One of the closed list `enums/auto-merge-reasons.json`, or null. */
+  readonly reason: string | null;
+  readonly refusals: number;
+  readonly updatedAt: string | null;
 }
 
 /** `pr_link_outcome` of contracts/api/objects.json. */

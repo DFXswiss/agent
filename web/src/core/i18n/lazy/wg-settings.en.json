@@ -45,5 +45,16 @@
   "logs.off": "Withdraw the release",
   "logs.none": "No log queries yet.",
   "logs.running": "running",
-  "logs.row": "{started} · {outcome} · {entries} entries · task {task}"
+  "logs.row": "{started} · {outcome} · {entries} entries · task {task}",
+  "auto-merge.title": "Auto-merge",
+  "auto-merge.intro": "While it is on, the platform merges the pull requests a person set to auto-merge (for a task or for one pull request) once every condition holds, with the merge account below. It never merges into staging or main, and a change of a protected path stays with a person. Off stops every auto-merge of the workgroup at once.",
+  "auto-merge.on": "Auto-merge is on since {since}.",
+  "auto-merge.off": "Auto-merge is off: nothing of this workgroup is merged automatically.",
+  "auto-merge.no-account": "No merge account is chosen: nothing is merged until an admin chooses one.",
+  "auto-merge.switch-on": "Switch auto-merge on",
+  "auto-merge.switch-off": "Switch auto-merge off",
+  "auto-merge.account": "Merge account",
+  "auto-merge.account.none": "No merge account",
+  "auto-merge.account.other": "A company account that is not offered for this workgroup",
+  "auto-merge.account.hint": "A company account of the organization, so that the author, the reviewers and the merger stay apart."
 }

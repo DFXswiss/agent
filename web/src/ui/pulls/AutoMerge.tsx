@@ -1,0 +1,201 @@
+// Auto-merge of one linked pull request (ADR-695 sections 1 and 10; part of `PullRow`, the one row of a linked pull
+// request in the workgroup's "Pull requests" view and the task's tab):
+//
+// - the line "Auto-merge: <state> – <reason>" exactly as the hub decided it (`autoMerge` of the link: the state, or
+//   the setting while there is none, and the reason of the closed list in the user's language; the refused attempts
+//   of the head). It is shown once the link is set (`on`/`off`), in effect or has a state; a link that only follows a
+//   task without auto-merge shows nothing. The browser computes no state (KONZEPT E-58).
+// - for a person with write access to the workgroup, "Auto-merge settings" (closed until asked for, ADR-796 C6): on,
+//   off or as the task, the optional extra conditions (GitHub approvals, named checks, a quiet time after the last
+//   push; decision D1) and the sentence that the platform never merges into staging or main nor a protected path.
+//   Saving sends `PUT .../auto-merge` (`core/pulls/autoMerge.ts`) and shows the hub's answer.
+import { useId, useState } from 'react';
+import {
+  AUTO_MERGE_SETTINGS,
+  type AutoMerge,
+  type AutoMergeSetting,
+  type ConditionsInput,
+  conditionsOf,
+  inputOf,
+  setAutoMerge,
+} from '../../core/pulls/autoMerge';
+import type { PullLink } from '../../core/pulls/state';
+import { sendErrorCode } from '../../core/tasks/send';
+import { Disclosure } from '../calm/Disclosure';
+import { StateLabel } from '../calm/StateLabel';
+import type { Tone } from '../calm/tone';
+import { useI18n } from '../i18n';
+import { useAppEnv } from '../shell/context';
+
+const BUTTON = 'min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-50';
+const FIELD = 'min-h-11 rounded border border-gray-400 px-3';
+
+const TONE: Readonly<Record<NonNullable<AutoMerge['state']>, Tone>> = { waiting: 'warn', merging: 'busy', merged: 'good', stopped: 'bad' };
+
+/** Whether the row shows the line (module comment). */
+export const shownLine = (autoMerge: AutoMerge): boolean =>
+  autoMerge.setting !== 'inherit' || autoMerge.effective || autoMerge.state !== null;
+
+export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) {
+  const { t } = useI18n();
+  const state =
+    autoMerge.state === null
+      ? t(`pulls.auto-merge.setting.${autoMerge.setting}`)
+      : t(`pulls.auto-merge.state.${autoMerge.state}`);
+  const label =
+    autoMerge.reason === null
+      ? t('pulls.auto-merge.line', { state })
+      : t('pulls.auto-merge.line.reason', { state, reason: t(`pulls.auto-merge.reason.${autoMerge.reason}`) });
+  return (
+    <div
+      className="flex flex-wrap items-center gap-x-3 text-sm"
+      data-testid="pulls.auto-merge"
+      data-setting={autoMerge.setting}
+      data-effective={String(autoMerge.effective)}
+      data-reason={autoMerge.reason ?? ''}
+    >
+      <StateLabel
+        label={label}
+        tone={autoMerge.state === null ? 'neutral' : TONE[autoMerge.state]}
+        code={autoMerge.state ?? autoMerge.setting}
+        testId="pulls.auto-merge.state"
+      />
+      {autoMerge.refusals > 0 && (
+        <span className="text-gray-700" data-testid="pulls.auto-merge.refusals">
+          {t('pulls.auto-merge.refusals', { count: autoMerge.refusals })}
+        </span>
+      )}
+    </div>
+  );
+}
+
+type Status =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'saving' }
+  | { readonly kind: 'saved' }
+  | { readonly kind: 'invalid'; readonly field: keyof ConditionsInput }
+  | { readonly kind: 'failed'; readonly code: string };
+
+function Settings({ link }: { readonly link: PullLink }) {
+  const { app } = useAppEnv();
+  const { t, error } = useI18n();
+  const ids = { setting: useId(), approvals: useId(), checks: useId(), quiet: useId() };
+  const current = link.autoMerge;
+  const [setting, setSetting] = useState<AutoMergeSetting>(current?.setting ?? 'inherit');
+  const [input, setInput] = useState<ConditionsInput>(inputOf(current?.conditions ?? null));
+  const [status, setStatus] = useState<Status>({ kind: 'idle' });
+  const edit = (next: Partial<ConditionsInput>) => {
+    setInput({ ...input, ...next });
+    setStatus({ kind: 'idle' });
+  };
+  const save = async () => {
+    const parsed = conditionsOf(input);
+    if (!parsed.ok) {
+      setStatus({ kind: 'invalid', field: parsed.field });
+      return;
+    }
+    setStatus({ kind: 'saving' });
+    try {
+      await setAutoMerge(app.tasks, link, setting, parsed.conditions);
+      setStatus({ kind: 'saved' });
+    } catch (caught) {
+      setStatus({ kind: 'failed', code: sendErrorCode(caught) });
+    }
+  };
+  const invalid = (field: keyof ConditionsInput) =>
+    status.kind === 'invalid' && status.field === field ? (
+      <p role="alert" className="text-sm text-red-800" data-testid={`pulls.auto-merge.invalid.${field}`}>
+        {t(`pulls.auto-merge.invalid.${field}`)}
+      </p>
+    ) : null;
+  return (
+    <div className="flex flex-col gap-2 text-sm" data-testid="pulls.auto-merge.form">
+      <p className="text-gray-700">{t('pulls.auto-merge.intro')}</p>
+      <label htmlFor={ids.setting} className="font-medium">
+        {t('pulls.auto-merge.setting.label')}
+      </label>
+      <select
+        id={ids.setting}
+        className={FIELD}
+        value={setting}
+        onChange={(event) => {
+          setSetting(event.target.value as AutoMergeSetting);
+          setStatus({ kind: 'idle' });
+        }}
+        data-testid="pulls.auto-merge.setting"
+      >
+        {AUTO_MERGE_SETTINGS.map((value) => (
+          <option key={value} value={value}>
+            {t(`pulls.auto-merge.choice.${value}`)}
+          </option>
+        ))}
+      </select>
+      <p className="font-medium">{t('pulls.auto-merge.conditions')}</p>
+      <label htmlFor={ids.approvals}>{t('pulls.auto-merge.approvals')}</label>
+      <input
+        id={ids.approvals}
+        className={FIELD}
+        inputMode="numeric"
+        value={input.approvals}
+        onChange={(event) => edit({ approvals: event.target.value })}
+        data-testid="pulls.auto-merge.approvals"
+      />
+      {invalid('approvals')}
+      <label htmlFor={ids.checks}>{t('pulls.auto-merge.checks')}</label>
+      <textarea
+        id={ids.checks}
+        className={`${FIELD} min-h-20 py-2 font-mono`}
+        value={input.checks}
+        spellCheck={false}
+        onChange={(event) => edit({ checks: event.target.value })}
+        data-testid="pulls.auto-merge.checks"
+      />
+      {invalid('checks')}
+      <label htmlFor={ids.quiet}>{t('pulls.auto-merge.quiet')}</label>
+      <input
+        id={ids.quiet}
+        className={FIELD}
+        inputMode="numeric"
+        value={input.quietMinutes}
+        onChange={(event) => edit({ quietMinutes: event.target.value })}
+        data-testid="pulls.auto-merge.quiet"
+      />
+      {invalid('quietMinutes')}
+      <button
+        type="button"
+        className={BUTTON}
+        disabled={status.kind === 'saving'}
+        onClick={() => void save()}
+        data-testid="pulls.auto-merge.save"
+      >
+        {t('pulls.auto-merge.save')}
+      </button>
+      {status.kind === 'saved' && (
+        <p role="status" className="text-green-800" data-testid="pulls.auto-merge.saved">
+          {t('pulls.auto-merge.saved')}
+        </p>
+      )}
+      {status.kind === 'failed' && (
+        <p role="alert" className="text-red-800" data-testid="pulls.auto-merge.failed" data-code={status.code}>
+          {error(status.code).title}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The line and, for writers, the settings of a link whose pull request is known (module comment). */
+export function AutoMergeBlock({ link, writer }: { readonly link: PullLink; readonly writer: boolean }) {
+  const { t } = useI18n();
+  const autoMerge = link.autoMerge;
+  return (
+    <>
+      {autoMerge !== undefined && shownLine(autoMerge) && <AutoMergeLine autoMerge={autoMerge} />}
+      {writer && link.pull !== null && link.outcome === null && (
+        <Disclosure summary={t('pulls.auto-merge.open')} testId="pulls.auto-merge.settings">
+          <Settings link={link} />
+        </Disclosure>
+      )}
+    </>
+  );
+}

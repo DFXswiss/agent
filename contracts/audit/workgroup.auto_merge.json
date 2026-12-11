@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/workgroup.auto_merge.json",
+  "title": "audit detail workgroup.auto_merge",
+  "description": "detail of audit rows with action workgroup.auto_merge: an admin of the organization switched auto-merge of a workgroup on or off or named its merge account (ADR-695 section 10 point 1); the workgroup is target_id (target_kind workgroup). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "identity_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "enabled",
+    "identity_id"
+  ],
+  "additionalProperties": false
+}
