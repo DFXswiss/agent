@@ -737,6 +737,7 @@ covers that.
 | WV-41 | low | stays | threshold, admit, local-state | `src/agent_runner/workvm/journal.py` `MAX_CALLS_PER_SESSION` (63), `Calls.spawn` (317-318) | refuses the 17th concurrent work VM or browser call of a session. | - |
 | WV-43 | low | stays | local-state | `src/agent_runner/workvm/manager.py` `WorkVms.call` (3371-3378), `WorkVms._end` (2405), `WorkVms._settle_runs` (2388) | whether `workvm_output` of a job that died with its VM answers the reason or "no such job", and that a job the daemon does not know (after a restart) gets no final `workvm.run` event. | - |
 | WV-45 | low | stays | schedule | `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96) | that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, and health every 30 s. | - |
+| WV-47 | low | stays | policy-check, local-state | `src/agent_runner/workvm/manager.py` `WorkVms.vault_items`, `WorkVms._vault`, `OLD_HELPER`; `src/agent_runner/workvm/testrun.py` `TestRuns._open_vault`; `src/agent_runner/workvm/jobs.py` `VAULT_HELPER`, `helper_version` | that vault items go only into a VM whose job helper places and masks them (helper version 6): a property of the VM on this device, read from the VM itself. | - |
 
 ## Areas
 
@@ -1528,6 +1529,7 @@ covers that.
 | `src/agent_runner/vaultuse/__init__.py` | none - package docstring only |
 | `src/agent_runner/vaultuse/executors.py` | none - carries out `web.request`; the hub decides the use of the item (`vault.use`, rule E-76), retries of GET/HEAD are the pipeline's transport |
 | `src/agent_runner/vaultuse/item.py` | none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on |
+| `src/agent_runner/vaultuse/vm.py` | none - asks the hub for each vault item of a job and carries its answer out (the hub decides the use, the release and the kinds: `vault.use`, reasons `vm` and `kind`, rule E-76); the formal checks of a job's items are format and bound - distinct names, none also in `env`, at most `journal.MAX_VAULT_ITEMS` (16) in `workvm/journal.py` `_vault`, none on a dedicated Mac (`mac/manager.py` `NO_VAULT`) |
 | `src/agent_runner/vaultuse/web.py` | none - places the secret where the item's owner named it, masks the answer and keeps the device's own network out of reach (format, bound); `DEFAULT_TIMEOUT` transport, `MAX_TIMEOUT` bound |
 | `src/agent_runner/vm/__init__.py` | none - empty file |
 | `src/agent_runner/vm/capacity.py` | VM-01, VM-02, VM-03, VM-06 |
@@ -1572,9 +1574,9 @@ covers that.
 | `src/agent_runner/workvm/hints.py` | none - carries out the hub's hint |
 | `src/agent_runner/workvm/image.py` | WV-28 |
 | `src/agent_runner/workvm/jobmemory.py` | none - reads the memory timeline of an ended job and checks its format (physics, format) |
-| `src/agent_runner/workvm/jobs.py` | none - checks untrusted VM answers |
+| `src/agent_runner/workvm/jobs.py` | WV-47 |
 | `src/agent_runner/workvm/journal.py` | WV-40, WV-41 |
-| `src/agent_runner/workvm/manager.py` | RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44 |
+| `src/agent_runner/workvm/manager.py` | RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44, WV-47 |
 | `src/agent_runner/workvm/op_prechecks.py` | WV-38, WV-39 |
 | `src/agent_runner/workvm/public_ci.py` | WV-38 |
 | `src/agent_runner/workvm/reconcile.py` | WV-17, WV-24 |
@@ -1586,5 +1588,5 @@ covers that.
 | `src/agent_runner/workvm/shutdown.py` | none - ends own processes |
 | `src/agent_runner/workvm/sync.py` | WV-34, WV-42 |
 | `src/agent_runner/workvm/tasks.py` | WV-45 |
-| `src/agent_runner/workvm/testrun.py` | WV-01, WV-03, WV-17, WV-23, WV-27 |
+| `src/agent_runner/workvm/testrun.py` | WV-01, WV-03, WV-17, WV-23, WV-27, WV-47 |
 | `src/agent_runner/workvm/volume.py` | WV-22 |

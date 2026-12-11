@@ -5915,7 +5915,7 @@
                 "$ref": "../common.json#/$defs/vault_tool"
               },
               "minItems": 0,
-              "maxItems": 7
+              "maxItems": 8
             },
             {
               "type": "null"
@@ -5927,6 +5927,27 @@
         "wgs",
         "tasks",
         "tools"
+      ],
+      "additionalProperties": false
+    },
+    "vault_vm_release": {
+      "type": "object",
+      "description": "the owner's release of a vault item into the work and test VMs of one task until `until` (at most 8 hours after it was set; ADR-904 decision 3); set_by the owner of the task",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "set_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "task_id",
+        "until",
+        "set_by"
       ],
       "additionalProperties": false
     },
@@ -6000,6 +6021,16 @@
             }
           ]
         },
+        "vm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/vault_vm_release"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "record": {
           "$ref": "../common.json#/$defs/vault_record"
         }
@@ -6020,6 +6051,7 @@
         "updated_at",
         "updated_by",
         "revoked_at",
+        "vm",
         "record"
       ],
       "additionalProperties": false

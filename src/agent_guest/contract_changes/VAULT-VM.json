@@ -1,0 +1,8 @@
+{
+  "summary": "workvm_exec and test.run name vault items the owner released for the task, placed as a masked environment variable or a file in the work or test VM; a test run can end with the reasons vault_helper and vault_refused (ADR-904 stage S1c).",
+  "parts": [
+    "contracts/common.json#/$defs/vault_vm_items",
+    "contracts/mcp/objects.json",
+    "contracts/ops/objects.json#/$defs/test_run_reason"
+  ]
+}

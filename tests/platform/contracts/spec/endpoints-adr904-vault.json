@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints of ADR-904 stage S1a (the agent vault of ADR-101): the items of a collection, one item, a version of an item, its policy and its revocation, and the device's use of an item for the task of one of its sessions and one tool.",
+  "description": "Endpoints of ADR-904 stages S1a and S1c (the agent vault of ADR-101): the items of a collection, one item, a version of an item, its policy, its revocation and its release into the VMs of a task, and the device's use of an item for the task of one of its sessions and one tool.",
   "rights": [
     "user",
     "device:session"
@@ -44,6 +44,14 @@
     {
       "method": "POST",
       "path": "/v1/vault/items/{id}/revoke",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/vault/items/{id}/vm",
       "rights": [
         "user"
       ],

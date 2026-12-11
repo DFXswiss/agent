@@ -356,6 +356,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'vault.put',
   'vault.revoke',
   'vault.use',
+  'vault.vm',
   'vault.web_request',
   'vm.switch_requested',
   'vnc.close',

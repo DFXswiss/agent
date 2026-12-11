@@ -44,6 +44,8 @@ export const TEST_REASONS = [
   'transfer_failed',
   'vm_lost',
   'cancelled',
+  'vault_helper',
+  'vault_refused',
 ] as const;
 export type TestReason = (typeof TEST_REASONS)[number];
 

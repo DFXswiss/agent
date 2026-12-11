@@ -27,7 +27,7 @@ deviation "A1 mit Idee 26" of [part D](../KONZEPT.md#d-offen). Builds on [ADR-08
   task, the acting human and the identity. Formal checks on parameters (repository, branch, head) are the runner's,
   which executes the operation and holds the GitHub tokens. A session sandbox offers the model only file tools and
   the platform MCP tools (`policy.py` rule 2); an operation exists only through `request_operation`, which the guest,
-  then the runner, then the hub check. A work VM holds no credential (ADR-059).
+  then the runner, then the hub check. A work VM holds no credential (ADR-059; the one exception, since ADR-904 decision 3, are the vault items the owner released for that task).
 - There is no operation to merge a pull request, to read its reviews or checks, or to record a review result.
 
 ## Decision
