@@ -293,8 +293,8 @@ no session can ask for an approval, and a person or session influences it only t
   16 to 19 counted requests in the worst case; with `a38.inline` the guard's own assessment adds its reads (the pull
   request, its trusted configuration and policy at base and head, comments, files, commits, the workflow files,
   collaborator permissions, the variable: about 10 to 15 more, many of them `304` while unchanged; judged against the
-  current base, the review read and the assessment each add the base tip, a compare for the merge base and the pull
-  request once more, about 6, addendum of 2026-12-11), so about 35 for such a repository, fewer where conditional reads of unchanged things are
+  current base, the review read and the assessment each add the base tip and a compare for the merge base, 4,
+  addendum of 2026-12-11), so about 35 for such a repository, fewer where conditional reads of unchanged things are
   free (ADR-370) and the App's kept answers survive the hourly token (ADR-809). A sweep costs one list per repository
   an event named and judges only new heads and heads not judged within the hour. With about 30 open pull requests,
   each pushed a few times and its CI finishing once per head, that is a few hundred to about 1 500 requests per hour on
@@ -515,8 +515,9 @@ every A38 rule holds, so the separate A38 run in GitHub Actions is no longer nee
 - **Two named limits of the current base.** (1) The guard classifies the head's own workflow jobs against the policy
   of the judged base: when `develop` adds or removes a classified workflow job after the branch point, the head fails
   closed ("policy classifies workflow jobs absent from the current head", or an unclassified job) until it takes
-  `develop` - a named reason to merge the base in, like a migration number, and the report could not have run that
-  job anyway. (2) "Now" is the moment of judgment: a push to the base wakes the gate for no pull request, so a green
+  `develop`; the report could not have run that job anyway. CONTRIBUTING allows taking `develop` only for a conflict,
+  a migration number the platform names or the owner's order, so this is a known limit that waits for the owner's
+  decision: add the case to CONTRIBUTING, or have the gate classify the tree the merge would hold. (2) "Now" is the moment of judgment: a push to the base wakes the gate for no pull request, so a green
   verdict stays until the next judgment of that pull request (an event of it, at the latest the sweep's re-judgment
   after `REJUDGE_S`, an hour) after `develop` tightened its policy. The guard never re-judges for a moved base at all.
 - **Defect found on the way.** `assess_sync` passed no runtime revision, so on an installed runner (no Git worktree
