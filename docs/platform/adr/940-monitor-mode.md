@@ -52,8 +52,11 @@ Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the
   `--monitor [INTERVAL]`, which also sets the interval of §2), or by a sentence of the instruction ("als Monitor",
   "run this as a monitor") through `task.mode`. It is never on by default.
 - A task with the mode is a **monitor**. It keeps its task, its chat and its history. The hub keeps one monitor record
-  per task (`hub.monitor`, §9) from the first time the mode is switched on. Switching the mode off stops every run at
-  once and keeps the record (E-66).
+  per task (`hub.monitor`, §9), written the first time a person changes the monitor or the session publishes its
+  check; a read writes nothing and shows the defaults. Switching the mode off or closing the task stops every run at
+  once: the device state no longer lists its runs and wakes, a report that still arrives is stored but classifies and
+  wakes nothing, and the sweep ends the runs still ordered (`error`, `monitor_off`) and cancels the wakes not yet
+  delivered. The record stays (E-66); the API shows the state `off`.
 
 ### 2. The check script
 
@@ -85,10 +88,10 @@ Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the
 - **Interval** (`hub.monitor.interval_s`): default 180 s, at least 60 s, at most 86 400 s. A person sets it
   (`PUT /v1/tasks/{task}/monitor`, §8), and so does the session (`monitor.configure`). The time limit of a run is
   min(interval / 2, 120 s).
-- **The hub decides when a run is due**: a monitor that is `running`, whose mode is on and whose check has a version is
-  due at `last_started_at + interval`. A run is ordered while its task's main session is live on a device. The section
-  `monitor` of `GET /v1/device/state` lists for the device the runs it is to execute:
-  `{task_id, run_id, check_version, due_at, timeout_s}`. The run is a row of `hub.monitor_run` in the state `ordered`,
+- **The hub decides when a run is due**: a monitor that is `running`, `degraded` or `stale`, whose mode is on and
+  whose check has a version is due at `last_started_at + interval`. A run is ordered while its task's main session is
+  live on a device; the job `monitor.sweep` decides every 15 s. The section `monitor` of `GET /v1/device/state` lists
+  for the device the runs it is to execute: `{task_id, run_id, session_id, check_version, timeout_s, ordered_at}`. The run is a row of `hub.monitor_run` in the state `ordered`,
   with its ID drawn by the hub. While the task has no live main session (it ended, for example because its runtime was
   used up), the hub places the task's main session again through the ordinary path of a resumed task (Idee 40,
   [ADR-072](072-session-context-resume.md)), with the start reason `monitor` and no prompt. A run waits until the
@@ -104,10 +107,11 @@ Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the
   operation. Afterwards the VM is suspended again as the hub's pause of an idle session says.
 - **The device reports a run** (`PUT /v1/device/tasks/{task}/monitor/runs/{run}`, P1):
   `{outcome: "ok" | "error" | "timeout", error_code?, started_at, ended_at, hits: [{digest, fingerprint, severity}],
-  operations: n, result_sealed, state_sealed?}`. The sealed result holds the hits as the check wrote them and the note.
-  The sealed state is the new state, sealed under the workgroup key. The hub stores both and reads neither (§9). It
-  keeps the run ordered until a report arrives. A run that is not reported within its time limit plus 60 s counts as
-  `timeout` (the device was lost).
+  operations: n, result_sealed?, state_sealed?}`. The sealed result holds the hits as the check wrote them and the
+  note (a failed run may have none). The sealed state is the new state of a successful run, sealed under the workgroup
+  key. The hub stores both and reads neither (§9). The times the hub decides on are its own (the time it received the
+  report), never the device's clock. It keeps the run ordered until a report arrives. A run that is not reported within
+  its time limit plus 60 s counts as `timeout` (`lost`: the device was lost).
 
 ### 4. New, changed, cleared: the hub's decision
 
@@ -124,11 +128,14 @@ For each reported hit the hub compares its `digest` with the monitor's hits that
 - A muted digest (`monitor.mute`, §8) is recorded and never wakes until its mute ends. The mute is carried into a new
   opening of the same digest.
 
-The hub batches into one **wake order** everything that wakes from one run (new, changed, cleared).
-The wake order names the run. The device of the task's main session delivers it through the existing wake of working
+The hub keeps per hit when a wake told the session of it (`told_at`). A hit that wakes stays **untold** until a wake
+tells it: a new open hit, an open hit changed since it was told, a hit cleared after it was told. A quiet hit (`info`,
+muted, or the change of an acknowledged hit) is marked told when it is written. After every successful run of a
+monitor that is not paused, the hub batches every untold hit into one **wake order** - also hits a pause or the wake
+cap held back, which the next run after the resume tells. The wake order names the run. The device of the task's main session delivers it through the existing wake of working
 modes (ADR-098 §4, cause `mode`; resumed or placed again as in §3). The device opens the run's sealed result, so the
-**hits are the prompt**: the platform sentence names the run, then lists for each hit its class (new, changed,
-cleared), severity, key and text. It ends with the rule of the brief (§10). The data of the hits and the note are read
+**hits are the prompt**: the platform sentence names the run and the numbers of new, changed and cleared hits, then
+lists the hits of the run's result with severity, key and text. It ends with the rule of the brief (§10). The data of the hits and the note are read
 with `monitor.result {run_id}`. The prompt is the platform's, not a person's (`instruction from: the platform (not a
 person)`).
 
@@ -141,38 +148,44 @@ person)`).
   only in the sealed check (§2), so a reader of the hub cannot test a guessed key (for example a transaction ID)
   against the digests. The guest computes both. The device carries them.
 - Plaintext at the hub, classified in [04-crypto.md](../spec/04-crypto.md) §7: the interval and the bounds, states,
-  times, counters, digests, fingerprints, severities, the sizes and hashes of sealed versions, error codes, the number
-  of operations of a run, the cost figures of §6.
+  times, counters, digests, fingerprints, severities, the size of a check and the SHA-256 of its sealed version, error
+  codes, the number of operations and hits of a run, the cost figures of §6.
 
 ### 6. Brakes
 
 All of them are the hub's (E-76). Each one changes the monitor's `state` and sends **one** notice (§7), never one per
 run:
 
-- **Degraded**: a run ended `error` or `timeout`. The monitor becomes `degraded` and the session is woken once with
-  the error code (the session may fix the check). Runs go on at the interval. Each further failed run counts but sends
+- **Degraded**: a run ended `error` or `timeout`. A `running` monitor becomes `degraded` and the session is woken
+  once with the error code (the session may fix the check); a `stale` one too when its device reported the failure (a
+  lost run of a stale monitor changes nothing). Runs go on at the interval. Each further failed run counts but sends
   nothing. The first successful run makes the monitor `running` again and sends one notice "recovered".
-- **Wake cap**: more than `wakes_per_hour` wakes (default 6, a setting of persons, at least 1, at most 60) within one
-  hour pause the monitor (`paused`, reason `wake_cap`). Runs stop until a person resumes it.
+- **Wake cap**: when the wakes of the window reach `wakes_per_hour` (default 6, a setting of persons, at least 1, at
+  most 60), the next wake pauses the monitor instead (`paused`, reason `wake_cap`); its hits stay untold. The window is
+  the last hour, from a person's last resume at the earliest. Runs stop until a person resumes it.
 - **Daily cost cap**: when the cost the hub records for the task's sessions on the UTC day
   ([ADR-062](062-prepaid-credit-and-usage-billing.md), the usage the hub already counts) reaches
   `daily_cost_cap_micro_usd` (default 10 USD, a setting of persons), the monitor pauses (reason `cost_cap`). It
   resumes by itself at 00:00 UTC unless a person paused it as well. The runs themselves cost no tokens. The cap bounds
   the wakes.
 - **Pause and resume by a person** (`paused`, reason `person`): `PUT /v1/tasks/{task}/monitor {paused}` and
-  `agent-platform task pause|resume --task ID`. A paused monitor orders no run and no wake. Open hits stay open.
-  Resume orders the next run at once.
-- Switching the mode off or closing the task ends the monitor (`off`). A closed task is never placed again for a run.
+  `agent-platform task pause|resume --task ID`. A paused monitor orders no run and no wake. Open hits stay open. A
+  person's pause of a monitor a cap paused takes over (reason `person`), so the new UTC day does not resume it. Resume
+  ends every pause, orders the next run at once and starts the wake cap's window afresh.
+- Switching the mode off or closing the task ends the monitor (`off`, §1). A closed task is never placed again for a
+  run.
 
 ### 7. Notices to the owner, the monitor of the monitors, and Telegram
 
 - **Notices**: each brake of §6 and each stale monitor (below) writes an in-app notification of the kind
-  `monitor.alert` for the task's owner, with `ref` = `<reason>:<task>` and no content. Web push carries it as every
+  `monitor.alert` for the task's owner, with the task in `task_id`, `ref` = the event (`degraded`, `stale`,
+  `wake_cap`, `cost_cap`, `recovered`) and no content. Web push carries it as every
   notification (ADR-456). The same event is handed to the owner's hosted orchestrator (below).
-- **Monitor of the monitors**: a job of the hub (`monitor.sweep`, every 60 s) finds every monitor that is `running` or
-  `degraded` whose last successful run is older than max(3 × interval, 600 s), or that has never succeeded that long
-  after it was switched on. It marks the monitor `stale` with one notice. A successful run ends `stale` with one
-  notice "recovered". That covers a lost device, a session that cannot be placed and a broken pipeline alike.
+- **Monitor of the monitors**: the job `monitor.sweep` (every 15 s) finds every monitor that is `running` or
+  `degraded` and none of whose runs was reported for max(3 × interval, 600 s) - counted from the last report, else
+  from the time it entered its state. It marks the monitor `stale` with one notice. A successful run ends `stale` with
+  one notice "recovered". That covers a lost device, a session that cannot be placed and a broken pipeline alike; a
+  check that keeps failing is reported, stays `degraded` and is never stale.
 - **To the hosted orchestrator** (Telegram both ways, building on ADR-706, ADR-320 and ADR-763, with no second bot or
   channel):
   - The hub hands the owner's hosted orchestrator a **platform notice** for these events: a brake, `stale` or
@@ -215,22 +228,24 @@ run:
 | device state | section `monitor` | – | runs to execute and wake orders (P1); orchestrator notices to deliver (P3) |
 
 The agent tool adds `task create --monitor [INTERVAL]`, `task pause|resume --task ID` and `monitor list|show --task ID`,
-with rows in `agent-parity.md`. The web shows the monitor's state, last run, last hit and open hits on the task page,
-and the task list shows a chip with the state. The page "Monitors" is the full list on request ([ADR-796](796-calm-pages.md)).
+with rows in `agent-parity.md`. The web shows the monitor's state, last run, last hit and open hits on the task page. The page "Monitors" is the full list on request ([ADR-796](796-calm-pages.md)).
 
 ### 9. Records (hub migration of P1)
 
-- `hub.monitor (task_id PK, state running|degraded|stale|paused|off, reason, interval_s, wakes_per_hour,
-  daily_cost_cap_micro_usd, check_version, last_started_at, last_ok_at, last_hit_at, last_error_code, paused_by,
-  state_at, created_at, updated_at)`.
+- `hub.monitor (task_id PK, org_id, wg_id, state running|degraded|stale|paused, reason, interval_s, wakes_per_hour,
+  daily_cost_cap_micro_usd, check_version, last_started_at, last_ok_at, last_reported_at, last_hit_at,
+  last_error_code, paused_by, cap_since, cost_day, cost_base_micro_usd, state_at, created_at, updated_at)`; `off` is
+  the API's word for a record whose mode is off.
 - `hub.monitor_check (task_id, version, sealed, sha256, size, set_by_session, set_at)`. Every version is kept.
-- `hub.monitor_run (id, task_id, device_id, check_version, state ordered|ok|error|timeout, error_code, ordered_at,
-  started_at, ended_at, operations, hits, woke, result_sealed, state_sealed)`. Every run is kept (E-66). The size is
-  bounded by the interval (at most 1440 rows per monitor and day, a few hundred bytes each without hits).
-- `hub.monitor_hit (task_id, digest, fingerprint, severity, state open|cleared, opened_run, cleared_run, opened_at,
-  cleared_at, acked, muted_until)`. A cleared hit keeps its row. A new opening is a new row.
+- `hub.monitor_run (id, task_id, session_id, device_id, check_version, state ordered|ok|error|timeout, error_code,
+  timeout_s, ordered_at, started_at, ended_at, reported_at, operations, hits, woke, result_sealed, state_sealed)`.
+  Every run is kept (E-66). The size is bounded by the interval (at most 1440 rows per monitor and day, a few hundred
+  bytes each without hits).
+- `hub.monitor_hit (id, task_id, digest, fingerprint, severity, state open|cleared, opened_run, changed_run,
+  cleared_run, opened_at, changed_at, cleared_at, acked, muted_until, told_at)`. A cleared hit keeps its row. A new
+  opening is a new row.
 - `hub.monitor_wake (id, task_id, run_id, kind hits|degraded, new_hits, changed_hits, cleared_hits, ordered_at,
-  delivered_at, delivered_by)`; P3 adds `hub.monitor_notice (id, task_id, owner_id, event, ordered_at,
+  delivered_at, delivered_by, cancelled_at)`; P3 adds `hub.monitor_notice (id, task_id, owner_id, event, ordered_at,
   delivered_at)`.
 - Audit: `monitor.update`, `monitor.state` (each change of the state with its reason and the state it replaced),
   `monitor.wake`, `monitor.run` and `monitor.delivered`; P2 adds `monitor.check_set`.

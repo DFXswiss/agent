@@ -331,16 +331,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "wakes_per_hour",
                     "daily_cost_cap_micro_usd",
                     "check_version",
-                    "last_started_at",
                     "last_error_code",
                     "paused_by",
+                    "cap_since",
                     "cost_day",
                     "cost_base_micro_usd",
                 ),
             ),
         ),
-        # an open hit of a monitor: a changed fingerprint or severity, an acknowledgement and a mute overwrite it
-        "monitor_hit": (Kept(TASK, ("id",), watched=("fingerprint", "severity", "acked", "muted_until")),),
+        # a hit of a monitor: a changed fingerprint or severity, an acknowledgement, a mute and a wake overwrite it
+        "monitor_hit": (Kept(TASK, ("id",), watched=("fingerprint", "severity", "acked", "muted_until", "told_at")),),
         "task_link": (Kept(ORG, ("id",)),),
         "hosted_orchestrator": (Kept(TASK, ("user_id",)),),
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
@@ -491,8 +491,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "monitor_wake": (
             "kept",
-            "never deleted; delivered_at and delivered_by are set once by the device's report, the order is audited"
-            " (monitor.wake; 20261211141500_monitor, monitor/store.py)",
+            "never deleted; delivered_at and delivered_by are set once by the device's report, or cancelled_at once"
+            " when the mode went off or the task closed; the order is audited (monitor.wake; 20261211141500_monitor,"
+            " monitor/store.py)",
         ),
         "log_query": (
             "kept",

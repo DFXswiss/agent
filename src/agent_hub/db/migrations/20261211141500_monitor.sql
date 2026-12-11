@@ -2,23 +2,26 @@
 -- requires: 0098_skill_sets
 -- requires: 20261210092540_row_history
 --
--- `monitor`: one row per task that had the mode `monitor` switched on, written the first time the hub needs it (a
--- person's read or write, the sweep). Plaintext only: the state and its reason, the interval and the brakes' bounds,
--- the times of the last run, the last success and the last hit, the version of the check, the cost base of the day.
--- Every change of a watched column is kept in `hub.row_history` (rule E-66, `agent_hub.storage.history`).
+-- `monitor`: one row per task that had the mode `monitor` switched on, written the first time a person changes the
+-- monitor or the session publishes its check (a read writes nothing). Plaintext only: the state and its reason, the
+-- interval and the brakes' bounds, the hub's times of the last run, report, success and hit, the version of the check,
+-- the start of the wake cap's window after a person's resume, the cost base of the day. Every change of a watched
+-- column is kept in `hub.row_history` (rule E-66, `agent_hub.storage.history`); the times of runs are also in
+-- `monitor_run`.
 --
--- `monitor_check`: every version of a task's check script, sealed under the task's workgroup key by the guest
--- (ADR-940 section 2); the hub keeps the sealed bytes, their SHA-256 and size and never opens them. Append-only.
+-- `monitor_check`: every version of a task's check script, sealed under the task's workgroup key on the device
+-- (ADR-940 section 2); the hub keeps the sealed bytes, their SHA-256 and the size of the script and never opens them.
+-- Append-only.
 --
 -- `monitor_run`: every run the hub ordered, with the device that ran it, the outcome, the counts and the sealed
 -- result and state the device reported (the hub never opens them). The state moves once from `ordered` to an outcome.
 --
 -- `monitor_hit`: the hits by their digest (an HMAC of the check's key under the check's sealed salt): opened by a run,
--- cleared by a later successful run; a new opening of the same digest is a new row. Acknowledgement and mute are
--- columns of the open row.
+-- cleared by a later successful run; a new opening of the same digest is a new row. Acknowledgement, mute and the
+-- time a wake told the session of the hit (`told_at`) are columns of the row.
 --
 -- `monitor_wake`: every wake the hub ordered for a task's session, with the run it names and when the device
--- delivered it.
+-- delivered it, or when it was cancelled because the mode went off or the task was closed.
 --
 -- `notification.kind` gains `monitor.alert` (ADR-940 section 7).
 --
@@ -36,16 +39,19 @@ CREATE TABLE hub.monitor (
   check_version            integer     NULL CHECK (check_version >= 1),
   last_started_at          timestamptz NULL,
   last_ok_at               timestamptz NULL,
+  last_reported_at         timestamptz NULL,
   last_hit_at              timestamptz NULL,
   last_error_code          text        NULL CHECK (last_error_code ~ '^[a-z][a-z0-9_]{{0,63}}$'),
   paused_by                uuid        NULL,
+  cap_since                timestamptz NULL,
   cost_day                 date        NULL,
   cost_base_micro_usd      bigint      NULL CHECK (cost_base_micro_usd >= 0),
   state_at                 timestamptz NOT NULL,
   created_at               timestamptz NOT NULL,
   updated_at               timestamptz NOT NULL,
-  CHECK ((state = 'paused') = (reason IN ('person', 'wake_cap', 'cost_cap'))),
-  CHECK ((state = 'degraded') = (reason IN ('error', 'timeout'))),
+  CHECK ((state = 'paused') = COALESCE(reason IN ('person', 'wake_cap', 'cost_cap'), false)),
+  CHECK ((state = 'degraded') = COALESCE(reason IN ('error', 'timeout'), false)),
+  CHECK (state IN ('paused', 'degraded') OR reason IS NULL),
   CHECK ((cost_day IS NULL) = (cost_base_micro_usd IS NULL))
 );
 CREATE INDEX monitor_wg ON hub.monitor (wg_id, updated_at DESC, task_id DESC);
@@ -55,6 +61,7 @@ CREATE TABLE hub.monitor_check (
   version        integer     NOT NULL CHECK (version >= 1),
   sealed         bytea       NOT NULL CHECK (octet_length(sealed) BETWEEN 1 AND 393216),
   sha256         text        NOT NULL CHECK (sha256 ~ '^[0-9a-f]{{64}}$'),
+  size           integer     NOT NULL CHECK (size BETWEEN 1 AND 262144),
   set_by_session uuid        NOT NULL,
   set_at         timestamptz NOT NULL,
   PRIMARY KEY (task_id, version)
@@ -100,6 +107,7 @@ CREATE TABLE hub.monitor_hit (
   cleared_at   timestamptz NULL,
   acked        boolean     NOT NULL DEFAULT false,
   muted_until  timestamptz NULL,
+  told_at      timestamptz NULL,
   CHECK ((state = 'cleared') = (cleared_at IS NOT NULL)),
   CHECK ((cleared_run IS NULL) = (cleared_at IS NULL))
 );
@@ -117,19 +125,21 @@ CREATE TABLE hub.monitor_wake (
   ordered_at   timestamptz NOT NULL,
   delivered_at timestamptz NULL,
   delivered_by uuid        NULL,
-  CHECK ((delivered_at IS NULL) = (delivered_by IS NULL))
+  cancelled_at timestamptz NULL,
+  CHECK ((delivered_at IS NULL) = (delivered_by IS NULL)),
+  CHECK (delivered_at IS NULL OR cancelled_at IS NULL)
 );
 CREATE INDEX monitor_wake_task ON hub.monitor_wake (task_id, ordered_at DESC, id DESC);
-CREATE INDEX monitor_wake_open ON hub.monitor_wake (task_id, ordered_at) WHERE delivered_at IS NULL;
+CREATE INDEX monitor_wake_open ON hub.monitor_wake (task_id, ordered_at) WHERE delivered_at IS NULL AND cancelled_at IS NULL;
 
 REVOKE ALL ON hub.monitor, hub.monitor_check, hub.monitor_run, hub.monitor_hit, hub.monitor_wake FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.monitor, hub.monitor_run, hub.monitor_hit, hub.monitor_wake TO {writer};
 GRANT SELECT, INSERT ON hub.monitor_check TO {writer};
 
 CREATE TRIGGER monitor_history AFTER UPDATE OR DELETE ON hub.monitor
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'task_id', '', 'state,reason,interval_s,wakes_per_hour,daily_cost_cap_micro_usd,check_version,last_started_at,last_error_code,paused_by,cost_day,cost_base_micro_usd', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'task_id', '', 'state,reason,interval_s,wakes_per_hour,daily_cost_cap_micro_usd,check_version,last_error_code,paused_by,cap_since,cost_day,cost_base_micro_usd', '');
 CREATE TRIGGER monitor_hit_history AFTER UPDATE OR DELETE ON hub.monitor_hit
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'id', '', 'fingerprint,severity,acked,muted_until', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'id', '', 'fingerprint,severity,acked,muted_until,told_at', '');
 CREATE TRIGGER monitor_check_append BEFORE UPDATE OR DELETE ON hub.monitor_check
   FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
 

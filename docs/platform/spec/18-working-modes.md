@@ -11,7 +11,8 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   `operations`, `drivers`, `settings` (a JSON schema; catalogue v1 admits only the empty closed object), `needs`
   (`modes`, `prerequisites` of [15-prerequisites.md](15-prerequisites.md)), `accesses` (D1–D9 of ADR-098 §7),
   `passes_on` (a session of a task with the mode may pass it on to the tasks it creates), `test`.
-- Catalogue v1: `test` only. The hub lists an entry with `test: true` only with `AGENT_HUB_MODES_TEST=1` (03-api.md
+- Catalogue v1: `test` and `monitor` ([ADR-940](../adr/940-monitor-mode.md); `test: true` until its execution
+  package P2), both test-only. The hub lists an entry with `test: true` only with `AGENT_HUB_MODES_TEST=1` (03-api.md
   §2); E2E and development set it, production does not.
 - Hub and runner keep copies (`agent_hub.modes.catalog`); a test holds them equal to the contract. A new mode or a new
   version never switches anything on.
