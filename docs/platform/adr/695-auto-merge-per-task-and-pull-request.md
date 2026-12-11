@@ -225,6 +225,14 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    task's pull request and the workgroup's switch on its settings page. The reasons are fixed words (`release_base`,
    `protected_path`, `fork`, `draft`, `guard`, `review2`, `checks`, …) that the clients translate.
 
+8. **Not built yet (open, each its own pull request):** the content-free notice "pull request #n merged automatically"
+   to the task's session and the notice to the task owner after three refusals (§6, §7: until then the task's pull
+   request shows `merged` or `stopped`, and the task is booked as before); the list of auto-merged pull requests in the
+   body of the release pull request (§6, §8 point 5: a change of `.github/workflows/auto-release-pr.yaml`, a protected
+   path that a person reviews and merges; until then the release pull request lists its commits as today); and the
+   sentence "A human merges" of `AGENTS.md`, a file name platform sessions cannot write (ADR-045), which a person
+   qualifies as `CONTRIBUTING.md` now does.
+
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to switch it on is in `docs/platform/runbooks/auto-merge.md`.
 
