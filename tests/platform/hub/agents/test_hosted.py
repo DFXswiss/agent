@@ -477,6 +477,9 @@ def test_the_hosted_agent_is_refused_every_other_write_at_the_hub(world: World, 
     for method, payload in switches:
         switched = client.request(method, f"/v1/tasks/{scene.task}/modes/test", extensions=NOT_CONTRACT, **payload)
         assert switched.json().get("error") != "forbidden", (method, switched.text)
+    # pausing a monitor passes the gate too (ADR-940 section 7); the route then judges (here: the mode is off)
+    paused = client.put(f"/v1/tasks/{scene.task}/monitor", json={"paused": True}, extensions=NOT_CONTRACT)
+    assert paused.json().get("error") != "forbidden", paused.text
     assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
     # a main orchestrator of an ordinary session keeps every route of its user
     plain = build(world, fleet)

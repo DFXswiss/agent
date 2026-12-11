@@ -10,7 +10,8 @@ orchestrators made by hand, ADR-432; the Telegram channel of ADR-706 adds no lim
   confirms and claims two more orchestrators of ordinary tasks by hand and holds three active ones.
 - Structurally, no code refuses a hosted orchestrator with `id_conflict` (the refusal is `orchestrator_unavailable`),
   and `hosted.check_new` is called only by the task creation.
-- `agents.scope.ORCHESTRATION_WRITES` is pinned: the Telegram channel adds no write of the hosted orchestrator's agent.
+- `agents.scope.ORCHESTRATION_WRITES` is pinned: the Telegram channel adds no write of the hosted orchestrator's agent;
+  ADR-940 section 7 adds one, pausing and resuming a monitor.
 """
 
 from __future__ import annotations
@@ -208,7 +209,11 @@ def test_the_orchestration_writes_are_pinned() -> None:
         ("POST", "/v1/sessions/{session}/control"),
         ("PUT", "/v1/tasks/{task}/modes/{mode}"),
         ("DELETE", "/v1/tasks/{task}/modes/{mode}"),
+        ("PUT", "/v1/tasks/{task}/monitor"),  # pause and resume a monitor (ADR-940 section 7)
     }
+    # the device's routes of a monitor stay closed to it
+    assert not agent_allowed("PUT", "/v1/device/tasks/{task}/monitor/runs/{run}", "device", "active", orchestrator=True)
+    assert agent_allowed("GET", "/v1/monitors", "browser", "active", orchestrator=True)
     # the Telegram routes: no write of the hosted orchestrator's agent; its read stays open like every read
     assert not agent_allowed("PUT", "/v1/device/telegram/{owner}", "device", "active", orchestrator=True)
     assert not agent_allowed("PUT", "/v1/me/credentials/{kind}", "browser", "active", orchestrator=True)

@@ -59,6 +59,7 @@ ORCHESTRATION_WRITES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/sessions/{session}/control"),
         ("PUT", "/v1/tasks/{task}/modes/{mode}"),
         ("DELETE", "/v1/tasks/{task}/modes/{mode}"),
+        ("PUT", "/v1/tasks/{task}/monitor"),
     }
 )
 """The only writes of the hosted orchestrator's agent (ADR-320 section 3, the owner's decision of 2026-12-01: it
@@ -67,9 +68,13 @@ instruction, an answer, an approval, the resume or the new start of its session)
 close a task, stop or interrupt a session, and the working modes of a task (a field of the task it captures, E-49: what
 its person does in the web). The mode routes then judge as for every session agent (ADR-098 section 3): off is open,
 on only for a mode the agent's own task passes on (`way: inherited`), anything else is `403 mode_needs_instruction`.
-Its reads (`GET`) stay open: reading a task's state and messages needs the logs, keys and rows of its user; the client
-end of a VNC tunnel is closed by its handler to every agent with its own identity (`agent_hub.vnc.routes`). The
-agent's own routes (class `agent`) stay open as for every agent."""
+Pausing and resuming a monitor (`PUT /v1/tasks/{task}/monitor`, ADR-940 section 7) is an orchestration write like
+stopping a session; the route checks the user's `wg:write` as for every agent. The gate admits the route, not a body:
+the same route also takes the interval and the bounds, which its person sets in the web as well (E-49), while the
+orchestrator's tool sends only `paused` (`task pause|resume`). Its reads (`GET`) stay open: reading a task's state
+and messages needs the logs, keys and rows of its user; the client end of a VNC tunnel is closed by its handler to
+every agent with its own identity (`agent_hub.vnc.routes`). The agent's own routes (class `agent`) stay open as for
+every agent."""
 
 
 def orchestration_allowed(method: str, path: str, auth: str) -> bool:

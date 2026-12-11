@@ -135,6 +135,7 @@ tool, no web search). [KONZEPT.md](../KONZEPT.md) stays unchanged.
 | stop or interrupt a session | `session stop`, `session interrupt` | `POST /v1/sessions/{session}/control` |
 | close a task | `task close` | `POST /v1/tasks/{task}/close` |
 | the working modes of a task (KOR-75; a field of the tasks it captures, rule [E-49](../KONZEPT.md#e-49): its person switches them in the web) | `modes list`, `task mode on\|off`, the connector tool `set_task_mode` | `GET /v1/modes`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}` |
+| a monitor's state; pause and resume a monitor ([ADR-940](940-monitor-mode.md) §7, added 2026-12-11: an orchestration write like stopping a session; questions and instructions to a monitor are `task prompt`) | `monitor list`, `monitor show`, `task pause\|resume` | `GET /v1/monitors`, `GET` and `PUT /v1/tasks/{task}/monitor` |
 | ask the user | in its own chat (no operation; mirrored to the user's linked Telegram chats, ADR-706) | – |
 
 Plus `guide`, `search` and `status` (its own connection, a read) of the agent tool and the agent's own routes

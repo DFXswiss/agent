@@ -5,7 +5,8 @@ The runner's copy of the hub's rule (`agent_hub.agents.scope.ORCHESTRATION_WRITE
 `GET` (reading a task's state and messages needs its user's logs, keys and rows), the agent's own routes
 (`/v1/agent/...`) and exactly these writes: create a task, prompt a task, withdraw a waiting prompt, close a task, stop
 or interrupt a session, switch a working mode of a task on or off (the hub then judges it as for every session agent,
-ADR-098 section 3). Any other relayed request of such a session is refused before it reaches the hub.
+ADR-098 section 3), pause or resume a monitor (ADR-940 section 7). Any other relayed request of such a session is
+refused before it reaches the hub.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ ORCHESTRATION_WRITES: dict[tuple[str, str], re.Pattern[str]] = {
     ("POST", "/v1/sessions/{session}/control"): re.compile(rf"/v1/sessions/{_ID}/control"),
     ("PUT", "/v1/tasks/{task}/modes/{mode}"): re.compile(rf"/v1/tasks/{_ID}/modes/{_MODE}"),
     ("DELETE", "/v1/tasks/{task}/modes/{mode}"): re.compile(rf"/v1/tasks/{_ID}/modes/{_MODE}"),
+    ("PUT", "/v1/tasks/{task}/monitor"): re.compile(rf"/v1/tasks/{_ID}/monitor"),
 }
 AGENT_ROUTES = re.compile(r"/v1/agent/[A-Za-z0-9/_-]*")
 

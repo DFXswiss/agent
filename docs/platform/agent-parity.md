@@ -258,6 +258,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | task-mode-on | screens/task (switch a working mode on for the task; a mode that needs another offers to choose both, ADR-098 §§2-3) | `task mode on --task --mode` | done |
 | task-mode-off | screens/task (the chip of an active mode with "Ausschalten", ADR-098 §3) | `task mode off --task --mode` | done |
 | task-modes-view | screens/task (the chips of the active modes with who chose them and how, ADR-098 §3) | `task show --task` | done |
+| monitor-create | – (the task form's "Arbeitsweisen" with the mode `monitor`; the interval of the web's monitor block follows with package P4 of ADR-940: the shorthand of the mode plus its interval, ADR-940 §1) | `task create --monitor` | done |
+| monitors-list | – (the page "Monitors" and the chip in the task list follow with package P4 of ADR-940: every monitor the user reads with its state, ADR-940 §8) | `monitor list` | done |
+| monitor-view | – (the monitor block of the task page follows with package P4 of ADR-940: state, reason, interval, last run, open hits, ADR-940 §8) | `monitor show --task` | done |
+| monitor-pause | – (pause and resume in the monitor block of the task page follow with package P4 of ADR-940, ADR-940 §6) | `task pause --task`, `task resume --task` | done |
 | task-capture | screens/tasks (capture a task like a ticket without an agent: title, description, person, topic, GitHub organisation, repository, urgency; ADR-107) | `task capture --wg --title --description --assignee --topic\|--new-topic --github-org --repo --urgency` | done |
 | task-fields | screens/task (status, urgency, person, topic, title, description, GitHub organisation and repository of a task; completed closes, todo/inProgress reopen; ADR-107 §5) | `task edit --task --status --urgency --assignee --topic\|--new-topic --title --description --github-org --repo` | done |
 | task-start | screens/task ("Start agent" of a captured task: its first prompt, ADR-107 §5) | `task start --task --text` | done |
@@ -450,6 +454,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/modes` | modes-catalogue, task-modes-choose, task-mode-on |
 | `PUT /v1/tasks/{task}/modes/{mode}` | task-mode-on |
 | `DELETE /v1/tasks/{task}/modes/{mode}` | task-mode-off |
+| `GET /v1/monitors` | monitors-list |
+| `GET /v1/tasks/{task}/monitor` | monitor-view |
+| `PUT /v1/tasks/{task}/monitor` | monitor-create, monitor-pause |
 
 ## The hosted orchestrator
 
@@ -467,6 +474,9 @@ capturing a task and managing other sessions it does as its person does in the w
 | modes-catalogue | allowed (`modes list`) | a read; ADR-320 §3 leaves every read open (since KOR-75 refused by an omission of the command list, a defect by E-49) |
 | task-mode-off | allowed (`task mode off`, `set_task_mode`) | a field of a task it manages; the hub lets every session agent switch off (ADR-098 §3) |
 | task-mode-on | allowed for the modes its own task passes on (`way: inherited`); any other `403 mode_needs_instruction` | ADR-098 §3: a session and its agent switch a mode on only with the quote of the person's instruction (operation `task.mode`), which the profile `orchestrator` does not have; written exception in ADR-320 §3 (provisional, the orchestrator points the person to the web), decision open in KONZEPT part D (E-49) |
+| monitors-list, monitor-view | allowed (`monitor list`, `monitor show`) | reads; ADR-940 §7: a status question needs no wake |
+| monitor-pause | allowed (`task pause`, `task resume`) | ADR-940 §7: an orchestration write like stopping a session (`PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`) |
+| monitor-create | allowed (`task create --monitor`) as task-modes-choose: the mode `monitor` only where its own task passes it on, any other `403 mode_needs_instruction` | as task-mode-on above |
 | every other action (organizations, members, workgroups, devices, whiteboards, credentials, billing, GitHub, tests, community, task-fields after the capture, task-agent-profile, the generic `api`) | refused (`not_in_session`, hub `403 forbidden`) | ADR-320 §3 |
 
 ## Without a person

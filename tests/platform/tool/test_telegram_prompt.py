@@ -538,6 +538,11 @@ def test_session_allowed_is_unchanged() -> None:
         ("session", "interrupt"),
         ("modes", "list"),
         ("task", "mode"),
+        # added by ADR-940 section 7, not by the Telegram channel: a monitor's state and its pause and resume
+        ("monitor", "list"),
+        ("monitor", "show"),
+        ("task", "pause"),
+        ("task", "resume"),
     )
 
 
@@ -549,8 +554,10 @@ ORCHESTRATION_WRITES = {
     ("POST", "/v1/sessions/{session}/control"),
     ("PUT", "/v1/tasks/{task}/modes/{mode}"),
     ("DELETE", "/v1/tasks/{task}/modes/{mode}"),
+    ("PUT", "/v1/tasks/{task}/monitor"),
 }
-"""The writes of the hosted orchestrator's agent as they were before the Telegram channel (ADR-320 section 3)."""
+"""The writes of the hosted orchestrator's agent as they were before the Telegram channel (ADR-320 section 3), plus
+pausing and resuming a monitor (ADR-940 section 7), which the Telegram channel does not add either."""
 
 
 def test_the_hubs_rule_for_the_orchestrators_writes_is_unchanged() -> None:

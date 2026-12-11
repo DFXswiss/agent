@@ -451,6 +451,18 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The task or the mode is not known: check the task ID with `task list --wg <wg_id>` and the mode's name with "
         "`modes list`."
     ),
+    ("not_found", "monitor_or_task"): (
+        "This task is no monitor (it never had the mode `monitor`) or is not known: `monitor list` names the monitors "
+        "you read; make a task a monitor with `task mode on --task <task_id> --mode monitor`."
+    ),
+    ("hub_refused", "monitor_off"): (
+        "The task's mode `monitor` is off, so its monitor takes no change: switch the mode on again with `task mode on "
+        "--task <task_id> --mode monitor`, or leave it off."
+    ),
+    ("invalid_argument", "interval_invalid"): (
+        "The interval of a monitor is seconds, or a number with s, m or h (for example 300, 90s, 5m, 1h), from 60 "
+        "seconds to 24 hours. Nothing was sent; run the command again with such an interval."
+    ),
     ("device_request_failed", "github_not_connected"): (
         "No GitHub connection may read this pull request: connect one with `agent-platform github connect --from-gh` "
         "or `agent-platform github connect --token -`, then run the command again."
