@@ -43,6 +43,14 @@ which goes as it is (ADR-908). A prompt, a voice message or a picture or file (e
 orchestrator took (`accepted`) gets the receipt reaction on its message (`receipts.mark`), which the mirror takes off
 once the next answer reached the chat.
 
+A vote in a poll of the orchestrator's question or a press of one of its answer buttons (a `poll_answer` or a
+`callback_query`, ADR-993) is judged by `questions.answer_of` instead of `classify`: the first answer of a linked
+account is a prompt whose text names the question and the chosen option (handed over as every text, with the event ID
+of the update and the date of the question's message), a later one or one on a question not known here gets
+`texts.QUESTION_CLOSED`, a vote taken back is settled without an answer, and any other sender is refused. A press is
+answered once at its first handling (`questions.acknowledge`), and once such an update is settled the messages of the
+answered question are closed (`questions.close_owed`).
+
 `handle(context, poll, bot, client, update)` - `SETTLED` when the update is settled (the poller confirms its offset),
 `LINKED` when it is settled and linked an account (the poller confirms it and ends the batch: the rest is judged at the
 next pass with the record that names the new account), `WAIT` when it must wait (the poller stops the batch there and
@@ -167,7 +175,7 @@ from agent_runner.sessions.env import SessionEnv
 from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import linking, media, receipts, store, texts
+from agent_runner.telegram import linking, media, questions, receipts, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import (
     TEXT_MAX_UNITS,
@@ -186,6 +194,9 @@ VOICE, FILES = "voice", "files"
 ADR-908; a guest without that change answers it with the fixed text that files are not accepted yet, ADR-835)."""
 HELP, STATUS = "help", "status"
 """The bridge's own commands of a linked account (ADR-706 section 12): answered with a fixed text, never handed over."""
+QUESTION_CLOSED = "question_closed"
+"""A vote or a press of a linked account on a question that is no longer open (`questions.CLOSED`, ADR-993): answered
+with `texts.QUESTION_CLOSED`, never handed over."""
 _COMMAND_RE = re.compile(r"^/(help|status)(?:@([A-Za-z0-9_]{1,64}))?\s*$")
 WORKING = frozenset({"prompt_delivering", "working"})
 """The session states of a turn in progress (`/status`)."""
@@ -447,8 +458,9 @@ class _Item:
         return self.poll.owner_id
 
 
-def prompt_id(found_bot: Bot, update: Mapping[str, Any]) -> str:
-    """The event ID of the prompt of an update: a UUIDv7 whose millisecond part is the message's `date` (0 without one)
+def prompt_id(found_bot: Bot, update: Mapping[str, Any], date: int | None = None) -> str:
+    """The event ID of the prompt of an update: a UUIDv7 whose millisecond part is the message's `date` (0 without one;
+    `date` for an update without a message: the date of the question a vote or a press answers, ADR-993)
     and whose random part is an HMAC of the bot and the update ID under a key derived from the bot's token
     (`Bot.prompt_key`) - every device that holds the token derives the same ID, so the hub refuses a second hand-over of
     one update (module docstring), and nobody without the token can guess it. Only the first hand-over derives it:
@@ -456,7 +468,8 @@ def prompt_id(found_bot: Bot, update: Mapping[str, Any]) -> str:
     stored row exists. Another device, or this one after a record of another bot dropped the rows (`store.set_record`),
     derives the ID afresh: after a new token it differs (the residual risk of ADR-706 section 4)."""
     found = _message(update)
-    date = integer(found[0].get("date")) if found is not None else None
+    if found is not None:
+        date = integer(found[0].get("date"))
     message = f"{found_bot.bot_id}:{int(update['update_id'])}".encode()
     digest = hmac.new(found_bot.prompt_key, message, hashlib.sha256).digest()
     return uuid7(max(date or 0, 0) * 1000, digest[:10])
@@ -1219,12 +1232,19 @@ async def _act(item: _Item, bot: Bot) -> bool:
         return await _once_per_album(item, texts.TEXT_ONLY)
     if action == IGNORE:  # a service message: nobody wrote it, so no answer and not counted `refused`
         return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
-    if action in (HELP, STATUS):
-        return await _answer(item, texts.HELP if action == HELP else await _status(item))
+    if action in (HELP, STATUS, QUESTION_CLOSED):
+        return await _answer(item, await _own_text(item))
     if item.verdict.download is None:  # a file of a form Telegram does not send has nothing to download
         return await (_once_per_album(item, texts.ATTACHMENT_NOT_FETCHED) if action == FILES else _prompt(item))
     # a voice message, or a picture or a file (ADR-908) handed over as one
     return await _voice_prompt(item, _early(item.verdict))
+
+
+async def _own_text(item: _Item) -> str:
+    """The fixed text of a verdict the bridge answers itself: `/help`, `/status` or a closed question."""
+    if item.verdict.action == STATUS:
+        return await _status(item)
+    return texts.HELP if item.verdict.action == HELP else texts.QUESTION_CLOSED
 
 
 def _early(verdict: Verdict) -> str | None:
@@ -1287,7 +1307,33 @@ async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, upd
     outcome = await _handle(context, poll, bot, client, update)
     if outcome != WAIT:
         waits.pop((owner, poll.bot_id, update_id), None)
+        if questions.is_answer(update):  # an answered question's poll or buttons close at once (ADR-993)
+            await questions.close_owed(context, owner, client)
     return outcome
+
+
+_ANSWER_ACTIONS = {
+    questions.ANSWER: PROMPT,
+    questions.REFUSE: REFUSE,
+    questions.IGNORE: IGNORE,
+    questions.CLOSED: QUESTION_CLOSED,
+}
+"""The verdict of each kind of vote or press (`questions.Answer.action`)."""
+
+
+async def _answered(context: Any, poll: Poll, bot: Bot, update: Mapping[str, Any]) -> questions.Answer | None:
+    """What a vote or a press is (`questions.answer_of`, ADR-993); None for any other update."""
+    if not questions.is_answer(update):
+        return None
+    sync = runtime(context)
+    # without the storage key no question opens: every vote or press of a linked account is answered as closed
+    storage_key = b"" if sync is None else sync.storage_key
+    return await questions.answer_of(context, poll.owner_id, bot, storage_key, update)
+
+
+def _verdict(answer: questions.Answer) -> Verdict:
+    """The verdict of a vote or a press: an answer is a prompt with its text (it has no message to mark)."""
+    return Verdict(_ANSWER_ACTIONS[answer.action], answer.user_id, answer.chat_id, answer.text)
 
 
 async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
@@ -1302,7 +1348,10 @@ async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, up
     # an update found `delivering` was handed over when the daemon stopped: its outcome is unknown
     unknown = found is not None and (found.unknown or found.state == store.DELIVERING)
     owed = found.owed if found is not None else None
-    verdict = classify(update, bot)
+    answer = await _answered(context, poll, bot, update)
+    verdict = classify(update, bot) if answer is None else _verdict(answer)
+    if answer is not None and found is None:  # a press is answered once, at its first handling
+        await questions.acknowledge(context, owner, client, answer)
     if owed is not None and verdict.action != START:
         # a `/start` kept with the text it is owed takes that path whatever it reads as now (a new username of the bot
         # makes it no `/start` of this bot any more, `linking.start_argument`): the owed text goes to its sender
@@ -1311,7 +1360,9 @@ async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, up
     # derived only for a prompt (no other update is handed over, and its HMAC is no work for a stranger's update)
     event_id = found.event_id if found is not None and found.event_id is not None else None
     if event_id is None:
-        event_id = prompt_id(bot, update) if verdict.action in HANDED else ""  # a text or a voice message
+        # a text, a voice message, a file or an answer to a question (with the date of the question's message)
+        date = None if answer is None else answer.date
+        event_id = prompt_id(bot, update, date) if verdict.action in HANDED else ""
     item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed, epoch)
     if item.unknown and item.verdict.action not in HANDED:
         # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it

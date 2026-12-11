@@ -129,6 +129,13 @@ STATUS_PAUSED = (
     " warum er pausiert ist."
 )
 STATUS_STARTING = "Your orchestrator is starting.\n\nDein Orchestrator startet."
+QUESTION_CLOSED = (
+    "This question is closed: it was answered already, or it is no longer known here. Write your answer as a message."
+    "\n\n"
+    "Diese Frage ist geschlossen: Sie wurde schon beantwortet oder ist hier nicht mehr bekannt. Schreibe deine Antwort"
+    " als Nachricht."
+)
+"""A vote or a press on a question of the orchestrator that is no longer open (`questions.CLOSED`, ADR-993)."""
 COMMANDS = {
     None: (("status", "Is my orchestrator working?"), ("help", "How this chat works")),
     "de": (("status", "Arbeitet mein Orchestrator?"), ("help", "So funktioniert dieser Chat")),
@@ -157,4 +164,5 @@ ALL = (
     ATTACHMENT_TOO_LARGE,
     ATTACHMENT_NOT_FETCHED,
     ATTACHMENT_REFUSED,
+    QUESTION_CLOSED,
 )

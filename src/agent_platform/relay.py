@@ -75,6 +75,9 @@ SESSION_ALLOWED: tuple[tuple[str, ...], ...] = (
     # has them in the web (E-49); the hub judges a switch as for every session agent (ADR-098 section 3)
     ("modes", "list"),
     ("task", "mode"),
+    # a question with fixed options for the user's Telegram chat (ADR-993): builds the text the orchestrator writes into
+    # its own answer and calls nobody - the runner's mirror shows it as a poll or as buttons (ADR-706 section 8)
+    ("telegram", "ask"),
 )
 PATH_OPTIONS = ("--output", "--config", "--file")
 """Options that make the tool write or read a path of its own account: refused in session mode. `--output` and

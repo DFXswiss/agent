@@ -4197,7 +4197,10 @@ every call raises `rate_limited` with the remaining wait before any request. Her
 with every answer form.
 
 **Bridge** (`agent_runner.telegram`, runner migration `0077_telegram`, tables `runner.telegram_poll`,
-`runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, 02-data-model.md §4), aligned by the
+`runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, and since ADR-993
+`runner.telegram_question` of runner migration `20261211193735_telegram_question`: the orchestrator's questions the
+mirror sent as a poll or as answer buttons, whose first vote or press of a linked account becomes its prompt and which
+are closed after it, `telegram.questions`; 02-data-model.md §4), aligned by the
 reconcile step 8 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
 mirror; no blocking call runs on the runner's event loop and no network wait inside a transaction:
 

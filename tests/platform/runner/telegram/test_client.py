@@ -179,13 +179,14 @@ def test_get_updates_long_polls_after_the_offset_for_the_allowed_kinds_only() ->
     expected = {
         "timeout": 25,
         "limit": UPDATE_LIMIT,
-        "allowed_updates": ["message", "edited_message"],
+        "allowed_updates": ["message", "edited_message", "poll_answer", "callback_query"],
         "offset": 7,
     }
     assert telegram.body() == expected
     assert UPDATE_LIMIT == 20
-    # no `channel_post`: it would only be refused (`inbound.classify` still refuses one a server sends anyway)
-    assert list(ALLOWED_UPDATES) == ["message", "edited_message"]
+    # no `channel_post`: it would only be refused (`inbound.classify` still refuses one a server sends anyway); a vote
+    # and a press answer a question of the orchestrator (ADR-993)
+    assert list(ALLOWED_UPDATES) == ["message", "edited_message", "poll_answer", "callback_query"]
     timeouts = telegram.requests[0].extensions["timeout"]
     assert timeouts == dict.fromkeys(("connect", "read", "write", "pool"), 25 + POLL_MARGIN_S)
     assert telegram.requests[0].url.path == f"/bot{TOKEN}/getUpdates"
@@ -567,10 +568,11 @@ def test_no_other_method_can_be_called() -> None:
     assert telegram.requests == []
 
 
-def test_the_module_can_call_exactly_its_eight_methods() -> None:
-    """Structural: every camelCase string of the module's code is one of the eight methods (`getMe`, `getUpdates`,
-    `sendMessage`, `sendChatAction`, `setMessageReaction`, `setMyCommands`, `deleteWebhook`, `getFile`), the client's
-    public callables are the eight methods,
+def test_the_module_can_call_exactly_its_methods() -> None:
+    """Structural: every camelCase string of the module's code is one of the twelve methods (`getMe`, `getUpdates`,
+    `sendMessage`, `sendChatAction`, `setMessageReaction`, `setMyCommands`, `deleteWebhook`, `getFile`, and since
+    ADR-993 `sendPoll`, `stopPoll`, `editMessageReplyMarkup`, `answerCallbackQuery`), the client's public callables are
+    those methods (`send_buttons` is `sendMessage` with answer buttons),
     the download of a file `getFile` named (ADR-835), `aclose` and `paused` (the bot's shared pause, no call to
     Telegram), and nothing calls `raise_for_status`, sets a parse mode other than HTML or sets a webhook."""
     tree = ast.parse(Path(client_module.__file__).read_text(encoding="utf-8"))
@@ -586,6 +588,10 @@ def test_the_module_can_call_exactly_its_eight_methods() -> None:
         "setMyCommands",
         "deleteWebhook",
         "getFile",
+        "sendPoll",
+        "stopPoll",
+        "editMessageReplyMarkup",
+        "answerCallbackQuery",
     }
     names = [name for name in dir(TelegramClient) if not name.startswith("_")]
     public = {name for name in names if callable(getattr(TelegramClient, name))}
@@ -601,6 +607,11 @@ def test_the_module_can_call_exactly_its_eight_methods() -> None:
         "download",
         "aclose",
         "paused",
+        "send_poll",
+        "send_buttons",
+        "stop_poll",
+        "remove_buttons",
+        "answer_callback",
     }
     attributes = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
     assert "raise_for_status" not in attributes

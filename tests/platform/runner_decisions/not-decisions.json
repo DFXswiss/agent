@@ -401,6 +401,9 @@
     "agent_runner.telegram.mirror": {
       "TYPING_SHOWN_S": "transport"
     },
+    "agent_runner.telegram.questionform": {
+      "POLL_OPTIONS_MAX": "format"
+    },
     "agent_runner.terminal.requests": {
       "POLL_SECONDS": "transport"
     },

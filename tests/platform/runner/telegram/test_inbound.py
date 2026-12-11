@@ -139,9 +139,9 @@ def test_only_a_prompt_derives_its_event_id(store_dsn: str, monkeypatch: pytest.
     derived: list[int] = []
     real = inbound.prompt_id
 
-    def counting(found: Any, update: Any) -> str:
+    def counting(found: Any, update: Any, date: int | None = None) -> str:
         derived.append(int(update["update_id"]))
-        return real(found, update)
+        return real(found, update, date)
 
     monkeypatch.setattr(inbound, "prompt_id", counting)
 

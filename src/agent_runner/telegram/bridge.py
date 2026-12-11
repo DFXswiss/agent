@@ -949,6 +949,7 @@ class Bridge:
         await self.align()
         async with session(self.context.pool) as conn:
             await store.prune_out(conn)
+            await store.prune_questions(conn)
 
     async def run(self) -> None:
         """Align the owners every `TICK_S` until the daemon stops, then stop every owner's tasks - under the lock of
