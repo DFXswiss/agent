@@ -228,8 +228,18 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   `resuming` and every text to a paused orchestrator ended "not delivered"). It never resumes while `billing.pause.deferred`
   holds the session (the organization's credit is used up, or a model pause holds it), as a prompt delivery and a wake
   do not: the session stays paused, the update is held, and after `MAX_HOLDS` passes the chat gets the fixed "not
-  delivered" text. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
-  claimed, running orchestrator session. An ended orchestrator gets the fixed "not running" text instead:
+  delivered" text. **Amended 2026-12-11 (not connected):** only the owner's browser connects a session's orchestrator
+  (the request, the keys, the approval and the handover of the page "Orchestrator", ADR-082 §6, ADR-320 §2), so a main
+  session of the hosted orchestrator that started without that page has no orchestrator, and no text can become its
+  prompt (only the orchestrator's tool signs one). For a paused or running session without a `runner.orchestrator`
+  row the runner therefore asks the hub first (`GET /v1/device/sessions/{id}/orchestrator`); when the hub names
+  neither a request that waits for keys nor a live pairing, the chat gets at once the fixed text that the orchestrator
+  is not connected and that the page "Orchestrator" connects it, the session is not resumed for it, and `/status`
+  says the same - instead of waking the session and ending "not delivered" after 60 silent passes (production
+  2026-12-11). While the hub names the connection on its way, or cannot answer, the text is held as before, with the
+  reason in the log. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
+  claimed, running orchestrator session; each one is logged with its outcome (`handed_over`, `handover_refused` with
+  the guest's checked codes). An ended orchestrator gets the fixed "not running" text instead:
   the bridge never restarts it and never pairs an agent. The guest runs `agent-platform telegram-prompt --session` as
   `agent-orch` with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it). The tool checks with
   `GET /v1/me/orchestrator` that the hub names this task as `orchestrator` (the user's hosted orchestrator, ADR-763,

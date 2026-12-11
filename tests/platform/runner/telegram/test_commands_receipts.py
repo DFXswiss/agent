@@ -29,6 +29,7 @@ from .support import (
     Guest,
     Rig,
     bot_body,
+    connection,
     guest,
     message,
     refusal,
@@ -180,8 +181,9 @@ def test_status_of_a_session_starting_unknown_or_revoked(store_dsn: str, monkeyp
         rig.bot.updates = [message(2, "/status")]
         await poll(rig)  # its orchestrator revoked while the session goes on: not running
         await rig.rows("DELETE FROM runner.orchestrator RETURNING 1")
+        rig.hub.orchestrator_views[MAIN] = connection(requested=True)
         rig.bot.updates = [message(3, "/status")]
-        await poll(rig)  # running, its orchestrator's keys not registered yet: starting
+        await poll(rig)  # running, its orchestrator's keys not registered yet but on their way: starting
         unknown = "0193000c-0000-7000-8000-00000000ffff"
         await rig.rows("UPDATE runner.telegram_poll SET session_id = %s RETURNING 1", unknown)
         rig.bot.updates = [message(4, "/status")]
