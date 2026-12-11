@@ -6,6 +6,7 @@
   "target_kind": "session",
   "target_id": "01930014-0000-7000-8000-000000000022",
   "detail": {
-    "fact": "overflow"
+    "fact": "overflow",
+    "at": "2026-12-10T17:37:02.879Z"
   }
 }

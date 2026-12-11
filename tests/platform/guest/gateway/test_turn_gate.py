@@ -196,20 +196,65 @@ def test_a_window_answer_too_large_to_read_is_refused(
     assert errors(context) == [{"code": "turn_unconfirmed"}]
 
 
-def test_the_meter_counts_an_unreadable_tool_start_as_a_tool_call() -> None:
-    meter = UsageMeter(streaming=True)
-    meter.feed(b"event: content_block_start\ndata: {not json, tool_use\n\n")
-    assert meter.tool_use
-    other = UsageMeter(streaming=True)
-    other.feed(
-        b'event: content_block_delta\ndata: {"type":"content_block_delta","text":"content_block_start tool_use"}\n\n'
+def window_meter(*events: bytes) -> UsageMeter:
+    meter = UsageMeter(streaming=True, window=True)
+    for event in events:
+        meter.feed(event)
+    meter.finish()
+    return meter
+
+
+def test_a_tool_start_with_an_escaped_type_is_a_tool_call() -> None:
+    """No byte filter: `"tool\\u005fuse"` is `tool_use` once parsed."""
+    found = window_meter(
+        b'event: content_block_start\ndata: {"type":"content_block_start","content_block":'
+        b'{"type":"tool\\u005fuse","id":"t","name":"Read","input":{}}}\n\n'
     )
-    other.feed(b'event: content_block_start\ndata: {"type":"content_block_start","content_block":{"type":"text"}}\n\n')
-    other.feed(b"event: content_block_start\ndata: [1, 2]\n\n")
-    assert not other.tool_use
-    bare = UsageMeter(streaming=True)
-    bare.feed(b'data: "content_block_start tool_use"\n\n')
-    assert bare.tool_use  # not an object: what it held is unknown
+    assert (found.tool_use, found.unread) == (True, False)
+
+
+def test_a_tool_block_in_message_start_is_a_tool_call() -> None:
+    found = window_meter(
+        b'event: message_start\ndata: {"type":"message_start","message":{"content":'
+        b'[{"type":"tool_use","id":"t","name":"Read","input":{}}],"usage":{"input_tokens":3}}}\n\n'
+    )
+    assert found.tool_use
+    assert found.tokens == {"input_tokens": 3}  # the usage is read as for every answer
+
+
+@pytest.mark.parametrize("data", [b"{not json", b"[1, 2]"], ids=["not-json", "not-an-object"])
+def test_an_event_of_a_window_answer_that_cannot_be_read_is_unread(data: bytes) -> None:
+    found = window_meter(b"event: content_block_start\ndata: " + data + b"\n\n")
+    assert (found.tool_use, found.unread) == (False, True)
+
+
+def test_text_and_keep_alive_events_of_a_window_answer_pass() -> None:
+    found = window_meter(
+        b": OPENROUTER PROCESSING\n\n",
+        b'event: content_block_start\ndata: {"type":"content_block_start","content_block":{"type":"text"}}\n\n',
+        b'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"text":"tool_use"}}\n\n',
+    )
+    assert (found.tool_use, found.unread) == (False, False)
+
+
+def test_a_json_window_answer_that_cannot_be_read_is_unread() -> None:
+    meter = UsageMeter(streaming=False, window=True)
+    meter.feed(b'{"content": [{"type": "tool_use"')
+    meter.finish()
+    assert meter.unread
+    other = UsageMeter(streaming=False)  # outside the window nothing depends on it
+    other.feed(b"{not json")
+    other.finish()
+    assert not other.unread
+
+
+def test_outside_the_window_only_the_usage_events_are_read() -> None:
+    meter = UsageMeter(streaming=True)
+    meter.feed(
+        b'event: content_block_start\ndata: {"type":"content_block_start","content_block":{"type":"tool_use"}}\n\n'
+    )
+    meter.feed(b"event: message_start\ndata: {not json\n\n")
+    assert (meter.tool_use, meter.unread) == (False, False)
 
 
 def test_an_unconfirmed_request_is_refused_again_once_the_compaction_ended(

@@ -28,10 +28,13 @@ when it passes. A change of the task's links sends the frame again (`agent_hub.c
 restore outcomes it writes the session row after the audit row of the base handler and takes no task lock. The action
 needs `session_id` as well.
 
-The facts of a conversation that no longer fits (ADR-064 section 1a): for `session.context_fact {fact}` - `overflow`,
-`compaction_started`, `compaction_finished` or `turn_failed`, carried by the runner from its guest - it stores the
-push's receive time in the session row's column of that fact (`FACT_COLUMNS`; the newest report wins, the audit rows
-keep every one). The decision is the hub's own, `agent_hub.sessions.overflow`. The action needs `session_id` too.
+The facts of a conversation that no longer fits (ADR-064 section 1a): for `session.context_fact {fact, at}` -
+`overflow`, `compaction_started`, `compaction_finished`, `turn_failed` or `turn_finished`, carried by the runner from
+its guest - it stores `at`, the time of the guest's record, in the session row's column of that fact (`FACT_COLUMNS`;
+a later report replaces an earlier one only when its time is not older, the audit rows keep every one), so the facts
+are ordered as the guest saw them, also when one push carries several; and the push's receive time in
+`context_fact_received_at`, from which the hub counts its grace. The decision is the hub's own,
+`agent_hub.sessions.overflow`. The action needs `session_id` too.
 """
 
 from __future__ import annotations
@@ -57,6 +60,7 @@ FACT_COLUMNS = {
     "compaction_started": "compaction_started_at",
     "compaction_finished": "compaction_finished_at",
     "turn_failed": "turn_failed_at",
+    "turn_finished": "turn_finished_at",
 }
 """The column of `hub.session` each fact of `session.context_fact` sets (`agent_hub.sessions.overflow`)."""
 OUTCOMES = {"session.context_restored": "restored", "session.context_fallback": "fallback"}
@@ -112,15 +116,17 @@ def pr_missing(item: ItemContext, body: AuditBody) -> None:
 
 
 def context_fact(item: ItemContext, body: AuditBody) -> None:
-    """Store a fact of the session's conversation with the push's receive time (module docstring)."""
+    """Store a fact of the session's conversation with the guest's time and the push's receive time (module
+    docstring)."""
     if body.action != CONTEXT_FACT:
         return
     if body.session_id is None:
         raise HubError("request_invalid")
     column = FACT_COLUMNS[body.detail["fact"]]  # the detail was checked against its schema (a closed list)
     item.connection.execute(
-        f"UPDATE hub.session SET {column} = %s WHERE id = %s",  # a column of the closed `FACT_COLUMNS`
-        (item.push.now, body.session_id),
+        # a column of the closed `FACT_COLUMNS`; an older report arriving late never replaces a newer one
+        f"UPDATE hub.session SET {column} = GREATEST({column}, %s), context_fact_received_at = %s WHERE id = %s",
+        (moment(body.detail["at"]), item.push.now, body.session_id),
     )
 
 

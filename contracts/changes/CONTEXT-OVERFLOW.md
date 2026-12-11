@@ -19,10 +19,10 @@ Producer: the guest; consumer: the runner (`src/agent_guest/contract_changes/CON
 Producer: the runner; consumer: the hub.
 
 - `outbox/objects.json#/$defs/body_audit` and `enums/outbox-audit-actions.json`, `enums/audit-actions.json`
-  (group `runner`), `audit/session.context_fact.json`: the action `session.context_fact {fact}`, `fact` one of
+  (group `runner`), `audit/session.context_fact.json`: the action `session.context_fact {fact, at}`, `fact` one of
   `overflow` (the guest error above), `compaction_started` / `compaction_finished` (a `session.hook` record of
-  `PreCompact` / `PostCompact`) and `turn_failed` (a `session.state idle` with `stop_error`). Never a message or
-  content. An older hub rejects that one item (`outbox.rejected`); nothing else changes. Fixtures:
+  `PreCompact` / `PostCompact`), `turn_failed` / `turn_finished` (a `session.state idle` with / without `stop_error`),
+  `at` the time of the guest's record, by which the hub orders the facts. Never a message or content. An older hub rejects that one item (`outbox.rejected`); nothing else changes. Fixtures:
   `fixtures/audit/session.context_fact/`, `fixtures/outbox/audit/{valid/context-fact,invalid/context-fact-message}`.
 
 ## Device API and reasons

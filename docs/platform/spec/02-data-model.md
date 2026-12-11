@@ -155,9 +155,10 @@ The hub serves `outcome` and `outcome_at` on every link row and counts a task's 
 `pr_open` = those whose `outcome` is NULL; contracts/changes/PR-LINKS.md); nothing of it is stored twice.
 
 The facts of a conversation that no longer fits (ADR-064 section 1a, hub migration
-`20261210234751_context_overflow_fallback`): `session.overflow_at`, `compaction_started_at`, `compaction_finished_at`
-and `turn_failed_at` (timestamptz, nullable) - the hub's receive time of the newest audit `session.context_fact` of
-each fact; the audit rows keep every report. `agent_hub.sessions.overflow` ends a session from them.
+`20261210234751_context_overflow_fallback`): `session.overflow_at`, `compaction_started_at`, `compaction_finished_at`,
+`turn_failed_at` and `turn_finished_at` (timestamptz, nullable) - the newest guest time (`at`) of each fact of the audit
+`session.context_fact`, and `context_fact_received_at`, the hub's receive time of the newest report; the audit rows
+keep every report. `agent_hub.sessions.overflow` ends a session from them.
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device

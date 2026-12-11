@@ -4131,7 +4131,7 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
             },
             "detail": {
-              "description": "detail of audit rows with action session.context_fact (ADR-064 section 1a): a fact of a session's conversation that the runner carries from its guest - overflow: the provider refused a model request because its prompt is too long for the model's context window; compaction_started / compaction_finished: the agent program began / finished compacting the conversation (its PreCompact / PostCompact hook); turn_failed: a turn ended failed (StopFailure). The hub ends and starts again a session whose conversation stays too long (agent_hub.sessions.overflow). Metadata only (02-data-model.md section 2.9): every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "description": "detail of audit rows with action session.context_fact (ADR-064 section 1a): a fact of a session's conversation that the runner carries from its guest - overflow: the provider refused a model request because its prompt is too long for the model's context window; compaction_started / compaction_finished: the agent program began / finished compacting the conversation (its PreCompact / PostCompact hook); turn_failed / turn_finished: a turn ended failed (StopFailure) / ended without a failure; at = the time of the guest's record, by which the hub orders the facts. The hub ends and starts again a session whose conversation stays too long (agent_hub.sessions.overflow). Metadata only (02-data-model.md section 2.9): every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
               "type": "object",
               "properties": {
                 "fact": {
@@ -4140,12 +4140,17 @@
                     "overflow",
                     "compaction_started",
                     "compaction_finished",
-                    "turn_failed"
+                    "turn_failed",
+                    "turn_finished"
                   ]
+                },
+                "at": {
+                  "$ref": "../common.json#/$defs/time"
                 }
               },
               "required": [
-                "fact"
+                "fact",
+                "at"
               ],
               "additionalProperties": false
             }

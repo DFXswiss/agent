@@ -269,8 +269,10 @@ class UsageMeter:
     tool_use: bool = False
     """The answer holds a content block that calls a tool (`_calls_a_tool`)."""
     unread: bool = False
-    """A part of the answer was too large to be read here (an event above `MAX_SSE_EVENT`, a JSON answer above
-    `MAX_USAGE_JSON`): what it held is unknown."""
+    """A part of the answer could not be read here (an event above `MAX_SSE_EVENT`, a JSON answer above
+    `MAX_USAGE_JSON`; for a window answer also data that does not parse): what it held is unknown."""
+    window: bool = False
+    """The answer of a window request (`Gateway._gate`): every event is read and checked for a tool call."""
     _buffer: bytearray = field(default_factory=bytearray)
     _skipping: bool = False
     _overflow: bool = False
@@ -299,25 +301,37 @@ class UsageMeter:
 
     def finish(self) -> None:
         if not self.streaming and not self._overflow:
-            with contextlib.suppress(ValueError):
+            try:
                 found = parse_json(bytes(self._buffer))
+            except ValueError:
+                # a window answer that cannot be read is not passed on (fail closed, `Gateway._window_answer`)
+                self.unread = self.unread or self.window
+            else:
                 self._message(found)
                 self.refusal = refusal_of(found)
                 self.overflow = overflow_of(found)
                 content = found.get("content") if isinstance(found, dict) else None
-                self.tool_use = isinstance(content, list) and any(map(_calls_a_tool, content))
+                self.tool_use = self.tool_use or (isinstance(content, list) and any(map(_calls_a_tool, content)))
         self._buffer.clear()
 
     def _event(self, raw: bytes) -> None:
-        if b"content_block_start" in raw and b"tool_use" in raw:
-            self.tool_use = self.tool_use or self._starts_a_tool(raw)
+        lines = [line[5:].lstrip(b" ") for line in raw.split(b"\n") if line.startswith(b"data:")]
+        if self.window:
+            # every event of a window answer is read, no byte filter (an escaped type would pass one), and an event
+            # whose data cannot be read is not passed on (fail closed, `Gateway._window_answer`); comment and
+            # keep-alive lines carry no data and are ignored
+            if lines:
+                self._window_event(b"\n".join(lines))
+            return
         if b"message_start" not in raw and b"message_delta" not in raw:
             return
-        data = b"\n".join(line[5:].lstrip(b" ") for line in raw.split(b"\n") if line.startswith(b"data:"))
         try:
-            event = parse_json(data)
+            event = parse_json(b"\n".join(lines))
         except ValueError:
             return
+        self._usage_event(event)
+
+    def _usage_event(self, event: object) -> None:
         if not isinstance(event, dict):
             return
         if event.get("type") == "message_start":
@@ -325,18 +339,24 @@ class UsageMeter:
         elif event.get("type") == "message_delta":
             self._usage(event.get("usage"))
 
-    @staticmethod
-    def _starts_a_tool(raw: bytes) -> bool:
-        """A ``content_block_start`` event whose block calls a tool; an event that cannot be read counts as one (it
-        named a tool call, and what it held is unknown)."""
-        data = b"\n".join(line[5:].lstrip(b" ") for line in raw.split(b"\n") if line.startswith(b"data:"))
+    def _window_event(self, data: bytes) -> None:
+        """One event of a window answer: the usage as for every answer, and whether it calls a tool - a
+        ``content_block_start`` whose block does, or a ``message_start`` whose message already holds such a block."""
         try:
             event = parse_json(data)
         except ValueError:
-            return True
-        if not isinstance(event, dict) or event.get("type") != "content_block_start":
-            return not isinstance(event, dict)
-        return _calls_a_tool(event.get("content_block"))
+            self.unread = True
+            return
+        if not isinstance(event, dict):
+            self.unread = True
+            return
+        self._usage_event(event)
+        if event.get("type") == "content_block_start" and _calls_a_tool(event.get("content_block")):
+            self.tool_use = True
+        message = event.get("message") if event.get("type") == "message_start" else None
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, list) and any(map(_calls_a_tool, content)):
+            self.tool_use = True
 
     def _message(self, message: object) -> None:
         if not isinstance(message, dict):
@@ -486,7 +506,7 @@ class Gateway:
             for name, value in upstream.getheaders():
                 if name.lower() not in RESPONSE_DROPPED:
                     headers[name] = f"{headers[name]}, {value}" if name in headers else value
-            meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"))
+            meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"), window=call.window)
             # The answer keeps the slot until it ended (``Gateway._finish``), also while the rest is read on.
             relay = self._relay(connection, upstream, call, credential=credential, meter=meter, slot=slot)
             if call.window:

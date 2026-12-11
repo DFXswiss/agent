@@ -31,9 +31,11 @@ def run(desk: Desk) -> int:
 
 
 def facts(desk: Desk, session: str, **times: datetime | None) -> None:
-    """Set the session's fact columns (`agent_hub.contexts.outbox.context_fact` stores them from the device)."""
+    """Set the session's fact columns with the guest's times, as `agent_hub.contexts.outbox.context_fact` stores them
+    from the device, and the hub's receive time of this report (now)."""
     for column, value in times.items():
         desk.execute(f"UPDATE hub.session SET {column} = %s WHERE id = %s", value, session)
+    desk.execute("UPDATE hub.session SET context_fact_received_at = %s WHERE id = %s", desk.hub.clock(), session)
 
 
 def too_long(desk: Desk) -> tuple[str, str, datetime]:
@@ -92,13 +94,32 @@ def test_a_conversation_that_stays_too_long_is_ended_and_started_again(desk: Des
 
 def test_a_compaction_that_started_gets_its_own_grace(desk: Desk) -> None:
     _task, first, at = too_long(desk)
-    facts(desk, first, compaction_started_at=at + timedelta(seconds=GRACE - 10))
-    desk.hub.clock.advance(GRACE + 1)
+    desk.hub.clock.advance(GRACE - 10)
+    facts(desk, first, compaction_started_at=at + timedelta(seconds=GRACE - 10))  # reaches the hub now
+    desk.hub.clock.advance(11)  # the grace after the failed turn passed, not after the compaction's start
     keep_online(desk)
     assert run(desk) == 0  # the compaction runs
     desk.hub.clock.advance(GRACE)
     keep_online(desk)
     assert run(desk) == 1  # it never finished
+
+
+def test_an_overflow_the_client_got_past_ends_nothing_later(desk: Desk) -> None:
+    """Review finding: an overflow, then a turn that finished (the agent program got past it without compacting, or a
+    `/clear`), then days later an unrelated failed turn (a rate limit): the old overflow ends nothing."""
+    _task, first, at = too_long(desk)
+    facts(desk, first, turn_finished_at=at + timedelta(seconds=30))
+    later = at + timedelta(days=2)
+    desk.hub.clock.advance(2 * 86400)
+    facts(desk, first, turn_failed_at=later)
+    desk.hub.clock.advance(GRACE + 1)
+    keep_online(desk)
+    assert run(desk) == 0
+    # a new overflow after that finished turn counts again
+    facts(desk, first, overflow_at=later + timedelta(seconds=1), turn_failed_at=later + timedelta(seconds=1))
+    desk.hub.clock.advance(GRACE + 1)
+    keep_online(desk)
+    assert run(desk) == 1
 
 
 @pytest.mark.parametrize(

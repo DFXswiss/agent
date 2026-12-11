@@ -64,8 +64,9 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
   `provider` field stays refused): OpenRouter otherwise may route to a provider that drops `tool_choice` silently.
   Section 1's reason holds unchanged, and it does not rest on the upstream alone: the gateway reads the answer of a
   window request to its end before anything of it reaches Claude Code and passes it on only when it holds no content
-  block that calls a tool (`tool_use`, `server_tool_use`, `mcp_tool_use`) and every part of it could be read (an event
-  above 1 MiB or an answer above 16 MiB is not passed on); otherwise `502` and `turn_unconfirmed` (fail closed). So a
+  block that calls a tool (`tool_use`, `server_tool_use`, `mcp_tool_use`, in a `content_block_start` or already in
+  `message_start`; every event is parsed, no byte filter) and every part of it could be read (an event or a JSON
+  answer that does not parse, an event above 1 MiB or an answer above 16 MiB is not passed on); otherwise `502` and `turn_unconfirmed` (fail closed). So a
   prompt the platform did not confirm still never makes the agent act - also when an upstream ignores `tool_choice` -
   and opening the window by a forged `PreCompact` hook (only the session's own agent holds its token) gains nothing
   more than text. The limit: such an answer reaches Claude Code only once it is complete (no streaming in the window),
@@ -77,12 +78,16 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
   `guest.error context_overflow` for a provider answer that says the prompt exceeds the context window (section 5;
   the wordings of the Anthropic API and the subscriptions, "prompt is too long", "exceed context limit", and of
   OpenRouter, "maximum context length is"); the hooks journal `PreCompact`, `PostCompact` and the turn's
-  `StopFailure`. The runner carries these facts as the audit `session.context_fact {fact}` (`overflow`,
-  `compaction_started`, `compaction_finished`, `turn_failed`); the hub stores their receive times on the session row.
+  `StopFailure` (or `Stop`). The runner carries these facts as the audit `session.context_fact {fact, at}` (`overflow`,
+  `compaction_started`, `compaction_finished`, `turn_failed`, `turn_finished`; `at` the time of the guest's record);
+  the hub stores each fact's guest time on the session row - so the facts keep the guest's order, also when one push
+  carries several, and a late report of an older time never replaces a newer one - and its own receive time of the
+  newest report.
 - The hub decides (`agent_hub.sessions.overflow`, job every 30 s): a session that is `idle`, had a failed turn at or
-  after its newest overflow and no compaction that finished after that overflow, and got no fact for 600 s since that
-  turn or a compaction started after it, is ended `failed` with the reason `context_overflow` (actor the hub, its device
-  told to reconcile). The grace lets the client compact after the failed turn, which it does: a compaction that
+  after its newest overflow, no compaction and no turn without a failure that finished after that overflow (the client
+  got past it, so a later unrelated failure such as a rate limit days later ends nothing), and from which no fact
+  reached the hub for 600 s by the hub's clock, is ended `failed` with the reason `context_overflow` (actor the hub, its
+  device told to reconcile). The grace lets the client compact after the failed turn, which it does: a compaction that
   finishes in time leaves the session alone. `context_overflow` is a cause of the automatic attempt (ADR-371), which
   repeats the failed turn's instruction, and no main session is offered a checkpoint of such a session: the device
   state names `context_refused {object_id, reason: "context_overflow", sessions}`, `sessions` the task's sessions that

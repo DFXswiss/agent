@@ -1,10 +1,11 @@
 -- 20261210234751_context_overflow_fallback: Admit the context fallback reason context_overflow (ADR-064 section 1a).
 -- requires: 0101_session_model_binding
 --
--- The session row keeps the newest time of each fact of its conversation the runner reports (audit
+-- The session row keeps the newest guest time of each fact of its conversation the runner reports (audit
 -- `session.context_fact`, `agent_hub.contexts.outbox`): the provider refused a request as too long (`overflow_at`),
--- a compaction started or finished (`compaction_started_at`, `compaction_finished_at`), a turn failed
--- (`turn_failed_at`). The hub ends and starts again a session whose conversation stays too long from them
+-- a compaction started or finished (`compaction_started_at`, `compaction_finished_at`), a turn failed or finished
+-- (`turn_failed_at`, `turn_finished_at`), and the hub's receive time of the newest report
+-- (`context_fact_received_at`). The hub ends and starts again a session whose conversation stays too long from them
 -- (`agent_hub.sessions.overflow`).
 --
 -- A main session whose conversation no longer fit the model's context window, even after compaction, fails
@@ -17,7 +18,9 @@ ALTER TABLE hub.session
   ADD COLUMN overflow_at timestamptz,
   ADD COLUMN compaction_started_at timestamptz,
   ADD COLUMN compaction_finished_at timestamptz,
-  ADD COLUMN turn_failed_at timestamptz;
+  ADD COLUMN turn_failed_at timestamptz,
+  ADD COLUMN turn_finished_at timestamptz,
+  ADD COLUMN context_fact_received_at timestamptz;
 
 ALTER TABLE hub.session DROP CONSTRAINT session_context_reason_check;
 ALTER TABLE hub.session ADD CONSTRAINT session_context_reason_check CHECK (context_reason IN (

@@ -295,6 +295,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'runner.operator_github_users',
   'runner.task_wiped',
   'session.agent_starting',
+  'session.context_fact',
   'session.context_fallback',
   'session.context_refused',
   'session.context_restored',

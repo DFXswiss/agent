@@ -2327,6 +2327,26 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["from_access", "to_access", "from_model", "to_model", "cause", "until"],
     },
     "session.orchestrator": {"properties": {}, "required": []},
+    "session.context_fact": {
+        "properties": {
+            "fact": [
+                {
+                    "type": "string",
+                    "enum": ["overflow", "compaction_started", "compaction_finished", "turn_failed", "turn_finished"],
+                }
+            ],
+            "at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["fact", "at"],
+    },
     "session.pr_missing": {
         "properties": {
             "since": [

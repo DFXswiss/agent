@@ -188,6 +188,7 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
             "usage",
             "audit",  # provider outside allow-list
             "session_transition",  # idle
+            "audit",  # session.context_fact turn_finished (the ID update after it is no turn end)
         ]
         audits = await found.of_kind("audit")
         assert audits[0] == {
@@ -683,8 +684,15 @@ def test_the_facts_of_a_conversation_that_no_longer_fits_reach_the_hub(rig: Rig)
         await consume(found, reader)
         assert reader.skipped == 0, found.lines
         audits = await found.of_kind("audit")
-        facts = [item["detail"]["fact"] for item in audits if item["action"] == "session.context_fact"]
-        assert facts == ["overflow", "turn_failed", "compaction_started", "compaction_finished"]
+        facts = [item["detail"] for item in audits if item["action"] == "session.context_fact"]
+        assert [found["fact"] for found in facts] == [
+            "overflow",
+            "turn_failed",
+            "compaction_started",
+            "compaction_finished",
+        ]
+        times = {record.ts for record in found.guest.records}
+        assert {found["at"] for found in facts} <= times  # the guest's record time: the hub orders the facts by it
         assert {(item["session_id"], item["target_id"], item["result"]) for item in audits} == {(sid, sid, "ok")}
         assert (await found.stored(sid)).state == "idle"  # the runner ends nothing
         assert (await found.transitions(sid))[-1] == ("idle", None)
@@ -692,7 +700,9 @@ def test_the_facts_of_a_conversation_that_no_longer_fits_reach_the_hub(rig: Rig)
     run(rig, body)
 
 
-def test_a_normal_turn_end_is_no_fact(rig: Rig) -> None:
+def test_a_normal_turn_end_is_the_fact_turn_finished(rig: Rig) -> None:
+    """A turn that ends without an error tells the hub that the session got past an earlier overflow."""
+
     async def body(env: Any) -> None:
         found, reader = await started(env)
         sid = session_id()
@@ -700,7 +710,9 @@ def test_a_normal_turn_end_is_no_fact(rig: Rig) -> None:
         found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
         found.guest.emit(sid, "session.state", state("idle"))
         await consume(found, reader)
-        assert [item for item in await found.of_kind("audit") if item["action"] == "session.context_fact"] == []
+        facts = [item["detail"] for item in await found.of_kind("audit") if item["action"] == "session.context_fact"]
+        assert [fact["fact"] for fact in facts] == ["turn_finished"]
+        assert facts[0]["at"] in {record.ts for record in found.guest.records}
 
     run(rig, body)
 
