@@ -405,11 +405,11 @@ def test_the_use_per_person_across_subscriptions(meter: Meter) -> None:
     _use(meter, shared, reader, orgs=[meter.desk.org])
     assert meter.quota(writer.id, window("five_hour", 40, meter.time(3 * 3600))) == ("ok", None)
     assert _reading(meter, reader, shared, window("five_hour", 60, meter.time(2 * 3600))) == ("ok", None)
-    agent, first, second, third = new_id(), new_id(), new_id(), new_id()
+    agent, first, second = new_id(), new_id(), new_id()
     _row(meter, primary, writer, user=writer.id, session=first, tokens=300)
     _row(meter, primary, writer, user=agent, session=second, tokens=100)
     _row(meter, shared, reader, user=writer.id, session=first, tokens=100)  # the same session on the other one
-    _row(meter, shared, reader, user=reader.id, session=third, tokens=100)
+    _row(meter, shared, reader, user=reader.id, session=first, tokens=100)  # and a second person in that session
     answer = _usage(writer, "period=five_hour")
     people = answer["people"]
     assert [p["user_id"] for p in people] == [writer.id, reader.id, agent]
@@ -436,7 +436,8 @@ def test_the_use_per_person_across_subscriptions(meter: Meter) -> None:
         "cache_read_tokens": 0,
         "cache_write_tokens": 0,
         "tokens": 600,
-        "sessions": 3,
+        # two sessions: the one of the writer and the reader on both subscriptions, and the agent's
+        "sessions": 2,
         "quota_percent": pytest.approx(100.0),
     }
     # the week has no measured window: no consumption, the most tokens first, then the user ID
@@ -450,9 +451,9 @@ def test_the_use_per_person_across_subscriptions(meter: Meter) -> None:
     since = meter.time(-86400)
     assert _usage(writer, f"period=range&since={since}")["people_total"]["quota_percent"] is None
     # the filter of a session keeps only the people of its use and changes no figure
-    narrowed = _usage(writer, f"period=five_hour&session={third}")
+    narrowed = _usage(writer, f"period=five_hour&session={second}")
     assert [(p["user_id"], p["tokens"], p["quota_percent"]) for p in narrowed["people"]] == [
-        (reader.id, 100, pytest.approx(30.0))
+        (agent, 100, pytest.approx(10.0))
     ]
     # the reader owns the shared one and never used the writer's: both people of the shared one with equal figures (by
     # user ID), not the writer's agent
@@ -486,8 +487,10 @@ def test_people_of_without_use_and_without_consumption() -> None:
 
 def test_people_of_orders_the_unmeasured_last() -> None:
     """A person with a measured window comes before one without, even with fewer tokens; a person's subscription
-    without a measured window comes after the measured ones."""
+    without a measured window comes after the measured ones; people of equal figures by user ID."""
     a, b = "0193000a-0000-7000-8000-00000000000a", "0193000b-0000-7000-8000-00000000000b"
+    c, d = "0193000c-0000-7000-8000-00000000000c", "0193000d-0000-7000-8000-00000000000d"
+    e = "0193000e-0000-7000-8000-00000000000e"
     s1, s2 = "01930051-0000-7000-8000-000000000051", "01930052-0000-7000-8000-000000000052"
 
     def person(user: str, tokens: int, estimated: float | None) -> dict[str, Any]:
@@ -501,14 +504,19 @@ def test_people_of_orders_the_unmeasured_last() -> None:
         }
 
     entries = [
-        {"subscription_id": s2, "people": [person(a, 900, None)]},
+        {
+            "subscription_id": s2,
+            "people": [person(a, 900, None), person(e, 900, None), person(d, 900, None), person(c, 9000, None)],
+        },
         {"subscription_id": s1, "people": [person(b, 10, 5.0), person(a, 5, 1.0)]},
     ]
     people, total = usage.people_of(entries, {})
-    assert [p["user_id"] for p in people] == [b, a]
-    assert [p["quota_percent"] for p in people] == [5.0, 1.0]
+    # c, d and e used only the unmeasured subscription: after everybody measured, by tokens, then by user ID
+    assert [p["user_id"] for p in people] == [b, a, c, d, e]
+    assert [p["quota_percent"] for p in people] == [5.0, 1.0, None, None, None]
+    assert [p["quota_share"] for p in people] == [5 / 6, 1 / 6, None, None, None]
     assert [s["subscription_id"] for s in people[1]["subscriptions"]] == [s1, s2]
-    assert [p["sessions"] for p in people] == [0, 0]
+    assert [p["sessions"] for p in people] == [0] * 5
     assert total["quota_percent"] == 6.0
 
 
