@@ -229,7 +229,7 @@ def test_an_overflowed_child_is_ended_without_an_attempt(desk: Desk) -> None:
 def test_a_main_session_without_a_next_attempt_is_ended(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The task used up its automatic attempts (`recovery.planned` plans none): the session is still ended
     `context_overflow`, no new session starts, and the task's state is derived from its sessions."""
-    task, first, _at = too_long(desk)
+    task, _first, _at = too_long(desk)
     monkeypatch.setattr(recovery, "attempt_number", lambda *_a: recovery.MAX_ATTEMPTS + 1)
     desk.hub.clock.advance(GRACE + 1)
     keep_online(desk)
