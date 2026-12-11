@@ -349,6 +349,10 @@ def test_an_unknown_outcome_is_handed_over_again_with_the_same_id(
         assert len(set(delivery.env.prompt_ids)) == 1  # every hand-over of the update carried the same ID
         assert rig.bot.sent == []
         assert "deliver_unknown owner=" in rig.env.log()
+        held = f"held owner={ALICE} update_id=1 session_id={MAIN} attempt="
+        for attempt, reason in ((1, "deliver_unknown"), (2, "guest_unavailable"), (3, "deliver_unknown")):
+            assert f"{held}{attempt} reason={reason}\n" in rig.env.log()
+        assert f"{held}4 reason=deliver_error\n" in rig.env.log()
         # unknown outcomes until `MAX_HOLDS`: "may not have arrived", `uncertain`
         monkeypatch.setattr(inbound, "MAX_HOLDS", 2)
         rig.bot.updates = [message(2, "text 2")]
@@ -358,6 +362,10 @@ def test_an_unknown_outcome_is_handed_over_again_with_the_same_id(
         assert (await updates(rig))[2][0] == store.UNCERTAIN
         assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
         assert "error=ValueError" in rig.env.log()
+        # the last pass of `_hold` names its reason on the `uncertain` line
+        assert f"uncertain owner={ALICE} update_id=2 session_id={MAIN} attempts=2 reason=guest_unavailable" in (
+            rig.env.log()
+        )
         # `request_invalid`: "not delivered" at once
         rig.bot.updates = [message(3, "text 3")]
         delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid")]
@@ -855,6 +863,7 @@ def test_a_fixed_text_is_not_tried_while_the_bot_is_paused(store_dsn: str, monke
             assert await inbound.handle(rig.context, current, found, client, media(1, "sticker")) == inbound.SETTLED
         assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY)]
         assert (await updates(rig))[1][0] == store.ANSWERED
+        assert "held owner=" not in rig.env.log()  # a text-only answer is no held message of the person
 
     run(store_dsn, monkeypatch, body)
 
@@ -1050,7 +1059,9 @@ def test_a_settle_is_logged_only_once_it_is_sent_and_never_as_not_delivered_afte
         assert await poll(rig) == 0.0
         assert rig.bot.sent[-1] == (CHAT, texts.MAY_NOT_HAVE_ARRIVED)
         assert rig.env.log().count("not_delivered owner=") == 1
-        assert f"uncertain owner={ALICE} update_id=2" in rig.env.log()
+        assert f"uncertain owner={ALICE} update_id=2 session_id={MAIN} attempts=2 reason=guest_request_invalid" in (
+            rig.env.log()
+        )
         # `request_invalid` alone: "not delivered", logged with the guest's code
         rig.bot.updates = [message(3, "refused")]
         delivery.env.failures = [GuestRefused("orchestrator", 400, "request_invalid")]
@@ -1080,6 +1091,25 @@ def test_a_text_to_an_ended_session_logs_its_not_running_settle(
         assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
         assert rig.bot.replies == [{"message_id": 1, "allow_sending_without_reply": True}]
         line = f"not_running owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason=session_stopped"
+        assert line in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_text_after_the_pairing_was_revoked_logs_its_not_running_settle(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The orchestrator's pairing ended while its session goes on: "not running", logged `pairing_revoked`."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        async with rig.env.pool.connection() as conn:
+            assert await orchestrator_store.ended(conn, MAIN, pairing_of(MAIN))
+        guest(rig, monkeypatch)
+        rig.bot.updates = [message(1, "anyone?")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.NOT_RUNNING)]
+        line = f"not_running owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason=pairing_revoked"
         assert line in rig.env.log()
 
     run(store_dsn, monkeypatch, body)

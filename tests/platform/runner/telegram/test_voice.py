@@ -227,6 +227,34 @@ def test_a_voice_message_over_a_bound_telegram_names_is_answered_before_any_down
         assert "getFile" not in rig.bot.calls
         assert delivery.env.voices == []
         assert (await updates(rig))[1][0] == store.ANSWERED
+        assert f"answered owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason=too_long_or_large" in (
+            rig.env.log()
+        )
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_download_that_fails_for_now_then_for_good_logs_its_not_fetched_settle(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A voice message whose download fails for now (a server error) and then for good (`404`): held, then "could not
+    be fetched" as a reply to it, and the settle is logged with the download's kind."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        rig.bot.scripted["download"] = [httpx.Response(502, content=b"bad gateway"), httpx.Response(404)]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) > 0
+        rig.env.clock.now += inbound.VOICE_HOLD_S
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.NOT_FETCHED)]
+        assert rig.bot.replies == [{"message_id": 1, "allow_sending_without_reply": True}]
+        settled = [line for line in rig.env.log().splitlines() if "not_fetched owner=" in line]
+        assert len(settled) == 1
+        assert settled[0].startswith(f"runner.telegram not_fetched owner={ALICE} update_id=1 session_id={MAIN}")
+        assert " reason=download_" in settled[0]
 
     run(store_dsn, monkeypatch, body)
 
@@ -542,6 +570,7 @@ def test_a_pass_in_the_bots_pause_neither_downloads_nor_counts(store_dsn: str, m
         assert ("getFile" in rig.bot.calls, delivery.env.voices) == (False, [])
         found = await rig.rows("SELECT state, attempts FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 0)]
+        assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 reason=bot_paused" in rig.env.log()
         paused[0] = False
         rig.env.clock.now += bridge.HOLD_S
         assert await poll(rig) == 0.0
@@ -997,21 +1026,25 @@ def test_a_text_after_a_hand_over_kept_for_the_pause_is_owed_without_a_new_hand_
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
         (owed,) = inbound._voice_waits(rig.context).values()
         assert owed.owed == text
-        settle = f"answered owner={ALICE} update_id=1 session_id={MAIN} attempts="
+        word, reason = (
+            ("answered", "guest_request_invalid_untranscribable")
+            if failure.error == "request_invalid"
+            else ("not_running", "guest_state_conflict_not_orchestrator")
+        )
+        settle = f"{word} owner={ALICE} update_id=1 session_id={MAIN} attempts="
         assert settle not in rig.env.log()  # kept for the pause: not settled yet
+        # Telegram refused the text for the pause (`429`): its hold is logged
+        assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 reason=bot_paused" in rig.env.log()
         rig.env.clock.now += 3
         assert await poll(rig) == 0.0
         assert rig.bot.sent == [(CHAT, text)]
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
         assert (await updates(rig))[1][0] == store.ANSWERED
         assert inbound._voice_waits(rig.context) == {}
-        # the settle of the guest's refusal is logged once its owed text went (`NOT_RUNNING` settles without a wait)
+        # the settle of the guest's refusal is logged once, after its owed text went
         logged = [line for line in rig.env.log().splitlines() if settle in line]
-        if failure.error == "request_invalid":
-            assert len(logged) == 1
-            assert logged[0].endswith("reason=guest_request_invalid_untranscribable")
-        else:
-            assert logged == []
+        assert len(logged) == 1
+        assert logged[0].endswith(f"reason={reason}")
 
     run(store_dsn, monkeypatch, body)
 

@@ -788,10 +788,15 @@ async def _prompt(item: _Item) -> bool:
 async def _older_guest(item: _Item) -> bool:
     """A running guest without the change the update needs (an older golden): a text or a voice message is kept, a file
     gets the fixed text of ADR-835 once per album, as before ADR-908 ("may not have arrived" after an unknown outcome
-    of a hand-over to a guest that had it)."""
+    of a hand-over to a guest that had it). Each is logged with the reason `older_guest`."""
     if item.verdict.file is None:
         return await _hold(item, reason="older_guest")
-    return await (_uncertain(item, "older_guest") if item.unknown else _once_per_album(item, texts.FILES_NOT_YET))
+    if item.unknown:
+        return await _uncertain(item, "older_guest")
+    settled = await _once_per_album(item, texts.FILES_NOT_YET)
+    if settled:
+        _settled_line(item, "answered", "older_guest")
+    return settled
 
 
 def _change(verdict: Verdict) -> guest_features.Change:
@@ -941,23 +946,25 @@ async def _audio(item: _Item, voice: media.Voice | media.File) -> bytes | bool:
     which a download that failed in the last pass (a server error, a `429`, `unreachable`) gets `texts.NOT_FETCHED`. A
     failed download hands nothing over, so it keeps the count of `TRANSCRIBER_UNAVAILABLE` answers in a row the wait
     carries (`_unavailable`) - `unreachable` as a server error or a `429`. A fixed text kept for the bot's pause is owed
-    (`_voice_text`): no new download for it."""
+    (`_voice_text`): no new download for it. Every settle here is logged with the download's reason
+    (`download_too_large`, `download_file_unavailable`, `download_<kind>`)."""
     too_large, not_fetched = _fetch_texts(item)
     label = "voice_download_failed" if item.verdict.voice is not None else "file_download_failed"
     try:
         return await media.fetch(item.client, voice)
     except FileTooLarge:
-        return await _voice_text(item, too_large)
+        return await _voice_text(item, too_large, reason="download_too_large")
     except FileUnavailable:  # Telegram names no file to download: asking again gives the same answer
         log_line(item.context, f"{label} owner={item.owner} kind=file_unavailable")
-        return await _voice_text(item, not_fetched)
+        return await _voice_text(item, not_fetched, reason="download_file_unavailable")
     except TelegramError as error:
         if error.kind == "unauthorized":
             raise Revoked from None
         log_line(item.context, f"{label} owner={item.owner} kind={error.kind}")
         if error.kind == "bad_request" or error.status == NOT_FOUND:
             too_big = TOO_BIG in (error.description or "").lower()
-            return await _voice_text(item, too_large if too_big else not_fetched)
+            text = too_large if too_big else not_fetched
+            return await _voice_text(item, text, reason="download_too_large" if too_big else f"download_{error.kind}")
         former = _voice_waits(item.context).get(_voice_key(item))
         failed = former.unavailable if former is not None else 0  # handed nothing over: the count in a row goes on
         return await _hold_voice(
@@ -1293,7 +1300,7 @@ async def _voice_prompt(item: _Item, early: str | None) -> bool:
     what Telegram names (`media.too_long_or_large`, `media.file_too_large`), None when it may be downloaded; a picture
     or a file (ADR-908) takes this path as well."""
     if early is not None:
-        return await _final(item, early)
+        return await _final(item, early, "too_long_or_large")
     waiting = _voice_waits(item.context).get(_voice_key(item))
     if waiting is not None and waiting.owed is not None:
         return await _voice_text(item, waiting.owed, unknown=waiting.unknown, reason=waiting.reason)

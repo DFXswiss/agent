@@ -270,6 +270,9 @@ def test_an_older_golden_gets_not_yet_and_one_that_may_have_it_may_not_have_arri
         assert await poll(rig) == 0.0
         assert rig.bot.sent[1:] == [(CHAT, texts.FILES_NOT_YET)]
         assert rig.bot.calls.count("download") == 1
+        log = rig.env.log()
+        assert f"uncertain owner={ALICE} update_id=1 session_id={MAIN} attempts=2 reason=older_guest" in log
+        assert f"answered owner={ALICE} update_id=2 session_id={MAIN} attempts=1 reason=older_guest" in log
 
     run(store_dsn, monkeypatch, body)
 
