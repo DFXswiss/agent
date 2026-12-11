@@ -7,6 +7,8 @@ Red on the old state: no record, no route, no field of the watch - a person merg
 from __future__ import annotations
 
 import logging
+import secrets
+import uuid
 from typing import Any
 
 import psycopg
@@ -14,6 +16,7 @@ import pytest
 
 from agent_hub.automerge import metrics, store
 from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_watch import answer, item, links, report, scene, watched
@@ -525,8 +528,160 @@ def test_a_person_setting_ends_an_open_attempt(checkpoints: Checkpoints) -> None
     ready(checkpoints)
     ordered(checkpoints)
     status, body = setting(checkpoints, "off")
-    assert (status, body["state"], body["effective"]) == (200, "waiting", False)
+    assert (status, body["state"], body["reason"], body["effective"]) == (200, None, None, False)
     assert assignment(checkpoints) is None
+    assert checkpoints.outbox.desk.rows("SELECT state, attempt FROM hub.auto_merge_state") == [("waiting", None)]
+
+
+def test_a_refusal_stays_shown_until_new_facts_and_a_persons_setting_decides_afresh(checkpoints: Checkpoints) -> None:
+    """After a refusal, a report in between that was unread or missed a condition does not leave its reason shown once
+    the refused facts are reported again; a person's setting clears the refusal of the head (the hub decides afresh)."""
+    desk = checkpoints.outbox.desk
+    ready(checkpoints)
+    first = ordered(checkpoints)
+    refused = merge_item(facts(), outcome(first, "refused", "rights_denied"))
+    assert decided(checkpoints, refused) == [{"state": "waiting", "reason": "refused", "attempt": None}]
+    assert decided(checkpoints, merge_item(None)) == [{"state": "waiting", "reason": "unread", "attempt": None}]
+    assert decided(checkpoints, merge_item(facts(guard="pending"))) == [
+        {"state": "waiting", "reason": "guard", "attempt": None}
+    ]
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "waiting", "reason": "refused", "attempt": None}]
+    assert (shown(checkpoints)["reason"], shown(checkpoints)["refusals"]) == ("refused", 1)
+    # the same setting again: the person decided again, the refusal of the head is cleared and audited
+    status, body = setting(checkpoints, "on")
+    assert (status, body["state"], body["reason"], body["refusals"], body["effective"]) == (
+        200,
+        "waiting",
+        None,
+        0,
+        True,
+    )
+    assert len(audit_rows(desk, store.AUDIT_SETTING)) == 2
+    assert desk.rows("SELECT facts_key, refusals FROM hub.auto_merge_state") == [(None, 0)]
+    again = ordered(checkpoints)  # the same facts are ordered again
+    assert again["id"] != first["id"]
+    # an outdated attempt clears the facts but keeps the refusals: a person's setting clears them too
+    second = decided(checkpoints, merge_item(facts(), outcome(again, "refused", "timeout")))
+    assert second == [{"state": "waiting", "reason": "refused", "attempt": None}]
+    third = ordered(checkpoints, OTHER_FACTS)
+    decided(checkpoints, merge_item(facts(guard="pending", facts_key=THIRD_FACTS), outcome(third, "outdated")))
+    assert desk.rows("SELECT state, facts_key, refusals FROM hub.auto_merge_state") == [("waiting", None, 1)]
+    assert setting(checkpoints, "on")[1]["refusals"] == 0
+    # a plain waiting link: the same setting changes nothing
+    assert len(audit_rows(desk, store.AUDIT_SETTING)) == 3
+    assert setting(checkpoints, "on")[0] == 200
+    assert len(audit_rows(desk, store.AUDIT_SETTING)) == 3
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (None, False),
+        (store.State("waiting"), False),
+        (store.State("waiting", "guard", HEAD), False),
+        (store.State("waiting", "refused", HEAD, FACTS, refusals=1), True),
+        (store.State("waiting", "unread", HEAD, FACTS, refusals=1), True),
+        (store.State("waiting", "outdated", HEAD, None, refusals=2), True),
+        (store.State("waiting", "refused", HEAD, FACTS, refusals=0), True),
+        (store.State("merging", None, HEAD, FACTS, uuid.UUID(uuid7())), True),
+        (store.State("stopped", "stopped", HEAD, FACTS, refusals=3), True),
+        (store.State("merged", None, HEAD, FACTS), False),
+    ],
+)
+def test_what_a_persons_setting_restarts(state: Any, expected: bool) -> None:
+    assert store.restarts(state) is expected
+
+
+def session_agent(checkpoints: Checkpoints, session: str) -> Any:
+    """A client of an agent of the writer whose pairing belongs to `session` (a session, ADR-082 section 6)."""
+    hub = checkpoints.outbox.hub
+    agent = stored_agent(hub, uuid.UUID(checkpoints.scene.writer.id))
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        session,
+        checkpoints.outbox.device.id,
+        secrets.token_bytes(64),
+        agent.agent_id,
+    )
+    return agent.client(hub)
+
+
+def test_a_session_may_only_switch_a_link_off(checkpoints: Checkpoints) -> None:
+    """ADR-695 section 1: a person sets on, off or inherit with conditions; an agent of a session only `off`, without
+    conditions, and it restarts nothing the hub ended."""
+    desk = checkpoints.outbox.desk
+    _task, session, _identity = ready(checkpoints)
+    conditions = {"github_approvals": 1, "checks": ["e2e"], "quiet_minutes": 5}
+    for value in ("inherit", "off", "on"):
+        status, body = setting(checkpoints, value, conditions)
+        assert (status, body["setting"], body["conditions"]) == (200, value, conditions)
+    agent = session_agent(checkpoints, session)
+    path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links/1/{TAG}/auto-merge"
+    for refused in (
+        {"setting": "on"},
+        {"setting": "inherit"},
+        {"setting": "on", "conditions": conditions},
+        {"setting": "off", "conditions": {}},
+        {"setting": "off", "conditions": {"quiet_minutes": 0}},
+    ):
+        assert error(agent.put(path, json=refused)) == (403, {"error": "mode_needs_instruction"}), refused
+    assert (shown(checkpoints)["setting"], shown(checkpoints)["conditions"]) == ("on", conditions)
+    assert len(audit_rows(desk, store.AUDIT_SETTING)) == 4
+    # a stopped link: the session's `off` keeps the hub's record (only a person starts it afresh)
+    desk.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, refusals, updated_at)"
+        " VALUES (%s, 1, %s, 'stopped', 'stopped', 3, now())",
+        checkpoints.scene.wg,
+        TAG,
+    )
+    status, body = error(agent.put(path, json={"setting": "off"}))
+    assert (status, body["setting"], body["conditions"], body["state"], body["effective"]) == (
+        200,
+        "off",
+        conditions,
+        None,
+        False,
+    )
+    assert desk.rows("SELECT state, refusals FROM hub.auto_merge_state") == [("stopped", 3)]
+    rows = audit_rows(desk, store.AUDIT_SETTING)
+    assert (len(rows), rows[-1][3]["setting"]) == (5, "off")
+    # off again changes nothing; a link that does not exist is not found for a session either
+    assert error(agent.put(path, json={"setting": "off"}))[0] == 200
+    assert len(audit_rows(desk, store.AUDIT_SETTING)) == 5
+    other = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links/1/{OTHER}/auto-merge"
+    assert error(agent.put(other, json={"setting": "on"})) == (404, {"error": "not_found"})
+    # the person sets it again: started afresh
+    status, body = setting(checkpoints, "on")
+    assert (status, body["state"], body["refusals"], body["effective"]) == (200, "waiting", 0, True)
+
+
+def test_a_link_nothing_wants_shows_no_old_state_and_a_merge_stays_shown(checkpoints: Checkpoints) -> None:
+    task, _session, _identity = ready(checkpoints)
+    first = ordered(checkpoints)
+    decided(checkpoints, merge_item(facts(), outcome(first, "refused", "rights_denied")))
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("waiting", "refused")
+    # inherit while the task's mode is off: nothing wants it
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == (None, None)
+    mode(checkpoints, task)
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("waiting", None)
+    merged = ordered(checkpoints)
+    found = decided(checkpoints, item("merged", auto_merge={"facts": None, "attempt": outcome(merged, "merged")}))
+    assert found == [{"state": "merged", "reason": None, "attempt": None}]
+    # merged stays shown also when nothing wants it any more
+    assert setting(checkpoints, "off")[1]["state"] == "merged"
+    assert shown(checkpoints)["state"] == "merged"
+    # a report on a link nothing wants: no reason, the merge still shown
+    assert decided(checkpoints, merge_item(facts())) == [{"state": "merged", "reason": None, "attempt": None}]
+
+
+def test_a_closed_task_shows_no_old_state(checkpoints: Checkpoints) -> None:
+    task, _session, _identity = ready(checkpoints)
+    decided(checkpoints, merge_item(facts(guard="pending")))
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("waiting", "guard")
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == (None, None)
 
 
 def test_an_outdated_attempt_is_decided_again_on_the_same_report(checkpoints: Checkpoints) -> None:

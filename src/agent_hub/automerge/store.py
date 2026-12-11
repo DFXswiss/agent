@@ -23,7 +23,9 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   nothing: the assignment carries the attempt until the device reports it.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
   candidate (`effective`), and the state with its reason: a link the setting or the mode wants that the workgroup
-  switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`.
+  switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`; a link nothing
+  wants any more (setting `off`, `inherit` with the mode off, or its task closed) shows state and reason null - only
+  `merged` stays shown.
 - **Audit and metric.** `workgroup.auto_merge` and `pr.auto_merge_setting` for the person's changes (the same values
   again change nothing and audit nothing); `pr.auto_merge` for every order and outcome with the flags the hub decided on
   (never a key). The caller counts the events after the commit (`metrics.count`, `agent_auto_merge_total{result}`).
@@ -262,7 +264,9 @@ def view(link: Link) -> dict[str, Any]:
         "state": None if state is None else state.state,
         "reason": None if state is None else state.reason,
     }
-    if link.candidate:
+    if not (link.wanted and link.task_open) and (state is None or state.state != MERGED):
+        shown = {"state": None, "reason": None}  # nothing wants it any more: no old state, only a merge stays shown
+    elif link.candidate:
         shown = {"state": WAITING, "reason": "unread"} if state is None else shown
     elif link.wanted and link.blocker is not None and link.task_open and not link.ended and not link.done:
         shown = {"state": WAITING, "reason": link.blocker}
@@ -391,7 +395,9 @@ def _facts(decision: Decision, link: Link, facts: Facts | None, now: datetime) -
         decision.state = replace(state, state=WAITING, reason=missing)
         return
     if state.facts_key == facts.facts_key:
-        decision.state = replace(state, state=WAITING)  # refused on these facts: wait for new ones
+        # refused on these facts: wait for new ones, and say so - also after a report in between that was unread or
+        # missed a condition (its reason would stay shown although every condition holds now)
+        decision.state = replace(state, state=WAITING, reason="refused")
         return
     attempt = UUID(uuid7(int(now.timestamp() * 1000)))
     decision.state = replace(state, state=MERGING, reason=None, facts_key=facts.facts_key, attempt=attempt)
@@ -542,6 +548,15 @@ def set_release(
     return _release(connection, wg)
 
 
+def restarts(state: State | None) -> bool:
+    """A person's setting starts the link afresh (`set_link`): stopped, an open attempt, or a refusal of the current
+    head (refusals counted, or the facts of a refused attempt kept: a waiting link keeps `facts_key` only after a
+    refusal, `_outcome`); a merged link stays merged."""
+    if state is None or state.state == MERGED:
+        return False
+    return state.state != WAITING or state.refusals > 0 or state.facts_key is not None
+
+
 def set_link(
     connection: Connection,
     user: UUID,
@@ -552,18 +567,24 @@ def set_link(
     setting: str,
     conditions: Conditions | None,
     now: datetime,
+    session: bool = False,
 ) -> dict[str, Any]:
     """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (a person with `wg:write`). The setting replaces the
     previous one; `conditions` replace the stored ones, None keeps them (the agent tool sends none without a condition
-    option, the web always sends them, `{}` clears them); a link the hub stopped (three refusals) or that waits for the
-    outcome of an attempt starts afresh (`waiting`, no attempt, no refusals): the person decided again. The same
-    setting and conditions of a link that is not stopped change nothing."""
+    option, the web always sends them, `{}` clears them). A person's setting starts the link afresh (`waiting`, no
+    attempt, no refusals, no facts of a refused attempt) when the hub stopped it (three refusals), when it waits for the
+    outcome of an attempt, or when it holds a refusal of the current head (`restarts`): the person decided again, and
+    the hub decides on the next facts. The same setting and conditions of a link that holds none of these change
+    nothing. A `session` (an agent whose pairing belongs to a session, ADR-695 section 1) may only set `off` without
+    conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
     ).fetchone()
     if found is None:
         raise HubError("not_found")
+    if session and (setting != OFF or conditions is not None):
+        raise HubError("mode_needs_instruction")
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # the report's order (module)
     key: Key = (str(wg), epoch, tag)
     stored = connection.execute(
@@ -576,7 +597,7 @@ def set_link(
         conditions = conditions_of(None if stored is None else stored[1])
     wanted = conditions_json(conditions)
     changed = stored is None or (stored[0], stored[1]) != (setting, wanted)
-    restart = state is not None and state.state in (STOPPED, MERGING)
+    restart = not session and restarts(state)
     if changed:
         connection.execute(
             "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
