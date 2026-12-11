@@ -167,6 +167,18 @@ class PullSnapshot:
     draft: bool = False
     title: str = ""
     body: str = ""
+    # Further bases a local CI report may name besides ``base_sha``. Empty for
+    # the guard workflow (``fetch_pull``): a report names ``base_sha``. The
+    # approval gate judges against the current tip of the base branch and
+    # also takes a report made on the base GitHub recorded for the head
+    # (ADR-871 section 7), so a report does not go stale whenever the base
+    # branch moves.
+    report_bases: tuple[str, ...] = ()
+    # The base the review rule measures "after the pull request base"
+    # against; empty: ``base_sha``. The approval gate gives the merge base of
+    # the head and the current tip, which every commit of the pull request
+    # is after.
+    review_base_sha: str = ""
 
 
 @dataclass(frozen=True)
@@ -2765,6 +2777,15 @@ def _report_body_outcome(
         base_sha=pull.base_sha,
         changed_paths=changed_paths,
     )
+    if fact_reasons and any(
+        not report_fact_reasons(
+            body, report, base_sha=other, changed_paths=changed_paths
+        )
+        for other in pull.report_bases
+    ):
+        # A report made on another base the snapshot allows (the base GitHub
+        # recorded for the head, PullSnapshot.report_bases) matches as well.
+        fact_reasons = []
     if fact_reasons:
         return False, "fail", fact_reasons
     return True, status, reasons
@@ -3572,7 +3593,7 @@ def assess_pull(
         repo=snap.repo,
         number=snap.number,
         head=snap.head_sha,
-        base_sha=snap.base_sha,
+        base_sha=snap.review_base_sha or snap.base_sha,
         author_id=snap.author_id,
         comments=comments,
         markdown_only=markdown_only,

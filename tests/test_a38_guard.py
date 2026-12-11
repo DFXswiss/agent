@@ -6,6 +6,7 @@ Does not execute network I/O or pull-request code. Safe YAML only.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import hashlib
 import io
 import json
@@ -7444,6 +7445,54 @@ class A38GuardRateLimitTests(unittest.TestCase):
         self.assertFalse(any(path.endswith(f"/repos/{REPO}/pulls/1") for path in calls))
         self.assertEqual(fake.writes, [])
         self.assertEqual(fake.statuses, [])
+
+
+class A38CurrentBaseSnapshotTests(unittest.TestCase):
+    """The approval gate's snapshot (ADR-871 section 7): judged against the current tip of the base branch
+    (``base_sha``), a report may name the base GitHub recorded for the head as well (``report_bases``), and the
+    review rule measures after ``review_base_sha``. The guard workflow's own snapshot sets neither."""
+
+    def _moved_base(self) -> FakeAPI:
+        """develop moved from BASE to BASE2 after the head was pushed; the policy and workflows are the same."""
+        fake = FakeAPI()
+        fake.files[(BASE2, ".github/a38.json")] = fake.files[(BASE, ".github/a38.json")]
+        fake.files[(BASE2, ".github/workflows/test.yml")] = fake.files[(BASE, ".github/workflows/test.yml")]
+        fake.tree_paths[BASE2] = list(fake.tree_paths[BASE])
+        fake.add_author_report(_report_comment(base_sha=BASE), updated_at="2026-09-05T12:00:00Z", cid=21)
+        return fake
+
+    def test_a_report_on_the_recorded_base_counts_only_when_the_snapshot_allows_it(self) -> None:
+        fake = self._moved_base()
+        api = fake.api()
+        recorded = fetch_pull(api, REPO, 1)
+        self.assertEqual((recorded.report_bases, recorded.review_base_sha), ((), ""))
+        current = dataclasses.replace(recorded, base_sha=BASE2)
+        refused = assess_pull(api, REPO, 1, dry_run=True, pull=current)
+        self.assertFalse(refused.ok)
+        self.assertIn("report outcome does not match the pull request", refused.reasons)
+        allowed = dataclasses.replace(current, report_bases=(BASE,))
+        accepted = assess_pull(api, REPO, 1, dry_run=True, pull=allowed)
+        self.assertTrue(accepted.ok, accepted.reasons)
+        self.assertEqual(accepted.base_sha, BASE2)
+        # another allowed base does not make a report on an unrelated base count
+        unrelated = dataclasses.replace(current, report_bases=(MERGE_BASE,))
+        self.assertFalse(assess_pull(api, REPO, 1, dry_run=True, pull=unrelated).ok)
+
+    def test_the_review_rule_measures_after_the_review_base(self) -> None:
+        fake = self._moved_base()
+        api = fake.api()
+        current = dataclasses.replace(fetch_pull(api, REPO, 1), base_sha=BASE2, report_bases=(BASE,))
+        seen: list[str] = []
+        real = a38_review.evaluate_review_gate
+
+        def spy(*args: Any, **kwargs: Any) -> Any:
+            seen.append(kwargs["base_sha"])
+            return real(*args, **kwargs)
+
+        with mock.patch.object(a38_review, "evaluate_review_gate", spy):
+            assess_pull(api, REPO, 1, dry_run=True, pull=current)
+            assess_pull(api, REPO, 1, dry_run=True, pull=dataclasses.replace(current, review_base_sha=MERGE_BASE))
+        self.assertEqual(seen, [BASE2, MERGE_BASE])
 
 
 if __name__ == "__main__":
