@@ -12,6 +12,9 @@ export interface PlatformConfig {
   readonly limits: Readonly<Record<string, number>>;
   readonly models: Readonly<Record<string, readonly string[]>>;
   readonly defaults: Readonly<Record<string, string>>;
+  /** The feature switches of the hub's environment (ADR-906 section 11); absent from an older hub: every feature is
+   * off then. Read through `core/work/features.ts`, never directly. */
+  readonly features?: Readonly<Record<string, boolean>>;
 }
 
 export type ConfigErrorCode = 'platform_root_mismatch' | 'origin_mismatch' | 'unavailable';

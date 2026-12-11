@@ -76,6 +76,10 @@
     },
     "usage": {
       "$ref": "objects.json#/$defs/task_usage"
+    },
+    "reader": {
+      "$ref": "objects.json#/$defs/task_reader",
+      "description": "what the answer holds for the caller alone (ADR-906; contracts/changes/WM-01.md); absent while the hub's feature work_management is off and from an older hub"
     }
   },
   "required": [

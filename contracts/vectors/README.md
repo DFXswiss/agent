@@ -24,6 +24,11 @@ Further sections are **added, not registered by editing**: a module `agent_hub/<
 (areas, then tool files, each sorted by name). Duplicate section names are refused. The log vectors of CRY-02
 (`log*.json`, `platform-log*.json`) come in this way. Files that no section produces are left untouched.
 
+A **directory** below `vectors/` holds hand-maintained cases of a rule that is no crypto format; no section produces
+them and the crypto suites do not read them. `environment/hosts.json` is the first: the environment of a hub by the
+host of its public URL (ADR-758 section 1), against which the runner's and the hub's `environment_of` are tested
+(`tests/platform/test_environment_twin.py`, `contracts/changes/WM-01.md`).
+
 ## Conventions
 
 - Byte strings are b64u (base64url without padding) unless a key says `hex`. Texts that are themselves canonical JSON
