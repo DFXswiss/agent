@@ -134,7 +134,8 @@ offers it again):
   reason=...`; also a pass inside a voice wait, `voice_wait`, and a keep for the bot's pause, `bot_paused`), and so
   is a settle with a fixed text after it waited, was refused or could not be handed over (`not_delivered`,
   `not_fetched`, `not_running` or `answered ... reason=...`; "may not have arrived" logs `uncertain` with the same
-  fields; the other files of an album answered once log `answered` without a text): the reasons are fixed words,
+  fields; the other files of an album answered once log their settle without a text, `answered` or, for a file that
+  names nothing to download, `not_fetched`): the reasons are fixed words,
   the session's state and the guest's checked codes (production 2026-12-11: texts were held for minutes and ended
   "not delivered" without a line). Settled means its text was sent, or given up after a failure that `send_fixed`
   logged.
