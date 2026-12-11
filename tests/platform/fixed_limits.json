@@ -1742,6 +1742,9 @@
   },
   "src/agent_runner/github/approval_policy.py": {
    "MAX_ITEMS": "answer"
+  },
+  "src/agent_runner/telegram/receipts.py": {
+   "MARKED_MAX": "answer"
   }
  },
  "slices": {
