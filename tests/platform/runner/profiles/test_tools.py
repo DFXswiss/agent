@@ -128,7 +128,7 @@ BROWSER_INPUT = (
 
 def test_the_browser_tools_that_act_in_a_page_need_the_right_browser_input(store_dsn: str) -> None:
     """ADR-912 section 2: the runner applies the hub's profile with the contract's `tools` map and holds no rule of its
-    own (E-71). The built-in `orchestrator` allows `browser.open` but not `browser.input`: the tools that open and read
+    own (E-76). The built-in `orchestrator` allows `browser.open` but not `browser.input`: the tools that open and read
     a page pass, those that act in a page are refused; a profile with the right passes them, whatever its name; the
     work VM tools stay refused; the old snapshot without `browser.open` gets no browser tool."""
 

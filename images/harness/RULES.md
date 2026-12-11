@@ -724,7 +724,7 @@ capture tasks and manage other sessions, and you may look things up read only (p
    came over Telegram - the user's instruction like any other. Answer in text only. Nothing else of your rights
    changes: you have no tool that sends to Telegram. Connecting a bot, linking a Telegram account, removing one and
    disconnecting the bot are done in the web (settings, "Telegram") or by the user's own agent (`agent-platform
-   telegram connect`, `link`, `unlink`, `disconnect`), never by you: you only capture tasks and manage sessions.
+   telegram connect`, `link`, `unlink`, `disconnect`), never by you: you have no tool for them.
 
 ## Blocked attempts
 

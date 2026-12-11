@@ -101,12 +101,14 @@ def test_the_migration_gives_the_old_orchestrator_snapshots_the_read_only_lookup
         }
         tasks.update({renamed: assigned, review: REVIEW, plain: None})
         tasks.update({browser_task: browsing_after, acting: with_input, looking: AFTER})
+        hosted_session = _session(writer, hosted, BEFORE)
+        browser_session = _session(writer, browser_task, browsing)
         sessions: dict[UUID, dict[str, Any] | None] = {
-            _session(writer, hosted, BEFORE): AFTER,
+            hosted_session: AFTER,
             _session(writer, partial, other_types): other_types,
             _session(writer, review, REVIEW): REVIEW,
             _session(writer, plain, None): None,
-            _session(writer, browser_task, browsing): browsing_after,
+            browser_session: browsing_after,
             _session(writer, looking, AFTER): AFTER,
         }
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
@@ -114,6 +116,28 @@ def test_the_migration_gives_the_old_orchestrator_snapshots_the_read_only_lookup
         found_tasks = dict(writer.execute("SELECT id, agent_profile FROM hub.task").fetchall())
         found_sessions = dict(writer.execute("SELECT id, agent_profile FROM hub.session").fetchall())
         definitions = dict(writer.execute("SELECT name, operations FROM hub.agent_profile").fetchall())
+        kept = writer.execute(
+            "SELECT table_name, op, row_key, old_values, sel_kind, sel_id FROM hub.row_history"
+            " WHERE table_name IN ('task', 'session') AND old_values ? 'agent_profile'"
+        ).fetchall()
+        kept_definitions = writer.execute(
+            "SELECT old_values->'operations' FROM hub.row_history WHERE table_name = 'agent_profile'"
+        ).fetchall()
+    # E-66: the old snapshot of every changed task and session row is kept, in the form of the history triggers
+    expected_kept = [
+        ("task", hosted, BEFORE),
+        ("task", narrow, narrow_snapshot),
+        ("task", browser_task, browsing),
+        ("session", hosted_session, BEFORE),
+        ("session", browser_session, browsing),
+    ]
+    assert sorted((row[0], str(row[5]), row[3]["agent_profile"]["name"], row[3]) for row in kept) == sorted(
+        (kind, str(key), old["name"], {"agent_profile": old}) for kind, key, old in expected_kept
+    )
+    assert all(
+        (row[1], row[2], row[4]) == ("update", {"id": str(row[5])}, row[0]) for row in kept
+    )
+    assert kept_definitions == [(["browser.open", "github.push"],)]  # the trigger of hub.agent_profile keeps it
     assert found_tasks == tasks
     assert found_sessions == sessions
     assert definitions == {

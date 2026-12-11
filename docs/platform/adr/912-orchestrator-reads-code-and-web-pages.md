@@ -5,7 +5,7 @@ and its "Change of 2026-12-04", [ADR-706](706-telegram-channel-of-the-hosted-orc
 [ADR-094](094-rights-profiles-and-agent-roles.md) §2 (the right `browser.input`) and the test of the hosted orchestrator
 in [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 (by its profile name alone)
 
-- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-11](../KONZEPT.md#e-11), [E-71](../KONZEPT.md#e-71)
+- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-11](../KONZEPT.md#e-11), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
 - Summary: The built-in rights profile `orchestrator` allows a fixed set of read-only operation types instead of none: the GitHub reads of code, pull requests, issues, commits, checks and reviews, `github.checkout` into its own workspace (read with `Read`, `Grep`, `Glob`), and the platform browser to open and read a page (`browser.open`, `browser.close`), plus web search where its model access offers it. A new right `browser.input` - no operation type, decided by the hub in every profile - is what the browser tools that act in a page need; the orchestrator does not get it. Every write stays refused by hub, runner and guest; work stays in tasks.
 
@@ -22,7 +22,7 @@ andere sessions managen. jegliche andere arbeit ist ihm verboten"). To check a s
 `/wallet` link to the main app?") it had to capture a whole task, which is slow and costly. The new decision keeps the
 older one for work - the orchestrator still changes nothing itself - and adds looking things up.
 
-Rule [E-71](../KONZEPT.md#e-71) applies to how it is built: a device decides nothing the hub can decide. So the hub
+Rule [E-76](../KONZEPT.md#e-76) applies to how it is built: a device decides nothing the hub can decide. So the hub
 says, in the profile it sends, what the orchestrator may do; runner and guest apply that profile with the mapping of
 tools to types of the contract (`contracts/ops/classes.json` `tools`) and hold no list of their own.
 
@@ -96,7 +96,7 @@ The runner recognizes the hosted orchestrator for the subscriptions it may be se
 `orchestrator` and no operation type". It is now the name alone (`agent_runner.model.hosted.orchestrator_profile`):
 the hub gives that name only to the tasks it created as hosted orchestrators and locks it there (ADR-320 §3,
 `0092_orchestrator_profile_hosted_only`), and the runner takes the hub's value instead of holding a list of types of
-its own (E-71). The hub's own choice of the subscriptions (`agent_hub.models.access.pool_org`, ADR-818) tests the name
+its own (E-76). The hub's own choice of the subscriptions (`agent_hub.models.access.pool_org`, ADR-818) tests the name
 alone as well. A hub that marks another main session of the owner's private organization as `orchestrator` with more
 types moves only a session of a member of the organizations it is served for; the hub decides the profile of every
 session anyway.
@@ -117,7 +117,8 @@ as for every feature (ADR-060 decision 6); the device decides nothing.
 A profile is stored as a snapshot when it is assigned (ADR-094). Migration `20261210170003_orchestrator_read_only_lookups`
 (1) gives `browser.input` to every stored snapshot and definition that allows `browser.open`, except the orchestrator's,
 so no session and no definition loses a browser tool, and (2) gives the read-only lookups to every task and session
-whose snapshot is the old built-in `orchestrator` (no type); the row history keeps the old snapshots (E-66). A running
+whose snapshot is the old built-in `orchestrator` (no type); the migration writes the old snapshot of every task and session row it changes into `hub.row_history` (their
+triggers watch other columns), and the trigger of `hub.agent_profile` keeps the old definitions (E-66). A running
 session gets the new tools with its next start or resume, when the runner sends its profile to the guest.
 
 ### 6. Instructions
@@ -156,7 +157,7 @@ short check and still captures a task for real work.
 ## Alternatives considered
 
 - Keep the browser restriction on the devices, keyed on the profile name and a list of allowed browser tools (the
-  first draft of this change): a new admission rule of runner and guest the hub can decide - refused by E-71.
+  first draft of this change): a new admission rule of runner and guest the hub can decide - refused by E-76.
 - New operation types `github.read_file`, `github.list_tree` and `github.search_code`: lighter than a checkout, but a
   new contract, executor and GitHub call each, for a capability the checkout already gives. Not built now.
 - A new operation type `browser.input` with an executor: nothing to execute; a right without an executor says the same

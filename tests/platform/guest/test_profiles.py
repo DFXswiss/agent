@@ -108,7 +108,7 @@ def test_the_orchestrator_is_offered_the_reads_of_tasks_and_its_read_only_lookup
     with_input = {**orchestrator, "operations": [*LOOKUPS, "browser.input"]}
     for profile in (with_input, {**with_input, "name": "read_only"}):
         assert not {f"mcp__platform__{tool}" for tool in BROWSER_INPUT} & set(profiles.disallowed_tools(profile))
-    # every typed tool follows the hub's profile, not a list of the guest: a type the hub gives is offered (E-71)
+    # every typed tool follows the hub's profile, not a list of the guest: a type the hub gives is offered (E-76)
     typed = set(profiles.disallowed_tools({**orchestrator, "operations": [*LOOKUPS, "workvm.request", "dfx.debug"]}))
     assert not {"mcp__platform__workvm_exec", "mcp__platform__workvm_browse", "mcp__platform__dfx_debug"} & typed
     # the right alone opens nothing: an input tool needs browser.open as well

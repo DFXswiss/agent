@@ -12,7 +12,7 @@ A profile also lists **rights** (`RIGHTS`, `contracts/ops/classes.json` `rights`
 an operation but that a platform tool needs (the contract's `tools` map). `browser.input` (ADR-912) is the right to act
 in the platform browser - click, hover, type, select, press, evaluate, upload, download, answer a dialog - next to
 `browser.open`, which opens and reads pages. A right has a class like a type, so the roles get it by their classes;
-the hub decides it, and runner and guest only apply the profile they are sent (E-71).
+the hub decides it, and runner and guest only apply the profile they are sent (E-76).
 
 A profile is resolved into a `Profile` **when it is assigned** and stored as a snapshot (`as_json`): a later change of a
 definition never widens or narrows a running assignment. `within(child, parent)` is the one rule "a child never has

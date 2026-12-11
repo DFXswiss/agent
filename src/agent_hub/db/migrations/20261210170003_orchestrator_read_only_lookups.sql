@@ -18,9 +18,29 @@
 --    profile is locked (ADR-320 section 3). A session's effective profile stays the intersection along its chain
 --    (ADR-094 section 1). A snapshot of that name with other operation types is left as it is.
 --
--- Operation lists stay sorted (`Profile.as_json`, byte order). No row is deleted (E-66); the row history keeps the old
--- snapshots (20261210092540_row_history). No audit row is written here: the audit hash chain cannot be written from
--- SQL; the change is recorded in ADR-912.
+-- Operation lists stay sorted (`Profile.as_json`, byte order). No row is deleted (E-66), and every old value is kept in
+-- `hub.row_history` (20261210092540_row_history): the trigger of `hub.agent_profile` keeps the definitions itself, while
+-- the triggers of `hub.task` and `hub.session` watch other columns, so the old `agent_profile` of every task and session
+-- row this migration changes is written there first, as those triggers write a row (`row_key` the ID, `old_values` the
+-- changed column, `sel_kind` `task` or `session` with its ID). No audit row is written here: the audit hash chain cannot
+-- be written from SQL; the change is recorded in ADR-912.
+
+INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)
+  SELECT 'task', 'update', jsonb_build_object('id', id), jsonb_build_object('agent_profile', agent_profile), 'task', id
+    FROM hub.task
+   WHERE (agent_profile->'operations' @> '["browser.open"]'::jsonb
+          AND NOT agent_profile->'operations' @> '["browser.input"]'::jsonb
+          AND agent_profile->>'name' IS DISTINCT FROM 'orchestrator')
+      OR (agent_profile->>'name' = 'orchestrator' AND agent_profile->'operations' = '[]'::jsonb);
+
+INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)
+  SELECT 'session', 'update', jsonb_build_object('id', id), jsonb_build_object('agent_profile', agent_profile),
+         'session', id
+    FROM hub.session
+   WHERE (agent_profile->'operations' @> '["browser.open"]'::jsonb
+          AND NOT agent_profile->'operations' @> '["browser.input"]'::jsonb
+          AND agent_profile->>'name' IS DISTINCT FROM 'orchestrator')
+      OR (agent_profile->>'name' = 'orchestrator' AND agent_profile->'operations' = '[]'::jsonb);
 
 UPDATE hub.task
    SET agent_profile = jsonb_set(agent_profile, '{{operations}}', (

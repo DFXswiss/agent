@@ -10,9 +10,9 @@ answers the call in the background with the result of `WorkVms.call` (`Browsers.
 tool error. A pending call is taken once even when its page is read again. Nothing of the call is recorded as a read:
 the call is visible as the `session.tool` event of the transcript.
 
-A session whose rights profile does not allow the type a tool stands for (`workvm.request` for the work VM tools,
-`browser.open` for the browser tools; ADR-094 section 3) gets the tool error `forbidden` with the profile's sentence
-before anything starts.
+A session whose rights profile does not allow the type or right a tool stands for (`workvm.request` for the work VM
+tools, `browser.open` for the browser tools that open and read a page, the right `browser.input` for those that act in
+a page; ADR-094 section 3, ADR-912) gets the tool error `forbidden` with the profile's sentence before anything starts.
 
 A move of the task (ADR-631, `sessions.moving`): while a cut decision has closed the task's gate, while the session
 leaves with a released or cut main session, or while the session or its main session was released or cut here and is
