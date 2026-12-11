@@ -93,6 +93,8 @@ The measured 20 on #941 also hold the guard runs of the older head's cancelled p
   open; such a run finds no open pull request and ends in seconds (`_reconcile_workflow_run`).
 - A branch created before this change carries the six old cancellers until it takes `develop`; their groups are the
   same, so they keep cancelling. The close of its pull request runs the canceller of the merge commit.
-- To verify on GitHub after the merge, in a pull request whose gate dispatched its light checks: a push while
-  `platform-static` runs ends that run `cancelled` (the job-level group of a job that calls a workflow cancels the
-  workflow-level group of the same name).
+- Verified on GitHub in the pull request of this ADR: the gate dispatched `platform-static` (run 48825246002) for its
+  head, and the push of the next commit started one canceller run (48825388287), which cancelled that running
+  `platform-static` run after 50 seconds: the job-level group of a job that calls a workflow cancels the workflow-level
+  run of the same group name. The push runs of a feature branch before that each started one canceller run of six
+  skipped caller jobs, in one or two seconds and without a runner (48822352982).
