@@ -1,6 +1,7 @@
 # ADR-796: Calm pages: every page opens with a compact overview, the full list only on request on its own sub-page
 
-Status: Accepted (2026-12-08)
+Status: Accepted (2026-12-08); amended 2026-12-11 by the owner for `/subscriptions` (section 8: the charts open at
+the top, the list closed; C6 and the row of section 5)
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -136,7 +137,8 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   disclosure that is closed when the page opens. Deep links keep working: `?tab=`, `?show=`, `?situation=` and
   `?login=` open what they name, and an address that names a disclosure opens it. *Reason:* detail is what a person
   asks for after the overview; open by default it was 68 screens. A link from a notification must still land on its
-  target.
+  target. *Exception (owner, 2026-12-11, section 8):* on `/subscriptions` the two charts are the page's main content
+  and stand open; its list is closed instead.
 - **C7 – Time for people.** Never with milliseconds. Overviews and lists show relative time ("vor 5 Min."), with the
   exact local date and time available on demand, by keyboard and by touch, not by hover only. Logs (chat, terminal,
   audit, operations) show absolute local time `HH:MM:SS`, with the date in front when it is not today. Milliseconds
@@ -233,7 +235,7 @@ blocks and pages.
 |---|---|---|
 | `/subscriptions/usage` | 52 screens; every subscription with its sessions open; tables wider than their frame; unused subscriptions first; the rest of a session list only by a command | the figures the hub's answer gives (subscriptions, in use, unused; no "full" count, which the hub does not deliver: C14), then the fullest ten with who filled them; the full list and the sessions of a subscription on sub-pages; each breakdown behind a disclosure; a control instead of the command |
 | `/subscriptions/manage` | 19 screens, 380 buttons, no search, "Remove" beside the harmless actions, one heading for all | a summary by state (the subscriptions per status), the ten that need attention first, the full list on a sub-page with search and filters; one action group per subscription with "Remove" apart |
-| `/subscriptions` | the subscriptions below two charts and a table; decimal point in percentages; six periods without a label | usable or not and what is left first; charts and formulas behind a disclosure; `?login=` still opens the login |
+| `/subscriptions` | the subscriptions below two charts and a table; decimal point in percentages; six periods without a label | usable or not and what is left first; charts and formulas behind a disclosure; `?login=` still opens the login. Amended 2026-12-11 (section 8): the figures, then the two charts open, then only the subscriptions that need an action, the list closed behind one line |
 | `/platform/fleet` | 68 screens, no control, raw states, IDs between names | one row per device with its state in words, its number of VMs, its notice and CPU and memory as bars; the VMs of a device on a sub-page; IDs behind the copy control |
 
 The routes of their sub-pages follow `<landing>/<name>`; the change that builds a sub-page names it and adds it to
@@ -310,6 +312,33 @@ has. [calm-pages-work-packages.md](../calm-pages-work-packages.md) section 10 na
 
 The time formats of the protocols (header times with milliseconds, `agent-request-v1` in whole seconds,
 [04-crypto.md](../spec/04-crypto.md) §1) are not times for people and do not change.
+
+### 8. Amendment 2026-12-11: "My subscriptions" shows its charts first
+
+The owner, 2026-12-11, on a screenshot of `/subscriptions` as section 5 had built it (the figures, then the list of
+the ten least free subscriptions – "nicht nutzbar / netto 0 % frei / wieder nutzbar in …" –, the charts closed below
+it): „falsch dargestellt. Die interessanten Diagramme sind unten versteckt. Das ist total falsch. Und dann habe ich so
+eine komische Liste von Dingen, die mich nicht interessieren. Das ist alles genau falsch herum gebaut worden. Die
+Diagramme sind ja das Spannende. Die müssen nach oben. Die will ich sehen. Und irgendwelche Listen, die kannst du
+verstecken."
+
+For this page only, therefore:
+
+1. The figures (C14) stay first. Directly below them stand the two charts of
+   [ADR-091](091-subscriptions-at-a-glance.md) §3c and SUB-HOURS ("net free" over time and the token use per hour)
+   with their range switch, open, without a click and without a parameter; on a phone a sparkline per line, as
+   before. This is an exception to C6 for these two charts: on this page they are the main content, not a detail.
+2. The list of the ten least free subscriptions is closed behind one line "Show subscriptions (n)" (a disclosure,
+   C6; its open state in the address, `?list=1`). The way to the full list `/subscriptions/all` ("Show all {n}", or
+   the link to the categories and details for ten and fewer) stays in sight. The full list does not change.
+3. A subscription that offers its owner a login or a check (the button of its row) is never hidden: when there are
+   some, they stand in the open below the charts (at most ten, C3, the hub's order), and the closed line then reads
+   "Show the other subscriptions (n)" and holds the others, so no row is shown twice.
+4. `?charts=1`, the address of the opened charts since section 5, is no longer read and nothing replaces it: the
+   charts are always open, so an older link shows the page as it is.
+
+Nothing is removed (section 1, rule 3): every row is one click away or in the open, the full list is unchanged. C2
+and C3 still hold and the guard still checks the route; its measurement now waits for the course of "net free".
 
 ## Consequences
 

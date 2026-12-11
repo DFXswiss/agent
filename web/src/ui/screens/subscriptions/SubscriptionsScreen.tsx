@@ -4,11 +4,13 @@
 //
 // - `/subscriptions` (`SubscriptionsScreen`), the landing page: the figures first – how many subscriptions, how many
 //   of "DFX Workspace" are usable now, its "net x % free", how many ask their owner to act, the next release and how
-//   many are only to look at –, then at most ten subscriptions, the least free first (the hub's order), one line each
-//   (`OverviewRow`: name, usable or not, the share left as a bar, the time to its reset), and the way to the full
-//   list. Below the list, closed until asked for (`?charts=1`): the course of "net x% free" over time (`FreeChart`,
-//   ADR-091 section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use
-//   per hour as bars over the range of its switch (`HoursChart`, SUB-HOURS).
+//   many are only to look at –, then, open at the top (owner, 2026-12-11: "Die Diagramme sind ja das Spannende. Die
+//   müssen nach oben."), the course of "net x% free" over time (`FreeChart`, ADR-091 section 3c: one line per
+//   category and provider, with the preview, ADR-091 section 3d) and the token use per hour as bars over the range of
+//   its switch (`HoursChart`, SUB-HOURS). Below them only the subscriptions that offer a login or a check (at most
+//   ten), and the list itself closed behind one line "Show subscriptions (n)" (`?list=1` opens it: at most ten
+//   subscriptions, the least free first – the hub's order –, one line each, `OverviewRow`: name, usable or not, the
+//   share left as a bar, the time to its reset – and the way to the full list). `?charts=1` of older links is ignored.
 // - `/subscriptions/all` (`SubscriptionsAllScreen`), the full list in the shell of every full list (`FullListPage`
 //   with a body of its own: way back, heading, search over the names of the subscriptions and "Sort by" in the
 //   address): every subscription once (06-web.md section 12.3b, 2026-12-02), in two categories by its use ("DFX Workspace" – the ones sessions may use – and "View only" –
@@ -40,7 +42,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { formatPercent } from '../../../core/monitoring/units';
-import { leastFreeFirst, overviewCounts } from '../../../core/subscriptions/overview-view';
+import { leastFreeFirst, overviewCounts, rowAction } from '../../../core/subscriptions/overview-view';
 import { LOGIN_PARAM, loginPath } from '../../../core/subscriptions/subscriptions';
 import {
   DEFAULT_HISTORY_RANGE,
@@ -215,8 +217,8 @@ function AddLink() {
   );
 }
 
-/** The overview of the landing page: the figures and the ten least free subscriptions. */
-function Summary({
+/** The figures of the landing page (ADR-796 C14): the summary the page opens with, above the charts. */
+function Figures({
   state,
   variant,
   found,
@@ -226,18 +228,12 @@ function Summary({
   readonly found: ReadonlyMap<string, Entry>;
 }) {
   const { t, locale } = useTexts();
-  const { now, onLogin, fable } = state;
-  const owners = useOwnerNames(useMemo(() => [...found.values()].map((entry) => entry.row), [found]));
-  const items = useMemo(
-    () => leastFreeFirst(found, variant).map((entry): OverviewEntry => ({ entry, now, onLogin })),
-    [found, variant, now, onLogin],
-  );
+  const { now } = state;
   const counts = overviewCounts(found, variant);
   const { workspace } = counts;
   const headline = workspace?.headline ?? null;
   const release = workspace?.nextRelease ?? null;
   const count = (value: number) => formatNumber(value, locale);
-  const all = `/subscriptions/all${fable ? `?${FABLE_KEY}=1` : ''}`;
   const figures: Figure[] = [
     { id: 'all', label: t('subscriptions.figure.all'), value: count(counts.all) },
     {
@@ -269,20 +265,79 @@ function Summary({
     },
     { id: 'view', label: t('subscriptions.figure.view'), value: count(counts.view) },
   ];
+  return <Overview figures={figures} testId="subscriptions.overview" />;
+}
+
+/** The subscriptions of the landing page below the charts (owner, 2026-12-11: "irgendwelche Listen, die kannst du
+ *  verstecken"): only those that offer their owner a login or a check, at most ten, in the open – so the one action is
+ *  never hidden –, then the ten least free of the others behind one closed line "Show subscriptions (n)" ("Show the
+ *  other subscriptions (n)" below the ones that need an action; `?list=1` opens it), and the way to the full list in
+ *  sight. */
+function Rows({
+  state,
+  variant,
+  found,
+}: {
+  readonly state: PageState;
+  readonly variant: Variant;
+  readonly found: ReadonlyMap<string, Entry>;
+}) {
+  const { t, locale } = useTexts();
+  const { now, onLogin, fable } = state;
+  const owners = useOwnerNames(useMemo(() => [...found.values()].map((entry) => entry.row), [found]));
+  const items = useMemo(
+    () => leastFreeFirst(found, variant).map((entry): OverviewEntry => ({ entry, now, onLogin })),
+    [found, variant, now, onLogin],
+  );
+  // the rows with a button "Log in now" or "Check now" (`rowAction`) and the others, each in the hub's order: a row is
+  // shown once on the page (ADR-796 section 1)
+  const acting = useMemo(() => items.filter((item) => rowAction(item.entry.row) !== null), [items]);
+  const others = useMemo(() => items.filter((item) => rowAction(item.entry.row) === null), [items]);
+  const all = `/subscriptions/all${fable ? `?${FABLE_KEY}=1` : ''}`;
+  const shown = formatNumber(others.length, locale);
   return (
     <OwnerNames.Provider value={owners}>
-      <Overview figures={figures} total={items.length} allTo={all} testId="subscriptions.overview">
-        <OverviewList
-          items={items}
-          getKey={overviewKey}
-          Row={OverviewRow}
-          label={t('subscriptions.list')}
-          rowAttributes={overviewAttributes}
-          testId="subscriptions.list"
-        />
-      </Overview>
-      {items.length <= OVERVIEW_LIMIT && (
-        // the categories, their totals and the windows, facts and formulas of every subscription are on the full list
+      {acting.length > 0 && (
+        <section className="flex min-w-0 flex-col gap-2" data-testid="subscriptions.acting">
+          <h2 className="font-semibold">{t('subscriptions.acting')}</h2>
+          <OverviewList
+            items={acting}
+            getKey={overviewKey}
+            Row={OverviewRow}
+            label={t('subscriptions.acting')}
+            rowAttributes={overviewAttributes}
+            testId="subscriptions.acting.list"
+          />
+        </section>
+      )}
+      {others.length > 0 && (
+        <Disclosure
+          summary={t(acting.length > 0 ? 'subscriptions.list.others' : 'subscriptions.list.show', { n: shown })}
+          urlKey="list"
+          testId="subscriptions.rows"
+        >
+          <OverviewList
+            items={others}
+            getKey={overviewKey}
+            Row={OverviewRow}
+            label={t('subscriptions.list')}
+            rowAttributes={overviewAttributes}
+            testId="subscriptions.list"
+          />
+        </Disclosure>
+      )}
+      {/* the way to the full list stays in sight, the list closed or open: "Show all {n}" (ADR-796 C3) or, for ten
+          and fewer, to the categories, their totals and the windows, facts and formulas of every subscription */}
+      {items.length > OVERVIEW_LIMIT ? (
+        <Link
+          className={`${LINK} text-sm`}
+          to={all}
+          data-testid="subscriptions.overview.show-all"
+          data-total={items.length}
+        >
+          {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
+        </Link>
+      ) : (
         <Link className={`${LINK} text-sm`} to={all} data-testid="subscriptions.details">
           {t('subscriptions.details')}
         </Link>
@@ -291,12 +346,44 @@ function Summary({
   );
 }
 
+/** The two charts, open at the top of the landing page (owner, 2026-12-11: "Die Diagramme sind ja das Spannende. Die
+ *  müssen nach oben."): "net free" per category and provider over time (ADR-091 section 3c) and, below it, the token
+ *  use per hour over the same range (SUB-HOURS). */
+function Charts({
+  state,
+  variant,
+  rangeId,
+  onRange,
+}: {
+  readonly state: PageState;
+  readonly variant: Variant;
+  readonly rangeId: string;
+  readonly onRange: (id: string) => void;
+}) {
+  const { t } = useTexts();
+  return (
+    // each chart carries its own title (`Chart`): the section is named, not headed twice
+    <section className="flex min-w-0 flex-col gap-4" aria-label={t('subscriptions.charts')} data-testid="subscriptions.charts">
+      <FreeChart
+        variant={variant}
+        range={historyRange(rangeId)}
+        onRange={onRange}
+        ready={state.read.range === rangeId}
+        fable={state.fable}
+        now={state.now}
+      />
+      {/* the bars in the positions and colours of the course's lines (ADR-896) */}
+      <HoursChart range={historyRange(rangeId)} course={variant.history?.series.map((series) => series.metric)} />
+    </section>
+  );
+}
+
 export function SubscriptionsScreen() {
   const { t } = useTexts();
   // the range of the chart: the summary is read with its window (ADR-091 section 3c)
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
   const state = useSubscriptionsPage(rangeId);
-  const { page, read, rows, now, fable } = state;
+  const { page, rows } = state;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
     <main className={MAIN} data-testid="subscriptions.page">
@@ -314,36 +401,21 @@ export function SubscriptionsScreen() {
             {t('subscriptions.empty')}
           </p>
           {/* the page lists no subscription (no course): the token use per hour of other people's subscriptions, with
-              the range switch of its own (SUB-HOURS), closed until asked for */}
-          <Disclosure summary={t('subscriptions.hours.title')} urlKey="charts" testId="subscriptions.charts">
+              the range switch of its own (SUB-HOURS), open like the charts of a page with subscriptions */}
+          <section className="flex min-w-0 flex-col" aria-label={t('subscriptions.hours.title')} data-testid="subscriptions.charts">
             <HoursChart range={historyRange(rangeId)} onRange={setRangeId} />
-          </Disclosure>
+          </section>
         </>
       )}
       {page !== null && page.entries.size > 0 && (
+        // owner, 2026-12-11 (amends ADR-796 C6 for this page): the figures, then the charts open at the top, then only
+        // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
         <>
           <FableSwitch state={state} />
           <LoginSection state={state} />
-          <Summary state={state} variant={page.variant} found={page.entries} />
-          {/* below the list, closed until asked for: "net free" per category and provider over time (ADR-091 section
-              3c) and, below it, the token use per hour over the same range (SUB-HOURS) */}
-          <Disclosure summary={t('subscriptions.charts')} urlKey="charts" testId="subscriptions.charts">
-            <div className="flex min-w-0 flex-col gap-4">
-              <FreeChart
-                variant={page.variant}
-                range={historyRange(rangeId)}
-                onRange={setRangeId}
-                ready={read.range === rangeId}
-                fable={fable}
-                now={now}
-              />
-              {/* the bars in the positions and colours of the course's lines (ADR-896) */}
-              <HoursChart
-                range={historyRange(rangeId)}
-                course={page.variant.history?.series.map((series) => series.metric)}
-              />
-            </div>
-          </Disclosure>
+          <Figures state={state} variant={page.variant} found={page.entries} />
+          <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} />
+          <Rows state={state} variant={page.variant} found={page.entries} />
         </>
       )}
       {rows !== null && <AddLink />}

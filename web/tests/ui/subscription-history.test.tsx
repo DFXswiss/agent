@@ -180,9 +180,8 @@ async function world(milestones: unknown = MILESTONES): Promise<CredWorld> {
   return t;
 }
 
-/** The landing page with its charts opened (they are closed until asked for, ADR-796: `?charts=1`). */
-const page = (t: CredWorld) =>
-  mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions?charts=1');
+/** The landing page: its charts are open at the top (owner, 2026-12-11), no parameter needed. */
+const page = (t: CredWorld) => mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
 
 /** The query of the newest read of the summary. */
 const lastQuery = (t: CredWorld) => queryOf(t.client.of(SUMMARY).at(-1)!.target);
@@ -196,17 +195,20 @@ afterEach(() => {
 });
 
 describe('the course of "net free"', () => {
-  it('stands below the list with a line per category and provider, the values of the hub, and "Fable"', async () => {
+  it('stands open above the list with a line per category and provider, the values of the hub, and "Fable"', async () => {
     const t = await world();
     page(t);
     const section_ = await screen.findByTestId('subscriptions.history');
     expect(await within(section_).findByTestId('uplot')).toHaveTextContent(
       'Net free over time: DFX Workspace · Claude',
     );
-    // below the figures and the list of the page, inside the disclosure of the charts
-    const list = await screen.findByTestId('subscriptions.list');
-    expect(list.compareDocumentPosition(section_) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByTestId('subscriptions.charts.panel')).toContainElement(section_);
+    // below the figures, above the closed list of the page, in the open section of the charts
+    const figures = screen.getByTestId('subscriptions.overview.figures');
+    expect(figures.compareDocumentPosition(section_) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const closed = screen.getByTestId('subscriptions.rows');
+    expect(section_.compareDocumentPosition(closed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(closed).toHaveAttribute('data-open', 'false');
+    expect(screen.getByTestId('subscriptions.charts')).toContainElement(section_);
     expect(within(section_).getByTestId('subscriptions.history.range.label')).toHaveTextContent('Time range');
     // the summary is read with the window of 24 hours and its lead step at the app's clock, and a preview of 24 hours
     expect(READ.from).toBe(DAY.from - DAY.step * 1000);
