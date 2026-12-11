@@ -137,7 +137,8 @@ Empty, partial, timeout, or unavailable output is not zero findings.
 A reported point that contradicts a verified repo rule or fact may be
 dismissed with that evidence; it is not a defect.
 
-A finding gates the stage only when this change introduced it. A rule the
+A finding gates the stage only when this change introduced it; a bug is the
+exception and follows rule 5 of the A38 pull request quality rules (below). A rule the
 surrounding code already broke is reported, not gated: put it in the `--evidence`
 of the verdict you do record, say that it is inherited, and leave it to the
 author. Judge against the diff to the merge base, not the file as it now stands —
