@@ -7,7 +7,9 @@
 // anyway. Readers see the values without any control (06-web.md section 1). A workgroup the user cannot read is "not
 // found" (existence is not revealed). Below the form: the workgroup's default GitHub identity (`GithubDefault.tsx`,
 // ADR-078), editable by the organization's admins and the writers of the workgroup, and for the same users the release
-// of the workgroup to DFX support (`SupportSection.tsx`, ADR-096). Last, for every reader: the release of the
+// of the workgroup to DFX support (`SupportSection.tsx`, ADR-096). For every reader the auto-merge switch and merge
+// account of the workgroup (`AutoMergeSection.tsx`, ADR-695), set by the organization's admins. Last, for every reader:
+// the release of the
 // workgroup for production logs and the record of its log queries (`ProductionLogsSection.tsx`, ADR-775), switched by
 // the organization's admins.
 import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
@@ -32,6 +34,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
 import { useDirectory, useOrgView } from '../tasks/hooks';
+import { AutoMergeSection } from './AutoMergeSection';
 import { GithubDefault } from './GithubDefault';
 import { MergeFields } from './MergeFields';
 import { ProductionLogsSection } from './ProductionLogsSection';
@@ -316,6 +319,7 @@ export function WgSettingsScreen() {
       />
       <ProfilesSection org={org} wg={wg} writer={state.canWriteWg(userId, wg)} admin={state.isAdmin(userId)} />
       {state.canRelease(userId, wg) && <SupportSection org={org} wg={wg} state={state} directory={directory} />}
+      <AutoMergeSection wg={wg} orgName={directory.orgName} admin={state.isAdmin(userId)} />
       <ProductionLogsSection wg={wg} admin={state.isAdmin(userId)} />
     </main>
   );
