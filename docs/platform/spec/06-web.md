@@ -1148,13 +1148,13 @@ urgency, parent, points, labels, a custom field, watch), and columns, filters an
 (WM-25; a saved view may name a new column or group; a web client from before WM-25 applies such a view without them and refuses to write it, `view_locked` – what the older agent tool does is ADR-906 §6 item 6; a table filter over a new field is not part of a view, and the save dialog says so and offers to keep it as a saved filter); the label of Home's link to this page
 becomes "All tasks" (WM-24). **Two statements of this section change with WM-25** (ADR-906 §6 items 5 and 6; the
 package turns them): (1) "Activity, creation and urgency descending are hub orders; every other order sorts the
-loaded rows" – every sort by a hub value becomes a request with the task list's `order` and `direction` (number,
-urgency, created, activity, status, points, start, due, estimate, remaining; the key as the number while one
-project is filtered, not sortable otherwise), and only a sort by a sealed value sorts the loaded rows; (2) "The
-groups are formed in the browser over every loaded row and count all of them" – with one organization shown the
-count of a group by a hub value (topic, status, urgency, person and the new type, sprint, epic, status name) is
-the hub's, from that organization's counts route with `group_by`; with several organizations shown such a group
-has no count (`GET /v1/me/tasks/counts` gains nothing, and no client adds the counts of several answers); only a
+loaded rows" – every sort by a hub value becomes a request with the task list's `order` and `direction` (the
+columns the table "The values of `order`" of 03-api.md §4.18 names; the key by `order=key` while one
+project is filtered, not sortable otherwise), and only a sort by a sealed value or name sorts the loaded rows; (2)
+"The groups are formed in the browser over every loaded row and count all of them" – the count of a group by a hub
+value (topic, status, urgency, person and the new type, sprint, epic, status name) is the hub's, from the counts
+route this page already uses for its total (the organization's, or `GET /v1/me/tasks/counts` over several
+organizations or several chosen workgroups) with `group_by`, for any choice of organizations and workgroups; only a
 group by a label or a custom field, and every group while a filter over a sealed value is active, is counted
 over the loaded rows as today (D-906-11).
 

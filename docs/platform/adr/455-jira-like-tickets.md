@@ -11,8 +11,7 @@ version that names a new column or sorts by one (it lists the owner's previous f
 for a view first saved so) – existing views are untouched; two statements of this ADR change with the package of
 the table (WM-25; ADR-906 §6 items 5 and 6): "every other column sorts the loaded rows" of §5 – a sort by a hub
 value becomes a request with the task list's `order`, and only a sort by a sealed value sorts loaded rows – and
-"the count is the count of loaded rows" of §5a – with one organization shown the count of a group by a hub value
-is the hub's, with several it has none, and only a group by a label or a custom field, or any group under a
+"the count is the count of loaded rows" of §5a – the count of a group by a hub value is the hub's, from the counts route the page uses for its total, and only a group by a label or a custom field, or any group under a
 filter over a sealed value, is counted over the loaded rows;
 `task import` of §7 gains columns; the history of §1 gains entries for the new fields and actions, each by the rules of that
 section; the entry of `task history` – `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new,

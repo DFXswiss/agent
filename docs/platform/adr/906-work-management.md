@@ -1279,7 +1279,7 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
 4. **Names never reach the hub.** A value that is a name (a status, type, sprint, topic key, person, label, workgroup)
    is resolved by the client to its ID through the sealed profiles and the member directory; a name that matches
    nothing or several things is the error `value_unknown` or `value_ambiguous` at its position. The request carries
-   the **resolved tree**, not the text, and it goes to **the two routes that list and count tasks today** – no new
+   the **resolved tree**, not the text, and it goes to **the routes that list and count tasks today** – no new
    route:
    - `GET /v1/workgroups/{wg}/tasks` (the filtered, paged list of a workgroup, ADR-107 §5) gains the filter `where`,
      combinable with its existing filters, orders and cursor. The clients list several workgroups as the task overview
@@ -1298,6 +1298,15 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
      brings the groups of the columns a task has today (`statusCategory`, `priority`, `assignee`, `project`), and
      the package of a later column registers its group with its field (`status`, `type`, `parent`, `epic` – the group by the row's `epic_id` –, `sprint`); a
      group that is not registered is `400 request_invalid` (`/group_by`);
+   - `GET /v1/me/tasks/counts` (`task_counts_across`, `src/agent_hub/tasks/routes.py:443`, contract
+     `me-tasks-counts.*`, read action `read.me.tasks.counts`) – the base's counters over every organization of
+     the caller but those of `exclude_org`, or over the workgroups of `wg` – gains `where` and `group_by` exactly
+     as the organization's route: the same registered groups, the same answer fields `groups`, `groups_total` and
+     `groups_rest`, the same paging, order and statement timeout. It counts only tasks of workgroups the caller
+     reads, as today, and without `where` and `group_by` its request and its answer are unchanged, so an older
+     client sees no change. The task overview counts through it when it shows several organizations or several
+     chosen workgroups (`web/src/core/tasks/counts.ts`), so the grouped table's counts have a hub source for
+     every choice (item 6);
    - the device route of the session tool, `GET /v1/device/workgroups/{wg}/tasks`, gains **nothing** (item 6a).
 
    `where` is the base64url of the canonical JSON of the tree – `{and|or|not}` nodes and leaves `{field, op, value}`
@@ -1327,49 +1336,32 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    remove, and the rule asks that a case only a change of what is stored sealed could fix is named for the owner
    – so the client rest and every other number a client forms over sealed values in this design are the open
    decision D-906-11, and until it is decided they stay as the base has them. **`ORDER BY` a hub field is the hub's
-   order.** The hub fields `ORDER BY` allows are exactly ten, and each maps to a value of the task list's
-   existing parameter `order`: `created` → `created`, `updated` → `activity`, `priority` → `urgency` (three of
-   the nine values the route has today – beside them the six consumption figures `tokens`, `value`, `core_time`,
-   `memory_peak`, `runtime` and `equivalent` of ADR-477, which no query field names; contract
-   `workgroup-tasks.request.json`, `src/agent_hub/tasks/read.py`), and the new values `rank` (WM-05), `due` and
-   `start` (WM-09), `points` (WM-07), `status` (WM-02: by category – to do, in progress, completed –, then by
-   the `position` of the status in its workflow, a default status first), and `originalEstimate` → `estimate`
-   and `remainingEstimate` → `remaining` (WM-16b). `ASC` and `DESC` are the route's new
-   parameter `direction` (`asc` | `desc`, WM-10; another value `400 request_invalid` at `/direction`). It is
-   defined for every value of `order`, old and new, and **without it every value keeps the direction it has**, so
-   a client from before sees no change: the nine of today are descending – `created` by `created_at`, `activity`
-   by `last_activity_at`, `urgency` the most urgent first and then the latest activity, each consumption figure
-   the largest first –, and so are the new `number`, `points`, `estimate` and `remaining`; `rank`, `due`, `start` and
-   `status` are ascending. `direction` reverses that order whole, ties included; for the new orders a task
-   without the value (no due date, no start date, no points, no estimate) stands last in both directions. **The
-   cursor keeps its names and its form:** `before` is the `next_before` of the page before, the sort key and ID
-   of that page's last row (`encode_cursor` and its siblings of `read.py`), and the route answers the rows that
-   follow it in the request's direction – the rows below it under `desc`, as today, the rows above it under
-   `asc`; a cursor is used with the `order` and `direction` it was answered for. Every sort of tasks
-   by a hub value – the query, a table column, a full list of tasks – is this parameter; no client sorts loaded
-   rows by a hub value. `ORDER BY` whose first field is a sealed field (`title`, `label`, `repo`, `githubOrg`,
-   `cf["<name>"]`) sorts the scanned rows in the client and offers "load all", as the table does (ADR-455 §5) –
-   a sealed-only case of D-906-11; any other field in `ORDER BY` is the parser's `op_invalid` at its position.
-   The index of each order is in the database table of its package (work-management-work-packages.md §4):
-   `task_wg_rank`, `task_due`, `task_start`, `task_points`; `created` reads the base's `task_wg`; `activity`,
-   `urgency`, `status`, `estimate` and `remaining` sort the rows of one workgroup without an index of their own,
-   as the base's `order=activity` and `order=urgency` do today.
+   order.** The task list's existing parameter `order` is the one hub sort of tasks. It has nine values on the
+   base (`created`, `activity`, `urgency` and the six consumption figures of ADR-477; contract
+   `workgroup-tasks.request.json`, `src/agent_hub/tasks/read.py`) and gains new ones with the parameter
+   `direction`. **The one list of its values** – each with its owner, its default direction, what it orders by,
+   its index and the `ORDER BY` field and table column that map to it – **is the table "The values of `order`" of 03-api.md §4.18**; no other document repeats
+   it. `ASC` and `DESC` are `direction`, which is defined for every value, old and new: without it every value
+   keeps the direction it has, so a client from before sees no change, and the cursor keeps its names `before`
+   and `next_before` (the same table). An `ORDER BY` whose first field has a value in that table is a request
+   with it; one whose first field is a sealed field (`title`, `label`, `repo`, `githubOrg`, `cf["<name>"]`) sorts
+   the scanned rows in the client and offers "load all", as the table does (ADR-455 §5) – a sealed-only case of
+   D-906-11 –; any other field in `ORDER BY` is the parser's `op_invalid` at its position. Every sort of tasks by
+   a hub value – the query, a table column, a full list of tasks – is this parameter; no client sorts loaded
+   rows by a hub value.
 
-   **The table's column sorts** (the columns of `web/src/core/tasks/table.ts`, `BUILTIN_COLUMNS`, and those
-   WM-25 adds). The base table sorts by `number`, a hub value, over the loaded rows, and no query field orders by
-   it; so `order` gains one more value, **`number`** (the task's `#<number>`, descending without `direction`;
-   WM-03, the package of the keys; read in the order of the base's unique constraint `task_org_number` (`org_id`,
-   `number`), filtered to the workgroup). Every sortable column is then one of three things:
-   - *a hub order of the list:* `number` → `number`, `urgency` → `urgency`, `created` → `created`, `activity` →
-     `activity`, `status` and the status name → `status`, points → `points`, start → `start`, due → `due`,
-     estimate → `estimate`, remaining → `remaining`; the **key** → `number` while the table is filtered to one
-     project – the order of the task numbers, which the key numbers of a project follow except for adopted
-     numbers and tasks moved into it –, and not sortable otherwise (a key's prefix is sealed and its number
-     counts per project);
-   - *a sealed value, sorted in the client over the scanned rows (D-906-11, case 2):* `title`, `github_org`,
-     `github_repo`, `labels`, every custom field, and the columns shown as a sealed name – `assignee`, `topic`,
-     `workgroup`, type, parent, sprint;
-   - *not sortable:* the key outside one project.
+   **The table's column sorts** (the columns of `web/src/core/tasks/table.ts`, `BUILTIN_COLUMNS`, which the base
+   sorts over the loaded rows by `sortKey` of `web/src/ui/screens/tasks/TableView.tsx`, and those WM-25 adds).
+   Every sortable column is one of three things:
+   - *a hub order of the list* – the columns the table "The values of `order`" of 03-api.md §4.18 names: number, urgency, created, activity, status and the
+     status name, type, points, start, due, estimate and remaining, and the key while the table is filtered to
+     one project (`order=key`: the number of the open key, which the hub holds in `task_key` and answers as
+     `task_row.key`);
+   - *a sealed value or name, sorted in the client over the scanned rows (D-906-11, case 2):* by their sealed
+     values the columns `title`, `github_org`, `github_repo`, `labels` and every custom field; by their sealed
+     names the columns `assignee` (the person's name), `topic` (`topic.profile`), `workgroup` (its name), parent
+     (the parent's title) and sprint (`sprint.profile`);
+   - *not sortable:* the key outside one project (a key's prefix is sealed and its number counts per project).
 6. **Where it is used.** The task overview (`/o/:org/tasks`) gets one switch "Filters | Query" above its filter bar:
    the query field with completion (fields, operators, values of the field at the cursor, functions) and inline errors; the simple filters
    translate to a query one way ("Show as query"). A query is kept in a **saved filter**: org-scope kind
@@ -1412,14 +1404,14 @@ in "the dashboard" (the order's word for that page), in saved views, by the API 
    task – its parent of level epic, for a sub-task its parent's parent –, the same value as the board's epic
    lane (section 3 item 6, E-58). The hub answers it as `epic_id` of the `task_row` (section 2 item 5: the same
    for every reader, derived when the row is answered, the one source for the board lane, the timeline and this
-   group), added by the package of the hierarchy (WM-03); WM-25 groups the table by it and derives no epic itself. **The count in a group's header is the hub's for a group by a hub value.** On the base the grouped table forms every group in the client and counts its loaded rows, also for the groups by a hub value – topic, status, urgency, person (ADR-455 §5a); neither the owner rule, its pull request nor `frontend-logic-inventory.md` records that as open. **A group shows a hub count only where one hub answer gives it.** The task overview spans every organization of the user, and its counters across organizations come from `GET /v1/me/tasks/counts` (ADR-108; 06-web.md §5.1a), which gains nothing in this design: `where` and `group_by` exist on the organization's counts route alone. So with one organization shown, WM-25 takes the count of a group by a hub value from that organization's counts route with `group_by` under the table's hub filters; with several organizations shown, the table groups without a count per group – no client adds the counts of several answers –, and the page's total stays the base's figure of the me-counts route. With one organization this holds for the four new groups (`type`, `sprint`, `epic`, `status`) and for the base's four, which it touches with them (topic → `project`, status → `statusCategory`, urgency → `priority`, person → `assignee`). Only a group by a sealed value – a label, a custom field – is counted by the client over the loaded rows, completed by "load all", and so is every group while a filter or search over a sealed value is active, because the hub cannot count the rows such a filter leaves: the sealed-only case of the open decision D-906-11. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
+   group), added by the package of the hierarchy (WM-03); WM-25 groups the table by it and derives no epic itself. **The count in a group's header is the hub's for a group by a hub value.** On the base the grouped table forms every group in the client and counts its loaded rows, also for the groups by a hub value – topic, status, urgency, person (ADR-455 §5a); neither the owner rule, its pull request nor `frontend-logic-inventory.md` records that as open. WM-25 takes the count of a group by a hub value from the counts route the page already uses for its total – the organization's route for one organization or one workgroup, `GET /v1/me/tasks/counts` for several organizations or several chosen workgroups, as `web/src/core/tasks/counts.ts` chooses today – with `group_by` under the table's hub filters, for any choice of organizations and workgroups; while that route's counters wait (`countsPending`: more workgroups or left-out organizations than one address carries), the group counts wait with them, and nothing the base table shows is removed. This holds for the four new groups (`type`, `sprint`, `epic`, `status`) and for the base's four, which it touches with them (topic → `project`, status → `statusCategory`, urgency → `priority`, person → `assignee`). Only a group by a sealed value – a label, a custom field – is counted by the client over the loaded rows, completed by "load all", and so is every group while a filter or search over a sealed value is active, because the hub cannot count the rows such a filter leaves: the sealed-only case of the open decision D-906-11. Quick filters of a board, gadgets (section 7) and rule conditions (section 8) use the same language.
    Agent tool (agent-parity.md, "Routes and commands"): `task search`, `task filter
    save|list|show|rename|share|delete`. **A task ID inside `where`** (`parent = <id>`, `childrenOf(<id>)`,
    `linkedTasks(<id>)`) that names a task the caller cannot read is treated exactly like an unknown ID: the
    clause matches nothing, with the same answer in both cases (Context, rule 3). The plain filters and orders of the list route have their options on the
-   existing `task list` (and `task overview`), each added by the package of its column: the status (`status_id`,
-   WM-02), the type (`issue_type`) and the parent (WM-03), the order by rank (WM-05), the sprint (WM-07), the two
-   due bounds and the order by due date (WM-09).
+   existing `task list` (and `task overview`), each added by the package of its column; the one list of these
+   options with their packages is the table "Routes and commands" of agent-parity.md, and the one list of the
+   orders is the table "The values of `order`" of 03-api.md §4.18.
 
    **Item 6a, sessions and the query language.** The session tool `list_tasks` runs on the device
    (`src/agent_runner/queries/tools/list_tasks.py`) and gets **no `query` and no `where`**. A query must be parsed,
@@ -1446,7 +1438,7 @@ only in the client and sealed in `filter.profile`, `board.profile` and `dashboar
 
 **Contracts.** `query/grammar.ebnf`, `query/fields/`, `vectors/query/`; `api/workgroup-tasks.request.json`
 and `api/orgs-tasks-counts.request.json` (`where`; the counts also `group_by`), `api/orgs-tasks-counts.response.json`
-(`groups`); `api/device-workgroup-tasks.request.json` and the session tool `list_tasks` in `mcp/objects.json` gain
+(`groups`), and the same in `api/me-tasks-counts.request.json` and `api/me-tasks-counts.response.json`; `api/device-workgroup-tasks.request.json` and the session tool `list_tasks` in `mcp/objects.json` gain
 only the plain filters of the packages that add the columns (item 6a), no `where` and no `query`; `common.json`
 (`task_where`, `query_field`, `query_op`, `query_group`); `events/filter.profile.json`; `events/objects.json`
 (`view_column`, `view_group_by` and `view_group_key` gain the values of item 6; with the table's columns,
@@ -1460,12 +1452,12 @@ compiler.
 **Bounds.** As in item 1, and 6 000 characters of `where` (a longer query is the parser's `too_long` before any
 request); the hub refuses a tree beyond the bounds with `400 request_invalid`. **The statement timeout of 5 s** (`503
 unavailable` beyond, never a partial answer) holds for every request with `where` or `group_by` – the task list,
-the counts route, the board view and its column pages – and for the lanes request of a board (section 3 item 6),
+the two counts routes, the board view and its column pages – and for the lanes request of a board (section 3 item 6),
 with or without `where`; the base's counts request without `where` and `group_by` is unchanged.
 
 **Alternatives.** *The text parsed by the hub:* one parser, but names are sealed, so the hub could not resolve
 `status = "In Review"`. *New routes `POST …/tasks/search` and `POST …/tasks/count`:* a body has no length limit, but
-they would list and count tasks a second time beside the two routes that do it (REVIEW.md, "Use what already
+they would list and count tasks a second time beside the routes that do it (REVIEW.md, "Use what already
 exists"): the list of a workgroup already filters, orders and pages, and both clients already merge the lists of
 several workgroups. (ADR-108 rejected one hub route over all *organizations*, and its change of 2026-12-04 kept
 that rejection for the task lists only; it says nothing against a route over the workgroups of one organization,
@@ -2148,8 +2140,7 @@ no burndown by time.
     the lanes route (`count` descending, then `key`, the lane without a value last; section 3 item 6). A paged
     full list shows the pages it has loaded, and "Load more" loads the next one (06-web.md §12.4: no automatic
     infinite scroll, never all pages in a loop). **The one hub sort is the task list's existing `order`:** it
-    gains the values `number`, `rank`, `due`, `start`, `points`, `status`, `estimate` and `remaining` and the parameter `direction` (section 6 item
-    5; 03-api.md §4.18), and every sort of tasks by a hub value – a query's `ORDER BY`, a column of the table, a
+    gains values and the parameter `direction` (the one list: the table "The values of `order`" of 03-api.md §4.18; section 6 item 5), and every sort of tasks by a hub value – a query's `ORDER BY`, a column of the table, a
     full list of tasks – is a request with it; no client sorts loaded rows by a hub value, and no other route
     gains an `order` parameter. **A sort or a search by a sealed value runs in the client:** by a title, a label
     or a custom field over the tasks the bounded scan has read, and by the sealed name of an object over the
@@ -2433,7 +2424,7 @@ is named with its function or route, which is what a later reader looks for:
 |---|---|---|
 | `PUT /v1/tasks/{task}/fields` and its checks | `src/agent_hub/tasks/routes.py:242` (`put_fields`, the route), `src/agent_hub/tasks/fields.py:147` (`def put_fields`) and `:101` (`def update`) | every write of a hub field of a task: `status_id` with the transition checks, type, parent, colour, sprint, points, dates, estimates, the position `rank` of one task, a move to another topic; bulk edit, sprint planning and a drop on a board are requests of this route; there is no transition route, no sprint-tasks route and no bulk route |
 | the task list of a workgroup | `src/agent_hub/tasks/routes.py:295` (`def list_tasks`, `GET /v1/workgroups/{wg}/tasks`, contract `workgroup-tasks.request.json`) | the search of the query language (`where`), the new filters and the orders `rank` and `due`; no search route |
-| task counts | `src/agent_hub/tasks/routes.py:368` (`task_counts`, `GET /v1/orgs/{org}/tasks/counts`, contract `orgs-tasks-counts.*`) | the count of a query (`where`) and its groups (`group_by`); `by_status` stays the count per category; no count route |
+| task counts | `src/agent_hub/tasks/routes.py:368` (`task_counts`, `GET /v1/orgs/{org}/tasks/counts`, contract `orgs-tasks-counts.*`) and `:443` (`task_counts_across`, `GET /v1/me/tasks/counts`, contract `me-tasks-counts.*`) | the count of a query (`where`) and its groups (`group_by`); `by_status` stays the count per category; no count route |
 | task links | `src/agent_hub/tasks/routes.py:251` (`post_link`, the route), `src/agent_hub/tasks/links.py:104` (`def create`) | the dependencies of the timeline, `linkedTasks()` |
 | user settings | `src/agent_hub/me/routes.py:369` (`put_user_settings`, `PUT /v1/me/settings`, contract `me-settings-put.*`) | `theme`, `shortcuts`, `work_notifications` |
 | the configuration route | `src/agent_hub/config_api/routes.py:33` (`get_config`, `GET /v1/config`) | `features` |
@@ -2537,7 +2528,7 @@ of the board, the backlog and the timeline (decision note of WM-06).
 | D-906-8 | A tree – a parent, its children and their epic – lives in one workgroup (Context, rule 3; §2 item 3): a parent must be a task of the child's workgroup (a task's workgroup never changes, so a tree stays where it was made). The cost: an epic and all its stories and sub-tasks are planned in one workgroup; work of one epic that is done in several workgroups needs an epic per workgroup (a topic, a board, a sprint and the timeline still span workgroups, and an epic may hold stories of other topics). The alternative: trees across workgroups, with a view of every tree per reader (progress, sums and swimlanes over the children each reader reads) and recorded exceptions – the opaque ID of a parent or epic a reader cannot read, a refusal that tells of an unreadable open child or sub-task, a type change judged over unreadable children. Is one workgroup per tree accepted? | One workgroup per tree. It is what lets every reader of a task read its parent, epic and children, so that no figure differs per reader and nothing of a hierarchy reveals a task; the alternative was drafted and needed four recorded exceptions and a per-reader object for every tree. |
 | D-906-9 | A rule names no task, and no transition condition looks at the tasks that block a task (§8 items 3 and 4; §1 item 7): a rule's condition may not use `parent`, `epic`, `key`, `childrenOf()` or `linkedTasks()` (only `parent IS [NOT] EMPTY`), its action `set_field` cannot set a parent, a run records no task but its own, and the catalog of conditions has no `blockers_completed`. The cost: no rule "for the children of epic X" (a label or a sprint serves instead), no rule that moves a task under a parent, and a workflow cannot hold a task until its blockers are done (the timeline marks a late dependency). The alternative: allow them, with the parts of a rule that name a task answered only to members who read that task, and with a recorded exception for the refusal that tells of an open blocker in a workgroup the caller cannot read. Is this accepted? | As designed: every member reads the rules, so a rule must carry no trace of a task, and a link may lead into a workgroup the caller cannot read. Both can be added later without a change of stored data. |
 | D-906-10 | The hub's own close paths – `POST /v1/tasks/{task}/close`, a task booked as done by its agent (`task.complete`) or by the system when its pull requests ended – move a task to the default `completed` status (§1 item 10). In a topic with an own workflow: (a) they complete the task without the workflow's conditions (`resolution_required`, `assignee_required` and the others), as today, or (b) they are refused while a condition of the transition to the default `completed` status fails? | (a), as today and as designed: these paths exist (ADR-107, ADR-387) and follow facts that have happened; (b) would change the behaviour of every task with an agent in such a topic – a close could be refused and an agent could no longer book its task as done. |
-| D-906-11 | The owner rule of 2026-12-10 (CONTRIBUTING.md, "The frontend shows what the database holds") lets the client compute no figure, total, count or state of its own and asks that a case which only a change of what is stored sealed could fix is named for the owner. This design has five such cases; in each the value the client works on is sealed, so the hub can neither filter, sort, group nor count by it: (1) **the bounded scan** – a query with a client rest, the parent picker and the title search of the header filter opened sealed values (titles, descriptions, labels, custom fields, repositories) and show the count "searched {n} tasks", as the task overview does on the base (06-web.md §5.1a, "Bounded search"; ADR-086); a `filter_results` panel of such a filter shows the same line; (2) **a sort or a search by a sealed value** – tasks by a title, a label or a custom field over the scanned rows, and a configuration list by the sealed name of its objects: over the whole list where the route answers it whole, else over the loaded rows with "load all" and their count (ADR-455 §5); (3) **the `pie` panel grouped by a sealed field** (a label, a custom field), which counts the opened values of the scanned tasks (§7 item 3); (4) **the grouped table's count of a group by a label or a custom field**, and of every group while a filter or search over a sealed value is active, over the loaded rows (ADR-455 §5a; §6 item 6); (5) **the number of a person's dashboards**, on the dashboards page and against the bound of 50: a dashboard is a sealed event whose `deleted` mark is in its body (§7, Bounds). Not among them, because the hub holds the value and answers it: a sort of tasks by a hub field (the task list's `order`), the count of a group by a hub field with one organization shown (the counts route's `group_by`) – except while a filter or search over a sealed value is active, case 4; with several organizations shown such a group has no count –, the number and the list of projects (the list of the topics' configuration) and the number of a part of a list (live, hidden, archived, planned). Only storing a title, a label, a custom field, an object's name or a dashboard's `deleted` mark, or a key of it, in plaintext would let the hub do these five. (a) Keep the five as designed; (b) show no number of the client and offer no client sort: the scan without its count, no sort or search by a sealed value, no pie by a sealed field, no count on such a group, no number of dashboards; (c) store the values in plaintext so that the hub filters, sorts and counts. | (a): each number says how far the client searched or how many sealed objects it opened and never stands for a figure of the hub – a query with a client rest cannot be a figure gadget (§7 item 3) –, and the base has the first, the second and the fourth of them today. (c) weakens the encryption design, which the rule itself excludes. Every other number and state of this design is a field of a hub answer (Context; §10 item 11). |
+| D-906-11 | The owner rule of 2026-12-10 (CONTRIBUTING.md, "The frontend shows what the database holds") lets the client compute no figure, total, count or state of its own and asks that a case which only a change of what is stored sealed could fix is named for the owner. This design has five such cases; in each the value the client works on is sealed, so the hub can neither filter, sort, group nor count by it: (1) **the bounded scan** – a query with a client rest, the parent picker and the title search of the header filter opened sealed values (titles, descriptions, labels, custom fields, repositories) and show the count "searched {n} tasks", as the task overview does on the base (06-web.md §5.1a, "Bounded search"; ADR-086); a `filter_results` panel of such a filter shows the same line; (2) **a sort or a search by a sealed value** – tasks over the scanned rows by the sealed values of the columns `title`, `github_org`, `github_repo`, `labels` and a custom field and by the sealed names of the columns `assignee`, `topic`, `workgroup`, parent and sprint (§6 item 5; a query's `ORDER BY` a sealed field alike), and a configuration list by the sealed name of its objects: over the whole list where the route answers it whole, else over the loaded rows with "load all" and their count (ADR-455 §5); (3) **the `pie` panel grouped by a sealed field** (a label, a custom field), which counts the opened values of the scanned tasks (§7 item 3); (4) **the grouped table's count of a group by a label or a custom field**, and of every group while a filter or search over a sealed value is active, over the loaded rows (ADR-455 §5a; §6 item 6); (5) **the number of a person's dashboards**, on the dashboards page and against the bound of 50: a dashboard is a sealed event whose `deleted` mark is in its body (§7, Bounds). Not among them, because the hub holds the value and answers it: a sort of tasks by a hub field (the task list's `order`), the count of a group by a hub field (the `group_by` of the counts route the page uses, for any choice of organizations and workgroups) – except while a filter or search over a sealed value is active, case 4 –, the number and the list of projects (the list of the topics' configuration) and the number of a part of a list (live, hidden, archived, planned). Only storing a title, a label, a custom field, an object's name or a dashboard's `deleted` mark, or a key of it, in plaintext would let the hub do these five. (a) Keep the five as designed; (b) show no number of the client and offer no client sort: the scan without its count, no sort or search by a sealed value, no pie by a sealed field, no count on such a group, no number of dashboards; (c) store the values in plaintext so that the hub filters, sorts and counts. | (a): each number says how far the client searched or how many sealed objects it opened and never stands for a figure of the hub – a query with a client rest cannot be a figure gadget (§7 item 3) –, and the base has the first, the second and the fourth of them today. (c) weakens the encryption design, which the rule itself excludes. Every other number and state of this design is a field of a hub answer (Context; §10 item 11). |
 
 ## Consequences
 

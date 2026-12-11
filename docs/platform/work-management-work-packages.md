@@ -54,7 +54,8 @@ specification sections it names).
    and an own type's level are set once).
 
    **Reuse (rule 2b).** A package adds no route that writes a field of a task, lists tasks or counts them: it extends `PUT
-   /v1/tasks/{task}/fields`, `GET /v1/workgroups/{wg}/tasks` and `GET /v1/orgs/{org}/tasks/counts`. Every other new
+   /v1/tasks/{task}/fields`, `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and `GET
+   /v1/me/tasks/counts`. Every other new
    element it adds is in the table "New beside an existing element" of ADR-906 §12 or gets its row there, with the
    existing element (file and line) and the different job, in the same pull request (REVIEW.md, "Deviation").
 3. **Contracts are additive** (ADR-027 §3): a separate commit with fixtures (valid and invalid) and the note
@@ -104,8 +105,7 @@ specification sections it names).
      the dashboards, the saved filters – takes the client's order ADR-906 §10
      item 11 names). A paged full list shows the pages it has loaded and loads the next with "Load more"
      (06-web.md §12.4), never by itself while a person scrolls. **Sorting:** the one hub sort is the task list's
-     existing `order`, which gains the values `number`, `rank`, `due`, `start`, `points`, `status`, `estimate` and
-     `remaining` and the parameter `direction`; every sort of tasks by a hub value is a request with it, and no other route gains an `order`
+     existing `order`, which gains values and the parameter `direction` (the one list: the table "The values of `order`" of 03-api.md §4.18); every sort of tasks by a hub value is a request with it, and no other route gains an `order`
      parameter. A client sorts only by a sealed value – a title, a label, a custom field over the scanned tasks;
      the name of an object over a configuration list, whole where the route answers it whole, else over the
      loaded rows with "load all" and their count (ADR-455 §5) –, which is a sealed-only case of the open
@@ -362,12 +362,12 @@ it:
 | "only a scrum board has sprints": the refusal of a sprint on a kanban board (`board_not_scrum`) and of a change of a board's mode while it has an active or future sprint (`sprints_exist`) WM-07; the web sentence of the mode change WM-19, "Create sprint" offered on a scrum board only WM-21; the agent tool reports the hub's refusal in its existing form, `hub_refused` with `hub_error`, and lifts `detail.reason` into a field of its JSON object (agent-parity.md, "Refusals a command opens"; rule 16) | as named |
 | what `POST /v1/tasks` gains (ADR-906 §10 item 4): `issue_type`, `type_id`, `parent_id`, `color` WM-03; `sprint_id`, `points` WM-07; `start_date`, `due_date` WM-09; `estimate_seconds` WM-16b – each with its option of `task capture`; in the "Create" form: type and parent WM-18, sprint and points WM-21, the dates WM-22 | as named |
 | the marker `task: true` of a query field: the schema and `linkedTasks()` WM-10; `parent`, `epic`, `key`, `childrenOf()` WM-03; refused in rules by WM-14 | as named |
-| the options of `task list` for the plain filters and orders | the package of each column, the same list as agent-parity.md: `--status`, `--order status` WM-02; `--type`, `--parent`, `--order number` WM-03; `--order rank` WM-05; `--sprint`, `--order points` WM-07; `--due-before`, `--due-after`, `--order due\|start` WM-09; `--order estimate\|remaining` WM-16b; `--direction asc\|desc` WM-10 |
+| the options of `task list` for the plain filters and orders | the package of each column; the one list is the table "Routes and commands" of agent-parity.md |
 | the calm pages of one workflow (`…/:workflow`, `…/statuses`, `…/transitions`), of the types offered (`…/settings/types`, `…/all`) and of the board settings | WM-19 |
 | what a bulk edit changes – one list in the web client and in `task bulk`: status, assignee, sprint, urgency, parent, points, labels, a custom field, watch | WM-23 |
 | the groups of `group_by`: `statusCategory`, `priority`, `assignee`, `project` WM-10; `status` WM-02; `type`, `parent`, `epic` WM-03; `sprint` WM-07 | as named |
-| the values of the task list's `order`: nine exist (`created`, `activity`, `urgency` and the six consumption figures of ADR-477); `status` WM-02; `number` WM-03; `rank` WM-05; `points` WM-07; `due`, `start` WM-09; `estimate`, `remaining` WM-16b; the parameter `direction`, for every value old and new, and the mapping of `ORDER BY` to `order` WM-10 (the agent tool) and WM-11 (web); the table's column sorts by a hub value as requests with `order` WM-25 | as named |
-| the count of a group of the grouped table: with one organization shown, from that organization's counts route with `group_by` for a group by a hub value (the base's topic, status, urgency and person, and the new type, sprint, epic and status name); with several organizations shown no count per group; over the loaded rows only for a group by a label or a custom field, and while a filter over a sealed value is active (D-906-11) | WM-25 |
+| the values of the task list's `order` and the parameter `direction` | the one list, with the owner of each value, is the table "The values of `order`" of 03-api.md §4.18; `direction` and the mapping of `ORDER BY` WM-10 (the agent tool) and WM-11 (web); the table's column sorts as requests with `order` WM-25 |
+| the count of a group of the grouped table: for a group by a hub value from the counts route the page uses for its total, with `group_by` – the organization's route or `GET /v1/me/tasks/counts`, for any choice of organizations and workgroups (`group_by` on both routes WM-10, the table WM-25); over the loaded rows only for a group by a label or a custom field, and while a filter over a sealed value is active (D-906-11) | WM-25 |
 | the projects pages `/o/:org/p` and `/o/:org/p/all` from the one hub list of the topics' configuration (its rows with `open_tasks`, its `total`): the list WM-02, the pages WM-18 | as named |
 | the hub's numbers of a part of a list: `live_statuses`, `live_transitions` of a workflow's read WM-02; `offered`, `hidden` of a topic's types WM-03; `live`, `archived` of a topic's boards WM-05; `sprints_planned` of the backlog WM-07 | as named; shown by WM-19 and WM-21 |
 | what holds for every writer: the triggers `task_status_sync` (WM-02), `task_key_assign`, `task_subtask_topic` and `task_tree_workgroup` (WM-03), `task_rank_assign` (WM-05), `task_sprint_topic` (WM-07) | as named |
@@ -603,9 +603,10 @@ Shared files and how the parallel packages avoid each other:
   own type with the audit rows `issue_type.archive` and `issue_type.unarchive` (an archived type stays on its
   tasks; `level` set once), a move that is refused for the moved task's type only (its sub-tasks keep theirs), the type change that parent or children
   forbid (`409 hierarchy_invalid`), the groups `type`,
-  `parent` and `epic` (by the row's `epic_id`) of `group_by`, the value `number` of the task list's `order`
-  (`task list --order number`; the table's sort by the number column and, within one project, by the key; read
-  through the base's unique constraint `task_org_number`), `offered` and `hidden` in the read of a topic's
+  `parent` and `epic` (by the row's `epic_id`) of `group_by`, the values `number`, `key` and `type` of the task list's `order`
+  (the table "The values of `order`" of 03-api.md §4.18: `number` through the base's unique constraint
+  `task_org_number`; `key`, the number of the open key, valid only with the plain filter of one topic and read
+  through the primary key of `task_key`; `type` by level, built-in code and own type), `offered` and `hidden` in the read of a topic's
   types (the hub's numbers of the types it offers and hides), the condition
   `children_completed`, the rule that a sub-task always has
   its parent's topic while an epic may hold children of
@@ -849,9 +850,8 @@ Shared files and how the parallel packages avoid each other:
   route has (`created`, `activity`, `urgency` and the six consumption figures) and for every order a later
   package adds – without it each keeps the direction it has, an unknown value is `400` at `/direction`, and the
   cursor keeps its names `before` and `next_before` under either direction –, and the mapping of `ORDER BY` a hub field to `order` in
-  the tool's parser – exactly `created`, `updated`, `priority`, `rank`, `due`, `start`, `points`, `status`,
-  `originalEstimate`, `remainingEstimate`, each from the package of its order; a sealed field sorts the scanned rows; any other field is `op_invalid`; **the groups paged** in the one paging form – `cursor`, `limit`, `next_cursor`, by `count` descending,
-  then `key`, with `groups_total` and `groups_rest`, ADR-906 §6 item 4 –, so the answer stays bounded), with the compiler of the tree and its discovered fields (`src/agent_hub/work/where/`);
+  the tool's parser – the fields the table "The values of `order`" of 03-api.md §4.18 names, each from the package of its order; a sealed field sorts the scanned rows; any other field is `op_invalid`; **the groups paged** in the one paging form – `cursor`, `limit`, `next_cursor`, by `count` descending,
+  then `key`, with `groups_total` and `groups_rest`, ADR-906 §6 item 4 –, so the answer stays bounded; **the same `where` and `group_by` on `GET /v1/me/tasks/counts`** – the same registration of groups, answer fields, paging, order and timeout; without them the request and its answer unchanged; only tasks of workgroups the caller reads, as today), with the compiler of the tree and its discovered fields (`src/agent_hub/work/where/`);
   the request-line limit of 8 KiB in the hub's start code and the runbook; the kind `filter.profile` – and with
   it, as the first kind of the feature, **the gate of event kinds by the switch** in the hub's kind table
   (`src/agent_hub/log/events.py`: a kind of a switched-off feature is refused with `kind_not_allowed`; rule 15),
@@ -879,7 +879,7 @@ Shared files and how the parallel packages avoid each other:
   resolved `where` passes 6 000 characters, shown on the whole query, no request sent –, the attention state of a
   query that does not resolve), which WM-19, WM-20, WM-15 and WM-24 use; the switch "Filters | Query" of the task overview, "Show as
   query", saved filters in the views menu, the query in the fragment; `ORDER BY` a hub field as a request with
-  the task list's `order` and `direction` (the ten fields of ADR-906 §6 item 5), a sealed field as a sort of the
+  the task list's `order` and `direction` (the fields the table "The values of `order`" of 03-api.md §4.18 names), a sealed field as a sort of the
   scanned rows (D-906-11), any other field the inline error `op_invalid`; **the query in the header search** (WM-18's
   header item, extended here).
 - **Tests:** web unit (every vector; completion at every cursor case); end-to-end desktop and phone (a query with a
@@ -1250,7 +1250,7 @@ Shared files and how the parallel packages avoid each other:
 
 - **Scope:** the table's columns, sort and filters for type, key, parent, sprint, points, dates, estimates and the
   status name, drawn with the kit's type icon, key link and lozenge (WM-06; the filter `parent` itself comes with
-  WM-08); grouping by type, sprint, epic and status name; **the count of a group by a hub value is the hub's, where one hub answer gives it** – with one organization shown this package takes it from that organization's counts route with `group_by` under the table's hub filters; with several organizations shown the table groups without a count per group (the me-counts route, `GET /v1/me/tasks/counts`, gains nothing, no client adds the counts of several answers, and the page's total stays that route's figure) –, for its four new groups (`type`, `sprint`, `epic`, `status`) and for the base's groups by a hub value it touches with them (topic → `project`, status → `statusCategory`, urgency → `priority`, person → `assignee`), which the base counts over the loaded rows today (ADR-455 §5a); only a group by a label or a custom field, and every group while a filter or search over a sealed value is active, is counted over the loaded rows as today (the sealed-only case of D-906-11); **a column sort by a hub value is a request** with the task list's `order` and `direction` (the column list of ADR-906 §6 item 5: number, urgency, created, activity, status and the status name, points, start, due, estimate, remaining; the key as `number` while one project is filtered and not sortable otherwise), and only a sort by a sealed value (title, GitHub organisation and repository, labels, a custom field, and the names of person, topic, workgroup, type, parent and sprint) sorts loaded rows; **the base texts this changes** – 06-web.md §5.1a ("The groups are formed in the browser over every loaded row and count all of them"; "Activity, creation and urgency descending are hub orders; every other order sorts the loaded rows") and ADR-455 §5 ("every other column sorts the loaded rows") and §5a ("the count is the count of loaded rows") – are turned by this package (rule 10), as their planned notes say; the reader of a row of the table and the list read again on a frame of its task or of a child, where the row shows a per-reader figure (the re-read of WM-06); the history entries of the new fields (old → new, from the audit
+  WM-08); grouping by type, sprint, epic and status name; **the count of a group by a hub value is the hub's** – this package takes it from the counts route the page already uses for its total (the organization's, or `GET /v1/me/tasks/counts` over several organizations or several chosen workgroups, as `web/src/core/tasks/counts.ts` chooses), with `group_by` under the table's hub filters, for any choice of organizations and workgroups; nothing the base table shows is removed –, for its four new groups (`type`, `sprint`, `epic`, `status`) and for the base's groups by a hub value it touches with them (topic → `project`, status → `statusCategory`, urgency → `priority`, person → `assignee`), which the base counts over the loaded rows today (ADR-455 §5a); only a group by a label or a custom field, and every group while a filter or search over a sealed value is active, is counted over the loaded rows as today (the sealed-only case of D-906-11); **a column sort by a hub value is a request** with the task list's `order` and `direction` (the columns the table "The values of `order`" of 03-api.md §4.18 names; the key by `order=key` while one project is filtered and not sortable otherwise), and only a sort by a sealed value (title, GitHub organisation and repository, labels, a custom field) or a sealed name (person, topic, workgroup, parent, sprint) sorts loaded rows; **the base texts this changes** – 06-web.md §5.1a ("The groups are formed in the browser over every loaded row and count all of them"; "Activity, creation and urgency descending are hub orders; every other order sorts the loaded rows") and ADR-455 §5 ("every other column sorts the loaded rows") and §5a ("the count is the count of loaded rows") – are turned by this package (rule 10), as their planned notes say; the reader of a row of the table and the list read again on a frame of its task or of a child, where the row shows a per-reader figure (the re-read of WM-06); the history entries of the new fields (old → new, from the audit
   rows `task.fields`, `task.rank`, `task.key`, `task.worklog`, `task.worklog_void`, `task.watch`, `task.unwatch`
   and `task.mention` – in the web's History tab and in `task history` of the agent tool, each by the existing
   rules of its reader; the entry field names are this package's to settle and to write into ADR-906 and
@@ -1259,10 +1259,9 @@ Shared files and how the parallel packages avoid each other:
   kind this package adds** – a rule's `task.watch` – is decided per reader: in `task history` this package
   builds and tests it when WM-14 is merged before it, else WM-14 does; in the History tab this package builds
   and tests it when WM-15 is merged before it, else WM-15 does (rule 16)); `task import` and `task list|show|overview` with the new columns; **saved views that name the new columns and groups** – this package extends the contract `contracts/events/objects.json` (`view_column`, `view_group_by` and `view_group_key` gain exactly the values of ADR-906 §6 item 6; `view_filters` and the rest of `body_view_profile` unchanged) with both clients' copies of it (`web/src/core/tasks/viewcheck.ts`, `src/agent_platform/viewcheck.py`, and the tool's `COLUMNS` and `GROUP_RE` of `src/agent_platform/taskviews.py`) and the tool's options for every new value (`--columns`, `--sort`, `--group-by` of `task view save` and of `task list|overview`, agent-parity.md); the group by `epic` reads `task_row.epic_id` (WM-03; the same value as the board's epic lane and the timeline), the group by `workflow_status` has the status ID or, for a default status, the category code as its key; a filter over a new field is a saved filter (WM-11), never a view: saving a view while such a table filter is active saves the view without it, the web's save dialog says so and offers to keep it as a saved filter, and `task view save` answers the filters it left out and names `task filter save`. **Known consequence** (ADR-906 §6 item 6): a client older than this package does not write such a view over, the older web client applies it without the new values, and the older agent tool does not list a version that names a new column or sorts by one.
-- **Tests:** web unit (the grouped table's counts, WM-WEB-unit: with one organization shown, the count of a
-  group by a hub value is the hub's, from that organization's counts route with `group_by`; with several
-  organizations shown, the grouped table shows no count per group and the client adds no counts of several
-  answers); end-to-end (an existing saved view and an import file from before the feature behave
+- **Tests:** web unit (the grouped table's counts, WM-WEB-unit: the count of a group by a hub value is the hub's,
+  from the counts route the page uses for its total – the organization's for one organization, the me route for
+  several organizations and for several chosen workgroups –, and the client adds no counts of several answers); end-to-end (an existing saved view and an import file from before the feature behave
   unchanged; a file with the new columns imports; the History tab with a row of each action listed in the scope;
   a view with a new column and a new group saved and read back); contract (`view.profile` bodies with each new
   value, and old bodies unchanged); **a client from before**, each asserted as its code behaves – the
