@@ -37,12 +37,12 @@
 
 ## Items
 
-### GA-01  A38 gate before a review comment is posted
+### GA-01  A38 gate before a review comment or a local CI report is posted
 - where: `src/agent_runner/github/a38.py` `check` (136), `poster_id` (122), `GuardApi` (58); `src/agent_runner/github/a38_report.py` `check`, `reasons_sync` (the same gate for a local CI report, KONZEPT E-80); `src/agent_runner/github/comments.py` `comment` (17)
 - names: `agent_runner.github.a38:check`, `agent_runner.github.a38:poster_id`, `agent_runner.github.a38:GuardApi.paginate`, `agent_runner.github.a38:CALL_TIMEOUT_S`, `agent_runner.github.a38:MAX_PAGES`, `agent_runner.github.a38:NO_ACCOUNT`, `agent_runner.github.comments:comment`
 - kind: policy-check, admit, threshold
-- decides: whether a comment counts as an A38 review comment (`text_rules.kind`) and, if so, whether it may be posted at all, by running the guard parser shipped with this runner; it fails closed when the posting account cannot be read.
-- inputs: the comment body, `a38_review`, the pull request's GitHub state read with the identity token, the `agent_cli.a38_review` version in this runner build, the device clock (`posted_at`).
+- decides: whether a comment counts as an A38 review comment or a local CI report (`text_rules.kind`) and, if so, whether it may be posted at all, by running the guard's parser or the guard's report gate (with the report's order to Review 1) shipped with this runner; it fails closed when the posting account, the pull request, the A38 manifest or another fact cannot be read (KONZEPT E-80).
+- inputs: the comment body, `a38_review`, the pull request's GitHub state read with the identity token (for a report also `.github/a38.json` of the base, the changed files, the reviews and the comments), the `agent_cli.a38_review` and `agent_cli.a38_guard` versions in this runner build, the device clock (`posted_at`).
 - hub knows today: the outcome only (operation result with `a38 {run, head}` or `params_invalid`); the hub does not run the guard.
 - two devices differ: two runner versions carry two guard parsers, so the same comment is posted from one device and refused from another; the Review 1 hold (ADR-655) then releases or blocks the full suite differently.
 - verdict: moves

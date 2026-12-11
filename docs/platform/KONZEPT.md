@@ -2688,7 +2688,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Draft zuerst und nie selbst „Ready“ als Prüfung der Operationen, die Freigabe-Prüfung von ADR-871 für jedes
   Repository der Organisation); die Jobs eines Repositorys ohne `.github/a38.json` (heute lehnt die Plattform dort
   jeden Bericht ab, wie der Guard mit `not_configured`); das echte Modell im Feld `Model` widerspricht heute der Regel
-  „keine Anbieter- oder Modellnamen auf GitHub“ (ADR-657) – der Auftraggeber entscheidet.
+  „keine Anbieter- oder Modellnamen auf GitHub“ (ADR-657) – der Auftraggeber entscheidet. Offen ist auch: Ein Marker
+  innerhalb von Code (zum Beispiel ein ganzer Bericht in einem Code-Block) gilt der Plattform als zitiert
+  (`text_rules.kind`, wie vor E-80), der Guard liest aber den rohen Text; ein solcher Kommentar wird heute ohne die
+  Prüfung des Guards gepostet und erst vom Guard beurteilt. Die Lücke schliesst ein eigener Pull Request
+  (Marker auch in Code als Bericht oder Review behandeln, oder dort ablehnen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

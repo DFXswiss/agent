@@ -561,7 +561,7 @@
 - where: `src/agent_runner/github/text_gate.py` `checked`, `judge`, `binding_rule`, `base_ref`, `contributing` (85-173)
 - names: `agent_runner.github.text_gate:checked`, `agent_runner.github.text_gate:judge`, `agent_runner.github.text_gate:binding_rule`, `agent_runner.github.text_gate:base_ref`, `agent_runner.github.text_gate:contributing`, `agent_runner.github.text_gate:CONTRIBUTING`, `agent_runner.github.text_gate:GATED`
 - kind: policy-check, choose, fallback, admit
-- decides: whether a comment or pull request text is refused (`params_invalid`), and which rule judges it: the repository's `Visible summary:` line at the base branch (three paths in order), else the team rule; an unreadable rule is `upstream_error`.
+- decides: whether a comment or pull request text is refused (`params_invalid`), and which rule judges it: the repository's `Visible summary:` line at the base branch (three paths in order), else the team rule; an unreadable rule is `upstream_error`; a pull request title with an A38 marker or a review record's title is refused (KONZEPT E-80).
 - inputs: the operation's text, the repository's `CONTRIBUTING.md` read with the identity's token.
 - hub knows today: the outcome (the local rejection is registered in the task's operations and audit).
 - two devices differ: the same text is posted from one device and refused on another.
@@ -571,10 +571,10 @@
 - risk: medium
 
 ### GB-42  The comment rules themselves
-- where: `src/agent_runner/github/text_rules.py` `summary`, `sections`, `shape`, `pull_shape`, `repo_rule`, `kind`, `visible`, `sentences`, `reports_review` (229-722)
+- where: `src/agent_runner/github/text_rules.py` `summary`, `sections`, `shape`, `pull_shape`, `repo_rule`, `kind`, `visible`, `sentences`, `reports_review`, `titled` (229-722)
 - names: `agent_runner.github.text_rules:summary`, `agent_runner.github.text_rules:sections`, `agent_runner.github.text_rules:shape`, `agent_runner.github.text_rules:pull_shape`, `agent_runner.github.text_rules:repo_rule`, `agent_runner.github.text_rules:kind`, `agent_runner.github.text_rules:exempt`, `agent_runner.github.text_rules:visible`, `agent_runner.github.text_rules:sentences`, `agent_runner.github.text_rules:reports_review`, `agent_runner.github.text_rules:TEAM`, `agent_runner.github.text_rules:REPORT_RULE`, `agent_runner.github.text_rules:SECTION_LIMIT`, `agent_runner.github.text_rules:LABEL_LIMIT`, `agent_runner.github.text_rules:CODES`, `agent_runner.github.text_rules:MESSAGE_LIMIT`
 - kind: policy-check, threshold
-- decides: what counts as visible, as a sentence, as an allowed section, as a review comment or a local CI report, and the limits (one English sentence, six lines per section, label up to 60 characters).
+- decides: what counts as visible, as a sentence, as an allowed section, as a review comment, a review record's title (KONZEPT E-80) or a local CI report, and the limits (one English sentence, six lines per section, label up to 60 characters).
 - inputs: the text only.
 - hub knows today: nothing of the rule's content; no counterpart found in `src/agent_hub`.
 - two devices differ: as GB-41; the rule changed with ADR-382 and ADR-702, so mixed versions judge differently.

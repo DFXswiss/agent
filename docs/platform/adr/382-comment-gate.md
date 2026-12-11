@@ -82,7 +82,11 @@ The **kind** of a comment comes first:
   alone now starts that check as well, so a review comment without the flag is no longer posted unchecked. Both runs
   in one comment fail with the guard's reason `review runs must be separate comments`.
 - A local CI report: the marker `DFX-LOCAL-CI:v1`. Its block must pass the existing parser
-  (`agent_cli.local_ci.parse_comment`); the guard judges the block when it reads the comment, as before. The guard
+  (`agent_cli.local_ci.parse_comment`); since [KONZEPT E-80](../KONZEPT.md#e-80) the executor posts it only when the guard's own report gate
+  would accept it as the author's report of the pull request now (`agent_runner.github.a38_report`: the trusted
+  `.github/a38.json` of the base, `verify_report` and the report's facts, in enforce mode its order to the defect-free
+  Review 1 of the head), in every repository; one without `.github/a38.json` is refused with the guard's
+  `not_configured` sentence. The guard
   reads nothing around the block, so the gate keeps that text in the shape `agent a38 run` writes - `EN:`, title,
   one sentence, `DE:`, title, one sentence, everything else in `<details>` - and refuses review results in it like
   in any text: a report block does not carry a comment past the rules.
@@ -95,7 +99,10 @@ The **kind** of a comment comes first:
   review now that CI passed.") is no review result; a result stays one when the findings were fixed afterwards
   ("Review 1: 2 findings, fixed in the next commit."). A title names the review session (`First review with
   Review session <ID>`, ADR-657); an older comment's title names a model, which may contain dots (`First review with
-  Model A 5.5`). Either does not end like a sentence. Such a text is refused with the
+  Model A 5.5`). Either does not end like a sentence. Since [KONZEPT E-80](../KONZEPT.md#e-80) a line that starts with the guard's title
+  prefix - `First review with`, `Second review with`, `Erster Review mit`, `Zweiter Review mit` - has that shape
+  whatever follows it (`text_rules.titled`; the trigger was `First review with Review session <ID> on head <sha>: no
+  defects (...)`, which ends like a sentence). Such a text is refused with the
   guard's reason for a missing marker; when it names both runs, also with `review runs must be separate comments`.
   The example comment of the task - the results of Review 1 and Review 2 of several rounds in one comment - is
   refused this way, also when it hides them in `<details>`.
@@ -104,11 +111,13 @@ The **kind** of a comment comes first:
 
 A pull request text is always judged by the visible rule, and it carries no review: the guard reads a review only
 from a comment of its own, so a review block or a review result in a pull request text is refused (`review_unmarked`)
-like an unmarked review in a comment.
+like an unmarked review in a comment. Since [KONZEPT E-80](../KONZEPT.md#e-80) a review record's title and a local CI report marker
+(`local_ci_report_invalid`) are refused there as well, and a given title of `github.create_pull_request` or
+`github.update_pull_request` is judged the same way (pointer `/params/title`).
 
 ### 4. The refusal
 
-`params_invalid` with the pointer `/params/body` (the code the formal checks already use for a broken text, as for a
+`params_invalid` with the pointer `/params/body` (`/params/title` for a pull request title, [KONZEPT E-80](../KONZEPT.md#e-80); the code the formal checks already use for a broken text, as for a
 trailer line in a commit message) and the message `comment_rules=<codes>: <one sentence per broken rule>`: each
 sentence names the rule, where it is written, and the fix. Printable ASCII, at most 1024 characters. The codes:
 
