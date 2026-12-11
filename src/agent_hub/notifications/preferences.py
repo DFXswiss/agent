@@ -12,6 +12,7 @@ applied.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -32,13 +33,10 @@ def keys(switches: Switches) -> list[str]:
     return sorted({entry.preference for entry in kinds.registered().values() if switches.enabled(entry.feature)})
 
 
-def answered(stored: Mapping[str, Any] | None, switches: Switches) -> dict[str, bool] | None:
+def answered(stored: Mapping[str, Any] | None, switches: Switches) -> dict[str, bool]:
     """`work_notifications` of the settings an answer carries: every key of `keys` with its switch (true unless the
-    person switched it off); None while no key exists (every feature with a kind is off: the answer has no field)."""
-    known = keys(switches)
-    if not known:
-        return None
-    return {key: (stored or {}).get(key) is not False for key in known}
+    person switched it off; `stored` None: a person without a settings row)."""
+    return {key: (stored or {}).get(key) is not False for key in keys(switches)}
 
 
 def check(requested: Mapping[str, bool], switches: Switches) -> None:
@@ -61,6 +59,30 @@ def store(connection: Connection, user: UUID, requested: Mapping[str, bool]) -> 
             f"UPDATE hub.user_settings SET {FIELD} = {FIELD} || %s WHERE user_id = %s", (Jsonb(dict(requested)), user)
         )
     return changed
+
+
+def answer(connection: Connection, user: UUID, switches: Switches) -> dict[str, Any]:
+    """What an answer adds to the person's settings: `{work_notifications: …}` (`answered`), read from the person's
+    row by the column's name; empty, and without a read, while no key exists (the feature is off)."""
+    if not keys(switches):
+        return {}
+    found = connection.execute(f"SELECT {FIELD} FROM hub.user_settings WHERE user_id = %s", (user,)).fetchone()
+    return {FIELD: answered(None if found is None else found[0], switches)}
+
+
+@dataclass(frozen=True)
+class Put:
+    """What a write of the settings did to the preferences: the part of its answer and of its audit detail."""
+
+    answer: dict[str, Any]
+    audit: dict[str, bool]
+
+
+def put(connection: Connection, user: UUID, requested: Mapping[str, bool] | None, switches: Switches) -> Put:
+    """Inside `PUT /v1/me/settings`, after the person's row was written: store the requested keys (None: none,
+    every preference stays) and answer `Put` - the audit detail names each changed key as `notify_<key>`."""
+    changed = {} if requested is None else store(connection, user, requested)
+    return Put(answer(connection, user, switches), {f"notify_{key}": value for key, value in changed.items()})
 
 
 def switched_off(connection: Connection, users: Collection[UUID], key: str) -> set[UUID]:

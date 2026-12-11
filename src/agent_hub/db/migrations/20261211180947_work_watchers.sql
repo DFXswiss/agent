@@ -25,8 +25,10 @@
 -- `task.mentioned` are written by this package; `task.due`, `sprint.state`, `task.agent_offer` and `automation.notice`
 -- are admitted for the packages of their data (WM-09, WM-07, WM-14), which add them to the hub's kind registry
 -- (`<area>/notification_kinds.py`) and write no migration of this check - two such migrations written in parallel
--- would each replace the check with the list of their own base and drop the other's kind. NOT VALID as before: the
--- existing rows are not scanned.
+-- would each replace the check with the list of their own base and drop the other's kind. For the same reason this
+-- migration does not write the list of its own base either: it reads the kinds the check admits in the database it
+-- runs on and adds its eight to them, so a kind another migration admitted before it (whatever its ID) stays. NOT
+-- VALID as before: the existing rows are not scanned.
 
 CREATE TABLE hub.task_watcher (
   id        uuid        PRIMARY KEY,
@@ -67,12 +69,20 @@ GRANT SELECT, INSERT ON hub.task_mention TO {writer};
 ALTER TABLE hub.user_settings ADD COLUMN work_notifications jsonb NOT NULL DEFAULT '{{}}'::jsonb
   CHECK (jsonb_typeof(work_notifications) = 'object');
 
-ALTER TABLE hub.notification DROP CONSTRAINT notification_kind_check;
-ALTER TABLE hub.notification ADD CONSTRAINT notification_kind_check CHECK (kind IN (
-  'whiteboard.entry', 'task.idle', 'task.failed', 'task.attention', 'invite.accepted', 'rotation.required',
-  'agent.account_change', 'org.admitted', 'operator.request', 'device.needed', 'model.switched',
-  'prompt.waiting_for_device', 'support.release', 'support.access', 'support.people', 'subscription.attention', 'task.reply',
-  'skills.failed',
-  'task.assigned', 'task.status', 'task.changed', 'task.mentioned',
-  'task.due', 'sprint.state', 'task.agent_offer', 'automation.notice'))
-  NOT VALID;
+DO $kinds$
+DECLARE
+  admitted text;
+BEGIN
+  SELECT string_agg(quote_literal(kind), ', ' ORDER BY kind) INTO STRICT admitted FROM (
+    SELECT named[1] AS kind
+      FROM pg_constraint c, regexp_matches(pg_get_constraintdef(c.oid), '''([a-z_.]+)''::text', 'g') AS named
+     WHERE c.conrelid = 'hub.notification'::regclass AND c.conname = 'notification_kind_check'
+    UNION
+    SELECT unnest(ARRAY['task.assigned', 'task.status', 'task.changed', 'task.mentioned',
+                        'task.due', 'sprint.state', 'task.agent_offer', 'automation.notice'])
+  ) kinds;
+  ALTER TABLE hub.notification DROP CONSTRAINT notification_kind_check;
+  EXECUTE 'ALTER TABLE hub.notification ADD CONSTRAINT notification_kind_check CHECK (kind IN (' || admitted
+    || ')) NOT VALID';
+END
+$kinds$;

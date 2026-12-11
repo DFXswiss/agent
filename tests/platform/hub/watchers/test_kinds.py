@@ -6,12 +6,16 @@ settings (`GET /v1/me`, `PUT /v1/me/settings`)."""
 from __future__ import annotations
 
 import contextlib
+import re
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
+import agent_hub
 from agent_hub.app import create_app
 from agent_hub.config import HubConfig
 from agent_hub.features import WORK_MANAGEMENT
@@ -168,6 +172,37 @@ def test_a_later_package_adds_its_kind_through_the_mechanism(board: Board) -> No
         )
     stored = board.rows("SELECT kind, ref, wg_id::text FROM hub.notification WHERE task_id = %s", task)
     assert stored == [("task.due", "2026-12-11", scene.wg)] * 2
+
+
+CHECK = (
+    "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+    " WHERE conrelid = 'hub.notification'::regclass AND conname = 'notification_kind_check'"
+)
+OWN_KINDS = {"task.assigned", "task.status", "task.changed", "task.mentioned"}
+LATER_KINDS = {"task.due", "sprint.state", "task.agent_offer", "automation.notice"}
+
+
+def _admitted(connection: psycopg.Connection[Any]) -> set[str]:
+    found = connection.execute(CHECK).fetchall()
+    return set(re.findall(r"'([^']*)'::text", found[0][0]))
+
+
+def test_the_migration_adds_its_kinds_to_those_the_check_admits(owner: psycopg.Connection[Any]) -> None:
+    """The migration writes no list of its own base: a kind another migration admitted before it stays, whatever
+    the order the two were written in, and running it again changes nothing."""
+    assert _admitted(owner) >= OWN_KINDS | LATER_KINDS
+    assert "task.reply" in _admitted(owner)
+    text = (Path(agent_hub.__file__).parent / "db/migrations/20261211180947_work_watchers.sql").read_text("utf-8")
+    block = text[text.index("DO $kinds$") : text.index("$kinds$;") + len("$kinds$;")]
+    owner.execute("ALTER TABLE hub.notification DROP CONSTRAINT notification_kind_check")
+    owner.execute(
+        "ALTER TABLE hub.notification ADD CONSTRAINT notification_kind_check"
+        " CHECK (kind IN ('task.idle', 'monitor.alert')) NOT VALID"
+    )
+    owner.execute(block)
+    assert _admitted(owner) == {"task.idle", "monitor.alert"} | OWN_KINDS | LATER_KINDS
+    owner.execute(block)
+    assert _admitted(owner) == {"task.idle", "monitor.alert"} | OWN_KINDS | LATER_KINDS
 
 
 def _settings(actor: Actor) -> dict[str, Any]:

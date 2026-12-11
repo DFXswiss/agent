@@ -673,7 +673,10 @@ routes, the kinds and their rules are 03-api.md §4.1 (`work_notifications`), §
   kind in the contracts as `contracts/changes/WM-16a.md` says. The database check of `hub.notification.kind` admits
   the kinds of this section already – `task.due`, `sprint.state`, `task.agent_offer`, `automation.notice` beside the
   four above – so that no such package rewrites the check from its own base and drops another package's kind; a
-  package that needs another name writes the migration for it. The web client's sentence of each kind and the
+  package that needs another name writes the migration for it. For the same reason the migration of this package
+  writes no list of its own base: it reads the kinds the check admits in the database it runs on and adds its eight,
+  so a kind that a migration of another change admitted before it stays. A migration that still replaces the check
+  with a fixed list and runs after this one must name these eight kinds in its list. The web client's sentence of each kind and the
   preferences page are WM-17's and the web package's of the data (the package list, section 4); until then a client
   shows these kinds as it shows any kind it does not know.
 - **Not built here, with the owner named by the package list:** the query field of the watcher (the row "WM-16a /

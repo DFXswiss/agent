@@ -47,7 +47,6 @@ from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.features import Switches
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
@@ -100,10 +99,15 @@ class Settings(Strict):
     set, the others stay (`agent_hub.notifications.preferences`)."""
 
     @model_validator(mode="after")
-    def _objects_not_null(self) -> Settings:
-        for name in ("fallback", preferences.FIELD):
-            if name in self.model_fields_set and getattr(self, name) is None:
-                raise ValueError(f"{name} is an object when given")
+    def _fallback_not_null(self) -> Settings:
+        if "fallback" in self.model_fields_set and self.fallback is None:
+            raise ValueError("fallback is an object when given")
+        return self
+
+    @model_validator(mode="after")
+    def _work_notifications_not_null(self) -> Settings:
+        if "work_notifications" in self.model_fields_set and self.work_notifications is None:
+            raise ValueError("work_notifications is an object when given")
         return self
 
 
@@ -111,17 +115,13 @@ def _user(principal: Principal) -> uuid.UUID:
     return cast(uuid.UUID, principal.principal_id)
 
 
-def settings_body(row: tuple[Any, ...], switches: Switches) -> dict[str, Any]:
-    """The settings of an answer from `(model_access, model_id, locale, the two fallbacks, work_notifications)`;
-    `work_notifications` only while a feature with a notification kind is on (ADR-906 sections 9 and 11)."""
-    body = {
+def settings_body(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
         "model_access": row[0],
         "model_id": row[1],
         "locale": row[2],
         "fallback": {"own_to_dfx": row[3], "operator_to_platform": row[4]},
     }
-    notified = preferences.answered(row[5], switches)
-    return body if notified is None else {**body, preferences.FIELD: notified}
 
 
 def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
@@ -131,8 +131,7 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         identity = connection.execute(
             "SELECT i.kem_pub, i.sig_pub, COALESCE(s.model_access, 'auto'), s.model_id, COALESCE(s.locale, 'en'),"
-            " COALESCE(s.fallback_own_to_dfx, false), COALESCE(s.fallback_operator_to_platform, true),"
-            " s.work_notifications"
+            " COALESCE(s.fallback_own_to_dfx, false), COALESCE(s.fallback_operator_to_platform, true)"
             " FROM hub.user_identity i LEFT JOIN hub.user_settings s ON s.user_id = i.user_id WHERE i.user_id = %s",
             (user_id,),
         ).fetchone()
@@ -156,10 +155,12 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
             (user_id,),
         ).fetchall()
         holders = cred_holders(connection, user_id)
+        # the notification preferences of work management, read by name and only while the feature is on
+        notified = preferences.answer(connection, user_id, context.config.features)
     return {
         "user_id": str(user_id),
         "identity": {"kem_pub": b64url_encode(bytes(identity[0])), "sig_pub": b64url_encode(bytes(identity[1]))},
-        "settings": settings_body(identity[2:], context.config.features),
+        "settings": settings_body(identity[2:]) | notified,
         "orgs": [
             {
                 "org_id": str(org_id),
@@ -301,9 +302,8 @@ def check_model(config: HubConfig, settings: Settings) -> None:
 
 def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) -> dict[str, Any]:
     check_model(context.config, settings)
-    features, notified = context.config.features, settings.work_notifications
-    if notified is not None:
-        preferences.check(notified, features)
+    if settings.work_notifications is not None:
+        preferences.check(settings.work_notifications, context.config.features)
     now = context.clock()
     fallback = settings.fallback
     own, operator = (None, None) if fallback is None else (fallback.own_to_dfx, fallback.operator_to_platform)
@@ -321,14 +321,13 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
             " model_id = EXCLUDED.model_id, locale = EXCLUDED.locale, updated_at = EXCLUDED.updated_at,"
             " fallback_own_to_dfx = COALESCE(%s, hub.user_settings.fallback_own_to_dfx),"
             " fallback_operator_to_platform = COALESCE(%s, hub.user_settings.fallback_operator_to_platform)"
-            " RETURNING model_access, model_id, locale, fallback_own_to_dfx, fallback_operator_to_platform,"
-            " work_notifications",
+            " RETURNING model_access, model_id, locale, fallback_own_to_dfx, fallback_operator_to_platform",
             (user_id, settings.model_access, settings.model_id, settings.locale, now, own, operator, own, operator),
         ).fetchone()
-        stored = cast(tuple[Any, ...], row)
+        body = settings_body(cast(tuple[Any, ...], row))
         # the named notification preferences are set, the others stay; a changed one is part of the audit row
-        changed = {} if notified is None else preferences.store(connection, user_id, notified)
-        body = settings_body((*stored[:5], {**stored[5], **(notified or {})}), features)
+        notified = preferences.put(connection, user_id, settings.work_notifications, context.config.features)
+        body |= notified.answer
         after = (body["fallback"]["own_to_dfx"], body["fallback"]["operator_to_platform"])
         former = (*DEFAULT_FALLBACK, DEFAULT_ACCESS, None) if before is None else tuple(before)
         if former != (*after, body["model_access"], body["model_id"]):
@@ -359,7 +358,7 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                     "model_id": body["model_id"],
                     "locale": body["locale"],
                     **body["fallback"],
-                    **{f"notify_{key}": value for key, value in changed.items()},
+                    **notified.audit,
                 },
             ),
         )
