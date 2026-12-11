@@ -85,6 +85,7 @@
   "field.chain": "Kette",
   "field.text": "Text",
   "workgroup": "{workgroup} ({org})",
+  "workgroup.unnamed-org": "eine Organisation",
   "policy.nowhere": "Keine Workgroup darf ihn nutzen.",
   "policy.wgs": "Workgroups, deren Tasks ihn nutzen dürfen:",
   "policy.every-task": "Jeder Task dieser Workgroups",

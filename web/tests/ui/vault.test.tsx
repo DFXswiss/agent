@@ -460,7 +460,7 @@ describe('VaultSection', () => {
     // a personal item's workgroup outside the user's release choices: no organization to name it from, words only
     await screen.findByTestId(`vault.item.${PERSONAL}`);
     fireEvent.click(screen.getByTestId(`vault.details.${PERSONAL}.toggle`));
-    expect(screen.getByTestId('vault.policy.summary')).toHaveTextContent('a workgroup (An organization)');
+    expect(screen.getByTestId('vault.policy.summary')).toHaveTextContent('a workgroup (an organization)');
     const select = screen.getByTestId('vault.collection');
     fireEvent.change(select, { target: { value: `org:${t.org}` } });
     await screen.findByTestId(`vault.item.${ITEM}`);
@@ -902,7 +902,7 @@ describe('WorkgroupLabel (shared, ReleaseChoice.tsx)', () => {
       const wg = id.startsWith('known') ? t.wg : OTHER;
       return (
         <p data-testid={id}>
-          <WorkgroupLabel org={org} wg={wg} format={format} unknown={unknown} />
+          <WorkgroupLabel org={org} wg={wg} format={format} {...(unknown === undefined ? {} : { unknown })} />
         </p>
       );
     };

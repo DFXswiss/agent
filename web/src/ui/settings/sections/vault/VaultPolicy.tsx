@@ -71,7 +71,7 @@ function useWorkgroupTexts(): { readonly format: WorkgroupFormat; readonly unkno
   const { t } = useI18n();
   return {
     format: (workgroup, org) => t('vault-view.workgroup', { workgroup, org }),
-    unknown: { workgroup: t('vault-view.collection.unnamed-wg'), org: t('vault-view.collection.unnamed-org') },
+    unknown: { workgroup: t('vault-view.collection.unnamed-wg'), org: t('vault-view.workgroup.unnamed-org') },
   };
 }
 
@@ -91,7 +91,7 @@ export function policyChoices(
 /** The policy in words (the workgroups by name, the named tasks by their IDs on demand, the tools by name). An empty
  *  list is no list to show: the hub lets no workgroup, no task or no tool use the item (03-api), and the summary says
  *  so. */
-export function PolicySummary({ meta }: { readonly meta: Meta }) {
+export function PolicySummary({ meta }: { readonly meta: Pick<Meta, 'org' | 'policy'> }) {
   const { t } = useI18n();
   const orgOf = useOrgOf(meta);
   const texts = useWorkgroupTexts();

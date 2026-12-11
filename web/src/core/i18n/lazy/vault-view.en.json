@@ -85,6 +85,7 @@
   "field.chain": "Chain",
   "field.text": "Text",
   "workgroup": "{workgroup} ({org})",
+  "workgroup.unnamed-org": "an organization",
   "policy.nowhere": "No workgroup may use it.",
   "policy.wgs": "Workgroups whose tasks may use it:",
   "policy.every-task": "Every task of these workgroups",
