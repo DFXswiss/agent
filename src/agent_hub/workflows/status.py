@@ -80,8 +80,13 @@ class Place:
     """Live status ID -> (category, whether it is the default status of the category)."""
 
     def default(self, category: str) -> UUID:
-        """The default status of a category of an own workflow (every workflow has one, never archived)."""
-        return next(status for status, found in self.statuses.items() if found == (category, True))
+        """The default status of a category of an own workflow. Every workflow the hub wrote has one, never archived;
+        stored rows without one (written past the hub) take no move: `409 conflict` with `detail.reason`
+        `transition`, never an answer that does not come."""
+        for status, found in self.statuses.items():
+            if found == (category, True):
+                return status
+        raise HubError("conflict", detail={"reason": "transition"})
 
     def effective(self, category: str, status: UUID | None) -> UUID | None:
         """The ID of the status a row names: the default status's where `status_id` is null; null only under the

@@ -32,7 +32,7 @@ SPEC: dict[str, Any] = {
 }
 
 
-class Hub:
+class _Hub:
     """An account whose hub answers what the test scripted: `(method, path)` -> an answer, or an error to raise."""
 
     def __init__(self, answers: dict[tuple[str, str], Any]) -> None:
@@ -47,12 +47,22 @@ class Hub:
         return found
 
 
+def Hub(answers: dict[tuple[str, str], Any]) -> Any:
+    """A scripted hub in the place of an `Account` (the commands only call it)."""
+    return _Hub(answers)
+
+
 @pytest.fixture
 def sealed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """No crypto: sealing answers the body, posting records it, and the opened names are those of the test."""
     posted: list[Any] = []
     monkeypatch.setattr(workflows, "seal", lambda account, org, scope, kind, body, ref: {"kind": kind, "body": body})
-    monkeypatch.setattr(workflows, "post_event", lambda account, event: posted.append(event) or 1)
+
+    def post(account: Any, event: Any) -> int:
+        posted.append(event)
+        return 1
+
+    monkeypatch.setattr(workflows, "post_event", post)
     monkeypatch.setattr(workflows, "_newest", lambda account, org, kind: {})
     return posted
 
@@ -198,7 +208,8 @@ def test_a_saved_workflow_must_be_the_one_that_was_written(
 ) -> None:
     monkeypatch.setattr(workflows, "uuid7", lambda: FLOW)
     path = f"/v1/orgs/{ORG}/workflows/{FLOW}"
-    for answer in ({}, {"workflow": []}, {"workflow": {"workflow_id": OPEN}}):
+    answers: list[dict[str, Any]] = [{}, {"workflow": []}, {"workflow": {"workflow_id": OPEN}}]
+    for answer in answers:
         _refused("response_invalid", workflows.workflow_save, Hub({("PUT", path): answer}), ORG, _spec_file(tmp_path))
     assert sealed == []
     # a lost answer names the workflow, so the next run writes under the same ID; a refusal of the hub does not
@@ -327,7 +338,7 @@ def test_the_moves_and_the_moved_task_must_be_the_tasks(sealed: list[Any], monke
     moves = ("GET", f"/v1/tasks/{TASK}/transitions")
     put = ("PUT", f"/v1/tasks/{TASK}/fields")
     _refused("response_invalid", workflows.task_transitions, Hub({moves: {"task_id": OPEN}}), TASK)
-    built_in = {"task_id": TASK, "workflow_id": None, "status_id": None, "transitions": []}
+    built_in: dict[str, Any] = {"task_id": TASK, "workflow_id": None, "status_id": None, "transitions": []}
     for answer in ({}, {"task": {"task_id": OPEN}}):
         _refused("response_invalid", workflows.task_move, Hub({moves: built_in, put: answer}), TASK, REVIEW)
     other = _hub_error("forbidden")
@@ -336,3 +347,20 @@ def test_the_moves_and_the_moved_task_must_be_the_tasks(sealed: list[Any], monke
     moved = workflows.task_move(hub, TASK, REVIEW, RESOLUTION)
     assert hub.calls[-1] == ("PUT", f"/v1/tasks/{TASK}/fields", {"status_id": REVIEW, "resolution_id": RESOLUTION})
     assert (moved["status_id"], moved["status_name"], moved["resolution_id"]) == (REVIEW, None, None)
+
+
+def test_only_a_verified_event_with_a_name_names_something(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Keys:
+        def keys(self, org: str) -> str:
+            return "ring"
+
+    opened: dict[str, Any] = {
+        "locked": None,
+        "nameless": {"ref": OPEN, "body": {"statuses": {}}},
+        "older": {"ref": FLOW, "body": {"name": "Old"}},
+        "newest": {"ref": FLOW, "body": {"name": "Support"}},
+        "no-object": {"ref": DONE, "body": "Support"},
+    }
+    monkeypatch.setattr(workflows, "scope_events", lambda account, org, query: list(opened))
+    monkeypatch.setattr(workflows, "open_item", lambda account, org, scope, item, ring: opened[item])
+    assert workflows._newest(Keys(), ORG, workflows.WORKFLOW_KIND) == {FLOW: {"name": "Support"}}  # type: ignore[arg-type]

@@ -4,7 +4,8 @@ rows and the tasks the hub moves when a status goes (`agent_hub.workflows.store`
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
 
 import pytest
 
@@ -86,11 +87,19 @@ def test_only_an_admin_configures_and_only_a_member_reads(desk: Desk) -> None:
     org, stranger, writer = desk.org, desk.scene.stranger.browser, desk.scene.writer.browser
     assert flow.put(desk.scene.writer).status_code == 403
     assert writer.post(f"/v1/orgs/{org}/workflows/{flow.id}/archive", json={}).status_code == 403
+    assert writer.post(f"/v1/orgs/{org}/workflows/{flow.id}/unarchive", json={}).status_code == 403
     assert writer.put(f"/v1/orgs/{org}/resolutions/{new_id()}", json={"position": 0}).status_code == 403
-    assert writer.put(f"/v1/orgs/{org}/topics/{topic(desk)}/workflow", json={"workflow_id": None}).status_code == 403
-    for path in ("workflows", f"workflows/{flow.id}", "resolutions", "topics/work", f"topics/{new_id()}/work"):
+    known, subject = resolution(desk), topic(desk)
+    for verb in ("archive", "unarchive"):
+        assert writer.post(f"/v1/orgs/{org}/resolutions/{known}/{verb}", json={}).status_code == 403
+    assert writer.put(f"/v1/orgs/{org}/topics/{subject}/workflow", json={"workflow_id": flow.id}).status_code == 403
+    assert assign(desk, subject, flow.id).status_code == 200
+    # every read is a member's: a person outside the organization reads none of them, also not what exists
+    for path in ("workflows", f"workflows/{flow.id}", "resolutions", "topics/work", f"topics/{subject}/work"):
         assert stranger.get(f"/v1/orgs/{org}/{path}").status_code in (403, 404), path
+        assert writer.get(f"/v1/orgs/{org}/{path}").status_code == 200, path
     assert flow.read()["version"] == 1
+    assert desk.rows("SELECT count(*) FROM hub.resolution WHERE archived_at IS NOT NULL")[0][0] == 0
     # an unknown workflow and a malformed ID are not found
     assert desk.scene.reader.browser.get(f"/v1/orgs/{org}/workflows/{new_id()}").status_code == 404
     assert desk.scene.reader.browser.get(f"/v1/orgs/{org}/workflows/x", **OFF_CONTRACT).status_code == 404
@@ -252,6 +261,11 @@ def test_a_workflow_is_edited_whole_and_by_version(desk: Desk) -> None:
         ),
         (lambda: flow.statuses.__setitem__(1, status(flow.todo, "todo")), ["/statuses/1/category_default"]),
         (
+            # a stored default status is never archived either
+            lambda: flow.statuses.__setitem__(1, status(flow.todo, "todo", category_default=True, archived=True)),
+            ["/statuses/1/archived"],
+        ),
+        (
             lambda: flow.statuses.append(status(new_id(), "todo", category_default=True)),
             ["/statuses/5/category_default"],
         ),
@@ -263,7 +277,7 @@ def test_a_workflow_is_edited_whole_and_by_version(desk: Desk) -> None:
         (lambda: flow.transitions.__delitem__(-1), ["/transitions"]),
     ):
         kept = ([dict(row) for row in flow.statuses], [dict(row) for row in flow.transitions])
-        change()
+        cast(Callable[[], object], change)()
         assert refusal(flow.put(**OFF_CONTRACT)) == (400, "request_invalid", {"pointers": pointers})
         flow.statuses, flow.transitions = kept
     assert flow.read()["version"] == 3
@@ -394,7 +408,7 @@ def test_the_bounds_of_a_workflow(desk: Desk) -> None:
     flow.transitions.append(move(new_id(), *pairs[-1]))
     flow.saved()
     assert flow.read()["live_transitions"] == 200
-    many = {**flow.body(), "statuses": [*flow.statuses, *(status(new_id(), "todo", archived=True) for _ in range(71))]}
+    many = {**flow.body(), "statuses": [*flow.statuses, *(status(new_id(), "todo") for _ in range(71))]}
     path = f"/v1/orgs/{desk.org}/workflows/{flow.id}"
     assert refusal(_admin(desk).put(path, json=many, **OFF_CONTRACT))[:2] == (400, "request_invalid")
 

@@ -23,6 +23,12 @@ entries of the tasks area (`agent_hub.tasks.task_fields`). An entry names the JS
 check (`parse`), its check against the stored data under the task's row lock (`check`), its value in the audit row
 `task.fields` (`audit`), whether a change of it notifies the task's watchers (`notifies`), what a move of the task to
 another topic does to it (`topic_move`) and the feature it belongs to (`feature`, `agent_hub.features`).
+An entry may also say that it is written after the status change of its request (`after_status`): the two fields of
+the workflows area, `status_id` and `resolution_id` (ADR-906 section 1, `agent_hub.workflows.task_fields`), which the
+trigger of the task's row judges against its category. With them `status` is the category of a task's status: while
+the feature `work_management` is on, `update` settles the status of a request in the workflow of the task's topic
+first, with its transition and conditions (`agent_hub.workflows.status`); while it is off a status code is written as
+before the feature.
 `requested` checks a request body against the registered fields, `update` applies it. The refusals of `requested` are
 `400 request_invalid` with these pointers: a name that is no registered field points at the body (`""`: the name of
 an unknown field is request text and is never repeated), and so does an empty body; a registered field whose feature

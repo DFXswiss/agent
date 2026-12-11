@@ -394,6 +394,9 @@ def test_the_trigger_repairs_what_any_writer_leaves(desk: Desk) -> None:
     # a status of another category, a default status by its ID, an unknown and an archived one become none
     assert write("status_id = %s", own_done) == ("inProgress", None, None)
     assert write("status_id = %s", flow.doing) == ("inProgress", None, None)
+    desk.execute("UPDATE hub.workflow_status SET archived_at = %s WHERE id = %s", desk.hub.clock(), review)
+    assert write("status_id = %s", review) == ("inProgress", None, None)
+    desk.execute("UPDATE hub.workflow_status SET archived_at = NULL WHERE id = %s", review)
     assert write("status_id = %s", review) == ("inProgress", review, None)
     # a write that touches neither status nor topic leaves the row as it is
     ((before,),) = desk.rows("SELECT status_at FROM hub.task WHERE id = %s", task)
@@ -494,6 +497,11 @@ def test_place_and_its_statuses(desk: Desk) -> None:
     )
     assert own.effective("inProgress", UUID(review)) == UUID(review)
     assert own.keeps("inProgress", UUID(review)) == UUID(review)
+    # a workflow whose stored rows miss a default status takes no move: a refusal, never a hanging request
+    broken = status_module.Place(UUID(flow.id), {UUID(review): ("inProgress", False)})
+    with pytest.raises(HubError) as error:
+        broken.default("todo")
+    assert (error.value.code, error.value.detail) == ("conflict", {"reason": "transition"})
     # a status of another category, a default status and none are kept as none
     assert (own.keeps("todo", UUID(review)), own.keeps("todo", UUID(flow.todo)), own.keeps("todo", None)) == (
         None,
@@ -535,6 +543,17 @@ def test_a_condition_nobody_can_judge_never_passes(desk: Desk) -> None:
         ]
         assert conditions.failed(connection, task, {"points": 1, "assignee_id": task.owner_id}, codes[:1]) == codes[:1]
     assert seen == [{"points": 5, "assignee_id": None}, {"points": 1, "assignee_id": task.owner_id}]
+
+
+def test_a_transition_carries_at_most_eight_conditions(desk: Desk) -> None:
+    extra = {f"extra_{index}": Condition(holds=lambda connection, task, after: True) for index in range(9)}
+    conditions.configure({**conditions.configure(), **extra})
+    flow = Flow(desk)
+    flow.transitions = [move(new_id(), None, flow.done, *list(extra)[:8])]
+    assert flow.put(**OFF_CONTRACT).status_code == 200
+    more = Flow(desk)
+    more.transitions = [move(new_id(), None, more.done, *extra)]
+    assert refusal(more.put(**OFF_CONTRACT))[:2] == (400, "request_invalid")
 
 
 def test_a_condition_without_a_field_is_answered_so(desk: Desk) -> None:
