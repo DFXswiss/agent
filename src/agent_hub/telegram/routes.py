@@ -82,7 +82,7 @@ RecordVersion = Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
 """The version of the `telegram_bot` record whose token the device checked (a record header's `version`)."""
 FORWARDED_GROUP = {"gap_s": 2, "wait_s": 3}
 """How the serving device groups the user's own text with the messages forwarded with it (ADR-911 §2), sent with every
-status the hub takes (E-71: the hub decides, the device carries it out): two messages of one chat whose Telegram
+status the hub takes (E-76: the hub decides, the device carries it out): two messages of one chat whose Telegram
 `date`s are at most `gap_s` apart belong to one group - a Telegram app sends the user's comment and the messages
 forwarded with it within a second -, and the device hands a group over once `wait_s` passed after the `date` of its
 newest message. `wait_s` lies above `gap_s`, so a message that comes after the wait cannot join a group handed over

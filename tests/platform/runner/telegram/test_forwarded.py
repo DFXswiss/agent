@@ -521,6 +521,22 @@ def test_a_message_another_hand_over_marked_joins_no_new_group(store_dsn: str, m
     run(store_dsn, monkeypatch, body)
 
 
+def test_a_kept_start_joins_no_group(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lead not handed over yet takes no update kept with an owed text (a `/start` of `_as_start`), whatever it reads
+    as now; that it leads none either is tested with the rename in `test_linking`."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        async with rig.env.pool.connection() as conn:
+            await store.mark(conn, ALICE, 2, store.HELD, owed="notice")
+        rig.bot.updates = [own(1, "Task!"), forward(2, "alpha")]
+        await poll(rig)
+        assert delivery.env.handed[0] == (MAIN, "Task!")
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_an_ended_orchestrator_answers_a_group_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -567,7 +583,7 @@ def test_forget_drops_the_owners_gather_and_group() -> None:
 
 
 def test_without_the_hubs_group_nothing_is_grouped(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """E-71: the hub decides the gap and the wait. An older hub's empty answer is `decision_missing` (logged once): no
+    """E-76: the hub decides the gap and the wait. An older hub's empty answer is `decision_missing` (logged once): no
     group, no wait - every message is a prompt of its own, a forwarded one still in its marked block; the hub's next
     well-formed answer groups again."""
 

@@ -2,8 +2,8 @@
 
 Status: Accepted (2026-12-10, the owner's directive below); amends [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) §1 and §4 and [ADR-835](835-telegram-voice-messages-and-files.md) §1
 
-- [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [E-62](../KONZEPT.md#e-62), [E-71](../KONZEPT.md#e-71), [E-66](../KONZEPT.md#e-66)
-- Deviates from DESIGN.md: none beyond ADR-001; keeps the open deviation from E-62 / ADR-538 of ADR-706 (the runner reads the chat texts); the gap and the wait of a group are the hub's (E-71, §5)
+- [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76) ([ADR-820](820-a-device-decides-nothing.md)), [E-66](../KONZEPT.md#e-66)
+- Deviates from DESIGN.md: none beyond ADR-001; keeps the open deviation from E-62 / ADR-538 of ADR-706 (the runner reads the chat texts); the gap and the wait of a group are the hub's (E-76, §5)
 - Summary: a message the user forwards to the bot is no longer answered with the text-only reply: its text or caption reaches the orchestrator in a block marked as written by someone else, with its origin as far as Telegram reveals it; the user's own text and the messages forwarded with it within a few seconds become one prompt; what the bridge does not pass on (a photo, a file, a voice message) is named in the block
 
 ## Context
@@ -62,7 +62,7 @@ What happened before this change:
   §6): sender verification does not change. The text-only reply names forwarded messages no longer.
 
 ### 2. One prompt for a comment and the messages forwarded with it
-- The hub decides how messages are grouped (rule E-71): it answers every status of the serving device that it takes
+- The hub decides how messages are grouped (rule E-76): it answers every status of the serving device that it takes
   (`PUT /v1/device/telegram/{owner}`, which the bridge sends right before it handles a batch) with
   `{forwarded_group: {gap_s, wait_s}}` (`agent_hub.telegram.routes.FORWARDED_GROUP`: 2 s and 3 s). The device carries
   them out (`inbound.take_group`); without a well-formed `forwarded_group` - an older hub's empty answer - it groups
@@ -93,7 +93,9 @@ What happened before this change:
   group handed over already. A text of the user is therefore handed over up to 3 s later than before; a text followed
   by another message in the same batch is not delayed.
 - A forwarded `/start` (with or without a code) is a forwarded message: never a link and never a wrong code of the
-  user (`inbound.classify` looks for a forward before it looks for `/start`).
+  user (`inbound.classify` looks for a forward before it looks for `/start`). A `/start` kept with an owed text (the
+  bot's pause after a `429`) is never part of a group, neither its lead nor a member, even when it reads as a prompt
+  after the bot got another username: it takes its owed path, and the messages behind it form their own group.
 - Residual risks, stated: a wall clock ahead of Telegram's by more than a second shortens the wait, and a comment and
   its forwarded messages can then arrive as two prompts (the second one's text still marks every forwarded message).
   The frozen group lives in this device's rows: when the device that handed a group over with an outcome nobody can
@@ -119,7 +121,7 @@ What happened before this change:
   `inbound.forget`); after a restart the next taken status brings the hub's values again, and a wait starts anew
   (then it waits at most once more).
 
-### 5. Decisions on the device (E-71)
+### 5. Decisions on the device (E-76)
 - The gap and the wait are the hub's (§2): the device applies no threshold of its own and adds no item to the
   inventory or the allow-lists. Without the hub's values it groups nothing (a visible `decision_missing`, no default
   of its own). The grouping itself carries out the hub's values on content the hub must not read, as the rest of the

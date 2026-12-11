@@ -57,7 +57,7 @@ def test_the_device_reports_and_the_owner_reads(bot: Bot) -> None:
     }
     first = bot.hub.clock()
     response = bot.status("ok", 0, 0)
-    # the hub's gap and wait of a group of forwarded messages go with every status it takes (ADR-911, E-71)
+    # the hub's gap and wait of a group of forwarded messages go with every status it takes (ADR-911, E-76)
     assert (response.status_code, response.json()) == (200, {"forwarded_group": {"gap_s": 2, "wait_s": 3}})
     assert bot.stored() == [(record["header"]["id"], BOT_ID, "ok", 0, 0, first, bot.device.id)]
     detail = {"state": "ok", "refused": 0, "blocked": 0, "claimed": True}

@@ -305,7 +305,7 @@ GROUP_FIELD = "forwarded_group"
 
 @dataclass(frozen=True)
 class GroupOrder:
-    """The hub's `forwarded_group` (ADR-911 §2, E-71: the hub decides both values, the device carries them out)."""
+    """The hub's `forwarded_group` (ADR-911 §2, E-76: the hub decides both values, the device carries them out)."""
 
     gap_s: int
     """The most seconds between two messages of one chat, by their Telegram `date`, that still join one group."""
@@ -609,13 +609,16 @@ async def group(
     over before (its row holds its event ID) is frozen: it keeps exactly the members marked with that ID at its
     hand-over (`_mark_handed`), whatever the hub's values are now - its text never changes, so no member is ever taken
     out of a prompt that may have arrived (`_frozen`); a lead not handed over yet takes no message another hand-over
-    marked."""
+    marked. A `/start` kept with an owed text (`store.Update.owed`, handled by `_as_start`) is never part of a group,
+    neither its lead nor a member, even when it reads as a prompt now (the bot got another username)."""
     lead = updates[start]
     first = classify(lead, bot)
     if first.action != PROMPT:
         return []
     async with session(context.pool) as conn:
         found = await store.update(conn, owner, int(lead["update_id"]))
+        if found is not None and found.owed is not None:  # a kept `/start` (`_as_start`), whatever it reads as now
+            return []
         if found is not None and found.event_id is not None:
             return await _frozen(conn, owner, updates[start + 1 :], found.event_id)
         order = _orders(context).get(owner)
@@ -629,7 +632,7 @@ async def group(
             ):
                 break
             row = await store.update(conn, owner, int(candidate["update_id"]))
-            if row is not None and row.event_id is not None:  # marked by another hand-over
+            if row is not None and (row.event_id is not None or row.owed is not None):  # marked, or a kept `/start`
                 break
             members.append(candidate)
             previous = candidate
@@ -705,7 +708,7 @@ def gather_wait(context: Any, owner: str, bot: Bot, updates: Sequence[Mapping[st
 
 
 def take_group(context: Any, owner: str, answer: object) -> None:
-    """Keep the hub's `forwarded_group` of a status it took (`bridge._send_locked`, ADR-911 §2, E-71): the hub decides
+    """Keep the hub's `forwarded_group` of a status it took (`bridge._send_locked`, ADR-911 §2, E-76): the hub decides
     the gap and the wait, the device carries them out. Without a well-formed one - an older hub, a value of another
     form - nothing is grouped and nothing waits (`group`, `gather_wait`: every message is a prompt of its own, a
     forwarded one still in its marked block), and the bridge logs `decision_missing` once, until a well-formed one
