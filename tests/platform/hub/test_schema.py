@@ -1058,6 +1058,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_by", U),
         ("revoked_at", TS),
         ("revoked_by", U),
+        # the owner's release into the VMs of a task (ADR-904 decision 3, migration 20261211035859_vault_vm_release)
+        ("vm_task_id", U),
+        ("vm_until", TS),
+        ("vm_set_at", TS),
+        ("vm_set_by", U),
     ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],

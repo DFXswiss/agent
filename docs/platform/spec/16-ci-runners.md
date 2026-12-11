@@ -770,7 +770,7 @@ Today there is no dependency cache across runs (`13-work-vm.md` §12.2). Compari
 1.0 min hosted, 0.6 min in steady state [OPS].
 
 ### 9.6 Secrets per class
-- The platform puts no credential into work VMs ([ADR-059](../adr/059-work-vm-on-request.md)); CI hands over the JIT
+- The platform puts no credential into work VMs ([ADR-059](../adr/059-work-vm-on-request.md)), except the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output); CI hands over the JIT
   configuration, `GITHUB_TOKEN` and workflow secrets – a new data class.
 - U: never secrets – as a **requirement on the repository**, not as a property of the runner. GitHub withholds
   secrets only from fork PRs; workflows of PRs from the same repository and of pushes to unprotected branches receive
@@ -1454,7 +1454,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    A heavy check is never queued by the
    controller itself - not by a Review 1 comment, a release rule, a label or ready for review - only by the **manual
    platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's
-   account (`user.type` `User`) with write access (GitHub's collaborator permission `admin` or `write`), given by a
+   account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order. The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that
@@ -1565,10 +1565,14 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    one status on `agent/ci` - `pending` while a check is held for Review 1 ("waiting for the defect-free Review 1
    comment of this head"), queued or running ("1 of 3 running, 1 queued, 1 passed"); `failure` (a check `failed` or
    `timed_out`) or `error` (else) as soon as one check ended other than `passed`, naming those checks, also while
-   others still run; `success` only when the head has checks and every one `passed` (fail-closed: a state the
+   others still run; `pending` "N light not started" while a light check of the definition has no run on the head
+   (`Head.unstarted`: a draft without the label `ci` on which a command ran only a heavy check, until the next poll
+   after it becomes ready), even when every check that ran passed; `success` only when the head has checks, every
+   one that ran `passed` and every light check of the definition has a run that passed (fail-closed: a state the
    aggregate does not know counts as not passed); `error` "superseded by a newer head" when a new head supersedes it
-   while a check was open; a superseded head whose checks had all ended gets its final aggregate when GitHub had not
-   taken it yet. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
+   while a check was open, or when its checks had all ended but a light check never ran (its aggregate was still
+   `pending`); any other superseded head whose checks had all ended gets its final aggregate when GitHub had not taken
+   it yet, so a `failure` or `error` of its ended checks stays its last word. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
    that head comes back and is checked anew, when GitHub refuses it for good - `not_found`, `unprocessable`, `gone` -,
    after 1 h, and the oldest beyond 200 waiting), so it does not stay `pending`. Its link is the head's page, as for
    every status of a check. A check may not be named `ci` (`definition.RESERVED`). The
@@ -1593,8 +1597,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    another account posts never counts, also when it is newer, and
    neither does a `success` of an earlier definition the controller has not checked again yet, nor one of the app
    without a digest. The aggregate `agent/ci` that the app's account created `success` under that digest stands for
-   every required check (it is `success` only when every check of that definition passed), so a repository whose
-   setting `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
+   every required check (it is `success` only when every check that ran passed and every light check of that
+   definition has a run that passed, `controller.Head.summary`), so a repository whose setting
+   `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
    head's checks above counts every context's newest status (a heavy check's `failure` behind an `agent/ci` `success`
    of a restarted controller still refuses, step 4). `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
    earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate

@@ -50,6 +50,7 @@ MAX_FIELD = 16384
 FIELDS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
     "api_key": (frozenset({"key"}), frozenset({"header", "url", "query", "prefix"})),
     "login": (frozenset({"password"}), frozenset({"username", "url"})),
+    "secure_note": (frozenset({"text"}), frozenset()),
 }
 """The required and optional fields of the kinds a tool of this area uses (`contracts/vault/<kind>.json`)."""
 REASONS: Mapping[str, str] = {
@@ -91,6 +92,19 @@ REFUSED = "The hub refused the vault item for this device ({code}); nothing was 
 
 
 @dataclass(frozen=True)
+class Words:
+    """The sentences of the refusals of one tool (the hub's reasons, the device that may not ask, a kind the tool
+    cannot use with `{kind}`); `WEB` those of the web request, `agent_runner.vaultuse.vm.WORDS` those of the VMs."""
+
+    reasons: Mapping[str, str]
+    central: str
+    kind: str
+
+
+WEB = Words(REASONS, CENTRAL, KIND)
+
+
+@dataclass(frozen=True)
 class Opened:
     """One opened item: its ID, collection scope and kind, and its fields (never printed)."""
 
@@ -100,7 +114,7 @@ class Opened:
     fields: Mapping[str, str] = field(repr=False)
 
 
-def _refusal(refused: HubRefusal) -> CheckFailed:
+def _refusal(refused: HubRefusal, words: Words = WEB) -> CheckFailed:
     """The failure of a refusal of the hub (module docstring)."""
     if refused.status == 429 or refused.status >= 500:
         return CheckFailed("hub_unreachable", message=UNREACHABLE)
@@ -108,13 +122,13 @@ def _refusal(refused: HubRefusal) -> CheckFailed:
         return CheckFailed("not_found", message=NOT_FOUND)
     if refused.status == 403:
         reason = refused.detail.get("reason")
-        if isinstance(reason, str) and reason in REASONS:
-            return CheckFailed("rights_denied", message=REASONS[reason])
-        return CheckFailed("rights_denied", message=CENTRAL)
+        if isinstance(reason, str) and reason in words.reasons:
+            return CheckFailed("rights_denied", message=words.reasons[reason])
+        return CheckFailed("rights_denied", message=words.central)
     return CheckFailed("upstream_error", message=REFUSED.format(code=refused.code))
 
 
-async def ask(context: Any, session_id: str, item_id: str, tool: str) -> dict[str, Any]:
+async def ask(context: Any, session_id: str, item_id: str, tool: str, words: Words = WEB) -> dict[str, Any]:
     """The hub's answer to the use of the item for the session and the tool (module docstring)."""
     sync = runtime(context)
     if sync is None:
@@ -124,7 +138,7 @@ async def ask(context: Any, session_id: str, item_id: str, tool: str) -> dict[st
     except HubTransportError:
         raise CheckFailed("hub_unreachable", message=UNREACHABLE) from None
     except HubRefusal as refused:
-        raise _refusal(refused) from None
+        raise _refusal(refused, words) from None
     return dict(answer)
 
 
@@ -206,10 +220,12 @@ async def opened(context: Any, item_id: str, answer: Mapping[str, Any]) -> Opene
     return Opened(item_id, str(scope), str(kind), dict(cast(dict[str, str], fields)))
 
 
-async def use(context: Any, session_id: str, item_id: str, tool: str, kinds: frozenset[str]) -> Opened:
+async def use(
+    context: Any, session_id: str, item_id: str, tool: str, kinds: frozenset[str], *, words: Words = WEB
+) -> Opened:
     """The opened item for one use of the session with the tool, of one of `kinds` (module docstring)."""
-    answer = await ask(context, session_id, item_id, tool)
+    answer = await ask(context, session_id, item_id, tool, words)
     kind = answer.get("kind")
     if kind in vault_format.KINDS and kind not in kinds:
-        raise CheckFailed("params_invalid", message=KIND.format(kind=kind))
+        raise CheckFailed("params_invalid", message=words.kind.format(kind=kind))
     return await opened(context, item_id, answer)

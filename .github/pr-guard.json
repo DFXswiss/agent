@@ -10,6 +10,7 @@
     ],
     "default": "enforce"
   },
+  "public_ci_on_github": true,
   "one_review_authors": [
     "davidleomay",
     "TaprootFreak",

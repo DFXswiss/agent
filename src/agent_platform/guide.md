@@ -999,13 +999,15 @@ while its owner has access to that workgroup. `mailbox list` names a hub mirror 
 sealed one (`mirror`); the sealed one decides. `mailbox check` and `mail.find` below sign in on a platform device;
 rule E-62 (ADR-538) moves them to the central executor of the platform, never a runner device.
 
-**Agent vault** (ADR-101, ADR-904 stages S1a and S1b)
+**Agent vault** (ADR-101, ADR-904 stages S1a, S1b and S1c)
 
 ```sh
-agent-platform vault list                                        # your personal collection; --wg <wg_id> / --org <org_id>
+agent-platform vault list --wg <wg_id>                           # a workgroup's collection; --org <org_id>; neither: yours
 printf '%s' "$FIELDS_JSON" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>
 printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id>    # new values; name and purpose stay
 agent-platform vault policy --id <item_id> --wg <wg_id> --tool web_request # who may use it; what is not given stays
+agent-platform vault vm --id <item_id> --task <task_id> --minutes 120     # into the work and test VMs of one task
+agent-platform vault vm --id <item_id> --off                     # end that release at once
 agent-platform vault revoke --id <item_id>                       # at once: no session or device uses it again
 ```
 
@@ -1026,8 +1028,19 @@ items another client's rotation (the browser) left under an older key (`vault_re
 uses an item is the operation `web.request` (ADR-904 stage S1b): a session names the item by its ID
 (`request_operation {type: "web.request", params: {item, url, method?, place?, headers?, body?, timeout_seconds?}}`)
 and the executing device sends one HTTPS request with the secret in place; the answer comes back with every
-occurrence of the secret replaced by `[hidden]`. The policy must name the tool `web_request`. Test and work VM
-environments and SSH come in later stages.
+occurrence of the secret replaced by `[hidden]`. The policy must name the tool `web_request`.
+
+An item can also reach the work and test VMs of one task (ADR-904 stage S1c, decision 3): `vault vm` releases it for
+that task for at most 8 hours (default 480 minutes; a new release replaces the old one, `--off` ends it), only for a
+task of yours in a workgroup where you are the only writer and no write release to support exists - also a workgroup
+of a team organization for a workgroup's or organization's item; a personal item only in your private organization.
+The hub checks that again at each use. The session then
+names the item in `workvm_exec` or `test.run` (`vault: [{item, name, as}]`): `as` `env` puts the value (an `api_key`'s
+key, a `login`'s password, a `secure_note`'s text) into the variable `name`, masked in every output; `as` `file`
+writes it into a file removed when the command ends, its path in `name` - for a tool that reads only a credential
+file. The policy must allow the tool (`work_env`, `test_env`, `vm_file`). The command runs as root in the VM and can
+read the value, so release only what you would let that task see. On a platform device the hub refuses this until
+the work VMs get a boot key (ADR-538 step P7); on a device of your organization it works now. SSH comes later.
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The

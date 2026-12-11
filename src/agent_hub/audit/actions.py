@@ -120,6 +120,7 @@ AUDIT_ACTIONS = frozenset(
         "vault.put",
         "vault.policy",
         "vault.revoke",
+        "vault.vm",
         "vault.use",
         "vault.web_request",
         "read.vault.items",

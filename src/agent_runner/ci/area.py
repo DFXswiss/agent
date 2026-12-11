@@ -43,7 +43,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   posted on another device from GitHub itself (`controller.Controller._reviewed`).
 - **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
   controller asks again) unless the controller cancelled it as `superseded` (the head or the base's definition came
-  back, so the check is wanted again), else the new check runs in its own task of the area:
+  back, so the check is wanted again) or `stopped` (`NOT_JOINED`), else the new check runs in its own task of the
+  area:
   1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
      and a cold clone; an organization without credit gets none). Its row names the owner, so its runtime is billed
      along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`);
@@ -191,7 +192,15 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 TARGET = re.compile(r"ci:[0-9a-f]{24}(?::[0-9a-f]{8})?")
 """The controller's opaque audit target of a head or check (`controller.target_of`); nothing else reaches the hub."""
 SUPERSEDED = "superseded"
-CANCEL_REASONS = frozenset({SUPERSEDED, "closed", "stopped"})
+STOPPED = "stopped"
+CANCEL_REASONS = frozenset({SUPERSEDED, "closed", STOPPED})
+NOT_JOINED = frozenset({SUPERSEDED, STOPPED})
+"""The cancel reasons after which a `check` of the same key runs anew instead of joining: the head or the base's
+definition came back (`superseded`), or the controller stopped the check (`stopped`: a light check of a pull request
+that became a draft without the label `ci`, or a head refused after a restart). The controller starts a stopped light
+check again under a new key (`Run.attempt`), but a restarted controller that no longer knows the attempts of a check
+that ended asks for the first key again (post-merge Review 1 of #895): joining would hand it the stopped check's
+`cancelled` instead of a result."""
 RESULTS = frozenset({"ok", "denied", "failed"})
 DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id", "job_id")
 """The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version)."""
@@ -680,8 +689,8 @@ class Area:
         """`check` while it holds the key; `head` as `check` took it (`head_env`)."""
         self._prune()
         # a restarted controller asks again for a check that runs or ran; one it superseded is wanted again (the head
-        # or the base's definition came back) and runs anew
-        kept = (found for found in self.checks.values() if found.key == key and found.cancel != SUPERSEDED)
+        # or the base's definition came back) and runs anew, and so does one it stopped (`NOT_JOINED`)
+        kept = (found for found in self.checks.values() if found.key == key and found.cancel not in NOT_JOINED)
         joined = next(kept, None)
         if joined is not None:
             await self._resume(joined)

@@ -17,6 +17,8 @@
   "reason.transfer_failed": "der Arbeitsbereich konnte nicht kopiert werden",
   "reason.vm_lost": "die VM ging verloren",
   "reason.cancelled": "abgebrochen",
+  "reason.vault_helper": "das Arbeits-Image der VM kann keine Tresor-Einträge ablegen",
+  "reason.vault_refused": "ein Tresor-Eintrag wurde abgelehnt",
   "reason.device_failed": "Gerät ausgefallen",
   "reason": "Grund: {reason}",
   "exit": "Exit-Code {code}",

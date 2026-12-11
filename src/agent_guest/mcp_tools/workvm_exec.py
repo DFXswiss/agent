@@ -31,7 +31,9 @@ TOOL = _forward.workvm_tool(
     'the key "agent-resources" next to "scripts", in a Makefile the comment above the target); a smaller VM is '
     "replaced when no job runs in it (its background processes, services and files only in the VM end, so run the "
     "declaring script first), and without a declaration you get standard (4 CPU / 8 GiB): the result's "
-    "resources says which size and why. For an own VM of a subagent use request_operation type workvm.request. "
+    "resources says which size and why. vault names items of the agent vault the owner released for this task "
+    "(agent-platform vault vm): each as env, a variable masked in every output, or as file, a file removed at the "
+    "job's end whose path is in the variable. For an own VM of a subagent use request_operation type workvm.request. "
     'With target "mac" the command runs on your dedicated Mac instead (a whole Mac mini with Xcode, ordered with '
     "request_operation type mac.request; the workvm_* tools take the same target).",
 )

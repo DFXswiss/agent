@@ -1394,6 +1394,10 @@
       "group": "credential"
     },
     {
+      "action": "vault.vm",
+      "group": "credential"
+    },
+    {
       "action": "vault.use",
       "group": "credential"
     },

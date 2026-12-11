@@ -124,7 +124,9 @@ starting services and containers are allowed there without asking.
    GitHub operations (`github.commit` and the others below).
 6. Release it with type `workvm.release` when you no longer need it.
 
-The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility.
+The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility. The only
+exception to the first sentence are the agent vault items the owner released for this task, which you name in
+`workvm_exec` or `test.run` (`vault`, below): each reaches only that job.
 
 ## A dedicated Mac
 
@@ -272,7 +274,7 @@ Operation types and parameter examples:
   `{"type": "workvm.release", "params": {}}`
 - `test.run` – run tests, lint or formatting checks of a private repository in a fresh VM with a copy of your
   workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cwd`, `timeout_seconds` up to
-  86400 and `size` optional). The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
+  86400, `size` and `vault` - items of the agent vault, as for `workvm_exec` below - optional). The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and the complete log for the user; the answer may be `pending` first:
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
@@ -400,8 +402,14 @@ Operation types and parameter examples:
   policy names this task's workgroup, the task and the tool `web_request`, and only to the address its owner stored
   with it. `method` (default `GET`), `headers`, `body` (text) and `timeout_seconds` (at most 60) are optional; a
   redirect is not followed. The answer is the status, the headers and the body (at most 200 KiB), with every occurrence of the
-  secret replaced by `[hidden]`. Never ask for the secret and never put it into a prompt, a file or a work VM:
+  secret replaced by `[hidden]`. Never ask for the secret and never put it into a prompt, a file or a work VM
+  yourself:
   `{"type": "web.request", "params": {"item": "0193002d-0000-7000-8000-0000000000c3", "url": "https://api.example.com/v1/accounts", "method": "GET"}}`
+  A tool in the work VM that needs a credential gets it only from an item its owner released for this task
+  (`agent-platform vault vm`): `workvm_exec` and `test.run` take `vault`, for example `[{"item": "<item id>", "name":
+  "API_TOKEN"}]` for an environment variable whose value is masked in every output, or `"as": "file"` for a file
+  removed when the command ends, its path in the variable. Without the owner's release the platform refuses with the
+  reason. Never print, copy or transform the value: the masking hides it in the output, not in a file you write.
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no

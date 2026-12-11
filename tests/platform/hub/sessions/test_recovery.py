@@ -17,7 +17,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.scheduler.reschedule import reschedule
-from agent_hub.sessions import prompts, recovery
+from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.failover.test_sweep import context_object
@@ -525,3 +525,31 @@ def test_what_is_not_started_again(desk: Desk, case: str) -> None:
     desk.transition(session, "failed", "agent_exited")
     assert len(mains(desk, task)) == before
     assert audit_rows(desk, "session.recovered") == []
+
+
+def not_before_shown(desk: Desk, session: str) -> Any:
+    """`recovery_not_before` of the session's row as the hub serves it."""
+    with desk.hub.pool.connection() as connection:
+        return rows.session_frame(connection, session)["session"]["recovery_not_before"]
+
+
+@pytest.mark.parametrize("case", ["stopped", "closed"])
+def test_an_attempt_that_ended_while_it_waited_names_no_time(desk: Desk, case: str) -> None:
+    """Review 2 of #916: a person stops the waiting attempt, or closes its task, before its time. The attempt ends
+    unplaced and keeps `not_before`, but nothing will place it: its row names no time, so the task page never says
+    the platform continues by itself (contracts/api/objects.json: null for every other session)."""
+    task, first = desk.started()
+    desk.transition(first, "failed", "vm_start_failed")
+    attempt = mains(desk, task)[-1]
+    assert not_before_shown(desk, attempt["id"]) == format_time(attempt["not_before"])
+    desk.hub.clock.advance(1)
+    if case == "stopped":
+        response = desk.scene.writer.browser.post(f"/v1/sessions/{attempt['id']}/control", json={"action": "stop"})
+    else:
+        response = desk.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert response.status_code == 200, response.text
+    ended = mains(desk, task)[-1]
+    assert (ended["id"], ended["device_id"]) == (attempt["id"], None)
+    assert ended["state"] == "stopped"
+    assert ended["not_before"] == attempt["not_before"]
+    assert not_before_shown(desk, attempt["id"]) is None
