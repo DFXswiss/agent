@@ -348,6 +348,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'telegram.status',
   'terminal.close',
   'terminal.connect',
+  'vault.vm',
   'vm.switch_requested',
   'vnc.close',
   'vnc.connect',
