@@ -1,7 +1,7 @@
 // U-WEB-credentials (WEB-10): quota bars (newest read per window, ordered 5 h, week, per model), the usage counters per
 // session and the task totals of the usage strip as the hub sends them (slice `usage`).
 import { describe, expect, it } from 'vitest';
-import { freePercent, orderedWindows, quotaBar, quotaBars } from '../../../src/core/credentials/quotas';
+import { orderedWindows, quotaBar, quotaBars } from '../../../src/core/credentials/quotas';
 import { applyFrame, frameHandlers } from '../../../src/core/net/frames';
 import { createStore } from '../../../src/core/store';
 import {
@@ -53,34 +53,24 @@ describe('quota bars', () => {
     }
   });
 
-  it('keeps the newest read per window, ordered', () => {
+  it('shows every row the hub names, ordered: the browser never chooses which stored read is current', () => {
     const bars = quotaBars([
       row({ window: 'weekly:b-model' }),
       row({ window: 'seven_day', used_percent: 10 }),
-      row({ window: 'weekly:a-model' }),
-      row({ used_percent: 99, fetched_at: '2026-11-21T11:00:00.000Z' }),
       row({ used_percent: 50, fetched_at: '2026-11-21T12:30:00.000Z' }),
-      row({ used_percent: 1, fetched_at: '2026-11-21T12:10:00.000Z' }),
       row({ window: 'weekly:a-model', used_percent: 3 }),
       'junk',
     ]);
     expect(bars.map((bar) => [bar.window, bar.usedPercent])).toEqual([
       ['five_hour', 50],
       ['seven_day', 10],
-      ['weekly:a-model', 42.5],
+      ['weekly:a-model', 3],
       ['weekly:b-model', 42.5],
     ]);
-  });
-
-  it('shows what is left: 100 % less the used share, at least 0 %, free again once the reset has passed', () => {
-    const reset = Date.parse('2026-11-21T15:00:00.000Z');
-    expect([0, 13, 82, 99.5, 100, 130].map((used) => freePercent(used, reset, reset - 1))).toEqual([
-      100, 87, 18, 0.5, 0, 0,
+    // two rows of one window (an older hub) stay two: nothing is picked in the browser (owner rule 2026-12-10)
+    expect(quotaBars([row({ used_percent: 1 }), row({ used_percent: 2 })]).map((bar) => bar.usedPercent)).toEqual([
+      1, 2,
     ]);
-    expect(freePercent(100, reset, reset)).toBe(100);
-    expect(freePercent(100, reset, reset + 1)).toBe(100);
-    // an unknown reset never frees it
-    expect(freePercent(100, null, reset + 1)).toBe(0);
   });
 
   it('orders windows 5 hours, week, week per model', () => {

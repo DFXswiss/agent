@@ -561,14 +561,14 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.truncated')).toBeVisible();
     await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('keine'));
     expect(screen.getByTestId('consumption.reserved')).toHaveTextContent('der Verbrauch steht unter CPU');
-    // a failed re-read keeps the figures shown
+    // a failed re-read shows its failure, never the figures of an earlier read as if they were current (owner rule
+    // 2026-12-10)
     answer = () => {
       throw new HubError('unavailable', 503);
     };
     fireEvent.click(screen.getByTestId('consumption.reload'));
-    await act(async () => undefined);
-    expect(screen.getByTestId('consumption.tab')).toHaveAttribute('data-state', 'ready');
-    expect(screen.queryByTestId('consumption.load-failed')).toBeNull();
+    expect(await screen.findByTestId('consumption.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('consumption.summary')).toBeNull();
   });
 
   it('shows the reserved capacity of the shared fixture once, in the equivalent (the tool prints the same)', async () => {

@@ -30,6 +30,48 @@
     },
     "sessions_cut": {
       "type": "boolean"
+    },
+    "totals": {
+      "type": "object",
+      "description": "the figures of the page's head, counted by the hub over every session of the listed tasks, also those the cut left out (owner rule 2026-12-10: the client counts nothing): sessions, and per model (null: none known) its number, most used first, then by model",
+      "properties": {
+        "sessions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "model",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "sessions",
+        "models"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
@@ -37,7 +79,8 @@
     "tasks",
     "more",
     "sessions",
-    "sessions_cut"
+    "sessions_cut",
+    "totals"
   ],
   "additionalProperties": false
 }

@@ -9,8 +9,10 @@
 // Per person the hub counts requests, input, output, cache read and cache write tokens, their sum and the sessions,
 // the person's share of the tokens on that subscription and `estimatedPercent` = that share times the measured use.
 // The provider measures the quota per subscription only, so this is an estimate and always shown as such.
-// A subscription of the caller lists every person and the total; another owner's subscription the caller used lists
-// the caller's own row only (`total` null). Numbers only, no content. A malformed answer is `unavailable`; a malformed
+// A subscription of the caller lists every person and the total; one of the caller's workspace (`workspace`, ADR-896:
+// another owner's the caller's sessions may use through the caller's organizations) every person of those
+// organizations' use and the total; any other subscription of another owner the caller used lists the caller's own row
+// only (`total` null). Numbers only, no content. A malformed answer is `unavailable`; a malformed
 // subscription, person or session row is left out (nothing is shown twice). Per person the hub lists every session
 // that used the subscription in the span (`bySession`, ADR-103 section 5): session and task, whether the caller reads
 // the task's workgroup (then its title may be opened), the first and the last use and the person's tokens in it.
@@ -75,6 +77,9 @@ export interface SubscriptionUsage {
   readonly primary: boolean;
   /** The caller owns it (every person and the total are listed). */
   readonly own: boolean;
+  /** A subscription of the caller's workspace (ADR-896): another owner's that the caller's sessions may use through
+   *  the caller's organizations; every person of those organizations' use and the total are listed. */
+  readonly workspace: boolean;
   /** Unix ms. */
   readonly since: number;
   /** Unix ms. */
@@ -175,15 +180,18 @@ function subscription(value: unknown): SubscriptionUsage | null {
     seen.add(found.userId);
     return [found];
   });
+  // an older hub sends no `workspace`: none
+  const workspace = !value.own && value.workspace === true;
   return {
     subscriptionId: value.subscription_id,
     ownerId: value.owner_id,
     primary: value.primary === true,
     own: value.own,
+    workspace,
     since,
     until,
     measured: measured(value.measured),
-    total: value.own ? total : null,
+    total: value.own || workspace ? total : null,
     people,
   };
 }

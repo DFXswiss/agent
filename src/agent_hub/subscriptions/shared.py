@@ -23,7 +23,7 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   clients accept (the contracts' bound); a caller above it is logged (`subscriptions_shared_over_answer`), never cut -
   the list must then be paged (ADR-788 consequences). `via()`: whether the pool counts for the caller
   and the organizations the use names that the caller and the owner share, sorted - never another organization of the
-  owner.
+  owner; `workspace()` (ADR-896): the caller's organizations whose sessions may use it, named or through the pool.
   `owner_shown()` (ADR-754): the owner's ID while one of those organizations makes it usable - the caller reads the
   owner's member name in that organization anyway -, none when only the pool does (the operator's pool stays without
   owner).
@@ -112,9 +112,16 @@ class Shared:
     owner: UUID
     pool: bool
     orgs: tuple[str, ...]
+    pooled: tuple[str, ...] = ()
+    """The caller's organizations the operator's pool reaches through it (`Release.pooled`)."""
 
     def via(self) -> dict[str, Any]:
         return {"pool": self.pool, "orgs": list(self.orgs)}
+
+    def workspace(self) -> list[str]:
+        """The caller's workspace organizations of it (ADR-896 section 1): every organization of the caller whose
+        sessions may use it, named or through the pool, sorted - the use of their sessions is the caller's to see."""
+        return sorted({*self.orgs, *self.pooled})
 
     def owner_shown(self) -> str | None:
         """The owner as the caller may see it (ADR-754): the owner's ID when the subscription is usable through an
@@ -127,7 +134,7 @@ def usable_by(connection: Connection, user: UUID, platform: PlatformState | None
     """The subscriptions of other owners the caller's sessions may use, every one (module docstring)."""
     orgs = [str(org.id) for org in member_orgs(connection, user)]
     found = [
-        Shared(release.id, release.owner, bool(release.pooled), release.named)
+        Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled)
         for release in released_in(connection, orgs, platform)
         if release.owner != user
     ]

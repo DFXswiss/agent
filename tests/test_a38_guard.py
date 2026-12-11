@@ -6381,13 +6381,13 @@ class A38GuardWorkflowRunTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("workflow_run:", text)
         self.assertIn("types: [completed]", text)
-        # ADR-863: only the pull request event signal; the schedule reconciles after CI
+        # ADR-902: the release signal; an adopter adds its light workflows, the schedule reconciles the rest
         self.assertIn('workflows: ["a38 pr event"]', text)
         self.assertIn("cron: '17,47 * * * *'", text)
         installed = (
             Path(__file__).resolve().parents[1] / ".github" / "workflows" / "a38-guard.yml"
         ).read_text(encoding="utf-8")
-        self.assertIn('workflows: ["a38 pr event"]', installed)
+        self.assertIn('workflows: ["a38 pr event", "platform-pr-check", "platform-static"]', installed)
         self.assertNotIn("pull_request_target:", text)
         self.assertIn("a38-pr-guard-sweep-", text)
         self.assertIn("github.event.workflow_run.head_repository.full_name", text)
