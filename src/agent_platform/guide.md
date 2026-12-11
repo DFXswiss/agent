@@ -315,6 +315,9 @@ provisional) until the person's own name replaces it, which happens by itself wh
 `org show` lists `name_source` (`own`, `admin`, `invitation`, `none`) for each member; give a member with `none` a
 name with `org member-name`. An admitted account's open invitation is closed by `org admit` itself.
 
+Leave the choice of a device to the platform: a customer orders compute, never a certain device (rules E-78 and E-79
+of the platform; the commands that still choose one will go).
+
 A device given to the whole organization runs tasks of every workgroup, also of later ones, and therefore holds
 the keys of all of them: it can read their tasks, chats and whiteboards and the credentials of their members. Give a
 device to single workgroups (`--wg`) to keep the others off it. The platform picks a device and a VM by itself; to

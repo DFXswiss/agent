@@ -7,8 +7,9 @@ commit statuses (`agent/ci` and/or `agent/<name>`, §9), whichever pool device c
 
 > **Stop: install nothing from this runbook on a device.** Rule [E-78](../KONZEPT.md#e-78) (2026-12-11): a runner device
 > is a plain, interchangeable VM host; it carries no service, token or configuration of its own. This runbook only
-> serves to operate and remove the CI controller that already runs. Do not install it on a device, add a build rule, or
-> place a registry token there.
+> serves to update and restart the CI controller that already runs, with its repositories and rules unchanged (section
+> 6), and to remove it (section 8). Add no repository, release rule, build rule, App key or registry token; section 10
+> does not apply any more.
 
 **Legacy path until ADR-538 P4** (rule [E-62](../KONZEPT.md#e-62), [ADR-538](../adr/538-a-runner-is-only-hardware.md)
 §2): the App's private key and the GitHub calls belong to the central executor of the platform, never to a pool

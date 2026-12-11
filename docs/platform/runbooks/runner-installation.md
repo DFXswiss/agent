@@ -16,7 +16,7 @@ credential function belongs to the central executor of the platform. Until that 
 the runner devices still carry the functions: the steps of this runbook that install Claude Code, the `login` extra or
 credential settings are marked as **legacy path**. They keep the devices
 already in service running. **No further device gets them** (rule E-78), also not one that replaces another: it waits
-until the central path is live. They end with the strip (§7),
+until the central path is live (a device of an organization: only what KONZEPT A25 point 3 names). They end with the strip (§7),
 and a platform device installed from the release of step P6 on gets none of them: no subscription, token, key file,
 mailbox or login program, and no `AGENT_RUNNER_*` setting that names a credential file (devices of an organization:
 the recorded exception of ADR-538 §6 until D-538-1). `agent-runner doctor` reports in `hardware_only` (§4) what of
