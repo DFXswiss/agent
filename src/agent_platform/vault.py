@@ -24,6 +24,12 @@ plain value into its output, a log or an error (ADR-101 decision 5).
   workgroups of the user's private organization - private, created by the user, no other user a member - in which
   the user is the only member with write access (ADR-904
   decision 13, E-72 point 1B; the hub refuses others and checks it again at each use).
+- `vault vm --id --task [--minutes] | --off`: release an item into the work and test VMs of one of the user's tasks for
+  at most 8 hours (default 480 minutes), or end the release (ADR-904 decision 3, stage S1c). Only one task per item; a
+  new release replaces the old one. The hub allows it only for a task of a workgroup in which the user is the only
+  writer and checks that again at each use; sessions then name the item in `workvm_exec` or `test.run` (`vault`) and
+  get it as a masked environment variable or a file - the policy must allow the tool (`work_env`, `test_env`,
+  `vm_file`).
 
 After a rotation of the user's `CK` (`credentials rotate`, `credkey.FURTHER`) `reseal_personal` seals every personal
 item again under the new epoch (`vault_resealed`, `vault_rewrap_error`), and re-signs every personal item a replaced
@@ -59,7 +65,9 @@ from agent_runner.crypto.log.verify import VerifiedLog
 
 CRED, WG, ORG = vault_format.SCOPES
 KINDS = vault_format.KINDS
-TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env")
+TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file")
+MAX_VM_MINUTES = 480
+"""The longest release of an item into the VMs of a task (ADR-904 decision 3; `agent_hub.vault.store`)."""
 FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "login": (frozenset({"password"}), frozenset({"username", "url"})),
     "api_key": (frozenset({"key"}), frozenset({"header", "url", "query", "prefix"})),
@@ -374,7 +382,7 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
 def _entry(account: Account, meta: dict[str, Any], resigner: Resigner) -> dict[str, Any]:
     entry = {
         key: meta.get(key)
-        for key in ("id", "kind", "version", "scope", "scope_id", "expires_at", "revoked_at", "policy")
+        for key in ("id", "kind", "version", "scope", "scope_id", "expires_at", "revoked_at", "policy", "vm")
     }
     try:
         _header, body = open_item(account, meta)
@@ -512,6 +520,20 @@ def policy(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     return {"item_id": item_id, "policy": answer.get("policy")}
 
 
+def vm(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    """The release of an item into the VMs of one task, or its end (module docstring)."""
+    item_id = uuid_argument(args.id)
+    if args.off == (args.task is not None):
+        raise PlatformError("invalid_argument", reason="vm")
+    if not 1 <= args.minutes <= MAX_VM_MINUTES:
+        raise PlatformError("invalid_argument", reason="minutes")
+    body: dict[str, Any] = {"task_id": None}
+    if not args.off:
+        body = {"task_id": uuid_argument(args.task), "minutes": args.minutes}
+    answer = account.call("PUT", f"/v1/vault/items/{segment(item_id)}/vm", body)
+    return {"item_id": item_id, "vm": answer.get("vm")}
+
+
 def _collection_options(sub: Any) -> None:
     sub.add_argument("--wg", help="the collection of this workgroup (default: your personal collection)")
     sub.add_argument("--org", help="the collection of this organization")
@@ -580,3 +602,16 @@ def register(tree: Tree) -> None:
     sub.add_argument("--any-task", action="store_true", help="every task of those workgroups")
     sub.add_argument("--tool", action="append", choices=TOOLS, help="a tool that may use it (repeatable; replaces)")
     sub.add_argument("--any-tool", action="store_true", help="every tool")
+    sub = tree.command(
+        group,
+        "vm",
+        vm,
+        "release an item into the work and test VMs of one task for at most 8 hours, or end the release",
+        writes=True,
+        example="agent-platform vault vm --id <item_id> --task <task_id> --minutes 120",
+        words="tresor arbeits vm test umgebung datei freigeben vault vm work test environment file release task",
+    )
+    sub.add_argument("--id", required=True)
+    sub.add_argument("--task", help="the task whose work and test VMs get the item (one of yours)")
+    sub.add_argument("--minutes", type=int, default=MAX_VM_MINUTES, help="how long, 1 to 480 (default 480: 8 hours)")
+    sub.add_argument("--off", action="store_true", help="end the release")

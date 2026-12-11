@@ -728,6 +728,8 @@ covers that.
 | WV-41 | low | stays | threshold, admit, local-state | `src/agent_runner/workvm/journal.py` `MAX_CALLS_PER_SESSION` (63), `Calls.spawn` (317-318) | refuses the 17th concurrent work VM or browser call of a session. | - |
 | WV-43 | low | stays | local-state | `src/agent_runner/workvm/manager.py` `WorkVms.call` (3371-3378), `WorkVms._end` (2405), `WorkVms._settle_runs` (2388) | whether `workvm_output` of a job that died with its VM answers the reason or "no such job", and that a job the daemon does not know (after a restart) gets no final `workvm.run` event. | - |
 | WV-45 | low | stays | schedule | `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96) | that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, and health every 30 s. | - |
+| WV-46 | low | moves | policy-check | `src/agent_runner/vaultuse/vm.py` `check`, `place` (`VALUE`, `KINDS`); `src/agent_runner/workvm/journal.py` `_vault`, `MAX_VAULT_ITEMS`; `src/agent_runner/mac/manager.py` `Macs.call` (`NO_VAULT`) | the formal checks of the vault items of a job (ADR-904 S1c): distinct names, none also in `env`, at most 16, no item on a dedicated Mac, which kinds can be placed and which field is their value. Whether an item may be used at all is the hub's (`vault.use`, reason `vm`, rule E-71); the checks move into the session's guest with the other formal checks of these operations (ADR-538 section 4a, P7). | WP-09 |
+| WV-47 | low | stays | policy-check, local-state | `src/agent_runner/workvm/manager.py` `WorkVms.vault_items`, `WorkVms._vault`, `OLD_HELPER`; `src/agent_runner/workvm/testrun.py` `TestRuns._execute_job`; `src/agent_runner/workvm/jobs.py` `VAULT_HELPER`, `helper_version` | that vault items go only into a VM whose job helper places and masks them (helper version 6): a property of the VM on this device, read from the VM itself. | - |
 
 ## Areas
 
@@ -1186,7 +1188,7 @@ covers that.
 | `src/agent_runner/mac/cli.py` | VM-49, VM-55 |
 | `src/agent_runner/mac/erase.py` | none - protocol and dataclass |
 | `src/agent_runner/mac/executors.py` | none - carries out operation |
-| `src/agent_runner/mac/manager.py` | RV-04, VM-41, VM-42, VM-43, VM-44, VM-45, VM-46, VM-47, VM-48, VM-49 |
+| `src/agent_runner/mac/manager.py` | RV-04, VM-41, VM-42, VM-43, VM-44, VM-45, VM-46, VM-47, VM-48, VM-49, WV-46 |
 | `src/agent_runner/mac/mdm.py` | VM-50 |
 | `src/agent_runner/mac/reconcile.py` | VM-44, VM-46 |
 | `src/agent_runner/mac/records.py` | VM-41, VM-46, VM-49 |
@@ -1502,6 +1504,7 @@ covers that.
 | `src/agent_runner/vaultuse/__init__.py` | none - package docstring only |
 | `src/agent_runner/vaultuse/executors.py` | none - carries out `web.request`; the hub decides the use of the item (`vault.use`, rule E-71), retries of GET/HEAD are the pipeline's transport |
 | `src/agent_runner/vaultuse/item.py` | none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on |
+| `src/agent_runner/vaultuse/vm.py` | WV-46 |
 | `src/agent_runner/vaultuse/web.py` | none - places the secret where the item's owner named it, masks the answer and keeps the device's own network out of reach (format, bound); `DEFAULT_TIMEOUT` transport, `MAX_TIMEOUT` bound |
 | `src/agent_runner/vm/__init__.py` | none - empty file |
 | `src/agent_runner/vm/capacity.py` | VM-01, VM-02, VM-03, VM-06 |
@@ -1544,9 +1547,9 @@ covers that.
 | `src/agent_runner/workvm/full_suite.py` | WV-39 |
 | `src/agent_runner/workvm/hints.py` | none - carries out the hub's hint |
 | `src/agent_runner/workvm/image.py` | WV-28 |
-| `src/agent_runner/workvm/jobs.py` | none - checks untrusted VM answers |
-| `src/agent_runner/workvm/journal.py` | WV-40, WV-41 |
-| `src/agent_runner/workvm/manager.py` | RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44 |
+| `src/agent_runner/workvm/jobs.py` | WV-47 |
+| `src/agent_runner/workvm/journal.py` | WV-40, WV-41, WV-46 |
+| `src/agent_runner/workvm/manager.py` | RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44, WV-47 |
 | `src/agent_runner/workvm/op_prechecks.py` | WV-38, WV-39 |
 | `src/agent_runner/workvm/public_ci.py` | WV-38 |
 | `src/agent_runner/workvm/reconcile.py` | WV-17, WV-24 |
@@ -1558,5 +1561,5 @@ covers that.
 | `src/agent_runner/workvm/shutdown.py` | none - ends own processes |
 | `src/agent_runner/workvm/sync.py` | WV-34, WV-42 |
 | `src/agent_runner/workvm/tasks.py` | WV-45 |
-| `src/agent_runner/workvm/testrun.py` | WV-01, WV-03, WV-17, WV-23, WV-27 |
+| `src/agent_runner/workvm/testrun.py` | WV-01, WV-03, WV-17, WV-23, WV-27, WV-47 |
 | `src/agent_runner/workvm/volume.py` | WV-22 |

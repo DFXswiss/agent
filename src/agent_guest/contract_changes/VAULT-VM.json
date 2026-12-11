@@ -1,0 +1,7 @@
+{
+  "summary": "workvm_exec and test.run name vault items the owner released for the task, placed as a masked environment variable or a file in the work or test VM (ADR-904 stage S1c).",
+  "parts": [
+    "contracts/common.json#/$defs/vault_vm_items",
+    "contracts/mcp/objects.json"
+  ]
+}

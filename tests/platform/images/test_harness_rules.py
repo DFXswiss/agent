@@ -46,7 +46,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "task.mode": ({"mode", "on"}, {"quote"}),
     "workvm.request": (set(), {"size", "scope", "command", "cwd"}),
     "workvm.release": (set(), {"scope"}),
-    "test.run": ({"kind", "command"}, {"cwd", "timeout_seconds", "size"}),
+    "test.run": ({"kind", "command"}, {"cwd", "timeout_seconds", "size", "vault"}),
     # ADR-085 (KOR-44)
     "browser.open": (set(), {"url", "idle_seconds"}),
     "browser.close": (set(), set()),

@@ -204,7 +204,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
 
 | Tool | Input | Output |
 |---|---|---|
-| `workvm_exec` | `{command, cwd?, env?, stdin?, timeout_seconds?, wait_seconds?, sync?}` | job, or `starting` |
+| `workvm_exec` | `{command, cwd?, env?, stdin?, timeout_seconds?, wait_seconds?, sync?, vault?}` | job, or `starting` |
 | `workvm_output` | `{job_id, offset?, limit?, wait_seconds?}` | job |
 | `workvm_kill` | `{job_id, signal?}` | job |
 | `workvm_status` | `{}` | `{workvm, jobs}` |
@@ -225,6 +225,19 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   go interleaved into one output file (it grows on the VM's own disk).
 - `timeout_seconds` 1–604800 (absent: no limit), `wait_seconds` 0–30 (default 30), `sync` `"to_vm"` (default) or
   `"none"`.
+- `vault` (ADR-904 decision 3, stage S1c, [ADR-101](../adr/101-agent-vault.md) section S1c): 1–16 items `{item, name,
+  as?}` of the agent vault that the owner released for this task (`agent-platform vault vm`): `as` `env` (default)
+  puts the item's value (an `api_key`'s key, a `login`'s password, a `secure_note`'s text) into the variable `name`,
+  `file` writes it into a file (0600, in the VM's tmpfs, removed when the command ends) whose path is in `name`. The
+  names are distinct and none is also in `env` (`params_invalid`, before any VM is used); `target: "mac"` takes no
+  item (`params_invalid`). Right before the job starts the VM's helper must place items (helper version 6, else
+  `unavailable`) and the runner asks the hub for each item with the tool `work_env` or `vm_file` (`agent_runner.
+  vaultuse.vm`); a refusal is the tool error `forbidden` (with the hub's reason and the owner's remedy), `not_found`,
+  `params_invalid` (a kind that cannot be placed, a NUL in an environment value) or `unavailable` (the hub not
+  reached), and nothing starts. Every value is masked in the job's output by the helper (§5), so `output`, the
+  `workvm.run` records and the run's log never hold it. On a platform device the hub refuses the runner the item
+  (rule E-62) until the central executor seals items to the VM's boot key (ADR-538 P7); on a device of an organization
+  that device places it (ADR-538 section 6).
 - Job object: `{job_id, command (first 256 characters), state: "running"|"exited"|"killed"|"timed_out", exit_code
   (integer or null), output, output_start, output_bytes, duration_ms, synced?}`. `output` is UTF-8 (invalid bytes and
   NUL become U+FFFD) of at most 32768 bytes: for `workvm_exec` and `workvm_output` without `offset` the tail of the
@@ -337,6 +350,13 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `start ID CWD TIMEOUT` (command and env as JSON on stdin) → `systemd-run --unit=workvm-job-ID --collect
   -p KillMode=process [-p RuntimeMaxSec=TIMEOUT] … workvm-job _run ID`; `_run` runs `bash -lc` in the job's process
   group, writes `/var/lib/workvm/jobs/ID/{output,state.json}`.
+- Vault items (helper version 6, ADR-904 stage S1c): the spec may carry `vault` = `[{name, value, as}]`. `start` writes
+  them into the tmpfs `/run/workvm-vault/ID` (0700; `secrets.json` and one file per item of the form `file`, 0600) and
+  only the names and forms into `spec.json`; `_run` reads and removes `secrets.json` before the command starts, sets
+  the variables, removes the files when the command ends, and passes the output through a pipe that masks every value -
+  as it is, Base64, URL-encoded and JSON-escaped, also split across reads - before it reaches the output file
+  (`[hidden]`); a background process that outlives the command keeps writing through it. `start` sweeps the items of
+  jobs that ended or are gone.
 - `wait ID OFFSET LIMIT WAIT` → one JSON line `{state, exit_code, output_bytes, output_start, duration_ms}` followed by
   the raw output bytes (blocks until new output, the end of the job or `WAIT`).
 - `kill ID SIGNAL`, `list`, `version`.
@@ -887,7 +907,12 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
 ### 12.1 Operation `test.run`
 - Params: `kind` (`lint`, `format`, `unit`, `integration`, `security`, `custom`), `command` (1–65536 characters, run
   as `bash -lc` as root like `workvm_exec`), `cwd` (absolute, default `/workspace`), `timeout_seconds` (1–86400,
-  default 3600), `size` (`standard`, default, `large`, `xlarge`; capped by `WORKVM_MAX_SIZE`).
+  default 3600), `size` (`standard`, default, `large`, `xlarge`; capped by `WORKVM_MAX_SIZE`), `vault` (ADR-904
+  stage S1c: vault items as in §3, `workvm_exec`; tool `test_env` for an environment variable, `vm_file` for a file).
+- Vault items (`vault`, [ADR-101](../adr/101-agent-vault.md) section S1c): asked from the hub and opened before the run
+  VM is obtained, so a refusal (`rights_denied`, `not_found`, `params_invalid`; `hub_unreachable` retryable) fails the
+  operation with its reason and no VM is used; in a run VM whose helper places no items (an older work image) the run
+  ends `error` (`start_failed`) without starting. The duplicate key names the items.
 - Result: `run_id` (`tr-<12 hex>`), `state` (`passed` = exit code 0, `failed` = another exit code, `timed_out`,
   `cancelled`, `error`), `exit_code`, `duration_ms`, `ready_ms` (request to a running VM), `summary` (`{passed,
   failed, skipped, errors}` from the last recognised summary line of the tail: pytest, vitest/jest, go test, cargo
@@ -913,7 +938,7 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   P7): the session's guest makes the two pre-checks above (public repositories, full suite before Review 1) and hands
   the runner the refusal code; the runner no longer reads the command or `cwd`. Until then they are the runner's.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
-  `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
+  `timeout_seconds`, `vault` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
   `run_id` and result). A finished run is never joined. Target of
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the
