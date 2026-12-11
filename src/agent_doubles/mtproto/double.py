@@ -190,13 +190,15 @@ class MtprotoDouble:
         """The next `times` requests `method` (a TL name) answer ``rpc_error`` `code` `error_message`."""
         self.faults.add(Rule(method, "fail", times, code, error_message))
 
-    def drop(self, method: str, times: int = 1) -> None:
-        """The next `times` requests `method` reset the connection, unanswered and not executed."""
-        self.faults.add(Rule(method, "drop", times))
+    def drop(self, method: str, times: int = 1, *, clean: bool = False) -> None:
+        """The next `times` requests `method` reset the connection, unanswered and not executed; with `clean` the
+        connection is closed cleanly instead (a FIN: the client reads the end of the stream)."""
+        self.faults.add(Rule(method, "drop", times, clean=clean))
 
-    def drop_after(self, method: str, times: int = 1) -> None:
-        """The next `times` requests `method` are executed, then the connection is reset without the answer."""
-        self.faults.add(Rule(method, "drop_after", times))
+    def drop_after(self, method: str, times: int = 1, *, clean: bool = False) -> None:
+        """The next `times` requests `method` are executed, then the connection is reset without the answer; with
+        `clean` it is closed cleanly instead (a FIN)."""
+        self.faults.add(Rule(method, "drop_after", times, clean=clean))
 
     def refuse_connections(self, refuse: bool = True) -> None:
         """While on, every new TCP connection is reset at once."""

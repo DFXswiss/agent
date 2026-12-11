@@ -3699,6 +3699,16 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   nothing and asks again after the hub's `retry_after_seconds` (1-60; `agent_hub.vault.telegram.ASK_AGAIN_SECONDS`);
   an answer of the tool without `held_until`, or one that holds without a valid `retry_after_seconds`, is
   `upstream_error` with `decision_missing` (never a schedule of the device's own, ADR-820 §4).
+- **Where it runs**: the client code (`vaultuse.telegram`, with the library) is imported only when such an operation
+  runs, so a device without the library loads every other executor; there the operation fails `upstream_error`
+  (`executors.NO_LIBRARY`). The central executor installs the library with the package and runs these operations for
+  every session on a platform device (rule E-62); the macOS package of an own device does not carry it, so an own
+  device does not run them (a decision of stage S2b, not a gap: an account of the vault belongs at the central
+  executor).
+- **Every connection checked, no move**: every connection of the client, to any data centre, checks its address with
+  the same public-address rule first (`vaultuse.telegram.CheckedConnection`, `rights_denied` otherwise); the client never
+  moves to another data centre (`USER_MIGRATE` and the like end `upstream_error`, `MIGRATED`), so no address of
+  Telegram's own configuration is reached, and each client keeps its configuration in a class of its own.
 - **Before anything connects** (at the first answer, before a hold is waited for): the fields of the item - `api_id`
   decimal, `api_hash` 32 hex digits, the session decoded (version `1`, data centre, address, port, a key that is not
   all zero; `not_found` with the remedy otherwise) - and the session's address a public internet address
@@ -3712,8 +3722,10 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   telegram --id`), a chat the account may not read or write `rights_denied`, an unknown chat `not_found`, Telegram's
   flood wait `limit_exceeded` (its seconds named), a text Telegram refuses `params_invalid`, any other refusal
   `upstream_error` with Telegram's error code; no connection `timeout` (retryable: nothing left the device, for a
-  find also a time that ran out); for a send, a connection that broke or a time that ran out after the request left
-  `timeout` without a retry ("it may have been sent"), and a `telegram.send` found `executing` after a restart ends
+  find also any end of the connection); for a send, every end of the transport after the request left - a reset, a
+  clean close (`EOFError`, `asyncio.IncompleteReadError`), a time that ran out - `timeout` without a retry ("it may
+  have been sent"), and Telegram's own failure (500, `-503`) `upstream_error` without a retry (it may have been carried
+  out; before the request left, and for a find, it is retryable), and a `telegram.send` found `executing` after a restart ends
   `timeout` without a retry (`pipeline.INTERRUPTED_TEXTS`).
 - **Audit**: the outbox item `audit` `vault.telegram` (target the item) with `{operation_id, scope, action, count,
   result}` for every outcome after the item was opened - never a chat, a name, a username, a phone number or a text.

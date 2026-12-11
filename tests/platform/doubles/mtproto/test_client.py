@@ -7,12 +7,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from telethon import errors, functions, types
+from telethon import TelegramClient, errors, functions, types
+from telethon.sessions import StringSession
 
 from agent_doubles.mtproto.api import Account
 from agent_doubles.mtproto.double import MtprotoDouble
 
-from .conftest import CODE, PHONE, World, run
+from .conftest import CLIENT_OPTIONS, CODE, PHONE, World, run
 
 
 async def _connected(world: World, session: str | None = None) -> Any:
@@ -292,6 +293,46 @@ def test_drop_after_executes_then_resets(world: World) -> None:
     run(scenario())
     assert [s["text"] for s in world.double.sent(world.account)] == ["kept"]
     assert world.double.records()[-1]["note"] == "dropped after executing"
+
+
+@pytest.mark.parametrize(("after", "note", "kept"), [(False, "closed", []), (True, "closed after executing", ["fin"])])
+def test_a_clean_close_ends_the_stream_instead_of_resetting(
+    world: World, after: bool, note: str, kept: list[str]
+) -> None:
+    """A clean close (FIN) reaches the client as the end of the stream, not as a reset (Review 1 of #991, D1)."""
+    hook = world.double.drop_after if after else world.double.drop
+    hook("messages.sendMessage", clean=True)
+
+    async def scenario() -> None:
+        client = await _connected(world)
+        with pytest.raises((EOFError, ConnectionError)):
+            await client.send_message("bob_example", "fin", link_preview=False, parse_mode=None)
+        await client.disconnect()
+
+    run(scenario())
+    assert [s["text"] for s in world.double.sent(world.account)] == kept
+    assert world.double.records()[-1]["note"] == note
+
+
+@pytest.mark.parametrize(("code", "name"), [(500, "INTERNAL"), (-503, "Timeout")])
+def test_telegrams_own_failures_reach_the_client_as_server_errors(world: World, code: int, name: str) -> None:
+    """Telegram's 500 and -503 (Review 1 of #991, D2): with `raise_last_call_error` the client raises them as
+    themselves."""
+    world.double.fail("messages.sendMessage", name, code)
+
+    async def scenario() -> None:
+        client = TelegramClient(
+            StringSession(world.double.session_string(world.account)),
+            world.double.api_id,
+            world.double.api_hash,
+            **{**CLIENT_OPTIONS, "request_retries": 0, "raise_last_call_error": True},
+        )
+        await client.connect()
+        with pytest.raises((errors.ServerError, errors.TimedOutError)):
+            await client.send_message("bob_example", "x", link_preview=False, parse_mode=None)
+        await client.disconnect()
+
+    run(scenario())
 
 
 def test_drop_after_on_a_ping(world: World) -> None:

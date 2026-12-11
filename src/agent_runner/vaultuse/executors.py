@@ -4,7 +4,10 @@
 **Telegram**: the device asks the hub for the `telegram_account` item with the tool `telegram` and the operation; the
 hub decides (rule E-76) and may hold a `telegram.send` for the owner's confirmation - the device then sends nothing and
 asks again after the seconds the hub names. The item is opened and its account checked at the first answer
-(`telegram.account`), so a send that could never leave fails before anything is waited for. A failure before the
+(`telegramform.account`), so a send that could never leave fails before anything is waited for. The client code
+(`telegram`, with the client library) is imported only when such an operation runs: a device without the library
+loads every other executor and fails a Telegram operation visibly (`NO_LIBRARY`); only the central executor runs them
+for sessions on platform devices (rule E-62), and it installs the library with the package. A failure before the
 message left (no connection, the session refused, the chat unknown) says nothing was sent and may be retried when it was
 the connection; once it left, a broken connection says it may have been sent and is never retried, and a `telegram.send`
 found running after a restart is never run again (`pipeline.INTERRUPTED_TEXTS`). After the item was opened every
@@ -26,13 +29,13 @@ path, the query or the body.
 from __future__ import annotations
 
 import asyncio
+import importlib
 from collections.abc import Callable
+from types import ModuleType
 from typing import Any
 
-from telethon import errors
-
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
-from agent_runner.vaultuse import item, telegram, telegramform, web
+from agent_runner.vaultuse import item, telegramform, web
 
 TOOL = "web_request"
 """The tool of the item's policy (`agent_hub.vault.store.TOOLS`)."""
@@ -110,7 +113,24 @@ TELEGRAM_WORDS = item.Words(
 )
 
 
-async def _telegram_audit(ctx: OperationContext, found: telegram.Account, action: str, count: int, result: str) -> None:
+NO_LIBRARY = (
+    "This device has no Telegram client library (telethon), so it reads and sends nothing with a Telegram account;"
+    " the central executor of the platform has it. Nothing was read or sent."
+)
+
+
+def _library() -> ModuleType:
+    """The client code of `telegram`, imported only when a Telegram operation runs, so a device without the library
+    loads every other executor (`agent_runner.registry`); without it the operation fails visibly (`NO_LIBRARY`)."""
+    try:
+        return importlib.import_module("agent_runner.vaultuse.telegram")
+    except ImportError:
+        raise OperationFailed("upstream_error", message=NO_LIBRARY) from None
+
+
+async def _telegram_audit(
+    ctx: OperationContext, found: telegramform.Account, action: str, count: int, result: str
+) -> None:
     op, env = ctx.operation, ctx.env
     row = {
         "action": "vault.telegram",
@@ -129,7 +149,7 @@ def _failed(refused: CheckFailed, *, retryable: bool = False) -> OperationFailed
     return OperationFailed(refused.code, retryable=retryable, message=refused.message)
 
 
-async def _telegram_account(ctx: OperationContext) -> telegram.Account:
+async def _telegram_account(ctx: OperationContext) -> telegramform.Account:
     """The account for the operation once the hub allows it (`telegram` module docstring): the item is opened and
     checked at the first answer - before a hold is waited for -, and while the hub holds a `telegram.send` the device
     asks again after the seconds the hub names (rule E-76)."""
@@ -145,8 +165,8 @@ async def _telegram_account(ctx: OperationContext) -> telegram.Account:
                 words=TELEGRAM_WORDS,
                 operation_id=str(op.id),
             )
-            account = telegram.account(found)
-            again = telegram.held(answer)
+            account = telegramform.account(found)
+            again = telegramform.held(answer)
         except CheckFailed as refused:
             raise _failed(refused, retryable=refused.code == "hub_unreachable") from None
         if again is None:
@@ -154,60 +174,31 @@ async def _telegram_account(ctx: OperationContext) -> telegram.Account:
         await asyncio.sleep(again)
 
 
+async def _telegram(ctx: OperationContext, action: str) -> dict[str, Any]:
+    """One Telegram operation: the library, the account once the hub allows it, the run, and `vault.telegram` for
+    every outcome after the item was opened (`telegram` module docstring)."""
+    library = _library()
+    found = await _telegram_account(ctx)
+    run = library.run_find if action == "find" else library.run_send
+    try:
+        result: dict[str, Any] = await run(found, ctx.params)
+    except library.Failed as broken:
+        await _telegram_audit(ctx, found, action, 0, broken.code)
+        raise OperationFailed(broken.code, retryable=broken.retryable, message=broken.message) from None
+    count = len(result["chats"]) + len(result["messages"]) if action == "find" else 1
+    await _telegram_audit(ctx, found, action, count, "ok")
+    return result
+
+
 async def telegram_find(ctx: OperationContext) -> dict[str, Any]:
     """`telegram.find`: the owner's dialogs, or the messages of one chat (`telegram` module docstring)."""
-    params = ctx.params
-    found = await _telegram_account(ctx)
-    limit = int(params.get("limit", telegramform.DEFAULT_LIMIT))
-    try:
-        async with telegram.connected(found) as client, asyncio.timeout(telegram.TIMEOUT_SECONDS):
-            if "chat" not in params:
-                result = await telegram.find_chats(client, limit)
-            else:
-                entity = await telegram.resolve(client, str(params["chat"]))
-                result = await telegram.find_messages(
-                    client, entity, limit=limit, query=params.get("query"), before_id=params.get("before_id")
-                )
-    except telegram.NotSent as broken:
-        failed = _failed(broken.failed, retryable=broken.failed.code == "timeout")
-    except (OSError, TimeoutError):
-        failed = OperationFailed("timeout", retryable=True, message=telegram.SLOW)  # a read: nothing changed
-    except (errors.RPCError, ValueError) as refused:
-        failed = _failed(telegram.failure(refused))
-    else:
-        await _telegram_audit(ctx, found, "find", len(result["chats"]) + len(result["messages"]), "ok")
-        return result
-    await _telegram_audit(ctx, found, "find", 0, failed.code)
-    raise failed
+    return await _telegram(ctx, "find")
 
 
 async def telegram_send(ctx: OperationContext) -> dict[str, Any]:
     """`telegram.send`: one plain-text message to a chat as the owner (`telegram` module docstring); never retried
     once the request may have left the device."""
-    params = ctx.params
-    found = await _telegram_account(ctx)
-    try:
-        async with telegram.connected(found) as client:
-            try:
-                async with asyncio.timeout(telegram.TIMEOUT_SECONDS):
-                    entity = await telegram.resolve(client, str(params["chat"]))
-            except (OSError, TimeoutError):
-                raise telegram.NotSent(CheckFailed("timeout", message=telegram.NOT_REACHED)) from None
-            except (errors.RPCError, ValueError) as refused:
-                raise telegram.NotSent(telegram.failure(refused)) from None
-            async with asyncio.timeout(telegram.TIMEOUT_SECONDS):
-                result = await telegram.send(client, entity, str(params["text"]), params.get("reply_to"))
-    except telegram.NotSent as broken:
-        failed = _failed(broken.failed, retryable=broken.failed.code == "timeout")
-    except (OSError, TimeoutError):
-        failed = OperationFailed("timeout", message=telegram.UNSURE)
-    except errors.RPCError as refused:
-        failed = _failed(telegram.failure(refused))
-    else:
-        await _telegram_audit(ctx, found, "send", 1, "ok")
-        return result
-    await _telegram_audit(ctx, found, "send", 0, failed.code)
-    raise failed
+    return await _telegram(ctx, "send")
 
 
 EXECUTORS: dict[str, Callable[..., Any]] = {

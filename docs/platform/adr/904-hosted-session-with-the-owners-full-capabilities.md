@@ -320,10 +320,16 @@ Rows 2d and 2e, decisions 8 and 13. (Section 8 is stage S2a's, writing mail, bui
   parameters, `vault held`) and confirms or declines one (`vault decide`); declined is `declined`, not decided in time
   `unconfirmed`. The session's call answers `pending` meanwhile; the harness rules tell it to tell the person and not to
   request it again.
+- **Where it runs, and its addresses** (Review 1 of #991). Only the central executor runs the two operations: the
+  client library is imported only when one runs, so a device without it (the macOS package of an own device carries
+  none) loads every other executor and fails a Telegram operation visibly. Every connection of the client checks its
+  address with the public-address rule of a web request, not only the session's stored one, and the client never moves
+  to another data centre (a `USER_MIGRATE` ends the operation): an address of Telegram's own configuration is never
+  reached; no client shares its configuration with another.
 - **Failures.** The item is opened and checked at the hub's first answer, before a hold is waited for, so a send that
   could never leave (an item of another form, a session whose address is not a public internet address) fails at once.
   A failure before the message left (no connection, the session refused, the chat unknown) says that nothing was sent;
-  only a connection that breaks after the request left says it may have been sent and is never retried, and a
+  every end of the connection after the request left (a reset, a clean close, a time that ran out) and Telegram's own failure (500, `-503`) say it may have been sent and are never retried, and a
   `telegram.send` found running after a restart ends without a retry (`pipeline.INTERRUPTED_TEXTS`).
 - **Audit without content.** `vault.use` (the hub's decision with the operation; a held send once), `vault.telegram`
   (outbox: operation, scope, find or send, the number of chats or messages, outcome), `vault.send` and

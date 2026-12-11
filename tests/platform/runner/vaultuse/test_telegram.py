@@ -19,15 +19,19 @@ import asyncio
 import base64
 import json
 import struct
+import sys
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from telethon import TelegramClient
+from telethon.sessions import StringSession
 
 from agent_doubles.mtproto.api import Account, Peer
 from agent_doubles.mtproto.double import MtprotoDouble
 from agent_hub.outbox.bodies import AuditBody
+from agent_runner import registry
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.vaultuse import executors, item, telegram, telegramform, web
 from agent_runner.vaultuse.executors import telegram_find, telegram_send
@@ -64,7 +68,7 @@ class Scene:
 
 @pytest.fixture
 def scene(monkeypatch: pytest.MonkeyPatch) -> Iterator[Scene]:
-    monkeypatch.setattr(telegram, "PUBLIC", lambda address: address == "127.0.0.1")  # the double's address only
+    monkeypatch.setattr(telegramform, "PUBLIC", lambda address: address == "127.0.0.1")  # the double's address only
     with MtprotoDouble() as double:
         account = double.add_account(
             user_id=4242, first_name="Alice", username="alice_example", phone=PHONE, code="24680"
@@ -255,11 +259,11 @@ def test_an_account_of_another_form_or_address_never_connects(
         for fields in ({"api_hash": "X" * 32}, {"api_id": "0"}, {"session": "1" + "A" * 351 + "="}):
             serve_use(env.hub, [_answer(scene, fields=fields)])
             failed = await _fails(telegram_find, env, op_env, {"item": ITEM})
-            assert (failed.code, failed.message) == ("not_found", telegram.UNUSABLE)
-        monkeypatch.setattr(telegram, "PUBLIC", web.public)  # the double's loopback address is not public
+            assert (failed.code, failed.message) == ("not_found", telegramform.UNUSABLE)
+        monkeypatch.setattr(telegramform, "PUBLIC", web.public)  # the double's loopback address is not public
         serve_use(env.hub, [_answer(scene)])
         failed = await _fails(telegram_find, env, op_env, {"item": ITEM})
-        assert (failed.code, failed.message) == ("rights_denied", telegram.PRIVATE)
+        assert (failed.code, failed.message) == ("rights_denied", telegramform.PRIVATE)
         assert scene.double.journal() == []
         assert op_env.audits() == []
 
@@ -432,6 +436,137 @@ def test_telegrams_refusals_and_broken_connections(store_dsn: str, scene: Scene)
     run(store_dsn, body)
 
 
+def test_every_end_of_the_transport_and_every_server_error_is_mapped_and_audited(store_dsn: str, scene: Scene) -> None:
+    """Review 1 of #991 (D1, D2): a clean close (FIN, `asyncio.IncompleteReadError`) and a reset, before or after the
+    request left, and Telegram's 500 and -503: after a send left it may have been sent (never retried), before it
+    nothing was sent, a read is retryable; every outcome writes its `vault.telegram` row."""
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        double, account = scene.double, scene.account
+        send = {"item": ITEM, "chat": "@bob_example", "text": "hi"}
+        news = {"item": ITEM, "chat": "@news_example"}
+        cases: list[tuple[str, Callable[[], object], Any, dict[str, Any], tuple[str, bool, str]]] = [
+            (
+                "closed after it left",
+                lambda: double.drop_after("messages.sendMessage", clean=True),
+                telegram_send,
+                send,
+                ("timeout", False, telegram.UNSURE),
+            ),
+            (
+                "closed before it left",
+                lambda: double.drop("contacts.resolveUsername", clean=True),
+                telegram_send,
+                send,
+                ("timeout", True, telegram.NOT_REACHED),
+            ),
+            (
+                "closed while connecting",
+                lambda: double.drop("users.getUsers", clean=True),
+                telegram_send,
+                send,
+                ("timeout", True, telegram.NOT_REACHED),
+            ),
+            (
+                "closed while reading",
+                lambda: double.drop("messages.getHistory", clean=True),
+                telegram_find,
+                news,
+                ("timeout", True, telegram.SLOW),
+            ),
+            (
+                "server error after it left",
+                lambda: double.fail("messages.sendMessage", "INTERNAL", 500),
+                telegram_send,
+                send,
+                ("upstream_error", False, telegram.UNSURE_SERVER),
+            ),
+            (
+                "server timeout after it left",
+                lambda: double.fail("messages.sendMessage", "Timeout", -503),
+                telegram_send,
+                send,
+                ("upstream_error", False, telegram.UNSURE_SERVER),
+            ),
+            (
+                "server error before it left",
+                lambda: double.fail("contacts.resolveUsername", "INTERNAL", 500),
+                telegram_send,
+                send,
+                ("upstream_error", True, telegram.SERVER_FAILED),
+            ),
+            (
+                "server error while reading",
+                lambda: double.fail("messages.getHistory", "Timeout", -503),
+                telegram_find,
+                news,
+                ("upstream_error", True, telegram.READ_SERVER_FAILED),
+            ),
+            (
+                "moved to another data centre",
+                lambda: double.fail("messages.sendMessage", "USER_MIGRATE_4", 303),
+                telegram_send,
+                send,
+                ("upstream_error", False, telegram.MIGRATED),
+            ),
+        ]
+        for label, setup, work, params, expected in cases:
+            setup()
+            serve_use(env.hub, [_answer(scene)])
+            with pytest.raises(OperationFailed) as caught:
+                await work(operation_context(env, op_env, params))
+            found = caught.value
+            assert (found.code, found.retryable, found.message) == expected, label
+        assert [entry["text"] for entry in double.sent(account)] == ["hi"]  # only the one closed after it left
+        results = [row["detail"]["result"] for row in op_env.audits()]
+        assert results == [expected[0] for *_rest, expected in cases]
+
+    run(store_dsn, body)
+
+
+def test_every_connection_checks_its_address_and_no_client_shares_a_configuration(
+    store_dsn: str, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #991 (D3): the address of every connection the client opens is checked, not only the session's
+    stored one (a later check refuses, nothing connects); each client has a configuration of its own."""
+    answers = iter([True])
+
+    def first_only(address: str) -> bool:  # the item's check passes, the connection's own check refuses
+        return next(answers, False) and address == "127.0.0.1"
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        monkeypatch.setattr(telegramform, "PUBLIC", first_only)
+        serve_use(env.hub, [_answer(scene)])
+        with pytest.raises(OperationFailed) as caught:
+            await telegram_find(operation_context(env, op_env, {"item": ITEM}))
+        assert (caught.value.code, caught.value.message) == ("rights_denied", telegramform.PRIVATE)
+        assert scene.double.journal() == []
+        [row] = op_env.audits()
+        assert row["detail"]["result"] == "rights_denied"
+
+    run(store_dsn, body)
+    first = telegram.executor_client(StringSession(), 1, "0" * 32)
+    second = telegram.executor_client(StringSession(), 1, "0" * 32)
+    type(first)._config = object()
+    assert type(second)._config is None
+    assert TelegramClient._config is None
+    assert isinstance(first, telegram.ExecutorClient)
+
+
+def test_the_executors_load_without_the_client_library(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #991 (D4): a device without telethon loads every executor; a Telegram operation then fails
+    visibly."""
+    monkeypatch.setitem(sys.modules, "telethon", None)
+    for name in ("agent_runner.vaultuse.executors", "agent_runner.vaultuse.telegram"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    found = registry.executors()
+    assert {"web.request", "telegram.find", "telegram.send"} <= set(found)
+    loaded = sys.modules["agent_runner.vaultuse.executors"]
+    with pytest.raises(OperationFailed) as caught:
+        loaded._library()
+    assert (caught.value.code, caught.value.message) == ("upstream_error", loaded.NO_LIBRARY)
+
+
 def test_the_forms_and_the_hold_of_the_hub() -> None:
     """The pure parts: the formal checks, the session's form and the hold's answer."""
     with pytest.raises(CheckFailed) as refused:
@@ -458,11 +593,11 @@ def test_the_forms_and_the_hold_of_the_hub() -> None:
     unpadded = "1" + "A" * 341  # no Base64 of whole groups
     for text in (zero_key, zero_port, other_size, broken, unpadded, "2" + "A" * 352):
         assert telegramform.session_address(text) is None
-    assert telegram.held(NOW) is None
-    assert telegram.held(HELD) == 1
+    assert telegramform.held(NOW) is None
+    assert telegramform.held(HELD) == 1
     for answer in ({}, {"held_until": "x", "retry_after_seconds": 5}, {**HELD, "retry_after_seconds": 61}):
         with pytest.raises(CheckFailed):
-            telegram.held(answer)
+            telegramform.held(answer)
     assert telegram.failure(ValueError("no such entity")).code == "not_found"
     assert telegram._more(object(), 0) is False
     assert item.FIELDS["telegram_account"] == (frozenset({"api_id", "api_hash", "session"}), frozenset())

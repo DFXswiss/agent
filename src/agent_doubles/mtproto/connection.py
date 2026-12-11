@@ -61,7 +61,11 @@ class ProtocolError(ValueError):
 
 
 class Dropped(Exception):
-    """A fault hook drops the connection."""
+    """A fault hook drops the connection: with a reset, or with a clean close (`clean`, a FIN)."""
+
+    def __init__(self, name: str, *, clean: bool = False) -> None:
+        super().__init__(name)
+        self.clean = clean
 
 
 @dataclass
@@ -71,6 +75,8 @@ class Rule:
     left: int
     code: int = 0
     message: str = ""
+    clean: bool = False
+    """For "drop" and "drop_after": close the connection cleanly (FIN) instead of resetting it."""
 
 
 class Faults:
@@ -133,11 +139,20 @@ class MtprotoConnection(Connection):
         try:
             while (payload := self.read_packet()) is not None:
                 self.handle(payload)
-        except Dropped:
-            self.abort()
+        except Dropped as dropped:
+            if dropped.clean:
+                self.finish()
+            else:
+                self.abort()
         except ValueError:
             # A protocol error (ProtocolError, TLError, short IGE data): the connection ends.
             return
+
+    def finish(self) -> None:
+        """Close cleanly: shut both directions down (the client reads the end of the stream, a FIN), then close."""
+        self.sock.shutdown(socket.SHUT_RDWR)
+        self.reader.close()
+        self.sock.close()
 
     def abort(self) -> None:
         """Close with a TCP reset (SO_LINGER 0)."""
@@ -286,8 +301,8 @@ class MtprotoConnection(Connection):
             if error is not None:
                 raise error
             if rule is not None and rule.action == "drop":
-                entry.note = "dropped"
-                raise Dropped(name)
+                entry.note = "closed" if rule.clean else "dropped"
+                raise Dropped(name, clean=rule.clean)
             if rule is not None and rule.action == "fail":
                 raise RpcError(rule.code, rule.message)
             if name in PINGS:
@@ -298,8 +313,8 @@ class MtprotoConnection(Connection):
                 with self.store.lock:
                     reply = struct.pack("<Iq", RPC_RESULT, msg_id) + self.store.call(name, args, self._key)
             if rule is not None:  # drop_after: executed, the answer is withheld
-                entry.note = "dropped after executing"
-                raise Dropped(name)
+                entry.note = "closed after executing" if rule.clean else "dropped after executing"
+                raise Dropped(name, clean=rule.clean)
             self.send_message(reply)
         except RpcError as exc:
             entry.status, entry.note = exc.code, exc.message
