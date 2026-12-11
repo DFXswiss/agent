@@ -446,16 +446,15 @@ no schedule starts them or a gate job of them ([ADR-863](../adr/863-heavy-suites
 held, so nothing is released: `scripts/review_hold.py` only answers `released=false` to a workflow file from before
 ADR-863 that still runs its gate.
 
-Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, the approval
-gate's `agent/approval` judges A38, and auto-merge (ADR-695) requires the workflows and checks that `lifecycle` of
-`.github/pr-guard.json` names; the rest of this paragraph describes the guard's lifecycle as the repositories of the
-rule that install it run it. The pull-request lifecycle (`.github/pr-guard.json`) requires `platform-pr-check` alone: it reports a required
-workflow without a run for the head as missing, and the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform paths its script lists, while a release pull request runs it on every commit that leaves it without a merge conflict, so it cannot be the
-required one. A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the defect-free Review 1 comment of its head, so the lifecycle marks a
-draft ready only after both (the flow: label `ci`, defect-free Review 1 comment, light checks, Ready). The light
-checks that do run for a head block Ready while they are not green; a skipped run decides
-nothing, the older run of the same workflow and head does (`ci_state` of `src/agent_cli/pr_lifecycle.py`). The guard
-approves the two light workflows for a fork's pull request (`workflow_approval`) only after its review gate.
+Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, and the
+approval gate's `agent/approval` judges A38. Auto-merge (ADR-695) requires the workflows and checks that `lifecycle` of
+`.github/pr-guard.json` names, `platform-pr-check` alone: it reports a required workflow without a run for the head as
+missing, and the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform paths its script lists, while a release pull request runs it on every commit that leaves it without a merge conflict, so it cannot be the
+required one. A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and
+then the defect-free Review 1 comment of its head, so its author marks it ready only after both (the flow: label `ci`,
+defect-free Review 1 comment, light checks, Ready). A light check that does run for a head and is not green keeps
+`agent/approval` red, since every check of the head must be green; the gate does not require that the light checks ran
+(ADR-871, follow-up 9). A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request

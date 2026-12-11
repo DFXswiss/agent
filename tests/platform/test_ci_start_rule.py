@@ -621,8 +621,12 @@ TESTING_SENTENCES = (
     "paths its script lists, while a release pull request runs it on every commit that leaves it without a merge "
     "conflict, so it cannot be the required one.",
     "A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the "
-    "defect-free Review 1 comment of its head, so the lifecycle marks a draft ready only after both (the flow: label "
+    "defect-free Review 1 comment of its head, so its author marks it ready only after both (the flow: label "
     "`ci`, defect-free Review 1 comment, light checks, Ready).",
+    # ADR-871 phase 3: no guard or lifecycle runs here; auto-merge requires platform-pr-check
+    "Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, and the "
+    "approval gate's `agent/approval` judges A38.",
+    "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
     "`platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the "
     "platform paths its script lists (a release pull request runs it on every commit that leaves it without a merge "
     "conflict), and `platform-pr-check`, one job of seconds.",
@@ -647,6 +651,10 @@ TESTING_WRONG = (
     "PR to `develop`, `staging` or `main` that changes",
     "`platform-review-hold.yml` and its signal are gone",
     "a pull request has up to two such groups",
+    # ADR-871 phase 3: no guard sets Ready or approves held runs here any more
+    "so the lifecycle marks a draft ready only after both",
+    "The guard approves the two light workflows for a fork's pull request",
+    "the PR guard cannot mark a PR ready without them",
 )
 
 
