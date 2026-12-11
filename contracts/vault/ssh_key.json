@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/vault/ssh_key.json",
   "title": "vault item body ssh_key",
-  "description": "Plaintext body of a vault item of kind ssh_key inside the record ciphertext (04-crypto.md section 4.4a, ADR-101 decision 1): an SSH key (OpenSSH text form). name, purpose and tags describe the item; fields hold its values, which no output of the agent tool, the hub or a log shows (ADR-101 decision 5).",
+  "description": "Plaintext body of a vault item of kind ssh_key inside the record ciphertext (04-crypto.md section 4.4a, ADR-101 decision 1): an SSH key (OpenSSH text form). name, purpose and tags describe the item; fields hold its values, which no output of the agent tool, the hub or a log shows (ADR-101 decision 5). The key is forwarded into a work VM job as an SSH agent connection, never as a file (ADR-904 stage S1d).",
   "type": "object",
   "properties": {
     "name": {
@@ -40,6 +40,12 @@
         },
         "user": {
           "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "hosts": {
+          "type": "string",
+          "description": "optional: the hosts the key may sign in to (ADR-904 stage S1d), one known_hosts line per line - host patterns, key type and the host's public key; the agent connection signs only in an SSH session bound (session-bind@openssh.com) to one of these host keys, at every hop; without it the key signs for any host",
           "minLength": 1,
           "maxLength": 16384
         }

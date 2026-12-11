@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/vault-item-vm-put.request.json",
   "title": "PUT /v1/vault/items/{id}/vm request",
-  "description": "Release an item the caller writes into the work and test VMs of one task the caller owns, for minutes (default and at most 480), or end the release (task_id null) - only for a task of a workgroup in which the caller is the only writer (ADR-904 decisions 3 and 13).",
+  "description": "Release an item the caller writes into the work and test VMs of one task the caller owns, for minutes (default and at most 480), or end the release (task_id null) - only for a task of a workgroup in which the caller is the only writer (ADR-904 decisions 3 and 13). confirm (default false, never on by itself: E-11) asks for the owner's confirmation of each session before the tool ssh serves it (ADR-904 decision 9, stage S1d).",
   "type": "object",
   "properties": {
     "task_id": {
@@ -19,6 +19,9 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 480
+    },
+    "confirm": {
+      "type": "boolean"
     }
   },
   "required": [

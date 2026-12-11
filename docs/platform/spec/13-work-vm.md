@@ -18,7 +18,7 @@
 
 Decision of the client of 2026-11-23 (ADR-059). A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
-credential of the platform - the one exception, since ADR-904 stage S1c, are the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output) (§3). This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
+credential of the platform - the one exception, since ADR-904 stage S1c, are the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output) (§3); an SSH key of the vault never enters it, a job gets only an agent connection to the device that holds it (ADR-904 stage S1d, ADR-101 section S1d). This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
 and web (`agent-core`). Stages: (a) request, commands, files, visibility in chat and terminal; (b) warm pool, start
 time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views, documentation, clean-up.
 
@@ -204,7 +204,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
 
 | Tool | Input | Output |
 |---|---|---|
-| `workvm_exec` | `{command, cwd?, env?, stdin?, timeout_seconds?, wait_seconds?, sync?, vault?}` | job, or `starting` |
+| `workvm_exec` | `{command, cwd?, env?, stdin?, timeout_seconds?, wait_seconds?, sync?, vault?, ssh_keys?}` | job, or `starting` |
 | `workvm_output` | `{job_id, offset?, limit?, wait_seconds?}` | job |
 | `workvm_kill` | `{job_id, signal?}` | job |
 | `workvm_status` | `{}` | `{workvm, jobs}` |
@@ -238,6 +238,18 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   `workvm.run` records and the run's log never hold it. On a platform device the hub refuses the runner the item
   (rule E-62) until the central executor seals items to the VM's boot key (ADR-538 P7); on a device of an organization
   that device places it (ADR-538 section 6).
+- `ssh_keys` (ADR-904 decision 9, stage S1d, [ADR-101](../adr/101-agent-vault.md) section S1d): 1–4 distinct items of
+  kind `ssh_key` under the same release (`agent-platform vault vm`). The command gets `SSH_AUTH_SOCK`, an agent socket
+  in the VM's tmpfs whose requests the job helper relays to the device (§5); the device holds the keys in its memory
+  and answers the agent protocol itself (`agent_runner.vaultuse.ssh`, `agent_runner.workvm.sshagent`) - no key enters
+  the VM. `SSH_AUTH_SOCK` may not be named in `env` or `vault` and `target: "mac"` takes no key (`params_invalid`,
+  before any VM is used). Right before the job starts the VM's helper must relay (helper version 7, else
+  `unavailable`), the runner asks the hub for each key with the tool `ssh` (a refusal: `forbidden` with the hub's reason
+  and the owner's remedy - `vm`, `kind`, `confirm` among them -, `not_found`, `params_invalid` for a key that is
+  encrypted or of another type, `unavailable`), and the relay must answer ready (`unavailable` otherwise); nothing
+  starts then. At each new agent connection the hub decides each key again; a refused key is dropped for the rest of
+  the job. A key whose item names `hosts` signs only in a connection bound to one of those host keys. The socket ends
+  with the job on every path. As for `vault`, on a platform device the hub refuses the runner the item (rule E-62).
 - Job object: `{job_id, command (first 256 characters), state: "running"|"exited"|"killed"|"timed_out", exit_code
   (integer or null), output, output_start, output_bytes, duration_ms, synced?}`. `output` is UTF-8 (invalid bytes and
   NUL become U+FFFD) of at most 32768 bytes: for `workvm_exec` and `workvm_output` without `offset` the tail of the
@@ -358,6 +370,14 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   (`[hidden]`); a background process that outlives the command keeps writing through it. `start` sweeps the items of
   jobs that ended or are gone. A job whose items are gone before its command runs never runs: it ends `killed` with
   reason `vault_missing`.
+- SSH agent relay (helper version 7, ADR-904 stage S1d): `agent ID`, run by the runner as a long-lived process before
+  `start` of a job whose spec names `ssh_agent` (true), creates the socket `/run/workvm-ssh/ID/agent.sock` (directory
+  0700, socket 0600, a tmpfs) and answers the frame `(0, "ready")`; `_run` gives the command `SSH_AUTH_SOCK` with that
+  path. Frames on its stdin and stdout are `channel` and `length` (4 bytes each, big-endian) and the payload: each whole
+  agent message of a client (1 to 256 KiB) goes to the runner as one frame of the client's channel, the client's end or
+  a message beyond the bound as an empty frame; a frame of the runner goes to its client, an empty one ends it. The
+  relay ends - every client closed, the directory removed - when the job reaches a final state, when it has not started
+  within 60 s, when the runner's stream ends or sends a frame outside the protocol.
 - `wait ID OFFSET LIMIT WAIT` → one JSON line `{state, exit_code, output_bytes, output_start, duration_ms}` followed by
   the raw output bytes (blocks until new output, the end of the job or `WAIT`).
 - `kill ID SIGNAL`, `list`, `version`.
@@ -845,7 +865,9 @@ work VM – request it with `workvm.request`, then use the `workvm_*` tools; roo
 browser are allowed there without asking; it must never say it cannot execute something; results come back with
 `workvm_sync from_vm` and leave through the GitHub operations; the VM holds no platform credentials - the one
 exception are the vault items the owner released for that task, which a job or test run names (`vault`, ADR-904
-decision 3, §3), placed for that job only; what the session puts there itself is its own business (addendum 1).
+decision 3, §3), placed for that job only, and an SSH key the owner released is reachable only as an agent connection
+of the job that names it, never as a key (`ssh_keys`, ADR-904 stage S1d); what the session puts there itself is its own
+business (addendum 1).
 
 ## 10. Web (agent-core)
 - Operation cards and i18n for `workvm.request` and `workvm.release` (stage a).
@@ -898,7 +920,7 @@ decision 3, §3), placed for that job only; what the session puts there itself i
 - Attack suite (`docs/platform/atk/WVM.md`): from inside a work VM – host loopback (the host address of Lima's user network (`host.lima.internal`, every port), including the
   other slots' SSH ports), the host's own addresses, LAN, other VMs, the link-local metadata address, gvisor's
   user-network gateway services (gateway and host address, port 80), mail port 25, a search for credentials **placed by the platform**
-  (environment, files, `/mnt/lima-cidata`; the session's own are its business; the vault items the owner released for a running job - ADR-904 decision 3 - are expected, everything else still fails), resource exhaustion (fork bomb, disk
+  (environment, files, `/mnt/lima-cidata`; the session's own are its business; the vault items the owner released for a running job - ADR-904 decision 3 - are expected, and so is the agent socket of a job with SSH keys - stage S1d -, which yields signatures but never a key; everything else still fails), resource exhaustion (fork bomb, disk
   fill bounded by the volume quota), request abuse (size, count, foreign task), egress address = Cloudflare, never the
   site address.
 

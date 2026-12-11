@@ -5883,7 +5883,7 @@
     },
     "vault_vm_release": {
       "type": "object",
-      "description": "the owner's release of a vault item into the work and test VMs of one task until `until` (at most 8 hours after it was set; ADR-904 decision 3); set_by the owner of the task",
+      "description": "the owner's release of a vault item into the work and test VMs of one task until `until` (at most 8 hours after it was set; ADR-904 decision 3); set_by the owner of the task; confirm the owner's optional confirmation per session of the tool ssh and sessions the sessions confirmed since, the newest last (ADR-904 decision 9, stage S1d)",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -5893,12 +5893,25 @@
         },
         "set_by": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "maxItems": 16,
+          "uniqueItems": true
         }
       },
       "required": [
         "task_id",
         "until",
-        "set_by"
+        "set_by",
+        "confirm",
+        "sessions"
       ],
       "additionalProperties": false
     },

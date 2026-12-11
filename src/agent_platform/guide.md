@@ -972,7 +972,7 @@ while its owner has access to that workgroup. `mailbox list` names a hub mirror 
 sealed one (`mirror`); the sealed one decides. `mailbox check` and `mail.find` below sign in on a platform device;
 rule E-62 (ADR-538) moves them to the central executor of the platform, never a runner device.
 
-**Agent vault** (ADR-101, ADR-904 stages S1a, S1b and S1c)
+**Agent vault** (ADR-101, ADR-904 stages S1a, S1b, S1c and S1d)
 
 ```sh
 agent-platform vault list                                        # your personal collection; --wg <wg_id> / --org <org_id>
@@ -1013,7 +1013,19 @@ key, a `login`'s password, a `secure_note`'s text) into the variable `name`, mas
 writes it into a file removed when the command ends, its path in `name` - for a tool that reads only a credential
 file. The policy must allow the tool (`work_env`, `test_env`, `vm_file`). The command runs as root in the VM and can
 read the value, so release only what you would let that task see. On a platform device the hub refuses this until
-the work VMs get a boot key (ADR-538 step P7); on a device of your organization it works now. SSH comes later.
+the work VMs get a boot key (ADR-538 step P7); on a device of your organization it works now.
+
+An `ssh_key` item under the same release reaches a `workvm_exec` job as an SSH agent connection, never as a file
+(ADR-904 stage S1d): the session names it in `ssh_keys: ["<item_id>"]`, the command gets `SSH_AUTH_SOCK`, and the key
+stays on the executing device, which signs while the job runs. The policy must allow the tool `ssh`. Its fields:
+`{"private_key": "...", "hosts": "<known_hosts lines>"}` - with `hosts` the key signs only in a connection bound to one
+of those host keys; keep production hosts out of it, production goes only through the bastion. `vault vm --confirm`
+asks you to confirm each session before the key reaches it (optional, never on by itself):
+
+```sh
+agent-platform vault vm --id <item_id> --task <task_id> --confirm   # SSH only for sessions you confirm
+agent-platform vault confirm --id <item_id> --session <session_id> # confirm one session of that task
+```
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The

@@ -1,0 +1,302 @@
+"""U-RUN-workvm-ssh (ADR-904 decision 9, stage S1d): the SSH agent connection of a work VM job, runner side
+(`agent_runner.workvm.sshagent`), against a fake relay process.
+
+- the relay must answer its ready frame in time, else nothing runs and every key is dropped;
+- each frame of a client is answered by the agent of its connection; the hub decides each key again at every new
+  connection - a refusal drops the key for good, no key left ends the forwarding, a hub out of reach closes only that
+  connection;
+- a frame outside the protocol ends the forwarding (`broken`); every end kills the process, drops the keys and writes
+  one `vault.ssh` row per key - never a key, a host or a command."""
+
+from __future__ import annotations
+
+import asyncio
+import struct
+from collections.abc import Callable, Coroutine
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ed25519
+
+from agent_runner.vaultuse import ssh
+from agent_runner.workvm import jobs, sshagent
+from agent_runner.workvm.jobs import WorkVmError
+
+from .test_ssh_jobs import FakeRelay, frames_of, make_key
+
+VM: Any = SimpleNamespace(id="wvm-0000000a")
+SESSION: Any = SimpleNamespace(
+    id="0193000a-0000-7000-8000-0000000000e1", task_id="0193000a-0000-7000-8000-0000000000e2"
+)
+JOB = "j-0123456789ab"
+IDENTITIES = bytes([ssh.REQUEST_IDENTITIES])
+
+
+class Recorder:
+    def __init__(self, answers: list[str | None] | None = None) -> None:
+        self.answers = answers or []
+        self.asked: list[str] = []
+        self.rows: list[dict[str, Any]] = []
+        self.logs: list[str] = []
+
+    async def allowed(self, context: Any, session_id: str, key: ssh.Key) -> str | None:
+        assert (context, session_id) == ("ctx", SESSION.id)
+        self.asked.append(key.item_id)
+        return self.answers.pop(0) if self.answers else None
+
+    async def audit(self, row: Any) -> None:
+        self.rows.append(dict(row))
+
+    def link(self, relay: FakeRelay, *, audit: bool = True) -> sshagent.Link:
+        async def spawn(vm: Any, argv: Any) -> FakeRelay:
+            assert vm is VM
+            assert list(argv) == jobs.agent_argv(JOB)
+            return relay
+
+        return sshagent.Link(
+            spawn=spawn, allowed=self.allowed, audit=self.audit if audit else None, log=self.logs.append
+        )
+
+
+def run[T](body: Callable[[], Coroutine[Any, Any, T]]) -> T:
+    return asyncio.run(body())
+
+
+async def opened(recorder: Recorder, relay: FakeRelay, keys: list[ssh.Key], **link: Any) -> sshagent.SshAgents:
+    agents = sshagent.SshAgents(recorder.link(relay, **link))
+    await agents.open(context="ctx", vm=VM, session=SESSION, job_id=JOB, keys=keys)
+    return agents
+
+
+async def settle(agents: sshagent.SshAgents) -> None:
+    for forwarding in list(agents.running.values()):
+        assert forwarding.task is not None
+        await forwarding.task
+
+
+def test_each_client_is_answered_and_the_end_is_audited() -> None:
+    recorder, relay = Recorder(), FakeRelay()
+    first, second = make_key("0193000c-0000-7000-8000-0000000000a1"), make_key("0193000c-0000-7000-8000-0000000000a2")
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [first, second])
+        assert JOB in agents.running
+        relay.feed(1, IDENTITIES)
+        relay.feed(1, IDENTITIES)
+        relay.feed(1, b"")  # the client ended
+        relay.feed(2, IDENTITIES)  # a new connection: the hub decides again
+        relay.end()
+        await settle(agents)
+        assert agents.running == {}
+
+    run(body)
+    answers = frames_of(relay.written)
+    assert [channel for channel, _payload in answers] == [1, 1, 2]
+    assert all(payload[0] == ssh.IDENTITIES_ANSWER for _channel, payload in answers)
+    assert recorder.asked == [first.item_id, second.item_id] * 2
+    assert relay.killed
+    assert (first.private, second.private) == (None, None)
+    assert [row["detail"] for row in recorder.rows] == [
+        {"job_id": JOB, "scope": "wg", "hosts": 0, "connections": 2, "signatures": 0, "refused": 0, "result": "ended"}
+    ] * 2
+    assert [(row["action"], row["result"], row["target_id"]) for row in recorder.rows] == [
+        ("vault.ssh", "ok", first.item_id),
+        ("vault.ssh", "ok", second.item_id),
+    ]
+    assert recorder.rows[0]["task_id"] == SESSION.task_id
+    log = "\n".join(recorder.logs)
+    assert f"ssh_agent_started workvm_id={VM.id} job_id={JOB} keys=2 hosts=0" in log
+    assert "ssh_agent_ended" in log
+    assert "result=ended" in log
+
+
+def test_a_refused_key_is_dropped_and_no_key_left_ends_the_forwarding() -> None:
+    recorder, relay = Recorder(["rights_denied", None, "not_found"]), FakeRelay()
+    first, second = make_key("0193000c-0000-7000-8000-0000000000a1"), make_key("0193000c-0000-7000-8000-0000000000a2")
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [first, second])
+        relay.feed(1, IDENTITIES)  # first refused, second allowed
+        relay.feed(2, IDENTITIES)  # only the second is asked: refused, none left
+        await settle(agents)
+
+    run(body)
+    [(channel, payload)] = frames_of(relay.written)
+    assert channel == 1
+    assert ssh.Reader(payload[1:]).uint32() == 1  # one key listed
+    assert recorder.asked == [first.item_id, second.item_id, second.item_id]
+    assert [(row["result"], row["detail"]["refused"], row["detail"]["result"]) for row in recorder.rows] == [
+        ("denied", 1, "refused"),
+        ("denied", 1, "refused"),
+    ]
+    assert relay.killed
+
+
+def test_a_hub_out_of_reach_closes_only_that_connection() -> None:
+    recorder, relay = Recorder(["hub_unreachable"]), FakeRelay()
+    first = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [first])
+        relay.feed(1, IDENTITIES)
+        relay.feed(1, IDENTITIES)  # after the close a frame of the channel is a new connection
+        relay.feed(2, IDENTITIES)
+        relay.end()
+        await settle(agents)
+
+    run(body)
+    assert frames_of(relay.written)[0] == (1, b"")
+    assert [channel for channel, _payload in frames_of(relay.written)] == [1, 1, 2]
+    assert recorder.rows[0]["detail"]["connections"] == 3
+    assert recorder.rows[0]["detail"]["result"] == "ended"
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        struct.pack(">II", 0, 1) + b"x",  # channel 0 after the ready frame
+        struct.pack(">II", 1, ssh.MAX_MESSAGE + 1),  # beyond the bound
+    ],
+)
+def test_a_frame_outside_the_protocol_ends_the_forwarding(broken: bytes) -> None:
+    recorder, relay = Recorder(), FakeRelay()
+    first = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [first])
+        relay.raw(broken)
+        await settle(agents)
+
+    run(body)
+    assert [row["detail"]["result"] for row in recorder.rows] == ["broken"]
+    assert recorder.rows[0]["result"] == "failed"
+    assert first.private is None
+
+
+def test_a_half_frame_at_the_end_is_the_end() -> None:
+    recorder, relay = Recorder(), FakeRelay()
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [make_key("0193000c-0000-7000-8000-0000000000a1")])
+        relay.raw(struct.pack(">II", 1, 10) + b"abc")
+        relay.end()
+        await settle(agents)
+
+    run(body)
+    assert recorder.rows[0]["detail"]["result"] == "ended"
+
+
+def test_a_relay_that_cannot_write_ends_quietly() -> None:
+    recorder, relay = Recorder(), FakeRelay(pipe_error=BrokenPipeError())
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [make_key("0193000c-0000-7000-8000-0000000000a1")])
+        relay.feed(1, IDENTITIES)
+        await settle(agents)
+
+    run(body)
+    assert recorder.rows[0]["detail"]["result"] == "ended"
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        b"",  # the stream ends at once
+        struct.pack(">II", 0, 4) + b"nope",  # another frame than ready
+        struct.pack(">II", 0, ssh.MAX_MESSAGE + 1),  # beyond the bound
+    ],
+)
+def test_a_relay_that_does_not_answer_ready_starts_nothing(first: bytes) -> None:
+    recorder, relay = Recorder(), FakeRelay(ready=False)
+    relay.raw(first)
+    if not first:
+        relay.end()
+    key = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def body() -> None:
+        agents = sshagent.SshAgents(recorder.link(relay))
+        with pytest.raises(WorkVmError) as failed:
+            await agents.open(context="ctx", vm=VM, session=SESSION, job_id=JOB, keys=[key])
+        assert failed.value.code == "workvm_unavailable"
+        assert agents.running == {}
+
+    run(body)
+    assert relay.killed
+    assert key.private is None
+    assert recorder.rows[0]["detail"]["result"] == "broken"
+
+
+def test_a_relay_that_takes_too_long_starts_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sshagent, "READY_SECONDS", 0.01)
+    recorder, relay = Recorder(), FakeRelay(ready=False)
+    key = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def body() -> None:
+        agents = sshagent.SshAgents(recorder.link(relay, audit=False))
+        with pytest.raises(WorkVmError):
+            await agents.open(context="ctx", vm=VM, session=SESSION, job_id=JOB, keys=[key])
+
+    run(body)
+    assert key.private is None
+    assert recorder.rows == []  # no audit before enrollment
+    assert "result=broken" in "\n".join(recorder.logs)
+
+
+def test_a_relay_that_cannot_start_drops_the_keys() -> None:
+    key = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def spawn(_vm: Any, _argv: Any) -> Any:
+        raise OSError("no limactl")
+
+    async def body() -> None:
+        agents = sshagent.SshAgents(sshagent.Link(spawn=spawn))
+        agents.link.log("logged nowhere by default")
+        with pytest.raises(WorkVmError):
+            await agents.open(context="ctx", vm=VM, session=SESSION, job_id=JOB, keys=[key])
+
+    run(body)
+    assert key.private is None
+
+
+def test_stop_ends_every_forwarding_and_a_second_stop_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder, relay = Recorder(), FakeRelay(end_on_kill=True)
+    first = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [first])
+        [forwarding] = agents.running.values()
+        await agents.stop_all()
+        assert agents.running == {}
+        await forwarding.stop("not_started")  # already ended
+        await forwarding._end("ended")  # an end is written once
+        # a serving task that does not end in time is left to end by itself
+        monkeypatch.setattr(sshagent, "STOP_WAIT", 0.01)
+        hung = FakeRelay(end_on_kill=False)
+        later = await opened(recorder, hung, [make_key("0193000c-0000-7000-8000-0000000000a2")])
+        [waiting] = later.running.values()
+        await waiting.stop("not_started")
+        hung.end()
+        await settle(later)
+
+    run(body)
+    assert [row["detail"]["result"] for row in recorder.rows] == ["stopped", "not_started"]
+    assert [row["result"] for row in recorder.rows] == ["failed", "failed"]
+
+
+def test_a_process_whose_wait_fails_still_ends() -> None:
+    recorder, relay = Recorder(), FakeRelay(wait_error=ProcessLookupError())
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [make_key("0193000c-0000-7000-8000-0000000000a1")])
+        relay.end()
+        await settle(agents)
+
+    run(body)
+    assert recorder.rows[0]["detail"]["result"] == "ended"
+
+
+def test_the_frame_format() -> None:
+    assert sshagent.frame(3, b"ab") == struct.pack(">II", 3, 2) + b"ab"
+    edwards = ed25519.Ed25519PrivateKey.generate()
+    assert ssh.Agent([make_key("0193000c-0000-7000-8000-0000000000a1", edwards)]).keys[0].private is edwards

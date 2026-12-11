@@ -63,6 +63,8 @@ PENDING_MEMORY = 4096
 MAX_CALLS_PER_SESSION = 16
 MAX_VAULT_ITEMS = 16
 """The vault items of one `workvm_exec` job (`common.json#/$defs/vault_vm_items`, an answer bound of the job spec)."""
+MAX_SSH_KEYS = 4
+"""The SSH keys of one `workvm_exec` job (`common.json#/$defs/vault_ssh_keys`, an answer bound of the job spec)."""
 ANSWER_ATTEMPTS = 3
 
 
@@ -112,6 +114,17 @@ def _vault(value: object) -> bool:
     )
 
 
+def _ssh_keys(value: object) -> bool:
+    """`ssh_keys` of `workvm_exec` (ADR-904 stage S1d, `common.json#/$defs/vault_ssh_keys`): 1 to `MAX_SSH_KEYS`
+    distinct item IDs."""
+    return (
+        isinstance(value, list)
+        and 1 <= len(value) <= MAX_SSH_KEYS
+        and all(isinstance(item, str) and _UUID_RE.fullmatch(item) is not None for item in value)
+        and len(set(value)) == len(value)
+    )
+
+
 def _machine(value: object) -> bool:
     return value in ("vm", "mac")
 
@@ -128,6 +141,7 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
             "wait_seconds": lambda v: _integer(v, 0, 30),
             "sync": lambda v: v in ("to_vm", "none"),
             "vault": _vault,
+            "ssh_keys": _ssh_keys,
         },
         frozenset({"command"}),
     ),

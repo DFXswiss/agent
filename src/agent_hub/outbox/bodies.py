@@ -94,6 +94,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "cloudflare.pages",
     "session.skills",
     "vault.web_request",
+    "vault.ssh",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -1028,6 +1029,20 @@ class VaultWebRequest(Strict):
     result: Literal["ok", "params_invalid", "rights_denied", "not_found", "upstream_error", "timeout"]
 
 
+class VaultSsh(Strict):
+    """`vault.ssh` (ADR-904 stage S1d): an SSH key of the agent vault was forwarded into a work VM job as an SSH agent
+    connection - the job, the item's scope, the count of the owner's host entries, the job's agent connections, the
+    signatures the key made and the ones refused, and how the forwarding ended; never the key, a host or a command."""
+
+    job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")]
+    scope: Literal["cred", "wg", "org"]
+    hosts: Annotated[int, Field(ge=0, le=64)]
+    connections: Count
+    signatures: Count
+    refused: Count
+    result: Literal["ended", "stopped", "not_started", "refused", "broken"]
+
+
 class Continued(Strict):
     """`session.continued` (HOT-28): the runner continued an interrupted turn itself; the person of that turn."""
 
@@ -1120,6 +1135,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "dfx.read": DfxRead,
     "cloudflare.pages": CloudflarePages,
     "vault.web_request": VaultWebRequest,
+    "vault.ssh": VaultSsh,
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
@@ -1174,6 +1190,7 @@ class AuditBody(Strict):
         "cloudflare.pages",
         "session.skills",
         "vault.web_request",
+        "vault.ssh",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

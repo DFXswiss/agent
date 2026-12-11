@@ -728,7 +728,7 @@ covers that.
 | WV-41 | low | stays | threshold, admit, local-state | `src/agent_runner/workvm/journal.py` `MAX_CALLS_PER_SESSION` (63), `Calls.spawn` (317-318) | refuses the 17th concurrent work VM or browser call of a session. | - |
 | WV-43 | low | stays | local-state | `src/agent_runner/workvm/manager.py` `WorkVms.call` (3371-3378), `WorkVms._end` (2405), `WorkVms._settle_runs` (2388) | whether `workvm_output` of a job that died with its VM answers the reason or "no such job", and that a job the daemon does not know (after a restart) gets no final `workvm.run` event. | - |
 | WV-45 | low | stays | schedule | `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96) | that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, and health every 30 s. | - |
-| WV-47 | low | stays | policy-check, local-state | `src/agent_runner/workvm/manager.py` `WorkVms.vault_items`, `WorkVms._vault`, `OLD_HELPER`; `src/agent_runner/workvm/testrun.py` `TestRuns._open_vault`; `src/agent_runner/workvm/jobs.py` `VAULT_HELPER`, `helper_version` | that vault items go only into a VM whose job helper places and masks them (helper version 6): a property of the VM on this device, read from the VM itself. | - |
+| WV-47 | low | stays | policy-check, local-state | `src/agent_runner/workvm/manager.py` `WorkVms.vault_items`, `WorkVms._vault`, `OLD_HELPER`; `src/agent_runner/workvm/testrun.py` `TestRuns._open_vault`; `src/agent_runner/workvm/jobs.py` `VAULT_HELPER`, `SSH_HELPER`, `helper_version`; `WorkVms._helper_at_least`, `WorkVms._ssh`, `OLD_SSH_HELPER` (ADR-904 stage S1d) | that vault items go only into a VM whose job helper places and masks them (helper version 6), and SSH keys only to a job whose helper relays an agent socket (helper version 7): a property of the VM on this device, read from the VM itself. | - |
 
 ## Areas
 
@@ -1504,6 +1504,7 @@ covers that.
 | `src/agent_runner/vaultuse/executors.py` | none - carries out `web.request`; the hub decides the use of the item (`vault.use`, rule E-71), retries of GET/HEAD are the pipeline's transport |
 | `src/agent_runner/vaultuse/item.py` | none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on |
 | `src/agent_runner/vaultuse/vm.py` | none - asks the hub for each vault item of a job and carries its answer out (the hub decides the use, the release and the kinds: `vault.use`, reasons `vm` and `kind`, rule E-71); the formal checks of a job's items are format and bound - distinct names, none also in `env`, at most `journal.MAX_VAULT_ITEMS` (16) in `workvm/journal.py` `_vault`, none on a dedicated Mac (`mac/manager.py` `NO_VAULT`) |
+| `src/agent_runner/vaultuse/ssh.py` | none - asks the hub for each SSH key of a job and at each new agent connection and carries its answer out (the hub decides the use, the release, the kind and the owner's confirmation: `vault.use`, reasons `vm`, `kind`, `confirm`, rule E-71); answers the SSH agent protocol and carries out the owner's host entries of the item (crypto: a host's signature over the bound session verified, as `web.py` carries out the item's `url`); `MAX_MESSAGE`, `MAX_BINDS` (OpenSSH's own bounds of the protocol), `MAX_KEYS` and `MAX_HOSTS` answer bounds |
 | `src/agent_runner/vaultuse/web.py` | none - places the secret where the item's owner named it, masks the answer and keeps the device's own network out of reach (format, bound); `DEFAULT_TIMEOUT` transport, `MAX_TIMEOUT` bound |
 | `src/agent_runner/vm/__init__.py` | none - empty file |
 | `src/agent_runner/vm/capacity.py` | VM-01, VM-02, VM-03, VM-06 |
@@ -1558,6 +1559,7 @@ covers that.
 | `src/agent_runner/workvm/session_state.py` | WV-24 |
 | `src/agent_runner/workvm/shell.py` | WV-22 |
 | `src/agent_runner/workvm/shutdown.py` | none - ends own processes |
+| `src/agent_runner/workvm/sshagent.py` | WV-47 - relays a job's agent connection and ends it with the job on every path; the hub decides each key at each new connection (`vaultuse.ssh.still_allowed`, rule E-71); `READY_SECONDS` and `STOP_WAIT` transport |
 | `src/agent_runner/workvm/sync.py` | WV-34, WV-42 |
 | `src/agent_runner/workvm/tasks.py` | WV-45 |
 | `src/agent_runner/workvm/testrun.py` | WV-01, WV-03, WV-17, WV-23, WV-27, WV-47 |

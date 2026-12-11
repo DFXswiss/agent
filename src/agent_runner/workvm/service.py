@@ -742,6 +742,15 @@ def workvms_for(context: Any) -> WorkVms | None:
         async with service.env.transaction() as conn:
             await service.env.outbox.enqueue(conn, "job_memory", body)
 
+    async def audit(row: Mapping[str, Any]) -> None:
+        """One runner audit row through the outbox (`vault.ssh`, ADR-904 stage S1d)."""
+        async with service.env.transaction() as conn:
+            await service.env.outbox.enqueue(conn, "audit", dict(row))
+
+    async def spawn(vm: WorkVm, argv: Sequence[str]) -> Any:
+        """A long-lived process in the VM (the relay of a job's SSH agent socket, ADR-904 stage S1d)."""
+        return await spawn_process(shell_for(vm), argv)
+
     boundary = Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context))
     volume_check = VolumeCheck(config.workvm_slots_self, log=_logger(context), alert=VolumeAlarm(context))
     deps = Deps(
@@ -779,6 +788,8 @@ def workvms_for(context: Any) -> WorkVms | None:
         slow_start=SlowStartAlarm(context),
         moves=moves_of(context),
         device_name=DeviceName(context),
+        spawn=spawn,
+        audit=audit,
     )
     return install(context, WorkVms(deps))
 

@@ -21,13 +21,16 @@ from typing import Any, Protocol
 from agent_runner.errors import RunnerError
 
 HELPER = "/usr/local/sbin/workvm-job"
-HELPER_VERSION = 6
+HELPER_VERSION = 7
 """The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`); the
 work image's smoke step checks it (HOT-60). Whether the image in use is the one of the runner's sources decides its
 source tag (`image.source_tag`)."""
 VAULT_HELPER = 6
 """The first helper that places vault items of a job and masks them in its output (ADR-904 stage S1c): a job with
 items starts only in a VM whose helper answers `version` with at least this (`helper_version`)."""
+SSH_HELPER = 7
+"""The first helper that relays a job's SSH agent socket to the runner (`agent`, ADR-904 stage S1d): a job with SSH keys
+starts only in a VM whose helper answers `version` with at least this."""
 PACK_TOO_LARGE = 3
 """The exit code of `workvm-job pack` for a directory beyond its entries or bytes (`TOO_LARGE_EXIT` of the helper,
 ADR-524); a helper of an older image answers it with 2, like any other refusal."""
@@ -199,15 +202,27 @@ def start_input(
     env: Sequence[Mapping[str, str]],
     stdin: str | None,
     vault: Sequence[Mapping[str, str]] = (),
+    *,
+    ssh_agent: bool = False,
 ) -> bytes:
     """The job spec `start` reads on stdin; `vault` the placed items `{name, value, as}` (ADR-904 stage S1c), which
-    the helper keeps in a tmpfs and masks in the output, never in the job's directory."""
+    the helper keeps in a tmpfs and masks in the output, never in the job's directory; `ssh_agent` gives the job the
+    socket of its relay as `SSH_AUTH_SOCK` (ADR-904 stage S1d; no key is in the spec)."""
     spec: dict[str, Any] = {"command": command, "env": {item["name"]: item["value"] for item in env}}
     if stdin is not None:
         spec["stdin"] = stdin
     if vault:
         spec["vault"] = [{"name": item["name"], "value": item["value"], "as": item["as"]} for item in vault]
+    if ssh_agent:
+        spec["ssh_agent"] = True
     return json.dumps(spec).encode("utf-8")
+
+
+def agent_argv(job_id: str) -> list[str]:
+    """`workvm-job agent`: the relay of the job's SSH agent socket (ADR-904 stage S1d), a long-lived process."""
+    if not JOB_ID_RE.fullmatch(job_id):
+        raise ValueError(job_id)
+    return ["sudo", "-n", HELPER, "agent", job_id]
 
 
 def version_argv() -> list[str]:

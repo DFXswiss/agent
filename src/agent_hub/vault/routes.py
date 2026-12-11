@@ -8,6 +8,7 @@
 | `PUT /v1/vault/items/{id}/policy` | `user`: the policy of an item the caller writes (`store.set_policy`) |
 | `POST /v1/vault/items/{id}/revoke` | `user`: the revocation of an item the caller writes (`store.revoke`) |
 | `PUT /v1/vault/items/{id}/vm` | `user`: an item the caller writes into the VMs of an own task (`store.set_vm`) |
+| `PUT /v1/vault/items/{id}/vm/sessions/{session}` | `user`: a session confirmed for SSH (`store.confirm_session`) |
 | `POST /v1/device/vault/items/{id}/use` | `device:session`: the record for a session's task and tool (`store.use`) |
 
 `device:session` of the use follows rule E-62 (`store.session`): for a session on a platform device the central
@@ -81,6 +82,8 @@ class VmBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     task_id: Uuid | None
     minutes: int = Field(default=store.MAX_VM_MINUTES, strict=True, ge=1, le=store.MAX_VM_MINUTES)
+    confirm: bool = Field(default=False, strict=True)
+    """The owner's confirmation per session of the tool `ssh` (ADR-904 decision 9): off unless the owner sets it."""
 
 
 class UseBody(BaseModel):
@@ -200,8 +203,24 @@ async def put_vm(context: Context, principal: CurrentPrincipal, id: str, body: V
 
     def work(connection: Any) -> dict[str, Any] | None:
         item = store.writable(connection, user, item_id)
-        release = store.set_vm(connection, item, task_id, minutes=body.minutes, user=user, now=now)
+        release = store.set_vm(
+            connection, item, task_id, minutes=body.minutes, user=user, now=now, confirm=body.confirm
+        )
         return None if release is None else release.json()
+
+    return {"vm": await _in_transaction(context, work)}
+
+
+@router.put("/v1/vault/items/{id}/vm/sessions/{session}", auth="browser", right="user")
+async def put_vm_session(
+    context: Context, principal: CurrentPrincipal, id: str, session: str, body: EmptyBody
+) -> dict[str, Any]:
+    user, item_id, now = user_id(principal), _path(id, write=True), context.clock()
+    session_id = _path(session)
+
+    def work(connection: Any) -> dict[str, Any]:
+        item = store.writable(connection, user, item_id)
+        return store.confirm_session(connection, item, session_id, user=user, now=now).json()
 
     return {"vm": await _in_transaction(context, work)}
 

@@ -51,6 +51,7 @@ FIELDS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
     "api_key": (frozenset({"key"}), frozenset({"header", "url", "query", "prefix"})),
     "login": (frozenset({"password"}), frozenset({"username", "url"})),
     "secure_note": (frozenset({"text"}), frozenset()),
+    "ssh_key": (frozenset({"private_key"}), frozenset({"public_key", "user", "hosts"})),
 }
 """The required and optional fields of the kinds a tool of this area uses (`contracts/vault/<kind>.json`)."""
 REASONS: Mapping[str, str] = {
