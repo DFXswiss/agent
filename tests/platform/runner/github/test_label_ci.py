@@ -90,8 +90,18 @@ def job_condition(comment: dict[str, Any]) -> bool:
     return "<!-- A38-REVIEW:v1 -->" in body and titled and '"defects":0' in body and (person or app)
 
 
+def quoting_zero(defects: object = 2) -> dict[str, Any]:
+    """A Review 1 comment whose visible text quotes `"defects":0` while its block reports `defects`: the text passes the
+    gate's job condition, only the block decides."""
+    found = review(defects=defects)
+    return {**found, "body": found["body"].replace("Ready.", 'Ready; the last run said "defects":0.')}
+
+
 CASES = [
     review(),
+    quoting_zero(),
+    quoting_zero(None),
+    quoting_zero(0),
     review(OLDER),
     review(defects=2),
     review(defects=False),
@@ -121,8 +131,15 @@ def test_a_review_1_comment_is_read_exactly_as_the_gate_reads_it(comment: dict[s
 def test_only_a_clean_review_1_of_a_trusted_poster_names_a_head() -> None:
     assert label_ci.review1_head(review()) == HEAD
     assert label_ci.review1_head(review(kind="Bot", login="dfx-agent[bot]")) == HEAD
-    for refused in (review(defects=2), review(compact=False), review(association="NONE"), review(kind="Bot")):
+    for refused in (
+        review(defects=2),
+        quoting_zero(),
+        review(compact=False),
+        review(association="NONE"),
+        review(kind="Bot"),
+    ):
         assert label_ci.review1_head(refused) is None
+    assert label_ci.review1_head(quoting_zero(0)) == HEAD
     assert label_ci.review1_head("not a comment") is None
     assert label_ci.review1_head({"body": None}) is None
 
@@ -485,6 +502,7 @@ def test_ci_after_a_clean_review_1_of_the_current_head_passes(store_dsn: str, na
     [
         review(OLDER),  # an older head: a new commit voids Review 1
         review(defects=1),
+        quoting_zero(),  # the block's defects decide, not a quoted text
         review(compact=False),
         review(association="NONE"),
         review(kind="Bot", login="renovate[bot]"),
