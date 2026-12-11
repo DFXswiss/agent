@@ -278,8 +278,8 @@ def test_a_review_1_of_an_ancestor_never_releases_a_newer_head(monkeypatch: pyte
     counts a defect-free Review 1 of an ancestor when only markdown changed after it, or nothing (an empty commit;
     `a38_review._covering_review_heads`): for such a comment its verdict is a first run on the current head without a
     reason - the verdict this test gives. The CI controller's hold is released only by a comment whose machine block
-    names exactly the head (live test on a pull request of a private product repository: the Review 1 of `d1f7b7b` must not release `f8fd3154`); a Review
-    1 of exactly the head releases it."""
+    names exactly the head (live test on a pull request of a private product repository: the Review 1 of an older head
+    must not release the newer one); a Review 1 of exactly the head releases it."""
     from agent_cli.a38_review import CommentCheck  # noqa: PLC0415
     from agent_runner.ci import github as module  # noqa: PLC0415
 
