@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from agent_guest import config as guest_config
 from tests.platform.test_import_boundaries import SRC, STDLIB, imports_of
 
 IMAGES = Path(__file__).resolve().parents[3] / "images"
@@ -139,8 +140,9 @@ def test_install_reads_every_pin_from_versions_json() -> None:
 
 def test_every_download_is_verified_before_use() -> None:
     text = INSTALL.read_text(encoding="utf-8")
-    # Claude Code (2), Node, every wheel of the agent tool, py-spy, the transcription engine's source and model
-    assert text.count("$(fetch ") == 7
+    # Claude Code (2), Node, every wheel of the agent tool, py-spy, the transcription engine's source and model, and
+    # the wheels of the guest agent's boot key (the agent tool's pins, verified again)
+    assert text.count("$(fetch ") == 8
     assert 'sha256sum -c --status || die "sha256 mismatch for $url"' in text
     assert len(re.findall(r"^\s*curl ", text, re.MULTILINE)) == 1  # only inside fetch()
 
@@ -599,3 +601,49 @@ def test_the_agent_tool_wheels_cover_its_third_party_imports() -> None:
         assert url.endswith(".whl")
         assert re.fullmatch(r"[0-9a-f]{64}", digest)
         assert "none-any" in url or "aarch64" in url
+
+
+def test_the_guest_agents_cryptography_is_the_pinned_wheel_for_the_control_process_alone() -> None:
+    """ADR-538 section 3 (step P3), key-model.md KM-37: the boot key's library is the ``cryptography`` wheel the agent
+    tool already pins, with its dependencies and nothing else, unpacked into a tree only root - the control process -
+    reaches; the build proves that the key is made with exactly that copy and that no other account reaches it."""
+    text = INSTALL.read_text(encoding="utf-8")
+    start = text.index('log "guest cryptography"')
+    block = text[start : text.index('log "managed settings"', start)]
+    found = re.search(r'^GUEST_WHEELS="([a-z0-9_ ]+)"$', block, re.MULTILINE)
+    assert found is not None
+    wheels = found.group(1).split()
+    # cryptography -> cffi -> pycparser; no wheel of its own: the pins are the agent tool's
+    assert wheels == ["cffi", "cryptography", "pycparser"]
+    assert set(wheels) < set(tool_wheels(text))
+    assert (
+        'fetch "$(version "tool_wheel_${wheel}_url")" "$(version "tool_wheel_${wheel}_sha256")" "$wheel.whl"' in block
+    )
+    # the only third-party import of the guest package is the one these wheels provide
+    third = {
+        name.split(".")[0]
+        for path in sorted((SRC / "agent_guest").rglob("*.py"))
+        for name in imports_of(path)
+        if name.split(".")[0] not in STDLIB and not name.startswith("agent_")
+    }
+    assert third == {"cryptography"}
+    # root's tree, closed for group and others, at the path the guest's configuration names
+    assert "crypto_dir=/opt/agent-guest/crypto\n" in block
+    assert 'install -d -m 0700 -o root -g root "$crypto_dir.part"' in block
+    assert 'chown -R root:root "$crypto_dir.part"' in block
+    assert 'chmod -R go-rwx "$crypto_dir.part"' in block
+    assert block.index('chmod -R go-rwx "$crypto_dir.part"') < block.index('mv "$crypto_dir.part" "$crypto_dir"')
+    assert guest_config.DEFAULTS["CRYPTO_LIB"] == "/opt/agent-guest/crypto"
+    # the build's own proof: made as the control process starts, with that copy, and closed to the other accounts
+    assert "(cd /opt/agent-guest && /usr/bin/python3 -E -s -c" in block
+    assert 'key = bootkey.create("/opt/agent-guest/crypto")' in block
+    assert 'assert cryptography.__file__.startswith("/opt/agent-guest/crypto/")' in block
+    assert 'die "the guest agent cannot make its boot key"' in block
+    assert "for account in platform agent-orch nobody; do" in block
+    assert 'die "$account can reach $crypto_dir"' in block
+    # the control process is the root service that runs from /opt/agent-guest; the API process is another account
+    units = IMAGES / "files" / "etc" / "systemd" / "system"
+    control = (units / "agent-guest-control.service").read_text(encoding="utf-8")
+    assert "User=root\n" in control
+    assert "WorkingDirectory=/opt/agent-guest\n" in control
+    assert "User=platform\n" in (units / "agent-guest-api.service").read_text(encoding="utf-8")

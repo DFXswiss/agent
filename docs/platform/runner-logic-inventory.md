@@ -794,6 +794,7 @@ covers that.
 | `src/agent_guest/apisock.py` | none - local socket transport |
 | `src/agent_guest/attach.py` | none - ssh/tmux mechanics |
 | `src/agent_guest/authguard.py` | GU-08 |
+| `src/agent_guest/bootkey.py` | none - draws the guest's boot key and opens items sealed to it (crypto, ADR-538 section 3) |
 | `src/agent_guest/capacity.py` | GU-14 |
 | `src/agent_guest/catalog.py` | GU-09, GU-10 |
 | `src/agent_guest/clock.py` | none - time and IDs |
@@ -1408,6 +1409,7 @@ covers that.
 | `src/agent_runner/session_api/journal.py` | AS-03 |
 | `src/agent_runner/sessions/__init__.py` | none - empty |
 | `src/agent_runner/sessions/agent_name.py` | none - formatting rule only |
+| `src/agent_runner/sessions/bootkey.py` | none - reads the public boot key of a session start answer (format, ADR-538 section 3) |
 | `src/agent_runner/sessions/clip.py` | SE-22 |
 | `src/agent_runner/sessions/consume.py` | SE-24 |
 | `src/agent_runner/sessions/consumers.py` | none - verified event storage |

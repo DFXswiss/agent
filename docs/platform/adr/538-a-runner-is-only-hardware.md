@@ -539,6 +539,22 @@ path is removed only after every running session moved over by itself.
    central executor (section 1, never to the platform key of ADR-470); the pool serves from records only. The DFX key issuer and its management key move to the central executor (section 2,
    [model-access.md](../runbooks/model-access.md)); the runner devices stop issuing keys when the desired state says
    so.
+   Built, part 1 - the guest's side of this step, without the relay (`agent_guest.bootkey`, guest change
+   `ADR-538-P3-boot-key`, runner migration `20261211140332_session_boot_key`; 04-crypto.md §4.15b, 03-api.md §7.1,
+   05-runner.md §5.1 and §6.1): the guest's control process draws an X25519 boot key in its memory at each of its
+   starts, names the public key in its session start answer (`boot_key`) and opens items sealed to it (HPKE of
+   04-crypto.md §1); the golden unpacks the pinned `cryptography` wheel for the control process alone
+   (`/opt/agent-guest/crypto`, root, no access for group or others - the control process runs as root and the guest
+   agent has no other account besides `platform` of its API process, which gets no access), and KM-37 and both
+   stdlib-only tests of the guest name the exception. The runner keeps the reported key with the session
+   (`runner.session.boot_key`) and sees from the answer alone whether a guest has one; a guest without one keeps the
+   former path (section 4). Not yet, and where: nothing is sealed to the boot key and no session's model access
+   changes - the relay, its grant and the `info` of the sealed items are the next part of this step; the runner's
+   minimum guest stand (section 4) is raised with that part, when a boot key is first needed; a control process that
+   restarts within a boot draws a new key, which the runner learns only from the session's next start or resume - the
+   relay's part decides how a running session's key is renewed
+   ([guest-services-restart.md](../runbooks/guest-services-restart.md)). Devices of an organization get the same
+   guest and report a key as well; nothing is decided for them (D-538-1).
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers,
    the GitHub calls of the CI controller and the key conversion and installation reads of `agent-ci setup`, the
    registry calls (reads and pushes) of the CI controller's image builds with their token (section 6), the
