@@ -244,7 +244,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "filter_name_taken"): (
         "Another of your own saved filters already has this name (any case): choose another name, or save into that "
-        "filter with `--filter <name>`; `agent-platform task filter list --org <org_id>` shows their names."
+        "filter with `--filter <name>`; the list of saved filters shows their names."
     ),
     ("invalid_argument", "map_invalid"): (
         "A `--map COLUMN=TARGET` names no standard column or field, or a `--map` or `--ignore-column` names a column "

@@ -454,6 +454,69 @@ Settled by the package WM-10 in its own pull request (the web client's parser an
 and their fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and
 their routes, commands and options, tests.
 
+**Built by the package WM-10** (pull request #973; the contracts are `contracts/changes/WM-10.md`, the routes
+03-api.md §4.6, the commands 11-agent-access.md). What it settled:
+
+- **No route, no table.** The hub part of a query is the parameter `query` of the three existing routes
+  `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`: the JSON text of
+  a tree `{where?, order?}` of field names, operators, IDs, codes, numbers, days and function names. Rights and read
+  actions are those of the routes; nothing is written, so there is no audit action and no database change.
+- **Fields on the base** (the hub's registry, `agent_hub/<area>/query_fields.py:FIELDS`; with the clients' fields in
+  `contracts/query/fields.json`): `task`, `number`, `workgroup`, `topic` (alias `project`, D-906-1), `status`,
+  `priority` (alias `urgency`), `assignee`, `reporter` (alias `owner`), `created`, `updated` (alias `activity`),
+  `closed`, `state`, `overview`, `situation`. The rows carry every one of them. Sealed, evaluated by the client:
+  `title` (alias `summary`), `description`, `text` (both), `label`, `repository`, `github_org` and `cf["<name>"]`.
+- **Functions** (`FUNCTIONS` of the same files): one value - `currentUser()`, `now()`, `startOfDay()`, `endOfDay()`,
+  `startOfWeek()`, `endOfWeek()` (a week is Monday to Sunday; each takes an optional duration that moves now first;
+  an end is the first instant after the day or week) -; a list - `linkedTasks(task[, kind])`, whose rows the task rows
+  do not carry: the first predicate only the hub evaluates. The functions of sprints, of the children of a task and of
+  what the reader watches come with the packages of their data.
+- **Two-valued.** A clause over a field without a value is false, also `!=` and `NOT IN`; `NOT` is the plain negation;
+  `IS EMPTY` asks for the missing value. The hub over its tables and a client over the rows therefore agree without a
+  third truth value, and the shared vectors hold the cases.
+- **A time against a day** is compared with that day of the reader: `=` on it, `<` before its first instant, `<=` up to
+  its last, `>` after its last, `>=` from its first. A duration as a value (`created >= -7d`) is now moved by it: days
+  and weeks move the wall clock of the zone, hours and minutes the instant.
+- **The time zone of a request** is the parameter `tz` of the three routes, an IANA name; UTC without it. The agent
+  tool sends the zone of its machine (`TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC) or the
+  one its option names, and every answer names the zone that was used.
+- **Split.** The top-level `AND` parts whose clauses are all over hub fields are the hub part; the others the client
+  part. A client part that holds a list function, or a predicate over a hub field the rows do not carry, is refused by
+  the parser with the code `not_evaluable`.
+- **Order.** `ORDER BY` goes to the hub when the query has no client part and every field is one the hub orders by -
+  `number`, `priority`, `created`, `updated`, `closed` on the base -, at most three fields; a task without a value
+  comes after those with one in either direction, and the task ID, descending, ends every order. Otherwise the client
+  orders the rows it scanned (also by `title` and by a custom field of type integer, date or text). The hub orders by
+  no person, topic or workgroup: their names are sealed, and an order by ID is none a person can read.
+- **Grouped counts.** The counters take `group`, a field registered for grouping - `workgroup`, `topic`, `status`,
+  `priority`, `assignee`, `reporter`, `state` on the base -, and answer `groups`, the tasks `total` counts per value,
+  from the same statement as the counters: at most 200 values, and whether those are all.
+- **Bounds.** The parameter at most 8192 characters; a tree 8 nodes deep, 50 clauses, 100 values of a list, 3 order
+  fields, 4 arguments; a query text 4000 characters; a day in the years 1900 to 2999; a duration five digits.
+- **Refusals.** The hub: `400 request_invalid` with the pointer of the place inside the parameter, `/tz`, `/group`,
+  `/order` (an order of the tree beside the parameter `order`), `/query/order` (a counter with an order), `/before` (a
+  cursor of another order). The parser: `too_long`, `too_deep`, `too_many`, `character`, `string_open`,
+  `string_escape`, `end`, `token`, `field`, `operator`, `value`, `keyword`, `date`, each with the position of the
+  character. The resolver and splitter: `field_unknown`, `field_ambiguous`, `operator`, `value`, `value_unknown`,
+  `value_ambiguous`, `function_unknown`, `function_form`, `function_args`, `order`, `not_evaluable`, each with the
+  field or function.
+- **No default of the hub.** A request with a query is filtered by exactly what it names; the hub adds no person of
+  its own. On the base the hub applies no default to a list request at all - the filter `assignee` takes a user ID or
+  `none`, and the defaults of the addendum of ADR-107 are not built -, and a package that builds them leaves a request
+  with a query without one, so that the same query gives the same result in the web client and the agent tool.
+- **Saved filters.** The sealed kind `filter.profile` of the organization, `{name, shared, query, deleted?}`, written
+  by every member like a saved view and owned by its author. It holds the text, not the tree: names are resolved when
+  the filter is run.
+- **The agent tool.** `task search` (one organization or one workgroup; `--query` or `--filter`, `--tz`, `--state`,
+  `--group-by`) and `task filter save|list|rename|share|delete`. Its count of a query with a client part is the number
+  of rows matched among those scanned and says so (D-906-11, case 1); the list of saved filters is ordered by the
+  client (case 5).
+- **Shared vectors.** `contracts/vectors/query/`: `parse.json`, `split.json`, `evaluate.json`, `days.json`. The rows
+  of `evaluate.json` are created in the hub's tests, and every case over hub fields must select the same rows from the
+  hub's tables as a client selects from the rows.
+- **Switched off**, the three parameters are refused like parameters the routes do not have, the kind
+  `filter.profile` like a kind the hub does not have, and the commands end with the refusal of section 11.
+
 ### 7. Reports and dashboards
 
 **Decision.**
@@ -727,6 +790,10 @@ pull request #914. The names below are that pull request's; they are on `develop
   (`web/src/core/work/features.ts`). A command of the agent tool asks the hub before its first request to the
   feature and ends with one refusal, saying that work management is switched off on this hub (`agent_platform.work`).
   A hub from before the switch counts as off for both.
+- **A sealed event kind** is listed with its feature (`KIND_FEATURES` of `agent_hub.features`; added by the package
+  WM-10 with the first such kind). While the feature is off the hub takes no new event of the kind - it is refused
+  like a kind the hub does not have, on every way into the event store - and no read can name the kind; events of the
+  kind that were stored while the feature was on stay stored and valid (invariant 10).
 - **Every later package** declares its routes, fields, per-reader parts, web routes and navigation entries through
   these extension points and adds no second switch. What the switch never switches off is in section 12.
 

@@ -1,0 +1,3614 @@
+{
+  "description": "Shared vectors of evaluating a query (ADR-906 section 6). `rows` are task rows as the hub answers them, reduced to what the query fields read, each with the sealed values a client opened (`sealed`); `scene` is how the hub's tests create exactly these rows (the fields written through the hub, the times set in the table). A case is a query text, the time zone of the request and its resolved condition; `matches` are the indexes of the rows it selects for the reader (`reader.user` at `reader.now`). `hub` true: the condition is a hub part, and the hub must select the same rows from its tables; `client` true: a client must select them from `rows` (false for a list function, which only the hub evaluates). `orders` are orders with the row indexes in that order; `hub` true: the hub's list is in that order. The workgroup and the two people are placeholders the hub's tests replace. Hand-maintained data, consumed by the hub's tests, the agent tool (agent_platform.queryplan) and the web client.",
+  "reader": {
+    "user": "0193a000-0000-7000-8000-0000000000b1",
+    "now": "2026-11-21T12:00:00.123Z"
+  },
+  "names": {
+    "tables": {
+      "workgroups": {
+        "0193a000-0000-7000-8000-0000000000a1": "Research"
+      },
+      "topics": {
+        "0193a000-0000-7000-8000-0000000000c1": "Security",
+        "0193a000-0000-7000-8000-0000000000c2": "Ops"
+      },
+      "people": {
+        "0193a000-0000-7000-8000-0000000000b1": "Ada",
+        "0193a000-0000-7000-8000-0000000000b2": "Bob"
+      },
+      "labels": {
+        "0193a000-0000-7000-8000-0000000000d1": "security",
+        "0193a000-0000-7000-8000-0000000000d2": "ops",
+        "0193a000-0000-7000-8000-0000000000d3": "Twin",
+        "0193a000-0000-7000-8000-0000000000d4": "twin"
+      }
+    },
+    "fields": {
+      "0193a000-0000-7000-8000-0000000000c1": [
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e1",
+          "name": "Score",
+          "type": "integer"
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e2",
+          "name": "Due",
+          "type": "date"
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e3",
+          "name": "Ref",
+          "type": "text"
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e4",
+          "name": "Phase",
+          "type": "single",
+          "options": [
+            {
+              "id": "0193a000-0000-7000-8000-0000000000f1",
+              "label": "Analysis"
+            },
+            {
+              "id": "0193a000-0000-7000-8000-0000000000f2",
+              "label": "Fix"
+            }
+          ]
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e5",
+          "name": "Tags",
+          "type": "multi",
+          "options": [
+            {
+              "id": "0193a000-0000-7000-8000-0000000000f3",
+              "label": "red"
+            },
+            {
+              "id": "0193a000-0000-7000-8000-0000000000f4",
+              "label": "blue"
+            }
+          ]
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e6",
+          "name": "Active",
+          "type": "bool"
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e7",
+          "name": "Twin",
+          "type": "text"
+        }
+      ],
+      "0193a000-0000-7000-8000-0000000000c2": [
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e8",
+          "name": "twin",
+          "type": "integer"
+        }
+      ]
+    }
+  },
+  "scene": {
+    "topics": [
+      "0193a000-0000-7000-8000-0000000000c1",
+      "0193a000-0000-7000-8000-0000000000c2"
+    ],
+    "tasks": [
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000101",
+        "set": {
+          "assignee_id": "0193a000-0000-7000-8000-0000000000b1",
+          "topic_id": "0193a000-0000-7000-8000-0000000000c1"
+        },
+        "times": [
+          "2026-11-20T23:30:00.000Z",
+          "2026-11-21T11:00:00.000Z"
+        ]
+      },
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000102",
+        "set": {
+          "urgency": "urgent",
+          "assignee_id": "0193a000-0000-7000-8000-0000000000b2",
+          "topic_id": "0193a000-0000-7000-8000-0000000000c1"
+        },
+        "times": [
+          "2026-11-21T04:59:59.000Z",
+          "2026-11-21T05:00:00.000Z"
+        ]
+      },
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000103",
+        "set": {
+          "status": "inProgress",
+          "urgency": "high"
+        },
+        "times": [
+          "2026-11-10T12:00:00.000Z",
+          "2026-11-11T00:00:00.000Z"
+        ]
+      },
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000104",
+        "set": {
+          "urgency": "low",
+          "assignee_id": "0193a000-0000-7000-8000-0000000000b1",
+          "topic_id": "0193a000-0000-7000-8000-0000000000c2",
+          "status": "completed"
+        },
+        "times": [
+          "2026-11-16T00:00:00.000Z",
+          "2026-11-19T12:00:00.000Z"
+        ],
+        "closed": "2026-11-19T12:00:00.000Z"
+      },
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000105",
+        "set": {
+          "assignee_id": "0193a000-0000-7000-8000-0000000000b1",
+          "topic_id": "0193a000-0000-7000-8000-0000000000c2"
+        },
+        "times": [
+          "2026-11-21T12:00:00.123Z",
+          "2026-11-21T12:00:00.123Z"
+        ]
+      },
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000106",
+        "set": {
+          "urgency": "high",
+          "assignee_id": "0193a000-0000-7000-8000-0000000000b2"
+        },
+        "times": [
+          "2026-11-15T23:00:00.000Z",
+          "2026-11-18T08:00:00.000Z"
+        ]
+      }
+    ],
+    "links": [
+      [
+        "0193a000-0000-7000-8000-000000000106",
+        "0193a000-0000-7000-8000-000000000101",
+        "blocks"
+      ],
+      [
+        "0193a000-0000-7000-8000-000000000102",
+        "0193a000-0000-7000-8000-000000000103",
+        "relates"
+      ]
+    ]
+  },
+  "rows": [
+    {
+      "row": {
+        "task_id": "0193a000-0000-7000-8000-000000000101",
+        "number": 1,
+        "wg_id": "0193a000-0000-7000-8000-0000000000a1",
+        "topic_id": "0193a000-0000-7000-8000-0000000000c1",
+        "status": "todo",
+        "urgency": "normal",
+        "assignee_id": "0193a000-0000-7000-8000-0000000000b1",
+        "owner_id": "0193a000-0000-7000-8000-0000000000b1",
+        "created_at": "2026-11-20T23:30:00.000Z",
+        "last_activity_at": "2026-11-21T11:00:00.000Z",
+        "closed_at": null,
+        "state": "idle",
+        "attention": {
+          "overview": "no_agent",
+          "situation": "todo"
+        }
+      },
+      "sealed": {
+        "title": "Fix login bug",
+        "description": "Safari fails",
+        "repository": "acme/web",
+        "github_org": "acme",
+        "labels": [
+          "0193a000-0000-7000-8000-0000000000d1"
+        ],
+        "values": {
+          "0193a000-0000-7000-8000-0000000000e1": 5,
+          "0193a000-0000-7000-8000-0000000000e2": "2026-11-21",
+          "0193a000-0000-7000-8000-0000000000e3": "SEC-012",
+          "0193a000-0000-7000-8000-0000000000e4": "0193a000-0000-7000-8000-0000000000f1",
+          "0193a000-0000-7000-8000-0000000000e5": [
+            "0193a000-0000-7000-8000-0000000000f3",
+            "0193a000-0000-7000-8000-0000000000f4"
+          ],
+          "0193a000-0000-7000-8000-0000000000e6": true
+        },
+        "locked": false
+      }
+    },
+    {
+      "row": {
+        "task_id": "0193a000-0000-7000-8000-000000000102",
+        "number": 2,
+        "wg_id": "0193a000-0000-7000-8000-0000000000a1",
+        "topic_id": "0193a000-0000-7000-8000-0000000000c1",
+        "status": "todo",
+        "urgency": "urgent",
+        "assignee_id": "0193a000-0000-7000-8000-0000000000b2",
+        "owner_id": "0193a000-0000-7000-8000-0000000000b1",
+        "created_at": "2026-11-21T04:59:59.000Z",
+        "last_activity_at": "2026-11-21T05:00:00.000Z",
+        "closed_at": null,
+        "state": "idle",
+        "attention": {
+          "overview": "waiting",
+          "situation": "person"
+        }
+      },
+      "sealed": {
+        "title": "Straße erneuern",
+        "description": null,
+        "repository": null,
+        "github_org": null,
+        "labels": [
+          "0193a000-0000-7000-8000-0000000000d1",
+          "0193a000-0000-7000-8000-0000000000d2"
+        ],
+        "values": {
+          "0193a000-0000-7000-8000-0000000000e1": 10,
+          "0193a000-0000-7000-8000-0000000000e4": "0193a000-0000-7000-8000-0000000000f2",
+          "0193a000-0000-7000-8000-0000000000e5": [
+            "0193a000-0000-7000-8000-0000000000f4"
+          ]
+        },
+        "locked": false
+      }
+    },
+    {
+      "row": {
+        "task_id": "0193a000-0000-7000-8000-000000000103",
+        "number": 3,
+        "wg_id": "0193a000-0000-7000-8000-0000000000a1",
+        "topic_id": null,
+        "status": "inProgress",
+        "urgency": "high",
+        "assignee_id": null,
+        "owner_id": "0193a000-0000-7000-8000-0000000000b1",
+        "created_at": "2026-11-10T12:00:00.000Z",
+        "last_activity_at": "2026-11-11T00:00:00.000Z",
+        "closed_at": null,
+        "state": "idle",
+        "attention": {
+          "overview": "no_agent",
+          "situation": "todo"
+        }
+      },
+      "sealed": {
+        "title": "Quarterly report",
+        "description": "Numbers for Q4 ﬁnance",
+        "repository": null,
+        "github_org": null,
+        "labels": [],
+        "values": {},
+        "locked": false
+      }
+    },
+    {
+      "row": {
+        "task_id": "0193a000-0000-7000-8000-000000000104",
+        "number": 4,
+        "wg_id": "0193a000-0000-7000-8000-0000000000a1",
+        "topic_id": "0193a000-0000-7000-8000-0000000000c2",
+        "status": "completed",
+        "urgency": "low",
+        "assignee_id": "0193a000-0000-7000-8000-0000000000b1",
+        "owner_id": "0193a000-0000-7000-8000-0000000000b1",
+        "created_at": "2026-11-16T00:00:00.000Z",
+        "last_activity_at": "2026-11-19T12:00:00.000Z",
+        "closed_at": "2026-11-19T12:00:00.000Z",
+        "state": "closed",
+        "attention": {
+          "overview": null,
+          "situation": null
+        }
+      },
+      "sealed": {
+        "title": "Old task",
+        "description": null,
+        "repository": null,
+        "github_org": null,
+        "labels": [
+          "0193a000-0000-7000-8000-0000000000d2"
+        ],
+        "values": {
+          "0193a000-0000-7000-8000-0000000000e1": -3,
+          "0193a000-0000-7000-8000-0000000000e2": "2026-11-11",
+          "0193a000-0000-7000-8000-0000000000e3": "ops-1",
+          "0193a000-0000-7000-8000-0000000000e6": false
+        },
+        "locked": false
+      }
+    },
+    {
+      "row": {
+        "task_id": "0193a000-0000-7000-8000-000000000105",
+        "number": 5,
+        "wg_id": "0193a000-0000-7000-8000-0000000000a1",
+        "topic_id": "0193a000-0000-7000-8000-0000000000c2",
+        "status": "todo",
+        "urgency": "normal",
+        "assignee_id": "0193a000-0000-7000-8000-0000000000b1",
+        "owner_id": "0193a000-0000-7000-8000-0000000000b1",
+        "created_at": "2026-11-21T12:00:00.123Z",
+        "last_activity_at": "2026-11-21T12:00:00.123Z",
+        "closed_at": null,
+        "state": "idle",
+        "attention": {
+          "overview": "no_agent",
+          "situation": "todo"
+        }
+      },
+      "sealed": {
+        "title": "UPPER case Title",
+        "description": null,
+        "repository": null,
+        "github_org": null,
+        "labels": [],
+        "values": {},
+        "locked": true
+      }
+    },
+    {
+      "row": {
+        "task_id": "0193a000-0000-7000-8000-000000000106",
+        "number": 6,
+        "wg_id": "0193a000-0000-7000-8000-0000000000a1",
+        "topic_id": null,
+        "status": "todo",
+        "urgency": "high",
+        "assignee_id": "0193a000-0000-7000-8000-0000000000b2",
+        "owner_id": "0193a000-0000-7000-8000-0000000000b1",
+        "created_at": "2026-11-15T23:00:00.000Z",
+        "last_activity_at": "2026-11-18T08:00:00.000Z",
+        "closed_at": null,
+        "state": "idle",
+        "attention": {
+          "overview": "waiting",
+          "situation": "person"
+        }
+      },
+      "sealed": {
+        "title": "zeta",
+        "description": "blocked by login",
+        "repository": "acme/api",
+        "github_org": "acme",
+        "labels": [],
+        "values": {
+          "0193a000-0000-7000-8000-0000000000e3": "abc"
+        },
+        "locked": false
+      }
+    }
+  ],
+  "cases": [
+    {
+      "text": "status = todo",
+      "tz": "UTC",
+      "where": {
+        "field": "status",
+        "op": "=",
+        "value": "todo"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "status != todo",
+      "tz": "UTC",
+      "where": {
+        "field": "status",
+        "op": "!=",
+        "value": "todo"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3
+      ]
+    },
+    {
+      "text": "status IN (todo, inProgress)",
+      "tz": "UTC",
+      "where": {
+        "field": "status",
+        "op": "in",
+        "values": [
+          "todo",
+          "inProgress"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "status NOT IN (completed)",
+      "tz": "UTC",
+      "where": {
+        "field": "status",
+        "op": "not_in",
+        "values": [
+          "completed"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "priority >= high",
+      "tz": "UTC",
+      "where": {
+        "field": "priority",
+        "op": ">=",
+        "value": "high"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        2,
+        5
+      ]
+    },
+    {
+      "text": "priority < normal",
+      "tz": "UTC",
+      "where": {
+        "field": "priority",
+        "op": "<",
+        "value": "normal"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "priority != urgent",
+      "tz": "UTC",
+      "where": {
+        "field": "priority",
+        "op": "!=",
+        "value": "urgent"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "priority <= normal",
+      "tz": "UTC",
+      "where": {
+        "field": "priority",
+        "op": "<=",
+        "value": "normal"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "priority > high",
+      "tz": "UTC",
+      "where": {
+        "field": "priority",
+        "op": ">",
+        "value": "high"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "assignee = currentUser()",
+      "tz": "UTC",
+      "where": {
+        "field": "assignee",
+        "op": "=",
+        "value": {
+          "fn": "currentUser",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "assignee != currentUser()",
+      "tz": "UTC",
+      "where": {
+        "field": "assignee",
+        "op": "!=",
+        "value": {
+          "fn": "currentUser",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        5
+      ]
+    },
+    {
+      "text": "assignee IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "assignee",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2
+      ]
+    },
+    {
+      "text": "assignee IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "assignee",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "assignee IN (ada, bob)",
+      "tz": "UTC",
+      "where": {
+        "field": "assignee",
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-0000000000b1",
+          "0193a000-0000-7000-8000-0000000000b2"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "assignee NOT IN (bob)",
+      "tz": "UTC",
+      "where": {
+        "field": "assignee",
+        "op": "not_in",
+        "values": [
+          "0193a000-0000-7000-8000-0000000000b2"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "NOT assignee = bob",
+      "tz": "UTC",
+      "where": {
+        "not": {
+          "field": "assignee",
+          "op": "=",
+          "value": "0193a000-0000-7000-8000-0000000000b2"
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "topic = Security",
+      "tz": "UTC",
+      "where": {
+        "field": "topic",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-0000000000c1"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "topic != Security",
+      "tz": "UTC",
+      "where": {
+        "field": "topic",
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-0000000000c1"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3,
+        4
+      ]
+    },
+    {
+      "text": "topic IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "topic",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "project = Ops",
+      "tz": "UTC",
+      "where": {
+        "field": "topic",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-0000000000c2"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3,
+        4
+      ]
+    },
+    {
+      "text": "topic IN (security, ops)",
+      "tz": "UTC",
+      "where": {
+        "field": "topic",
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-0000000000c1",
+          "0193a000-0000-7000-8000-0000000000c2"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "number = 3",
+      "tz": "UTC",
+      "where": {
+        "field": "number",
+        "op": "=",
+        "value": 3
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2
+      ]
+    },
+    {
+      "text": "number = #3",
+      "tz": "UTC",
+      "where": {
+        "field": "number",
+        "op": "=",
+        "value": 3
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2
+      ]
+    },
+    {
+      "text": "number != 3",
+      "tz": "UTC",
+      "where": {
+        "field": "number",
+        "op": "!=",
+        "value": 3
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "number >= 2 AND number < 5",
+      "tz": "UTC",
+      "where": {
+        "and": [
+          {
+            "field": "number",
+            "op": ">=",
+            "value": 2
+          },
+          {
+            "field": "number",
+            "op": "<",
+            "value": 5
+          }
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "text": "number IN (1, 6)",
+      "tz": "UTC",
+      "where": {
+        "field": "number",
+        "op": "in",
+        "values": [
+          1,
+          6
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        5
+      ]
+    },
+    {
+      "text": "number NOT IN (1, 6)",
+      "tz": "UTC",
+      "where": {
+        "field": "number",
+        "op": "not_in",
+        "values": [
+          1,
+          6
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "task = #2",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "=",
+        "value": {
+          "number": 2
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "task != #2",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "!=",
+        "value": {
+          "number": 2
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "task IN (#1, #4)",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "in",
+        "values": [
+          {
+            "number": 1
+          },
+          {
+            "number": 4
+          }
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        3
+      ]
+    },
+    {
+      "text": "task NOT IN (#1, #4)",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "not_in",
+        "values": [
+          {
+            "number": 1
+          },
+          {
+            "number": 4
+          }
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        2,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "task = 0193a000-0000-7000-8000-000000000103",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-000000000103"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2
+      ]
+    },
+    {
+      "text": "created = 2026-11-21",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created != 2026-11-21",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "!=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created < 2026-11-21",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created <= 2026-11-20",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<=",
+        "value": "2026-11-20"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created > 2026-11-20",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">",
+        "value": "2026-11-20"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created >= 2026-11-21",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created >= startOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created < startOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created >= startOfDay(-1d)",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "fn": "startOfDay",
+          "args": [
+            {
+              "duration": "-1d"
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created < endOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "created >= endOfDay(-1d)",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "fn": "endOfDay",
+          "args": [
+            {
+              "duration": "-1d"
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created >= startOfWeek()",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "fn": "startOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "created < startOfWeek()",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": {
+          "fn": "startOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "created < endOfWeek(-1w)",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": {
+          "fn": "endOfWeek",
+          "args": [
+            {
+              "duration": "-1w"
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "updated >= -2h",
+      "tz": "UTC",
+      "where": {
+        "field": "updated",
+        "op": ">=",
+        "value": {
+          "duration": "-2h"
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        4
+      ]
+    },
+    {
+      "text": "updated >= -90m",
+      "tz": "UTC",
+      "where": {
+        "field": "updated",
+        "op": ">=",
+        "value": {
+          "duration": "-90m"
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        4
+      ]
+    },
+    {
+      "text": "updated <= now()",
+      "tz": "UTC",
+      "where": {
+        "field": "updated",
+        "op": "<=",
+        "value": {
+          "fn": "now",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "created >= -1w",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "duration": "-1w"
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "created > -4d",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": ">",
+        "value": {
+          "duration": "-4d"
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created = \"2026-11-21T12:00:00.123Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "=",
+        "value": "2026-11-21T12:00:00.123Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        4
+      ]
+    },
+    {
+      "text": "created != \"2026-11-21T12:00:00.123Z\"",
+      "tz": "UTC",
+      "where": {
+        "field": "created",
+        "op": "!=",
+        "value": "2026-11-21T12:00:00.123Z"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "closed IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "closed",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "closed IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "closed",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "closed >= 2026-11-19",
+      "tz": "UTC",
+      "where": {
+        "field": "closed",
+        "op": ">=",
+        "value": "2026-11-19"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "closed < 2026-11-20",
+      "tz": "UTC",
+      "where": {
+        "field": "closed",
+        "op": "<",
+        "value": "2026-11-20"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "state = closed",
+      "tz": "UTC",
+      "where": {
+        "field": "state",
+        "op": "=",
+        "value": "closed"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "state != closed",
+      "tz": "UTC",
+      "where": {
+        "field": "state",
+        "op": "!=",
+        "value": "closed"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "overview = no_agent",
+      "tz": "UTC",
+      "where": {
+        "field": "overview",
+        "op": "=",
+        "value": "no_agent"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        4
+      ]
+    },
+    {
+      "text": "overview = waiting",
+      "tz": "UTC",
+      "where": {
+        "field": "overview",
+        "op": "=",
+        "value": "waiting"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        5
+      ]
+    },
+    {
+      "text": "overview IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "overview",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "situation = person",
+      "tz": "UTC",
+      "where": {
+        "field": "situation",
+        "op": "=",
+        "value": "person"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        5
+      ]
+    },
+    {
+      "text": "situation != todo",
+      "tz": "UTC",
+      "where": {
+        "field": "situation",
+        "op": "!=",
+        "value": "todo"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        5
+      ]
+    },
+    {
+      "text": "situation IN (todo, person)",
+      "tz": "UTC",
+      "where": {
+        "field": "situation",
+        "op": "in",
+        "values": [
+          "todo",
+          "person"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "situation NOT IN (todo)",
+      "tz": "UTC",
+      "where": {
+        "field": "situation",
+        "op": "not_in",
+        "values": [
+          "todo"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        5
+      ]
+    },
+    {
+      "text": "situation IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "situation",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "workgroup = Research",
+      "tz": "UTC",
+      "where": {
+        "field": "workgroup",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-0000000000a1"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "reporter = currentUser()",
+      "tz": "UTC",
+      "where": {
+        "field": "reporter",
+        "op": "=",
+        "value": {
+          "fn": "currentUser",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "reporter != currentUser()",
+      "tz": "UTC",
+      "where": {
+        "field": "reporter",
+        "op": "!=",
+        "value": {
+          "fn": "currentUser",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "activity >= 2026-11-19",
+      "tz": "UTC",
+      "where": {
+        "field": "updated",
+        "op": ">=",
+        "value": "2026-11-19"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "(status = todo OR priority = low) AND NOT assignee IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "and": [
+          {
+            "or": [
+              {
+                "field": "status",
+                "op": "=",
+                "value": "todo"
+              },
+              {
+                "field": "priority",
+                "op": "=",
+                "value": "low"
+              }
+            ]
+          },
+          {
+            "not": {
+              "field": "assignee",
+              "op": "empty"
+            }
+          }
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "NOT (status = todo AND priority = normal)",
+      "tz": "UTC",
+      "where": {
+        "not": {
+          "and": [
+            {
+              "field": "status",
+              "op": "=",
+              "value": "todo"
+            },
+            {
+              "field": "priority",
+              "op": "=",
+              "value": "normal"
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "task IN linkedTasks(#1)",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "in",
+        "list": {
+          "fn": "linkedTasks",
+          "args": [
+            {
+              "number": 1
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": [
+        5
+      ]
+    },
+    {
+      "text": "task NOT IN linkedTasks(#1)",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "not_in",
+        "list": {
+          "fn": "linkedTasks",
+          "args": [
+            {
+              "number": 1
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "task IN linkedTasks(#1, blocks)",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "in",
+        "list": {
+          "fn": "linkedTasks",
+          "args": [
+            {
+              "number": 1
+            },
+            "blocks"
+          ]
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": [
+        5
+      ]
+    },
+    {
+      "text": "task IN linkedTasks(#1, relates)",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "in",
+        "list": {
+          "fn": "linkedTasks",
+          "args": [
+            {
+              "number": 1
+            },
+            "relates"
+          ]
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": []
+    },
+    {
+      "text": "task IN linkedTasks(#3)",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "in",
+        "list": {
+          "fn": "linkedTasks",
+          "args": [
+            {
+              "number": 3
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "task IN linkedTasks(#99)",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "in",
+        "list": {
+          "fn": "linkedTasks",
+          "args": [
+            {
+              "number": 99
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": []
+    },
+    {
+      "text": "task IN linkedTasks(0193a000-0000-7000-8000-000000000106)",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "in",
+        "list": {
+          "fn": "linkedTasks",
+          "args": [
+            "0193a000-0000-7000-8000-000000000106"
+          ]
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "title ~ login",
+      "tz": "UTC",
+      "where": {
+        "field": "title",
+        "op": "~",
+        "value": "login"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "title !~ login",
+      "tz": "UTC",
+      "where": {
+        "field": "title",
+        "op": "!~",
+        "value": "login"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "title = \"old task\"",
+      "tz": "UTC",
+      "where": {
+        "field": "title",
+        "op": "=",
+        "value": "old task"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "title != zeta",
+      "tz": "UTC",
+      "where": {
+        "field": "title",
+        "op": "!=",
+        "value": "zeta"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "title IN (zeta, \"Old task\")",
+      "tz": "UTC",
+      "where": {
+        "field": "title",
+        "op": "in",
+        "values": [
+          "zeta",
+          "Old task"
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        3,
+        5
+      ]
+    },
+    {
+      "text": "title NOT IN (zeta, \"Old task\")",
+      "tz": "UTC",
+      "where": {
+        "field": "title",
+        "op": "not_in",
+        "values": [
+          "zeta",
+          "Old task"
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        4
+      ]
+    },
+    {
+      "text": "title IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "title",
+        "op": "empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "title IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "title",
+        "op": "not_empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "summary ~ STRASSE",
+      "tz": "UTC",
+      "where": {
+        "field": "title",
+        "op": "~",
+        "value": "STRASSE"
+      },
+      "hub": false,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "title ~ straße",
+      "tz": "UTC",
+      "where": {
+        "field": "title",
+        "op": "~",
+        "value": "straße"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "description ~ finance",
+      "tz": "UTC",
+      "where": {
+        "field": "description",
+        "op": "~",
+        "value": "finance"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        2
+      ]
+    },
+    {
+      "text": "description IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "description",
+        "op": "empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        1,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "description IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "description",
+        "op": "not_empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        5
+      ]
+    },
+    {
+      "text": "text ~ login",
+      "tz": "UTC",
+      "where": {
+        "field": "text",
+        "op": "~",
+        "value": "login"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        5
+      ]
+    },
+    {
+      "text": "text !~ login",
+      "tz": "UTC",
+      "where": {
+        "field": "text",
+        "op": "!~",
+        "value": "login"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "label = security",
+      "tz": "UTC",
+      "where": {
+        "field": "label",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-0000000000d1"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "label != security",
+      "tz": "UTC",
+      "where": {
+        "field": "label",
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-0000000000d1"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "label IN (security, ops)",
+      "tz": "UTC",
+      "where": {
+        "field": "label",
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-0000000000d1",
+          "0193a000-0000-7000-8000-0000000000d2"
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3
+      ]
+    },
+    {
+      "text": "label NOT IN (ops)",
+      "tz": "UTC",
+      "where": {
+        "field": "label",
+        "op": "not_in",
+        "values": [
+          "0193a000-0000-7000-8000-0000000000d2"
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "label IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "label",
+        "op": "empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        2,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "labels IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "label",
+        "op": "not_empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3
+      ]
+    },
+    {
+      "text": "repository = \"acme/web\"",
+      "tz": "UTC",
+      "where": {
+        "field": "repository",
+        "op": "=",
+        "value": "acme/web"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "repository ~ acme",
+      "tz": "UTC",
+      "where": {
+        "field": "repository",
+        "op": "~",
+        "value": "acme"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        5
+      ]
+    },
+    {
+      "text": "repository IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "repository",
+        "op": "empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "text": "github_org = ACME",
+      "tz": "UTC",
+      "where": {
+        "field": "github_org",
+        "op": "=",
+        "value": "ACME"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        5
+      ]
+    },
+    {
+      "text": "cf[\"Score\"] >= 5",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e1",
+          "type": "integer"
+        },
+        "op": ">=",
+        "value": 5
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "cf[\"Score\"] = -3",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e1",
+          "type": "integer"
+        },
+        "op": "=",
+        "value": -3
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "cf[\"Score\"] != 5",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e1",
+          "type": "integer"
+        },
+        "op": "!=",
+        "value": 5
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        1,
+        3
+      ]
+    },
+    {
+      "text": "cf[\"Score\"] IN (5, 10)",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e1",
+          "type": "integer"
+        },
+        "op": "in",
+        "values": [
+          5,
+          10
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "cf[\"Score\"] NOT IN (5, 10)",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e1",
+          "type": "integer"
+        },
+        "op": "not_in",
+        "values": [
+          5,
+          10
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "cf[\"Score\"] IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e1",
+          "type": "integer"
+        },
+        "op": "empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "cf[\"Score\"] IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e1",
+          "type": "integer"
+        },
+        "op": "not_empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3
+      ]
+    },
+    {
+      "text": "cf[\"Due\"] = 2026-11-21",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e2",
+          "type": "date"
+        },
+        "op": "=",
+        "value": "2026-11-21"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "cf[\"Due\"] < 2026-11-15",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e2",
+          "type": "date"
+        },
+        "op": "<",
+        "value": "2026-11-15"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "cf[\"Due\"] <= startOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e2",
+          "type": "date"
+        },
+        "op": "<=",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        3
+      ]
+    },
+    {
+      "text": "cf[\"Due\"] >= -1w",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e2",
+          "type": "date"
+        },
+        "op": ">=",
+        "value": {
+          "duration": "-1w"
+        }
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "cf[\"Due\"] = now()",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e2",
+          "type": "date"
+        },
+        "op": "=",
+        "value": {
+          "fn": "now",
+          "args": []
+        }
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "cf[\"Ref\"] ~ sec",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e3",
+          "type": "text"
+        },
+        "op": "~",
+        "value": "sec"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "cf[\"Ref\"] = \"sec-012\"",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e3",
+          "type": "text"
+        },
+        "op": "=",
+        "value": "sec-012"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "cf[\"Ref\"] != abc",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e3",
+          "type": "text"
+        },
+        "op": "!=",
+        "value": "abc"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        3
+      ]
+    },
+    {
+      "text": "cf[\"Ref\"] IN (abc, \"OPS-1\")",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e3",
+          "type": "text"
+        },
+        "op": "in",
+        "values": [
+          "abc",
+          "OPS-1"
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        3,
+        5
+      ]
+    },
+    {
+      "text": "cf[\"Phase\"] = Fix",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e4",
+          "type": "single"
+        },
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-0000000000f2"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "cf[\"Phase\"] != Fix",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e4",
+          "type": "single"
+        },
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-0000000000f2"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "cf[\"Phase\"] IN (Fix, Analysis)",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e4",
+          "type": "single"
+        },
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-0000000000f2",
+          "0193a000-0000-7000-8000-0000000000f1"
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "cf[\"Phase\"] IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e4",
+          "type": "single"
+        },
+        "op": "empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "cf[\"Tags\"] = red",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e5",
+          "type": "multi"
+        },
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-0000000000f3"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "cf[\"Tags\"] != red",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e5",
+          "type": "multi"
+        },
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-0000000000f3"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "cf[\"Tags\"] NOT IN (red)",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e5",
+          "type": "multi"
+        },
+        "op": "not_in",
+        "values": [
+          "0193a000-0000-7000-8000-0000000000f3"
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "cf[\"Tags\"] IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e5",
+          "type": "multi"
+        },
+        "op": "not_empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "cf[\"Active\"] = yes",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e6",
+          "type": "bool"
+        },
+        "op": "=",
+        "value": true
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "cf[\"Active\"] = nein",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e6",
+          "type": "bool"
+        },
+        "op": "=",
+        "value": false
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "cf[\"Active\"] != true",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e6",
+          "type": "bool"
+        },
+        "op": "!=",
+        "value": true
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "cf[\"Active\"] IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e6",
+          "type": "bool"
+        },
+        "op": "empty"
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        1,
+        2,
+        5
+      ]
+    },
+    {
+      "text": "status = todo AND title ~ login",
+      "tz": "UTC",
+      "where": {
+        "and": [
+          {
+            "field": "status",
+            "op": "=",
+            "value": "todo"
+          },
+          {
+            "field": "title",
+            "op": "~",
+            "value": "login"
+          }
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "title ~ login OR status = completed",
+      "tz": "UTC",
+      "where": {
+        "or": [
+          {
+            "field": "title",
+            "op": "~",
+            "value": "login"
+          },
+          {
+            "field": "status",
+            "op": "=",
+            "value": "completed"
+          }
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        3
+      ]
+    },
+    {
+      "text": "NOT (label = ops) AND priority >= high",
+      "tz": "UTC",
+      "where": {
+        "and": [
+          {
+            "not": {
+              "field": "label",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000d2"
+            }
+          },
+          {
+            "field": "priority",
+            "op": ">=",
+            "value": "high"
+          }
+        ]
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "NOT (title ~ login OR assignee IS EMPTY)",
+      "tz": "UTC",
+      "where": {
+        "not": {
+          "or": [
+            {
+              "field": "title",
+              "op": "~",
+              "value": "login"
+            },
+            {
+              "field": "assignee",
+              "op": "empty"
+            }
+          ]
+        }
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        1,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "created = 2026-11-21",
+      "tz": "Europe/Zurich",
+      "where": {
+        "field": "created",
+        "op": "=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created = 2026-11-21",
+      "tz": "America/New_York",
+      "where": {
+        "field": "created",
+        "op": "=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        4
+      ]
+    },
+    {
+      "text": "created = 2026-11-21",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": "created",
+        "op": "=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "created < 2026-11-21",
+      "tz": "Europe/Zurich",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created < 2026-11-21",
+      "tz": "America/New_York",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created < 2026-11-21",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created >= startOfDay()",
+      "tz": "Europe/Zurich",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created >= startOfDay()",
+      "tz": "America/New_York",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        4
+      ]
+    },
+    {
+      "text": "created >= startOfDay()",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        4
+      ]
+    },
+    {
+      "text": "created >= startOfWeek()",
+      "tz": "Europe/Zurich",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "fn": "startOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "created >= startOfWeek()",
+      "tz": "America/New_York",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "fn": "startOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4
+      ]
+    },
+    {
+      "text": "created >= startOfWeek()",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": "created",
+        "op": ">=",
+        "value": {
+          "fn": "startOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "created < endOfDay(-1d)",
+      "tz": "Europe/Zurich",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": {
+          "fn": "endOfDay",
+          "args": [
+            {
+              "duration": "-1d"
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created < endOfDay(-1d)",
+      "tz": "America/New_York",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": {
+          "fn": "endOfDay",
+          "args": [
+            {
+              "duration": "-1d"
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created < endOfDay(-1d)",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": "created",
+        "op": "<",
+        "value": {
+          "fn": "endOfDay",
+          "args": [
+            {
+              "duration": "-1d"
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "cf[\"Due\"] = now()",
+      "tz": "Europe/Zurich",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e2",
+          "type": "date"
+        },
+        "op": "=",
+        "value": {
+          "fn": "now",
+          "args": []
+        }
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "cf[\"Due\"] = now()",
+      "tz": "America/New_York",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e2",
+          "type": "date"
+        },
+        "op": "=",
+        "value": {
+          "fn": "now",
+          "args": []
+        }
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "cf[\"Due\"] = now()",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e2",
+          "type": "date"
+        },
+        "op": "=",
+        "value": {
+          "fn": "now",
+          "args": []
+        }
+      },
+      "hub": false,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "cf[\"Due\"] <= startOfDay()",
+      "tz": "Europe/Zurich",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e2",
+          "type": "date"
+        },
+        "op": "<=",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        3
+      ]
+    },
+    {
+      "text": "cf[\"Due\"] <= startOfDay()",
+      "tz": "America/New_York",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e2",
+          "type": "date"
+        },
+        "op": "<=",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        3
+      ]
+    },
+    {
+      "text": "cf[\"Due\"] <= startOfDay()",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e2",
+          "type": "date"
+        },
+        "op": "<=",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": false,
+      "client": true,
+      "matches": [
+        0,
+        3
+      ]
+    },
+    {
+      "text": "created != 2026-11-21",
+      "tz": "Europe/Zurich",
+      "where": {
+        "field": "created",
+        "op": "!=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created != 2026-11-21",
+      "tz": "America/New_York",
+      "where": {
+        "field": "created",
+        "op": "!=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "text": "created != 2026-11-21",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": "created",
+        "op": "!=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  ],
+  "orders": [
+    {
+      "text": "ORDER BY priority DESC",
+      "order": [
+        {
+          "field": "priority",
+          "dir": "desc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        1,
+        5,
+        2,
+        4,
+        0,
+        3
+      ]
+    },
+    {
+      "text": "ORDER BY priority ASC, number DESC",
+      "order": [
+        {
+          "field": "priority",
+          "dir": "asc"
+        },
+        {
+          "field": "number",
+          "dir": "desc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        3,
+        4,
+        0,
+        5,
+        2,
+        1
+      ]
+    },
+    {
+      "text": "ORDER BY created ASC",
+      "order": [
+        {
+          "field": "created",
+          "dir": "asc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        2,
+        5,
+        3,
+        0,
+        1,
+        4
+      ]
+    },
+    {
+      "text": "ORDER BY created DESC",
+      "order": [
+        {
+          "field": "created",
+          "dir": "desc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        4,
+        1,
+        0,
+        3,
+        5,
+        2
+      ]
+    },
+    {
+      "text": "ORDER BY closed DESC",
+      "order": [
+        {
+          "field": "closed",
+          "dir": "desc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        3,
+        5,
+        4,
+        2,
+        1,
+        0
+      ]
+    },
+    {
+      "text": "ORDER BY closed ASC",
+      "order": [
+        {
+          "field": "closed",
+          "dir": "asc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        3,
+        5,
+        4,
+        2,
+        1,
+        0
+      ]
+    },
+    {
+      "text": "ORDER BY updated DESC, number ASC",
+      "order": [
+        {
+          "field": "updated",
+          "dir": "desc"
+        },
+        {
+          "field": "number",
+          "dir": "asc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        4,
+        0,
+        1,
+        3,
+        5,
+        2
+      ]
+    },
+    {
+      "text": "ORDER BY number",
+      "order": [
+        {
+          "field": "number",
+          "dir": "asc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "ORDER BY priority DESC, closed ASC, created DESC",
+      "order": [
+        {
+          "field": "priority",
+          "dir": "desc"
+        },
+        {
+          "field": "closed",
+          "dir": "asc"
+        },
+        {
+          "field": "created",
+          "dir": "desc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        1,
+        5,
+        2,
+        4,
+        0,
+        3
+      ]
+    },
+    {
+      "text": "ORDER BY title ASC",
+      "order": [
+        {
+          "field": "title",
+          "dir": "asc"
+        }
+      ],
+      "hub": false,
+      "tasks": [
+        0,
+        3,
+        2,
+        1,
+        4,
+        5
+      ]
+    },
+    {
+      "text": "ORDER BY title DESC",
+      "order": [
+        {
+          "field": "title",
+          "dir": "desc"
+        }
+      ],
+      "hub": false,
+      "tasks": [
+        5,
+        4,
+        1,
+        2,
+        3,
+        0
+      ]
+    },
+    {
+      "text": "ORDER BY cf[\"Score\"] DESC",
+      "order": [
+        {
+          "field": {
+            "cf": "0193a000-0000-7000-8000-0000000000e1",
+            "type": "integer"
+          },
+          "dir": "desc"
+        }
+      ],
+      "hub": false,
+      "tasks": [
+        1,
+        0,
+        3,
+        5,
+        4,
+        2
+      ]
+    },
+    {
+      "text": "ORDER BY cf[\"Score\"]",
+      "order": [
+        {
+          "field": {
+            "cf": "0193a000-0000-7000-8000-0000000000e1",
+            "type": "integer"
+          },
+          "dir": "asc"
+        }
+      ],
+      "hub": false,
+      "tasks": [
+        3,
+        0,
+        1,
+        5,
+        4,
+        2
+      ]
+    },
+    {
+      "text": "ORDER BY cf[\"Ref\"] ASC",
+      "order": [
+        {
+          "field": {
+            "cf": "0193a000-0000-7000-8000-0000000000e3",
+            "type": "text"
+          },
+          "dir": "asc"
+        }
+      ],
+      "hub": false,
+      "tasks": [
+        5,
+        3,
+        0,
+        4,
+        2,
+        1
+      ]
+    },
+    {
+      "text": "ORDER BY cf[\"Due\"] DESC",
+      "order": [
+        {
+          "field": {
+            "cf": "0193a000-0000-7000-8000-0000000000e2",
+            "type": "date"
+          },
+          "dir": "desc"
+        }
+      ],
+      "hub": false,
+      "tasks": [
+        0,
+        3,
+        5,
+        4,
+        2,
+        1
+      ]
+    },
+    {
+      "text": "ORDER BY priority DESC, title ASC",
+      "order": [
+        {
+          "field": "priority",
+          "dir": "desc"
+        },
+        {
+          "field": "title",
+          "dir": "asc"
+        }
+      ],
+      "hub": false,
+      "tasks": [
+        1,
+        2,
+        5,
+        0,
+        4,
+        3
+      ]
+    }
+  ]
+}

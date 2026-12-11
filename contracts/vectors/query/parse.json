@@ -1,0 +1,1628 @@
+{
+  "description": "Shared vectors of the parser of the query language (ADR-906 section 6): the text of a query and the tree every parser reads from it, or the refusal with its code and the position of the offending character, counted in code points from 0. Hand-maintained data, consumed by the agent tool (agent_platform.taskquery, whose module text describes the tree) and by the web client's parser. The cases fix which reading wins where a text fits several productions of the grammar: handle, date, duration, number, key, function, keyword, bare string.",
+  "cases": [
+    {
+      "text": "status = todo",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "status"
+          },
+          "op": "=",
+          "value": {
+            "string": "todo"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "STATUS = todo AND Assignee = currentUser()",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "name": "status"
+              },
+              "op": "=",
+              "value": {
+                "string": "todo"
+              }
+            },
+            {
+              "field": {
+                "name": "assignee"
+              },
+              "op": "=",
+              "value": {
+                "fn": "currentuser",
+                "args": []
+              }
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 1 OR b = 2 AND c = 3",
+      "tree": {
+        "where": {
+          "or": [
+            {
+              "field": {
+                "name": "a"
+              },
+              "op": "=",
+              "value": {
+                "number": "1"
+              }
+            },
+            {
+              "and": [
+                {
+                  "field": {
+                    "name": "b"
+                  },
+                  "op": "=",
+                  "value": {
+                    "number": "2"
+                  }
+                },
+                {
+                  "field": {
+                    "name": "c"
+                  },
+                  "op": "=",
+                  "value": {
+                    "number": "3"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "(a = 1 OR b = 2) AND c = 3",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "or": [
+                {
+                  "field": {
+                    "name": "a"
+                  },
+                  "op": "=",
+                  "value": {
+                    "number": "1"
+                  }
+                },
+                {
+                  "field": {
+                    "name": "b"
+                  },
+                  "op": "=",
+                  "value": {
+                    "number": "2"
+                  }
+                }
+              ]
+            },
+            {
+              "field": {
+                "name": "c"
+              },
+              "op": "=",
+              "value": {
+                "number": "3"
+              }
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "NOT a = 1",
+      "tree": {
+        "where": {
+          "not": {
+            "field": {
+              "name": "a"
+            },
+            "op": "=",
+            "value": {
+              "number": "1"
+            }
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "NOT (a = 1 AND b = 2)",
+      "tree": {
+        "where": {
+          "not": {
+            "and": [
+              {
+                "field": {
+                  "name": "a"
+                },
+                "op": "=",
+                "value": {
+                  "number": "1"
+                }
+              },
+              {
+                "field": {
+                  "name": "b"
+                },
+                "op": "=",
+                "value": {
+                  "number": "2"
+                }
+              }
+            ]
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 1 AND NOT b = 2 OR NOT (c = 3)",
+      "tree": {
+        "where": {
+          "or": [
+            {
+              "and": [
+                {
+                  "field": {
+                    "name": "a"
+                  },
+                  "op": "=",
+                  "value": {
+                    "number": "1"
+                  }
+                },
+                {
+                  "not": {
+                    "field": {
+                      "name": "b"
+                    },
+                    "op": "=",
+                    "value": {
+                      "number": "2"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "not": {
+                "field": {
+                  "name": "c"
+                },
+                "op": "=",
+                "value": {
+                  "number": "3"
+                }
+              }
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a IN (1, 2, 3)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "in",
+          "values": [
+            {
+              "number": "1"
+            },
+            {
+              "number": "2"
+            },
+            {
+              "number": "3"
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a NOT IN (\"x y\", z)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "not_in",
+          "values": [
+            {
+              "string": "x y"
+            },
+            {
+              "string": "z"
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a not in (x)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "not_in",
+          "values": [
+            {
+              "string": "x"
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a IS EMPTY",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "empty"
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a IS NOT EMPTY",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "not_empty"
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a is not empty",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "not_empty"
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a ~ \"some text\"",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "~",
+          "value": {
+            "string": "some text"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a !~ text",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "!~",
+          "value": {
+            "string": "text"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a != 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "!=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a < 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "<",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a <= 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "<=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a > 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": ">",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a >= 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": ">=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = -5",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "number": "-5"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 1.5",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "number": "1.5"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 2026-12-01",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "date": "2026-12-01"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = -7d",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "duration": "-7d"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = +2w",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "duration": "+2w"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 3h",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "duration": "3h"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 30m",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "duration": "30m"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 7x",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "7x"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = ABC-12",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "key": "ABC-12"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = A1-9",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "key": "A1-9"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = abc-12",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "abc-12"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = ABC-x",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "ABC-x"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = #12",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "handle": 12
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a IN (#1, #2)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "in",
+          "values": [
+            {
+              "handle": 1
+            },
+            {
+              "handle": 2
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = some.dotted-word_1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "some.dotted-word_1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 1.2.3",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "1.2.3"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 12abc",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "12abc"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = \"AND\"",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "AND"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = \"with \\\"quote\\\" and \\\\ backslash\"",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "with \"quote\" and \\ backslash"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = \"\"",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": ""
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = Jörg",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "Jörg"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "straße = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "straße"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = currentUser()",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "fn": "currentuser",
+            "args": []
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = startOfDay(-1d)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "fn": "startofday",
+            "args": [
+              {
+                "duration": "-1d"
+              }
+            ]
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = fn(1, \"two\", three, #4)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "fn": "fn",
+            "args": [
+              {
+                "number": "1"
+              },
+              {
+                "string": "two"
+              },
+              {
+                "string": "three"
+              },
+              {
+                "handle": 4
+              }
+            ]
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a IN linkedTasks(#12)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "in",
+          "list": {
+            "fn": "linkedtasks",
+            "args": [
+              {
+                "handle": 12
+              }
+            ]
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a NOT IN linkedTasks(#12, blocks)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "not_in",
+          "list": {
+            "fn": "linkedtasks",
+            "args": [
+              {
+                "handle": 12
+              },
+              {
+                "string": "blocks"
+              }
+            ]
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a IN (currentUser(), bob)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "in",
+          "values": [
+            {
+              "fn": "currentuser",
+              "args": []
+            },
+            {
+              "string": "bob"
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "cf[\"Phase\"] = Fix",
+      "tree": {
+        "where": {
+          "field": {
+            "cf": "Phase"
+          },
+          "op": "=",
+          "value": {
+            "string": "Fix"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "CF[\"my field\"] IS EMPTY",
+      "tree": {
+        "where": {
+          "field": {
+            "cf": "my field"
+          },
+          "op": "empty"
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "cf = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "cf"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 1 ORDER BY a",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": [
+          {
+            "field": {
+              "name": "a"
+            },
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "text": "a = 1 ORDER BY a DESC, b ASC, cf[\"Score\"]",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": [
+          {
+            "field": {
+              "name": "a"
+            },
+            "dir": "desc"
+          },
+          {
+            "field": {
+              "name": "b"
+            },
+            "dir": "asc"
+          },
+          {
+            "field": {
+              "cf": "Score"
+            },
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "text": "ORDER BY created desc",
+      "tree": {
+        "where": null,
+        "order": [
+          {
+            "field": {
+              "name": "created"
+            },
+            "dir": "desc"
+          }
+        ]
+      }
+    },
+    {
+      "text": "order by a",
+      "tree": {
+        "where": null,
+        "order": [
+          {
+            "field": {
+              "name": "a"
+            },
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "text": "",
+      "tree": {
+        "where": null,
+        "order": []
+      }
+    },
+    {
+      "text": "   a   =   1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a=1 AND b!=2",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "name": "a"
+              },
+              "op": "=",
+              "value": {
+                "number": "1"
+              }
+            },
+            {
+              "field": {
+                "name": "b"
+              },
+              "op": "!=",
+              "value": {
+                "number": "2"
+              }
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a=b",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "b"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = b c",
+      "error": {
+        "code": "token",
+        "position": 6
+      }
+    },
+    {
+      "text": "a =",
+      "error": {
+        "code": "end",
+        "position": 3
+      }
+    },
+    {
+      "text": "= 1",
+      "error": {
+        "code": "field",
+        "position": 0
+      }
+    },
+    {
+      "text": "a",
+      "error": {
+        "code": "end",
+        "position": 1
+      }
+    },
+    {
+      "text": "a = 1 AND",
+      "error": {
+        "code": "end",
+        "position": 9
+      }
+    },
+    {
+      "text": "a = 1 OR OR b = 2",
+      "error": {
+        "code": "field",
+        "position": 9
+      }
+    },
+    {
+      "text": "a IN ()",
+      "error": {
+        "code": "value",
+        "position": 6
+      }
+    },
+    {
+      "text": "a IN (1,)",
+      "error": {
+        "code": "value",
+        "position": 8
+      }
+    },
+    {
+      "text": "a IN (1 2)",
+      "error": {
+        "code": "token",
+        "position": 8
+      }
+    },
+    {
+      "text": "a IN 1",
+      "error": {
+        "code": "value",
+        "position": 5
+      }
+    },
+    {
+      "text": "a IN fn",
+      "error": {
+        "code": "value",
+        "position": 5
+      }
+    },
+    {
+      "text": "a NOT 1",
+      "error": {
+        "code": "operator",
+        "position": 6
+      }
+    },
+    {
+      "text": "a IS 1",
+      "error": {
+        "code": "token",
+        "position": 5
+      }
+    },
+    {
+      "text": "a IS NOT 1",
+      "error": {
+        "code": "token",
+        "position": 9
+      }
+    },
+    {
+      "text": "a = AND",
+      "error": {
+        "code": "keyword",
+        "position": 4
+      }
+    },
+    {
+      "text": "a = not",
+      "error": {
+        "code": "keyword",
+        "position": 4
+      }
+    },
+    {
+      "text": "a = empty",
+      "error": {
+        "code": "keyword",
+        "position": 4
+      }
+    },
+    {
+      "text": "and = 1",
+      "error": {
+        "code": "field",
+        "position": 0
+      }
+    },
+    {
+      "text": "a = 2026-02-30",
+      "error": {
+        "code": "date",
+        "position": 4
+      }
+    },
+    {
+      "text": "a = 0001-01-01",
+      "error": {
+        "code": "date",
+        "position": 4
+      }
+    },
+    {
+      "text": "a = 2026-13-01x",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "2026-13-01x"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = +5",
+      "error": {
+        "code": "value",
+        "position": 4
+      }
+    },
+    {
+      "text": "a = -x",
+      "error": {
+        "code": "character",
+        "position": 4
+      }
+    },
+    {
+      "text": "a = \"open",
+      "error": {
+        "code": "string_open",
+        "position": 4
+      }
+    },
+    {
+      "text": "a = \"bad \\n escape\"",
+      "error": {
+        "code": "string_escape",
+        "position": 9
+      }
+    },
+    {
+      "text": "a = 1 $",
+      "error": {
+        "code": "character",
+        "position": 6
+      }
+    },
+    {
+      "text": "a = #",
+      "error": {
+        "code": "character",
+        "position": 4
+      }
+    },
+    {
+      "text": "a = #1x",
+      "error": {
+        "code": "character",
+        "position": 6
+      }
+    },
+    {
+      "text": "a = 1-2",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "1-2"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a ! 1",
+      "error": {
+        "code": "character",
+        "position": 2
+      }
+    },
+    {
+      "text": "1a = 1",
+      "error": {
+        "code": "field",
+        "position": 0
+      }
+    },
+    {
+      "text": "a.b = 1",
+      "error": {
+        "code": "field",
+        "position": 0
+      }
+    },
+    {
+      "text": "cf[Phase] = 1",
+      "error": {
+        "code": "value",
+        "position": 3
+      }
+    },
+    {
+      "text": "cf[\"Phase\" = 1",
+      "error": {
+        "code": "token",
+        "position": 11
+      }
+    },
+    {
+      "text": "(a = 1",
+      "error": {
+        "code": "end",
+        "position": 6
+      }
+    },
+    {
+      "text": "a = 1)",
+      "error": {
+        "code": "token",
+        "position": 5
+      }
+    },
+    {
+      "text": "a = fn(",
+      "error": {
+        "code": "end",
+        "position": 7
+      }
+    },
+    {
+      "text": "a = fn(1,)",
+      "error": {
+        "code": "value",
+        "position": 9
+      }
+    },
+    {
+      "text": "a = 1x(2)",
+      "error": {
+        "code": "value",
+        "position": 4
+      }
+    },
+    {
+      "text": "a IN a.b(1)",
+      "error": {
+        "code": "value",
+        "position": 5
+      }
+    },
+    {
+      "text": "a = 1 ORDER",
+      "error": {
+        "code": "end",
+        "position": 11
+      }
+    },
+    {
+      "text": "a = 1 ORDER BY",
+      "error": {
+        "code": "end",
+        "position": 14
+      }
+    },
+    {
+      "text": "a = 1 ORDER a",
+      "error": {
+        "code": "token",
+        "position": 12
+      }
+    },
+    {
+      "text": "a = 1 ORDER BY a, b, c, d",
+      "error": {
+        "code": "too_many",
+        "position": 24
+      }
+    },
+    {
+      "text": "a = 1 ORDER BY a DESC DESC",
+      "error": {
+        "code": "token",
+        "position": 22
+      }
+    },
+    {
+      "text": "a = fn(1, 2, 3, 4, 5)",
+      "error": {
+        "code": "too_many",
+        "position": 19
+      }
+    },
+    {
+      "text": "NOT NOT a = 1",
+      "error": {
+        "code": "field",
+        "position": 4
+      }
+    },
+    {
+      "text": "((((((((a = 1))))))))",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "(((((((((a = 1)))))))))",
+      "error": {
+        "code": "too_deep",
+        "position": 8
+      }
+    },
+    {
+      "text": "a = 😀",
+      "error": {
+        "code": "character",
+        "position": 4
+      }
+    },
+    {
+      "text": "\"😀\" = 1",
+      "error": {
+        "code": "field",
+        "position": 0
+      }
+    },
+    {
+      "text": "a = \"😀\" AND b = $",
+      "error": {
+        "code": "character",
+        "position": 16
+      }
+    },
+    {
+      "text": "NOT (NOT (NOT (NOT (a = 1))))",
+      "tree": {
+        "where": {
+          "not": {
+            "not": {
+              "not": {
+                "not": {
+                  "field": {
+                    "name": "a"
+                  },
+                  "op": "=",
+                  "value": {
+                    "number": "1"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "NOT (NOT (NOT (NOT (NOT (a = 1)))))",
+      "tree": {
+        "where": {
+          "not": {
+            "not": {
+              "not": {
+                "not": {
+                  "not": {
+                    "field": {
+                      "name": "a"
+                    },
+                    "op": "=",
+                    "value": {
+                      "number": "1"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 1 OR (b = 2 AND (c = 3 OR (d = 4 AND (e = 5 OR (f = 6 AND (g = 7 OR h = 8))))))",
+      "tree": {
+        "where": {
+          "or": [
+            {
+              "field": {
+                "name": "a"
+              },
+              "op": "=",
+              "value": {
+                "number": "1"
+              }
+            },
+            {
+              "and": [
+                {
+                  "field": {
+                    "name": "b"
+                  },
+                  "op": "=",
+                  "value": {
+                    "number": "2"
+                  }
+                },
+                {
+                  "or": [
+                    {
+                      "field": {
+                        "name": "c"
+                      },
+                      "op": "=",
+                      "value": {
+                        "number": "3"
+                      }
+                    },
+                    {
+                      "and": [
+                        {
+                          "field": {
+                            "name": "d"
+                          },
+                          "op": "=",
+                          "value": {
+                            "number": "4"
+                          }
+                        },
+                        {
+                          "or": [
+                            {
+                              "field": {
+                                "name": "e"
+                              },
+                              "op": "=",
+                              "value": {
+                                "number": "5"
+                              }
+                            },
+                            {
+                              "and": [
+                                {
+                                  "field": {
+                                    "name": "f"
+                                  },
+                                  "op": "=",
+                                  "value": {
+                                    "number": "6"
+                                  }
+                                },
+                                {
+                                  "or": [
+                                    {
+                                      "field": {
+                                        "name": "g"
+                                      },
+                                      "op": "=",
+                                      "value": {
+                                        "number": "7"
+                                      }
+                                    },
+                                    {
+                                      "field": {
+                                        "name": "h"
+                                      },
+                                      "op": "=",
+                                      "value": {
+                                        "number": "8"
+                                      }
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 1 OR (b = 2 AND (c = 3 OR (d = 4 AND (e = 5 OR (f = 6 AND (g = 7 OR (h = 8 AND i = 9)))))))",
+      "error": {
+        "code": "too_deep",
+        "position": 0
+      }
+    }
+  ]
+}

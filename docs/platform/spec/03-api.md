@@ -319,6 +319,45 @@ the ones a saved view chose in one or several organizations or, beyond 100 organ
 (each readable by the caller in an organization of its active memberships, an unreadable one `404`): the dashboard's
 counters over the organizations or workgroups a client lists, counted once by the hub instead of added up by a
 client.
+
+**The query language (ADR-906 §6, work package WM-10; only while the feature `work_management` is on).**
+`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts` take `query`, the hub
+part of a query: the JSON text (2–8192 characters) of a `query_tree` (`contracts/api/objects.json`)
+`{where?, order?}`. The hub never receives the text of a query or a name: the client parses the text, resolves every
+name to its ID through the sealed profiles and sends the part over values the hub holds in clear; the rest it
+evaluates itself over the rows the hub answers. `where` is a node – `{and:[…]}`, `{or:[…]}`, `{not:…}` or one clause
+`{field, op, value}` (`=`, `!=`, `<`, `<=`, `>`, `>=`), `{field, op, values:[…]}` or `{field, op, list:{fn, args}}`
+(`in`, `not_in`) and `{field, op}` (`empty`, `not_empty`) – at most 8 nodes deep with at most 50 clauses and 100 values
+of a list. The fields are the hub's registry (`agent_hub/<area>/query_fields.py`, in `contracts/query/fields.json`):
+`task` (a task ID or `{number:n}`, the handle `#n` in the organization of the row), `number`, `workgroup`, `topic`,
+`status`, `priority` (the urgency; its codes compare in their order), `assignee`, `reporter` (the owner), the times
+`created`, `updated` (the last activity) and `closed`, `state`, and `overview` and `situation` of the open tasks. A
+value is what the field's kind takes: an ID, a code, an integer, and for a time a calendar day `YYYY-MM-DD` (years
+1900–2999), an instant in the API's time form, `{duration:"-7d"}` (now moved by it: `d` and `w` move the wall clock,
+`h` and `m` the instant; at most five digits) or a function `{fn, args?}`: `currentUser` for a person, and for a time
+`now`, `startOfDay`, `endOfDay`, `startOfWeek`, `endOfWeek` (Monday to Sunday), each with an optional duration that
+moves now first; an end is the first instant after the day or week. The list function `linkedTasks(task[, kind])`
+(`kind` `relates`, `blocks` or `duplicates`) stands after `in` and `not_in` of `task` and answers the tasks linked to
+the named one in either direction; a task the caller cannot read is answered like one that does not exist (an empty
+list). A clause over a field without a value is false, also `!=` and `not_in`; `not` is the plain negation; `empty`
+asks for the missing value. A time compared with a calendar day is compared with that day of the reader: `=` on it,
+`<` before its first instant, `<=` up to its last, `>` after its last, `>=` from its first.
+`tz` names the reader's time zone, an IANA name (`Europe/Zurich`): the days of a query and the functions of the
+reader's day are those of this zone, UTC without it (ADR-906 §12, invariant 15); `400 request_invalid` `/tz` for a
+name out of form or one the hub's zone database does not hold.
+The condition is one more filter beside `state`, `status`, `urgency`, `assignee`, `topic`, `overview` and `situation`,
+on the list and on every counter; the hub adds no filter of its own to such a request. `order` of the tree – at most
+three `{field, dir}` (`asc`, `desc`) over `number`, `priority`, `created`, `updated`, `closed` – orders the list, a
+task without a value after those with one in either direction, then the task ID descending; it replaces the parameter
+`order`, which the request then must not name (`400 request_invalid` `/order`), and `next_before` is the cursor of
+that order (a cursor of another order is `/before`). A counter request with an `order` is refused (`/query/order`).
+The counters also take `group`, one of `workgroup`, `topic`, `status`, `priority`, `assignee`, `reporter`, `state`:
+the answer then holds `groups {field, values:[{value, count}], complete}`, the tasks `total` counts per value of that
+field (an ID or a code, null for the tasks without a value) from the same statement as the counters, the largest
+count first, then the value; at most 200 values, `complete` false when there are more. Every refusal of the tree is
+`400 request_invalid` with the pointer of its place inside the parameter (`/query/where/and/1/value`). While the
+feature is off the three parameters are refused like a parameter the route does not have (`400 request_invalid`
+without a pointer). Saved filters are the sealed kind `filter.profile` (§10).
 `GET /v1/workgroups/{wg}/tasks` also takes `order=urgency`: urgency rank descending (`urgent` first), then latest
 activity, then task ID, with its own cursor. `order=tokens|value|core_time|memory_peak|runtime|equivalent` (ADR-477
 §4, §7) puts the largest consumption figure first, then the task ID; every row then carries `consumption {tokens,
@@ -1807,6 +1846,7 @@ of its `operation.result` event); any other original the hub names is never answ
 | `topic.fields` | `{fields:[…]}` (at most 50): each `{id,name,type,archived?}` with `type` `integer` (`min?`,`max?`), `single`/`multi` (`options:[{id,label,archived?}]`, at most 50; at most 400 in all fields together, a client rule), `text` (`unique?`), `date` or `bool`; names and labels 1–60 characters on one line; org scope, header `wg=""`, `task=""`, `ref` = the topic ID; right `org_member`; the newest event of a `ref` wins, a field or option is archived, never removed; not delivered to devices (ADR-455 §2) |
 | `label.profile` | `{name,color?,archived?}` (name 1–50 characters on one line; `color` `gray`, `red`, `orange`, `yellow`, `green`, `blue`, `purple` or `pink`); org scope like `topic.profile`, `ref` = the label ID; not delivered to devices (ADR-455 §3) |
 | `view.profile` | `{name,shared,mode,filters,columns,sort,widths?,titles?,group_by?,collapsed?,deleted?}` (a saved view of the dashboard: name 1–100 characters, `mode` `list`/`table`/`board`, `columns` the column keys `number`, `title`, `status`, `urgency`, `assignee`, `topic`, `github_org`, `github_repo`, `labels`, `workgroup`, `created`, `activity`, `field:<id>`, `sort {column,direction}`, `widths` column → pixels, `titles` column → the name the table shows (1–60 characters, at most 100), `group_by` `topic`/`labels`/`status`/`urgency`/`assignee`/`field:<id>`, `collapsed` at most 200 group keys (a status or urgency code, a UUID or `none`); `filters` as on the dashboard, also `title` (the title column's filter of an earlier version, 1–200 characters: read as the search only when `search` is not set, ignored beside it; no client writes it any more) and `not_unique` (`true`: tasks whose unique value another task holds); `contracts/events/objects.json#/$defs/body_view_profile`); org scope like `topic.profile`, `ref` = the view ID; the newest event of the author of a `ref`'s first event wins; not delivered to devices (ADR-455 §6) |
+| `filter.profile` | `{name,shared,query,deleted?}` (a saved filter, ADR-906 §6: the text of a query of the query language, at most 4000 characters, under a name of 1–100 characters on one line; `shared` lists it for every member, else for its author only; `deleted: true` in a newer version removes it from the lists, every version stays stored; `contracts/events/objects.json#/$defs/body_filter_profile`); org scope like `topic.profile`, `ref` = the filter ID; the newest event of the author of a `ref`'s first event wins; not delivered to devices; the hub takes the kind only while the feature `work_management` is on (`kind_not_allowed` otherwise, and no read names it), stored events stay |
 | `task.meta` | `{title,description?,github_org?,github_repo?}` (`github_*`: the task's GitHub organisation and repository `owner/name`, `""` clears; readers take each field from the newest `task.meta` that carries it; KOR-77, ADR-107 §4); header `session=""`, `ref=""` |
 | `task.fields` | `{values,labels}`: at most 50 values, field ID → integer, string (an option ID, a text of 1–500 characters on one line, a date `YYYY-MM-DD`), at most 50 option IDs or boolean; `labels` at most 20 label IDs; the full set every time, the newest event of a task wins; header like a user's `task.meta` (right `wg_write`); not delivered to devices (ADR-455 §2) |
 | `task.agent_name` | `{name}` (1–80 characters on one line, or null = automatic name); header `session=""`, `ref=""` (KOR-52, ADR-095 §2) |

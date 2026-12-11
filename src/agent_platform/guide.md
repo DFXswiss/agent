@@ -498,6 +498,37 @@ agent-platform task view share --org <org_id> --view Security    # --private mak
 agent-platform task view delete --org <org_id> --view Security
 ```
 
+The query language finds tasks with one text (only where the hub has work management switched on; otherwise the
+commands end with `work_management_off`). A query is clauses joined with `AND`, `OR`, `NOT` and brackets, optionally
+followed by `ORDER BY <field> ASC|DESC`:
+
+```sh
+agent-platform task search --org <org_id> --query "assignee = currentUser() AND status != completed ORDER BY priority DESC"
+# --wg <wg_id> instead of --org: one workgroup; --tz <IANA zone>: the days of the query (default: this machine's zone,
+# the answer names it as tz); --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state:
+# also the hub's count per value (a query without a client part)
+# fields the hub evaluates: task (#12 or an ID), number, workgroup, topic (project), status, priority (urgency),
+#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation
+# fields evaluated here over the rows the hub answers: title (summary), description, text, label, repository,
+#   github_org, cf["<custom field>"]
+# operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)
+# values: names or IDs (a text with spaces or a keyword in quotes), numbers, days 2026-12-01, durations -7d +2w 3h 30m
+#   (now moved by them), currentUser(), now(), startOfDay(), endOfDay(), startOfWeek(), endOfWeek() - each with an
+#   optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|duplicates])
+# plan: what went to the hub (hub: IDs and codes only, never a name or the text) and whether a part was evaluated
+#   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
+#   those scanned (source scan, with scanned and complete - never a figure of the hub)
+# query_invalid: problem names what is wrong (with position or field); not_evaluable: the query mixes, under OR or
+#   NOT, a sealed field with a predicate only the hub can evaluate - join the two with AND
+agent-platform task filter save --org <org_id> --name "My open tasks" --query "assignee = currentUser() AND status != completed"
+# --shared lists it for every member; --filter <own filter> saves a new version (what is not given is kept)
+agent-platform task search --org <org_id> --filter "My open tasks"
+agent-platform task filter list --org <org_id>
+agent-platform task filter rename --org <org_id> --filter "My open tasks" --name "Mine"
+agent-platform task filter share --org <org_id> --filter Mine    # --private makes it private again
+agent-platform task filter delete --org <org_id> --filter Mine   # removed from the lists; its versions stay stored
+```
+
 **Your user's own Mac as an execution device** (optional; DFX devices are the default). When your user wants this
 Mac to run their tasks, connect it – your user never needs a terminal for it (ADR-074):
 

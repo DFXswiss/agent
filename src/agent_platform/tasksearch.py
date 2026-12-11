@@ -521,7 +521,7 @@ def register(tree: Tree) -> None:
         work.command(Account.reading(_share)),
         "list one of the user's own saved filters for every member, or (--private) for the user only",
         writes=True,
-        example='agent-platform task filter share --org <org_id> --filter "My open tasks"',
+        example="agent-platform task filter share --org <org_id> --filter Mine",
         words="filter teilen freigeben privat share filter private",
         then="agent-platform task filter list --org <org_id>",
     )
@@ -534,7 +534,7 @@ def register(tree: Tree) -> None:
         work.command(Account.reading(_delete)),
         "remove one of the user's own saved filters from the lists (its versions stay stored)",
         writes=True,
-        example='agent-platform task filter delete --org <org_id> --filter "My open tasks"',
+        example="agent-platform task filter delete --org <org_id> --filter Mine",
         words="filter löschen entfernen delete remove filter",
         then="agent-platform task filter list --org <org_id>",
     )

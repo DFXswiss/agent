@@ -1,0 +1,343 @@
+"""U-TOOL (ADR-906 section 6; work package WM-10): the agent tool's resolver, splitter and client evaluator of the
+query language against the shared vectors of `contracts/vectors/query/` - `split.json`, `evaluate.json` and
+`days.json`, the files the web client's twin reads - and its field lists against `contracts/query/fields.json`.
+
+The hub is tested against the same `evaluate.json`, `days.json` and `fields.json`
+(`tests/platform/hub/tasks/test_query_vectors.py`): what the hub selects from its tables is what the client selects
+from the rows the hub answers.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from agent_platform import querydays, queryplan, taskquery
+from tests.platform.contracts.harness import CONTRACTS
+
+VECTORS = CONTRACTS / "vectors" / "query"
+
+
+def _load(name: str) -> Any:
+    return json.loads((VECTORS / name).read_text(encoding="utf-8"))
+
+
+SPLIT, EVALUATE, DAYS = _load("split.json"), _load("evaluate.json"), _load("days.json")
+FIELDS = json.loads((CONTRACTS / "query" / "fields.json").read_text(encoding="utf-8"))
+ROWS: list[Mapping[str, Any]] = EVALUATE["rows"]
+
+
+def _names(found: dict[str, Any]) -> queryplan.Names:
+    return queryplan.Names(found["tables"], found["fields"])
+
+
+NAMES = _names(SPLIT["names"])
+
+
+def _plan(text: str) -> queryplan.Plan:
+    return queryplan.split(queryplan.resolve(taskquery.parse(text), NAMES))
+
+
+def _refusal(text: str) -> tuple[str, str]:
+    with pytest.raises(queryplan.PlanError) as refused:
+        _plan(text)
+    return refused.value.code, refused.value.name
+
+
+def _reader(zone: str = "UTC") -> queryplan.Reader:
+    reader = EVALUATE["reader"]
+    return queryplan.Reader(reader["user"], datetime.fromisoformat(reader["now"]), ZoneInfo(zone))
+
+
+# --- the field lists ---
+
+
+def test_the_tables_are_the_field_lists_of_the_contract() -> None:
+    """The contract file every parser reads says of each field and function what the tool's tables say; the hub's
+    registry is compared with the same file (`test_query_vectors.py`)."""
+    hub = [
+        {
+            "name": name,
+            "aliases": list(entry.aliases),
+            "kind": entry.kind,
+            "codes": list(entry.codes),
+            "ranked": entry.ranked,
+            "nullable": entry.nullable,
+            "row": entry.row,
+            "group": entry.group,
+            "order": entry.order,
+            "operators": list(queryplan.operators(entry)),
+        }
+        for name, entry in queryplan.HUB_FIELDS.items()
+    ]
+    functions = [
+        {
+            "name": name,
+            "list": entry.is_list,
+            "result": entry.result,
+            "args": list(entry.args),
+            "optional": entry.optional,
+            "codes": list(entry.codes),
+            "reader": entry.reader,
+        }
+        for name, entry in queryplan.FUNCTIONS.items()
+    ]
+    client = [
+        {
+            "name": name,
+            "aliases": list(entry.aliases),
+            "kind": entry.kind,
+            "row": entry.row,
+            "sort": entry.sort,
+            "operators": list(queryplan.operators(entry)),
+        }
+        for name, entry in queryplan.CLIENT_FIELDS.items()
+    ]
+    assert FIELDS["hub"] == {"fields": hub, "functions": functions}
+    assert FIELDS["client"]["fields"] == client
+    assert FIELDS["client"]["custom"] == {
+        "operators": {kind: list(found) for kind, found in queryplan.CUSTOM_OPERATORS.items()},
+        "sorts": list(queryplan.CUSTOM_SORTS),
+    }
+    assert FIELDS["names"] == {name: entry.names for name, entry in queryplan.FIELDS.items() if entry.names}
+    # a name is one name of the language, and a field a query is ordered by is in the rows
+    names = [*queryplan.FIELDS, *(alias for entry in queryplan.FIELDS.values() for alias in entry.aliases)]
+    assert len(set(names)) == len(names)
+    assert all(entry.row for entry in queryplan.FIELDS.values() if entry.order or entry.sort)
+    assert all(entry.evaluator == queryplan.CLIENT for entry in queryplan.CLIENT_FIELDS.values())
+
+
+# --- resolve and split ---
+
+
+def test_the_split_vectors_cover_every_refusal() -> None:
+    codes = {case["error"]["code"] for case in SPLIT["cases"] if "error" in case}
+    assert codes == set(queryplan.CODES)
+    assert sum("hub" in case for case in SPLIT["cases"]) >= 25
+
+
+@pytest.mark.parametrize("case", SPLIT["cases"], ids=[f"{i}:{c['text'][:40]}" for i, c in enumerate(SPLIT["cases"])])
+def test_a_query_resolves_and_splits_as_the_shared_vectors_say(case: dict[str, Any]) -> None:
+    if "error" in case:
+        assert _refusal(case["text"]) == (case["error"]["code"], case["error"]["name"])
+        return
+    resolved = queryplan.resolve(taskquery.parse(case["text"]), NAMES)
+    plan = queryplan.split(resolved)
+    assert resolved == case["resolved"]
+    assert (plan.hub, plan.client, plan.client_order) == (case["hub"], case["client"], case["client_order"])
+    assert plan.scans is (case["client"] is not None or bool(case["client_order"]))
+
+
+def test_the_hub_part_holds_ids_and_codes_only() -> None:
+    """Names never reach the hub: what goes to it is the tree of IDs, codes, numbers and dates."""
+    plan = _plan('topic = Security AND assignee IN (Ada, bob) AND status = TODO AND title ~ "Ada Security"')
+    sent = json.dumps(plan.hub)
+    for name in ("Security", "Ada", "bob", "TODO"):
+        assert name not in sent
+    assert plan.client == {"field": "title", "op": "~", "value": "Ada Security"}
+    assert plan.hub["where"]["and"][1]["values"] == [
+        "0193a000-0000-7000-8000-0000000000b1",
+        "0193a000-0000-7000-8000-0000000000b2",
+    ]
+
+
+def test_a_query_that_cannot_be_split_is_the_clients_or_refused() -> None:
+    whole = _plan("label = security OR status = todo")
+    assert (whole.hub, whole.scans) == ({}, True)
+    assert _plan("status = todo").scans is False
+    # a predicate over a hub value the rows do not carry, in a part the client would have to evaluate
+    assert _refusal("title ~ x OR task IN linkedTasks(#1)") == ("not_evaluable", "task")
+    assert _refusal("NOT (title ~ x AND NOT task IN linkedTasks(#1))") == ("not_evaluable", "task")
+    # joined with AND it is the hub's part
+    joined = _plan("title ~ x AND task IN linkedTasks(#1)")
+    assert joined.hub == {
+        "where": {"field": "task", "op": "in", "list": {"fn": "linkedTasks", "args": [{"number": 1}]}}
+    }
+    assert queryplan._carried({"field": "status", "op": "=", "value": "todo"}) is True
+
+
+def test_names_resolve_by_id_and_in_any_case() -> None:
+    table = {"tables": {"topics": {"t1": "Same", "t2": "same", "t3": "Other"}}, "fields": {}}
+    names = _names(table)
+    assert names.id_of("topics", " other ", "topic") == "t3"
+    assert (
+        names.id_of("topics", "0193a000-0000-7000-8000-0000000000c9", "topic") == "0193a000-0000-7000-8000-0000000000c9"
+    )
+    for text, code in (("same", "value_ambiguous"), ("nope", "value_unknown")):
+        with pytest.raises(queryplan.PlanError) as refused:
+            names.id_of("topics", text, "topic")
+        assert (refused.value.code, refused.value.name) == (code, "topic")
+    with pytest.raises(queryplan.PlanError) as refused:
+        names.id_of("people", "ada", "assignee")
+    assert refused.value.code == "value_unknown"
+    twice = _names(
+        {
+            "tables": {},
+            "fields": {
+                "t1": [{"id": "f1", "name": "Score", "type": "integer"}],
+                "t2": [{"id": "f2", "name": "score", "type": "date"}],
+            },
+        }
+    )
+    assert twice.custom("f2")["type"] == "date"
+    with pytest.raises(queryplan.PlanError) as refused:
+        twice.custom("SCORE")
+    assert (refused.value.code, refused.value.name) == ("field_ambiguous", "SCORE")
+    options = {
+        "id": "f",
+        "name": "Phase",
+        "type": "single",
+        "options": [{"id": "o1", "label": "A"}, {"id": "o2", "label": "a"}],
+    }
+    with pytest.raises(queryplan.PlanError) as refused:
+        queryplan._option(options, "A", "Phase")
+    assert refused.value.code == "value_ambiguous"
+    assert queryplan._option(options, "o2", "Phase") == "o2"
+
+
+def test_values_of_another_form_than_the_field() -> None:
+    for text, refusal in (
+        ("number = 9007199254740992", ("value", "number")),
+        ("task = #0", ("value", "task")),
+        ('created = "2026-02-30"', ("value", "created")),
+        ("priority IN (low, nope)", ("value_unknown", "priority")),
+        ("assignee = startOfDay()", ("function_form", "startOfDay")),
+        ("task IN linkedTasks(-1d)", ("function_args", "linkedTasks")),
+        ("task IN linkedTasks(#1, now())", ("function_args", "linkedTasks")),
+        ("label IN linkedTasks(#1)", ("function_form", "label")),
+        ('cf["Score"] IN linkedTasks(#1)', ("function_form", "Score")),
+        ("title = now()", ("function_form", "title")),
+        ('cf["Score"] = 1.5', ("value", "Score")),
+        ('cf["Due"] = tomorrow', ("value", "Due")),
+    ):
+        assert _refusal(text) == refusal, text
+    resolved = queryplan.resolve(taskquery.parse('created >= "2026-11-21" AND number = -3 AND task = #7'), NAMES)
+    assert [leaf["value"] for leaf in resolved["where"]["and"]] == ["2026-11-21", -3, {"number": 7}]
+
+
+# --- evaluate ---
+
+
+def test_the_evaluate_vectors_cover_both_sides() -> None:
+    cases = EVALUATE["cases"]
+    assert sum(case["hub"] and case["client"] for case in cases) > 80
+    assert sum(not case["hub"] for case in cases) > 50
+    assert EVALUATE["names"] == SPLIT["names"]
+
+
+@pytest.mark.parametrize(
+    "case", EVALUATE["cases"], ids=[f"{i}:{c['tz']}:{c['text'][:40]}" for i, c in enumerate(EVALUATE["cases"])]
+)
+def test_a_condition_selects_the_rows_the_shared_vectors_say(case: dict[str, Any]) -> None:
+    resolved = queryplan.resolve(taskquery.parse(case["text"]), _names(EVALUATE["names"]))
+    assert resolved["where"] == case["where"]
+    plan = queryplan.split(resolved)
+    assert (plan.client is None) is case["hub"]
+    if not case["client"]:
+        # only the hub evaluates a list function: the rows carry none of its rows
+        assert not all(queryplan._carried(leaf) for leaf in queryplan._leaves(case["where"]))
+        return
+    reader = _reader(case["tz"])
+    assert [index for index, item in enumerate(ROWS) if queryplan.matches(case["where"], item, reader)] == case[
+        "matches"
+    ]
+
+
+@pytest.mark.parametrize("order", EVALUATE["orders"], ids=[order["text"] for order in EVALUATE["orders"]])
+def test_an_order_sorts_the_rows_as_the_shared_vectors_say(order: dict[str, Any]) -> None:
+    resolved = queryplan.resolve(taskquery.parse(order["text"]), _names(EVALUATE["names"]))
+    assert resolved["order"] == order["order"]
+    assert ("order" in queryplan.split(resolved).hub) is order["hub"]
+    found = queryplan.sort_rows(list(reversed(ROWS)), order["order"])
+    assert [ROWS.index(item) for item in found] == order["tasks"]
+
+
+def test_no_condition_passes_every_row_and_values_of_another_type_pass_none() -> None:
+    reader = _reader()
+    assert all(queryplan.matches(None, item, reader) for item in ROWS)
+    score = "0193a000-0000-7000-8000-0000000000e1"
+    odd = {"row": {"task_id": "x"}, "sealed": {"values": {score: "five"}, "labels": None}}
+    assert queryplan.matches({"field": {"cf": score, "type": "integer"}, "op": ">=", "value": 1}, odd, reader) is False
+    assert queryplan.matches({"field": {"cf": score, "type": "text"}, "op": "~", "value": "fiv"}, odd, reader) is True
+    assert queryplan.matches({"field": "label", "op": "empty"}, odd, reader) is True
+    assert queryplan.matches({"field": "status", "op": "=", "value": "todo"}, odd, reader) is False
+    assert queryplan.matches({"field": "situation", "op": "empty"}, odd, reader) is True
+    numbers = {"row": {"task_id": "x"}, "sealed": {"values": {score: 5}}}
+    wrong = {"field": {"cf": score, "type": "text"}, "op": "~", "value": "5"}
+    assert queryplan.matches(wrong, numbers, reader) is False
+    # a row without a usable value is ordered last, whatever the direction
+    rows = [
+        odd,
+        {"row": {"task_id": "y"}, "sealed": {"values": {score: 5}}},
+        {"row": {"task_id": "z"}, "sealed": {"values": {score: 7}}},
+    ]
+    by_score = [{"field": {"cf": score, "type": "integer"}, "dir": "desc"}]
+    assert [item["row"]["task_id"] for item in queryplan.sort_rows(rows, by_score)] == ["z", "y", "x"]
+    by_text = [{"field": {"cf": score, "type": "text"}, "dir": "asc"}]
+    assert [item["row"]["task_id"] for item in queryplan.sort_rows(rows, by_text)] == ["x", "z", "y"]
+    assert [item["row"]["task_id"] for item in queryplan.sort_rows(rows, [])] == ["z", "y", "x"]
+
+
+# --- the rule of days ---
+
+
+def _instant(case: dict[str, Any]) -> datetime:
+    zone = ZoneInfo(case["tz"])
+    if case["rule"] == "day_start":
+        return querydays.day_start(date.fromisoformat(case["day"]), zone)
+    now = datetime.fromisoformat(case["now"])
+    if case["rule"] == "shifted":
+        duration = querydays.parse_duration(case["duration"])
+        assert duration is not None
+        return querydays.shifted(now, zone, duration)
+    return (querydays.start_of if case["rule"] == "start_of" else querydays.end_of)(case["unit"], now, zone)
+
+
+def test_the_rule_of_days_follows_the_shared_vectors() -> None:
+    for case in DAYS["cases"]:
+        found = _instant(case).astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        assert found == case["instant"], case
+
+
+def test_a_zone_a_day_and_a_duration_of_a_text() -> None:
+    assert str(querydays.zone_of("Europe/Zurich")) == "Europe/Zurich"
+    for name in ("", "Mars/Olympus", "Europe", "/etc/localtime", "a/b/c/d/e", "Europe/Zürich"):
+        assert querydays.zone_of(name) is None
+    assert str(querydays.parse_day("2026-11-21")) == "2026-11-21"
+    for text in ("2026-02-30", "1899-12-31", "3000-01-01", "21.11.2026"):
+        assert querydays.parse_day(text) is None
+    assert querydays.parse_duration("-7d") == (-7, "d")
+    assert querydays.parse_duration("+2w") == (2, "w")
+    for text in ("7", "100000d", "1.5d"):
+        assert querydays.parse_duration(text) is None
+
+
+def test_the_machine_names_its_zone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """`TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC - and only a zone that exists."""
+    link, named, missing = tmp_path / "localtime", tmp_path / "timezone", tmp_path / "none"
+    link.symlink_to("/usr/share/zoneinfo/America/New_York")
+    named.write_text("Asia/Kolkata\n", encoding="utf-8")
+    monkeypatch.setattr(querydays, "LOCALTIME", link)
+    monkeypatch.setattr(querydays, "TIMEZONE", named)
+    monkeypatch.setenv("TZ", ":Europe/Zurich")
+    assert querydays.machine_zone() == "Europe/Zurich"
+    monkeypatch.setenv("TZ", "Not/AZone")
+    assert querydays.machine_zone() == "America/New_York"
+    monkeypatch.delenv("TZ")
+    assert querydays.machine_zone() == "America/New_York"
+    monkeypatch.setattr(querydays, "LOCALTIME", named)  # a file, no link
+    assert querydays.machine_zone() == "Asia/Kolkata"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.symlink_to(named)  # a link that names no zone
+    monkeypatch.setattr(querydays, "LOCALTIME", elsewhere)
+    monkeypatch.setattr(querydays, "TIMEZONE", missing)
+    assert querydays.machine_zone() == "UTC"
+    named.write_bytes(b"\xff\xfe")
+    monkeypatch.setattr(querydays, "TIMEZONE", named)
+    assert querydays.machine_zone() == "UTC"

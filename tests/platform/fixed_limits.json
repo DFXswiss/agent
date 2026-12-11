@@ -1767,6 +1767,19 @@
   },
   "src/agent_runner/telegram/receipts.py": {
    "MARKED_MAX": "answer"
+  },
+  "src/agent_hub/tasks/days.py": {
+   "DAY_MAX": "integer"
+  },
+  "src/agent_hub/tasks/query.py": {
+   "GROUPS_MAX": "page",
+   "MAX_ARGS": "answer",
+   "MAX_DEPTH": "structure",
+   "MAX_LEAVES": "answer",
+   "MAX_ORDER": "answer",
+   "MAX_TEXT": "size",
+   "MAX_VALUES": "answer",
+   "NUMBER_MAX": "integer"
   }
  },
  "slices": {
@@ -2256,7 +2269,15 @@
    "/$defs/session_access_candidate/properties/rank/anyOf/0/maximum": "integer",
    "/$defs/session_access_decision/properties/candidates/maxItems": "answer",
    "/$defs/vault_vm_release/properties/sessions/maxItems": "answer",
-   "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer"
+   "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer",
+   "/$defs/query_call/properties/args/maxItems": "answer",
+   "/$defs/query_node/anyOf/0/properties/and/maxItems": "answer",
+   "/$defs/query_node/anyOf/1/properties/or/maxItems": "answer",
+   "/$defs/query_node/anyOf/4/properties/values/maxItems": "answer",
+   "/$defs/query_task/properties/number/maximum": "integer",
+   "/$defs/query_tree/properties/order/maxItems": "answer",
+   "/$defs/query_value/anyOf/1/maximum": "integer",
+   "/$defs/task_count_groups/properties/values/maxItems": "page"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"

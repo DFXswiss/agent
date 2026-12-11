@@ -28,9 +28,9 @@ of that spelling is written in quotes. A quoted string is always a string; insid
 backslash, and no other escape exists. Keywords, field names and function names are read without case; a letter is
 any Unicode letter, a digit `0`-`9`.
 
-Bounds: `MAX_TEXT` characters, `MAX_DEPTH` nested nodes, `MAX_CLAUSES` clauses, `MAX_VALUES` values of a list,
-`MAX_ARGS` arguments of a function, `MAX_ORDER` order fields. A refusal is `QueryError` with a code of `CODES` and
-the position of the offending character, counted in code points from 0.
+Bounds: `MAX_TEXT` characters, `MAX_DEPTH` nested brackets and a tree `MAX_DEPTH` nodes deep, `MAX_CLAUSES`
+clauses, `MAX_VALUES` values of a list, `MAX_ARGS` arguments of a function, `MAX_ORDER` order fields. A refusal is
+`QueryError` with a code of `CODES` and the position of the offending character, counted in code points from 0.
 """
 
 from __future__ import annotations
@@ -225,15 +225,13 @@ class _Parser:
 
     def not_expr(self, depth: int) -> dict[str, Any]:
         if self.keyword("not"):
-            if depth >= MAX_DEPTH:
-                raise self.fail("too_deep")
             self.at += 1
-            return {"not": self.primary(depth + 1)}
+            return {"not": self.primary(depth)}
         return self.primary(depth)
 
     def primary(self, depth: int) -> dict[str, Any]:
         if self.symbol("("):
-            if depth >= MAX_DEPTH:
+            if depth > MAX_DEPTH:
                 raise self.fail("too_deep")
             self.at += 1
             found = self.or_expr(depth + 1)

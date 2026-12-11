@@ -148,6 +148,11 @@ are the table `task_link` above; custom fields, their values, labels and saved v
 a task is read from its audit rows (`task.create` carries the initial `urgency`, `assignee_id`, `topic_id` and
 `imported`, §2.9) and its signed events; there is no history table.
 
+The query language ([ADR-906](../adr/906-work-management.md) §6, work package WM-10) adds no table and no column:
+the hub part of a query is a filter, an order and a grouping over the columns of `task` (and, for the links of a
+task, `task_link`) that a request carries, and a saved filter is a sealed event (`filter.profile`, `04-crypto.md`
+§4.3), removed from the lists by a mark in a newer version of it.
+
 Tasks the system books as completed (HOT-53, migration `0058_task_completion`): `task.completed_by` text NULL (`user`,
 `system`, `agent`) names who closed a task as completed - a person, the system after the pull requests the task opened
 all ended, or its own agent; NULL while it is open and for a task closed before the migration (check

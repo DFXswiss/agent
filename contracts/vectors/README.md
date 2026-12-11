@@ -27,7 +27,12 @@ Further sections are **added, not registered by editing**: a module `agent_hub/<
 A **directory** below `vectors/` holds hand-maintained cases of a rule that is no crypto format; no section produces
 them and the crypto suites do not read them. `environment/hosts.json` is the first: the environment of a hub by the
 host of its public URL (ADR-758 section 1), against which the runner's and the hub's `environment_of` are tested
-(`tests/platform/test_environment_twin.py`, `contracts/changes/WM-01.md`).
+(`tests/platform/test_environment_twin.py`, `contracts/changes/WM-01.md`). `query/` holds the shared vectors of the
+query language (ADR-906 section 6, `contracts/changes/WM-10.md`): `parse.json` (a text and its tree or refusal),
+`split.json` (resolving and splitting with the names of one organization), `evaluate.json` (rows and the cases that
+select them) and `days.json` (the rule of days), read by the hub's tests
+(`tests/platform/hub/tasks/test_query_vectors.py`), the agent tool's (`tests/platform/tool/test_taskquery.py`,
+`test_queryplan.py`) and the web client's parser.
 
 ## Conventions
 

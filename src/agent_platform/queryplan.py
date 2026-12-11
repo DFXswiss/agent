@@ -428,7 +428,8 @@ def resolve(tree: Mapping[str, Any], names: Names) -> dict[str, Any]:
     seen: list[Any] = []
     for item in order:
         if item["field"] in seen:
-            raise PlanError("order", str(item["field"]))
+            named = item["field"]
+            raise PlanError("order", named if isinstance(named, str) else str(names.custom(named["cf"])["name"]))
         seen.append(item["field"])
     return {"where": where, "order": order}
 
@@ -575,7 +576,7 @@ def _values(leaf: Mapping[str, Any]) -> list[Any]:
 
 
 def _hub_matches(leaf: Mapping[str, Any], row: Mapping[str, Any], reader: Reader) -> bool:
-    entry, op = FIELDS[leaf["field"]], leaf["op"]
+    entry, op = FIELDS[leaf["field"]], str(leaf["op"])
     held = _held(row, str(entry.row))
     if op in (EMPTY, NOT_EMPTY):
         return (held is None) == (op == EMPTY)
@@ -584,7 +585,7 @@ def _hub_matches(leaf: Mapping[str, Any], row: Mapping[str, Any], reader: Reader
 
 def _held_matches(entry: Field, held: Any, leaf: Mapping[str, Any], row: Mapping[str, Any], reader: Reader) -> bool:
     """A clause of a hub field against the value the row holds."""
-    op, wanted = leaf["op"], _values(leaf)
+    op, wanted = str(leaf["op"]), _values(leaf)
     if entry.kind == CODE:
         return held in accepted_codes(entry.codes, op, wanted)
     if entry.kind == TIME:
@@ -620,7 +621,7 @@ def _day_of(value: Any, reader: Reader) -> str:
 
 
 def _custom_matches(leaf: Mapping[str, Any], sealed: Mapping[str, Any], reader: Reader) -> bool:
-    kind, op = leaf["field"]["type"], leaf["op"]
+    kind, op = leaf["field"]["type"], str(leaf["op"])
     if sealed.get("locked"):
         return False  # values that cannot be opened pass no clause, not even the question for an empty value
     held = sealed.get("values", {}).get(leaf["field"]["cf"])
@@ -632,7 +633,7 @@ def _custom_matches(leaf: Mapping[str, Any], sealed: Mapping[str, Any], reader: 
 
 def _custom_held_matches(kind: str, held: Any, leaf: Mapping[str, Any], reader: Reader) -> bool:
     """A clause of a custom field against the value the task holds."""
-    op, wanted = leaf["op"], _values(leaf)
+    op, wanted = str(leaf["op"]), _values(leaf)
     if kind in ("single", "multi"):
         return _set_matches(held if isinstance(held, list) else [held], op, wanted)
     if kind == "text":
@@ -654,7 +655,7 @@ def _sealed_texts(entry: Field, sealed: Mapping[str, Any]) -> list[str]:
 def _client_matches(leaf: Mapping[str, Any], sealed: Mapping[str, Any], reader: Reader) -> bool:
     if isinstance(leaf["field"], dict):
         return _custom_matches(leaf, sealed, reader)
-    entry, op = FIELDS[leaf["field"]], leaf["op"]
+    entry, op = FIELDS[leaf["field"]], str(leaf["op"])
     held: Sequence[Any] = list(sealed.get("labels") or []) if entry.kind == LABELS else _sealed_texts(entry, sealed)
     if op in (EMPTY, NOT_EMPTY):
         return (not held) == (op == EMPTY)

@@ -488,6 +488,22 @@ list returns these rows only to clients that ask with `?account=1` (old web clie
 audit: `GET /v1/me/audit` lists the user's account-level audit rows (agent pairing, claim, revocation, passkeys,
 recovery) with `agent_id`; the settings show it as "Security activity".
 
+The query language (ADR-906 §6, work package WM-10): `task search --org|--wg --query <text>|--filter <saved filter>
+[--tz <IANA zone>] [--state <task state>] [--group-by <hub field>]` parses the text (`agent_platform.taskquery`),
+resolves every name through the sealed profiles of the organization and splits the query
+(`agent_platform.queryplan`): the hub part goes to the hub as the filter `query` of the task list of each readable
+workgroup (03-api.md §4.6), with `tz` – the time zone of the machine the tool runs on
+(`agent_platform.querydays.machine_zone`: `TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC)
+or `--tz` –, and the client part is evaluated over the rows the hub answered, with the bounded scan of the lists and
+the same zone. The answer names the zone (`tz`), what went to the hub (`plan.hub`) and whether a part was evaluated
+here; `count` is the hub's count (`source: hub`, with `--group-by` its `groups`) for a query without a client part
+and otherwise the rows matched among those scanned (`source: scan`, `scanned`, `complete`). A text that is no query,
+or one that cannot be resolved or split, ends as `invalid_argument` with `reason` `query_invalid`, `problem` (a code
+of the parser or of the resolver, `not_evaluable` among them) and `position` or `field`. Saved filters are
+`task filter save|list|rename|share|delete` (`agent_platform.tasksearch`): sealed `filter.profile` events of the
+organization, owned by their author, private or shared, removed from the lists by a mark in a newer version. The
+session tool that lists tasks takes no query: nothing is parsed on a device.
+
 A command of work management (ADR-906) asks the hub for its switch once per run, before its first request to a route
 of that feature (`agent_platform.work`: `command` wraps the command's work, `require` is the question): it reads
 `features.work_management` of `GET /v1/config` (03-api.md §4.1) with its signed request – the hub signs the answer;
