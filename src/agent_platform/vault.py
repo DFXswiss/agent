@@ -441,8 +441,10 @@ def reseal_personal(account: Account, resigner: Resigner | None) -> int:
     under the newest `CK`, as version + 1 with the same ID, kind, body and expiry; the count. An item that does not
     open is left as it is (`vault list` names it), and so is one a concurrent write changed
     (`version_conflict`/`epoch_stale`: the next run sees it again); another refusal of the hub fails the step, which
-    runs again - raised once every other item was tried."""
-    epoch, _key = account.cred_key()
+    runs again - raised once every other item was tried. The newest sealable epoch comes from `cred_epochs` and the
+    key is asked for only when an item needs sealing (`_seal_put`), as `mailboxes.resign_replaced` does: an account
+    without a sealable `CK` and nothing to re-seal counts 0."""
+    epoch = max((found for found, (_key, sealable) in account.cred_epochs().items() if sealable), default=None)
     done = 0
     failure: PlatformError | None = None
     for meta in listed(account, CRED, account.user_id):

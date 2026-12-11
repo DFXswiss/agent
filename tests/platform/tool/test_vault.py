@@ -26,7 +26,8 @@ from agent_runner.crypto.log.state import ORG, WG
 from agent_runner.crypto.log.wraps import WrapSlot
 from agent_runner.crypto.wrap import unwrap_key
 
-from .conftest import Tool
+from .conftest import Tool, pair_user
+from .fakes import mailboxes as mailbox_routes
 from .fakes.vault import state_of, store_item
 from .hubfake import HubFake, Json, User, now_ms_text
 from .seeding import default_wg, private_org
@@ -410,6 +411,29 @@ def test_credentials_rotate_re_seals_what_another_clients_rotation_left(
     monkeypatch.setattr(credkey, "follow_replacements", lambda _account, explicit: {"agents": [], "vault_resealed": 1})
     assert tool.run("credentials", "rotate")[1]["vault_resealed"] == 1
     assert state_of(hub).items[stale]["version"] == 1  # the stub stood for the further steps
+
+
+def test_an_account_without_a_credential_key_has_nothing_to_re_seal(
+    tool: Tool, hub: HubFake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No sealable `CK`, no personal item: the vault step counts 0 and asks for no key - `credentials rotate` names no
+    error, and the further steps for a replaced agent are recorded as done, so the checks do not repeat them."""
+    mailbox_routes.install(hub)  # the mailbox step of the further steps reads the user's mailboxes
+    user = hub.add_user(cred=False)
+    pair_user(tool, hub, user)
+    result = tool.run("credentials", "rotate")[1]
+    assert (result["status"], result["vault_resealed"], "vault_rewrap_error" in result) == ("not_owed", 0, False)
+    replaced = uuid7()
+    monkeypatch.setattr(Resigner, "replaced", lambda _self: {replaced: SimpleNamespace(key=b"", ended=None)})
+    opened_account = Account.open(Home.from_env(tool.env))
+    try:
+        assert vault.reseal_personal(opened_account, Resigner(opened_account)) == 0
+        followed = credkey.follow_replacements(opened_account)
+        assert (followed["agents"], "vault_rewrap_error" in followed) == ([replaced], False), followed
+        assert credkey.resigned_for(opened_account) == [replaced]
+        assert credkey.follow_replacements(opened_account) == {}  # recorded: not repeated
+    finally:
+        opened_account.close()
 
 
 def test_a_rotation_re_signs_the_personal_items_of_a_replaced_agent(
