@@ -266,6 +266,41 @@ def test_other_shapes_of_labels_and_a_query_string_count() -> None:
     assert label_ci.web_facts({"url": f"https://api.github.com{path}?labels=ci", "method": "POST"}).requested
 
 
+@pytest.mark.parametrize("depth", [600, 1200, 5000, 100_000])  # 100000: deeper than `json.loads` parses
+def test_a_body_nested_too_deep_counts_and_never_raises(depth: int) -> None:
+    """Review 1 of #983 at af67556: a deep body must give an answer - counted as ci (fail closed) on a label or GraphQL
+    path, and the hub refuses - instead of a `RecursionError` that leaves the operation unanswered."""
+    lists = "[" * depth + "]" * depth
+    objects = '{"a":' * depth + "1" + "}" * depth
+    for url in (ISSUE_URL, GRAPHQL_URL):
+        for body in (lists, objects):
+            found = label_ci.web_facts({"url": url, "method": "PATCH" if url == ISSUE_URL else "POST", "body": body})
+            assert found.requested, (url, depth)
+    pulls = f"https://api.github.com/repos/{REPO}/pulls/5"
+    assert not label_ci.web_facts({"url": pulls, "method": "PATCH", "body": lists}).requested
+    nested: object = ["ci"]
+    for _ in range(depth):
+        nested = [nested]
+    assert label_names.adds_ci("PATCH", f"/repos/{REPO}/issues/5", {"labels": ["bug"], "x": nested})
+    assert label_names.adds_ci("POST", "/graphql", {"query": "mutation", "x": nested})
+
+
+def test_a_body_within_the_depth_is_walked() -> None:
+    """Up to `MAX_DEPTH` the body is judged as it is: a deep body without labels passes, a deep `ci` counts."""
+    plain: object = {"a": 1}  # MAX_DEPTH objects nested: the deepest at depth MAX_DEPTH - 1
+    for _ in range(label_names.MAX_DEPTH - 1):
+        plain = {"a": plain}
+    named: object = {"labels": ["ci"]}  # the list at depth MAX_DEPTH - 1
+    for _ in range(label_names.MAX_DEPTH - 2):
+        named = {"a": named}
+    assert not label_names.too_deep(plain)
+    assert not label_names.too_deep(named)
+    assert not label_names.adds_ci("PATCH", f"/repos/{REPO}/issues/5", plain)
+    assert label_names.adds_ci("PATCH", f"/repos/{REPO}/issues/5", named)
+    assert label_names.too_deep({"a": plain})
+    assert label_names.too_deep([[{"b": [plain]}]])
+
+
 def test_a_path_escaped_deeper_than_the_rounds_counts_as_a_label_path() -> None:
     deep = "/repos/o/r/%" + "25" * label_names.DECODE_ROUNDS + "41/5"  # needs one decode more than the rounds
     found, escaped = label_names.readings(deep)

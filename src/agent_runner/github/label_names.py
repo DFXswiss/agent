@@ -21,7 +21,7 @@ module only tells what a request is, so the runner can name it to the hub (`labe
     is one) or names `ci` as `name` or `new_name` (a rename puts `ci` on every issue that carries the label; creating
     a label `ci` counts as well, fail closed) - the Issue Import API takes `{"issue": {"labels": [...]}}` -, or whose
     query string has a value `ci` (`query_ci`).
-  Removing a label (`DELETE`) is none.
+  A body nested deeper than `MAX_DEPTH` counts on such a path (fail closed). Removing a label (`DELETE`) is none.
 - `adds_ci_text(method, path, text)`: the same for a body given as text (`web.request`): JSON is judged as JSON; a
   body that is no JSON counts as naming `ci` on every such path (fail closed).
 """
@@ -143,19 +143,42 @@ def _named(body: object) -> bool:
     return _nested(body) or (not isinstance(body, Mapping) and sends_ci(body))
 
 
+MAX_DEPTH = 64
+"""A body nested deeper than this is not walked: it counts as naming `ci` on a label or GraphQL path (fail closed), so
+no walk ever ends in a `RecursionError` that would leave the operation unanswered."""
+
+
+def too_deep(value: object) -> bool:
+    """`value` nests lists or objects deeper than `MAX_DEPTH` (walked without recursion)."""
+    stack: list[tuple[object, int]] = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, Mapping | list | tuple):
+            if depth >= MAX_DEPTH:
+                return True
+            children = item.values() if isinstance(item, Mapping) else item
+            stack.extend((child, depth + 1) for child in children)
+    return False
+
+
 def adds_ci(method: str, path: str, body: object, query: str = "") -> bool:
     """Whether a write request may put `ci` on an issue or pull request (module docstring); `path` is below the API
-    host, `query` its query string."""
+    host, `query` its query string. A body nested deeper than `MAX_DEPTH` counts on such a path (fail closed)."""
     if method.upper() not in WRITES:
         return False
     found, escaped = readings(path)
-    if any(_GRAPHQL.search(reading) for reading in found):
+    graphql = any(_GRAPHQL.search(reading) for reading in found)
+    labelled = escaped or any(_TARGETS.search(reading) for reading in found)
+    if not (graphql or labelled):
+        return False
+    if too_deep(body):
+        return True
+    if graphql:
         # every decoded text of the body - query, variables, every operation of a batch - since label IDs may come as
         # variables and the keyword may follow a newline; no word boundary (fail closed)
         text = " ".join(_strings(body))
         if _MUTATION.search(text) and _LABEL.search(text):
             return True
-    labelled = escaped or any(_TARGETS.search(reading) for reading in found)
     return labelled and (_named(body) or query_ci(query))
 
 
@@ -164,9 +187,10 @@ UNREADABLE: dict[str, object] = {"labels": [CI], "new_name": CI, "query": "mutat
 
 
 def adds_ci_text(method: str, path: str, text: str, query: str = "") -> bool:
-    """`adds_ci` for a body given as text (module docstring)."""
+    """`adds_ci` for a body given as text (module docstring); a body that is no JSON, or nested too deep to parse, is
+    `UNREADABLE`."""
     try:
         body: object = json.loads(text) if text else None
-    except ValueError:
+    except (ValueError, RecursionError):
         body = UNREADABLE
     return adds_ci(method, path, body, query)
