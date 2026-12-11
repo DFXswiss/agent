@@ -12,7 +12,7 @@
 // collection they were read for (`useVault`): when the chosen collection leaves the user's collections (a blocked log,
 // a lost access) the view falls back to the personal one and reads it. Loaded on demand by `index.tsx` and the route of
 // the sub-page, so it is not part of the first load.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../../../../core/i18n/lazy/vault-view';
 import { formatNumber } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -79,7 +79,11 @@ function useVault(current: Collection | undefined) {
   const [generation, setGeneration] = useState(0);
   const state: State = read.key === key ? read : { kind: 'loading', key, items: null };
   if (read !== state) setState(state);
+  // The read in force, stamped at once by `reload`: an answer of an older read that lands after `reload` and before
+  // the next commit (the cleanup of its effect has not run yet) is discarded too.
+  const request = useRef(0);
   const reload = useCallback(() => {
+    request.current += 1;
     setState((was) => ({ kind: 'loading', key: was.key, items: was.kind === 'error' ? null : was.items }));
     setGeneration((was) => was + 1);
   }, []);
@@ -87,9 +91,11 @@ function useVault(current: Collection | undefined) {
   useEffect(() => {
     if (current === undefined || !loading) return;
     let live = true;
+    const stamp = request.current;
+    const inForce = (): boolean => live && stamp === request.current;
     loadVault(app.tasks, current).then(
-      (items) => live && setState({ kind: 'ready', key, items }),
-      (error: unknown) => live && setState({ kind: 'error', key, code: requestErrorCode(error) }),
+      (items) => inForce() && setState({ kind: 'ready', key, items }),
+      (error: unknown) => inForce() && setState({ kind: 'error', key, code: requestErrorCode(error) }),
     );
     return () => {
       live = false;

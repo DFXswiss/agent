@@ -597,6 +597,58 @@ describe('VaultSection', () => {
     expect(reads).toBe(2);
   });
 
+  it('discards an older answer that lands after the next action and before the next render', async () => {
+    const { t, hub } = await vaultWorld();
+    await hub.add(ITEM);
+    await hub.add(ITEM2);
+    mount(t, ROUTES, '/settings/connections/vault');
+    await screen.findByTestId(`vault.item.${ITEM2}`);
+    // the first re-read takes the list at once and then waits until the test lets it go; later reads answer at once
+    let releaseRead = () => {};
+    const readGate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    const list = hub.list.bind(hub);
+    let reads = 0;
+    hub.list = (async (target: string) => {
+      reads += 1;
+      const answer = list(target);
+      if (reads === 1) await readGate;
+      return answer;
+    }) as never;
+    const card = (id: string) => within(screen.getByTestId(`vault.item.${id}`));
+    choose(ITEM, 'revoke');
+    fireEvent.click(card(ITEM).getByTestId('vault.revoke.yes'));
+    await waitFor(() => expect(reads).toBe(1));
+    // the second revocation's write waits as well
+    let releaseWrite = () => {};
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    const handle = hub.handle.bind(hub);
+    hub.handle = ((method: string, id: string, rest: string, body: Record<string, unknown>) =>
+      method === 'POST'
+        ? writeGate.then(() => handle(method, id, rest, body))
+        : handle(method, id, rest, body)) as never;
+    choose(ITEM2, 'revoke');
+    fireEvent.click(card(ITEM2).getByTestId('vault.revoke.yes'));
+    // the write and read A are let go in one act: read A's answer (without the second revocation) lands after the
+    // write's reload and before React renders, and is discarded; the read of the reload shows both
+    const settle = async () => {
+      for (let round = 0; round < 40; round += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    await act(async () => {
+      releaseWrite();
+      await settle();
+      releaseRead();
+      await settle();
+    });
+    await waitFor(() => expect(reads).toBe(2));
+    expect(await card(ITEM2).findByTestId('vault.item.revoked')).toBeVisible();
+    expect(card(ITEM).getByTestId('vault.item.revoked')).toBeVisible();
+    expect(hub.rows.get(ITEM2)!.revokedAt).not.toBeNull();
+  });
+
   it('shows the full list of a workgroup the address names, and the personal one for an unknown name', async () => {
     const { t, hub } = await vaultWorld();
     names(t);
