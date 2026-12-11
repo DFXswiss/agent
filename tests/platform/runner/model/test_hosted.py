@@ -130,7 +130,6 @@ def test_any_other_session_is_refused_a_file_that_does_not_serve_its_organizatio
         "no_book",
         "no_profile",
         "other_profile",
-        "with_operations",
         "org_not_acting",
         "not_private",
         "owner_not_in_private",
@@ -144,7 +143,6 @@ def test_only_the_hosted_orchestrator_of_a_private_organization_is_served_for_it
         profile: dict[str, Any] | None = {
             "no_profile": None,
             "other_profile": {**ORCHESTRATOR, "name": "read_only"},
-            "with_operations": {**ORCHESTRATOR, "operations": ["github.get_checks"]},
         }.get(change, ORCHESTRATOR)
         book = await setup(found, profile)
         if change == "no_book":
@@ -168,6 +166,38 @@ def test_only_the_hosted_orchestrator_of_a_private_organization_is_served_for_it
             owner_id=None if change == "no_owner" else item.owner_id,
         )
         assert served == {ORG}
+
+    case(store_dsn, tmp_path, body)
+
+
+LOOKUPS = [
+    "browser.close",
+    "browser.open",
+    "github.checkout",
+    "github.get_checks",
+    "github.get_issue",
+    "github.get_job_logs",
+    "github.get_pull_request",
+    "github.list_commits",
+    "github.list_issues",
+    "github.list_pull_requests",
+    "github.list_repositories",
+    "github.list_reviews",
+]
+"""The built-in snapshot's types since ADR-912 (`agent_hub.profiles.model.ORCHESTRATOR_OPERATIONS`)."""
+
+
+@pytest.mark.parametrize("operations", [[], LOOKUPS, ["github.get_checks"], [*LOOKUPS, "github.push"]])
+def test_the_hub_names_the_hosted_orchestrator_by_its_profile_name_alone(
+    store_dsn: str, tmp_path: Path, operations: list[str]
+) -> None:
+    """ADR-912 section 4 (E-76): the runner takes the name `orchestrator` the hub sends as its decision and holds no
+    list of types of its own - the snapshot before the migration (no type), the read-only lookups and any other set the
+    hub gives under that name are the hosted orchestrator alike."""
+
+    async def body(found: FKit) -> None:
+        await setup(found, {**ORCHESTRATOR, "operations": operations})
+        assert await hosted.of_desired(found.kit.session_env, desired()) == {ORG, POOL_ORG, OTHER_ORG}
 
     case(store_dsn, tmp_path, body)
 

@@ -3844,8 +3844,11 @@ list yet has its parent's profile. It enforces the effective profile three times
   profile is rejected locally with `rights_denied` and a sentence that names the profile and who can change it (a
   person for a main session, the parent for a child). `subagent.request` with `profile` needs a name known in the
   workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`.
-- **Work VM and browser tools** (`workvm.call`): a tool whose type (`workvm.request`, `browser.open`) the profile does
-  not allow is answered with the tool error `forbidden` before anything starts.
+- **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
+  the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
+  `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
+  `browser.input` (ADR-912) for those that act in a page (click, hover, type, select, press, evaluate, upload,
+  download, dialog), `mac.request` for a work VM tool with `target: "mac"`.
 - **Reads** (`platform.query`): reach `workgroup` reads no other workgroup and not the organization's member list,
   reach `task` in addition no other task, no task list and no workgroup or organization whiteboard (`forbidden`).
 
