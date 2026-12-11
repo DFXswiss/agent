@@ -173,7 +173,7 @@ This is the intended sequence. Ready for review is **not** a CI switch. Labels s
 5. The local report gate (an accepted report or an existing waiver) and the review rule that Ready uses, on an open enforce pull request, may **approve** those waiting **initial** `pull_request` runs of this pull request whose head SHA is the current head or the merge commit, whether or not the workflow path is listed in `workflow_approval.workflows`. Two review comments for this head are required. One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch. A missing file, a missing key, or an empty list keeps two reviews required. An entry that exists only on the pull request head does not count. A missing review record does not approve Ready.
 6. The guard approves an initial held `pull_request` run of this pull request only when its head SHA is the current head or the merge commit. It never approves a run on a superseded commit of the branch, and it neither cancels nor reruns that run; the held-run drain removes it once it is older than one hour. It does not approve a run of a workflow while a newer run of that same path on any commit of the pull request is `queued`, `in_progress`, `waiting`, `requested`, or `pending`. Cancel remains forbidden. `workflow_approval.workflows` stays a required field when approval is enabled and does not choose which runs are approved.
 7. Approval means GitHub may start those runs. It is not a green check. The jobs still have to finish.
-8. A human merges. The merger does **not** click **Approve and run workflows**.
+8. A human merges. The merger does **not** click **Approve and run workflows**. While auto-merge of agent.dfx.swiss is on for the pull request ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md)), the platform merges it instead, into an allowed base and only once the guard's status of the current head is `success` and every other condition of ADR-695 §3 holds; a person still merges the release pull requests, pull requests from forks and every change of a protected path of ADR-695 §4, this guard included.
 
 The guard does **not** approve on open, push, label, or Ready alone. A review comment event also triggers this approval while a run is still held. Missing, failed, observe-mode, excluded, closed, or same-repository PRs get no approval. Changing the repository's fork-protection setting is not a fallback.
 
@@ -446,7 +446,9 @@ runs. When no bot-owned AUTH row exists and required CI is already green
 (nothing was held), auto-ready still performs leave-draft (`isDraft=false`).
 A present but mismatched bot-owned AUTH row still blocks. For an open draft while `auto_ready` is on, an unknown merge status is re-read up to three times after pauses of two, four and six seconds before CI and review eligibility are evaluated; a still-unknown result neither invents a conflict nor permits Ready. The final pre-transition read uses the same wait when it is unknown. This feature changes readiness only; it creates no
 review approvals and never bypasses review requirements, branch protection or
-human merge.
+human merge. Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it
+merges only what a person switched it on for, only on a head whose guard status
+is `success`, and never a release pull request or a protected path.
 
 The first successful approve of a current-head or merge-commit run in a guard invocation POSTs a new visible
 EN/DE comment (`PR-GUARD:CI-AUTH:v1`). Every approved run is a current-head or merge-commit run, so each one is recorded. Further successful approvals in that
