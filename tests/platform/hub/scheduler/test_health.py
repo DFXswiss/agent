@@ -297,6 +297,14 @@ def test_a_child_session_whose_start_failed_counts(two: Desk) -> None:
     assert counts(two) == {device: 1}
 
 
+def test_a_removed_device_has_no_count_in_the_textfile(two: Desk) -> None:
+    """Its series ends with the removal, so the alert never names a device that no longer exists."""
+    _task, _first, device = failed_start(two)
+    assert counts(two) == {device: 1}
+    two.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", device)
+    assert counts(two) == {}
+
+
 def test_failures_leave_the_window(two: Desk) -> None:
     _task, _first, device = failed_start(two)
     assert counts(two) == {device: 1}

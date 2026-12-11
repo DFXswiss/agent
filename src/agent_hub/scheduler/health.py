@@ -48,13 +48,16 @@ FAILURES_SQL = (
     " AND f.ended_at >= %(start_since)s AND f.state_reason = ANY(%(start_causes)s) AND {sessions}"
     " UNION"
     " SELECT o.device_id, o.session_id FROM hub.operation o WHERE o.type = 'workvm.request' AND o.state = 'failed'"
-    " AND o.error_code = %(workvm_failed)s AND o.finished_at >= %(start_since)s AND {operations}"
+    f" AND o.error_code = '{WORKVM_START_FAILED}' AND o.finished_at >= %(start_since)s AND {{operations}}"
     ") failed GROUP BY device_id ORDER BY device_id"
 )
 """SQL of the start failures per device in the window (the partial indexes of migration
-`20261211210149_device_start_failures`): one per session - a session whose start failed and whose work VM requests
-failed too, or that asked for a work VM several times, counts once (`UNION` of device and session), since the runner
-answers `workvm_unavailable` also while work VMs are not enabled or not ready and the session asks again later."""
+`20261211210149_device_start_failures`, whose predicates are written as the same constants, so the planner uses them
+in every plan mode): one per session - a session whose start failed and whose work VM requests failed too, or that
+asked for a work VM several times, counts once (`UNION` of device and session), since the runner answers
+`workvm_unavailable` also while work VMs are not enabled or not ready and the session asks again later."""
+PRESENT = "{column} IN (SELECT d.id FROM hub.device d WHERE d.state <> 'removed')"
+"""The restriction of the textfile's count to devices that are not removed (their series ends with the removal)."""
 
 
 def params(now: datetime) -> dict[str, Any]:
@@ -62,16 +65,17 @@ def params(now: datetime) -> dict[str, Any]:
     return {
         "start_causes": list(START_CAUSES),
         "start_since": now - timedelta(seconds=START_WINDOW_SECONDS),
-        "workvm_failed": WORKVM_START_FAILED,
     }
 
 
 def failures(connection: Connection, now: datetime, devices: Collection[str] | None = None) -> dict[str, int]:
     """The devices with at least one start failure in the window and their counts, by device ID: of `devices` (the
-    candidates of a placement), or of every device (the textfile)."""
+    candidates of a placement), or of every device that is not removed (the textfile)."""
     found = params(now)
     if devices is None:
-        query = FAILURES_SQL.format(sessions="TRUE", operations="TRUE")
+        query = FAILURES_SQL.format(
+            sessions=PRESENT.format(column="f.device_id"), operations=PRESENT.format(column="o.device_id")
+        )
     else:
         if not devices:
             return {}
