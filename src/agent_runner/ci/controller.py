@@ -1498,11 +1498,12 @@ class Controller:
         """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
         definition; a superseded head's open checks, and its aggregate while one was open, become `error` with `note`
         ("superseded by a newer head" or by a changed definition of the base). A superseded head whose checks had all
-        ended gets its final aggregate when GitHub had not taken it yet; one whose light checks never ran (`unstarted`)
-        had no final aggregate, so it gets `error` with `note` as well. Each of these statuses carries the head's digest
-        (`definition.stamped`)."""
+        ended gets its final aggregate when GitHub had not taken it yet; one whose checks all passed but whose light
+        checks never ran (`unstarted`) had no final aggregate - it is `pending` - so it gets `error` with `note` as
+        well, while a `failure` or `error` of its ended checks stays its final word. Each of these statuses carries the
+        head's digest (`definition.stamped`)."""
         repository = head.repository
-        superseded = reason == "superseded" and (not head.done or bool(head.unstarted()))
+        superseded = reason == "superseded" and (not head.done or head.summary()[0] == "pending")
         last = ("error", note) if superseded else head.summary()
         for run in head.runs:
             if run.state in FINAL:

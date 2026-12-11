@@ -1025,6 +1025,27 @@ def test_a_superseded_head_whose_light_checks_never_ran_ends_its_aggregate(tmp_p
     assert old[-1][1].endswith("superseded by a newer head")
 
 
+def test_a_superseded_head_keeps_the_failure_of_its_heavy_check_while_its_light_checks_never_ran(
+    tmp_path: Path,
+) -> None:
+    """Review 1 of #925: a command runs only `suite` on a draft without the label `ci`, and it fails; `agent/ci` is
+    `failure`, a final word. When a newer head supersedes the head, that `failure` stays - it is not overwritten with
+    `error`, although the light check `lint` never ran."""
+    control, link, github, _clock, _logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    link.finish("ck-000000000001", "failed")
+    _tick(control, poll=False)
+    assert _aggregates(github)[-1][0] == "failure"
+    github.open = [Pull(7, NEW, "develop", draft=True)]
+    _tick(control)
+    old = [state for sha, context, state, _text, _url in github.statuses if sha == SHA and context == "agent/ci"]
+    assert old[-1] == "failure"
+    assert "error" not in old
+
+
 def test_a_newer_head_cancels_the_checks_of_the_older_one_at_once(tmp_path: Path) -> None:
     control, link, github, _clock, _logs, orders = _mixed(tmp_path)
     github.open = [Pull(7, SHA, "develop")]

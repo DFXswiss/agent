@@ -58,12 +58,12 @@ added what the first reading missed (the `additions-*` files):
 
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
-| high | 138 | 10 | 4 | 152 |
-| medium | 197 | 22 | 13 | 232 |
+| high | 142 | 10 | 4 | 156 |
+| medium | 198 | 22 | 13 | 233 |
 | low | 91 | 22 | 78 | 191 |
-| total | 426 | 54 | 95 | 575 |
+| total | 431 | 54 | 95 | 580 |
 
-575 items in 794 modules; 330 modules decide nothing (their line in the module table names why).
+580 items in 794 modules; 330 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -750,6 +750,7 @@ covers that.
 | sessions, subagents, prompts and operations | [sessions.md](runner-logic-inventory/sessions.md) | 64 |
 | VMs, Macs, screens and host | [vm-host.md](runner-logic-inventory/vm-host.md) | 57 |
 | work VMs | [workvm.md](runner-logic-inventory/workvm.md) | 45 |
+| additions for the CI start rule (#889, #895, #900) | [additions-ci-start-rule.md](runner-logic-inventory/additions-ci-start-rule.md) | 5 |
 | additions for device code develop changed up to ffdd2a3 | [additions-develop-2.md](runner-logic-inventory/additions-develop-2.md) | 6 |
 | additions for device code develop changed up to ceded4c | [additions-develop-3.md](runner-logic-inventory/additions-develop-3.md) | 5 |
 | additions for device code develop changed up to 20cb08e | [additions-develop-4.md](runner-logic-inventory/additions-develop-4.md) | 1 |
