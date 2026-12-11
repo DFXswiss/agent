@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/config.response.json",
   "title": "GET /v1/config response",
-  "description": "Body of a successful response to GET /v1/config (03-api.md section 4.1).",
+  "description": "Body of a successful response to GET /v1/config (03-api.md section 4.1). features: the feature switches of the hub's environment (ADR-906 section 11); absent from a hub before the switches.",
   "type": "object",
   "properties": {
     "rp_id": {
@@ -149,6 +149,19 @@
       },
       "required": [
         "platform"
+      ],
+      "additionalProperties": false
+    },
+    "features": {
+      "type": "object",
+      "description": "the feature switches of the hub's environment (ADR-906 section 11, contracts/changes/WM-01.md): the web client and the agent tool read them here and hold none of their own (the tool with its signed request, inside a session through the relay); absent from an older hub, which has none of these features",
+      "properties": {
+        "work_management": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "work_management"
       ],
       "additionalProperties": false
     }

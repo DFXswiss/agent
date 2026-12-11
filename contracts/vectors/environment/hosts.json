@@ -1,0 +1,85 @@
+{
+  "about": "The environment of a hub by the host of its public URL (ADR-758 section 1; ADR-871 section 6; ADR-906 section 11): dev-<service>.<zone> is dev, stg-<service>.<zone> is stg, any other DNS name with a zone is prd, and a host that is no such name (localhost, an address, no URL) belongs to none of the three. environment is null there: agent_runner.github.approval_policy.environment_of answers None (the approval gate runs nowhere outside the three environments) and agent_hub.features.environment_of answers local (a product feature needs a defined value). Hand-maintained data, no generator; both implementations are tested against every case.",
+  "cases": [
+    {
+      "name": "dev host",
+      "url": "https://dev-agent.example.org",
+      "environment": "dev"
+    },
+    {
+      "name": "dev host with port and path",
+      "url": "https://dev-agent.example.org:8443/x",
+      "environment": "dev"
+    },
+    {
+      "name": "stg host",
+      "url": "https://stg-agent.example.org",
+      "environment": "stg"
+    },
+    {
+      "name": "production host",
+      "url": "https://agent.example.org",
+      "environment": "prd"
+    },
+    {
+      "name": "upper case host",
+      "url": "https://DEV-Agent.Example.org",
+      "environment": "dev"
+    },
+    {
+      "name": "prefix without the dash",
+      "url": "https://dev.example.org",
+      "environment": "prd"
+    },
+    {
+      "name": "prefix in a later label",
+      "url": "https://agent.dev-zone.example.org",
+      "environment": "prd"
+    },
+    {
+      "name": "prefix inside the first label",
+      "url": "https://my-dev-agent.example.org",
+      "environment": "prd"
+    },
+    {
+      "name": "another prefix",
+      "url": "https://prd-agent.example.org",
+      "environment": "prd"
+    },
+    {
+      "name": "localhost",
+      "url": "http://localhost:8788",
+      "environment": null
+    },
+    {
+      "name": "single label with the prefix",
+      "url": "http://dev-agent",
+      "environment": null
+    },
+    {
+      "name": "IPv4 address",
+      "url": "http://127.0.0.1:8788",
+      "environment": null
+    },
+    {
+      "name": "IPv6 address",
+      "url": "http://[::1]:8788",
+      "environment": null
+    },
+    {
+      "name": "no host",
+      "url": "not a url",
+      "environment": null
+    },
+    {
+      "name": "empty",
+      "url": "",
+      "environment": null
+    },
+    {
+      "name": "no URL",
+      "url": null,
+      "environment": null
+    }
+  ]
+}
