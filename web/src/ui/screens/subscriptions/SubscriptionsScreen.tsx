@@ -8,7 +8,7 @@
 //   müssen nach oben."), the course of "net x% free" over time (`FreeChart`, ADR-091 section 3c: one line per
 //   category and provider, with the preview, ADR-091 section 3d) and the token use per hour as bars over the range of
 //   its switch (`HoursChart`, SUB-HOURS). Below them only the subscriptions that offer a login or a check (at most
-//   ten), and the list itself closed behind one line "Show subscriptions (n)" (`?list=1` opens it: at most ten
+//   three), and the list itself closed behind one line "Show subscriptions (n)" (`?list=1` opens it: at most ten
 //   subscriptions, the least free first – the hub's order –, one line each, `OverviewRow`: name, usable or not, the
 //   share left as a bar, the time to its reset – and the way to the full list). `?charts=1` of older links is ignored.
 // - `/subscriptions/all` (`SubscriptionsAllScreen`), the full list in the shell of every full list (`FullListPage`
@@ -74,6 +74,9 @@ import '../../../core/i18n/lazy/subscription-login';
 
 const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
 const LINK = 'inline-flex min-h-11 items-center self-start text-blue-800 underline';
+/** The most subscriptions that need an action standing in the open below the charts: the page stays within its
+ *  height (ADR-796 C2, section 8); further ones are in the closed list, the hub's order. */
+const ACTING_LIMIT = 3;
 /** The key of the switch "Fable" in the address. */
 const FABLE_KEY = 'fable';
 
@@ -269,8 +272,8 @@ function Figures({
 }
 
 /** The subscriptions of the landing page below the charts (owner, 2026-12-11: "irgendwelche Listen, die kannst du
- *  verstecken"): only those that offer their owner a login or a check, at most ten, in the open – so the one action is
- *  never hidden –, then the ten least free of the others behind one closed line "Show subscriptions (n)" ("Show the
+ *  verstecken"): only those that offer their owner a login or a check, at most three, in the open – so the action is
+ *  not hunted for; the figure "Action needed" counts them all –, then the ten least free of the others behind one closed line "Show subscriptions (n)" ("Show the
  *  other subscriptions (n)" below the ones that need an action; `?list=1` opens it), and the way to the full list in
  *  sight. */
 function Rows({
@@ -291,8 +294,12 @@ function Rows({
   );
   // the rows with a button "Log in now" or "Check now" (`rowAction`) and the others, each in the hub's order: a row is
   // shown once on the page (ADR-796 section 1)
-  const acting = useMemo(() => items.filter((item) => rowAction(item.entry.row) !== null), [items]);
-  const others = useMemo(() => items.filter((item) => rowAction(item.entry.row) === null), [items]);
+  // at most `ACTING_LIMIT` in the open below the two charts (ADR-796 C2), the rest of them with the others
+  const acting = useMemo(
+    () => items.filter((item) => rowAction(item.entry.row) !== null).slice(0, ACTING_LIMIT),
+    [items],
+  );
+  const others = useMemo(() => items.filter((item) => !acting.includes(item)), [items, acting]);
   const all = `/subscriptions/all${fable ? `?${FABLE_KEY}=1` : ''}`;
   const shown = formatNumber(others.length, locale);
   return (

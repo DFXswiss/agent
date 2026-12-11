@@ -72,7 +72,8 @@ request for more. For a change of the web client each of these is a defect:
 - Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"
   control and its count, an active filter that is not a removable chip, no "Reset" while a filter is active (C5).
 - Detail is open by default (charts, explanations, per-item breakdowns), or a deep link that worked before no longer
-  opens its target (C6).
+  opens its target (C6). Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`)
+  the two charts stand open at the top and the list is closed instead (ADR-796 section 8); that is no defect.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead

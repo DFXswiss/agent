@@ -331,9 +331,11 @@ For this page only, therefore:
 2. The list of the ten least free subscriptions is closed behind one line "Show subscriptions (n)" (a disclosure,
    C6; its open state in the address, `?list=1`). The way to the full list `/subscriptions/all` ("Show all {n}", or
    the link to the categories and details for ten and fewer) stays in sight. The full list does not change.
-3. A subscription that offers its owner a login or a check (the button of its row) is never hidden: when there are
-   some, they stand in the open below the charts (at most ten, C3, the hub's order), and the closed line then reads
-   "Show the other subscriptions (n)" and holds the others, so no row is shown twice.
+3. A subscription that offers its owner a login or a check (the button of its row) is not hunted for: when there
+   are some, the first three of them in the hub's order stand in the open below the charts, and the closed line then
+   reads "Show the other subscriptions (n)" and holds the others (a fourth one that needs an action among them), so
+   no row is shown twice. The figure "Action needed" counts every one. Three, not ten: the two open charts take most
+   of the height of C2, and a row is about 60 px on a desktop and 170 px on a phone.
 4. `?charts=1`, the address of the opened charts since section 5, is no longer read and nothing replaces it: the
    charts are always open, so an older link shows the page as it is.
 

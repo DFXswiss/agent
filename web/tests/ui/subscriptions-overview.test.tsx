@@ -371,6 +371,42 @@ describe('My subscriptions: the landing page', () => {
     expect(within(flow).getByRole('heading', { level: 2 })).toHaveTextContent('Night');
   });
 
+  it('shows at most three that need an action in the open, the further ones in the closed list', async () => {
+    const t = await world();
+    const numbers = [1, 2, 3, 4, 5];
+    t.client.on(LIST, () => ({ subscriptions: numbers.map((n) => item(n)) }));
+    // five further subscriptions without a token: each offers "Log in now"
+    for (const n of numbers) {
+      const record = await storedRecord(
+        t,
+        KIND,
+        { kind: 'setup_token', email: null, name: `Out ${n}`, use: POOL },
+        { id: id(n) },
+      );
+      t.client.on(`GET /v1/subscriptions/${id(n)}`, () => ({ owner_id: t.me.id, primary: false, record }));
+    }
+    const subs = numbers.map((n) => sub(id(n)));
+    t.client.on(SUMMARY, () =>
+      answer(
+        NOW,
+        variant(NOW, subs, {
+          sections: [section('workspace', numbers.map((n) => part(id(n), null, 'unmeasured')), { counted: 5, usable: 0 })],
+        }),
+      ),
+    );
+    const { router } = mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.acting');
+    const open = keys('subscriptions.acting.list');
+    expect(open).toHaveLength(3);
+    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (2)');
+    fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
+    expect(address(router)).toBe('/subscriptions?list=1');
+    const closed = keys();
+    expect(closed).toHaveLength(2);
+    expect(new Set([...open, ...closed])).toEqual(new Set(numbers.map(id)));
+    for (const key of closed) expect(within(row(key!)).getByTestId('subscriptions.row.login')).toBeInTheDocument();
+  });
+
   it('has neither usable ones nor a total without a category of DFX Workspace', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
