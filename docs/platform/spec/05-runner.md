@@ -4394,7 +4394,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      without its ID or with another state, `no_runtime`); the row's pairing `active` goes on to the hand-over. When the
      hub named a live pairing that is not the row read before, the row is read again first: a registration whose answer
      came meanwhile writes it only then. Each such text is logged once settled (`not_connected`, `not_approved`,
-     `first_message`, with `reason=`). A session waiting in its terminal (`prompt_delivering` without an open prompt of
+     `first_message`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
+     as its owed text, without that line). A session waiting in its terminal (`prompt_delivering` without an open prompt of
      the runner's queue, KONZEPT E-56: it started without a prompt) → `texts.FIRST_MESSAGE` at once (reason
      `waiting_in_terminal`; `/status` the same): its orchestrator cannot be connected before it runs (§17.1, the hub's
      `not_running`) and only a prompt of the web client makes it run; one whose first prompt is open is `held` with the
