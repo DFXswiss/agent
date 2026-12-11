@@ -221,9 +221,10 @@ def executor_client(session: StringSession, api_id: int, api_hash: str) -> Teleg
 SIGN_IN_OPTIONS: Mapping[str, Any] = {**CLIENT_OPTIONS, "request_retries": 1}
 """The options of the sign-in client: the executor's, with one more attempt of a request - at the code request
 (`auth.sendCode`) the library moves to the data centre Telegram names (`PHONE_MIGRATE_<dc>` for a number registered at
-another one) and asks for the code there again, which it does only within a request's attempts. A move at the code or
-the password step is not followed to a result: the code belongs to the data centre that sent it, so the sign-in ends
-with the refusal of a wrong or expired code and the owner starts it again."""
+another one) and asks for the code there again, which it does only within a request's attempts. A later move is not
+followed to a result (the code and the password check belong to the data centre that started them): at the code step
+the sign-in ends with the refusal of a wrong or expired code, at the password step with the refusal of a wrong
+password; in both cases the owner starts the sign-in again."""
 
 
 def new_client(session: StringSession, api_id: int, api_hash: str) -> TelegramClient:
