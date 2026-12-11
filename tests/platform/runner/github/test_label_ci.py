@@ -209,6 +209,13 @@ def test_a_path_is_read_as_the_http_client_sends_it(path: str) -> None:
     assert label_names.normal_path(path) == httpx.Request("POST", f"https://api.github.com{path}").url.path.rstrip("/")
 
 
+def test_escapes_are_decoded_up_to_three_times() -> None:
+    """A path that needs three decodes is read in full; a fourth level stays as it is (no server decodes that deep)."""
+    assert label_names.normal_path("/repos/o/r/%252569ssues/5") == "/repos/o/r/issues/5"
+    assert label_names.normal_path("/repos/o/r/%25252569ssues/5") == "/repos/o/r/%69ssues/5"
+    assert label_names.adds_ci("PATCH", "/repos/octo-org/hello/%252569ssues/5", {"labels": ["ci"]})
+
+
 def test_other_labels_removals_and_reads_are_not_named() -> None:
     passing: list[tuple[str, str, object]] = [
         ("POST", f"/repos/{REPO}/issues", {"title": "T", "labels": list(OTHERS)}),
