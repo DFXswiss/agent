@@ -253,8 +253,8 @@ def test_a_download_that_fails_for_now_then_for_good_logs_its_not_fetched_settle
         assert rig.bot.replies == [{"message_id": 1, "allow_sending_without_reply": True}]
         settled = [line for line in rig.env.log().splitlines() if "not_fetched owner=" in line]
         assert len(settled) == 1
-        assert settled[0].startswith(f"runner.telegram not_fetched owner={ALICE} update_id=1 session_id={MAIN}")
-        assert " reason=download_" in settled[0]
+        prefix = f"runner.telegram not_fetched owner={ALICE} update_id=1 session_id={MAIN}"
+        assert settled == [f"{prefix} attempts=2 reason=download_invalid"]  # a `404` is of the kind `invalid`
 
     run(store_dsn, monkeypatch, body)
 
@@ -293,7 +293,11 @@ def test_exactly_the_bounds_are_transcribed(store_dsn: str, monkeypatch: pytest.
     ],
 )  # fmt: skip
 def test_a_voice_message_telegram_will_not_give_gets_its_text(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, scripted: dict[str, list[Any]], text: str | None
+    store_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    scripted: dict[str, list[Any]],
+    text: str | None,
 ) -> None:
     """Larger than Telegram's bound by `getFile`'s size, by the download's `Content-Length` (refused before its body),
     by the cap that counts a body without a length as it arrives, or by Telegram's own refusal: "too large"; any other
@@ -320,8 +324,28 @@ def test_a_voice_message_telegram_will_not_give_gets_its_text(
         assert rig.bot.sent == [(CHAT, text)]
         assert delivery.env.voices == []
         assert (await updates(rig))[1] == (store.ANSWERED, 1, None)  # the pass, counted before its download
+        # the settle is logged with the download's reason
+        word = "answered" if text == texts.FILE_TOO_LARGE else "not_fetched"
+        reason = DOWNLOAD_REASONS[request.node.callspec.id]
+        assert f"{word} owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason={reason}\n" in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
+
+
+DOWNLOAD_REASONS = {
+    "get_file_size": "download_too_large",
+    "download_length": "download_too_large",
+    "download_cap": "download_too_large",
+    "too_big": "download_too_large",
+    "wrong_file": "download_bad_request",
+    "download_refused": "download_bad_request",
+    "download_gone": "download_invalid",
+    "file_gone": "download_invalid",
+    "ok_false_404": "download_invalid",
+    "no_file_path": "download_file_unavailable",
+}
+"""The reason of each settle of a download that failed for good (`test_a_voice_message_telegram_will_not_give_...`):
+the kind of Telegram's answer (a `404` is `invalid`), or a file too large or unavailable."""
 
 
 @pytest.mark.parametrize("failure", ["unreachable", "timeout", "server", "rate_limited"])

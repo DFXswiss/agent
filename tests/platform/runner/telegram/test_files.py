@@ -155,7 +155,14 @@ def test_an_album_reaches_the_orchestrator_as_one_prompt_per_file_that_names_it(
     ids=["named_size", "photo_sizes", "get_file_size", "download_length", "too_big", "not_found", "no_path"],
 )
 def test_an_oversize_or_unfetchable_file_gets_its_text_and_nothing_is_handed_over(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, update: Any, scripted: dict[str, Any], *, text: str, downloads: int
+    store_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    update: Any,
+    scripted: dict[str, Any],
+    *,
+    text: str,
+    downloads: int,
 ) -> None:
     """A file over Telegram's download bound (20 MB) - by the size the message names (before anything is downloaded),
     by `getFile`'s size, by the download's length or by Telegram's own refusal - gets the "too large" text of a file;
@@ -175,8 +182,24 @@ def test_an_oversize_or_unfetchable_file_gets_its_text_and_nothing_is_handed_ove
         assert "voice_download_failed" not in rig.env.log()  # a file's failed download is named as one
         if text == texts.ATTACHMENT_NOT_FETCHED:
             assert "file_download_failed owner=" in rig.env.log()
+        # the settle is logged with its reason: by what the message names, else the download's
+        word = "answered" if text == texts.ATTACHMENT_TOO_LARGE else "not_fetched"
+        reason = FILE_REASONS[request.node.callspec.id]
+        assert f"{word} owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason={reason}\n" in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
+
+
+FILE_REASONS = {
+    "named_size": "too_long_or_large",
+    "photo_sizes": "too_long_or_large",
+    "get_file_size": "download_too_large",
+    "download_length": "download_too_large",
+    "too_big": "download_too_large",
+    "not_found": "download_invalid",
+    "no_path": "download_file_unavailable",
+}
+"""The reason of each settle of `test_an_oversize_or_unfetchable_file_gets_its_text_and_nothing_is_handed_over`."""
 
 
 def test_a_file_of_an_account_that_is_not_linked_is_refused_without_a_download(

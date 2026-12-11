@@ -132,11 +132,12 @@ offers it again):
   (`Verdict.message_id`), so a text that comes minutes late is never taken for the answer to a later one.
 - every hold of a prompt, a voice message or a file is logged with its reason and pass (`held ... attempt=N
   reason=...`; also a pass inside a voice wait, `voice_wait`, and a keep for the bot's pause, `bot_paused`), and so
-  is a settle with a fixed text after it waited or was refused (`not_delivered`, `not_fetched`, `not_running` or
-  `answered ... reason=...`; "may not have arrived" logs `uncertain` with the same fields): the reasons are fixed
-  words, the session's state and the guest's checked codes (production 2026-12-11: texts were held for minutes and
-  ended "not delivered" without a line). Settled means its text was sent, or given up after a failure that
-  `send_fixed` logged.
+  is a settle with a fixed text after it waited, was refused or could not be handed over (`not_delivered`,
+  `not_fetched`, `not_running` or `answered ... reason=...`; "may not have arrived" logs `uncertain` with the same
+  fields; the other files of an album answered once log `answered` without a text): the reasons are fixed words,
+  the session's state and the guest's checked codes (production 2026-12-11: texts were held for minutes and ended
+  "not delivered" without a line). Settled means its text was sent, or given up after a failure that `send_fixed`
+  logged.
 
 The text of an update is never stored or logged; the rows hold IDs and states only.
 """
@@ -659,7 +660,8 @@ async def _answer(item: _Item, text: str, *, owed: str | None = None) -> bool:
 async def _final(item: _Item, text: str, reason: str | None = None) -> bool:
     """Settle an update with a fixed text, or with "may not have arrived" once any hand-over of it had an unknown
     outcome (`item.unknown`): never a text that says it was not delivered for one that may have arrived. With `reason`
-    (a prompt settled after it waited or was refused) the settle is logged (`_settled_line`, `_uncertain`)."""
+    (an update settled after it waited, was refused or could not be handed over) the settle is logged
+    (`_settled_line`, `_uncertain`)."""
     if item.unknown:
         return await _uncertain(item, reason)
     settled = await _answer(item, text)
@@ -1150,9 +1152,10 @@ def _outcome(text: str) -> str:
 
 
 def _settled_line(item: _Item, outcome: str, reason: str) -> None:
-    """The log line of a prompt, a voice message or a file settled with a fixed text after it waited or was refused;
-    written once the update is settled - its text sent, or given up after a failure `send_fixed` logged
-    (`fixed_text_failed`) - never while the bot's pause keeps it."""
+    """The log line of a prompt, a voice message or a file settled with a fixed text after it waited, was refused or
+    could not be handed over (the other files of an album answered once: without a text); written once the update is
+    settled - its text sent, or given up after a failure `send_fixed` logged (`fixed_text_failed`) - never while the
+    bot's pause keeps it."""
     log_line(
         item.context,
         f"{outcome} owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
