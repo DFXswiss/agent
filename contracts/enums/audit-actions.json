@@ -1374,6 +1374,10 @@
       "group": "credential"
     },
     {
+      "action": "vault.web_request",
+      "group": "credential"
+    },
+    {
       "action": "read.vault.items",
       "group": "read"
     },

@@ -1502,6 +1502,10 @@ covers that.
 | `src/agent_runner/terminal/attached.py` | AR-05, SE-27, SE-33 |
 | `src/agent_runner/terminal/requests.py` | SE-14, SE-39 |
 | `src/agent_runner/threads.py` | VM-57 |
+| `src/agent_runner/vaultuse/__init__.py` | none - package docstring only |
+| `src/agent_runner/vaultuse/executors.py` | none - carries out `web.request`; the hub decides the use of the item (`vault.use`, rule E-71), retries of GET/HEAD are the pipeline's transport |
+| `src/agent_runner/vaultuse/item.py` | none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on |
+| `src/agent_runner/vaultuse/web.py` | none - places the secret where the item's owner named it, masks the answer and keeps the device's own network out of reach (format, bound); `DEFAULT_TIMEOUT` transport, `MAX_TIMEOUT` bound |
 | `src/agent_runner/vm/__init__.py` | none - empty file |
 | `src/agent_runner/vm/capacity.py` | VM-01, VM-02, VM-03, VM-06 |
 | `src/agent_runner/vm/cli.py` | VM-30 |

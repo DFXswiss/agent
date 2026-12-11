@@ -2990,6 +2990,25 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["tool"],
     },
+    "vault.web_request": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "scope": [{"type": "string", "enum": ["cred", "wg", "org"]}],
+            "method": [{"type": "string", "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]}],
+            "host": [{"type": "string", "pattern": "^[a-z0-9.-]{0,253}$"}],
+            "status": [{"type": "integer", "minimum": 100, "maximum": 999}, {"type": "null"}],
+            "bytes": [{"type": "integer", "minimum": 0, "maximum": 1048576}],
+            "result": [
+                {
+                    "type": "string",
+                    "enum": ["ok", "params_invalid", "rights_denied", "not_found", "upstream_error", "timeout"],
+                }
+            ],
+        },
+        "required": ["operation_id", "scope", "method", "host", "status", "bytes", "result"],
+    },
     "read.vault.items": {"properties": {}, "required": []},
     "read.vault.item": {"properties": {}, "required": []},
 }

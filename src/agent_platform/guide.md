@@ -972,7 +972,7 @@ while its owner has access to that workgroup. `mailbox list` names a hub mirror 
 sealed one (`mirror`); the sealed one decides. `mailbox check` and `mail.find` below sign in on a platform device;
 rule E-62 (ADR-538) moves them to the central executor of the platform, never a runner device.
 
-**Agent vault** (ADR-101, ADR-904 stage S1a)
+**Agent vault** (ADR-101, ADR-904 stages S1a and S1b)
 
 ```sh
 agent-platform vault list                                        # your personal collection; --wg <wg_id> / --org <org_id>
@@ -985,14 +985,22 @@ agent-platform vault revoke --id <item_id>                       # at once: no s
 The vault keeps secrets that sessions use without seeing them: an item is sealed on this computer under the key of
 its collection - your personal one (only you read it), a workgroup's (its members) or an organization's - and the hub
 sees only ciphertext, kind, version, expiry, policy and revocation. The fields come as one JSON object on stdin, for
-example `{"key": "..."}` for `api_key` or `{"username": "...", "password": "..."}` for `login`; no command prints
-them. A personal item is used only by your own tasks in workgroups you release it to (`policy --wg`), and only in
+example `{"key": "...", "url": "https://api.example.com"}` for `api_key` or `{"username": "...", "password": "...",
+"url": "https://app.example.com"}` for `login`; no command prints them. `url` names the origin (scheme, host, port)
+the item may be sent to - a web request goes nowhere else, and an item without `url` is never sent. An `api_key` may
+also name where its key goes: `header` (with an optional `prefix`, default `Bearer ` for `Authorization`) and/or
+`query` (a query parameter); without either it goes as `Authorization: Bearer`. A session never chooses another
+place. A personal item is used only by your own tasks in workgroups you release it to (`policy --wg`), and only in
 workgroups of your private organization - private, created by you, no other user a member - in which you are the
 only member with write access and that has no write release to support (ADR-904 decision 13): the hub refuses a
 workgroup of a team organization, and any other member of the organization ends the use. `credentials rotate`
 seals your personal items again under the newest key - after its own rotation, and also when nothing is owed, for
-items another client's rotation (the browser) left under an older key (`vault_resealed`, also 0). Stage S1a stores and governs
-items; the tools that use them (web requests, test and work VM environments, SSH) come in later stages.
+items another client's rotation (the browser) left under an older key (`vault_resealed`, also 0). The first tool that
+uses an item is the operation `web.request` (ADR-904 stage S1b): a session names the item by its ID
+(`request_operation {type: "web.request", params: {item, url, method?, place?, headers?, body?, timeout_seconds?}}`)
+and the executing device sends one HTTPS request with the secret in place; the answer comes back with every
+occurrence of the secret replaced by `[hidden]`. The policy must name the tool `web_request`. Test and work VM
+environments and SSH come in later stages.
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The

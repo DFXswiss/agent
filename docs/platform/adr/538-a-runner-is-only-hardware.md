@@ -165,7 +165,8 @@ sentence names devices of an organization itself, that sentence holds.
   outcome with the acting person's identity and reports it. The hub's `POST /v1/device/pr-outcomes` (03-api.md §6.1)
   accepts today only items of sessions that ran on the reporting device; with P1 it also accepts a device named in a
   central certificate for sessions on platform devices, with the session's workgroup checked as today.
-- The hub routes every operation type whose execution needs a credential (`github.*`, `mail.find`, `dfx.debug`) and
+- The hub routes every operation type whose execution needs a credential (`github.*`, `mail.find`, `dfx.debug`, and
+  `web.request` of ADR-904 S1b) and
   every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
   `github.pull_status`, and `vnc.open` of `kind` `login`, ADR-106) to a central executor - for sessions on platform devices; devices of an organization are the
   recorded exception of section 6 until D-538-1. Registration, rights and dedupe at the hub do not change.

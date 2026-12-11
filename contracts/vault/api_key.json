@@ -40,6 +40,19 @@
         },
         "url": {
           "type": "string",
+          "description": "the address the key may be sent to: a web request (web.request) goes only to its origin",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "query": {
+          "type": "string",
+          "description": "the query parameter the key goes in (ADR-904 S1b); with header as well, the session chooses between the two",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "prefix": {
+          "type": "string",
+          "description": "the text before the key in its header (ADR-904 S1b; default 'Bearer ' for Authorization, else none)",
           "minLength": 1,
           "maxLength": 16384
         }
