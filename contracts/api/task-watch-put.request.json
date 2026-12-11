@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-watch-put.request.json",
+  "title": "PUT /v1/tasks/{task}/watch request",
+  "description": "Body of PUT /v1/tasks/{task}/watch (ADR-906 section 9): empty; the caller watches the task.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

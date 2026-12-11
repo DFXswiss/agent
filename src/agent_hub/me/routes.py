@@ -17,7 +17,12 @@
   access kind; `auto` allows every listed model) and `locale` (02-data-model.md section 2.1); optionally `fallback`
   `{own_to_dfx, operator_to_platform}` (ADR-081 section 1, KOR-50), without it the stored fallback settings stay. The
   settings of `GET /v1/me` and the answer of the PUT always carry `fallback` (defaults false/true). A changed
-  fallback sends `reconcile {}` to the devices running the user's live sessions after the commit.
+  fallback sends `reconcile {}` to the devices running the user's live sessions after the commit. While the feature
+  `work_management` is on (ADR-906 sections 9 and 11), the settings also carry `work_notifications`, the person's
+  preference per notification kind of work management (a key per kind, true unless switched off), and the PUT takes
+  it optionally: the named keys are set, the others stay; a key the hub does not know, an empty object and the field
+  itself while the feature is off are `400 request_invalid` at `/work_notifications`
+  (`agent_hub.notifications.preferences`). A changed key is part of the audit row (`notify_<key>`).
 The read log of the GETs is written by the pipeline (`read_resource`).
 """
 
@@ -26,11 +31,11 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
 import psycopg
 import psycopg.errors
-from pydantic import model_validator
+from pydantic import Field, StringConstraints, model_validator
 
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.agents.notify import account_change
@@ -42,12 +47,14 @@ from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.features import Switches
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.models import occasions
 from agent_hub.models.allowed import check
+from agent_hub.notifications import preferences
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.push.store import unread as unread_count
 from agent_hub.sessions.effects import Effects
@@ -78,16 +85,25 @@ class Fallback(Strict):
     operator_to_platform: bool
 
 
+PreferenceKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+PREFERENCES_MAX = 64
+"""The most preference keys one request names."""
+
+
 class Settings(Strict):
     model_access: Literal["auto", "subscription", "api_key", "platform"]
     model_id: ModelId | None
     locale: Literal["de", "en"]
     fallback: Fallback | None = None
+    work_notifications: dict[PreferenceKey, bool] | None = Field(default=None, max_length=PREFERENCES_MAX)
+    """The person's notification preferences per kind of work management (ADR-906 section 9): the named keys are
+    set, the others stay (`agent_hub.notifications.preferences`)."""
 
     @model_validator(mode="after")
-    def _fallback_not_null(self) -> Settings:
-        if "fallback" in self.model_fields_set and self.fallback is None:
-            raise ValueError("fallback is an object when given")
+    def _objects_not_null(self) -> Settings:
+        for name in ("fallback", preferences.FIELD):
+            if name in self.model_fields_set and getattr(self, name) is None:
+                raise ValueError(f"{name} is an object when given")
         return self
 
 
@@ -95,13 +111,17 @@ def _user(principal: Principal) -> uuid.UUID:
     return cast(uuid.UUID, principal.principal_id)
 
 
-def settings_body(row: tuple[Any, ...]) -> dict[str, Any]:
-    return {
+def settings_body(row: tuple[Any, ...], switches: Switches) -> dict[str, Any]:
+    """The settings of an answer from `(model_access, model_id, locale, the two fallbacks, work_notifications)`;
+    `work_notifications` only while a feature with a notification kind is on (ADR-906 sections 9 and 11)."""
+    body = {
         "model_access": row[0],
         "model_id": row[1],
         "locale": row[2],
         "fallback": {"own_to_dfx": row[3], "operator_to_platform": row[4]},
     }
+    notified = preferences.answered(row[5], switches)
+    return body if notified is None else {**body, preferences.FIELD: notified}
 
 
 def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
@@ -111,7 +131,8 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         identity = connection.execute(
             "SELECT i.kem_pub, i.sig_pub, COALESCE(s.model_access, 'auto'), s.model_id, COALESCE(s.locale, 'en'),"
-            " COALESCE(s.fallback_own_to_dfx, false), COALESCE(s.fallback_operator_to_platform, true)"
+            " COALESCE(s.fallback_own_to_dfx, false), COALESCE(s.fallback_operator_to_platform, true),"
+            " s.work_notifications"
             " FROM hub.user_identity i LEFT JOIN hub.user_settings s ON s.user_id = i.user_id WHERE i.user_id = %s",
             (user_id,),
         ).fetchone()
@@ -138,7 +159,7 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
     return {
         "user_id": str(user_id),
         "identity": {"kem_pub": b64url_encode(bytes(identity[0])), "sig_pub": b64url_encode(bytes(identity[1]))},
-        "settings": settings_body(identity[2:]),
+        "settings": settings_body(identity[2:], context.config.features),
         "orgs": [
             {
                 "org_id": str(org_id),
@@ -280,6 +301,9 @@ def check_model(config: HubConfig, settings: Settings) -> None:
 
 def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) -> dict[str, Any]:
     check_model(context.config, settings)
+    features, notified = context.config.features, settings.work_notifications
+    if notified is not None:
+        preferences.check(notified, features)
     now = context.clock()
     fallback = settings.fallback
     own, operator = (None, None) if fallback is None else (fallback.own_to_dfx, fallback.operator_to_platform)
@@ -297,10 +321,14 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
             " model_id = EXCLUDED.model_id, locale = EXCLUDED.locale, updated_at = EXCLUDED.updated_at,"
             " fallback_own_to_dfx = COALESCE(%s, hub.user_settings.fallback_own_to_dfx),"
             " fallback_operator_to_platform = COALESCE(%s, hub.user_settings.fallback_operator_to_platform)"
-            " RETURNING model_access, model_id, locale, fallback_own_to_dfx, fallback_operator_to_platform",
+            " RETURNING model_access, model_id, locale, fallback_own_to_dfx, fallback_operator_to_platform,"
+            " work_notifications",
             (user_id, settings.model_access, settings.model_id, settings.locale, now, own, operator, own, operator),
         ).fetchone()
-        body = settings_body(cast(tuple[Any, ...], row))
+        stored = cast(tuple[Any, ...], row)
+        # the named notification preferences are set, the others stay; a changed one is part of the audit row
+        changed = {} if notified is None else preferences.store(connection, user_id, notified)
+        body = settings_body((*stored[:5], {**stored[5], **(notified or {})}), features)
         after = (body["fallback"]["own_to_dfx"], body["fallback"]["operator_to_platform"])
         former = (*DEFAULT_FALLBACK, DEFAULT_ACCESS, None) if before is None else tuple(before)
         if former != (*after, body["model_access"], body["model_id"]):
@@ -331,6 +359,7 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                     "model_id": body["model_id"],
                     "locale": body["locale"],
                     **body["fallback"],
+                    **{f"notify_{key}": value for key, value in changed.items()},
                 },
             ),
         )

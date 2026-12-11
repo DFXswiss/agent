@@ -1,0 +1,15 @@
+{
+  "model_access": "auto",
+  "model_id": null,
+  "locale": "de",
+  "fallback": {
+    "own_to_dfx": false,
+    "operator_to_platform": true
+  },
+  "work_notifications": {
+    "assigned": true,
+    "status": "off",
+    "changed": true,
+    "mentioned": true
+  }
+}

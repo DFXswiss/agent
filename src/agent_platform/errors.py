@@ -360,6 +360,27 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The task has as many links as the platform allows: remove one it no longer needs with "
         "`agent-platform task unlink --task <task_id> --link <link_id>`, then link again."
     ),
+    ("hub_refused", "watcher_limit"): (
+        "The task has as many watchers as the platform allows (200): nobody was added. A watcher who no longer needs "
+        "the task stops with `agent-platform task unwatch --task <task_id>`; then watch again."
+    ),
+    ("invalid_argument", "watcher_not_reader"): (
+        "Only a member who reads the task can watch it, and this one has no access to the task's workgroup; nothing "
+        "was changed. An admin gives the access with `agent-platform wg grant`."
+    ),
+    ("invalid_argument", "mention_event"): (
+        "`--event` must be a text of this task that you wrote yourself - a prompt or a whiteboard entry of the task "
+        "(the `event_id` that `agent-platform whiteboard add` answers); nobody was mentioned. To write the text now, "
+        "use `--text` instead."
+    ),
+    ("invalid_argument", "mention_arguments"): (
+        "`task mention` names one to twenty members and takes exactly one of `--event` (a text you wrote already) "
+        "and `--text` (a prompt to send now); nothing was sent."
+    ),
+    ("invalid_argument", "preference_unknown"): (
+        "`--set` takes `KEY=on` or `KEY=off` with a key that `agent-platform notifications settings` lists; nothing "
+        "was changed."
+    ),
     ("invalid_argument", "link_other_org"): (
         "The two tasks belong to different organizations, and a link joins two tasks of one organization only; "
         "nothing was changed."

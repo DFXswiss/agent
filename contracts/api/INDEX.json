@@ -3253,6 +3253,101 @@
       "owner": "ADR-715"
     },
     {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/watch",
+      "name": "task-watch-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-watch-put.request.json",
+      "response": "api/task-watch-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-16a"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/tasks/{task}/watch",
+      "name": "task-watch-delete",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-watch-delete.request.json",
+      "response": "api/task-watch-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-16a"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/watchers",
+      "name": "task-watchers",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-watchers.request.json",
+      "response": "api/task-watchers.response.json",
+      "read_resource": "task.watchers",
+      "streaming": false,
+      "owner": "WM-16a"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/watchers",
+      "name": "task-watchers-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-watchers-post.request.json",
+      "response": "api/task-watchers-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-16a"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/mentions",
+      "name": "task-mentions-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-mentions-post.request.json",
+      "response": "api/task-mentions-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-16a"
+    },
+    {
       "method": "GET",
       "path": "/v1/orgs/{org}/people/agents",
       "name": "people-agents",

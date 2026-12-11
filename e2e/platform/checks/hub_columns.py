@@ -72,6 +72,9 @@ CATEGORIES: dict[str, str] = {
     "modes": "Working modes (ADR-098): the names and catalogue versions of the modes of a task, on or off, who chose "
     "them, how (web, tool, sentence, inherited), the operation and the originating task, who changed them when and "
     "why; the driver state (step name, counters, times); the settings only sealed",
+    "watchers": "Watchers and mentions of a task (ADR-906 section 9): who watches which task since when and why "
+    "(by choice, as creator, assignee or mentioned person), who ended a watch when; who was named as mentioned in "
+    "which event of which task by whom and when; a person's notification preferences per kind (switches)",
 }
 
 # Content type → SQL types it may have.
@@ -285,6 +288,9 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   completed_by:code moved_at:time move_after_turn:time
 task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
 task_pin: tasks | id:uuid user_id:uuid task_id:uuid org_id:uuid pinned_at:time unpinned_at:time
+task_watcher: watchers | id:uuid task_id:uuid org_id:uuid user_id:uuid since:time source:code ended_at:time
+  ended_by:uuid
+task_mention: watchers | id:uuid org_id:uuid task_id:uuid event_id:uuid user_id:uuid by_id:uuid at:time
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
@@ -323,7 +329,7 @@ charge_daily: billing | org_id:uuid day:time wg_id:uuid device_id:uuid kind:code
 user_identity: auth | user_id:uuid@ids kem_pub:bytes@logs sig_pub:bytes@logs recovery_id:code created_at:time
   id_sig:bytes@logs id_invite_seq:number@logs
 user_settings: settings | user_id:uuid model_access:code model_id:code locale:code updated_at:time
-  fallback_own_to_dfx:flag fallback_operator_to_platform:flag
+  fallback_own_to_dfx:flag fallback_operator_to_platform:flag work_notifications:json@watchers
 vm: tasks | id:code device_id:uuid wg_id:uuid state:code golden_version:code cpus:number@metrics
   memory_mib:number@metrics disk_gib:number@metrics created_at:time state_at:time upgrade:json replaced_by:code
   switch_requested_at:time switch_requested_by:uuid

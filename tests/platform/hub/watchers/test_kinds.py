@@ -1,0 +1,251 @@
+"""U-HUB-watchers (ADR-906 section 9; work package WM-16a): the notification mechanism of work management - the
+registry through which a package adds a kind (`<area>/notification_kinds.py:KINDS`), the split of a row's reference
+into its `detail`, the rules of `agent_hub.notifications.work.notify`, and a person's preferences per kind in the
+settings (`GET /v1/me`, `PUT /v1/me/settings`)."""
+
+from __future__ import annotations
+
+import contextlib
+from typing import Any
+from uuid import UUID
+
+import pytest
+from psycopg_pool import ConnectionPool
+
+from agent_hub.app import create_app
+from agent_hub.config import HubConfig
+from agent_hub.features import WORK_MANAGEMENT
+from agent_hub.notifications import kinds, preferences, view, work
+from agent_hub.notifications.kinds import NotificationKind
+from agent_hub.registry import RegistryError
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import TaskRow
+from agent_hub.watchers import notification_kinds as watched
+from agent_hub.watchers.notification_kinds import KINDS, reference
+from tests.platform.hub.conftest import SWITCHED_OFF, FixedClock, start_hub, switched_off
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.watchers.support import capture, told
+from tests.platform.hub.whiteboards.support import Board
+
+BY = "01930011-0000-7000-8000-000000000011"
+EVENT = "01930021-0000-7000-8000-000000000021"
+SETTINGS: dict[str, Any] = {"model_access": "auto", "model_id": None, "locale": "en"}
+ALL_ON = {"assigned": True, "changed": True, "mentioned": True, "status": True}
+
+
+def _due(ref: str | None) -> dict[str, Any] | None:
+    """The detail of a test kind, as a later package registers one."""
+    return {"day": ref} if ref is not None else None
+
+
+def test_the_four_kinds_of_the_watchers_are_registered(
+    hub_config: HubConfig, hub_pool: ConnectionPool[Any], clock: FixedClock
+) -> None:
+    """The app discovers the kinds when it is built, and a registration out of form stops the build."""
+    kinds._state.clear()
+    with contextlib.contextmanager(start_hub)(hub_config, hub_pool, clock):
+        assert kinds._state["kinds"] == KINDS
+    assert {name: (entry.preference, entry.collapse, entry.feature) for name, entry in kinds.registered().items()} == {
+        "task.assigned": ("assigned", False, WORK_MANAGEMENT),
+        "task.status": ("status", True, WORK_MANAGEMENT),
+        "task.changed": ("changed", True, WORK_MANAGEMENT),
+        "task.mentioned": ("mentioned", False, WORK_MANAGEMENT),
+    }
+    kinds._state.clear()
+    assert kinds.registered() == KINDS
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(kinds, "merge_mappings", lambda _point: {"Task Due": KINDS["task.status"]})
+        with pytest.raises(RegistryError, match=r"notification_kinds\.py KINDS"):
+            create_app(hub_config, pool=hub_pool, clock=clock, run_jobs=False)
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        {"due": NotificationKind("due", _due)},
+        {"task.due": "due"},
+        {7: NotificationKind("due", _due)},
+        {"task.due": NotificationKind("Due day", _due)},
+        {"task.due": NotificationKind("due", _due, feature="sprints")},
+    ],
+)
+def test_a_kind_out_of_form_is_refused(found: Any) -> None:
+    with pytest.raises(RegistryError, match=r"notification_kinds\.py KINDS"):
+        kinds.configure(found)
+    assert kinds.registered() == KINDS
+
+
+@pytest.mark.parametrize(
+    ("kind", "ref", "detail"),
+    [
+        ("task.assigned", f"{BY}:", {"by": BY}),
+        ("task.assigned", ":", {"by": None}),
+        ("task.assigned", f"{BY}:status", None),
+        ("task.assigned", BY, None),
+        ("task.assigned", None, None),
+        ("task.assigned", "bob:", None),
+        ("task.status", f"{BY}:status", {"by": BY, "fields": ["status"]}),
+        ("task.status", ":status,status_id", {"by": None, "fields": ["status", "status_id"]}),
+        ("task.changed", f"{BY}:urgency,topic_id", {"by": BY, "fields": ["urgency", "topic_id"]}),
+        ("task.changed", f"{BY}:", None),
+        ("task.changed", f"{BY}:Urgency", None),
+        ("task.changed", f"{BY}:" + ",".join(["urgency"] * 33), None),
+        ("task.changed", f"{BY}:" + ",".join(["urgency"] * 32), {"by": BY, "fields": ["urgency"] * 32}),
+        ("task.mentioned", f"{BY}:{EVENT}", {"by": BY, "event": EVENT}),
+        ("task.mentioned", f":{EVENT}", {"by": None, "event": EVENT}),
+        ("task.mentioned", f"{BY}:status", None),
+        ("task.due", "2026-12-11", None),
+    ],
+)
+def test_the_reference_of_a_row_is_split_once_by_the_hub(kind: str, ref: str | None, detail: Any) -> None:
+    assert view.detail(kind, ref) == detail
+
+
+def test_a_reference_names_the_acting_person_and_the_kinds_own_part() -> None:
+    assert reference(None) == ":"
+    assert reference(UUID(BY)) == f"{BY}:"
+    assert reference(UUID(BY), "status") == f"{BY}:status"
+    assert watched.FIELDS_MAX == 32
+
+
+def test_a_registered_kind_opens_its_task() -> None:
+    org, wg, task = (UUID(f"0193000{n}-0000-7000-8000-00000000000{n}") for n in (1, 2, 3))
+    for kind in KINDS:
+        assert view.target(kind, org, wg, task, ":") == {"kind": "task", "org": str(org), "task": str(task)}
+    assert view.target("task.due", org, wg, task, None) == {"kind": "org", "org": str(org)}
+    kinds.configure({**KINDS, "task.due": NotificationKind("due", _due)})
+    assert view.target("task.due", org, wg, task, None) == {"kind": "task", "org": str(org), "task": str(task)}
+    assert view.detail("task.due", "2026-12-11") == {"day": "2026-12-11"}
+
+
+def _task(board: Board, task: str) -> TaskRow:
+    scene = board.scene
+    return TaskRow(UUID(task), UUID(scene.org), UUID(scene.wg), UUID(scene.writer.id), "idle", None)
+
+
+def test_a_later_package_adds_its_kind_through_the_mechanism(board: Board) -> None:
+    """What WM-07, WM-09 and WM-14 do: register a kind with its preference key and call `notify` with the recipients
+    their data names. The kind then has its switch among the preferences and keeps every rule of the mechanism."""
+    scene = board.scene
+    writer, reader, admin = scene.writer, scene.reader, scene.admin
+    hub = scene.world.hub
+    switches = hub.config.features
+    task = capture(board, writer)
+    row = _task(board, task)
+    people = [UUID(person.id) for person in (writer, reader, admin)]
+    now = hub.clock()
+
+    def send(kind: str, **options: Any) -> list[str]:
+        with hub.pool.connection() as connection, connection.transaction():
+            rows = work.notify(connection, switches, kind, row, people, now=now, ref="2026-12-11", **options)
+            return sorted(str(found.recipient_id) for found in rows)
+
+    assert send("task.due", actor=None) == []  # a kind nobody registered is never written
+    kinds.configure({**KINDS, "task.due": NotificationKind("due", _due)})
+    assert preferences.keys(switches) == ["assigned", "changed", "due", "mentioned", "status"]
+    assert preferences.keys(SWITCHED_OFF) == []
+    # the reader switched the kind off (stored as the settings route stores it; the route's audit row takes the key
+    # once the package of the kind adds it to the detail contract `audit/settings.put.json`)
+    assert reader.browser.put("/v1/me/settings", json=SETTINGS).status_code == 200
+    with hub.pool.connection() as connection, connection.transaction():
+        assert preferences.store(connection, UUID(reader.id), {"due": False}) == {"due": False}
+        assert preferences.store(connection, UUID(reader.id), {"due": False}) == {}
+    # nobody acted (a job): nobody is left out but who switched the kind off
+    assert send("task.due", actor=None) == sorted([writer.id, admin.id])
+    # once per recipient, kind, task, reference and time
+    assert send("task.due", actor=None) == []
+    with hub.pool.connection() as connection, connection.transaction():
+        assert work.notify(connection, SWITCHED_OFF, "task.due", row, people, actor=None, now=now, ref="x") == []
+        assert work.notify(connection, switches, "task.due", row, [], actor=None, now=now, ref="y") == []
+        acted = work.notify(connection, switches, "task.due", row, people[:1], actor=people[0], now=now, ref="z")
+        assert acted == []
+        effects = Effects()
+        work.announce(effects, row.id, now)
+        ((signal, ids),) = effects.signals
+        assert signal == "work.notified"
+        assert [str(found.recipient_id) for found in work.rows_at(connection, row.id, int(ids["at"]))] == sorted(
+            [writer.id, admin.id]
+        )
+    stored = board.rows("SELECT kind, ref, wg_id::text FROM hub.notification WHERE task_id = %s", task)
+    assert stored == [("task.due", "2026-12-11", scene.wg)] * 2
+
+
+def _settings(actor: Actor) -> dict[str, Any]:
+    response = actor.browser.get("/v1/me")
+    assert response.status_code == 200, response.text
+    return dict(response.json()["settings"])
+
+
+def test_a_persons_preferences_per_kind_are_stored_with_the_settings(board: Board) -> None:
+    """E-50: stored centrally, answered by `GET /v1/me` and the PUT; a key the person never set is on."""
+    reader = board.scene.reader
+    assert _settings(reader)["work_notifications"] == ALL_ON
+    put = reader.browser.put("/v1/me/settings", json={**SETTINGS, "work_notifications": {"status": False}})
+    assert put.status_code == 200, put.text
+    assert put.json()["work_notifications"] == {**ALL_ON, "status": False}
+    assert _settings(reader)["work_notifications"] == {**ALL_ON, "status": False}
+    # the named keys are set, the others stay; a request without the field keeps every preference
+    assert reader.browser.put("/v1/me/settings", json={**SETTINGS, "locale": "de"}).status_code == 200
+    changed = reader.browser.put(
+        "/v1/me/settings", json={**SETTINGS, "work_notifications": {"mentioned": False, "assigned": True}}
+    )
+    assert changed.json()["work_notifications"] == {**ALL_ON, "status": False, "mentioned": False}
+    assert changed.json()["locale"] == "en"
+    assert _settings(reader)["work_notifications"] == {**ALL_ON, "status": False, "mentioned": False}
+    back = reader.browser.put("/v1/me/settings", json={**SETTINGS, "work_notifications": {"status": True}})
+    assert back.json()["work_notifications"] == {**ALL_ON, "mentioned": False}
+    # the audit row of a write names the preferences it changed, and only those
+    details = [
+        {key: value for key, value in row[0].items() if key.startswith("notify_")}
+        for row in board.rows(
+            "SELECT detail FROM hub.audit WHERE action = 'settings.put' AND actor_id = %s ORDER BY seq", reader.id
+        )
+    ]
+    assert details == [{"notify_status": False}, {}, {"notify_mentioned": False}, {"notify_status": True}]
+    # the overwritten value is kept (E-66)
+    kept = board.rows(
+        "SELECT count(*) FROM hub.row_history WHERE table_name = 'user_settings' AND sel_id = %s"
+        " AND old_values ? 'work_notifications'",
+        reader.id,
+    )
+    assert kept[0][0] >= 3
+    # another person's preferences are their own
+    assert _settings(board.scene.writer)["work_notifications"] == ALL_ON
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{}, {"due": False}, {"status": False, "due": True}, None, {"status": "off"}, {"Status": False}, [], "all"],
+)
+def test_preferences_out_of_form_are_refused(board: Board, value: Any) -> None:
+    reader = board.scene.reader
+    refused = reader.browser.put(
+        "/v1/me/settings", json={**SETTINGS, "work_notifications": value}, extensions={"contract": False}
+    )
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"] == "request_invalid"
+    assert _settings(reader)["work_notifications"] == ALL_ON
+    assert board.rows("SELECT count(*) FROM hub.audit WHERE action = 'settings.put'") == [(0,)]
+
+
+@switched_off
+def test_switched_off_the_settings_carry_no_preferences_and_take_none(board: Board) -> None:
+    """Off: the settings are those of before the feature, the field is refused with its pointer, and what a person
+    stored while the feature was on stays stored."""
+    reader = board.scene.reader
+    assert reader.browser.put("/v1/me/settings", json=SETTINGS).status_code == 200
+    with board.scene.world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.user_settings SET work_notifications = '{\"status\": false}' WHERE user_id = %s", (reader.id,)
+        )
+    assert set(_settings(reader)) == {"model_access", "model_id", "locale", "fallback"}
+    refused = reader.browser.put(
+        "/v1/me/settings", json={**SETTINGS, "work_notifications": {"status": True}}, extensions={"contract": False}
+    )
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == {"pointers": ["/work_notifications"]}
+    kept = reader.browser.put("/v1/me/settings", json={**SETTINGS, "locale": "de"})
+    assert set(kept.json()) == {"model_access", "model_id", "locale", "fallback"}
+    stored = board.rows("SELECT work_notifications FROM hub.user_settings WHERE user_id = %s", reader.id)
+    assert stored == [({"status": False},)]
+    assert told(board, reader) == []

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-watch-delete.response.json",
+  "title": "DELETE /v1/tasks/{task}/watch response",
+  "description": "The caller's watch of the task ended (ADR-906 section 9): the row stays (E-66); ending a watch that does not exist changes nothing.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "watching": {
+      "const": false
+    }
+  },
+  "required": [
+    "task_id",
+    "watching"
+  ],
+  "additionalProperties": false
+}

@@ -575,7 +575,16 @@ def test_the_history_of_a_task_through_the_org_audit(desk: Desk) -> None:
     rows = _history(desk, reader, task, "task")
     assert all(row["task_id"] == task for row in rows)
     actions = [row["action"] for row in reversed(rows)]
-    assert actions == ["task.create", "task.fields", "task.link", "task.unlink", "task.close", "task.fields"]
+    # `task.watch`: the creator watches the task from its creation (ADR-906 section 9, while work management is on)
+    assert actions == [
+        "task.create",
+        "task.watch",
+        "task.fields",
+        "task.link",
+        "task.unlink",
+        "task.close",
+        "task.fields",
+    ]
     assert rows[-1]["detail"] == {"origin": "browser", "captured": True, **INITIAL}
     appended = _history(desk, reader, task, "event.append")
     assert all(row["task_id"] == task for row in appended)

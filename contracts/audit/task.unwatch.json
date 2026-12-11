@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.unwatch.json",
+  "title": "audit detail task.unwatch",
+  "description": "detail of audit rows with action task.unwatch: the watch of user_id on the task (task_id of the row) ended (ADR-906 section 9); the row of the watch stays (E-66); ending a watch that does not exist writes no row. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "user_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "user_id"
+  ],
+  "additionalProperties": false
+}

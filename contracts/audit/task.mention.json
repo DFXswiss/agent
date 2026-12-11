@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.mention.json",
+  "title": "audit detail task.mention",
+  "description": "detail of audit rows with action task.mention: the actor named user_id as mentioned in the event event_id of the task (task_id of the row; ADR-906 section 9); one row per person and event, a repetition writes none. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "user_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "event_id",
+    "user_id"
+  ],
+  "additionalProperties": false
+}

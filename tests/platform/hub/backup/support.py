@@ -270,6 +270,17 @@ class Estate:
                 (new_id(), writer.id, self.task, org, now),
             ),
             (
+                # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
+                "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
+                " VALUES (%s, %s, %s, %s, %s, 'creator')",
+                (new_id(), self.task, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.task_mention (id, org_id, task_id, event_id, user_id, by_id, at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (new_id(), org, self.task, new_id(), writer.id, writer.id, now),
+            ),
+            (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
                 " VALUES (%s, 1, 'working', %s, %s, %s)",
                 (self.session, now, now, device.id),

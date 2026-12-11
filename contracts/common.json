@@ -683,6 +683,17 @@
         "in"
       ]
     },
+    "watch_source": {
+      "type": "string",
+      "description": "why a person watches a task (ADR-906 section 9; contracts/changes/WM-16a.md): manual (by choice, also when another person added them), creator, assignee, mention (each from that moment), rule (a rule's action, ADR-906 section 8)",
+      "enum": [
+        "manual",
+        "creator",
+        "assignee",
+        "mention",
+        "rule"
+      ]
+    },
     "attention_category": {
       "type": "string",
       "description": "category of a task's attention record (ADR-076, contracts/enums/attention.json)",

@@ -26,6 +26,9 @@ from tests.platform.hub.conftest import HubHarness, SignedClient, uuid7
 NO_CONTRACT = {"contract": False}
 
 DEFAULT_FALLBACK = {"own_to_dfx": False, "operator_to_platform": True}
+WORK = {"work_notifications": {"assigned": True, "changed": True, "mentioned": True, "status": True}}
+"""The notification preferences of work management in every settings answer of the test hub, where the feature is on
+(ADR-906 section 9; their own tests: tests/platform/hub/watchers/test_kinds.py)."""
 
 
 def rows(hub: HubHarness, query: str, *params: Any) -> list[tuple[Any, ...]]:
@@ -56,7 +59,7 @@ def test_me_of_a_new_user(browser: FakeBrowser, account: Account, client: Signed
             "kem_pub": b64url_encode(account.identity.kem_public()),
             "sig_pub": b64url_encode(account.identity.sig_public()),
         },
-        "settings": {"model_access": "auto", "model_id": None, "locale": "en", "fallback": DEFAULT_FALLBACK},
+        "settings": {"model_access": "auto", "model_id": None, "locale": "en", "fallback": DEFAULT_FALLBACK, **WORK},
         "orgs": [],
         "platform_roles": [],
         "unread_notifications": 0,
@@ -368,7 +371,7 @@ def test_a_recovery_id_of_another_user_is_a_conflict(browser: FakeBrowser, accou
 def test_settings_are_stored(browser: FakeBrowser, client: SignedClient, access: str, model: str | None) -> None:
     settings = {"model_access": access, "model_id": model, "locale": "de"}
     response = client.put("/v1/me/settings", json=settings)
-    stored = {**settings, "fallback": DEFAULT_FALLBACK}
+    stored = {**settings, "fallback": DEFAULT_FALLBACK, **WORK}
     assert (response.status_code, response.json()) == (200, stored)
     assert client.get("/v1/me").json()["settings"] == stored
     assert rows(browser.hub, "SELECT updated_at FROM hub.user_settings") == [(browser.hub.clock(),)]
@@ -381,17 +384,17 @@ def test_the_fallback_settings_are_stored_and_kept(browser: FakeBrowser, client:
     """KOR-50, ADR-081 section 1: `fallback` is optional; without it the stored values stay."""
     chosen = {"own_to_dfx": True, "operator_to_platform": False}
     settings = {"model_access": "auto", "model_id": None, "locale": "de", "fallback": chosen}
-    assert client.put("/v1/me/settings", json=settings).json() == settings
+    assert client.put("/v1/me/settings", json=settings).json() == {**settings, **WORK}
     assert client.get("/v1/me").json()["settings"]["fallback"] == chosen
     later = {"model_access": "subscription", "model_id": None, "locale": "en"}
-    assert client.put("/v1/me/settings", json=later).json() == {**later, "fallback": chosen}
+    assert client.put("/v1/me/settings", json=later).json() == {**later, "fallback": chosen, **WORK}
     details = rows(browser.hub, "SELECT detail FROM hub.audit WHERE action = 'settings.put' ORDER BY seq")
     assert [detail[0]["own_to_dfx"] for detail in details] == [True, True]
     back = {**later, "fallback": DEFAULT_FALLBACK}
-    assert client.put("/v1/me/settings", json=back).json() == back
+    assert client.put("/v1/me/settings", json=back).json() == {**back, **WORK}
     # a new row takes the given values
     fresh = {"model_access": "platform", "model_id": None, "locale": "en", "fallback": chosen}
-    assert browser.hub.browser().put("/v1/me/settings", json=fresh).json() == fresh
+    assert browser.hub.browser().put("/v1/me/settings", json=fresh).json() == {**fresh, **WORK}
 
 
 def test_overwritten_settings_are_kept(browser: FakeBrowser, client: SignedClient) -> None:
@@ -401,7 +404,7 @@ def test_overwritten_settings_are_kept(browser: FakeBrowser, client: SignedClien
     second = {"model_access": "subscription", "model_id": None, "locale": "en"}
     assert client.put("/v1/me/settings", json=first).status_code == 200
     assert client.put("/v1/me/settings", json=second).status_code == 200
-    assert client.get("/v1/me").json()["settings"] == {**second, "fallback": DEFAULT_FALLBACK}
+    assert client.get("/v1/me").json()["settings"] == {**second, "fallback": DEFAULT_FALLBACK, **WORK}
     [(user,)] = rows(browser.hub, "SELECT user_id FROM hub.user_settings")
     kept = rows(
         browser.hub,
@@ -449,6 +452,7 @@ def test_settings_of_a_user_without_a_settings_row_are_created(browser: FakeBrow
     assert browser.hub.browser().put("/v1/me/settings", json=settings).json() == {
         **settings,
         "fallback": DEFAULT_FALLBACK,
+        **WORK,
     }
 
 
