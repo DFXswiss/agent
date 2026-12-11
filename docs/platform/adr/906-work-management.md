@@ -71,12 +71,16 @@ package named turns the text itself, in its own pull request (invariant 14).
 | Document | Its statement | Changed by | Package |
 |---|---|---|---|
 | ADR-107 §1 | a task's status is one of three codes | the codes become the category of a status of a workflow (section 1) | WM-02 |
-| ADR-108, ADR-455 §5; 06-web.md §5.1a | the view switch "List \| Table \| Board" names its third mode "Board" | the mode stays and gets a label of its own once a status board exists (section 3) | WM-20 |
-| ADR-108; 06-web.md, the task overview | the task overview is called the task dashboard, and Home links to it as "Dashboard of all tasks" | in the product "Dashboards" names the pages of gadgets, and the Home link takes the overview's name; the documents are not renamed (section 7) | WM-24 |
-| ADR-455 §5, §5a | the table sorts and counts its groups over the loaded rows | sorts and group counts over a hub value are the hub's; over a sealed value they stay as they are (invariant 7, D-906-11) | WM-25 |
-| ADR-642 §2 | the navigation tree | gains the pages of work management (section 10) | each web package, for its page |
+| ADR-108 (its summary); ADR-455 §5; ADR-642 §6 ("Kept, with the reason"); 06-web.md §5.1a; agent-parity.md, the rows of the task overview, the task dashboard and the table | the view switch "List \| Table \| Board" names its third mode "Board" | the mode stays and gets a label of its own once a status board exists (section 3) | WM-20 |
+| 06-web.md §5.1a | Home links to the task overview as "Dashboard of all tasks" | in the product "Dashboards" names the pages of gadgets, and the Home link takes the overview's name; documents that call the task overview the task dashboard are not renamed (section 7) | WM-24 |
+| ADR-455 §5, §5a; 06-web.md §5.1a | the table sorts by every order but the hub's three over the loaded rows and counts its groups over the loaded rows | sorts and group counts over a hub value are the hub's; over a sealed value they stay as they are (invariant 7, D-906-11) | WM-25 |
+| ADR-642 §2; 06-web.md §12.1 | the navigation tree | gains the pages of work management (section 10) | each web package, for its page |
 | ADR-765, decision 2 | "The header holds the brand, the header items (credit, organization, bell, notices) and this entry, and no other link" | the header gains two actions, a search and "Create"; it still holds no navigation (section 10) | WM-18 |
-| The concept, [§2 point 6](../KONZEPT.md#k-2-b6) and [§12 point 1](../KONZEPT.md#k-12-b1); `01-requirements.md` R-2.10, R-12.2; `07-testing.md` E2E-08 | there is no project level | only if the owner decides D-906-1 for (a): a topic is shown as a project; the concept's part A keeps its wording and a rule of part B replaces the two statements | WM-18 for the requirements and the tests |
+| The concept, [§2 point 6](../KONZEPT.md#k-2-b6) and [§12 point 1](../KONZEPT.md#k-12-b1); `01-requirements.md` R-2.10, R-12.2; `00-overview.md`, the glossary entry "Task"; `07-testing.md` E2E-08 | there is no project level | only if the owner decides D-906-1 for (a): a topic is shown as a project; the concept's part A keeps its wording and a rule of part B replaces the two statements | WM-18 for the requirements, the glossary and the tests |
+
+The table names every place of `docs/` on the base that states one of these, found by a search for each statement.
+Records of their time that repeat one – the acceptance record, decision notes, the status list of the concept –
+stay as they are.
 
 Unchanged, although the design builds beside them: the tabs of the task page
 ([ADR-105](105-claude-code-view-as-task-default.md)) – the two columns of section 10 are the layout of its tab
@@ -264,7 +268,9 @@ their routes, commands and options, tests.
 - **A task is in at most one sprint.** What a task's earlier sprints were is its history, not a second field.
 - **Sub-tasks always follow their parent.** A sub-task is never planned on its own: a parent and its open sub-tasks
   are one unit that enters, leaves or changes a sprint whole or not at all, and the unit counts with all its tasks
-  against the capacity bound of the sprint. An epic is in no sprint.
+  against the capacity bound of the sprint. A unit is open while its parent or one of its sub-tasks is open, and an
+  open unit leaves a completed sprint whole: a parent that is done while a sub-task is open moves with it. An epic
+  is in no sprint.
 - **Story points** are a number field of a task that the hub holds. A board counts in points, in remaining time
   (section 9) or in tasks; this unit is part of the board's configuration, and every figure of a board, a backlog
   and a sprint is the hub's, in the board's unit.
@@ -294,7 +300,8 @@ compute a burndown. *Points sealed:* every sprint figure computed in the clients
 task:* Jira's list of past sprints is the audit history here. *Sub-tasks planned on their own:* a parent in one
 sprint with its parts in another has no meaning on a board, and a bound a parent passes but its parts break is none.
 
-Settled by the package WM-07 in its own pull request, the unit a board counts in and sprint health included (the
+Settled by the package WM-07 in its own pull request, the unit a board counts in, sprint health and the notification
+kind of a sprint's start and end (section 9) included (the
 pages, with sprint health on the board, by WM-21; the page where the unit is edited by WM-19): routes and their
 fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and their
 routes, commands and options, tests.
@@ -321,7 +328,8 @@ of a task. Nothing of this section is sealed.
 **Rejected.** *Dates as a custom field of ADR-455:* sealed, so no hub order, no timeline and no notice of a due
 day. *Dependencies of their own:* the `blocks` link is the dependency already.
 
-Settled by the package WM-09 in its own pull request (the page by WM-22): routes and their fields, rights per
+Settled by the package WM-09 in its own pull request, the due-day job and the notification kind of a due day
+(section 9) included (the page by WM-22): routes and their fields, rights per
 route, audit and read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and
 options, tests.
 
@@ -475,7 +483,10 @@ indexes, bounds, pages and their routes, commands and options, tests.
   add a watcher, notify, or offer to start an agent. The three rules the order names – all sub-tasks done moves the
   parent to done, a merged pull request moves its task to done, a task in progress without an agent gets the offer –
   are ready to save.
-- **A rule names no task** (section 12; open decision D-906-9): every member reads the rules.
+- **A rule names no task** (section 12; open decision D-906-9): every member reads the rules. A condition names
+  none in any form – not through a function and not as the value of a plain clause.
+- **One job finds the due days, another runs the rules.** The job of section 9 that finds the tasks whose due day is
+  reached records the event the trigger "a due day reached" consumes; the rules are run by a job of this section.
 - **A condition is the hub part of a query** (section 6), judged on the task of the trigger. **A rule has no
   reader:** a function that resolves against a reader – the current user, what the reader watches, the reader's day
   – is not allowed in a rule; a function that resolves against stored state is, except those that take a task (the
@@ -536,9 +547,13 @@ options, tests.
   task's changes.
 - **Notifications stay content-free:** a recipient, a kind and IDs, as today; the client composes the sentence. New
   kinds tell of an assignment, a status change, another change of a ticket, a mention, a due day (the UTC day,
-  invariant 15), a sprint's start and end, an offer of a rule. The hub writes one only for a recipient who reads the
-  task at that moment. A person's preferences per kind are stored centrally (E-50). A known consequence of the UTC
-  day: a recipient west of UTC is told "due today" on the previous local day.
+  invariant 15), a sprint's start and end, an offer and a notice of a rule. The hub writes one only for a recipient
+  who reads the task at that moment. A person's preferences per kind are stored centrally (E-50). A known consequence
+  of the UTC day: a recipient west of UTC is told "due today" on the previous local day.
+- **A kind comes with its data.** The mechanism – watchers, the notification of a change to the watchers, the
+  preferences, and the extension point for a kind – is one; the package whose data a kind tells of adds the kind
+  through it. One hub job finds the tasks whose due day is reached (the UTC day), sends that notification and
+  records the event for the rules of section 8.
 - **Mentions** are new (Context). A mention stands in the sealed text of a task's chat or whiteboard; the hub cannot
   find it, so the writing client names to the hub, in IDs, whom the text it has just stored mentions.
 - **Time logging.** A person logs work on a task: when and how long, held by the hub, with a sealed note. A log is
@@ -564,9 +579,12 @@ of a kind it does not know as it shows any unknown kind today and writes no ment
 **Rejected.** *Mentions found by the hub:* it cannot read the text. *Notification texts at the hub:* content at the
 hub. *Time as a custom field:* sealed, so no sums and no burndown by time.
 
-Settled by the packages WM-16a (watchers, notifications, mentions) and WM-16b (time and estimates) in their own
-pull requests (the web client by WM-17): routes and their fields, rights per route, audit and read actions,
-contracts, database tables and indexes, bounds, pages and their routes, commands and options, tests.
+Settled by the packages WM-16a (watchers, the notification mechanism with the kinds of its own data, mentions) and
+WM-16b (time and estimates) in their own pull requests; the kind of a sprint's start and end by WM-07, the kind of a
+due day with the due-day job by WM-09, the kind of an offer and of a rule's notice by WM-14 (the web client by WM-17
+and, for the sentence of each of those kinds, by the web package of its data): routes and their fields, rights per
+route, audit and read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and
+options, tests.
 
 ### 10. Navigation and visual design
 
@@ -764,7 +782,7 @@ later reader looks for when lines have moved.
 | the route declaration with its read log | `src/agent_hub/http/routing.py:95` (`make_spec`), `:134` (`HubRouter`) | every new route; its feature (§11) |
 | the audit chain and its actor kinds | `src/agent_hub/audit/chain.py:54` (`ACTOR_KINDS`), `:56` (`AGENT_ACTORS`) | every change; a rule as an actor (§8); the report projections (§7) |
 | the storage classes of the deletion ban | `src/agent_hub/storage/history.py:180` (`HISTORY`), `:355` (`CLASSES`) | every new table (§12, invariant 5) |
-| hub jobs | `src/agent_hub/jobs/runner.py:28` (`Job`) | running rules, the due day (§8, §9) |
+| hub jobs | `src/agent_hub/jobs/runner.py:28` (`Job`) | the job that runs rules (WM-14, §8) and the one job that finds due days (WM-09, §9) |
 | content-free notifications | `src/agent_hub/notifications/rules.py` (`TASK_REPLY`, line 458, and the kinds beside it) | the new kinds (§9) |
 | the event size limit | `src/agent_hub/config.py:170` (`event_ct_bytes` of `LIMITS`) | invariant 9 |
 | the saved view | `web/src/core/tasks/views.ts:285` (`parseView`), `:39` (`VIEW_MODES`) | the situation board stays a mode (§3); saved filters stand beside it (§6) |
@@ -810,15 +828,15 @@ Each has a recommendation; the packages build by it until the owner decides othe
 
 - **D-906-1 – Is a topic shown as a project?** The concept says twice that there is no project level ([§2 point
   6](../KONZEPT.md#k-2-b6): "Eine separate Projektebene existiert nicht"; [§12 point 1](../KONZEPT.md#k-12-b1): "Keine
-  Projektebene"), and so do the requirements R-2.10 and R-12.2 of `01-requirements.md`, the end-to-end case E2E-08 of
-  `07-testing.md` ("no project object in API/UI") and the test title "no project level" of
-  `web/e2e/whiteboard.spec.ts` (line 105). The order asks for a left sidebar "with the topic (project) and its views".
-  (a) A topic is shown as a project in navigation and wording – the data stays a topic and no level between workgroup
-  and task is added. The owner's decision is then recorded as a rule of part B of the concept that names the two
-  statements under its "Bezug" as replaced; part A keeps its wording (part D, no. 4). The package that builds the
-  navigation amends R-2.10, R-12.2, E2E-08 and the title of that test, nothing of the concept. Or (b) the views hang
-  under "Tasks" by topic, with the word "Thema / Topic" and no entry "Projects". *Recommendation:* (a), as the order
-  asks.
+  Projektebene"), and so do the requirements R-2.10 and R-12.2 of `01-requirements.md`, the glossary entry "Task" of
+  `00-overview.md` ("No project level exists"), the end-to-end case E2E-08 of `07-testing.md` ("no project object in
+  API/UI") and the test title "no project level" of `web/e2e/whiteboard.spec.ts` (line 105). The order asks for a left
+  sidebar "with the topic (project) and its views". (a) A topic is shown as a project in navigation and wording – the
+  data stays a topic and no level between workgroup and task is added. The owner's decision is then recorded as a rule
+  of part B of the concept that names the two statements under its "Bezug" as replaced; part A keeps its wording (part
+  D, no. 4). The package that builds the navigation amends R-2.10, R-12.2, the glossary entry, E2E-08 and the title of
+  that test, nothing of the concept. Or (b) the views hang under "Tasks" by topic, with the word "Thema / Topic" and
+  no entry "Projects". *Recommendation:* (a), as the order asks.
 - **D-906-2 – Who configures?** Workflows, types, keys, boards and rules by admins of the organization only, or by
   every member, as topics, fields and labels today. *Recommendation:* admins only; planning (sprints, rank, the
   fields of a task) stays with everyone who may write the tasks.
