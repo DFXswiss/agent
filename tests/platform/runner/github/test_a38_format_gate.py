@@ -107,28 +107,43 @@ class ReportGitHub(GitHub):
             },
         )
         self.contents: httpx.Response | None = None
+        self.committed: httpx.Response = commit_at("2026-09-01T00:00:00Z")
+        self.review_md: httpx.Response | None = None
+        self.comments: list[dict[str, Any]] = [review1()]
+
+    def manifest_answer(self, request: httpx.Request) -> httpx.Response:
+        if self.contents is not None:
+            return self.contents
+        assert request.url.params["ref"] == BASE
+        if self.manifest is None:
+            return httpx.Response(404, json={"message": "Not Found"})
+        return file_answer(self.manifest)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        routes: dict[str, httpx.Response | None] = {
+            f"/repos/{REPO}/contents/REVIEW.md": self.review_md,
+            f"/repos/{REPO}/pulls/1/reviews": httpx.Response(200, json=[]),
+            f"/repos/{REPO}/commits/{HEAD}": self.committed,
+        }
+        if request.method == "GET" and path == f"/repos/{REPO}/issues/1/comments":
+            routes[path] = httpx.Response(200, json=self.comments)
         if path == f"/repos/{REPO}/contents/.github/a38.json":
-            self.seen.append(f"GET {path}@{request.url.params.get('ref')}")
-            if self.contents is not None:
-                return self.contents
-            assert request.url.params["ref"] == BASE
-            if self.manifest is None:
-                return httpx.Response(404, json={"message": "Not Found"})
-            return file_answer(self.manifest)
-        if path == f"/repos/{REPO}/pulls/1/reviews":
-            self.seen.append(f"GET {path}")
-            return httpx.Response(200, json=[])
-        if path == f"/repos/{REPO}/commits/{HEAD}":
-            self.seen.append(f"GET {path}")
-            return commit_at("2026-09-01T00:00:00Z")
-        return super().__call__(request)
+            routes[path] = self.manifest_answer(request)
+        found = routes.get(path)
+        if found is None:
+            return super().__call__(request)
+        self.seen.append(f"GET {path}@{request.url.params.get('ref')}")
+        return found
 
 
-def adopter() -> ReportGitHub:
-    return ReportGitHub(manifest=json.dumps(policy()).encode())
+def review1(*, at: str = "2026-09-05T06:00:00Z", defects: int = 0) -> dict[str, Any]:
+    """The Review 1 comment of the author on `HEAD`, posted at `at` (the report's run ended at 12:00)."""
+    return {"id": 501, "created_at": at, "user": {"id": AUTHOR}, "body": first_run_body(defects=defects)}
+
+
+def adopter(mode: str = "enforce") -> ReportGitHub:
+    return ReportGitHub(manifest=json.dumps({**policy(), "mode": mode}).encode())
 
 
 def comment(body: str) -> dict[str, Any]:
@@ -175,6 +190,58 @@ def test_a_report_of_another_account_is_not_posted(store_dsn: str) -> None:
     async def body(env: Env) -> None:
         failed = await fails(env, comment(report_body()))
         assert a38_report.NOT_THE_AUTHOR in str(failed.message)
+        assert github.posted == []
+
+    with_github(store_dsn, github, body)
+
+
+@pytest.mark.parametrize(
+    ("comments", "reason"),
+    [
+        ([], a38_guard.REVIEW1_MISSING),
+        ([review1(defects=1)], a38_guard.REVIEW1_MISSING),
+        ([review1(at="2026-09-05T13:00:00Z")], a38_guard.REVIEW1_LATER),
+    ],
+)
+def test_a_report_out_of_order_with_review_1_is_not_posted(
+    store_dsn: str, comments: list[dict[str, Any]], reason: str
+) -> None:
+    # the guard's order: the run starts after the defect-free Review 1 comment of exactly this head
+    github = adopter()
+    github.comments = comments
+
+    async def body(env: Env) -> None:
+        failed = await fails(env, comment(report_body()))
+        assert reason in str(failed.message)
+        assert github.posted == []
+
+    with_github(store_dsn, github, body)
+
+
+def test_an_observe_manifest_does_not_check_the_order(store_dsn: str) -> None:
+    github = adopter("observe")
+    github.comments = []
+
+    async def body(env: Env) -> None:
+        text = report_body()
+        await EXECUTORS["github.comment"](context_for(env, comment(text)))
+        assert github.posted == [text]
+        assert not any(seen.startswith(f"GET /repos/{REPO}/issues/1/comments") for seen in github.seen)
+
+    with_github(store_dsn, github, body)
+
+
+@pytest.mark.parametrize(
+    ("where", "reason"),
+    [("review_md", "review rules unavailable"), ("committed", "review commit time unavailable")],
+)
+def test_an_unreadable_order_fact_refuses(store_dsn: str, where: str, reason: str) -> None:
+    github = adopter()
+    setattr(github, where, httpx.Response(403, json={"message": "Forbidden"}))
+
+    async def body(env: Env) -> None:
+        failed = await fails(env, comment(report_body()))
+        assert reason in str(failed.message)
         assert github.posted == []
 
     with_github(store_dsn, github, body)
@@ -257,6 +324,11 @@ def test_a_transient_failure_stays_retryable_and_posts_nothing(store_dsn: str) -
         github.files = httpx.Response(503, json={"message": "unavailable"})
         files = await fails(env, comment(report_body()))
         assert (files.code, files.retryable) == ("upstream_error", True)
+        pull = github.pull
+        github.pull = httpx.Response(502, json={"message": "Bad Gateway"})
+        first = await fails(env, comment(report_body()))
+        assert (first.code, first.retryable) == ("upstream_error", True)
+        github.pull = pull
         assert github.posted == []
 
     with_github(store_dsn, github, body)
@@ -363,4 +435,5 @@ def test_a_pull_request_title_carries_no_a38_record(title: str) -> None:
 
 def test_a_pull_request_title_without_a38_record_passes() -> None:
     asyncio.run(_judge("github.update_pull_request", {"repo": REPO, "number": 1, "title": "01a26690 - Fix the gate"}))
+    asyncio.run(_judge("github.update_pull_request", {"repo": REPO, "number": 1, "title": "Second review round fixes"}))
     asyncio.run(_judge("github.comment", {"repo": REPO, "number": 1, "title": "First review", "body": "Done."}))

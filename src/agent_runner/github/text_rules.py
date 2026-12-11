@@ -35,16 +35,16 @@ E-80); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by the existing par
 (`agent_cli.local_ci.parse_comment`) and, because the guard reads only that block, by the visible shape `agent a38 run`
 writes (`REPORT_RULE`), and when it is posted by the guard's report gate (`github.a38_report`); a text carrying both is
 refused with the guard's reason. Without the review marker, a text - also a local CI report - that has the shape of an
-A38 review comment (a line that starts with its title - `First review`, `Second review`, `Erster Review`, `Zweiter
-Review` -, whatever follows it, `titled`, KONZEPT E-80; its status line or lane lines) or that reports a review result
-(`_REPORTED`: a result - `no defects`, `3 findings`, `approved`, `keine Mängel` - that belongs to the review run(s)
-named right before it - `Review 1:`, `Review #2 (Model B) -`, `Review 1 result:`, `Review 1 and Review 2 found`,
-`Reviews 1 and 2:`, `Review 1/2:`, with a dash or an arrow as well -, also inside `<details>`; markers, titles and
-results inside code are quoted, not used) is refused with the guard's reason for a missing marker, and with the reason
-for both runs in one comment when it names both runs (`reports_review`); a result word elsewhere in a sentence is no
-review result. A pull request text and its title never carry a review or a local CI report (`pull_shape`: no marker,
-no review record's title, no report marker): the guard reads both only from a comment of their own. Every other text
-follows the visible rule; the word "review" alone changes nothing.
+A38 review comment (a line that starts with its title - `First review with`, `Second review with`, `Erster Review
+mit`, `Zweiter Review mit`, or the title alone, `titled`, KONZEPT E-80; its status line or lane lines) or that reports
+a review result (`_REPORTED`: a result - `no defects`, `3 findings`, `approved`, `keine Mängel` - that belongs to the
+review run(s) named right before it - `Review 1:`, `Review #2 (Model B) -`, `Review 1 result:`, `Review 1 and Review 2
+found`, `Reviews 1 and 2:`, `Review 1/2:`, with a dash or an arrow as well -, also inside `<details>`; markers,
+titles and results inside code are quoted, not used) is refused with the guard's reason for a missing marker, and with
+the reason for both runs in one comment when it names both runs (`reports_review`); a result word elsewhere in a
+sentence is no review result. A pull request text and its title never carry a review or a local CI report
+(`pull_shape`: no marker, no review record's title, no report marker): the guard reads both only from a comment of
+their own. Every other text follows the visible rule; the word "review" alone changes nothing.
 """
 
 from __future__ import annotations
@@ -239,9 +239,13 @@ def repo_rule(contributing: str, source: str) -> Rule | None:
     return Rule(en=en, de=de, labels=True, source=source)
 
 
-_RECORD_TITLE = re.compile(r"^(?:(?:First|Second) review|(?:Erster|Zweiter) Review)\b")
-"""The start of a review record's title (`docs/a38.md`, "Review completion": `First review with <model>`, `Second
-review with ...`, `Erster Review mit ...`, `Zweiter Review mit ...`), whatever follows it on the line (KONZEPT E-80)."""
+_RECORD_TITLE = re.compile(
+    r"^(?:(?:First|Second) review(?:\s+with\b|\s*[:(,]|\s*$)|(?:Erster|Zweiter) Review(?:\s+mit\b|\s*[:(,]|\s*$))"
+)
+"""The start of a review record's title (`docs/a38.md`, "Review completion": `First review with <reviewer>`, `Second
+review with ...`, `Erster Review mit ...`, `Zweiter Review mit ...`), whatever follows the reviewer on the line, or the
+title alone or followed by `:`, `(` or `,` (KONZEPT E-80); an instruction or a name that only starts with the words
+(`First review the plan`, `Second review round fixes`, `Erster Review-Fund`) is no title."""
 
 
 def titled(body: str) -> bool:

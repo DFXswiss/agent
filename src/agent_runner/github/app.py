@@ -190,8 +190,8 @@ BRIEF = frozenset({"checks", "statuses"})
 TEXT = frozenset({"contents"})
 """What a pull request's body also reads: the base's `CONTRIBUTING.md` of the comment gate (`scope_of`)."""
 REVIEW = frozenset({"contents", "pull_requests"})
-"""What an A38 review comment also reads: the A38 guard's pull request, review threads, commits, compare and
-`REVIEW.md` (`scope_of`, `comments.comment`)."""
+"""What an A38 review comment or local CI report also reads: the A38 guard's pull request, review threads, reviews,
+comments, files, commits, compare, `REVIEW.md` and `.github/a38.json` (`scope_of`, `comments.comment`, `a38_report`)."""
 
 
 class NotInstalled(Exception):

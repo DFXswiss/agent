@@ -5,8 +5,10 @@ when the A38 guard's own report gate would accept it as the author's report of t
 (`text_gate`) parsed its machine block and its visible shape before; this check runs, in a worker thread, the guard's
 code on the facts the guard reads (`agent_cli.a38_guard`: `fetch_pull`, `_active_policy` - the trusted
 `.github/a38.json` of the base, or of the head for an approved migration -, `readme_only.list_pull_files` and
-`_report_body_outcome` - `agent_cli.a38.verify_report` and the report's facts). There is no second copy of the format
-rules here.
+`_report_body_outcome` - `agent_cli.a38.verify_report` and the report's facts) and, in enforce mode, the report's order
+to Review 1 (`order_reasons`: the run started after the defect-free Review 1 comment of exactly this head,
+`report_review_order_reason`). There is no second copy of the format rules here. What the guard judges besides the
+report (the reviews, workflow migrations, open threads) stays the guard's business.
 
 - The posting account must be the pull request's author: the guard reads only the author's report
   (`choose_author_report`).
@@ -43,7 +45,7 @@ def refusal(reasons: list[str]) -> str:
 
 def reasons_sync(api: Any, repo: str, number: int, body: str, poster: int) -> list[str]:
     """The guard's reasons against `body` as the author's report of pull request `number`; empty when it passes."""
-    from agent_cli import a38_guard, readme_only  # noqa: PLC0415 - the guard's module is large; only a report loads it
+    from agent_cli import a38_guard  # noqa: PLC0415 - the guard's module is large; only a report loads it
 
     try:
         snap = a38_guard.fetch_pull(api, repo, number)
@@ -54,21 +56,54 @@ def reasons_sync(api: Any, repo: str, number: int, body: str, poster: int) -> li
     if poster != snap.author_id:
         return [NOT_THE_AUTHOR]
     try:
-        policy, policy_error, *_rest = a38_guard._active_policy(api, snap)
-        if policy is None:
-            return [policy_error or NOT_CONFIGURED.format(path=a38_guard.POLICY_PATH, base=snap.base_sha)]
-        entries = readme_only.list_pull_files(api, snap.repo, snap.number)
-        paths = None if entries is None else readme_only.github_file_paths(entries)
-        ok, status, reasons = a38_guard._report_body_outcome(
-            body, pull=snap, policy=policy, api=api, changed_paths=paths
-        )
+        return gate_reasons(api, snap, body)
     except a38.Transient:
         raise
     except Exception as error:  # fail closed, as above
         return [f"report check unavailable: {type(error).__name__}: {str(error)[:200]}"]
-    if ok:
-        return []
-    return [str(reason) for reason in reasons] or [f"report status {status}"]
+
+
+def gate_reasons(api: Any, snap: Any, body: str) -> list[str]:
+    """The guard's report gate on `body` for the pull request `snap` (module docstring); may raise."""
+    from agent_cli import a38_guard, readme_only  # noqa: PLC0415 - as in `reasons_sync`
+
+    policy, policy_error, *_rest = a38_guard._active_policy(api, snap)
+    if policy is None:
+        return [policy_error or NOT_CONFIGURED.format(path=a38_guard.POLICY_PATH, base=snap.base_sha)]
+    entries = readme_only.list_pull_files(api, snap.repo, snap.number)
+    paths = None if entries is None else readme_only.github_file_paths(entries)
+    ok, status, reasons = a38_guard._report_body_outcome(body, pull=snap, policy=policy, api=api, changed_paths=paths)
+    if not ok:
+        return [str(reason) for reason in reasons] or [f"report status {status}"]
+    if policy.get("mode") != "enforce":
+        return []  # observe: the guard does not check the order to Review 1 either (`assess_from_parts`)
+    return order_reasons(api, snap, body, paths)
+
+
+def order_reasons(api: Any, snap: Any, body: str, paths: list[str] | None) -> list[str]:
+    """The guard's order of the report to Review 1 (`a38_guard.report_review_order_reason`): the run must have started
+    after the oldest defect-free Review 1 comment of exactly this head (`a38_review.first_review_on_head_at`, read as
+    `a38_review.check_comment` reads it, without the guard's own account). Empty when the order holds."""
+    from agent_cli import a38_guard, a38_review, readme_only  # noqa: PLC0415 - as in `reasons_sync`
+
+    rules_bound = a38_review.review_rules_bound(api, snap.repo, snap.base_sha)
+    if rules_bound is None:
+        return ["review rules unavailable"]
+    committed_at = a38_review._head_committed_at(api, snap.repo, snap.head_sha)
+    if committed_at is None:
+        return ["review commit time unavailable"]
+    markdown_only, _guard_docs = readme_only.markdown_and_guard_docs_only(paths)
+    first_at = a38_review.first_review_on_head_at(
+        a38_guard.collect_comments(api, snap.repo, snap.number),
+        author_id=snap.author_id,
+        guard_user_id=0,
+        committed_at=committed_at,
+        head=snap.head_sha,
+        markdown_only=markdown_only,
+        rules_bound=rules_bound,
+    )
+    reason = a38_guard.report_review_order_reason(body, first_at)
+    return [] if reason is None else [reason]
 
 
 async def check(ctx: OperationContext, client: GitHubClient, repo: str, number: int, body: str) -> None:

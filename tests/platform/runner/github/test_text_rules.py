@@ -337,9 +337,10 @@ def test_report_and_review_in_one_comment_are_refused_with_the_guard_reason() ->
         "First review with Review session 01a26682 on head 2e9d149e: no defects (one defect on 355b50d4 fixed).",
         "Second review with the new prompt is running.",
         "Erster Review mit dem neuen Prompt läuft.",
-        "First review of the draft is next.\n<details>\nReview notes.\n</details>",
-        "Done.\n<details>\n<summary>First review on head abc</summary>\n\nNotes.\n</details>",
+        "Done.\n<details>\n<summary>First review with Model A on head abc</summary>\n\nNotes.\n</details>",
         "Done.\n<details>\n\nZweiter Review: keine Mängel\n</details>",
+        "Second review (Model B) on head abc.",
+        "First review, 3 lanes",
     ],
 )
 def test_a_review_without_its_machine_block_is_refused_with_the_guard_reason(text: str) -> None:
@@ -398,6 +399,12 @@ def test_review_results_without_the_marker_are_refused_with_the_guard_reasons(te
     [
         "The second review with the new prompt is running.",
         "The first review of the draft is next.\n<details>\nReview notes.\n</details>",
+        "First review of the draft is next.\n<details>\nReview notes.\n</details>",
+        # KONZEPT E-80: words that only start like a title are no title
+        "First review the migration, then deploy.",
+        "Second review round fixes",
+        "Erster Review-Fund behoben",
+        "Zweiter Reviewer gesucht.",
         "A first reviewer is needed.",
         "Firstly, review the plan.",
         "The note `First review with Model A` is an example.",

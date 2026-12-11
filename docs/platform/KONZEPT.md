@@ -2657,9 +2657,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   1. **Kein Text ausser A38-Form.** Der Hub lässt keinen Kommentar und keinen Pull-Request-Text zu, der nicht dem
      vorgeschriebenen A38-Format entspricht ([docs/a38.md](../a38.md), [docs/a38-guard.md](../a38-guard.md)). Ein
      Review-Datensatz (Marker `A38-REVIEW:v1` oder `a38_review: true`) wird nur gepostet, wenn der Parser des Guards
-     ihn zählen würde; ein Text, dessen Zeile mit einem Review-Titel beginnt (`First review…`, `Second review…`,
-     `Erster Review…`, `Zweiter Review…`), ohne Maschinenblock nie, mit dem Grund des Guards; ein lokaler
-     CI-Bericht (Marker `DFX-LOCAL-CI:v1`) nur, wenn die Berichtsprüfung des Guards ihn als Bericht des Autors annähme;
+     ihn zählen würde; ein Text, dessen Zeile mit einem Review-Titel beginnt (`First review with …`, `Second review
+     with …`, `Erster Review mit …`, `Zweiter Review mit …` oder der Titel allein), ohne Maschinenblock nie, mit dem
+     Grund des Guards; ein lokaler CI-Bericht (Marker `DFX-LOCAL-CI:v1`) nur, wenn die Berichtsprüfung des Guards ihn
+     als Bericht des Autors annähme, auch in seiner Reihenfolge zum mängelfreien Review 1 des Heads;
      ein Pull-Request-Text und sein Titel tragen keinen A38-Marker und keinen Review-Titel; jeder andere Kommentar auch
      nicht. Die Prüfung ist der Code des Guards selbst, keine zweite Fassung der Regeln.
   2. **Unabhängig von der Übernahme.** Das gilt in jedem Ziel-Repository, ob es A38 übernommen hat (Guard,
