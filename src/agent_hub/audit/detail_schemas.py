@@ -2186,6 +2186,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "version_incompatible",
                         "restore_failed",
                         "model_family_changed",
+                        "context_overflow",
                     ],
                 }
             ]
@@ -2272,6 +2273,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "skills_unavailable",
                         "model_not_allowed",
                         "access_order_missing",
+                        "context_overflow",
                     ],
                 }
             ],
@@ -2396,6 +2398,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "skills_unavailable",
                         "model_not_allowed",
                         "access_order_missing",
+                        "context_overflow",
                     ],
                 }
             ],
@@ -2446,6 +2449,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "skills_unavailable",
                         "model_not_allowed",
                         "access_order_missing",
+                        "context_overflow",
                     ],
                 }
             ],

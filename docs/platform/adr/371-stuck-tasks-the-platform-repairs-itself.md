@@ -75,7 +75,9 @@ What existed (and is reused, not duplicated):
 ### 1. The platform starts its own failures again (`agent_hub.sessions.recovery`)
 - **Causes** (`recovery.CAUSES`): `vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
   `agent_exited`, `delivery_failed`, `device_offline`, `device_shutdown`, `hook_unavailable`, `vm_set_aside`,
-  `stalled` (§2) and `model_access_unavailable` **when the owner holds a model credential** (a lost or unreadable
+  `stalled` (§2), `context_overflow` (added 2026-12-11, ADR-064 section 1a: the conversation no longer fit the model's
+  context window even after compaction; the attempt starts a new conversation, `context_refused`) and
+  `model_access_unavailable` **when the owner holds a model credential** (a lost or unreadable
   sign-in; without one the owner must connect one first and ADR-079's attempt applies). Not: what a person or the
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,
   `unassigned`, `model_quota_exhausted`), what has its own attempt (`capacity_exhausted`, `device_failed`, the

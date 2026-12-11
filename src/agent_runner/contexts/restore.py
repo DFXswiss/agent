@@ -84,7 +84,10 @@ earlier start from this checkpoint failed), `model_family_changed` (the hub's `c
 conversation at once, `MODEL_FAMILY_LINE`; the same for a cached checkpoint of a session this device ended for that
 reason, `store.crossed`, or of one from before the binding whose model belongs to the other family than its access,
 whatever the hub offered, and for a conversation of the other family than the one the session is bound to,
-`_refuse`). Never silent.
+`_refuse`), `context_overflow` (the hub's `context_refused` names the reason `context_overflow`: the checkpoint's
+session failed because its conversation no longer fit the model's context window, ADR-064 section 1a - the session
+starts a new conversation at once, `CONTEXT_OVERFLOW_LINE`, and no cached checkpoint of that session is restored
+either). Never silent.
 """
 
 from __future__ import annotations
@@ -136,12 +139,25 @@ REASONS = frozenset(
         "version_incompatible",
         "restore_failed",
         "model_family_changed",
+        "context_overflow",
     }
 )
+CONTEXT_OVERFLOW = "context_overflow"
+"""`context_refused.reason` and the fallback reason (ADR-064 section 1a): the checkpoint's session failed because its
+conversation no longer fit the model's context window, so the session starts a new conversation at once."""
+CONTEXT_OVERFLOW_LINE = (
+    "- The earlier conversation of this task grew too long for the model's context window and could not be compacted,"
+    " so this session starts a new conversation: your workspace is empty. When the task has a branch or pull request,"
+    " check it out (github.checkout) and continue from there and from the task's messages; keep your context short."
+)
+"""The harness line of the emergency path `context_overflow`, after `RESTART_LINE`."""
 MODEL_FAMILY = "model_family"
 """`context_refused.reason` (ADR-791): the checkpoint belongs to a session that was served across provider families."""
 MODEL_FAMILY_CHANGED = "model_family_changed"
 """The fallback reason of a session that starts without such a checkpoint, nor any cached one of its source."""
+REFUSED_FALLBACK = {MODEL_FAMILY: MODEL_FAMILY_CHANGED, CONTEXT_OVERFLOW: CONTEXT_OVERFLOW}
+"""The fallback reason of a session whose checkpoint the hub refused with a `context_refused.reason`; without one (a
+failed start) it is `restore_failed`."""
 MODEL_FAMILY_LINE = (
     "- The earlier conversation of this task belongs to another provider family, and a session keeps one family, so"
     " this session starts a new conversation on its own model: your workspace is empty. When the task has a branch or"
@@ -411,11 +427,12 @@ class Restorer:
             # checkpoint of this session or of its source the hub does not hold (upload pending or refused), newer
             # than the refused one when this device has that one as well. The same for a checkpoint whose conversation
             # crossed provider families (ADR-791); a cached one of a crossed session or of the other family is left
-            # out by `_refuse` when it is chosen
-            crossed = refused_reason(entry) == MODEL_FAMILY
-            why = MODEL_FAMILY if crossed else "start_failed_at_hub"
+            # out by `_refuse` when it is chosen. A conversation the hub refused as too long for the model (ADR-064
+            # section 1a) is in every checkpoint of its session, cached newer ones too: none is restored
+            reason = refused_reason(entry)
+            why = reason or "start_failed_at_hub"
             env.line(f"restore_skipped session_id={session.id} object_id={refused} reason={why}")
-            found = await self.candidates(session, source, None)
+            found = [] if reason == CONTEXT_OVERFLOW else await self.candidates(session, source, None)
             floor = max((item.key for item in found if item.object_id == refused), default=None)
             chosen = choose(
                 [
@@ -428,7 +445,7 @@ class Restorer:
                 ]
             )
             if chosen is None:
-                return await self.fallback(session, request, MODEL_FAMILY_CHANGED if crossed else "restore_failed")
+                return await self.fallback(session, request, REFUSED_FALLBACK.get(reason or "", "restore_failed"))
             ref = None
         else:
             # a failed device uploads no final checkpoint; a session whose turn was cut for a move does (ADR-631)
@@ -496,6 +513,8 @@ class Restorer:
             self._add_line(request, RESTORE_FAILED_LINE)
         elif reason == MODEL_FAMILY_CHANGED:
             self._add_line(request, MODEL_FAMILY_LINE)
+        elif reason == CONTEXT_OVERFLOW:
+            self._add_line(request, CONTEXT_OVERFLOW_LINE)
         body = audit_body(
             action=FALLBACK, result="failed", task_id=session.task_id, session_id=session.id, detail={"reason": reason}
         )
@@ -846,11 +865,11 @@ def _crossed_unbound(catalog: Any, found: Access) -> bool:
 
 
 def refused_reason(entry: Mapping[str, Any] | None) -> str | None:
-    """The desired entry's `context_refused.reason` (ADR-791: `MODEL_FAMILY`), None when absent (a refusal after a
-    failed start, or an older hub) or of another value."""
+    """The desired entry's `context_refused.reason` (ADR-791: `MODEL_FAMILY`; ADR-064 section 1a: `CONTEXT_OVERFLOW`),
+    None when absent (a refusal after a failed start, or an older hub) or of another value."""
     found = None if entry is None else entry.get("context_refused")
     value = found.get("reason") if isinstance(found, Mapping) else None
-    return MODEL_FAMILY if value == MODEL_FAMILY else None
+    return str(value) if value in (MODEL_FAMILY, CONTEXT_OVERFLOW) else None
 
 
 def _source(session: LocalSession, entry: Mapping[str, Any] | None) -> str | None:

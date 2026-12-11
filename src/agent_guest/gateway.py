@@ -25,7 +25,12 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
 4. **Turn** - a ``/v1/messages`` request that can make the agent act (a non-empty ``tools``, a ``tool_choice`` or an
    ``mcp_servers``) only while the session's turn is confirmed (op ``turn.check``: the ``UserPromptSubmit`` hook
    accepted a registered prompt): else ``403 permission_error`` and ``guest.error turn_unconfirmed`` (ADR-064 section
-   1; a failing op refuses as well). Suppressed only by the fault switch ``open`` of a TEST_MODE golden.
+   1; a failing op refuses as well). Outside a confirmed turn, while the session's compaction window is open (between
+   the ``PreCompact`` and the ``PostCompact`` hook, ``control_routes/turns.py``), such a request without
+   ``mcp_servers`` is forwarded with ``tool_choice`` ``none`` instead (``COMPACTION_CHOICE``): Claude Code compacts a
+   conversation that no longer fits also outside a turn, and its summary request carries the tools of the
+   conversation; the model then may call none of them, so the answer cannot make the agent act. Suppressed only by the
+   fault switch ``open`` of a TEST_MODE golden.
    **Model** - must be in the session's allow-list: else ``400 model_not_allowed`` in the Anthropic error shape.
 5. **Budget** - daily platform budget of the provisioning plus the cost observed since: else ``429 budget_exceeded``.
 6. **Forward** - to ``<upstream base><path>`` plus the query parameters of ``FORWARDED_QUERY`` (Claude Code's
@@ -42,7 +47,10 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    request/response bytes and status; ``provider_outside_allowlist`` when OpenRouter named a provider outside the
    provisioned list (never blocked, 05 §10.2). OpenRouter ``usage.cost`` is charged against the budget. An error
    answer of the provider whose message says the subscription does not cover the model ("Usage credits are required
-   for this model", ``refusal_of``) adds ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota).
+   for this model", ``refusal_of``) adds ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota). An error answer
+   whose message says the prompt is too long for the model's context window (``overflow_of``) is reported to the
+   control process (op ``turn.overflow``: ``guest.error context_overflow``; a failed turn that ends without a finished
+   compaction since then ends the session ``context_overflow``, ``control_routes/turns.py``).
 
 ``count_tokens`` goes the same way but writes no ``usage`` (it bills nothing and would distort the context figure of
 the latest request, 05 §10.4). ``HEAD|GET /model/api/hello`` answers 200 locally without a token. Every other path under
@@ -56,6 +64,7 @@ from __future__ import annotations
 
 import contextlib
 import http.client
+import json
 import math
 import re
 import ssl
@@ -212,6 +221,19 @@ def refusal_of(answer: object) -> str | None:
     return MODEL_NOT_IN_PLAN if any(part in lowered for part in MODEL_REFUSALS) else None
 
 
+CONTEXT_OVERFLOW = "prompt is too long"
+"""The start of the provider's error message (lower case) for a request whose prompt exceeds the model's context
+window (``invalid_request_error``, e.g. "prompt is too long: 215000 tokens > 200000 maximum")."""
+
+
+def overflow_of(answer: object) -> bool:
+    """A provider error answer that says the prompt is too long for the model's context window (``CONTEXT_OVERFLOW``):
+    reported to the control process (``turns``, op ``turn.overflow``), never acted on here."""
+    error = answer.get("error") if isinstance(answer, dict) and answer.get("type") == "error" else None
+    message = error.get("message") if isinstance(error, dict) else None
+    return isinstance(message, str) and message.lower().startswith(CONTEXT_OVERFLOW)
+
+
 @dataclass
 class UsageMeter:
     """Reads the usage of a Messages response: server-sent events (``message_start``/``message_delta``) or JSON."""
@@ -223,6 +245,8 @@ class UsageMeter:
     provider: str | None = None
     refusal: str | None = None
     """`MODEL_NOT_IN_PLAN` when the provider's error answer says the subscription does not cover the model."""
+    overflow: bool = False
+    """The provider's error answer says the prompt is too long for the model's context window (`overflow_of`)."""
     _buffer: bytearray = field(default_factory=bytearray)
     _skipping: bool = False
     _overflow: bool = False
@@ -255,6 +279,7 @@ class UsageMeter:
                 found = parse_json(bytes(self._buffer))
                 self._message(found)
                 self.refusal = refusal_of(found)
+                self.overflow = overflow_of(found)
         self._buffer.clear()
 
     def _event(self, raw: bytes) -> None:
@@ -305,6 +330,9 @@ class _Refusal(Exception):
 
 
 MESSAGES_PATH = "/v1/messages"
+COMPACTION_CHOICE: dict[str, str] = {"type": "none"}
+"""The ``tool_choice`` of a request forwarded in a compaction window outside a confirmed turn: the model may call no
+tool, so the answer cannot make the agent act (ADR-064 section 1)."""
 
 
 def can_act(data: dict[str, Any]) -> bool:
@@ -324,6 +352,8 @@ class _Call:
     acts: bool = False
     request_id: str = ""
     context_window: int = 0
+    data: dict[str, Any] = field(default_factory=dict)
+    """The parsed body (``body`` is what is forwarded: the turn gate may replace it, ``Gateway._gate``)."""
 
 
 class Gateway:
@@ -370,9 +400,8 @@ class Gateway:
         relay: Relay | None = None
         try:
             call = self._call(request, record_usage)
-            if path == MESSAGES_PATH and call.acts and not self._confirmed(call.session_id):
-                self._append("guest.error", {"code": "turn_unconfirmed"}, call.session_id)
-                self._refuse(call, 403, "permission_error", "The platform did not confirm a prompt for this turn.")
+            if path == MESSAGES_PATH and call.acts:
+                self._gate(call)
             found = self._credential(call.session_id)
             if found is None:
                 # The wait for a new provisioning holds no slot: it must not block the other sessions of the VM.
@@ -438,17 +467,41 @@ class Gateway:
         if ROUTING_FIELDS & set(data):
             message = "Model or provider routing fields are not allowed."
             raise _Refusal(anthropic_error(400, "invalid_request_error", message))
-        return _Call(session_id, model, body, record_usage, acts=can_act(data))
+        return _Call(session_id, model, body, record_usage, acts=can_act(data), data=data)
 
-    def _confirmed(self, session_id: str) -> bool:
-        """The session's turn is confirmed (op ``turn.check``); a failing op confirms nothing."""
+    def _turn(self, session_id: str) -> tuple[bool, bool]:
+        """Whether the session's turn is confirmed and whether its compaction window is open (op ``turn.check``); a
+        failing op confirms nothing and opens nothing."""
         if self.fail_open:
-            return True
+            return True, False
         try:
             answer = self.control.call("turn.check", {"session_id": session_id})
         except ApiSockError:
-            return False
-        return answer.get("confirmed") is True
+            return False, False
+        return answer.get("confirmed") is True, answer.get("compaction") is True
+
+    def _gate(self, call: _Call) -> None:
+        """The turn gate of a request that can make the agent act (module docstring, step 4): forwarded unchanged in a
+        confirmed turn; outside one, while the session's compaction window is open, forwarded with ``tool_choice``
+        ``none`` (``COMPACTION_CHOICE``) - Claude Code's summary request, whose answer then cannot make the agent act;
+        else refused ``403`` and journaled ``turn_unconfirmed``. A request with provider-side MCP servers is refused
+        outside a confirmed turn also in the window: Claude Code's summary request has none."""
+        confirmed, compacting = self._turn(call.session_id)
+        if confirmed:
+            return
+        if compacting and not call.data.get("mcp_servers"):
+            call.body = json.dumps({**call.data, "tool_choice": COMPACTION_CHOICE}, ensure_ascii=False).encode()
+            return
+        self._append("guest.error", {"code": "turn_unconfirmed"}, call.session_id)
+        self._refuse(call, 403, "permission_error", "The platform did not confirm a prompt for this turn.")
+
+    def _overflowed(self, session_id: str) -> None:
+        """Report that the provider refused a request of the session as too long (op ``turn.overflow``, which journals
+        ``guest.error context_overflow``); a failing op is logged like a failed journal record."""
+        try:
+            self.control.call("turn.overflow", {"session_id": session_id})
+        except ApiSockError as error:
+            sys.stderr.write(f"agent-guest-api: turn.overflow failed: {error.code}\n")
 
     def _admit(self, call: _Call, found: tuple[Credential, float] | None) -> Credential:
         """The session's credential if there is one, the model is allowed and the budget not used up; else
@@ -584,6 +637,8 @@ class Gateway:
         # a cost without a `usage` record reaches no one and stays the session's own (gateway_credentials)
         if charge is not None and stream.call.record_usage and MODEL_ID_RE.fullmatch(stream.call.model):
             self.store.journaled(charge, seq)
+        if stream.meter.overflow and stream.upstream.status >= 400:
+            self._overflowed(stream.call.session_id)
 
     def _usage(self, call: _Call, status: int, response_bytes: int, meter: UsageMeter, *, outside: bool) -> int | None:
         """Journal ``usage``; its ``seq``, or None when nothing was journaled."""

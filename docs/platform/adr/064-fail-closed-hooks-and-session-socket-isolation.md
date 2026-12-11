@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-24)
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): a prompt typed into the pane is no forgery any more: the UserPromptSubmit hook accepts it as a turn without author (no acting person, no personal credential). Failing closed stays: with the hooks down nothing is accepted. The text below is the decision as it was.
+Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` hook the gateway forwards a request outside a confirmed turn with `tool_choice` `none` instead of refusing it, and a conversation that no longer fits even after compaction ends the session `context_overflow`, which the hub starts again with a new conversation.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§6](../KONZEPT.md#k-6), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -45,6 +46,34 @@ Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): a prompt typed into the pane i
 - Input into the pane is possible only through the platform's delivery (root tmux server, ADR-016), which types a
   prompt only into an `idle` session; typing into a running turn needs root in the VM (outside the threat model of a
   session).
+
+### 1a. Compaction outside a confirmed turn (added 2026-12-11)
+- Claude Code compacts a conversation that no longer fits the model's context window by itself: automatically when a
+  prompt arrives - before that prompt's `UserPromptSubmit` hook - and after the provider refused a request as too long
+  ("prompt is too long", also after the `StopFailure` of that turn). Both happen outside a confirmed turn, and its
+  summary request carries the conversation's tools. Section 1 refused it (`403`, "automatic compaction failed: Please
+  run /login"), compaction never succeeded, every later turn met the same too-long conversation, and every new session
+  of the task restored it again (2026-12-10: the session's every turn ended with that text until a person stepped in).
+- Claude Code sends the `PreCompact` hook before it compacts (for `auto` and for a manual `/compact` the platform
+  sends) and waits for its answer, and `PostCompact` after a finished compaction. The hook addon `compaction` opens the
+  session's **compaction window** at `PreCompact` and closes it at `PostCompact` (api.sock op `turn.compaction`); an
+  accepted prompt and the end of a turn close it as well. `turn.check` answers `{confirmed, compaction}`.
+- In the window, a request outside a confirmed turn that could make the agent act is forwarded with `tool_choice`
+  `none` instead of refused; one with `mcp_servers` (provider-side tools; Claude Code's summary request has none) is
+  still refused. Section 1's reason holds unchanged: the model can call no tool in that answer, so a prompt the
+  platform did not confirm still never makes the agent act - and opening the window by a forged `PreCompact` hook
+  (only the session's own agent holds its token) gains nothing more than text. Outside the window an unconfirmed request
+  is refused exactly as before (`turn_unconfirmed`). The window lives in the control process only: after its restart
+  a compaction outside a turn is refused as before.
+- The gateway reports a provider answer whose message says the prompt is too long (`guest.error context_overflow`,
+  section 5) to the control process (op `turn.overflow`). A failed turn (`StopFailure`) that ends while such an
+  overflow is kept and no compaction finished since (`PostCompact` drops it) leaves a conversation the model no longer
+  takes: the guest ends the session `failed` with the reason `context_overflow` after the turn's `idle`, a fact of the
+  device like `oom`. The hub decides what follows (KONZEPT E-71): `context_overflow` is a cause of its automatic
+  attempt (ADR-371), which repeats the unfinished instruction, and no main session is offered a checkpoint of such a
+  session (`context_refused` with the reason `context_overflow`, `agent_hub.contexts.start_failures`): the runner
+  starts a new conversation (emergency path `context_overflow`: the task's messages and branch, ADR-072 section 7)
+  instead of restoring the same too-long one.
 
 ### 2. A failing hook path ends the session visibly
 - The decision hooks are `UserPromptSubmit`, `PreToolUse`, `Stop` and `StopFailure`. When the API process sees one of

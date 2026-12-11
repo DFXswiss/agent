@@ -166,7 +166,7 @@
               },
               "context_refused": {
                 "type": "object",
-                "description": "instead of context: the checkpoint this main session must not restore, because the start of the task's previous main session from it failed or two starts from it failed (agent_hub.contexts.start_failures); the runner takes the emergency path restore_failed at once. With reason model_family (ADR-791): the checkpoint's conversation crossed provider families (its own session failed model_not_allowed, or ran a model of the other family than its access before the binding); the runner starts a new conversation at once (emergency path model_family_changed), unless a newer cached checkpoint of a healthy source is there, which it restores as after a failed start. Absent from an older hub",
+                "description": "instead of context: the checkpoint this main session must not restore, because the start of the task's previous main session from it failed or two starts from it failed (agent_hub.contexts.start_failures); the runner takes the emergency path restore_failed at once. With reason model_family (ADR-791): the checkpoint's conversation crossed provider families (its own session failed model_not_allowed, or ran a model of the other family than its access before the binding); the runner starts a new conversation at once (emergency path model_family_changed), unless a newer cached checkpoint of a healthy source is there, which it restores as after a failed start. With reason context_overflow (ADR-064 section 1a): the checkpoint's own session failed context_overflow, its conversation no longer fit the model's context window even after compaction; the runner starts a new conversation the same way (emergency path context_overflow). Absent from an older hub",
                 "properties": {
                   "object_id": {
                     "$ref": "../common.json#/$defs/uuid"
@@ -174,9 +174,10 @@
                   "reason": {
                     "type": "string",
                     "enum": [
-                      "model_family"
+                      "model_family",
+                      "context_overflow"
                     ],
-                    "description": "ADR-791: why the checkpoint is refused when it is not a failed start (absent: a failed start)"
+                    "description": "ADR-791 and ADR-064 section 1a: why the checkpoint is refused when it is not a failed start (absent: a failed start)"
                   }
                 },
                 "required": [

@@ -1,0 +1,7 @@
+{
+  "summary": "The guest reports the guest error context_overflow and may end a session with the failure reason context_overflow.",
+  "parts": [
+    "contracts/common.json#/$defs/session_failure_reason",
+    "contracts/guest/journal/record.json"
+  ]
+}

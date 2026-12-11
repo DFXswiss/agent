@@ -85,6 +85,7 @@
 - `src/agent_guest/api_routes/model.py` | GU-12
 - `src/agent_guest/api_routes/orchestrator_mcp.py` | none - forwards to tool
 - `src/agent_guest/hook_addons/__init__.py` | none - empty file
+- `src/agent_guest/hook_addons/compaction.py` | GU-09
 - `src/agent_guest/hook_addons/draft_pr.py` | GU-22
 - `src/agent_guest/hook_addons/file_changes.py` | none - reports written file
 - `src/agent_guest/hook_addons/idle.py` | none - reports turn end
@@ -249,11 +250,11 @@
 - risk: low
 
 ### GU-09  Enforcement of the model allow-list and the turn gate
-- where: `src/agent_guest/gateway.py` `Gateway._admit` (453), `Gateway._confirmed` (443), `can_act` (310); `src/agent_guest/control_routes/turns.py` `check` (34)
-- names: `agent_guest.gateway:Gateway._admit`, `agent_guest.gateway:Gateway._confirmed`, `agent_guest.gateway:can_act`, `agent_guest.catalog:ModelPolicy.context_window`, `agent_guest.control_routes.turns:check`
+- where: `src/agent_guest/gateway.py` `Gateway._admit` (506), `Gateway._turn` (472), `Gateway._gate` (483), `can_act` (338); `src/agent_guest/control_routes/turns.py` `check` (91), `compaction` (100); `src/agent_guest/hook_addons/compaction.py` `handle` (23)
+- names: `agent_guest.gateway:Gateway._admit`, `agent_guest.gateway:Gateway._turn`, `agent_guest.gateway:Gateway._gate`, `agent_guest.gateway:can_act`, `agent_guest.catalog:ModelPolicy.context_window`, `agent_guest.control_routes.turns:check`
 - kind: admit
-- decides: refuses a model outside the list sent (`model_not_allowed`) and a tool-capable request outside a confirmed turn (`turn_unconfirmed`).
-- inputs: `models_allowed` of the provisioning; the session state `working`.
+- decides: refuses a model outside the list sent (`model_not_allowed`) and a tool-capable request outside a confirmed turn (`turn_unconfirmed`); in the compaction window between `PreCompact` and `PostCompact` it forwards such a request with `tool_choice` `none` instead (ADR-064 section 1a, 2026-12-11: the same gate, no new decision).
+- inputs: `models_allowed` of the provisioning; the session state `working`; the compaction window of the hooks.
 - hub knows today: the inputs (the allow-list comes from the runner's catalog) and the outcome (`usage` record with the status).
 - two devices differ: none by rule; the list is sent.
 - verdict: stays

@@ -1,6 +1,7 @@
 """U-HUB-sessions (`agent_hub.contexts.start_failures`): the platform's next attempt after a start that failed from a
 checkpoint is not offered that checkpoint - on whichever device it is placed - and a checkpoint that failed two starts
-is never offered again. Only what the runner reports it had restored (`restored_object`) counts.
+is never offered again. Only what the runner reports it had restored (`restored_object`) counts. A checkpoint of a
+session whose conversation overflowed the model's context window (`context_overflow`) is offered to no start.
 
 The incident: four starts of a task in a row restored the same checkpoint, on two VMs, and each failed
 `sandbox_failed`; the hub's automatic attempts (ADR-371) offered the same checkpoint every time."""
@@ -106,6 +107,42 @@ def test_no_checkpoint_of_a_session_served_across_families_is_offered_again(desk
     desk.walk(third, "vm_assigning", "prompt_delivering", "working", device=placed(desk, third))
     later = context_object(desk, task, third)
     assert entry(desk, third)["context"]["object_id"] == later
+
+
+def test_a_session_whose_conversation_overflowed_is_started_again_with_a_new_one(desk: Desk) -> None:
+    """ADR-064 section 1a (2026-12-10): a main session whose conversation no longer fit the model's context window,
+    even after compaction, fails `context_overflow`. The platform starts it again by itself (a cause of ADR-371) with
+    its unfinished instruction, and that attempt - like every later start - is offered none of the failed session's
+    checkpoints: `context_refused` with the reason `context_overflow`, so the runner starts a new conversation instead
+    of restoring the same too-long one again. A later checkpoint of a later session is offered as usual."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    checkpoint = context_object(desk, task, first)
+    desk.transition(first, "failed", start_failures.CONTEXT_OVERFLOW)
+    with desk.hub.pool.connection() as connection:
+        assert start_failures.overflowed(connection, first) is True
+    attempt = placed_attempt(desk, task)
+    found = entry(desk, attempt)
+    assert "context" not in found
+    assert found["context_refused"] == {"object_id": checkpoint, "reason": start_failures.CONTEXT_OVERFLOW}
+    assert failures(desk, task) == []
+    desk.walk(attempt, "vm_assigning", "prompt_delivering", "working", device=placed(desk, attempt))
+    later = context_object(desk, task, attempt)
+    found = entry(desk, attempt)
+    assert found["context"]["object_id"] == later
+    assert "context_refused" not in found
+
+
+def test_only_a_session_that_failed_for_its_conversation_counts_as_overflowed(desk: Desk) -> None:
+    _task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    with desk.hub.pool.connection() as connection:
+        assert start_failures.overflowed(connection, first) is False  # working
+        assert start_failures.overflowed(connection, str(uuid4())) is False  # unknown
+    desk.transition(first, "failed", "guest_unreachable")
+    with desk.hub.pool.connection() as connection:
+        assert start_failures.overflowed(connection, first) is False
+    assert start_failures.CONTEXT_OVERFLOW in recovery.CAUSES
 
 
 def test_an_offered_checkpoint_names_the_family_of_its_conversation(desk: Desk) -> None:

@@ -134,6 +134,11 @@
     "body": "The merge does not match its preparation.",
     "action": "The AI resolves it."
   },
+  "context_overflow": {
+    "title": "Conversation too long",
+    "body": "The conversation of the session no longer fit the model's context window, and compacting it did not help. The session was ended; the platform starts it again by itself with a new conversation from the task's branch and messages.",
+    "action": "Nothing to do: the platform continues the task by itself."
+  },
   "counter_regressed": {
     "title": "Passkey possibly cloned",
     "body": "The passkey's signature counter went backwards, which can indicate a cloned authenticator.",

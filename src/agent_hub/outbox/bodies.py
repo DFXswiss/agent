@@ -949,6 +949,7 @@ class ContextFallback(Strict):
         "version_incompatible",
         "restore_failed",
         "model_family_changed",
+        "context_overflow",
     ]
 
 

@@ -63,6 +63,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.contexts import store as contexts
+from agent_hub.contexts.start_failures import CONTEXT_OVERFLOW
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler.core import NoPlacement
@@ -94,9 +95,12 @@ CAUSES = frozenset(
         "vm_set_aside",
         MODEL_ACCESS,
         STALLED,
+        CONTEXT_OVERFLOW,
     }
 )
-"""Session failure reasons the platform is responsible for (`contracts/enums/session-failure-reasons.json`). Not
+"""Session failure reasons the platform is responsible for (`contracts/enums/session-failure-reasons.json`;
+`context_overflow`: the session's conversation no longer fit the model's context window, so the attempt starts with a
+new conversation, `agent_hub.contexts.start_failures.overflowed`, ADR-064 section 1a). Not
 here: what a person or the organization decides or must change (`prompt_refused`, `runtime_exceeded`,
 `budget_exceeded`, `credit_exhausted`, `unassigned`, `model_quota_exhausted`, `skills_unavailable` - an admin must fix
 the organization's skill source, ADR-433 section 5; `model_not_allowed`: a new session is needed for another model,

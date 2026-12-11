@@ -94,6 +94,7 @@ GUEST_FAILURES = frozenset(
         "credit_exhausted",
         "oom",
         "hook_unavailable",
+        "context_overflow",
     }
 )
 # The codes of the guest journal's `guest.error` record (contracts/guest/journal/record.json, body_guest_error).
@@ -113,6 +114,7 @@ GUEST_ERROR_CODES = frozenset(
         "auth_rate_limited",
         "turn_unconfirmed",
         "tools_unavailable",
+        "context_overflow",
     }
 )
 DENY_RULES = range(2, 7)

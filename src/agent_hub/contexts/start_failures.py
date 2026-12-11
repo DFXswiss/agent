@@ -23,6 +23,15 @@ session failed `model_not_allowed`, or ran a model of the other family than its 
 to no main session: the entry names `context_refused {object_id, reason: "model_family"}` instead, and the runner
 starts a new conversation (emergency path `model_family_changed`). A later checkpoint of a later session is newer and
 offered as usual.
+
+`overflowed(session)` (ADR-064 section 1a): a checkpoint whose own session failed `context_overflow` - the provider
+refused its conversation as too long for the model's context window and no compaction finished before the turn ended
+- holds a conversation that no start can continue: it is offered to no main session, the entry names
+`context_refused {object_id, reason: "context_overflow"}`, and the runner starts a new conversation the same way
+(emergency path `context_overflow`: the task's messages and branch). Before, every new session of the task restored
+the same too-long conversation and failed on its first turn (2026-12-10). A later checkpoint of a later session is
+newer and offered as usual - also to the platform's attempt that pinned the overflowed session's checkpoint
+(`agent_hub.sessions.recovery`): such a pin is passed over for the task's newest checkpoint.
 """
 
 from __future__ import annotations
@@ -46,6 +55,9 @@ MODEL_NOT_ALLOWED = "model_not_allowed"
 """A session served across provider families (ADR-791): its conversation carries the model of the other family."""
 MODEL_FAMILY = "model_family"
 """The reason of `context_refused` for a checkpoint of such a session."""
+CONTEXT_OVERFLOW = "context_overflow"
+"""The failure reason of a session whose conversation no longer fit the model's context window, and the reason of
+`context_refused` for a checkpoint of such a session (module docstring)."""
 CAPACITY = "capacity_exhausted"
 """A session a device refused for lack of capacity never got to its restore (as `device_state._resume_from`)."""
 RESTORE_REPORTS = "restore_reports"
@@ -97,14 +109,24 @@ def conversation(connection: Connection, catalog: ModelCatalog, session_id: str)
     return family, bool(failed) or (family is not None and foreign(catalog, family, ran))
 
 
+def overflowed(connection: Connection, session_id: str) -> bool:
+    """The checkpoint's own session `session_id` failed `CONTEXT_OVERFLOW` (module docstring)."""
+    row = connection.execute(
+        "SELECT state = 'failed' AND state_reason = %s FROM hub.session WHERE id = %s", (CONTEXT_OVERFLOW, session_id)
+    ).fetchone()
+    return row is not None and bool(row[0])
+
+
 def offered(
     connection: Connection, catalog: ModelCatalog, task_id: str, session_id: str, restore_object: object
 ) -> tuple[dict[str, Any] | None, dict[str, str] | None]:
     """`(context, context_refused)` of a main session's device state entry: the checkpoint it may restore (the pinned
     one while complete, else the newest) with the `family` of its conversation when known, or None and `{object_id}`
-    of the object it must not restore, with the reason `MODEL_FAMILY` when its conversation crossed families (module
-    docstring)."""
+    of the object it must not restore, with the reason `MODEL_FAMILY` when its conversation crossed families or
+    `CONTEXT_OVERFLOW` when its session failed for a conversation too long for the model (module docstring)."""
     checkpoint = None if restore_object is None else store.complete_checkpoint(connection, task_id, str(restore_object))
+    if checkpoint is not None and overflowed(connection, str(checkpoint["session_id"])):
+        checkpoint = None  # pinned for the attempt after the overflow: its own later checkpoint is the one to offer
     checkpoint = checkpoint or store.newest(connection, task_id)
     if checkpoint is None:
         return None, None
@@ -112,6 +134,8 @@ def offered(
     family, crossed = conversation(connection, catalog, str(checkpoint["session_id"]))
     if crossed:
         return None, {"object_id": object_id, "reason": MODEL_FAMILY}
+    if overflowed(connection, str(checkpoint["session_id"])):
+        return None, {"object_id": object_id, "reason": CONTEXT_OVERFLOW}
     if refused(connection, task_id, object_id, session_id):
         return None, {"object_id": object_id}
     return checkpoint if family is None else {**checkpoint, "family": family}, None

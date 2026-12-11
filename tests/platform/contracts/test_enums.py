@@ -120,6 +120,8 @@ SPEC_SESSION_FAILURES = (
     " model_not_allowed"
     # ADR-818 section 7 (contracts/changes/ADR-818.md): a runner that obeys the access orders got none for the session
     " access_order_missing"
+    # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): the conversation no longer fit, even after compaction
+    " context_overflow"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (

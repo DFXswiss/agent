@@ -19,10 +19,11 @@ import pytest
 from agent_guest import contexts, delivery, registry, sessions, tmux
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
-from agent_guest.control_routes import control
+from agent_guest.control_routes import control, prompts, turns
 from agent_guest.driver import ClaudeCodeDriver
-from agent_guest.hook_addons import idle
+from agent_guest.hook_addons import compaction, idle
 from agent_guest.hooks import HookCall
+from agent_guest.prompts import PromptRegistry
 from agent_guest.server import ApiContext
 from agent_guest.state import StateError
 from tests.platform.guest.conftest import SESSION_ID, ControlClient, FakeClock, make_session
@@ -32,6 +33,7 @@ from tests.platform.guest.sessions.conftest import FakeSystem, TmuxRunner
 CONTROL = f"/v1/sessions/{SESSION_ID}/control"
 CLAUDE_ID = "5f0c6a3e-2b1d-4c8e-9a7f-1e2d3c4b5a69"
 OTHER_CLAUDE_ID = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+PROMPT_ID = "01a26250-0000-7000-8000-000000000001"
 
 
 @dataclass
@@ -396,6 +398,65 @@ def test_turn_ended_of_an_unknown_session(api_client: ApiClient) -> None:
         api_client.call("session.turn_ended", {"session_id": SESSION_ID, "claude_session_id": None, "failed": False})
 
 
+FAILED_TURN = {
+    "session_id": SESSION_ID,
+    "claude_session_id": CLAUDE_ID,
+    "failed": True,
+    "stop_error": "invalid_request",
+}
+
+
+def test_a_failed_turn_after_an_overflow_ends_the_session(
+    context: ControlContext, api_client: ApiClient, manager: sessions.SessionManager
+) -> None:
+    """The provider refused the conversation as too long and no compaction finished: the session ends visibly with
+    `context_overflow` (ADR-064 section 1a), after the turn's `idle`, so the hub starts it again with a new
+    conversation."""
+    put(context, "working")
+    api_client.call("turn.compaction", {"session_id": SESSION_ID, "open": True})
+    api_client.call("turn.overflow", {"session_id": SESSION_ID})
+    assert api_client.call("session.turn_ended", FAILED_TURN) == {"state": "failed"}
+    assert [state["state"] for state in states(context)] == ["idle", "failed"]
+    assert states(context)[-1]["reason"] == "context_overflow"
+    assert api_client.call("turn.check", {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": False}
+
+
+@pytest.mark.parametrize("compacted", [True, False], ids=["compacted", "no-overflow"])
+def test_a_failed_turn_without_a_kept_overflow_only_idles(
+    context: ControlContext, api_client: ApiClient, manager: sessions.SessionManager, compacted: bool
+) -> None:
+    put(context, "working")
+    if compacted:  # the overflow came, then a compaction finished: the conversation fits again
+        api_client.call("turn.overflow", {"session_id": SESSION_ID})
+        api_client.call("turn.compaction", {"session_id": SESSION_ID, "open": True})
+        api_client.call("turn.compaction", {"session_id": SESSION_ID, "open": False})
+    assert api_client.call("session.turn_ended", FAILED_TURN) == {"state": "idle"}
+    assert [state["state"] for state in states(context)] == ["idle"]
+
+
+def test_a_successful_turn_drops_a_kept_overflow(
+    context: ControlContext, api_client: ApiClient, manager: sessions.SessionManager
+) -> None:
+    put(context, "working")
+    api_client.call("turn.overflow", {"session_id": SESSION_ID})
+    ok = {"session_id": SESSION_ID, "claude_session_id": None, "failed": False}
+    assert api_client.call("session.turn_ended", ok) == {"state": "idle"}
+    put(context, "working")
+    assert api_client.call("session.turn_ended", FAILED_TURN) == {"state": "idle"}  # that overflow is gone
+
+
+def test_the_switch_open_never_ends_a_session_for_an_overflow(
+    context: ControlContext, manager: sessions.SessionManager, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install = tmp_path / "install.json"
+    install.write_text('{"test_mode": true}', encoding="utf-8")
+    put(context, "working")
+    turns.overflow(context, {"session_id": SESSION_ID})
+    open_config = replace(context.config, fault_hooks="open", golden_install_file=str(install))
+    monkeypatch.setattr(context, "config", open_config)
+    assert control.turn_ended(context, {**FAILED_TURN, "claude_session_id": None}) == {"state": "idle"}
+
+
 def write_meta(manager: sessions.SessionManager, depth: object) -> None:
     identity = {"task_id": "t", "parent_session_id": None, "depth": depth}
     manager._write_meta(SESSION_ID, {"identity": identity, "stopped_at": None})
@@ -549,3 +610,60 @@ def test_the_addon_calls_the_control_process(context: ControlContext) -> None:
     ]
     assert idle.ADDON.events == frozenset({"Stop", "StopFailure"})
     assert json.dumps(sorted(idle.ADDON.events)) == '["Stop", "StopFailure"]'
+
+
+# ------------------------------------------------------------------------------------------------ compaction addon
+
+
+def test_pre_compact_opens_and_post_compact_closes_the_window(
+    context: ControlContext, hooks: HookClient, manager: sessions.SessionManager
+) -> None:
+    """2026-12-10: the turn ended on "Prompt is too long" (`StopFailure`, the session `idle`), then Claude Code's
+    compaction was refused because no turn was confirmed. Its `PreCompact` hook now opens the window the gateway
+    honours, and `PostCompact` closes it again."""
+    put(context, "working")
+    failed = hook_body("StopFailure", session_id=CLAUDE_ID, error="invalid_request")
+    assert hooks.post("StopFailure", failed).status == 200
+    assert current(context) == "idle"
+    assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": False}
+    assert hooks.post("PreCompact", hook_body("PreCompact", session_id=CLAUDE_ID, trigger="auto")).json() == {}
+    assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": True}
+    assert hooks.post("PostCompact", hook_body("PostCompact", session_id=CLAUDE_ID, trigger="auto")).json() == {}
+    assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": False}
+
+
+def test_an_accepted_prompt_closes_the_window(context: ControlContext, manager: sessions.SessionManager) -> None:
+    put(context, "idle")
+    turns.compaction(context, {"session_id": SESSION_ID, "open": True})
+    turns.overflow(context, {"session_id": SESSION_ID})
+    PromptRegistry(context.journal, context.state).register(SESSION_ID, PROMPT_ID, "Go on.")
+    assert prompts.check(context, {"session_id": SESSION_ID, "prompt": "Go on."})["accepted"] is True
+    assert turns.close(context, SESSION_ID) is False  # neither the window nor the overflow is left
+    assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": True, "compaction": False}
+
+
+def test_a_refused_prompt_leaves_the_window(context: ControlContext, manager: sessions.SessionManager) -> None:
+    put(context, "idle")
+    turns.compaction(context, {"session_id": SESSION_ID, "open": True})
+    # an unreadable hook body is the refusal (`prompt` null): no turn, the window stays
+    assert prompts.check(context, {"session_id": SESSION_ID, "prompt": None})["accepted"] is False
+    assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": True}
+
+
+def test_the_compaction_addon_calls_the_control_process(context: ControlContext) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    class Control:
+        def call(self, op: str, args: dict[str, Any]) -> dict[str, Any]:
+            calls.append((op, args))
+            return {}
+
+    api = ApiContext(config=context.config, schemas=context.schemas, control=Control())  # type: ignore[arg-type]
+    for event in ("PreCompact", "PostCompact"):
+        call = HookCall(event=event, session_id=SESSION_ID, body=None, decision="none", decorate=False)
+        assert compaction.handle(api, call) is None
+    assert calls == [
+        ("turn.compaction", {"session_id": SESSION_ID, "open": True}),
+        ("turn.compaction", {"session_id": SESSION_ID, "open": False}),
+    ]
+    assert compaction.ADDON.events == frozenset({"PreCompact", "PostCompact"})

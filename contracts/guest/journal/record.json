@@ -1143,7 +1143,8 @@
             "auth_failed",
             "auth_rate_limited",
             "turn_unconfirmed",
-            "tools_unavailable"
+            "tools_unavailable",
+            "context_overflow"
           ]
         }
       },

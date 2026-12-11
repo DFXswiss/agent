@@ -288,6 +288,34 @@ def test_a_checkpoint_of_a_session_served_across_families_is_never_restored(rig:
     run(rig, body)
 
 
+def test_a_conversation_the_hub_refuses_as_too_long_is_never_restored(rig: Rig) -> None:
+    """ADR-064 section 1a (2026-12-10: every new session of the task restored the same too-long conversation and
+    failed on its first turn): the hub refuses the newest checkpoint with the reason `context_overflow`. Not even a
+    pending cached checkpoint of the source is restored - it holds the same conversation -: a new conversation at
+    once, without a wait, with its own sentence and reason."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        await sealed(env, ck, sid)  # a pending checkpoint of the source the hub does not hold
+        refused = forge(ck)
+        entry = {
+            "resume_from": sid,
+            "context_refused": {"object_id": refused, "reason": restore_module.CONTEXT_OVERFLOW},
+        }
+        ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(2)), **entry}]})
+        sleeps = len(env.clock.sleeps)
+        request = await start(ck)
+        assert "restore" not in request
+        assert request["harness"]["context_markdown"].endswith(restore_module.CONTEXT_OVERFLOW_LINE)
+        assert len(env.clock.sleeps) == sleeps
+        assert await fallback_reasons(ck) == [restore_module.CONTEXT_OVERFLOW]
+        assert any(f"object_id={refused} reason=context_overflow" in line for line in ck.lines)
+        assert restore_module.refused_reason(entry) == restore_module.CONTEXT_OVERFLOW
+
+    run(rig, body)
+
+
 def test_a_cached_checkpoint_of_a_crossed_session_is_never_restored_without_a_refusal(rig: Rig) -> None:
     """ADR-791: this device ended the source for serving across families (`runner.session.model_crossed`) before the
     hub held any checkpoint of it, so the hub names neither `context` nor `context_refused`. The source's pending
