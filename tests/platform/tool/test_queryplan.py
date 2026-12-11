@@ -347,6 +347,123 @@ def test_no_condition_passes_every_row_and_values_of_another_type_pass_none() ->
     assert [item["row"]["task_id"] for item in queryplan.sort_rows(rows, [])] == ["z", "y", "x"]
 
 
+def test_every_function_of_a_time_has_its_own_row() -> None:
+    """A function that answers one time is computed by its own row of `MOMENTS`, never by the form of its name: the
+    rows are exactly the functions of the table that answer a time, each row is the rule of days for its unit and
+    edge, and a function without a row is refused where it would be computed."""
+    timed = {name for name, entry in queryplan.FUNCTIONS.items() if entry.result == queryplan.TIME}
+    assert set(queryplan.MOMENTS) == timed
+    assert all(not queryplan.FUNCTIONS[name].is_list and queryplan.FUNCTIONS[name].reader for name in timed)
+    zone = ZoneInfo("Europe/Zurich")
+    now = datetime(2026, 11, 21, 12, 0, 0, 123000, tzinfo=UTC)  # a Saturday
+    expected = {
+        "now": now,
+        "startOfDay": querydays.start_of(querydays.DAY, now, zone),
+        "endOfDay": querydays.end_of(querydays.DAY, now, zone),
+        "startOfWeek": querydays.start_of(querydays.WEEK, now, zone),
+        "endOfWeek": querydays.end_of(querydays.WEEK, now, zone),
+    }
+    assert set(expected) == timed
+    assert len(set(expected.values())) == len(expected)
+    reader = queryplan.Reader("u", now, zone)
+    for name, moment in expected.items():
+        assert queryplan._moment_of({"fn": name, "args": []}, reader) == moment, name
+    # a function of a time that a later package entered in the table only
+    with pytest.raises(KeyError):
+        queryplan._moment_of({"fn": "startOfSprint", "args": []}, reader)
+
+
+def test_a_row_of_another_shape_is_named() -> None:
+    """`row_problem`: a value of a hub field that is not of the field's kind names the field; a field the row does
+    not hold is no problem. Every row of the shared vectors fits."""
+    assert [queryplan.row_problem(item["row"]) for item in ROWS] == [None] * len(ROWS)
+    assert queryplan.row_problem({}) is None
+    assert queryplan.row_problem({"task_id": "t", "attention": None, "closed_at": None}) is None
+    good = dict(ROWS[0]["row"])
+    for key, value, name in (
+        ("number", "1", "number"), ("number", True, "number"), ("number", 1.0, "number"),
+        ("created_at", 1795262400, "created"), ("created_at", "yesterday", "created"),
+        ("created_at", "2026-11-20T23:30:00Z", "created"), ("created_at", "2026-11-20T23:30:00.000+00:00", "created"),
+        ("last_activity_at", ["2026-11-20T23:30:00.000Z"], "updated"), ("closed_at", {}, "closed"),
+        ("status", 3, "status"), ("urgency", ["high"], "priority"), ("state", {"a": 1}, "state"),
+        ("task_id", 7, "task"), ("wg_id", 7, "workgroup"), ("topic_id", [], "topic"), ("assignee_id", 0, "assignee"),
+        ("owner_id", False, "reporter"), ("attention", {"overview": 5}, "overview"),
+        ("attention", {"situation": ["todo"]}, "situation"),
+    ):  # fmt: skip
+        assert queryplan.row_problem({**good, key: value}) == name, (key, value)
+    # an attention record of another type holds no overview and no situation
+    assert queryplan.row_problem({**good, "attention": "none"}) is None
+    # a code this client does not know is a text: it fits, passes no clause that names codes and is ordered last
+    newer = {"row": {**good, "urgency": "critical", "task_id": "n"}, "sealed": {}}
+    assert queryplan.row_problem(newer["row"]) is None
+    reader = _reader()
+    assert queryplan.matches({"field": "priority", "op": ">=", "value": "low"}, newer, reader) is False
+    by_priority = [{"field": "priority", "dir": "asc"}]
+    assert [item["row"]["task_id"] for item in queryplan.sort_rows([newer, ROWS[0]], by_priority)][-1] == "n"
+
+
+FUZZ_HELD: tuple[Any, ...] = (
+    None, True, False, 0, 5, -1, 2.5, 10**30, "", "todo", "high", "critical", "x", "2026-11-21",
+    "2026-11-21T12:00:00.000Z",
+    "0193a000-0000-7000-8000-0000000000b1", "0193a000-0000-7000-8000-0000000000d1", [], {}, [1], ["x"], [[]], [{}],
+    {"a": 1}, [None], ["0193a000-0000-7000-8000-0000000000d1", 5, None, {}],
+)  # fmt: skip
+
+
+def test_the_evaluator_reads_any_row_it_accepted_and_any_sealed_values() -> None:
+    """A deterministic fuzz of the client's evaluation: rows whose hub values are of any JSON type - evaluated only
+    when `row_problem` accepts them, as the tool does - and sealed values of any JSON type, which a member wrote and
+    nobody checked. Every condition and every order of the shared vectors is applied; none ever fails."""
+    random = Random(906)
+    reader = _reader("Europe/Zurich")
+    conditions = [case["where"] for case in EVALUATE["cases"] if case["client"]]
+    orders = [order["order"] for order in EVALUATE["orders"]]
+    keys = sorted({str(entry.row).split(".")[0] for entry in queryplan.HUB_FIELDS.values()})
+    customs = sorted({key for item in ROWS for key in item["sealed"]["values"]})
+    items: list[dict[str, Any]] = []
+    refused = 0
+    for _round in range(3000):
+        base = random.choice(ROWS)
+        row = dict(base["row"])
+        for key in random.sample(keys, random.randint(0, 3)):
+            row[key] = random.choice(FUZZ_HELD)
+        if random.random() < 0.2:
+            row["attention"] = {name: random.choice(FUZZ_HELD) for name in ("overview", "situation")}
+        if random.random() < 0.1:
+            del row[random.choice(sorted(row))]
+        sealed = {
+            **{key: random.choice((base["sealed"].get(key), random.choice(FUZZ_HELD))) for key in base["sealed"]},
+            "values": {
+                key: random.choice(FUZZ_HELD) for key in random.sample(customs, random.randint(0, len(customs)))
+            },
+            "locked": random.choice((False, False, True, None, "yes")),
+        }
+        if queryplan.row_problem(row) is not None:
+            refused += 1
+            continue
+        items.append({"row": row, "sealed": sealed})
+    assert refused > 500
+    assert len(items) > 800
+    for where in conditions:
+        assert all(type(queryplan.matches(where, item, reader)) is bool for item in items)
+    for order in orders:
+        assert len(queryplan.sort_rows(items, order)) == len(items)
+
+
+def test_the_tools_zone_check_answers_a_zone_or_none_whatever_the_name() -> None:
+    random = Random(906)
+    parts = (
+        *("Europe", "America", "Zurich", "New_York", "Etc", "GMT+1", "UTC", "posix", "right", "zone.tab", "tzdata.zi"),
+        *("leapseconds", "localtime", "..", ".", "", "x" * 33, "\x00", "Zürich", "a b", "-", "0"),
+    )
+    zones = 0
+    for _round in range(3000):
+        found = querydays.zone_of("/".join(random.choice(parts) for _part in range(random.randint(1, 4))))
+        zones += found is not None
+        assert found is None or datetime(2026, 7, 15, 12, tzinfo=found).utcoffset() is not None
+    assert 20 < zones < 1500
+
+
 def test_an_instant_is_its_millisecond() -> None:
     """The rows carry milliseconds: now with its microseconds is compared as its millisecond, as the hub compares."""
     reader = queryplan.Reader("u", datetime(2026, 11, 21, 12, 0, 0, 123456, tzinfo=UTC))

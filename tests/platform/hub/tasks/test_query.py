@@ -10,6 +10,7 @@ That the hub selects the same rows as a client is `test_query_vectors.py`.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from random import Random
@@ -597,6 +598,149 @@ def test_a_cursor_belongs_to_its_order(desk: Desk) -> None:
         query._decode_cursor(good, order[:1], forms[:2])
 
 
+def _cursor_text(value: Any) -> str:
+    """A forged cursor in the hub's own writing of JSON (sorted keys, no spaces): only its shape tells it from a
+    cursor the hub wrote, never its writing."""
+    return b64u_encode(json.dumps(value, separators=(",", ":"), sort_keys=True).encode())
+
+
+def _cursor_refused(text: str, order: Any, forms: list[str]) -> None:
+    with pytest.raises(HubError) as refused:
+        query._decode_cursor(text, order, forms)
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/before"]}), text
+
+
+def test_a_cursor_of_another_shape_is_refused_before_it_is_used(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:
+    """The shape of a decoded cursor is checked before anything of it is used: an object of exactly `id`, `k` and
+    `o`, each of its JSON type. A forged cursor of any other shape is `400 request_invalid` at `/before` - never a
+    failure of the hub (`503`), and nothing is logged as an error."""
+    order = (("closed", False), ("number", True))
+    forms = ["flag", "time", "number"]
+    task = str(UUID(new_id()))
+    good = query._encode_cursor(order, [True, None, 3], UUID(task))
+    mark = json.loads(b64u_decode(good))["o"]
+    keys = [True, None, 3]
+    assert len(good) < query.CURSOR_MAX
+    forged: list[Any] = [
+        # the ID: a number, a list, an object, null, a boolean, a text that is no ID, an ID out of its canonical form
+        *({"id": value, "k": keys, "o": mark} for value in (5, 1.5, [task], {"a": 1}, None, True, "", "nope")),
+        {"id": task.upper(), "k": keys, "o": mark},
+        {"id": task.replace("-", ""), "k": keys, "o": mark},
+        # the top level: a list, a number, a text, null, a boolean
+        [task, keys, mark], 5, "cursor", None, True, [], {},
+        # missing and extra keys
+        {"k": keys, "o": mark}, {"id": task, "o": mark}, {"id": task, "k": keys},
+        {"id": task, "k": keys, "o": mark, "x": 1}, {"id": task, "k": keys, "o": mark, "": None},
+        # the mark: another type, another order
+        *({"id": task, "k": keys, "o": value} for value in (5, None, [mark], {"o": mark}, True, "", "00000000")),
+        # the keys: another type, another length, elements of another type than their key
+        *({"id": task, "k": value, "o": mark} for value in (None, 5, "x", {"0": True}, True)),
+        *({"id": task, "k": value, "o": mark} for value in ([], [True], [True, None], [True, None, 3, 4])),
+        *(
+            {"id": task, "k": value, "o": mark}
+            for value in cast(
+                tuple[list[Any], ...],
+                (
+                [1, None, 3], [None, None, 3], ["true", None, 3], [[True], None, 3],  # the flag
+                [True, "x", 3], [True, 1.5, 3], [True, True, 3], [True, [1], 3], [True, {"a": 1}, 3],  # the time
+                [True, 10**30, 3], [True, -(10**30), 3],  # a time outside the calendar
+                [True, 2**55, 3], [True, None, 2**60],  # an integer the hub's writing of JSON does not hold
+                [True, None, "3"], [True, None, 2.5], [True, None, False], [True, None, [3]], [True, None, {}],
+                ),
+            )
+        ),
+    ]  # fmt: skip
+    for value in forged:
+        _cursor_refused(_cursor_text(value), order, forms)
+    texts = [
+        "", "!", "a b", "nope", "e30", good + "A", good[:-1], "+" + good[1:], good + "=",  # no base64url, no cursor
+        b64u_encode(b"\xff\xfe\x00"), b64u_encode(b"\x80abc"),  # no UTF-8
+        b64u_encode(b"{not json"), b64u_encode(b""), b64u_encode(b"NaN"), b64u_encode(b"{} {}"),  # no JSON
+        b64u_encode(b'{"id": "' + task.encode() + b'", "id": 5, "k": [true, null, 3], "o": "' + mark.encode() + b'"}'),
+        _cursor_text({"id": task, "k": keys, "o": mark, "pad": "x" * 4000}),  # huge
+        b64u_encode(b"[" * 100_000), b64u_encode(b'{"a":' * 50_000),  # deeply nested
+        b64u_encode(b"[" * 150 + b"]" * 150),  # nested within the bound of the text
+        "A" * (query.CURSOR_MAX + 1), "A" * 1_000_000,
+    ]  # fmt: skip
+    for text in texts:
+        _cursor_refused(text, order, forms)
+    # a text over the bound is refused before it is decoded
+    assert len(_cursor_text({"id": task, "k": keys, "o": mark, "pad": "x" * 4000})) > query.CURSOR_MAX
+    # the longest cursor the hub writes is within the bound: three keys, each with its flag, at the largest values
+    longest = (("closed", False), ("closed", True), ("closed", False))
+    late = datetime(2200, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
+    written = query._encode_cursor(longest, [False, late] * 3, UUID(task))
+    assert len(written) <= query.CURSOR_MAX
+    assert query._decode_cursor(written, longest, ["flag", "time"] * 3) == ([False, late] * 3, UUID(task))
+    # through HTTP, on the route that takes the cursor of an order (the counters take none): 400, no error logged
+    for _index in range(2):
+        _capture(desk)
+    by_number = {"order": [{"field": "number", "dir": "asc"}]}
+    page = _list(desk, by_number, limit="1")
+    assert page.json()["next_before"] is not None
+    caplog.set_level(logging.WARNING)
+    for value in ({"id": 5, "k": [1], "o": "x"}, {"id": {"a": 1}, "k": [1]}, [1], {"id": [task], "k": [1], "o": mark}):
+        _refused(_list(desk, by_number, limit="1", before=_cursor_text(value), free=True), "/before")
+    _refused(_list(desk, by_number, limit="1", before="A" * 300, free=True), "/before")
+    assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
+    counts = _get(desk.scene.writer, f"/v1/orgs/{desk.org}/tasks/counts", free=True, before=_cursor_text({"id": 5}))
+    assert (counts.status_code, counts.json()) == (400, {"error": "request_invalid"})  # no parameter of the counters
+
+
+def test_the_cursor_check_answers_a_cursor_or_its_own_refusal_whatever_the_text() -> None:
+    """A deterministic fuzz of the cursor check: random JSON values, and cursors of the hub with one part replaced,
+    each in base64url. The check only ever returns the values and the ID or raises `request_invalid` at `/before`."""
+    random = Random(906)
+    order = (("closed", False), ("number", True))
+    forms = ["flag", "time", "number"]
+    task = UUID(new_id())
+    good = json.loads(b64u_decode(query._encode_cursor(order, [True, None, 3], task)))
+    atoms: tuple[Any, ...] = (
+        *(None, True, False, 0, 3, -1, 2.5, 10**30, "", "x", str(task), good["o"], [], {}),
+        *([True, None, 3], [False, 5, 7], [True, None, None], [False, 1795262400123000, 1]),
+    )
+
+    def value(depth: int = 0) -> Any:
+        choice = random.random()
+        if depth > 3 or choice < 0.5:
+            return random.choice(atoms)
+        if choice < 0.7:
+            return [value(depth + 1) for _item in range(random.randint(0, 4))]
+        return {random.choice(("id", "k", "o", "x", "")): value(depth + 1) for _key in range(random.randint(0, 4))}
+
+    taken = refused = 0
+    for round_ in range(4000):
+        if round_ % 2:
+            data: Any = {**good, random.choice(("id", "k", "o", "x")): value()}
+            if random.random() < 0.3:
+                data["k"] = [random.choice(atoms) for _item in range(random.randint(0, 4))]
+        else:
+            data = value()
+        # half of them in the hub's own writing of JSON (sorted keys, no spaces), so that a fitting one is a cursor
+        text = _cursor_text(data) if random.random() < 0.5 else b64u_encode(json.dumps(data).encode())
+        found, refusal = _decoded(text, order, forms)
+        if refusal is None:
+            assert found is not None
+            values, named = found
+            assert isinstance(named, UUID)
+            assert query._encode_cursor(order, values, named) == text
+            taken += 1
+        else:
+            assert (refusal.code, refusal.detail) == ("request_invalid", {"pointers": ["/before"]}), text
+            refused += 1
+    assert taken > 5
+    assert refused > 3500
+
+
+def _decoded(text: str, order: Any, forms: list[str]) -> tuple[tuple[list[Any], UUID] | None, HubError | None]:
+    """What the cursor check answers: the values and the ID, or its own refusal. Any other exception is not caught
+    here and fails the test that asked."""
+    try:
+        return query._decode_cursor(text, order, forms), None
+    except HubError as refused:
+        return None, refused
+
+
 # --- the count of a result per value of a hub field ---
 
 
@@ -769,6 +913,40 @@ def test_the_runtime_has_the_zone_database() -> None:
     assert (winter.utcoffset(), summer.utcoffset()) == (timedelta(hours=1), timedelta(hours=2))
     for name in ("UTC", "America/New_York", "Asia/Kolkata", "Pacific/Auckland"):
         assert str(days.zone_of(name)) == name
+
+
+ZONE_PARTS = (
+    *("Europe", "America", "Zurich", "New_York", "Argentina", "Buenos_Aires", "Etc", "GMT+1", "GMT-14", "UTC"),
+    *("posix", "right", "zone.tab", "tzdata.zi", "leapseconds", "posixrules", "localtime", "..", ".", "", "x" * 33),
+    *("\x00", "Zürich", "a b", "CON", "-", "_", "+", "0"),
+)
+
+
+def _zone(name: str) -> tuple[Any, HubError | None]:
+    """What the zone check answers: the zone, or its own refusal. Any other exception fails the test that asked."""
+    try:
+        return days.zone_of(name), None
+    except HubError as refused:
+        return None, refused
+
+
+def test_the_zone_check_answers_a_zone_or_its_own_refusal_whatever_the_name() -> None:
+    """A deterministic fuzz of `tz`: names of zones, of directories and of other files of the zone database, of
+    paths and of characters outside a name. The check returns a zone or refuses at `/tz`, never another failure."""
+    random = Random(906)
+    zones = refusals = 0
+    for _round in range(3000):
+        name = "/".join(random.choice(ZONE_PARTS) for _part in range(random.randint(1, 4)))
+        zone, refusal = _zone(name)
+        if refusal is None:
+            assert zone is not None
+            assert datetime(2026, 7, 15, 12, tzinfo=zone).utcoffset() is not None, name
+            zones += 1
+        else:
+            assert (refusal.code, refusal.detail) == ("request_invalid", {"pointers": ["/tz"]}), name
+            refusals += 1
+    assert zones > 20
+    assert refusals > 2000
 
 
 def test_the_zone_and_the_day_of_a_text() -> None:

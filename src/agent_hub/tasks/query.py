@@ -717,34 +717,56 @@ def _signature(order: Sequence[tuple[str, bool]]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:8]
 
 
+CURSOR_KEYS = frozenset({"id", "k", "o"})
+CURSOR_MAX = 256
+"""The bound of a cursor's text (`contracts/common.json#/$defs/q_before`): the cursor of the longest order - three
+keys, each with its flag - is shorter, and a text of this length cannot nest deeper than the JSON reader goes."""
+
+
 def _encode_cursor(order: Sequence[tuple[str, bool]], values: Sequence[Any], task: UUID) -> str:
     found = [(value - EPOCH) // timedelta(microseconds=1) if isinstance(value, datetime) else value for value in values]
     return b64u_encode(canonical({"id": str(task), "k": found, "o": _signature(order)}))
 
 
+def _cursor_parts(data: object, forms: Sequence[str]) -> tuple[list[Any], UUID]:
+    """The key values and the ID of a decoded cursor whose shape is checked before anything of it is used: an object
+    of exactly the keys `id`, `k` and `o`; `id` a text that is an ID, `o` a text, `k` a list of
+    one value per key of the order, each of the JSON type its key has - a flag is a boolean, a number or a time an
+    integer or null. Anything else is a `ValueError`."""
+    if type(data) is not dict or set(data) != CURSOR_KEYS:
+        raise ValueError("not the object of a cursor")
+    task, given, mark = data["id"], data["k"], data["o"]
+    if type(task) is not str or type(mark) is not str or type(given) is not list or len(given) != len(forms):
+        raise ValueError("not the parts of a cursor of this order")
+    values: list[Any] = []
+    for value, form in zip(given, forms, strict=True):
+        if form == "flag":
+            if type(value) is not bool:
+                raise ValueError("not a flag")
+            values.append(value)
+        elif value is None:
+            values.append(None)
+        elif type(value) is not int:
+            raise ValueError("not a number")
+        else:
+            # a time out of the range of the calendar is an `OverflowError`
+            values.append(EPOCH + timedelta(microseconds=value) if form == "time" else value)
+    # a text that is no ID is a `ValueError`; an ID in another writing does not survive the comparison of the caller
+    return values, UUID(task)
+
+
 def _decode_cursor(text: str, order: Sequence[tuple[str, bool]], forms: Sequence[str]) -> tuple[list[Any], UUID]:
-    """The key values and the ID of a cursor of this order; anything else is `400 request_invalid` at `/before`."""
+    """The key values and the ID of a cursor of this order; anything else is `400 request_invalid` at `/before`:
+    a text over the bound of a cursor or outside base64url, bytes that are no JSON, a value of another shape
+    (`_cursor_parts`), and a cursor of another order or one the hub did not write."""
     try:
-        data = json.loads(b64u_decode(text))
-        given, task = data["k"], UUID(data["id"])
-        if not isinstance(given, list) or len(given) != len(forms):
-            raise ValueError("not a cursor of this order")
-        values: list[Any] = []
-        for value, form in zip(given, forms, strict=True):
-            if form == "flag":
-                if type(value) is not bool:
-                    raise ValueError("not a flag")
-                values.append(value)
-            elif value is None:
-                values.append(None)
-            elif type(value) is not int:
-                raise ValueError("not a number")
-            else:
-                values.append(EPOCH + timedelta(microseconds=value) if form == "time" else value)
+        if len(text) > CURSOR_MAX:
+            raise ValueError("longer than a cursor")
+        values, task = _cursor_parts(json.loads(b64u_decode(text)), forms)
         # written again with the mark of this order: a cursor of another order, or one the hub did not write, differs
         if _encode_cursor(order, values, task) != text:
             raise ValueError("not a cursor")
-    except (CryptoError, ValueError, TypeError, KeyError, OverflowError):
+    except (CryptoError, ValueError, OverflowError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
     return values, task
 

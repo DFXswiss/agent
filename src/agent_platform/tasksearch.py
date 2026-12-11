@@ -131,6 +131,9 @@ def _wg_rows(
     for _page in range(sessions.OVERVIEW_PAGES):
         answer = account.call("GET", f"/v1/workgroups/{segment(wg)}/tasks?{urlencode({**base, **before})}")
         found = [row for row in rows_of(answer, "tasks") if row.get("wg_id") == wg]
+        if any(queryplan.row_problem(row) is not None for row in found):
+            # a value of another kind than its field (a hub of another version): never compared or ordered
+            raise unverified("response_invalid")
         rows += found
         reading.read += len(found)
         following = answer.get("next_before")

@@ -475,10 +475,18 @@ their routes, commands and options, tests.
   registry: a file `agent_hub/<area>/query_fields.py` with `FIELDS` and `FUNCTIONS`, which the hub discovers; no
   module of the query core is edited. (2) The shared list `contracts/query/fields.json`, which the web parser of
   WM-11 reads. (3) The agent tool's tables `HUB_FIELDS` and `FUNCTIONS` of `agent_platform.queryplan`, which that
-  package edits by hand: the tool cannot import the hub and has no discovery of its own. A function of the reader's
-  day is named in `_moment_of` of the same module as well, which computes it where the client evaluates. Two tests
-  keep the hub's registry and the tool's tables equal to the shared list, so a field entered in one place only fails
-  them.
+  package edits by hand: the tool cannot import the hub and has no discovery of its own. A function that answers a
+  time has its own row in `MOMENTS` of the same module as well, which computes it where the client evaluates; no
+  function is computed by the form of its name, a test keeps the rows equal to the functions of a time in `FUNCTIONS`,
+  and a function without a row is refused where it would be computed. Two tests keep the hub's registry and the
+  tool's tables equal to the shared list, so a field entered in one place only fails them.
+- **Input that is no input of the language** is refused by the part that reads it, with that part's own refusal and
+  never with a failure: the parser and the resolver of a client, the hub's check of a tree, the hub's check of a
+  cursor (its shape is checked before anything of it is used, and its text is at most 256 characters), the zone name,
+  a stored filter a client reads back (one that does not fit the contract is no filter; one whose text is no query
+  ends a search with the parser's refusal), and the rows a client evaluates (a hub value of another kind than its
+  field ends a search with `response_invalid`; a sealed value of another type passes no clause). Each has a test with
+  a fixed seed that feeds it input of any shape.
 - **The form of a hub field** is one SQL expression over the task row (`hub.task t`): one value per task. A relation
   with many values per task - the watchers of a task, its sprints, its children - is no field; the package of its
   data offers it as a list function that answers the tasks of the relation and stands after `IN` and `NOT IN` of

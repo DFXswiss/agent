@@ -1772,6 +1772,7 @@
    "DAY_MAX": "integer"
   },
   "src/agent_hub/tasks/query.py": {
+   "CURSOR_MAX": "size",
    "GROUPS_MAX": "page",
    "MAX_ARGS": "answer",
    "MAX_DEPTH": "structure",

@@ -363,7 +363,9 @@ client selects from the rows. `order` of the tree – at most
 three `{field, dir}` (`asc`, `desc`) over `number`, `priority`, `created`, `updated`, `closed` – orders the list, a time by its millisecond, a
 task without a value after those with one in either direction, then the task ID descending; it replaces the parameter
 `order`, which the request then must not name (`400 request_invalid` `/order`), and `next_before` is the cursor of
-that order (a cursor of another order is `/before`). A counter request with an `order` is refused (`/query/order`).
+that order (a cursor of another order is `/before`, and so is every text that is no cursor the hub wrote: more than
+256 characters, no base64url, no JSON, or JSON of another shape than `{id, k, o}` with an ID, the key values of the
+order and its mark - the shape is checked before anything of it is used). A counter request with an `order` is refused (`/query/order`).
 The counters also take `group`, one of `workgroup`, `topic`, `status`, `priority`, `assignee`, `reporter`, `state`:
 the answer then holds `groups {field, values:[{value, count}], complete}`, the tasks `total` counts per value of that
 field (an ID or a code, null for the tasks without a value) from the same statement as the counters, the largest

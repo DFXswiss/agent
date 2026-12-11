@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from random import Random
 from typing import Any
 from urllib.parse import urlencode
 
@@ -426,6 +427,19 @@ def test_a_filter_that_does_not_fit_is_never_overwritten(real: RealHub) -> None:
     # a filter whose only event never fitted is no filter
     post(ada, {"name": 7}, "0193a000-0000-7000-8000-000000000301")
     assert len(run_ok(ada.tool, "task", "filter", "list", "--org", org)["filters"]) == 1
+    # a stored filter that fits the contract but holds no query (another client wrote it, or a member by hand): it
+    # is listed as it is, and a search with it ends with the parser's own refusal - never with a failure of the tool
+    post(ada, {"name": "Cut", "shared": False, "query": "status IN"}, "0193a000-0000-7000-8000-000000000302")
+    post(ada, {"name": "Odd", "shared": False, "query": "nosuch = 1"}, "0193a000-0000-7000-8000-000000000303")
+    assert len(run_ok(ada.tool, "task", "filter", "list", "--org", org)["filters"]) == 3
+    cut = _refused(ada, "task", "search", "--org", org, "--filter", "Cut")
+    assert (cut["reason"], cut["problem"], cut["position"]) == ("query_invalid", "end", 9)
+    odd = _refused(ada, "task", "search", "--org", org, "--filter", "Odd")
+    assert (odd["reason"], odd["problem"], odd["field"]) == ("query_invalid", "field_unknown", "nosuch")
+    typed = _refused(ada, "task", "search", "--org", org, "--query", "status IN")
+    assert (typed["reason"], typed["problem"], typed["position"]) == ("query_invalid", "end", 9)
+    saved_cut = _refused(ada, "task", "filter", "save", "--org", org, "--name", "New", "--query", "status NOT IN")
+    assert (saved_cut["reason"], saved_cut["problem"], saved_cut["position"]) == ("query_invalid", "end", 13)
 
 
 def test_a_stored_filter_fits_the_contract_or_is_none() -> None:
@@ -451,6 +465,85 @@ def test_a_stored_filter_fits_the_contract_or_is_none() -> None:
     ]
     found = tasksearch.newest_filters(events, lambda author, owner: author == owner)
     assert found == {"r": {"owner_id": "a", **good, "deleted": False, "locked": True}}
+
+
+FUZZ_BODY: tuple[Any, ...] = (
+    None, True, False, 0, 7, 2.5, "", "A", "status = todo", "two\nlines", "x" * 101, "x" * 4001, [], {}, ["A"],
+    {"a": 1},
+)  # fmt: skip
+
+
+def test_a_stored_filter_of_any_shape_is_a_filter_or_none() -> None:
+    """A deterministic fuzz of what the tool reads back from a sealed `filter.profile` - written by another client
+    version or by a member by hand, and never seen by the hub: bodies of any JSON shape. Each is a filter of exactly
+    the contract's form or none, and the list of the newest filters is built from any of them without a failure."""
+    random = Random(906)
+    events: list[dict[str, Any] | None] = [None]
+    fitting = 0
+    for _round in range(4000):
+        keys = random.sample(("name", "shared", "query", "deleted", "extra", ""), random.randint(0, 5))
+        body: Any = {key: random.choice(FUZZ_BODY) for key in keys}
+        if random.random() < 0.3:
+            body = {"name": "A", "shared": random.choice((True, False)), "query": "status = todo", **body}
+        if random.random() < 0.05:
+            body = random.choice(FUZZ_BODY)
+        found = tasksearch.stored_filter(body) if isinstance(body, dict) else None
+        if found is not None:
+            assert set(found) == {"name", "shared", "query", "deleted"}
+            assert tasksearch.NAME_RE.fullmatch(found["name"]) is not None
+            assert (type(found["shared"]), type(found["deleted"])) == (bool, bool)
+            assert len(found["query"]) <= tasksearch.QUERY_MAX
+            fitting += 1
+        events.append({"ref": f"r{random.randint(0, 40)}", "author": random.choice("ab"), "body": body})
+    assert 100 < fitting < 3000
+    newest = tasksearch.newest_filters(events, lambda author, owner: author == owner)
+    assert newest
+    assert all(set(entry) == {"owner_id", "name", "shared", "query", "deleted", "locked"} for entry in newest.values())
+
+
+def test_rows_of_another_shape_are_not_taken() -> None:
+    """The rows the tool reads for a search are checked before they are compared: a hub value of another kind than
+    its field (a hub of another version) ends the search with `response_invalid`; a missing field is no value; an
+    answer without a list of tasks is refused; a cursor that is no text ends the reading, and a cursor of any text
+    is handed back at most `OVERVIEW_PAGES` times."""
+
+    class Hub:
+        def __init__(self, *answers: dict[str, Any]) -> None:
+            self.answers = list(answers)
+            self.asked: list[str] = []
+
+        def call(self, _method: str, path: str) -> dict[str, Any]:
+            self.asked.append(path)
+            return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+    def rows(hub: Hub) -> tuple[list[dict[str, Any]], sessions.Reading]:
+        reading = sessions.Reading()
+        return tasksearch._wg_rows(hub, "w", {"tz": "UTC"}, None, reading), reading  # type: ignore[arg-type]
+
+    good = {"task_id": "t", "wg_id": "w", "number": 1, "created_at": "2026-11-21T12:00:00.000Z", "status": "todo"}
+    found, reading = rows(Hub({"tasks": [good, {"wg_id": "w"}, {"wg_id": "other", "number": "x"}, "no row", 5]}))
+    assert (found, reading.read, reading.complete) == ([good, {"wg_id": "w"}], 2, True)
+    for odd in (
+        {**good, "number": "1"},
+        {**good, "created_at": 1795262400},
+        {**good, "created_at": "yesterday"},
+        {**good, "status": ["todo"]},
+        {**good, "attention": {"overview": 7}},
+    ):
+        with pytest.raises(PlatformError) as refused:
+            rows(Hub({"tasks": [good, odd]}))
+        assert (refused.value.code, refused.value.fields.get("reason")) == ("hub_refused", "response_invalid"), odd
+    for answer in ({}, {"tasks": None}, {"tasks": {"0": good}}, {"tasks": "rows"}):
+        with pytest.raises(PlatformError) as refused:
+            rows(Hub(answer))
+        assert refused.value.fields.get("reason") == "response_invalid"
+    for following in (None, 5, ["c"], {"c": 1}, True):
+        hub = Hub({"tasks": [good], "next_before": following})
+        assert (len(rows(hub)[0]), len(hub.asked)) == (1, 1)
+    endless = Hub({"tasks": [good], "next_before": "any text \x00"})
+    found, reading = rows(endless)
+    assert (len(found), len(endless.asked), reading.complete) == (sessions.OVERVIEW_PAGES,) * 2 + (False,)
+    assert "before=any+text+%00" in endless.asked[1]
 
 
 def test_switched_off_the_commands_end_with_the_sentence(real_off: RealHub) -> None:

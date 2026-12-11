@@ -516,6 +516,19 @@ def _instant(value: Any, reader: Reader) -> datetime:
     return found.replace(microsecond=found.microsecond // 1000 * 1000)
 
 
+MOMENTS: Mapping[str, Callable[[datetime, tzinfo], datetime]] = {
+    "now": lambda moved, _zone: moved,
+    "startOfDay": lambda moved, zone: querydays.start_of(querydays.DAY, moved, zone),
+    "endOfDay": lambda moved, zone: querydays.end_of(querydays.DAY, moved, zone),
+    "startOfWeek": lambda moved, zone: querydays.start_of(querydays.WEEK, moved, zone),
+    "endOfWeek": lambda moved, zone: querydays.end_of(querydays.WEEK, moved, zone),
+}
+"""How the client computes each function of `FUNCTIONS` that answers one time, from now moved by the function's
+optional duration and the reader's zone. Every such function has its own row - none is computed by the form of its
+name -, a test keeps the rows equal to the functions of the table, and a function without a row is a `KeyError`: the
+package that adds a function of a time to `FUNCTIONS` adds its row here."""
+
+
 def _moment_of(value: Any, reader: Reader) -> datetime:
     if isinstance(value, str):
         return datetime.fromisoformat(value)
@@ -524,11 +537,7 @@ def _moment_of(value: Any, reader: Reader) -> datetime:
     moved = (
         querydays.shifted(reader.now, reader.zone, _parsed_duration(value["args"][0])) if value["args"] else reader.now
     )
-    name = value["fn"]
-    if name == "now":
-        return moved
-    unit = querydays.DAY if name.endswith("Day") else querydays.WEEK
-    return (querydays.start_of if name.startswith("start") else querydays.end_of)(unit, moved, reader.zone)
+    return MOMENTS[value["fn"]](moved, reader.zone)
 
 
 def _parsed_duration(value: Mapping[str, Any]) -> tuple[int, str]:
@@ -576,6 +585,33 @@ def _held(row: Mapping[str, Any], path: str) -> Any:
     for key in path.split("."):
         found = found.get(key) if isinstance(found, dict) else None
     return found
+
+
+def row_problem(row: Mapping[str, Any]) -> str | None:
+    """The first hub field whose value in a task row is not of the field's kind, None for a row the evaluator can
+    read: a number is an integer, a time a text of the API's time form, every other value a text; a field the row
+    does not hold (a hub from before the field) has no value and is no problem. The evaluator compares and orders
+    only rows this accepted, so a row of another shape - a hub of another version - is refused where the rows are
+    read (`agent_platform.tasksearch`: `response_invalid`), never compared."""
+    for name, entry in HUB_FIELDS.items():
+        held = _held(row, str(entry.row))
+        if held is None:
+            continue
+        if entry.kind == NUMBER:
+            fits = type(held) is int
+        elif entry.kind == TIME:
+            fits = isinstance(held, str) and TIME_RE.fullmatch(held) is not None
+        else:
+            fits = isinstance(held, str)
+        if not fits:
+            return name
+    return None
+
+
+def _texts(held: Any) -> list[str]:
+    """The texts of a sealed value that is a set of IDs (labels, options): a list's texts, or the one text. A sealed
+    value is what a member wrote; anything in it that is no text is no ID and is left out."""
+    return [item for item in (held if isinstance(held, list) else [held]) if isinstance(item, str)]
 
 
 def _values(leaf: Mapping[str, Any]) -> list[Any]:
@@ -642,7 +678,7 @@ def _custom_held_matches(kind: str, held: Any, leaf: Mapping[str, Any], reader: 
     """A clause of a custom field against the value the task holds."""
     op, wanted = str(leaf["op"]), _values(leaf)
     if kind in ("single", "multi"):
-        return _set_matches(held if isinstance(held, list) else [held], op, wanted)
+        return _set_matches(_texts(held), op, wanted)
     if kind == "text":
         return isinstance(held, str) and _text_matches([held], op, wanted)
     if kind == "date":
@@ -663,7 +699,7 @@ def _client_matches(leaf: Mapping[str, Any], sealed: Mapping[str, Any], reader: 
     if isinstance(leaf["field"], dict):
         return _custom_matches(leaf, sealed, reader)
     entry, op = FIELDS[leaf["field"]], str(leaf["op"])
-    held: Sequence[Any] = list(sealed.get("labels") or []) if entry.kind == LABELS else _sealed_texts(entry, sealed)
+    held: Sequence[Any] = _texts(sealed.get("labels") or []) if entry.kind == LABELS else _sealed_texts(entry, sealed)
     if op in (EMPTY, NOT_EMPTY):
         return (not held) == (op == EMPTY)
     if not held:
@@ -702,7 +738,10 @@ def _sort_value(written: Any, item: Mapping[str, Any]) -> Any:
         held = item["sealed"].get(str(entry.row))
         return folded(held) if isinstance(held, str) and held else None
     held = _held(item["row"], str(entry.row))
-    return entry.codes.index(held) if entry.kind == CODE and held in entry.codes else held
+    if entry.kind == CODE:
+        # a code this client does not know (a newer hub) has no place in the order of the codes: no value
+        return entry.codes.index(held) if held in entry.codes else None
+    return held
 
 
 def sort_rows(items: Sequence[Mapping[str, Any]], order: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:

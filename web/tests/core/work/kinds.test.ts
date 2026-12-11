@@ -51,6 +51,29 @@ describe('the event kinds of a feature (ADR-906 section 11)', () => {
     // only the hub's own `true` counts, and a name every object has is no kind of a feature
     const textTrue = { ...noFeatures, features: { work_management: 'true' } } as unknown as PlatformConfig;
     expect(servedKinds(textTrue, OTHER_KINDS)).toEqual(vectors.resync.off);
+    // a configuration of any other shape (a hub of another version, a broken answer) is a hub with the feature off
+    const malformed: unknown[] = [
+      {},
+      [],
+      'config',
+      5,
+      true,
+      { features: null },
+      { features: [] },
+      { features: 'work_management' },
+      { features: 5 },
+      { features: [{ work_management: true }] },
+      { features: { work_management: null } },
+      { features: { work_management: 1 } },
+      { features: { work_management: [true] } },
+      { features: { work_management: { on: true } } },
+      { features: { WORK_MANAGEMENT: true } },
+      { features: Object.create({ work_management: true }) },
+    ];
+    for (const config of malformed) {
+      expect(servedKinds(config as PlatformConfig, OTHER_KINDS)).toEqual(vectors.resync.off);
+      expect(kindServed(config as PlatformConfig, 'filter.profile')).toBe(false);
+    }
     expect(kindServed(null, 'constructor')).toBe(true);
     expect(servedKinds(null, [])).toEqual([]);
   });
