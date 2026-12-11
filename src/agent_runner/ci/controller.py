@@ -146,23 +146,24 @@ runner answers `not_found` (`cancels`, `_send_cancels`); it never counts as done
 it changed, every head it follows with an open check (repository, number, head, digest of the definition, each open
 check's name with the runner's check ID once it started, the link of its statuses, and which open checks post their
 own status, were ordered by a command or were stopped, `Orphan`), the orphans not decided yet, the cancels the runner
-has not taken, and the manual commands of step 2a (`orders`: the handled ones the read of the newest comments still
-returns, by comment ID with head and names; `pending`: those not applied yet). A restarted controller reads it at its
-first poll or tick (`ci.ledger_loaded`): its cancels are sent again, its handled commands are never applied again, its
-pending ones wait for their head again, its heads become orphans, and each poll decides on the orphans of a repository
-with the complete list of its open pull requests (`_settle`): a closed pull request cancels the orphan's checks; a newer
-head (or a base that changed the definition) cancels them and posts `error` "superseded by a newer head" (or by a
-changed definition) under the orphan's digest on the contexts of its open checks and the aggregate, again until GitHub
-takes it, like the last word of a superseded head; a head refused now cancels them and posts `error` "stopped: the head
-is no longer checked" the same way; a head this start follows again under the same definition takes its open checks
-back (`ci.orphan_resumed`): the started ones keep their VMs and are not run twice, the queued ones queue again
-(`ci.orphan_ended number=<n> reason=<reason>` for the others). A draft without the label `ci` is followed again for
-exactly that (step 2), so its heavy checks do not stay `pending`; an orphan with paused light checks only (nothing
-started, nothing ordered, `Orphan.live`) does not attribute such a draft: it stays in the ledger with its `attempts`
-until the label, ready for review or a command attributes the head (then `_resume` restores them, so a stopped check
-restarts under its new key) or its pull request closes, gets a newer head or is refused. A missing ledger is empty;
-one that does not fit is logged (`ci.ledger_invalid`) and overwritten. A ledger without `orders` (written before
-#895) makes the first read of each repository's commands mark them handled without applying them (`seeding`,
+has not taken, and the manual commands of step 2a (`orders`: the handled ones no complete read of the newest comments
+has left out yet, by comment ID with head and names; `pending`: those not applied yet). A restarted controller reads
+it at its first poll or tick (`ci.ledger_loaded`): its cancels are sent again, its handled commands are never applied
+again, its pending ones wait for their head again, its heads become orphans, and each poll decides on the orphans of a
+repository with the complete list of its open pull requests (`_settle`): a closed pull request cancels the orphan's
+checks; a newer head (or a base that changed the definition) cancels them and posts `error` "superseded by a newer
+head" (or by a changed definition) under the orphan's digest on the contexts of its open checks and the aggregate,
+again until GitHub takes it, like the last word of a superseded head; a head refused now cancels them and posts
+`error` "stopped: the head is no longer checked" the same way; a head this start follows again under the same
+definition takes its open checks back before any run is created (`_grow`, `_adopt`, `ci.orphan_resumed`): the started
+ones keep their VMs and are not run twice, the queued ones queue again (`ci.orphan_ended number=<n> reason=<reason>`
+for the others). A draft without the label `ci` is followed again for exactly that (step 2), so its heavy checks do
+not stay `pending`; an orphan with paused light checks only (nothing started, nothing ordered, `Orphan.live`) does not
+attribute such a draft: it stays in the ledger with its `attempts` until the label, ready for review or a command
+attributes the head (then `_resume` restores them, so a stopped check restarts under its new key) or its pull request
+closes, gets a newer head or is refused. A missing ledger is empty; one that does not fit is logged
+(`ci.ledger_invalid`) and overwritten. A ledger without `orders` (written before #895) makes the first successful and
+complete read of each repository's commands mark them handled without applying them (`seeding`,
 `ci.orders_seeded`), so the deploy replays none; the repositories still seeding are kept in the ledger until their
 first successful and complete read, also across further restarts. A read with a comment that cannot be judged
 (`ci.order_unjudged comment=<id>`, once per comment) applies its judged commands but forgets no handled one and ends
@@ -590,11 +591,12 @@ VERSION = re.compile(r"[0-9a-f]{12}")
 
 @dataclass(frozen=True)
 class Orphan:
-    """A head with open checks that an earlier start of the controller followed (`LEDGER`): until this start decides
-    on it (`Controller._settle`), it holds what that start knew - the digest of its definition, each check's name with
-    the runner's check ID once it started, and the link of its statuses; and of its open checks those that post their
-    own status `agent/<name>` (`own`, `posts_check`), those a person's manual command named (`ordered`) and how often
-    each was stopped (`attempts`, `Run.attempt`). A ledger of an older start without the last three reads as empty."""
+    """A head with open checks that an earlier start of the controller followed (`LEDGER`): until this start ends it
+    (`Controller._settle`) or hands it to its head (`Controller._adopt`), it holds what that start knew - the digest of
+    its definition, each check's name with the runner's check ID once it started, and the link of its statuses; and of
+    its open checks those that post their own status `agent/<name>` (`own`, `posts_check`), those a person's manual
+    command named (`ordered`) and how often each was stopped (`attempts`, `Run.attempt`). A ledger of an older start
+    without the last three reads as empty."""
 
     repo: str
     number: int
@@ -950,17 +952,20 @@ class Controller:
     """Comments the read of the commands could not judge (`Commands.unjudged`, logged once, at most
     `ORDERS_SEEN_MAX`; None: every comment without a numeric ID)."""
     seeding: set[str] = field(default_factory=set)
-    """Repositories whose next successful read of the commands only marks them handled (`_orders`): set when the ledger
-    was written by a start without `orders`, so the first start after the deploy of #900 replays no command. Kept in
-    the ledger (`seeding`) until each repository's first successful read, so a restart before it seeds still."""
+    """Repositories whose next successful and complete read of the commands only marks them handled (`_orders`,
+    `_reconcile`): set when the ledger was written by a start without `orders`, so the first start after the deploy of
+    #900 replays no command. Kept in the ledger (`seeding`) until each repository's first successful and complete read,
+    so a restart before it seeds still; an incomplete read applies nothing for such a repository."""
     handled: dict[int, Command] = field(default_factory=dict)
-    """Comment ID -> the manual command it holds, for every handled command the read of the newest comments still
-    returns (at most `ORDERS_SEEN_MAX`): kept in the ledger, so a restart never applies one again (ADR-889)."""
+    """Comment ID -> the manual command it holds, for every handled command no complete read of the newest comments
+    has left out yet (at most `ORDERS_SEEN_MAX`): kept in the ledger, so a restart never applies one again
+    (ADR-889)."""
     pending: dict[tuple[str, int], tuple[str, set[str]]] = field(default_factory=dict)
     """Manual commands not applied to a followed head yet: `(repository key, number)` -> `(head sha, names)`; kept in
     the ledger."""
     orphans: list[Orphan] = field(default_factory=list)
-    """Heads with open checks an earlier start followed (`LEDGER`) that this start has not decided on (`_settle`)."""
+    """Heads with open checks an earlier start followed (`LEDGER`) that this start has neither ended (`_settle`) nor
+    handed to their head (`_adopt`) yet."""
     cancels: dict[str, str] = field(default_factory=dict)
     """Check ID -> reason: cancels the runner has not taken yet, sent again every tick (`_send_cancels`)."""
     advanced_at: float | None = None
@@ -1123,8 +1128,8 @@ class Controller:
             # commands it returns handled without applying them, so the deploy replays none (`_orders`)
             self.seeding = {repository.key for repository in self.config.repositories}
         else:
-            # repositories whose first read had not succeeded before the last start stopped (Review 2 of #900): they
-            # still seed, also after further restarts, until their read succeeds
+            # repositories whose first successful and complete read was still due when the last start stopped (Review 2
+            # of #900): they still seed, also after further restarts, until such a read
             seeding = data.get("seeding", [])
             self.seeding = {
                 str(key).lower()
@@ -1448,15 +1453,16 @@ class Controller:
                 self.log(f"ci.order_unjudged comment={'unknown' if ident is None else ident}")
 
     def _forget(self, repository: Repository, returned: set[int]) -> None:
-        """Forget the handled commands of the repository that a successful read of its newest comments no longer
-        returns: they can never be read again, so no restart can apply them (`_orders`)."""
+        """Forget the handled commands of the repository that a successful and complete read of its newest comments no
+        longer returns: they can never be read again, so no restart can apply them (`_reconcile`)."""
         for ident, (repo, _number, _sha, _names) in list(self.handled.items()):
             if repo == repository.key and ident not in returned:
                 del self.handled[ident]
 
     def _seed(self, repository: Repository, found: Sequence[Order]) -> None:
-        """The first read of the repository's commands after a ledger without `orders` (`seeding`): every command it
-        returns is marked handled without being applied, so the deploy replays none (Review 2 of #895)."""
+        """The first successful and complete read of the repository's commands after a ledger without `orders`
+        (`seeding`, `_reconcile`): every command it returns is marked handled without being applied, so the deploy
+        replays none (Review 2 of #895)."""
         self.seeding.discard(repository.key)
         for order in sorted(found, key=lambda order: order.comment_id):
             self.seen[order.comment_id] = None
@@ -1575,7 +1581,8 @@ class Controller:
     def _orphaned(self, repository: Repository, pull: Pull) -> bool:
         """The ledger names open checks of exactly the pull request's head that need this start (`orphans`,
         `Orphan.live`: a started check, or one a command ordered): the head is followed again, also on a draft without
-        the label `ci`, so `_settle` hands it those checks (`_resume`) instead of keeping them `pending`. An orphan with
+        the label `ci`, so it takes those checks over in `_grow` (`_adopt`, `_resume`) instead of keeping them
+        `pending`. An orphan with
         paused light checks only gives no reason to attribute such a draft or fetch its archive (ADR-889 rule 1); it
         stays in the ledger with its `attempts` until the label, ready for review or a command attributes the head."""
         return any(

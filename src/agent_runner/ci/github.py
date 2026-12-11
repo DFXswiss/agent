@@ -668,7 +668,7 @@ class AppGitHub:
                 params={"sort": "created", "direction": "desc", "per_page": ORDER_PAGE},
             )
             if not isinstance(answer.data, list):
-                # no read: the controller forgets handled commands and ends seeding only on a successful one
+                # no read: the controller forgets handled commands and ends seeding only on a successful, complete one
                 raise GitHubError("invalid_response", status=answer.status)
             found: list[Order] = []
             unjudged: list[int | None] = []
