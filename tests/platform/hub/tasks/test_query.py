@@ -312,8 +312,16 @@ def test_a_query_at_the_bound_passes_the_http_stack(desk: Desk) -> None:
 def test_the_route_answers_a_refusal_of_the_tree_and_of_the_zone(desk: Desk) -> None:
     _refused(_list(desk, {"where": _leaf("status", "=", value="done")}, free=True), "/query/where/value")
     _refused(_list(desk, "{", free=True), "/query")
-    for zone in ("Mars/Olympus", "../etc/passwd", "Europe", "x" * 40, "Europe/Zurich/"):
+    for zone in (
+        *("Mars/Olympus", "../etc/passwd", "Europe", "x" * 40, "Europe/Zurich/"),
+        # in the form of a region's zone, but no zone of the zone database: a name it does not hold, a directory
+        *("Europe/Nowhere", "America/Argentina", "Etc/Nowhere", "Pacific/Zurich"),
+        # what the zone database holds besides the zones of the regions: the hub's own zone, old names
+        *("localtime", "posixrules", "Factory", "posix/Europe/Zurich", "right/UTC", "US/Pacific", "CET", "utc"),
+    ):
         _refused(_list(desk, tz=zone, free=True), "/tz")
+    for zone in ("UTC", "Europe/Zurich", "Etc/GMT+12", "America/Argentina/Buenos_Aires"):
+        assert _list(desk, tz=zone).status_code == 200, zone
     counts = f"/v1/orgs/{desk.org}/tasks/counts"
     _refused(_get(desk.scene.writer, counts, query="[]", free=True), "/query")
     _refused(_get(desk.scene.writer, counts, tz="Nope/Zone", free=True), "/tz")
