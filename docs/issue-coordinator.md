@@ -2134,7 +2134,8 @@ the pull request remains draft it only records the newest exact enforce context
 observe contexts never count. It advances after the guard has made the
 unchanged head Ready (in a repository that runs no guard, such as `DFXswiss/agent`
 since ADR-871 phase 3, neither the context nor the guard's Ready comes: the
-worker stays in `await_ready` until a person marks the pull request ready;
+worker stays in `await_ready` until a person merges or closes the pull request;
+marking it ready only records "PR left draft without a successful A38 status";
 ADR-871 follow-up 8), then observes the human merge exactly like an ordinary
 worker. The guard may make the pull request Ready while the worker is still in
 `await_second_review`, `ci`, `readiness` or `await_ready`; a pull request merged
