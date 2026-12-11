@@ -54,7 +54,8 @@ shows it publicly (`GET /repos/{owner}/{repo}/pulls/{number}` without a credenti
 ### 4. Speed
 
 The hub answers the lookup within 100 ms (tests: `tests/platform/hub/contexts/test_pr_who.py`, the whole route with
-signature, rights and read audit for 99 tags, 60 of them in unreadable workgroups, next to 300 other pull requests).
+signature, rights and read audit for 99 tags, 30 of them in workgroups of the organization the caller does not read
+and 30 in unknown workgroups, next to 300 other pull requests).
 The client's own work before the read - the verified organization logs, the wraps and the workgroup keys it needs to
 compute the tags - is not part of that bound: a process of the agent tool that starts cold reads them first.
 

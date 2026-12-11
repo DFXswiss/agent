@@ -302,7 +302,9 @@ def _one_read(account: Account, named: list[Slot]) -> Answered | None:
                 raise
             return None
         for place in rows_of(answer, "places"):
-            key = (place.get("wg_id"), place.get("epoch"), place.get("tag"))
+            # values of another form (a list, an object) name no place that was asked for; they never raise
+            epoch = place.get("epoch")
+            key = (str(place.get("wg_id")), epoch if isinstance(epoch, int) else None, str(place.get("tag")))
             body = place.get("answer")
             if key in asked and isinstance(body, dict):
                 answers.append(((asked[key], *key), body))

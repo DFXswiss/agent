@@ -233,7 +233,8 @@ def test_the_lookup_answers_within_its_bound(checkpoints: Checkpoints, ops: Ops)
             BODY,
         )
     places = [at(scene.wg)] + [at(scene.wg, epoch=epoch) for epoch in range(2, 40)]
-    places += [at(new_id()) for _ in range(60)]
+    # 30 workgroups of the org the reader does not read (their right check runs) and 30 unknown ones
+    places += [at(hidden_workgroup(ops)) for _ in range(30)] + [at(new_id()) for _ in range(30)]
     assert ask(scene.reader.browser, *places)[0] == 200  # warm: the first read of a key writes its audit row
     timings = []
     for _ in range(5):

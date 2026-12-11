@@ -312,7 +312,9 @@ def test_answers_that_do_not_verify_are_left_out(tool: Tool, hub: HubFake, accou
             {"task_id": "x"},
             "x",
         ]
-        return {"places": [place, stranger, {**place, "answer": "x"}], "tasks": broken, "unread": "x"}
+        # values of another form: no place, and the command does not fail
+        odd = [{**place, "wg_id": [1]}, {**place, "epoch": {"x": 1}}, {**place, "tag": [place["tag"]]}]
+        return {"places": [place, stranger, {**place, "answer": "x"}, *odd], "tasks": broken, "unread": "x"}
 
     index(hub).who_edit = edit
     found = tool.run("pr", "who", REF)[1]

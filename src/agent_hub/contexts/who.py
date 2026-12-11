@@ -17,7 +17,8 @@ every workgroup epoch it holds and names them all in one request instead of one 
   event exactly as stored (`events.read.stored_json`), or null; the client opens and verifies it, the hub never reads
   it. The person's name stays a sealed profile event of the organization the client reads itself.
 
-The work is a fixed number of indexed queries plus `involvement.read` per place found (normally one); no GitHub call.
+The work is the right check of each named workgroup (one or two queries each, as on the workgroup route), one indexed
+query for the named tags, one for the tasks and `involvement.read` per place found (normally one); no GitHub call.
 """
 
 from __future__ import annotations
