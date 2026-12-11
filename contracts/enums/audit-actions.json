@@ -686,6 +686,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.pr_involvement",
+      "group": "read"
+    },
+    {
       "action": "read.me.agents",
       "group": "read"
     },

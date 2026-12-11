@@ -691,6 +691,7 @@ first.
 ```sh
 agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status, --fresh
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
+agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
@@ -719,6 +720,14 @@ ADR-386): use `--fresh` to see them for a pull request whose kept state is curre
 `status_error` names a failed read of that link's batch of 50 (`github_not_connected`: connect GitHub first,
 `no_device`, `timeout`). `pr link` never moves a pull request that is linked already: it reports the task it belongs
 to (`created: false`).
+
+`pr who` answers "who made this pull request" in one read across every workgroup your user reads, without `--wg`:
+`creator` is the task whose session created it (or `adopted` it) with its number, title, state, the creating session
+and `person` - the person behind the task's owner with their name (`verified` when the organization's log confirms
+the owner; an agent owner names its person) -, `others` every other task that took part with its roles, and `answer`
+the same in one sentence. A pull request no platform session made gets `github_author`, the author GitHub names
+publicly (`error` `not_found` for a private repository). `pr show` carries the same `number`, `title` and `person` on
+each task of `involved`.
 
 `pr fix-conflicts` sends one fixed instruction as an ordinary prompt to the task the pull request belongs to (the
 same text the web client's "Fix conflicts" button sends). The task's own session then merges the base branch into

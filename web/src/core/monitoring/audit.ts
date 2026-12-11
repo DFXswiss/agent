@@ -195,6 +195,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.me.orchestrator',
   'read.me.personal_rules',
   'read.me.push_subscriptions',
+  'read.me.pr_involvement',
   'read.me.quotas',
   'read.me.subscriptions',
   'read.me.subscriptions.summary',

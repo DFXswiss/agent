@@ -22,9 +22,11 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   in every workgroup of the org the user can read, and adds each task's verified title.
 - `pr show`, `pr unlink` and `pr fix-conflicts` find a pull request by looking its tag up under every epoch the user
   holds of every readable workgroup (`--wg`: of that one), `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`. `pr show`
-  reads `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` instead, which carries the link as well, and adds
-  `involved`: every task and session that took part in the pull request with its roles and times, the commits of its
-  pushes, and for a pull request no platform task touched a `note` that says so (ADR-650, `involvement.read`).
+  reads the involvement instead, which carries the link as well - all tags in one read, `GET /v1/me/pr-involvement`
+  (ADR-930; an older hub one read per tag) - and adds `involved`: every task and session that took part in the pull
+  request with its roles and times, the task's number, title and the person behind its owner with their name, the
+  commits of its pushes, and for a pull request no platform task touched a `note` that says so (ADR-650,
+  `involvement.read`). `pr who` (`agent_platform.prwho`) answers who made it.
 - `pr fix-conflicts` records that the person asked the task to work on the pull request (`involvement.record_ask`,
   `asked`); a refusal of that record never fails the command, whose instruction was sent already.
 - `pr link --task` looks the tag up in the task's workgroup first: a pull request linked already is reported with its
@@ -273,6 +275,11 @@ def _places(account: Account, wg: str | None) -> list[tuple[str, str]]:
     return [(org, found) for org in orgs for found in _readable(account, org)]
 
 
+def readable_places(account: Account) -> list[tuple[str, str]]:
+    """`(org, wg)` of every workgroup the user reads in any of their organizations."""
+    return _places(account, None)
+
+
 def lookup(account: Account, pull: Pull, wg: str | None = None) -> list[dict[str, Any]]:
     """Every link of the pull request under every epoch the user holds (of `wg`, else of every readable workgroup)."""
     repo, number = pull
@@ -443,7 +450,7 @@ def pr_show(
         "repo": repo,
         "number": number,
         "links": links,
-        "involved": {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated")},
+        "involved": {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated", "unread")},
         "unverified": found["unverified"],
     }
     kept = next((link["watch"] for link in links if link.get("watch") is not None), None)

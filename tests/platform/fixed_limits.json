@@ -1701,6 +1701,9 @@
    "SESSIONS_MAX": "answer",
    "TASKS_MAX": "answer"
   },
+  "src/agent_hub/contexts/who.py": {
+   "PLACES_MAX": "answer"
+  },
   "src/agent_hub/webhooks/deliveries.py": {
    "MAX_NUMBER": "integer"
   },
@@ -2183,6 +2186,8 @@
    "/$defs/task_row/properties/number/maximum": "integer",
    "/$defs/platform_epoch/maximum": "integer",
    "/$defs/pr_involvement_task/properties/sessions/maxItems": "answer",
+   "/$defs/pr_involvement_answer/properties/involved/maxItems": "answer",
+   "/$defs/pr_involvement_answer/properties/tasks/maxItems": "answer",
    "/$defs/customer_prices/properties/tokens/maxItems": "answer",
    "/$defs/customer_prices/properties/hourly/maxItems": "answer",
    "/$defs/task_usage/properties/value_bases/maxItems": "answer",
@@ -3034,9 +3039,14 @@
    "/oneOf/1/properties/bytes/maximum": "size",
    "/oneOf/1/properties/chunks/maximum": "answer"
   },
-  "contracts/api/workgroup-pr-involvement.response.json": {
-   "/properties/involved/maxItems": "answer",
-   "/properties/tasks/maxItems": "answer"
+  "contracts/api/me-pr-involvement.request.json": {
+   "/properties/at/maxItems": "answer"
+  },
+  "contracts/api/me-pr-involvement.response.json": {
+   "/properties/places/items/properties/epoch/maximum": "integer",
+   "/properties/places/maxItems": "answer",
+   "/properties/tasks/maxItems": "answer",
+   "/properties/unread/maxItems": "answer"
   },
   "contracts/api/device-github-events.response.json": {
    "/properties/events/maxItems": "page",
