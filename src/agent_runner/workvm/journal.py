@@ -10,9 +10,9 @@ answers the call in the background with the result of `WorkVms.call` (`Browsers.
 tool error. A pending call is taken once even when its page is read again. Nothing of the call is recorded as a read:
 the call is visible as the `session.tool` event of the transcript.
 
-A session whose rights profile does not allow the type a tool stands for (`workvm.request` for the work VM tools,
-`browser.open` for the browser tools; ADR-094 section 3) gets the tool error `forbidden` with the profile's sentence
-before anything starts.
+A session whose rights profile does not allow the type or right a tool stands for (`workvm.request` for the work VM
+tools, `browser.open` for the browser tools that open and read a page, the right `browser.input` for those that act in
+a page; ADR-094 section 3, ADR-912) gets the tool error `forbidden` with the profile's sentence before anything starts.
 
 A move of the task (ADR-631, `sessions.moving`): while a cut decision has closed the task's gate, while the session
 leaves with a released or cut main session, or while the session or its main session was released or cut here and is
@@ -61,6 +61,8 @@ _URL_RE = re.compile(r"^https?://[^\x00-\x20\x7f]+$")
 MAX_SAFE = 2**53 - 1
 PENDING_MEMORY = 4096
 MAX_CALLS_PER_SESSION = 16
+MAX_VAULT_ITEMS = 16
+"""The vault items of one `workvm_exec` job (`common.json#/$defs/vault_vm_items`, an answer bound of the job spec)."""
 ANSWER_ATTEMPTS = 3
 
 
@@ -91,6 +93,25 @@ def _env(value: object) -> bool:
     )
 
 
+def _vault(value: object) -> bool:
+    """`vault` of `workvm_exec` (ADR-904 stage S1c, `common.json#/$defs/vault_vm_items`): 1 to `MAX_VAULT_ITEMS` items
+    `{item, name, as?}`; never a value."""
+    return (
+        isinstance(value, list)
+        and 1 <= len(value) <= MAX_VAULT_ITEMS
+        and all(
+            isinstance(item, dict)
+            and {"item", "name"} <= set(item) <= {"item", "name", "as"}
+            and isinstance(item["item"], str)
+            and _UUID_RE.fullmatch(item["item"]) is not None
+            and isinstance(item["name"], str)
+            and _ENV_NAME_RE.fullmatch(item["name"]) is not None
+            and item.get("as", "env") in ("env", "file")
+            for item in value
+        )
+    )
+
+
 def _machine(value: object) -> bool:
     return value in ("vm", "mac")
 
@@ -106,6 +127,7 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
             "timeout_seconds": lambda v: _integer(v, 1, 604800),
             "wait_seconds": lambda v: _integer(v, 0, 30),
             "sync": lambda v: v in ("to_vm", "none"),
+            "vault": _vault,
         },
         frozenset({"command"}),
     ),

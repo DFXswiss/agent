@@ -200,7 +200,7 @@ COVERED = [
     *("pr_outcome", "profile_event", "prompt_delivery", "prompt_event", "prompt_withdrawal", "read_event", "session"),
     *("session_profile", "subagent_instruction", "task_mode", "test_run", "turn_retry", "vm", "workspace_state"),
     *("telegram_out", "telegram_poll", "telegram_update", "workvm", "workvm_mirror"),
-    *("remote_child", "remote_child_event"),
+    *("remote_child", "remote_child_event", "auto_merge_attempt"),
 ]
 """Every table the artefacts of `store_task` fill."""
 NOT_PER_TASK = {
@@ -497,6 +497,10 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
         (
             "INSERT INTO runner.moved_target (session_id, message_id, final) VALUES (%s, 'm', true)",
             (ids.main,),
+        ),
+        (
+            "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag) VALUES (%s, %s, %s, 1, 't')",
+            (uuid7(), ids.task, ids.wg),
         ),
         ("INSERT INTO runner.github_selection (session_id, task_id) VALUES (%s, %s)", (ids.main, ids.task)),
         ("INSERT INTO runner.session_profile (session_id, created_at) VALUES (%s, %s)", (ids.main, AT)),

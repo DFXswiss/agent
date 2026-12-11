@@ -7,6 +7,9 @@ device flow – as the operator's own record, or as a company record of the oper
 ([ADR-078](../adr/078-github-identities.md)). The record is sealed and every operation with it runs in the central
 executor. No token file and no setting exists on any device.
 
+> **Set this up on no further device** (rule [E-78](../KONZEPT.md#e-78), 2026-12-11): the steps only keep the devices
+> already in service running until the central path replaces them.
+
 Everything below is the **legacy path** of the devices installed before the strip of ADR-538 (a device installed from
 the release of step P6 on refuses it); until the central executor runs GitHub operations (ADR-538 P4) it stays as it
 is. Remove it with [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device).

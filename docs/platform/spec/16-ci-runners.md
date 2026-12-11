@@ -17,6 +17,11 @@ resolved in §16; repository paths are relative to `DFXswiss/agent`. "[OPS]" sta
 documentation (an internal repository; the concrete assignment of devices, labels and repositories is kept there and
 not repeated here).
 
+**Rule [E-78](../KONZEPT.md#e-78) (2026-12-11) takes precedence over this document:** a runner device is a plain,
+interchangeable VM host. Where this document places the CI controller, its key, a registry token or a build on a pool
+device, it describes what is built today, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no
+permission: nothing of it is set up on a device anew or extended.
+
 ## 1. Purpose and scope
 
 ### 1.1 What "all self-hosted runs" means
@@ -253,7 +258,7 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
 | Component | Runs on | Task |
 |---|---|---|
 | CI controller `agent-ci` with the listener sidecar | Pool device, own service with its own macOS account next to `agent-runner` (**decided**, D-3 (b)) | One scale-set session per repository (D-9); long poll to GitHub, outbound only; attributes each job (§17.3); asks the runner for a VM per accepted job; requests the JIT configuration (§17.5) |
-| Key signer | Inside the controller's account (**decided**, D-4) | Holds the key of the app "agent CI"; signs app JWTs; the key never enters a VM or the hub |
+| Key signer | Inside the controller's account (**decided**, D-4) | Holds the key of the app "DFX Agent" (§17.9); signs app JWTs; the key never enters a VM or the hub |
 | VM manager | Pool device (runner area of `agent-runner`, reusing the work VM machinery) | Pool, APFS clone, slot account, pf anchor, start, handover, teardown, sweep (`13-work-vm.md` §6, §7) |
 | Admission | Pool device, one per device for all workload kinds | CPU, RAM, disk and macOS VM budget of the device (§6.6); no VM of any kind starts without it |
 | CI VM | Pool device | Linux (`ci-linux-arm64`) or macOS CI image; GitHub `run.sh` with the JIT configuration; one job |
@@ -303,6 +308,7 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
   not needed for jobs (GitHub carries the logs) but useful for diagnosis.
 
 ### 6.3 Role of the hub
+- **Superseded by [E-78](../KONZEPT.md#e-78)** (2026-12-11): the CI loop leaves the devices. As built:
 - Decided with D-3 (b): the CI loop runs without the hub. The hub sees what billing and audit need and nothing more:
   the runtime of a CI VM booked to a session of the job's task (`runtime`, `vm_kind` `ci`) and the audit rows `ci.job`
   (IDs and closed codes, §17.6) – no repository, branch or workflow names, no job payloads, no JIT configuration, no
@@ -460,6 +466,10 @@ unchecked. If the budget is exceeded in operation, admission stops **new** CI VM
   images is unknown (inventory, stage 0).
 
 ### 7.2 Sizes
+
+> Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a CI run orders CPU cores
+> and RAM, up to what fits on an M6 Mac mini with 32 GB. What follows
+> is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
 
 | Size | CPU / RAM / disk | Source |
 |---|---|---|
@@ -770,7 +780,7 @@ Today there is no dependency cache across runs (`13-work-vm.md` §12.2). Compari
 1.0 min hosted, 0.6 min in steady state [OPS].
 
 ### 9.6 Secrets per class
-- The platform puts no credential into work VMs ([ADR-059](../adr/059-work-vm-on-request.md)); CI hands over the JIT
+- The platform puts no credential into work VMs ([ADR-059](../adr/059-work-vm-on-request.md)), except the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output); CI hands over the JIT
   configuration, `GITHUB_TOKEN` and workflow secrets – a new data class.
 - U: never secrets – as a **requirement on the repository**, not as a property of the runner. GitHub withholds
   secrets only from fork PRs; workflows of PRs from the same repository and of pushes to unprotected branches receive
@@ -1035,8 +1045,8 @@ read rights (configuration `push_attribution`) is a decision of the client.
 |---|---|---|---|
 | D-1 | Scope, and host-bound jobs (§1.3; not covered by [A20](../KONZEPT.md#a-20)) | (a) Linux, not host-bound only; (b) plus macOS VMs. Host-bound jobs: (c) signed pull deployment without an Actions runner; (d) minimal deploy runner per device outside the platform as an exception to [E-34](../KONZEPT.md#e-34) and [E-35](../KONZEPT.md#e-35), class H (§5); (e) another way the client names | **Decided 2026-11-27: (a) first, (b) after the spike (§8, §12.4); host-bound jobs (c), signed pull deployment – the target server fetches its update itself, no runner on it.** The deviation stays open in [KONZEPT part D](../KONZEPT.md#d-offen) until the pull deployment is built |
 | D-2 | Trigger | (a) `actions/scaleset`; (b) webhook + JIT; (c) polling + JIT; (d) fixed JIT stock; (e) no GitHub Actions: the platform starts `test.run` itself on a new pull request head and reports status/checks | ~~Decided 2026-11-27: (a)~~ **Changed 2026-11-30: (e)** – „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“; trigger by polling, webhook of the app optional (§18) |
-| D-3 | Location of the controller | (a) inside `agent-runner`; (b) sidecar with its own account; (c) separate host (not as a machine outside the platform (E-35), nor as an own CI device inside it (E-36)); (d) hub with KONZEPT change | **Decided 2026-11-27: (b)**, an own service with its own account next to `agent-runner` on the pool devices (§17.1) |
-| D-4 | Owner of the CI app and of the key that creates JIT runners, and where that key lies | operator; separate service account; external signer | **Decided 2026-11-27: an own GitHub App "agent CI" of DFX, only with the right to register runners, separate from the user app ([ADR-015](../adr/015-github-app-device-flow-rest-only.md)); its key lies only with the controller on the devices, never in a VM, never at the hub.** Created by agent.dfx.swiss itself through the app-manifest flow (§17.9). **Changed 2026-11-30** („Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“): no runner registration; the app reads pull requests and code and writes the statuses or checks of the platform's own check runs (permissions in §18). **Extended 2026-12-06** (owner's order, in translation: "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again via agent.dfx.swiss" - "It does not matter how we do it. It simply has to work."): the app also opens the release pull request of each release rule (Pull requests: write, §18.2, §18.4) |
+| D-3 | Location of the controller | (a) inside `agent-runner`; (b) sidecar with its own account; (c) separate host (not as a machine outside the platform (E-35), nor as an own CI device inside it (E-36)); (d) hub with KONZEPT change | **Superseded 2026-12-11 by [E-78](../KONZEPT.md#e-78): no service of its own on a runner device; it moves to the central side.** **Decided 2026-11-27: (b)**, an own service with its own account next to `agent-runner` on the pool devices (§17.1) |
+| D-4 | Owner of the CI app and of the key that creates JIT runners, and where that key lies | operator; separate service account; external signer | **Superseded 2026-12-11 by [E-78](../KONZEPT.md#e-78) as far as the key lies on a device.** **Decided 2026-11-27: an own GitHub App "agent CI" of DFX, only with the right to register runners, separate from the user app ([ADR-015](../adr/015-github-app-device-flow-rest-only.md)); its key lies only with the controller on the devices, never in a VM, never at the hub.** Created by agent.dfx.swiss itself through the app-manifest flow (§17.9). **Changed 2026-11-30** („Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“): no runner registration; the app reads pull requests and code and writes the statuses or checks of the platform's own check runs (permissions in §18). **Extended 2026-12-06** (owner's order, in translation: "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again via agent.dfx.swiss" - "It does not matter how we do it. It simply has to work."): the app also opens the release pull request of each release rule (Pull requests: write, §18.2, §18.4) |
 | D-5 | Hardware | Were: (a) share the productive runner device; (b) idle runner device as own CI host; (c) repurpose the current macOS CI hosts; (d) mixed | **Decided by [E-35](../KONZEPT.md#e-35) (2026-11-25) and [E-36](../KONZEPT.md#e-36) (2026-11-26): one shared pool; CI jobs, also with foreign PR code, run on the same devices as the work VMs.** The research's tendency to an own CI host (separation from workgroup plaintext) is rejected, also as an own CI device inside the platform; reason: E-35 and E-36. What follows for class U is open (D-7, D-20; recommendation: gate U, §9.3). Shares: D-22 |
 | D-6 | Public fork PRs (Linux and macOS) and who approves | (a) not self-hosted; (b) only after A38 approval in U; (c) all in U | open; the service never approves itself |
 | D-7 | pf residual risk | (a) accept for CI, per class (U, B, T, P); (b) `hostLoopback: false` + interface/VLAN boundary before start; (c) own physical network in addition. Includes: how the interface boundary is built | (b); for class U recommended as gate U (§9.3) |
@@ -1328,8 +1338,11 @@ the work VM tests. The sidecar has its own Go tests (`cd cmd/agent-ci-listener &
 macOS jobs (D-1 (b), after the spike), the signed pull deployment (D-1 (c)), cross-device lookup of pull requests
 (built in §18.6), separate CI image profile, gate U and the hardening of D-20, drain or takeover on upgrades (D-14).
 
-### 17.9 The app "agent CI" is created by agent.dfx.swiss (`agent-ci setup`)
-Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person creates the app by hand.
+### 17.9 The app "DFX Agent" is created by agent.dfx.swiss (`agent-ci setup`)
+Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person creates the app by hand. DFX's app is
+App 6080269, "DFX Agent" (slug `dfx-agent`, bot `dfx-agent[bot]`) since 2026-12-10, before that "DFX agent CI"
+(`dfx-agent-ci`); it is also the platform's one GitHub App of [ADR-871](../adr/871-agent-dfx-swiss-the-only-approval-authority.md)
+section 1. Up to that day the manifest's default name was "agent CI".
 `src/agent_runner/ci/setup.py`, command `agent-ci --config <file> setup`:
 
 1. **Create** in the organisation of the first repository through GitHub's app-manifest flow, in a session of the
@@ -1338,7 +1351,7 @@ Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person c
    the open main session of a task that the workgroup's verified `settings.workgroup` names in `fixed_tasks` and that
    the device runs, else `owner_not_fixed` - [ADR-670](../adr/670-fixed-task-in-the-workgroup-settings.md)): open
    `organizations/<org>/settings/apps/new`, post the manifest with a random `state`, confirm "Create GitHub App".
-   Manifest: name "agent CI" (or `--name`, §18.4), webhook off, no events, `public` only when several organisations install it, and only
+   Manifest: name "DFX Agent" (or `--name`, §18.4), webhook off, no events, `public` only when several organisations install it, and only
    the permission `organization_self_hosted_runners: write` – the right to register runners of the organisation,
    which is what an organisation scale set needs.
 2. **Convert**: GitHub redirects with a one-time code. The controller reads it from the browser's answer over the
@@ -1369,7 +1382,7 @@ setup` without a step):
    an HTML page that posts the manifest there. The operator opens it in a browser signed in as an owner of the
    organisation and confirms "Create GitHub App". When GitHub first asks the owner to "Confirm access" (sudo mode),
    the posted manifest is lost; after confirming, the owner opens the page again (the state stays valid for the
-   hour). `--name` names the app (default "agent CI", §18.4).
+   hour). `--name` names the app (default "DFX Agent", §18.4).
 2. `setup convert` reads GitHub's redirect URL (or its query `code=...&state=...`, or `<code> <state>`) from standard
    input, takes it only with the stored state of the last hour (`state_missing`, `state_expired`, `state_mismatch`),
    exchanges the code itself (`POST /app-manifests/{code}/conversions`), writes the private key straight into the key
@@ -1391,7 +1404,7 @@ remote control of the fixed task's browser session.
 requests; no workflow runs there. The platform checks, reports and deploys itself.
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P4): the
-> private key of the GitHub App "agent CI", the installation tokens and every GitHub call of this section (open pull
+> private key of the GitHub App "DFX Agent", the installation tokens and every GitHub call of this section (open pull
 > requests, definitions, head tarballs, statuses, release pull requests) move to the central executor; the controller
 > on the pool device runs the CI VMs with the jobs, definitions and archives it receives as data and reports the
 > results back. The key file `app.pem` leaves the pool device with the strip (P6). This section and §17 describe the
@@ -1454,7 +1467,7 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    A heavy check is never queued by the
    controller itself - not by a Review 1 comment, a release rule, a label or ready for review - only by the **manual
    platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's
-   account (`user.type` `User`) with write access (GitHub's collaborator permission `admin` or `write`), given by a
+   account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order. The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that
@@ -1565,10 +1578,14 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    one status on `agent/ci` - `pending` while a check is held for Review 1 ("waiting for the defect-free Review 1
    comment of this head"), queued or running ("1 of 3 running, 1 queued, 1 passed"); `failure` (a check `failed` or
    `timed_out`) or `error` (else) as soon as one check ended other than `passed`, naming those checks, also while
-   others still run; `success` only when the head has checks and every one `passed` (fail-closed: a state the
+   others still run; `pending` "N light not started" while a light check of the definition has no run on the head
+   (`Head.unstarted`: a draft without the label `ci` on which a command ran only a heavy check, until the next poll
+   after it becomes ready), even when every check that ran passed; `success` only when the head has checks, every
+   one that ran `passed` and every light check of the definition has a run that passed (fail-closed: a state the
    aggregate does not know counts as not passed); `error` "superseded by a newer head" when a new head supersedes it
-   while a check was open; a superseded head whose checks had all ended gets its final aggregate when GitHub had not
-   taken it yet. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
+   while a check was open, or when its checks had all ended but a light check never ran (its aggregate was still
+   `pending`); any other superseded head whose checks had all ended gets its final aggregate when GitHub had not taken
+   it yet, so a `failure` or `error` of its ended checks stays its last word. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
    that head comes back and is checked anew, when GitHub refuses it for good - `not_found`, `unprocessable`, `gone` -,
    after 1 h, and the oldest beyond 200 waiting), so it does not stay `pending`. Its link is the head's page, as for
    every status of a check. A check may not be named `ci` (`definition.RESERVED`). The
@@ -1593,8 +1610,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    another account posts never counts, also when it is newer, and
    neither does a `success` of an earlier definition the controller has not checked again yet, nor one of the app
    without a digest. The aggregate `agent/ci` that the app's account created `success` under that digest stands for
-   every required check (it is `success` only when every check of that definition passed), so a repository whose
-   setting `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
+   every required check (it is `success` only when every check that ran passed and every light check of that
+   definition has a run that passed, `controller.Head.summary`), so a repository whose setting
+   `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
    head's checks above counts every context's newest status (a heavy check's `failure` behind an `agent/ci` `success`
    of a restarted controller still refuses, step 4). `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
    earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
@@ -1653,7 +1671,10 @@ former pattern covers it); a newer runner and a newer hub refuse the rows of an 
 `agent_ci_github_errors_total{call}`, `agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (ADR-817: only checks whose
 Review 1 comment was found), `agent_ci_poll_age_seconds`, pickup and check duration
-sums. Labels are closed codes only.
+sums, and `agent_ci_build_info{commit}` (always 1: the commit of this repository the controller runs, from the
+`direct_url.json` pip wrote when `install --source <commit>` built its program environment, or `unknown`; the first log
+line of every start, `ci.started commit=<sha>`, names it too, so a stale controller on a device is seen). Labels are
+closed codes only, and that one commit SHA.
 
 Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.github` (installation tokens, open pull
 requests, contents, tarball with the codeload redirect, commit statuses, missing permissions, faults), the runner area
@@ -1708,7 +1729,7 @@ replaced (a run of another device never replaces one).
   `agent_ci_github_errors_total{call="release_compare"|"release_open"}` with the log line `ci.github_failed
   call=<call> error=<kind>` (`forbidden` while the app holds Pull requests: read only); an opened pull request is
   `ci.release_opened number=<n> commits=<k> task_id=<fixed task>` and `agent_ci_release_pulls_total{outcome="opened"}`.
-  **Author: the app "agent CI"** (its bot account), not the fixed task's session through `github.create_pull_request`:
+  **Author: the app "DFX Agent"** (its bot account `dfx-agent[bot]`), not the fixed task's session through `github.create_pull_request`:
   (1) the session would act with a person's or a company identity of the task owner (ADR-078), which put a human's
   name on an automated pull request and ties it to that account's rights - the old workflows used the Actions bot on
   purpose; (2) where that identity may only read the repository, `github.create_pull_request` opens the pull request
@@ -1770,7 +1791,7 @@ replaced (a run of another device never replaces one).
 | `push_attribution`, workflow-run reads, scheduled runs and `workflow_dispatch` under the fixed task | removed; a push needs no run, its pull request was checked |
 | Double `agent_doubles.ci.listener`, scale-set parts of `agent_doubles.ci.github` | removed; the double serves pulls, contents, tarball, codeload and statuses |
 
-### 18.4 Permissions of the app "agent CI"
+### 18.4 Permissions of the app "DFX Agent"
 Repository permissions: Pull requests: write (reading the open pull requests, their files and comments, §18.6, and,
 since 2026-12-06, opening the release pull requests of §18.2); Contents: read (head tarball, the commits and
 `REVIEW.md` the A38 guard's check reads, `.agent/ci.json`, the base's `.agent/migrations.json` and migration
@@ -1780,7 +1801,8 @@ approves the changed permissions of each installation (runbook ci-controller.md)
 before and only the opening fails (`forbidden`, §18.2). Metadata: read is granted to every app. No organisation permission, no Actions permission, no
 events, webhook off.
 
-Name: "agent CI" is the default name of the manifest; app names are unique on GitHub, so where it is taken,
+Name: "DFX Agent" is the default name of the manifest (DFX's App 6080269 holds it since 2026-12-10, §17.9); app
+names are unique on GitHub, so where it is taken,
 `agent-ci setup [manifest] --name <app name>` gives another one (up to 34 letters, digits, spaces, `.`, `_` or `-`;
 `name_invalid` otherwise), for example "Example agent CI". The app's slug - what its installation URLs and the
 configuration's `app.slug` name - is always taken from GitHub's conversion answer, never derived from the name. The
@@ -1991,7 +2013,7 @@ for Review 1; without a rule it is still not checked.
     its answer does not begin with the controller's usage (`usage: agent-ci `). Install itself runs as `python -m
     agent_runner.ci.controller`, so no console script is needed anywhere.
 - **App name**: install names no app; the app is made afterwards by `agent-ci setup manifest` (§17.9), whose
-  `--name <app name>` replaces the default name "agent CI" where GitHub already knows it (§18.4). Install keeps the
+  `--name <app name>` replaces the default name "DFX Agent" where GitHub already knows it (§18.4). Install keeps the
   configuration's `app` entries, the slug among them, which comes from GitHub's conversion answer.
 - **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: the program with `--config <file> --textfile-dir
   <dir>` as the controller's account (for a program environment `<env>/bin/python -m agent_runner.ci.controller`),
@@ -2082,7 +2104,7 @@ their own, outside this repository.
    under the repository's fixed task. Log lines and metrics name the rule's index and closed codes, never the image,
    the tag or the token. Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_build_seconds_sum`,
    `agent_ci_builds_waiting`, `agent_ci_publish_errors_total{call}`.
-7. **The registry token** (the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller",
+7. **The registry token** (withdrawn by [E-78](../KONZEPT.md#e-78): none is set up any more; as built, the former exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller",
    until P4): `agent-ci --config <file> registry set
    --host registry-1.docker.io --username <name>` as root reads the token from standard input, checks it once at the
    token service for every image of the build rules at that registry, and writes `<base>/registry/<host>.json`

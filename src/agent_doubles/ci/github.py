@@ -1,4 +1,4 @@
-"""The REST surface of the GitHub App "agent CI" as GitHub answers it (standard library only).
+"""The REST surface of the GitHub App "DFX Agent" as GitHub answers it (standard library only).
 
 `CiGitHub.handle(method, path, headers, query="", body=b"")` answers `(status, headers, body)`:
 

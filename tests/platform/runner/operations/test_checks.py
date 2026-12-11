@@ -188,6 +188,39 @@ def test_a_work_vm_request_names_the_command_its_vm_is_for() -> None:
         assert refused("workvm.request", bad).code == "params_invalid", bad
 
 
+VAULT_ITEM = "0193000d-0000-7000-8000-00000000000d"
+
+
+def test_a_test_run_names_vault_items_in_the_contract_form() -> None:
+    """ADR-904 stage S1c: `vault` of `test.run` is `contracts/common.json#/$defs/vault_vm_items` - 1 to 16
+    `{item, name, as?}`, `item` a UUIDv7, `name` a variable name, `as` `env` or `file`."""
+    params = {
+        "kind": "unit",
+        "command": "pytest",
+        "vault": [{"item": VAULT_ITEM, "name": "API_KEY"}, {"item": VAULT_ITEM, "name": "_key_2", "as": "file"}],
+    }
+    assert checks.check(request("test.run", params))["vault"] == params["vault"]
+    entry = {"item": VAULT_ITEM, "name": "API_KEY"}
+    for bad in (
+        [],
+        [entry] * (checks.VAULT_ITEMS_MAX + 1),
+        "API_KEY",
+        ["API_KEY"],
+        [{"item": VAULT_ITEM}],
+        [{"name": "API_KEY"}],
+        [{**entry, "value": "secret"}],
+        [{**entry, "item": VAULT_ITEM.upper()}],
+        [{**entry, "item": 7}],
+        [{**entry, "name": "1KEY"}],
+        [{**entry, "name": "K" * 129}],
+        [{**entry, "name": 7}],
+        [{**entry, "as": "argument"}],
+    ):
+        failed = refused("test.run", {**params, "vault": bad})
+        assert (failed.code, failed.pointers) == ("params_invalid", ["/params/vault"]), bad
+    assert checks.check(request("test.run", {**params, "vault": [entry] * checks.VAULT_ITEMS_MAX}))
+
+
 def test_the_rule_table_covers_every_type_with_the_contract_keys() -> None:
     assert set(checks.TYPES) == {entry["type"] for entry in INDEX["types"]}
     for op_type, rule in checks.TYPES.items():

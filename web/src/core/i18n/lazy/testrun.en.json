@@ -17,6 +17,8 @@
   "reason.transfer_failed": "the workspace could not be copied",
   "reason.vm_lost": "the VM was lost",
   "reason.cancelled": "cancelled",
+  "reason.vault_helper": "the VM's work image cannot place vault items",
+  "reason.vault_refused": "a vault item was refused",
   "reason.device_failed": "the device failed",
   "reason": "Reason: {reason}",
   "exit": "Exit code {code}",

@@ -1,11 +1,13 @@
 """The hub app factory (00-overview.md section 5.1, ADR-027 section 4).
 
 `create_app(config)` builds the FastAPI app: the routers of every area (`agent_hub/<area>/routes.py:router`, each a
-`HubRouter`; a route without declaration or a method and path registered twice stops the build), the web build as
+`HubRouter`; a route without declaration or a method and path registered twice stops the build; the routes of a
+feature that is off in the hub's environment are left out, `agent_hub.http.routing.served_routes`), the web build as
 the last routes (`agent_hub.static_routes`), the key resolvers of the signature gate (`<area>/keys.py:RESOLVERS`), the
-jobs (`<area>/jobs.py:JOBS`) and the signal subscribers (`<area>/signals.py:SUBSCRIBERS`). The middleware stack is
-`SecurityHeaders` → `HubPipeline` → routes. Only `/v1/…` (API), `/assets/…` and the SPA routes exist; none of the
-legacy routes (`/api/…`, `/sync/…`, `/auth/…`, `/pair…`, `/health`).
+jobs (`<area>/jobs.py:JOBS`), the signal subscribers (`<area>/signals.py:SUBSCRIBERS`), the task fields
+(`<area>/task_fields.py:FIELDS`) and the fields of the per-reader object (`<area>/task_reader.py:FIELDS`). The
+middleware stack is `SecurityHeaders` → `HubPipeline` → routes. Only `/v1/…` (API), `/assets/…` and the SPA routes
+exist; none of the legacy routes (`/api/…`, `/sync/…`, `/auth/…`, `/pair…`, `/health`).
 
 The lifespan opens the writer pool (unless one is given), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
@@ -37,10 +39,12 @@ from agent_hub.http.headers import SecurityHeaders
 from agent_hub.http.limits import RateLimiter
 from agent_hub.http.pipeline import HubPipeline
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
-from agent_hub.http.routing import HubRouter, route_spec
+from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.registry import JOBS, KEY_RESOLVERS, ROUTERS, RegistryError, concat_sequences, discover, merge_mappings
 from agent_hub.stream.service import StreamService
+from agent_hub.tasks import fields as task_fields
+from agent_hub.tasks import reader as task_reader
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 # How long the start waits for the first database connection before it fails (uvicorn then exits).
@@ -86,8 +90,13 @@ def create_app(
     key_resolvers = dict(merge_mappings(KEY_RESOLVERS) if resolvers is None else resolvers)
     check_resolvers(key_resolvers)
     job_list = check_jobs(concat_sequences(JOBS) if jobs is None else jobs)
-    routes = collect_routes(discovered_routers() if routers is None else routers)
+    # every router is checked (declaration, duplicates); the routes of a feature that is off here are then left out
+    routes = served_routes(collect_routes(discovered_routers() if routers is None else routers), config.features)
     signals.configure()
+    # the registries the routes read on first use are discovered here, at the build of the app, so that no request
+    # imports their modules on the event loop (a broken registration stops the start instead of failing a request)
+    task_fields.configure()
+    task_reader.configure()
     signer = config.signer()
 
     @asynccontextmanager

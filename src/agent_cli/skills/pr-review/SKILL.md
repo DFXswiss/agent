@@ -81,6 +81,16 @@ missing issue is not a defect. The lane does not change files. Its prompt contai
 Further sentences may follow. They do not remove the task. The sentence is a
 reminder, not proof that the lane obeyed it.
 
+In a repository that adopts A38 (it has `.github/workflows/a38-guard.yml` on its
+default branch), both dimensions of both stages also judge the change against
+the general pull request quality rules of A38
+([Pull request quality rules](../../../../docs/a38.md#pull-request-quality-rules)):
+declared deviations, complete tests of every function the change adds or
+changes, real tests instead of fake tests, a self-contained pull request, and
+every bug found reported. A violation is a finding. The prompt of each lane
+contains this sentence as well:
+`Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent).`
+
 A new endpoint, user-interface control, visible error text, clock or time
 window, or permission check is a finding when an existing element in that
 repository does the same job and the pull request does not name that element
@@ -128,7 +138,11 @@ Empty, partial, timeout, or unavailable output is not zero findings.
 A reported point that contradicts a verified repo rule or fact may be
 dismissed with that evidence; it is not a defect.
 
-A finding gates the stage only when this change introduced it. A rule the
+A finding gates the stage only when this change introduced it. In a repository
+that adopts A38, its pull request quality rules make three exceptions: a function the change adds or
+changes is in scope as a whole, so its missing tests (rule 2) and a fake test
+offered for it (rule 3) gate even where they are older than the change, and a
+bug follows rule 5 (below). A rule the
 surrounding code already broke is reported, not gated: put it in the `--evidence`
 of the verdict you do record, say that it is inherited, and leave it to the
 author. Judge against the diff to the merge base, not the file as it now stands —
@@ -143,11 +157,20 @@ gate on that: the fault is older than the change, the reachability is not. Say
 which of the two you are gating on, because they are fixed differently — the
 author can undo the exposure without owning the fault.
 
+In a repository that adopts A38, a pre-existing bug falls under rule 5 of its
+pull request quality rules: the
+review reports it with its place and evidence, and decides in writing whether
+it is fixed in this pull request or deferred; a deferral it grants is listed
+with its reason under `Set aside:`.
+A bug left neither fixed nor granted a deferral is a defect.
+
 ## Coverage, handbook, contributing
 
 `coverage_ok` and `handbook_ok`: `ja` / `nein` / `n_a` only from the **target
 repository’s** written rules, with evidence. `n_a` only when that repository
-does not have the requirement.
+does not have the requirement. In a repository that adopts A38, the A38 pull
+request quality rules count as its written rules, so rule 2 sets the coverage
+requirement there.
 
 `contributing_ok` after the gates. `deviation_declared` and
 `deviation_granted` are separate. An undeclared or ungranted break stays

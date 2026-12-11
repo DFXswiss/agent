@@ -27,7 +27,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
 from agent_hub.profiles import store as profiles_store
-from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, Profile
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, Profile
 from agent_hub.sessions.transitions import apply
 from agent_hub.tasks import service
 from tests.platform.hub.agents.own import confirm_body, submitted
@@ -129,7 +129,7 @@ def test_the_hosted_orchestrator_is_created_in_the_private_organization(world: W
     assert response.status_code == 200, response.text
     task = response.json()["task"]
     assert task["agent_profile"] == BUILTIN[ORCHESTRATOR].as_json()
-    assert task["agent_profile"]["operations"] == []
+    assert task["agent_profile"]["operations"] == sorted(ORCHESTRATOR_OPERATIONS)  # its read-only lookups, ADR-912
     assert rows(world.hub, "SELECT user_id::text, task_id::text FROM hub.hosted_orchestrator") == [
         (user.id, sent["task_id"])
     ]

@@ -1,0 +1,10 @@
+{
+  "setting": "on",
+  "conditions": {
+    "github_approvals": 1,
+    "checks": [
+      "e2e"
+    ],
+    "quiet_minutes": 30
+  }
+}

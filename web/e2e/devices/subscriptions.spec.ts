@@ -186,15 +186,14 @@ test('the token use per hour: a bar per hour below "net free", its value under t
     subscription_id: listed.subscriptions[0]!.id,
     triggered_by: api.userId,
   });
-  // the charts are closed until asked for (ADR-796): the landing page is short, the address opens them
+  // the charts stand open at the top (owner, 2026-12-11), the list is closed below them
   await page.goto('/subscriptions');
   await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('subscriptions.list')).toBeVisible();
-  await expect(page.getByTestId('subscriptions.hours')).toHaveCount(0);
-  expect(await layoutProblems(page)).toEqual([]);
-  await page.getByTestId('subscriptions.charts.toggle').click();
-  await expect(page).toHaveURL(/\/subscriptions\?charts=1$/);
   const hours = page.getByTestId('subscriptions.hours');
+  await expect(hours).toBeVisible();
+  await expect(page.getByTestId('subscriptions.rows')).toHaveAttribute('data-open', 'false');
+  await expect(page.getByTestId('subscriptions.list')).toHaveCount(0);
+  expect(await layoutProblems(page)).toEqual([]);
   await expect(hours.getByTestId('monitoring.chart')).toContainText('Token use per hour');
   // below the course of "net free", whose range it follows
   const history = page.getByTestId('subscriptions.history');
@@ -209,8 +208,8 @@ test('the token use per hour: a bar per hour below "net free", its value under t
     // the uPlot chart: the newest bar under the mouse and on the keyboard, with its hour and its exact value
     const canvas = hours.getByTestId('monitoring.chart.canvas');
     const over = canvas.locator('.u-over');
-    // the charts stand below the list (ADR-796) and this one below the course, under the fold of the desktop
-    // viewport: the mouse reaches only what is shown
+    // this chart stands below the course, possibly under the fold of the desktop viewport: the mouse reaches only
+    // what is shown
     await over.scrollIntoViewIfNeeded();
     const box = (await over.boundingBox())!;
     const tooltip = hours.getByTestId('monitoring.chart.tooltip');
@@ -278,19 +277,22 @@ test('"net free" over time stands at the top: a line per category and provider, 
     { window: 'seven_day', used_percent: 50, resets_in_s: 6 * 86400 },
     { window: 'weekly:Fable', used_percent: 82, resets_in_s: 6 * 86400 },
   ]);
-  // a link opens the landing page with its charts (`?charts=1`, ADR-796); the address survives the sign-in
+  // an old link with `?charts=1` still opens the landing page with its charts, which stand open anyway (owner,
+  // 2026-12-11); the address survives the sign-in
   await page.goto('/subscriptions?charts=1');
   await page.getByTestId('login.submit').click();
+  await expect(page).toHaveURL(/\/subscriptions\?charts=1$/);
   const history = page.getByTestId('subscriptions.history');
   await expect(history).toBeVisible();
   await expect(history.getByTestId('monitoring.chart')).toContainText('Net free over time');
-  // below the figures and the list of the page
-  const below = await history.evaluate(
-    (chart) =>
-      chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.list"]')!) &
+  // below the figures, above the closed list of the page
+  const order = await history.evaluate((chart) => [
+    chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.overview.figures"]')!) &
       Node.DOCUMENT_POSITION_PRECEDING,
-  );
-  expect(below).toBeTruthy();
+    chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.rows"]')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ]);
+  expect(order.every(Boolean)).toBe(true);
   // its range switch says what it switches
   await expect(history.getByTestId('subscriptions.history.range.label')).toHaveText('Time range');
   // the own subscription is in "DFX Workspace": its line is that category's total, the figure of the page
@@ -396,6 +398,7 @@ test('"net free" over time stands at the top: a line per category and provider, 
   expect(await layoutProblems(page)).toEqual([]);
   // the preview follows "Fable" as the list does: its value at now is the figure the list shows
   await toggle.check();
+  await page.getByTestId('subscriptions.rows.toggle').click();
   const listed = /net (.+%) free/.exec((await page.getByTestId('subscriptions.row.free').textContent())!)![1]!;
   await expect(history.locator('[data-testid="monitoring.chart.table.row"][data-kind="now"]')).toContainText(listed);
   await expect(history.getByTestId('subscriptions.preview.line')).toBeVisible();
@@ -535,9 +538,12 @@ test('the readings show once, in their category on three levels, sorted, with an
   await page.getByTestId('login.submit').click();
   // the home page links the one place of the subscriptions (ADR-642)
   await page.getByTestId('home.subscriptions').click();
-  // the landing page (ADR-796): the figures and the subscription as one row, the least free first
+  // the landing page (ADR-796): the figures, the charts open, the subscription as one row of the list behind its line
   await expect(page.getByTestId('subscriptions.overview.figure.usable')).toContainText('1 of 1');
   await expect(page.getByTestId('subscriptions.overview.figure.free')).toContainText('10.6%');
+  await expect(page.getByTestId('subscriptions.history')).toBeVisible();
+  await page.getByTestId('subscriptions.rows.toggle').click();
+  await expect(page).toHaveURL(/\/subscriptions\?list=1$/);
   const row = page.getByTestId('subscriptions.row');
   await expect(row).toHaveCount(1);
   await expect(row.getByTestId('subscriptions.row.state')).toHaveText('usable');

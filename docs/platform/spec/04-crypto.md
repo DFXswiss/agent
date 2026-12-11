@@ -99,6 +99,8 @@ their vectors: [key model](../key-model.md)** (§11).
 | `k_body` **(new, KOR-48)** | `HKDF(ikm=WK_e, info=P‖"pr-link-body")`: the AES-256-GCM key of sealed pull-request link bodies (§4.11a) |
 | `k_conflict` **(new, ADR-608)** | `HKDF(ikm=WK_e, info=P‖"pr-notice-key")`: the HMAC key of the conflict key of a linked pull request (§4.11b) |
 | `k_notice` **(new, ADR-608)** | `HKDF(ikm=WK_e, info=P‖"pr-notice-body")`: the AES-256-GCM key of a sealed conflict notice (§4.11b) |
+| `k_head` **(new, ADR-695)** | `HKDF(ikm=WK_e, info=P‖"pr-automerge-head")`: the HMAC key of the auto-merge head key of a linked pull request (§4.11b) |
+| `k_facts` **(new, ADR-695)** | `HKDF(ikm=WK_e, info=P‖"pr-automerge-facts")`: the HMAC key of the auto-merge facts key of a linked pull request (§4.11b) |
 | `k_att` **(new, ATT-01)** | `HKDF(ikm=WK_e, salt=salt (32 B random per object), info=P‖"attachment\0"‖object_id)`: the key of one attachment of a prompt (§4.14) |
 | storage key **(new)** | `HKDF(ikm=device_sig_seed, info=P‖"runner-storage")` |
 | `PK_e` **(new, ADR-470)** | `HKDF(ikm=root_seed, info=P‖"platform-key\0"‖ascii(e))`: the platform key of epoch e, derived by the operator CLI from the 32-byte Ed25519 seed of the platform root |
@@ -527,6 +529,22 @@ of section 3: only devices derive both keys, the hub keeps them opaque and the w
 reference in `agent_hub/crypto` and no shared vectors; its vectors are
 `tests/platform/runner/crypto/data/prnotice.json` (decisions/CRY-03.md). The hub can move a notice to no other link or
 task and cannot choose the person a session acts for.
+
+The auto-merge facts of a link (ADR-695 §10 point 3) reach the hub with two more opaque keys of the link's epoch, made
+the same way as the conflict key, each under its own key:
+
+- `k_head = HKDF(WK_e, info=P‖"pr-automerge-head")` and `head_key = b64u(HMAC-SHA256(k_head, canonical({"head":
+  head_sha, "tag": tag})))`: equal keys are the same head of the same link;
+- `k_facts = HKDF(WK_e, info=P‖"pr-automerge-facts")` and `facts_key = b64u(HMAC-SHA256(k_facts, canonical({"facts":
+  facts, "head": head_sha, "tag": tag})))`, `facts` the reported facts without the two keys and without `head_at`
+  (flags, state words and counts; canonical JSON of section 1), with the head: equal keys are the same facts of the
+  same head. `head_at` stays out because it may be the time of the read (no push time found) and would change the key
+  on every read, so every ordered merge would be `outdated`; the head key pins the head, and the hub checks the quiet
+  time on the reported `head_at` (with the time of the read it never passes: fail closed).
+
+The hub only compares them (an ordered merge is carried out only when the device reads the same `head_key` and
+`facts_key` right before the merge call); like the conflict key they are runner-only and have no reference in
+`agent_hub/crypto`.
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 

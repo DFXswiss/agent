@@ -16,7 +16,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 SCRIPT_CALL = 'bash scripts/release-ancestry.sh "$BASE_REF" "origin/${BASE_REF}" "$HEAD_SHA"'
-LOOP_CALL = 'if ! bash scripts/release-ancestry.sh "$base" "origin/$base" "origin/$head"; then'
+LOOP_CALL = 'if ! bash "$RUNNER_TEMP/release-ancestry.sh" "$base" "origin/$base" "origin/$head"; then'
 
 
 def steps(name: str) -> list[dict[str, Any]]:

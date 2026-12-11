@@ -14,8 +14,9 @@ What stays here is the runner's own check of such an order (ADR-090 section 3): 
 the organizations for which a subscription may serve the session -
 
 - every session: its own organization;
-- besides, for a **main session** (depth 0) whose effective rights profile is the built-in `orchestrator` (no
-  operation type: `profiles.state.effective`) in **the private organization of its owner** in the verified log
+- besides, for a **main session** (depth 0) whose effective rights profile is the built-in `orchestrator` (by the
+  name the hub sends, `profiles.state.effective`; ADR-912 section 4) in **the private organization of its owner** in
+  the verified log
   (`orgs.book.private_refusal`: private, the owner its only active user member - the test of the main orchestrator's
   keys, ADR-082 section 9.6): every organization of the verified logs this device acts in where the owner is an
   active user member (`orgs.book.user_member`).
@@ -32,8 +33,9 @@ the hub lists - no verified record of this device marks the task. Everything els
 logs: the private organization with the owner as its only user and the owner's membership in the other organization.
 So a hub that marks another main session of that private organization as `orchestrator` moves only a session **of a
 member of the organization it is served for**, whose own sessions there are served anyway, and that session then runs
-with the profile `orchestrator` - no operation type, no file tool, no web search (the runner and the guest apply that
-profile themselves): the most it gains is a session that can do nothing but orchestrate.
+with the profile the hub sends under that name. The runner takes the name as the hub's decision and keeps no list of
+types of its own (ADR-912 section 4, E-76); the hub decides the profile of every session anyway, and the guest still
+withholds the writing file tools of that name and the relay its writes.
 """
 
 from __future__ import annotations
@@ -61,10 +63,12 @@ def _book(context: Any) -> OrgBook | None:
 
 
 async def orchestrator_profile(conn: AsyncConnection[Any], session_id: str, parent_id: str | None) -> bool:
-    """The session's effective profile is the built-in `orchestrator` (no operation type): the test of this module and
-    of the Telegram bridge (`telegram.bridge.hosted`)."""
+    """The session's effective profile is the built-in `orchestrator` - the name the hub gives only to the tasks it
+    created as hosted orchestrators and locks there (ADR-320 section 3); the runner takes the hub's value as it is and
+    holds no list of types of its own (ADR-912 section 4, E-76): the test of this module and of the Telegram bridge
+    (`telegram.bridge.hosted`)."""
     profile = await profiles.effective(conn, session_id, parent_id)
-    return profile is not None and profile.name == ORCHESTRATOR and not profile.operations
+    return profile is not None and profile.name == ORCHESTRATOR
 
 
 async def _orchestrator(context: Any, session_id: str, parent_id: str | None) -> bool:

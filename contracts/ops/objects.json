@@ -1525,14 +1525,16 @@
             "start_failed",
             "transfer_failed",
             "vm_lost",
-            "cancelled"
+            "cancelled",
+            "vault_helper",
+            "vault_refused"
           ]
         },
         {
           "type": "null"
         }
       ],
-      "description": "why a run ended error or cancelled; null otherwise"
+      "description": "why a run ended error or cancelled; null otherwise (vault_helper: its VM's job helper places no vault items, an older work image; vault_refused: the hub refused a vault item when the run's turn came - ADR-904 stage S1c; both end the run before its job started, the sentence in tail)"
     },
     "test_run_summary": {
       "anyOf": [
@@ -1649,6 +1651,9 @@
         },
         "size": {
           "$ref": "#/$defs/workvm_size"
+        },
+        "vault": {
+          "$ref": "../common.json#/$defs/vault_vm_items"
         }
       },
       "required": [

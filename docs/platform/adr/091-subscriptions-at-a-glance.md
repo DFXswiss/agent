@@ -13,7 +13,10 @@ the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview
 subscriptions, the three levels with every (i) are its full list `/subscriptions/all` (with a search over the names;
 "Sorted by" is its control "Sort by"), the charts stand behind a disclosure; every figure stays the hub's; amended by
 [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §5 - every member of a workspace sees
-the whole use of its subscriptions, and the bar chart "Token use per hour" counts everybody's use per category
+the whole use of its subscriptions, and the bar chart "Token use per hour" counts everybody's use per category;
+amended by the owner's decision of 2026-12-11 ([ADR-796](796-calm-pages.md) section 8): §3 and §3c - on
+`/subscriptions` the two charts stand open directly below the figures, up to three subscriptions that offer a login or
+a check below them, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

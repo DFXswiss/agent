@@ -7,7 +7,7 @@ import json
 
 from agent_hub.operations.types import OPERATION_TYPES
 from agent_hub.profiles import model
-from agent_hub.profiles.model import BUILTIN, CLASSES, Profile, allows, from_json, invalid_operations, within
+from agent_hub.profiles.model import BUILTIN, CLASSES, RIGHTS, Profile, allows, from_json, invalid_operations, within
 from agent_hub.profiles.store import intersect
 from tests.platform.contracts.harness import CONTRACTS
 
@@ -17,30 +17,109 @@ def test_every_type_has_the_class_of_the_contract() -> None:
     assert data["types"] == dict(CLASSES)
     assert set(CLASSES) == OPERATION_TYPES
     assert set(CLASSES.values()) <= set(data["classes"]) == set(model.CLASS_NAMES)
+    # a right is no operation type: it has a class, and only tools stand for it (ADR-912)
+    assert data["rights"] == dict(RIGHTS) == {"browser.input": model.RUN}
+    assert not set(RIGHTS) & OPERATION_TYPES
+    assert set(model.RIGHT_NEEDS) == set(RIGHTS)
+    assert set(model.RIGHT_NEEDS.values()) <= OPERATION_TYPES
+    tools = data["tools"]
+    assert {need for need in tools.values() if need not in ("read", "operation")} <= OPERATION_TYPES | set(RIGHTS)
+    assert sorted(tool for tool, need in tools.items() if need == "browser.input") == [
+        "browser_click",
+        "browser_dialog",
+        "browser_download",
+        "browser_evaluate",
+        "browser_hover",
+        "browser_press",
+        "browser_select",
+        "browser_type",
+        "browser_upload",
+    ]
 
 
-# one type of every forbidden group of the owner's decision of 2026-12-01 (ADR-320 section 3)
+def test_the_right_browser_input_goes_with_the_class_run() -> None:
+    """Every built-in role that opens the browser may act in it, as before ADR-912; the orchestrator, the analysis and
+    the roles without `run` may not; a definition with the right but without `browser.open` is invalid."""
+    for name, role in BUILTIN.items():
+        if name == model.ORCHESTRATOR:
+            assert "browser.input" not in role.operations
+            continue
+        assert (
+            ("browser.input" in role.operations)
+            == ("browser.open" in role.operations)
+            == (model.RUN in model.ROLE_CLASSES[name])
+        ), name
+    assert invalid_operations(["browser.open", "browser.input"]) == []
+    assert invalid_operations(["browser.input"]) == [0]
+    assert invalid_operations(["github.get_issue", "browser.input", "browser.open"]) == []
+    assert invalid_operations(["browser.input", "nope.type"]) == [0, 1]
+
+
+# one type of every forbidden group of the owner's decisions of 2026-12-01 and 2026-12-10 (ADR-320 section 3, ADR-912)
 FORBIDDEN_GROUPS = {
-    "GitHub": ["github.create_issue", "github.create_pull_request", "github.merge", "review.verdict", "github.comment"],
-    "workspace": ["github.checkout", "github.commit", "github.push"],
-    "work VM, browser, tests, scans": ["workvm.request", "browser.open", "test.run", "security.report"],
-    "mail and dfx.debug": ["mail.find", "dfx.debug"],
+    "GitHub writes": [
+        "github.create_issue",
+        "github.create_pull_request",
+        "github.merge",
+        "review.verdict",
+        "github.comment",
+        "github.update_issue",
+        "github.update_pull_request",
+        "github.rerun",
+        "github.create_branch",
+    ],
+    "workspace writes": ["github.commit", "github.push", "github.rebase", "github.merge_base"],
+    "work VM, Mac, tests, scans": ["workvm.request", "mac.request", "test.run", "security.report"],
+    "mail, dfx.debug, logs": ["mail.find", "dfx.debug", "loki.query"],
     "vault items": ["web.request"],
-    "subagents": ["subagent.request", "subagent.instruct"],
-    "questions as operations": ["human.question", "human.approval"],
-    "task title": ["task.set_title"],
+    "other reads beyond code and pages": ["github.bundle", "github.list_identities", "github.request_connection"],
+    "deployments": ["cloudflare.pages_deploy", "cloudflare.pages_rollback"],
+    "subagents": ["subagent.request", "subagent.instruct", "subagent.stop"],
+    "questions and agreements as operations": ["human.question", "human.approval", "person.request"],
+    "the task itself": ["task.set_title", "task.complete", "task.mode"],
+    "acting in the browser": ["browser.input"],
 }
 
+ORCHESTRATOR_LOOKUPS = {
+    "browser.close",
+    "browser.open",
+    "github.checkout",
+    "github.get_checks",
+    "github.get_issue",
+    "github.get_job_logs",
+    "github.get_pull_request",
+    "github.list_commits",
+    "github.list_issues",
+    "github.list_pull_requests",
+    "github.list_repositories",
+    "github.list_reviews",
+}
+"""The owner's decision of 2026-12-10 (ADR-912 section 1), spelled out once more so a change of the set fails here."""
 
-def test_the_orchestrator_allows_no_operation_type() -> None:
-    """ADR-320 section 3: it only captures tasks and manages other sessions through its agent tool; every operation
-    type is refused, one of every forbidden group checked by name, all of them by the empty set."""
+
+def test_the_orchestrator_allows_only_its_read_only_lookups() -> None:
+    """ADR-320 section 3 as amended by ADR-912: it captures tasks and manages other sessions through its agent tool and
+    looks up code and web pages read only; every other operation type is refused, one of every forbidden group checked
+    by name, all of them by the set."""
     orchestrator = BUILTIN[model.ORCHESTRATOR]
-    assert orchestrator.operations == frozenset()
-    assert orchestrator.as_json() == {"name": "orchestrator", "operations": [], "reads": "all"}
+    assert orchestrator.operations == model.ORCHESTRATOR_OPERATIONS == ORCHESTRATOR_LOOKUPS
+    assert orchestrator.as_json() == {
+        "name": "orchestrator",
+        "operations": sorted(ORCHESTRATOR_LOOKUPS),
+        "reads": "all",
+    }
+    assert model.ORCHESTRATOR_OPERATIONS <= OPERATION_TYPES
+    # every lookup reads: the GitHub types are of the class `read`; the only others open and close the browser
+    assert {CLASSES[name] for name in ORCHESTRATOR_LOOKUPS if name.startswith("github.")} == {model.READ}
+    assert {name for name in ORCHESTRATOR_LOOKUPS if not name.startswith("github.")} == {
+        "browser.open",
+        "browser.close",
+    }
     for types in FORBIDDEN_GROUPS.values():
-        assert not any(allows(orchestrator, name) for name in types)
-    assert not any(allows(orchestrator, name) for name in OPERATION_TYPES)
+        assert not any(allows(orchestrator, name) for name in types), types
+    assert {name for name in OPERATION_TYPES if allows(orchestrator, name)} == ORCHESTRATOR_LOOKUPS
+    forbidden_classes = {model.WRITE, model.MERGE, model.REVIEW, model.SCAN, model.DELEGATE, model.ASK}
+    assert not any(CLASSES[name] in forbidden_classes for name in ORCHESTRATOR_LOOKUPS)
     # a child can never have more (ADR-094 section 1): every role is wider than the orchestrator
     assert not any(within(role, orchestrator) for name, role in BUILTIN.items() if name != model.ORCHESTRATOR)
 
@@ -61,7 +140,7 @@ def test_roles_are_derived_from_the_classes() -> None:
     assert not {"github.commit", "github.push", "test.run", "task.set_title"} & read_only
     development = BUILTIN["development"].operations
     assert {"github.commit", "github.create_pull_request", "test.run"} <= development
-    assert all(CLASSES[name] != model.MERGE for name in development)
+    assert all({**CLASSES, **RIGHTS}[name] != model.MERGE for name in development)
     assert "test.run" in BUILTIN["security"].operations
     assert "github.commit" not in BUILTIN["security"].operations
     assert "security.report" in BUILTIN["security"].operations

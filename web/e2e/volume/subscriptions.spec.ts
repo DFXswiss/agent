@@ -2,7 +2,8 @@
 // the page "Who used how much" (ADR-103) for a member of a large org with many subscriptions – its own data only, so
 // the size of the org must not slow them down – and, on the full list, the list of the shared subscriptions, every one
 // of them (ADR-788 section 2 l: 400 in the data set), windowed per group. The landing pages are measured once their
-// overview is shown: the figures and the first ten rows. "Who used how much" is measured with the names of the
+// overview is shown: on "My subscriptions" the figures and the open charts with the list closed, on "Who used how
+// much" the figures and the first ten rows. "Who used how much" is measured with the names of the
 // organization known, as its rows name people.
 import { orgPath, test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
@@ -18,7 +19,8 @@ test('route:/subscriptions', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/subscriptions',
     path: '/subscriptions',
-    ready: (page) => page.getByTestId('subscriptions.list'),
+    // the charts open at the top (owner, 2026-12-11), measured once the course is drawn; the list is closed
+    ready: (page) => page.getByTestId('subscriptions.history').getByTestId('monitoring.chart'),
     primary: (page) => page.getByTestId('subscriptions.add'),
   });
 });
