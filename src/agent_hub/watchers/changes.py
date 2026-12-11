@@ -2,7 +2,7 @@
 and the notification rows of `task.assigned`, `task.status` and `task.changed`.
 
 Every function takes the hub's switches and does nothing while `work_management` is off (invariant 10): no watcher
-row, no notification row, no extra read. Four occasions:
+row, no notification row, and inside a request no extra read. Four occasions:
 
 - `created` (inside `POST /v1/tasks`): the creator watches the task, and so does the person it was captured for,
   who is told `task.assigned`.
@@ -163,9 +163,8 @@ def _person(connection: Connection, by: UUID | None) -> UUID | None:
 
 def closed(connection: Connection, switches: Switches, task_id: UUID) -> list[Notification]:
     """`task.status` to the watchers of a task that was closed (module docstring), written at the time of the close;
-    the caller publishes the rows."""
-    if not switches.enabled(WORK_MANAGEMENT):
-        return []
+    the caller publishes the rows. The caller asks the switch before it opens its transaction
+    (`agent_hub.watchers.signals`), and the kind's own gate holds whoever calls (`agent_hub.notifications.work`)."""
     found = connection.execute(
         "SELECT at, by_id FROM hub.task_transition WHERE task_id = %s AND state = 'closed' ORDER BY seq DESC LIMIT 1",
         (task_id,),

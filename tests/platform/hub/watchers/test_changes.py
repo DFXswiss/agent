@@ -14,6 +14,7 @@ import pytest
 from agent_hub.notifications import signals, work
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, close_task, lock_task
+from agent_hub.sessions.taskstate import Actor as TaskActor
 from agent_hub.stream import publish
 from agent_hub.tasks import fields
 from agent_hub.tasks.task_fields import FIELDS
@@ -190,6 +191,21 @@ def test_a_close_tells_the_watchers_whoever_closed_it(board: Board) -> None:
     effects.flush()
     for person in (admin, reader, writer):
         assert told(board, person)[-1] == _status(None), person
+    # an agent's session closes its task (booked as done by its agent): a session is no person either
+    for person in (admin, reader, writer):
+        read_all(person)
+    put(board, writer, task, status="todo")
+    for person in (admin, reader, writer):
+        read_all(person)
+    tick(board)
+    effects = Effects()
+    with hub.pool.connection() as connection, connection.transaction():
+        locked = lock_task(connection, task)
+        assert isinstance(locked, TaskRow)
+        close_task(connection, locked, hub.clock(), TaskActor("session", UUID(new_id())), effects)
+    effects.flush()
+    for person in (admin, reader, writer):
+        assert told(board, person)[-1] == _status(None), person
     # a repeated signal of the same close tells nobody twice, also after the row was read
     counts = [len(told(board, person)) for person in (admin, reader, writer)]
     for person in (admin, reader, writer):
@@ -343,13 +359,75 @@ def test_switched_off_a_change_tells_nobody_and_the_existing_kinds_stay(board: B
     assert other_kinds(board, reader) == [("task.attention", "needs_decision:assigned:1")]
     assert ("task.reply", "completed") in other_kinds(board, scene.admin)
     assert board.rows("SELECT count(*) FROM hub.task_watcher") == [(0,)]
-    # the functions themselves do nothing for a switched-off hub, whoever calls them
+    # whoever calls them, the kind's own gate holds
     hub = scene.world.hub
     with hub.pool.connection() as connection:
-        assert changes.snapshot(connection, SWITCHED_OFF, UUID(task)) is None
         assert changes.closed(connection, SWITCHED_OFF, UUID(task)) == []
-    watcher_signals.on_notified(work.SIGNAL, {"task_id": UUID(task), "at": 1})
+
+
+def _spied(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Replaces the two pieces of after-commit work by recorders; the list of what ran."""
+    called: list[str] = []
+
+    def record(name: str) -> Any:
+        def run(*_args: Any) -> list[Any]:
+            called.append(name)
+            return []
+
+        return run
+
+    monkeypatch.setattr(changes, "closed", record("closed"))
+    monkeypatch.setattr(work, "rows_at", record("rows_at"))
+    return called
+
+
+class _Untouched:
+    """A connection that fails the test when it is used."""
+
+    def execute(self, *_args: Any, **_options: Any) -> Any:
+        raise AssertionError("a switched-off hub read or wrote for work management")
+
+
+@switched_off
+def test_switched_off_no_function_reads_or_writes(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Off, the request paths do no extra read (invariant 11: the environment is unchanged), and the after-commit
+    work opens no transaction."""
+    scene = board.scene
+    task = TaskRow(
+        UUID(capture(board, scene.writer)), UUID(scene.org), UUID(scene.wg), UUID(scene.writer.id), "idle", None
+    )
+    untouched: Any = _Untouched()
+    effects, now, user = Effects(), scene.world.hub.clock(), UUID(scene.writer.id)
+    changes.created(untouched, SWITCHED_OFF, task, user, now=now, effects=effects)
+    assert changes.snapshot(untouched, SWITCHED_OFF, task.id) is None
+    changes.changed(untouched, SWITCHED_OFF, task, None, user=user, now=now, effects=effects)
+    changes.status_moved(untouched, SWITCHED_OFF, task, user=user, now=now, effects=effects)
+    assert (effects.signals, effects.frames) == ([], [])
+    called = _spied(monkeypatch)
+    watcher_signals.on_task_state("task.state", {"task_id": task.id, "state": "closed"})
+    watcher_signals.on_notified(work.SIGNAL, {"task_id": task.id, "at": 1})
     signals.wait()
+    assert called == []
+
+
+def test_the_after_commit_work_runs_while_the_feature_is_on(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+    task = UUID(capture(board, board.scene.writer))
+    called = _spied(monkeypatch)
+    watcher_signals.on_task_state("task.state", {"task_id": task, "state": "closed"})
+    watcher_signals.on_notified(work.SIGNAL, {"task_id": task, "at": 1})
+    signals.wait()
+    assert called == ["closed", "rows_at"]
+
+
+def test_a_row_names_at_most_the_bound_of_changed_fields(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reference of a row is bounded (invariant 8): a write of more fields than the bound names the first ones,
+    in the order of the registry."""
+    scene = board.scene
+    task = capture(board, scene.writer)
+    watch(scene.admin, task)
+    monkeypatch.setattr(changes, "FIELDS_MAX", 2)
+    put(board, scene.writer, task, topic_id=None, urgency="high", status="inProgress", assignee_id=scene.reader.id)
+    assert told(board, scene.admin) == [_status(scene.writer, "status", "urgency")]
 
 
 def test_a_close_of_an_unknown_task_tells_nobody(board: Board) -> None:

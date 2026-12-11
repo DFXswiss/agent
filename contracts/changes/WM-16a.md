@@ -49,7 +49,8 @@ Producer: the hub; consumers: the web client (work package WM-17) and the agent 
 - `api/me-settings-put.request.json`: optional `work_notifications` (1 to 64 keys, each a boolean). Fixtures:
   `valid/work-notifications.json`, `invalid/work-notifications-empty.json`, `invalid/work-notifications-text.json`,
   `invalid/work-notifications-key-out-of-form.json`.
-- `common.json`: new `watch_source` (`manual`, `creator`, `assignee`, `mention`, `rule`).
+- `common.json`: new `watch_source` (`manual`, `creator`, `assignee`, `mention`, `rule`); the description of the
+  `quota` detail of `quota_exceeded` names the open watchers of a task beside the links of a task (scope `task`).
 
 The refusals are existing codes: `404 not_found` for a task the caller cannot read, `403 forbidden` for a reader
 without `task:write` on the two write routes and for a caller of `PUT` / `DELETE …/watch` who reads the task without

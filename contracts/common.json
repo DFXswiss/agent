@@ -1190,7 +1190,7 @@
             },
             "quota": {
               "type": "object",
-              "description": "the limit a write reached (quota_exceeded): a context checkpoint or attachment per object or per organisation, in sealed bytes (ADR-072 section 6), or the links of a task, in links (scope task, ADR-455 section 4)",
+              "description": "the limit a write reached (quota_exceeded): a context checkpoint or attachment per object or per organisation, in sealed bytes (ADR-072 section 6), or the links of a task, in links (scope task, ADR-455 section 4), or the open watchers of a task, in watchers (scope task, ADR-906 section 9)",
               "properties": {
                 "scope": {
                   "type": "string",
