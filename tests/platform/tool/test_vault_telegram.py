@@ -6,7 +6,7 @@ item; the owner's confirmation per message (`vault send`) and the held sends wit
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -167,6 +167,28 @@ def test_a_number_of_another_data_centre_signs_in_at_its_home(
     assert telegram.SIGN_IN_OPTIONS["request_retries"] == 1
     assert telegram.CLIENT_OPTIONS["request_retries"] == 0
     assert type(telegram.new_client(StringSession(), 1, "0" * 32))._config is None
+
+
+def test_a_broken_connection_or_a_transport_code_at_the_sign_in_is_named(
+    tool: Tool, hub: HubFake, account: User, double: MtprotoDouble
+) -> None:
+    """Review 2 of #991 (D1): a clean close (`asyncio.IncompleteReadError`) at the first request, the code request or
+    after the sign-in, and Telegram's transport codes -429, -404 and -444 at the sign-in answer `telegram_unreachable`
+    or `telegram_refused` with their reason - never `internal` - and store nothing."""
+    cases: list[tuple[Callable[[], None], tuple[str, str | None]]] = [
+        (lambda: double.drop("help.getConfig", clean=True), ("telegram_unreachable", None)),
+        (lambda: double.drop("auth.sendCode", clean=True), ("telegram_unreachable", None)),
+        (lambda: double.drop_after("auth.signIn", clean=True), ("telegram_unreachable", None)),
+        (lambda: double.transport_error("auth.sendCode", 429), ("telegram_refused", "flood")),
+        (lambda: double.transport_error("auth.signIn", 404), ("telegram_refused", "refused")),
+        (lambda: double.transport_error("auth.sendCode", 444), ("telegram_unreachable", None)),
+    ]
+    before = len(state_of(hub).puts)
+    for setup, expected in cases:
+        setup()
+        code, refused = _sign_in(tool, double, "--name", "t", stdin=_lines(double, CODE))
+        assert (code, refused["error"], refused.get("reason")) == (1, *expected), refused
+    assert len(state_of(hub).puts) == before
 
 
 def test_a_concurrent_write_and_an_item_that_does_not_open(

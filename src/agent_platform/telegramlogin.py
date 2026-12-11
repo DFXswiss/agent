@@ -23,7 +23,10 @@ home data centre the sign-in ended at -, which `vault` checks against the item's
 Failures (`PlatformError`): a line of the wrong form - `invalid_argument` with `reason` `api_id`, `api_hash`, `phone`,
 `code`, `password` or `dc`; Telegram's refusal - `telegram_refused` with `reason` `code` (a wrong or expired code),
 `password` (a wrong password), `phone` (an unknown or banned number), `app` (api_id and api_hash refused), `flood`
-(Telegram asks to wait) or `refused` (anything else); Telegram not reachable - `telegram_unreachable`.
+(Telegram asks to wait, also its transport error -429) or `refused` (anything else, also the transport error -404 of
+an auth key Telegram does not know); Telegram not reachable, the connection reset or closed, a time that ran out or
+another transport or protocol failure (the executor's `telegram.TRANSPORT_ERRORS` and `PROTOCOL_ERRORS`) -
+`telegram_unreachable`.
 """
 
 from __future__ import annotations
@@ -103,6 +106,18 @@ def _refused(error: Exception) -> PlatformError:
     return PlatformError("telegram_refused", reason=reason)
 
 
+def _transport(error: Exception) -> PlatformError:
+    """A transport error code or protocol failure of the client (`telegram.PROTOCOL_ERRORS`): -429 is Telegram asking
+    to wait (`telegram_refused` `flood`), -404 an auth key Telegram does not know (`telegram_refused` `refused`: sign in
+    again), anything else the connection that failed (`telegram_unreachable`)."""
+    failed = telegram.protocol(error)
+    if failed.code == "limit_exceeded":
+        return PlatformError("telegram_refused", reason="flood")
+    if failed.code == "rights_denied":
+        return PlatformError("telegram_refused", reason="refused")
+    return PlatformError("telegram_unreachable")
+
+
 async def _signed_in(
     api_id: int,
     api_hash: str,
@@ -144,6 +159,8 @@ def sign_in(context: Context) -> dict[str, str]:
         session = asyncio.run(_signed_in(int(api_id), api_hash, phone, dc=dc, ask=ask))
     except errors.RPCError as refused:
         raise _refused(refused) from None
-    except (OSError, TimeoutError):
+    except telegram.TRANSPORT_ERRORS:  # a reset, a clean close (`EOFError`) or a time that ran out
         raise PlatformError("telegram_unreachable") from None
+    except telegram.PROTOCOL_ERRORS as broken:
+        raise _transport(broken) from None
     return {"api_id": api_id, "api_hash": api_hash, "session": session}  # the item's form check follows (`vault`)

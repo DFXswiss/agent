@@ -46,7 +46,7 @@ message (`not_found`), a flood wait (`limit_exceeded`, with Telegram's seconds),
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import logging
 import re
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -61,6 +61,8 @@ from agent_runner.crypto.encoding import format_time
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse import telegramform
 from agent_runner.vaultuse.telegramform import MAX_TEXT, Account, utf16_length
+
+logger = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 30
 """Transport bound of one operation's connection and requests (as the mail operations' 30 s per command)."""
@@ -316,8 +318,12 @@ async def connected(found: Account) -> AsyncIterator[TelegramClient]:
 
 
 async def _disconnect(client: TelegramClient) -> None:
-    with contextlib.suppress(*TRANSPORT_ERRORS):  # the connection is gone either way
+    """End the connection after the operation's outcome is known: any exception of the client's disconnect is logged by
+    its class name only and dropped, so it can neither replace the outcome nor lose its audit row."""
+    try:
         await asyncio.wait_for(client.disconnect(), TIMEOUT_SECONDS)
+    except Exception as broken:  # the connection is gone either way
+        logger.warning("telegram disconnect failed: %s", type(broken).__name__)
 
 
 # --- chats ---

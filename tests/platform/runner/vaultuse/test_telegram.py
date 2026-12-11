@@ -665,6 +665,31 @@ def test_every_transport_error_code_and_protocol_failure_is_mapped_by_its_phase(
     run(store_dsn, body)
 
 
+def test_a_failing_disconnect_keeps_the_outcome_and_its_audit_row(
+    store_dsn: str, scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #991: any exception of the client's disconnect after the outcome is known is logged by its class
+    name only and dropped - the send's answer and its `vault.telegram` row stay."""
+
+    async def broken_disconnect(self: Any) -> None:
+        raise RuntimeError("secret detail of the disconnect")
+
+    monkeypatch.setattr(telegram.ExecutorClient, "disconnect", broken_disconnect)
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        serve_use(env.hub, [_answer(scene)])
+        sent = await telegram_send(operation_context(env, op_env, {"item": ITEM, "chat": "@bob_example", "text": "hi"}))
+        assert sent["chat"]["username"] == "bob_example"
+        assert _audit(env, op_env, scene)["detail"]["result"] == "ok"
+
+    with caplog.at_level("WARNING", logger=telegram.__name__):
+        run(store_dsn, body)
+    assert [record.getMessage() for record in caplog.records if record.name == telegram.__name__] == [
+        "telegram disconnect failed: RuntimeError"
+    ]
+    assert "secret detail" not in caplog.text
+
+
 def test_every_connection_checks_its_address_and_no_client_shares_a_configuration(
     store_dsn: str, scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
