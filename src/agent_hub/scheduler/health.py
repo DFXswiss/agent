@@ -1,0 +1,81 @@
+"""Start failures of a device (rule E-78 point 6: when work fails on a device the hub gives it to another one).
+
+The hub counts what failed to *start* on a device - not what a session or a job did once it ran:
+
+- **sessions** that ended `failed` with a start cause (`START_CAUSES`: the VM, the sandbox, the agent or the guest
+  did not come up, or the runner set the VM aside) before they ever worked (`first_working_at` NULL);
+- **work VM starts**: `workvm.request` operations of a session on the device that ended `failed` with
+  `workvm_unavailable` (the runner could not start the VM).
+
+`START_WINDOW_SECONDS` back from the hub's clock. Two consequences:
+
+1. **The next attempt goes elsewhere** (`avoided`): the platform's attempt after a start failure
+   (`agent_hub.sessions.recovery`, `session.recovery_of` with a cause of `START_CAUSES`) avoids the device the failed
+   session was placed on - `agent_hub.scheduler.core.choose(avoid=...)` takes another eligible device and comes back
+   to that one only when no other device is eligible.
+2. **A failing device takes no new work** (`failing`): a device with at least `FAILING_THRESHOLD` start failures in
+   the window is no candidate for a new session while another device is eligible
+   (`agent_hub.scheduler.core.judge`, reason `failing(<n>)`), and the hub's textfile reports the count per device
+   (`agent_hub_device_start_failures`), on which the alert rule `agent-hub-device-start-failing`
+   (`deploy/monitoring/alerting/agent-platform.yaml`) fires. With fewer failures in the window it takes work again by
+   itself; nothing is stored for it (KONZEPT E-66: the counts are read from the rows that are kept anyway).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+Connection = psycopg.Connection[Any]
+START_CAUSES = ("vm_start_failed", "sandbox_failed", "agent_start_failed", "guest_unreachable", "vm_set_aside")
+"""Session failure reasons of a start that did not come up (`contracts/enums/session-failure-reasons.json`)."""
+WORKVM_START_FAILED = "workvm_unavailable"
+"""The error code of a `workvm.request` whose VM the runner could not start."""
+START_WINDOW_SECONDS = 1800
+"""How far back start failures count: long enough for a device that keeps failing, short enough for one that was
+repaired to take work again by itself."""
+FAILING_THRESHOLD = 3
+"""Start failures in the window from which a device takes no new work while another device is eligible."""
+
+FAILURES_SQL = (
+    "(SELECT count(*) FROM hub.session f WHERE f.device_id = {device} AND f.state = 'failed'"
+    " AND f.state_reason = ANY(%(start_causes)s) AND f.first_working_at IS NULL AND f.ended_at >= %(start_since)s)"
+    " + (SELECT count(*) FROM hub.operation o JOIN hub.session os ON os.id = o.session_id"
+    " WHERE os.device_id = {device} AND o.type = 'workvm.request' AND o.state = 'failed'"
+    " AND o.error_code = %(workvm_failed)s AND o.finished_at >= %(start_since)s)"
+)
+"""SQL of the start failures of the device `{device}` (a column expression) in the window; with `params`."""
+
+
+def params(now: datetime) -> dict[str, Any]:
+    """The named parameters of `FAILURES_SQL` at the hub time `now`."""
+    return {
+        "start_causes": list(START_CAUSES),
+        "start_since": now - timedelta(seconds=START_WINDOW_SECONDS),
+        "workvm_failed": WORKVM_START_FAILED,
+    }
+
+
+def failures(connection: Connection, now: datetime) -> dict[str, int]:
+    """The devices with at least one start failure in the window and their counts, by device ID."""
+    rows = connection.execute(
+        "SELECT d.id::text, " + FAILURES_SQL.format(device="d.id") + " AS n FROM hub.device d"
+        " WHERE d.state <> 'removed' ORDER BY d.id",
+        params(now),
+    ).fetchall()
+    return {str(row[0]): int(row[1]) for row in rows if int(row[1]) > 0}
+
+
+def avoided(connection: Connection, session_id: UUID | str) -> str | None:
+    """The device a waiting attempt avoids: the device of the session it recovers when that one failed to start - a
+    start cause before it ever worked (module docstring, point 1); None for every other session, also for the attempt
+    after a session that worked and then lost its guest."""
+    row = connection.execute(
+        "SELECT f.device_id FROM hub.session s JOIN hub.session f ON f.id = s.recovery_of"
+        " WHERE s.id = %s AND s.recovery_cause = ANY(%s) AND f.device_id IS NOT NULL AND f.first_working_at IS NULL",
+        (session_id, list(START_CAUSES)),
+    ).fetchone()
+    return None if row is None else str(row[0])

@@ -1,0 +1,240 @@
+"""U-HUB-scheduler (health): rule E-78 point 6 - when work fails to start on a device, the platform's next attempt goes
+to another device, and a device whose starts keep failing takes no new work while another device can
+(`agent_hub.scheduler.health`, `agent_hub.scheduler.core.choose(avoid=...)`, `judge` reason `failing(<n>)`)."""
+
+from __future__ import annotations
+
+import logging
+from uuid import UUID
+
+import pytest
+
+from agent_hub.scheduler import health
+from agent_hub.scheduler.core import NoPlacement, Placement, choose
+from agent_hub.scheduler.reschedule import reschedule
+from agent_hub.sessions import recovery
+from agent_hub.storage.sizes import Sizes
+from agent_hub.storage.textfile import render
+from tests.platform.hub.device.support import org_device_scene
+from tests.platform.hub.failover.test_sweep import operation
+from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.scheduler.test_core import NOW, A, B, C, dev
+from tests.platform.hub.tasks.support import CAPACITY, Desk
+
+FULL = {**CAPACITY, "vm_memory_used_mib": CAPACITY["vm_memory_budget_mib"], "vm_slots_free": 0, "pool_ready": 0}
+"""A device that reports no room for a new VM."""
+
+# --- the decision (pure) ---
+
+
+def test_the_attempt_after_a_failed_start_goes_to_another_device() -> None:
+    """A has the lower score and would be chosen; the attempt avoids it and takes B."""
+    found = choose([dev(A, load=10), dev(B, load=60)], now=NOW, avoid=A)
+    assert isinstance(found, Placement)
+    assert found.device_id == B
+    assert found.detail.endswith(f" avoided={A}")
+
+
+def test_the_avoided_device_is_taken_when_no_other_device_can() -> None:
+    """Better the same device again than no start: B is full, so A takes the attempt (no `avoided=` note)."""
+    found = choose([dev(A, load=10), dev(B, load=60, free=0, total=8)], now=NOW, avoid=A)
+    assert isinstance(found, Placement)
+    assert found.device_id == A
+    assert "avoided=" not in found.detail
+
+
+def test_avoiding_a_device_that_is_not_the_choice_changes_nothing() -> None:
+    plain = choose([dev(A, load=10), dev(B, load=60)], now=NOW)
+    avoided = choose([dev(A, load=10), dev(B, load=60)], now=NOW, avoid=C)
+    assert isinstance(plain, Placement)
+    assert isinstance(avoided, Placement)
+    assert (avoided.device_id, avoided.detail) == (plain.device_id, plain.detail)
+
+
+def test_a_failing_device_takes_no_new_work_while_another_can() -> None:
+    """A has the lower score but `FAILING_THRESHOLD` start failures in the window: B gets the session, and the log
+    names why A was left out."""
+    found = choose(
+        [dev(A, load=10, start_failures=health.FAILING_THRESHOLD), dev(B, load=60)],
+        now=NOW,
+    )
+    assert isinstance(found, Placement)
+    assert found.device_id == B
+    assert f"failing({health.FAILING_THRESHOLD})" in found.detail
+
+
+def test_a_device_below_the_threshold_still_takes_work() -> None:
+    found = choose(
+        [dev(A, load=10, start_failures=health.FAILING_THRESHOLD - 1), dev(B, load=60)],
+        now=NOW,
+    )
+    assert isinstance(found, Placement)
+    assert found.device_id == A
+    assert "failing" not in found.detail
+
+
+def test_a_failing_device_is_still_used_when_it_is_the_only_one() -> None:
+    """No start at all would be worse: with every eligible device failing, the order of ADR-819 decides as before."""
+    found = choose(
+        [dev(A, load=10, start_failures=5), dev(B, load=60, start_failures=health.FAILING_THRESHOLD)],
+        now=NOW,
+    )
+    assert isinstance(found, Placement)
+    assert found.device_id == A
+
+
+def test_a_failing_device_does_not_hide_why_nothing_fits() -> None:
+    """When the only other device is full, the failing one stays a candidate; nothing changes for the waiting
+    reasons."""
+    found = choose([dev(A, free=0, start_failures=5)], now=NOW)
+    assert isinstance(found, NoPlacement)
+
+
+# --- the textfile ---
+
+
+def test_the_textfile_names_the_start_failures_per_device() -> None:
+    body = render(Sizes(database=1, tables=()), 1, 0.0, start_failures={B: 3, A: 1})
+    lines = body.splitlines()
+    assert "# TYPE agent_hub_device_start_failures gauge" in lines
+    found = [line for line in lines if line.startswith("agent_hub_device_start_failures{")]
+    assert found == [
+        f'agent_hub_device_start_failures{{device="{A}"}} 1',
+        f'agent_hub_device_start_failures{{device="{B}"}} 3',
+    ]
+
+
+def test_the_textfile_without_start_failures_has_no_series() -> None:
+    body = render(Sizes(database=1, tables=()), 1, 0.0)
+    assert not [line for line in body.splitlines() if line.startswith("agent_hub_device_start_failures{")]
+
+
+# --- the counts from the rows (hub database) ---
+
+
+def place(desk: Desk) -> int:
+    return reschedule(desk.hub.app.state.hub, [UUID(desk.wg)])
+
+
+def counts(desk: Desk) -> dict[str, int]:
+    with desk.hub.pool.connection() as connection:
+        return health.failures(connection, desk.hub.clock())
+
+
+def other(desk: Desk, device_id: str) -> Actor:
+    return desk.scene.other_device if device_id == desk.scene.device.id else desk.scene.device
+
+
+def failed_start(desk: Desk, reason: str = "agent_start_failed") -> tuple[str, str, str]:
+    """A new task whose main session fails to start with `reason`; its task, session and device."""
+    task, session = desk.started()
+    device = str(desk.session(session)["device_id"])
+    desk.walk(session, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", device=device_actor(desk, device))
+    desk.transition(session, "failed", reason, device=device_actor(desk, device))
+    return task, session, device
+
+
+def device_actor(desk: Desk, device_id: str) -> Actor:
+    return desk.scene.device if device_id == desk.scene.device.id else desk.scene.other_device
+
+
+def attempt_of(desk: Desk, session: str) -> str:
+    [(found,)] = desk.rows("SELECT id::text FROM hub.session WHERE recovery_of = %s", session)
+    return str(found)
+
+
+@pytest.fixture
+def two(world: World) -> Desk:
+    desk = Desk(org_device_scene(world))
+    desk.online(desk.scene.device)
+    desk.online(desk.scene.other_device)
+    return desk
+
+
+def test_the_recovery_after_a_failed_start_is_placed_on_the_other_device(
+    two: Desk, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Both devices report the same score, so the smaller ID would take the attempt again (ADR-819 section 4); the
+    attempt avoids the device its session failed to start on, and the placement log says so."""
+    _task, first, device = failed_start(two)
+    attempt = attempt_of(two, first)
+    with two.hub.pool.connection() as connection:
+        assert health.avoided(connection, attempt) == device
+        assert health.avoided(connection, first) is None
+    two.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    two.online(two.scene.device)
+    two.online(two.scene.other_device)
+    caplog.set_level(logging.INFO)
+    assert place(two) == 1
+    assert str(two.session(attempt)["device_id"]) == other(two, device).id
+    [line] = [
+        record.getMessage() for record in caplog.records if f"scheduler.placed session={attempt}" in record.getMessage()
+    ]
+    assert f"avoided={device}" in line
+
+
+def test_the_recovery_comes_back_to_the_device_when_it_is_the_only_one(two: Desk) -> None:
+    _task, first, device = failed_start(two)
+    attempt = attempt_of(two, first)
+    two.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    two.online(device_actor(two, device))
+    two.online(other(two, device), FULL)
+    assert place(two) == 1
+    assert str(two.session(attempt)["device_id"]) == device
+
+
+def test_only_starts_that_failed_count(two: Desk) -> None:
+    """A start cause counts; a session that worked and then lost its guest does not, nor a stop by a person."""
+    _task, _first, device = failed_start(two, "sandbox_failed")
+    assert counts(two) == {device: 1}
+    _task, session = two.started()
+    on = str(two.session(session)["device_id"])
+    two.walk(session, "vm_assigning", "prompt_delivering", "working", device=device_actor(two, on))
+    two.transition(session, "failed", "guest_unreachable", device=device_actor(two, on))
+    assert counts(two) == {device: 1}
+    # and its recovery attempt keeps the order of ADR-819: the device lost the VM of a running session, it did not
+    # fail to start one
+    with two.hub.pool.connection() as connection:
+        assert health.avoided(connection, attempt_of(two, session)) is None
+    # a cause that is no start failure (the device went away before the agent came up) neither counts nor is avoided
+    _task, offline, _device = failed_start(two, "device_offline")
+    assert counts(two) == {device: 1}
+    with two.hub.pool.connection() as connection:
+        assert health.avoided(connection, attempt_of(two, offline)) is None
+
+
+def test_a_failed_work_vm_start_counts_for_the_device_of_its_session(two: Desk) -> None:
+    task, session = two.started()
+    device = str(two.session(session)["device_id"])
+    found = operation(two, task, session, "workvm.request", "failed")
+    two.execute(
+        "UPDATE hub.operation SET error_code = %s, finished_at = %s WHERE id = %s",
+        health.WORKVM_START_FAILED,
+        two.hub.clock(),
+        found,
+    )
+    refused = operation(two, task, session, "workvm.request", "failed")
+    two.execute(
+        "UPDATE hub.operation SET error_code = 'params_invalid', finished_at = %s WHERE id = %s",
+        two.hub.clock(),
+        refused,
+    )
+    assert counts(two) == {device: 1}
+
+
+def test_failures_leave_the_window(two: Desk) -> None:
+    _task, _first, device = failed_start(two)
+    assert counts(two) == {device: 1}
+    two.hub.clock.advance(health.START_WINDOW_SECONDS + 1)
+    assert counts(two) == {}
+
+
+def test_a_device_whose_starts_keep_failing_gets_no_new_task(two: Desk) -> None:
+    """Three failed starts on one device in the window: the next new task goes to the other device although both
+    report the same score and the failing one has the smaller ID."""
+    devices = {failed_start(two)[2] for _ in range(health.FAILING_THRESHOLD)}
+    # the recovery attempts wait for their backoff and are not placed here: every failure is on the same device
+    [failing] = devices
+    assert counts(two) == {failing: health.FAILING_THRESHOLD}
+    _task, session = two.started()
+    assert str(two.session(session)["device_id"]) == other(two, failing).id

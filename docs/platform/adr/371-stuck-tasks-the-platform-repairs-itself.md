@@ -254,6 +254,28 @@ the same row would have run out after three faults of a long task even when each
 - Why the device resumed a working session is a device fault outside this addendum (the hub cannot see it); whatever
   its cause, the hub now recovers from it.
 
+## Addendum (2026-12-11): the attempt after a failed start goes to another device
+
+Rule [E-78](../KONZEPT.md#e-78) point 6: when work fails on a device, the hub gives it to another one. Before, the
+scheduler placed the attempt after `agent_start_failed` like any new session - with equal scores on the device with the
+smallest ID, so mostly on the device it had just failed on.
+
+### Decision
+- The attempt of section 1 whose failed session ended with a start cause (`vm_start_failed`, `sandbox_failed`,
+  `agent_start_failed`, `guest_unreachable`, `vm_set_aside`) before it ever worked avoids that session's device
+  while another device is eligible (`agent_hub.scheduler.health.avoided`, `core.choose(avoid=...)`, the log line ends
+  with `avoided=<device>`); with no other eligible device it takes the same device again rather than waiting.
+- A device with three or more such start failures (and failed work VM starts, `workvm_unavailable`) in the last 30
+  minutes takes no new session while another eligible device has fewer (`03-api.md` §4.6.2 point 8); the hub's
+  textfile reports the count per device and the alert `agent-hub-device-start-failing` names the device.
+- Nothing is stored: the counts come from the session and operation rows, and a repaired device takes work again once
+  its failures leave the window.
+
+### Consequences
+- An attempt after a start that failed on a disturbed device starts on another eligible device instead of waiting for
+  the same device to recover.
+- No contract change: the log line and the textfile are internal.
+
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and
   the runner never starts a session ID twice; a new attempt keeps every guarantee of the existing attempts.

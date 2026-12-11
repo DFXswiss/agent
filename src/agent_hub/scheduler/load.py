@@ -59,6 +59,7 @@ import psycopg
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.platformjoin.sql import self_joined
+from agent_hub.scheduler import health
 from agent_hub.scheduler.core import (
     NO_DEVICE,
     OTHER,
@@ -208,11 +209,12 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
 
 
 def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int) -> list[Candidate]:
-    """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions and their stored
-    load (module docstring)."""
+    """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions, their stored load
+    and their start failures in the window of `agent_hub.scheduler.health` (module docstring)."""
     vms = _vms(connection, wg_id)
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
+    failed = health.failures(connection, now) if found else {}
     return [
         Candidate(
             device_id=str(row[0]),
@@ -225,6 +227,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             org_only=bool(row[6]),
             unpaid=unpaid and row[8] == "platform",
             load=stored_load(row[10], row[11]),
+            start_failures=failed.get(str(row[0]), 0),
         )
         for row in found
     ]
