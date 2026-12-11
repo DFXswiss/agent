@@ -180,7 +180,8 @@ their routes, commands and options, tests.
 - **Keys per topic: a sealed prefix and a hub number.** The key of a task is `<prefix>-<number>`. The number is the
   hub's, counted per topic from the moment the keys of the topic are started (configuration, D-906-2); it is never
   reused and never given to another task. A task moved to another topic gets a key there, and **its former key keeps
-  resolving to it for good**. The prefix abbreviates a sealed topic name and is therefore sealed itself; a renamed
+  resolving to it for good**. The prefix abbreviates a sealed topic name and is therefore sealed itself; it has the form
+  the `key` of the grammar of section 6 names, which the client that seals it checks; a renamed
   prefix keeps its former prefixes, so old keys in old texts still resolve. A task without a key shows its handle
   `#<number>` as today.
 - **Keys everywhere.** Both clients show the key wherever a task is named and accept a key wherever a task is
@@ -432,10 +433,10 @@ day answer one value.
 | the resolved tree of a query (IDs, codes, numbers, dates) | a parameter of a list or count request; the hub keeps of it what it keeps of the other filters | the hub |
 | the text of a query; a saved filter with its name | the client; sealed events of the organization | members of the organization |
 
-**Compatible.** The simple filters and the saved views keep what they select, and the existing requests of the list
-and the counters are unchanged; a query is a further filter of them. What changes, behind the switch, is who evaluates
-the table's sorts, group counts and ranges over values the hub holds (Context). A saved filter is a new sealed object
-that an older client does not list.
+**Compatible.** The simple filters and the saved views keep what they select, and an existing request to the list or
+the counters is answered as before; the routes gain the query as a further filter, with groups and orders. What
+changes, behind the switch, is who evaluates the table's sorts, group counts and ranges over values the hub holds
+(Context). A saved filter is a new sealed object that an older client does not list.
 
 **Archived, not deleted.** A saved filter is removed from the lists by a mark in a newer version of it, as a saved
 view is; every version stays stored.
@@ -480,8 +481,8 @@ their routes, commands and options, tests.
 | a dashboard: its name, its gadgets with their titles, filters and queries | sealed events of the organization | members of the organization |
 
 **Compatible.** The audit rows the projections read exist for every past change of status and sprint that a release
-audited; a report reaches as far back as they do. No existing route changes; on Home only the label of the link to the
-task overview changes, behind the switch.
+audited; a report reaches as far back as they do. No existing page address of the web client is removed or renamed; on
+Home only the label of the link to the task overview changes, behind the switch.
 
 **Archived, not deleted.** A dashboard is removed from the lists by a mark in a newer version of it; a projection
 is a table of the class `projection` of 02-data-model.md §2.10, rebuilt from a log that is kept.
@@ -671,10 +672,11 @@ are not used.
 **Where each datum lives.** A person's theme and shortcut switch are settings of the person at the hub (codes).
 Nothing else of this section is stored.
 
-**Compatible.** Every existing address, page and control keeps working; the existing capture buttons open the same
-form. What changes on existing pages, behind the switch, is named in the Context: the header's two new actions and the
-labels of the board mode and of the Home link; the task page's tab "Details" gets its new layout. The light look is
-unchanged; a person who has chosen nothing gets the theme of their system.
+**Compatible.** Every existing page address of the web client, every page and every control keeps working; the
+existing capture buttons open the same form. What changes on existing pages, behind the switch, is named in the
+Context: the header's two new actions and the labels of the board mode and of the Home link; the task page's tab
+"Details" gets its new layout. The light look is unchanged; a person who has chosen nothing gets the theme of their
+system.
 
 **Archived, not deleted.** Nothing of this section removes data.
 
@@ -804,19 +806,19 @@ one records the exception and its reason in its amendment of this ADR.
     a function of the reader's day and a time value compared with a day alike, for the same time zone it sends to the
     hub (section 6; D-906-11, case 1).
     *Why:* a day is a figure like any other (invariant 7), and a job has no reader whose day it could take.
-16. **A reader who cannot open the organization's sealed events sees no name sealed for the organization.** Today
-    that is a support person, who reads the workgroup scope only and never holds the organization key
-    ([ADR-096](096-support-release.md) §2, ADR-636 point 3). Nothing is released to such a reader for work
-    management: what a support release gives is not extended, and no prefix or name is copied into an event sealed
-    for the workgroup or into a hub column. What such a reader sees instead is the same in every client and
-    package: a task is named by its handle `#<number>`, exactly as in a topic without keys, and a key written in a
-    text stays plain text; a status is shown by its category; a built-in type by its built-in name and an own type
-    by the built-in label of its level; every other name sealed for the organization – of a workflow, a transition,
-    a resolution, a board and its columns, a sprint, a saved filter, a dashboard, a rule – by a neutral built-in
-    label. Names sealed for the workgroup stay readable as today. Such a reader configures nothing, and the support
-    pages get no page of work management: this covers only where an existing support page names a task or shows its
-    fields. *Why:* the organization key carries every name of the organization (ADR-096 §2), and a hub that held a
-    name in clear would break zero knowledge.
+16. **A reader who cannot open the organization's sealed events sees no name sealed for the organization.** Today that
+    is a support person, who reads the workgroup scope only and never holds the organization key
+    ([ADR-096](096-support-release.md) §2, ADR-636 point 3). Nothing is released to such a reader for work management:
+    what a support release gives is not extended, and no prefix or name is copied into an event sealed for the
+    workgroup or into a hub column. What such a reader sees instead is the same in every client and package: a task is
+    named by its handle `#<number>`, exactly as in a topic without keys, and a key written in a text stays plain text;
+    a status is shown by its category; a built-in type by its built-in name and an own type by the built-in label of
+    its level, each with its own icon, whose code is a hub code and not sealed; every other name sealed for the
+    organization – of a workflow, a transition, a resolution, a board and its columns, a sprint, a saved filter, a
+    dashboard, a rule – by a neutral built-in label. Names sealed for the workgroup stay readable as today. Such a
+    reader configures nothing, and the support pages get no page of work management: this covers only where an
+    existing support page names a task or shows its fields. *Why:* the organization key carries every name of the
+    organization (ADR-096 §2), and a hub that held a name in clear would break zero knowledge.
 
 ## 13. Reused and added
 
@@ -863,7 +865,8 @@ later reader looks for when lines have moved.
 - hub tables for workflows, resolutions, own types, keys, boards, sprints, rules with their runs and offers,
   watchers, mentions and work logs; columns of the task for status, resolution, type, parent, colour, rank, sprint,
   points, dates and estimates; projections of the audit rows; jobs for rules and due days;
-- sealed event kinds for the names and texts of those objects, for saved filters and for dashboards;
+- sealed event kinds for the names and texts of those objects, for saved filters and for dashboards; where a new
+  kind is entered, and by whom, is the rule of section 2 of the package list;
 - routes where the hub must compute what no existing route gives – the transitions a task may take, the board, the
   backlog, the timeline, the reports – and fields, filters, groups and orders of the existing routes for everything
   else;
