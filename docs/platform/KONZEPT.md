@@ -1153,7 +1153,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   umsetzen“
 - **Bezug:** präzisiert [Idee 38](#k-idee-38) (automatische Ressourcenwahl; eine Workgroup kann mehrere VMs verwenden)
   und [E-08](#e-08) (Arbeits-VM auf Anforderung): Die automatische Wahl nimmt eine einheitliche kleine Größe, mehr
-  Bedarf heißt mehr VMs. Die Messung des Spitzenspeichers nutzt das Monitoring ([§7](#k-7)).
+  Bedarf heißt mehr VMs. Die Messung des Spitzenspeichers nutzt das Monitoring ([§7](#k-7)). **Geändert durch
+  [E-79](#e-79)** (2026-12-11): Der Kunde bestellt Kerne und RAM jeder VM selbst; „lieber mehrere VMs“ gilt weiter.
 - **Umsetzung:** nicht beauftragt – nur Konzept.
 
 <a id="e-45"></a>
@@ -2648,6 +2649,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Das ist alles möglich, das kann er nicht auswählen.“
 - **Bezug:** folgt aus [E-78](#e-78) (austauschbare Geräte). **Ändert** [Idee 38](#k-idee-38): Ein Kunde wählt keine
   Hardware; das Zuweisen einer einzelnen Arbeit von Hand bleibt den Betreibern der Plattform ([E-78](#e-78) Punkt 6).
+  **Ändert** [E-44](#e-44): keine einheitliche Grösse mehr; jede VM hat die bestellten Werte.
   Ergänzt [E-15](#e-15) (Preise) und [Idee 46](#k-idee-46).
   Was „passt“ und was das Minimum meint: Auslegung [A25](#a-25).
 - **Umsetzung:** offen – was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).

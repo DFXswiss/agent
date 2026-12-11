@@ -317,7 +317,7 @@ name with `org member-name`. An admitted account's open invitation is closed by 
 
 Leave the choice of a device to the platform: a customer orders compute, never a certain device (rules E-78 and E-79
 of the platform). The commands and options of this guide that still choose one (`wg placement --device`, `--device` and
-`--vm` of a task) are going away: do not use them. Assigning devices to an organization or a workgroup is how the
+`--vm` of a task, `--device` of `device assign` but for your organization's own device) are going away: do not use them. Assigning devices to an organization or a workgroup is how the
 platform works today and is going away as well.
 
 A device given to the whole organization runs tasks of every workgroup, also of later ones, and therefore holds

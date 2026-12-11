@@ -169,9 +169,10 @@ task goes on while the hub is unreachable. Each of these is a blocking defect, w
   what it needs to run its VMs on a runner device, on one or on all of them: a further service, program or account, a
   credential, token or key, or a setting that differs between devices. The operator's general operation of a computer
   (A25 point 4), the same on every device and with nothing new in it, is none.
-- A change keeps data only on a device: everything but the disks of the VMs running on it reaches the hub through the
-  background synchronization, content the hub must not read as ciphertext. Or it makes a started task stop only because
-  the hub is unreachable.
+- A change keeps data only on a device: everything but the disks of the VMs running on it and the key it signs in with
+  reaches the hub through the background synchronization, content the hub must not read as ciphertext. Or it makes a
+  started task stop because the hub is unreachable although what its next step needs is on the device; a step that
+  needs the central side waits for it.
 - A change lets a device decide something while the hub is unreachable, instead of only finishing what the hub already
   ordered.
 - A change ties a kind of work (a session, work VM, test, CI check, image build) to one device or to the device where

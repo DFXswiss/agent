@@ -772,6 +772,10 @@ measured resources allow.
 
 #### 3.3.2 Size of a workgroup VM and its change (HOT-32)
 
+> Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a person chooses the CPU
+> cores and RAM of a VM freely and no device has a size or setting of its own. What follows
+> is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
+
 Every session VM has the same small size: `VM_CPUS` / `VM_MEMORY_MIB` (§1.3), 4 vCPUs and 8 GiB by default, for
 every **new** VM - pool fill, clone, replacement. Decision of the client (2026-11-27): "die grösse der vm sollten
 wir zum start immer gleich halten für claude sachen und eher klein, lieber mehrere vm". More need means more VMs,
@@ -780,10 +784,6 @@ the finding (4.3 / 11) a VM of 4 vCPUs at 85 % takes about 8-9 sessions, then th
 small VMs fit every device (a Mac mini of 32 GB holds 3), keep a guest crash or an unhealthy restart (§3.3) to few
 sessions, and reserve little of the device budget for a workgroup with few sessions (§3.4). A size per workspace
 learned from experience is a separate concept, not part of this rule.
-
-> Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a person chooses the CPU
-> cores and RAM of a VM freely and no device has a size or setting of its own. What follows
-> is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
 
 **Small devices** (ADR-626 §4): a VM serves one workgroup, so a device of 32 GB with VMs of 8 GiB serves at most
 three workgroups at once whatever its CPU (2026-12-04: 17-20 sessions at 20-31 % of 12 cores, three VMs, no slot
