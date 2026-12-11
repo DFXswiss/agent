@@ -634,8 +634,11 @@ def test_only_the_bot_api_records_of_httpx_are_dropped(caplog: pytest.LogCapture
     still passes, a record that names the Bot API host or a token is dropped."""
     caplog.set_level(logging.INFO)
     assert logging.getLogger("httpx").level == logging.NOTSET
-    assert [type(found).__name__ for found in logging.getLogger("httpcore").filters] == []
+    # the client adds no filter to `httpcore` (another module of the worker may have, `vaultuse.web` at its import)
+    before = list(logging.getLogger("httpcore").filters)
     call(Telegram(ok(BOT)), get_me)
+    assert logging.getLogger("httpcore").filters == before
+    assert all(type(found).__module__ != client_module.__name__ for found in before)
     logging.getLogger("httpx").info("HTTP Request: GET https://example.org/other")
     logging.getLogger("httpx").info("a record that names %s", TOKEN)
     assert "https://example.org/other" in caplog.text
