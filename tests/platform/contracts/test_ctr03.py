@@ -478,6 +478,15 @@ def test_credential_vector(contracts: Contracts) -> None:
     contracts.validate(f"credentials/{document['record']['header']['kind']}.json", json_text(document["body_json"]))
 
 
+def test_vault_vectors(contracts: Contracts) -> None:
+    """ADR-904 S1e: every record of the vault vectors is a `vault_record` and its body one of its kind's contract."""
+    items = vector("vault.json")["items"]
+    assert items
+    for item in items:
+        assert def_errors(contracts, "common.json#/$defs/vault_record", item["record"]) == []
+        contracts.validate(f"vault/{item['record']['header']['kind']}.json", json_text(item["body_json"]))
+
+
 def test_request_vectors(contracts: Contracts) -> None:
     document = vector("request.json")
     for part, envelope in (("request", "device_request_envelope"), ("response", "device_response_envelope")):

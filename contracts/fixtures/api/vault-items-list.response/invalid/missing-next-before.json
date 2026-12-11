@@ -45,5 +45,9 @@
         "sig": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
       }
     }
-  ]
+  ],
+  "counts": {
+    "items": 1,
+    "revoked": 0
+  }
 }

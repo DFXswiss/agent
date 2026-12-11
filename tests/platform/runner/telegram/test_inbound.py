@@ -66,19 +66,23 @@ async def updates(rig: Rig) -> dict[int, tuple[str, int, str | None]]:
 
 
 def media(update_id: int, field: str) -> dict[str, Any]:
-    return message(update_id, None, extra={field: {"file_id": "fake-file", "file_unique_id": "fake"}})
+    """An update with a message of the linked account that carries `field` as Telegram sends it (a photo as the list of
+    its sizes)."""
+    found: Any = {"file_id": "fake-file", "file_unique_id": "fake"}
+    return message(update_id, None, extra={field: [found] if field == "photo" else found})
 
 
 def test_every_update_kind(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Only a linked account's own text in its private chat reaches the orchestrator (its voice messages too, ADR-835,
     `test_voice`; a voice of another form - no `duration` - is no voice message); a document, a photo or an audio file
-    gets the fixed text that files are not accepted yet; an authorized message of another kind gets the fixed
-    text-only answer; everybody and everything else gets no answer and is counted `refused`. (A forwarded message is a
-    prompt of its own kind since ADR-911: `test_forwarded`.)"""
+    gets, from a guest without the change `ADR-908`, the fixed text that files are not accepted yet (a guest with it
+    gets the file, `test_files`); an authorized message of another kind gets the fixed text-only answer; everybody and
+    everything else gets no answer and is counted `refused`. (A forwarded message is a prompt of its own kind since
+    ADR-911: `test_forwarded`.)"""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
-        delivery = guest(rig, monkeypatch)
+        delivery = guest(rig, monkeypatch, files=False)
         # a server that sends what it was not asked for (more than `limit`, a kind outside `allowed_updates`): the
         # bridge's own checks
         rig.bot.strict = False
@@ -764,7 +768,7 @@ def test_fixed_texts_to_a_blocked_chat_and_a_revoked_token(store_dsn: str, monke
 
     async def body(rig: Rig) -> None:
         await ready(rig)
-        guest(rig, monkeypatch)
+        guest(rig, monkeypatch, files=False)
         rig.bot.scripted["sendMessage"] = [refusal(403, "Forbidden: bot was blocked"), refusal(429, retry_after=3)]
         rig.bot.updates = [media(1, "sticker"), media(2, "photo")]
         assert await poll(rig) == bridge.HOLD_S

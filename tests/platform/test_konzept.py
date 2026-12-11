@@ -37,6 +37,10 @@ PART_A_SHA256 = "df479f1ddc30cc2139b48df49259ecdbd15d2476e4f0e009ddd81a2b32d8a77
 # the number here in the commit that adds its entry.
 # E-48: ADR-344, personal harness rules
 PENDING_RULES = frozenset({"E-48"})
+# Rule numbers whose entry the owner ordered removed. The number stays given out and, like a pending one, has neither
+# an entry nor an anchor.
+# E-44: removed on 2026-12-11
+REMOVED_RULES = frozenset({"E-44"})
 
 
 def _load_docs_module() -> ModuleType:
@@ -214,7 +218,7 @@ def konzept_text() -> str:
 def test_rules_are_unique_anchored_and_dated() -> None:
     text = konzept_text()
     assert rules(text), "no rule E-NN in KONZEPT.md"
-    assert rule_problems(text, PENDING_RULES) == []
+    assert rule_problems(text, PENDING_RULES | REMOVED_RULES) == []
     assert duplicate_anchors(text) == []
 
 

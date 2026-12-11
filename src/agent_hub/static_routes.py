@@ -74,6 +74,7 @@ SPA_ROUTES = (
     "/settings",
     "/settings/preferences",
     "/settings/connections",
+    "/settings/connections/vault",
     "/subscriptions",
     "/subscriptions/all",
     "/subscriptions/usage",

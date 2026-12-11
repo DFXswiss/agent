@@ -18,9 +18,11 @@ the window of the rule that raised the alarm (60 s or one hour) without failing.
 SIGTERM (and SIGINT): stop accepting work (`context.stopping` is set), await the shutdown hooks of
 `<area>/shutdown.py:HOOKS` (outbox flush), cancel the tasks and return 0, all within 10 s. Running sessions are
 left as they are; VMs keep running. `restart(reason)` stops the same way but returns `EXIT_RESTART`: the daemon's
-check of itself (`selfcheck.check`) found that the process's own limit of threads or of open files refuses it, which
-only a new process heals; launchd's `KeepAlive` starts the daemon again (log line `runner.supervisor
-restart_requested reason=<reason>`). A failing task never does that (HOT-59).
+check of itself (`selfcheck.check`) found that the process's own limit of threads or of open files refuses it, or its
+memory stayed too high, or the watchdog of the sampling round (`metrics.tasks`) found a round hung in a way the process
+cannot clear (`metrics_stuck`, `metrics_stalled`, through the same check), which only a new process heals; launchd's
+`KeepAlive` starts the daemon again (log line `runner.supervisor restart_requested reason=<reason>`). A failing task
+never does that (HOT-59).
 
 A failure is logged with its type, closed code, errno name and place (`failplace.describe`: the innermost frames of the
 traceback), never its message (it may carry content, a path or a secret). A task that ran out of descriptors (`EMFILE`,

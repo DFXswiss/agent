@@ -92,6 +92,15 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | mailboxes-release | settings/mailboxes (release a mailbox to workgroups whose sessions read it with `mail.find`, ADR-099 §3) | `mailbox release --id --wg --none` | done |
 | mailboxes-check | settings/mailboxes (check a mailbox on a device, `mailbox.check` with the mailbox) | `mailbox check --id --device --wait` | done |
 | mailboxes-delete | settings/mailboxes (delete a mailbox) | `mailbox delete --id` | done |
+| vault-list | settings/vault (the agent vault, ADR-101 decision 5, ADR-904 S1e: the collections the user reads - personal, the workgroups', the organizations' - and per item name, kind, purpose, tags, version, expiry, revocation, policy and VM release, never a value; an item that does not open with its code) | `vault list --wg\|--org` | done |
+| vault-add | settings/vault (add an item to a collection the user writes: kind, name, purpose, tags, expiry and the kind's fields, sealed in the browser) | `vault add --kind --name --purpose --tag --wg\|--org --expires` | done |
+| vault-edit | settings/vault ("Change": new values of an item's fields - a field left empty keeps its stored value - and its expiry, sealed again as a new version; name, purpose and tags stay as written) | `vault rotate --id --merge --expires` | done |
+| vault-reveal | settings/vault ("Show a value": one value of an item of the own personal collection, on request, until hidden, never stored) | (ADR-101 decision 5: the tool's output never holds a plain value of an item; an agent uses an item through the platform tools without seeing it) | n/a |
+| vault-revoke | settings/vault (revoke an item, apart and asked once: no session or device uses it again) | `vault revoke --id` | done |
+| vault-policy | settings/vault (the workgroups, tasks and tools that may use an item; a personal item only in the user's private organization where only the user writes, ADR-904 decision 13, checked by the hub) | `vault policy --id --wg --no-wg --task --any-task --tool --any-tool` | done |
+| vault-vm | settings/vault (release an item into the work and test VMs of one task for at most 8 hours, optionally with the confirmation per session of SSH forwarding, or end the release; ADR-904 decisions 3 and 9) | `vault vm --id --task --minutes --confirm --off` | done |
+| vault-confirm | settings/vault (confirm one session of the released task for SSH forwarding; ADR-904 decision 9) | `vault confirm --id --session` | done |
+| vault-reseal | jobs (vault re-seal: the personal items sealed again under the newest CK after a rotation, ADR-904 S1e) | `credentials rotate` | done |
 | rules-show | settings/personal-rules (the personal rules every new session reads; ADR-344) | `rules show` | done |
 | rules-save | settings/personal-rules (save the rules: a new version of the record `personal_rules`) | `rules set` | done |
 | rules-remove | settings/personal-rules (remove the rules) | `rules clear` | done |
@@ -219,6 +228,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | pr-link-address | screens/pulls, screens/task (paste a pull-request address: link it to a task; an existing link is shown with its task, never moved) | `pr link --task` | done |
 | pr-unlink | screens/pulls, screens/task (remove a link a person made; a device's link stays) | `pr unlink --wg` | done |
 | pr-fix-conflicts | screens/pulls, screens/task, screens/home ("Fix conflicts": the fixed platform instruction as a prompt to the linked task, ADR-084 section 3) | `pr fix-conflicts --task --wg --anyway --wait` | done |
+| pr-auto-merge | screens/pulls, screens/task (the auto-merge of a linked pull request: on, off or as the task, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10) | `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge) | done |
+| wg-auto-merge | screens/wg-settings (the workgroup's auto-merge switch and merge account, set by the admins of the organization, ADR-695 §10) | `wg auto-merge --wg --on\|--off --identity\|--no-identity` | done |
 | whiteboard-list | screens/whiteboard | `whiteboard list`, `whiteboard history` | done |
 | whiteboard-write | screens/whiteboard | `whiteboard add\|edit\|delete --notify` | done |
 | notifications-list | screens/notifications | `notifications list --unread --before` | done |
@@ -254,7 +265,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | process-analysis | screens/home, screens/tasks (button "Prozesse optimieren" and its dialog: workgroup, period, the sentence on who reads the report; an analysis task, ADR-097) | `optimize --org\|--wg --in --days --since --until --language` | done |
 | analysis-adopt | screens/task, chat-items/session.output (chat output of an analysis task: "Übernehmen" onto the whiteboard of the workgroup or the organization, ADR-097 §5) | `optimize adopt --task --level --notify` | done |
 | modes-catalogue | screens/home, screens/tasks, screens/task (the working modes offered in the task form field "Arbeitsweisen" and on the task page, with title and what each needs; listing chooses nothing, ADR-098 §1) | `modes list` | done |
-| task-modes-choose | screens/home, screens/tasks (task form field "Arbeitsweisen", empty by default: the modes chosen with the task, ADR-098 §§2-3) | `task create --mode` | done |
+| task-modes-choose | screens/home, screens/tasks (task form field "Arbeitsweisen", empty by default: the modes chosen with the task, ADR-098 §§2-3) | `task create --mode --auto-merge` | done |
 | task-mode-on | screens/task (switch a working mode on for the task; a mode that needs another offers to choose both, ADR-098 §§2-3) | `task mode on --task --mode` | done |
 | task-mode-off | screens/task (the chip of an active mode with "Ausschalten", ADR-098 §3) | `task mode off --task --mode` | done |
 | task-modes-view | screens/task (the chips of the active modes with who chose them and how, ADR-098 §3) | `task show --task` | done |
@@ -324,6 +335,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/mailboxes/{id}` | mailboxes-list, mailboxes-edit, mailboxes-release, mailboxes-check |
 | `PUT /v1/mailboxes/{id}` | mailboxes-add, mailboxes-edit, mailboxes-release |
 | `DELETE /v1/mailboxes/{id}` | mailboxes-delete |
+| `GET /v1/vault/items` | vault-list, vault-reseal |
+| `GET /v1/vault/items/{id}` | vault-edit, vault-reveal |
+| `PUT /v1/vault/items/{id}` | vault-add, vault-edit, vault-reseal |
+| `PUT /v1/vault/items/{id}/policy` | vault-policy |
+| `POST /v1/vault/items/{id}/revoke` | vault-revoke |
+| `PUT /v1/vault/items/{id}/vm` | vault-vm |
+| `PUT /v1/vault/items/{id}/vm/sessions/{session}` | vault-confirm |
 | `POST /v1/me/recovery/begin` | recovery-new |
 | `DELETE /v1/me/registration` | register |
 | `PUT /v1/me/settings` | settings-language, settings-model, attention-model-always |
@@ -436,6 +454,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/workgroups/{wg}/pr-links` | pr-link-address |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-view, pr-link-address, pr-unlink, pr-fix-conflicts |
 | `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-unlink |
+| `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | pr-auto-merge |
+| `GET /v1/workgroups/{wg}/auto-merge` | wg-auto-merge |
+| `PUT /v1/workgroups/{wg}/auto-merge` | wg-auto-merge |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` | pr-involved |
 | `GET /v1/me/pr-involvement` | pr-involved |
 | `POST /v1/workgroups/{wg}/pr-involvement` | pr-fix-conflicts |

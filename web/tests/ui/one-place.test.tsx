@@ -57,6 +57,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
+  // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request
+  // (its line and settings, a part of the one row of a link)
+  AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
+  AutoMergeBlock: 'src/ui/pulls/PullRow.tsx',
   TaskBoard: 'src/ui/screens/tasks/TaskTable.tsx',
   TaskBoardCard: 'src/ui/screens/tasks/TaskTable.tsx',
   // a device once, as its card on the page "Devices", with its VMs below it (ADR-760); the monitoring page links there
@@ -64,6 +68,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   DeviceCard: 'src/ui/screens/devices/DevicesScreen.tsx',
   TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',
+  // the agent vault (ADR-904 S1e): an item with its metadata and actions, only in the section "Agent vault"
+  VaultItem: 'src/ui/settings/sections/vault/VaultView.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -260,6 +266,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/settings/connections': [
     'src/ui/screens/home/Actions.tsx',
     'src/ui/settings/sections/credentials/CredentialList.tsx',
+    // the way back of the full list of the agent vault (ADR-904 S1e)
+    'src/ui/settings/sections/vault/VaultView.tsx',
   ],
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
@@ -298,6 +306,10 @@ const SUB_PAGES: Readonly<
   '/subscriptions/manage/all': {
     landing: '/subscriptions/manage',
     module: 'src/ui/subscriptions/SubscriptionManager.tsx',
+  },
+  '/settings/connections/vault': {
+    landing: '/settings/connections',
+    module: 'src/ui/settings/sections/vault/VaultView.tsx',
   },
   '/platform/fleet/all': {
     landing: '/platform/fleet',

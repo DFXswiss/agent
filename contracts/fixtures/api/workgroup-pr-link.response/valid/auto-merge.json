@@ -1,0 +1,29 @@
+{
+  "task_id": "01930033-0000-7000-8000-000000000004",
+  "session_id": "01930033-0000-7000-8000-000000000005",
+  "linked_by": null,
+  "sealed": null,
+  "created_at": "2026-11-24T12:00:00.000Z",
+  "outcome": null,
+  "outcome_at": null,
+  "watch": {
+    "state": "clean",
+    "checked_at": "2026-12-04T12:02:00.000Z",
+    "conflict_since": null,
+    "told_at": null,
+    "current": false
+  },
+  "auto_merge": {
+    "setting": "inherit",
+    "conditions": {
+      "github_approvals": 0,
+      "checks": [],
+      "quiet_minutes": 0
+    },
+    "effective": true,
+    "state": "waiting",
+    "reason": "review2",
+    "refusals": 0,
+    "updated_at": "2026-12-11T10:00:00.000Z"
+  }
+}

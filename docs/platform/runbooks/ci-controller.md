@@ -5,6 +5,12 @@ CI" without the platform browser, starting it and checking that the pull request
 commit statuses (`agent/ci` and/or `agent/<name>`, §9), whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
 §18.7). Placeholders in angle brackets; nothing here names a device.
 
+> **Stop: install nothing from this runbook on a device.** Rule [E-78](../KONZEPT.md#e-78) (2026-12-11): a runner device
+> is a plain, interchangeable VM host; it carries no service, token or configuration of its own. This runbook only
+> serves to update and restart the CI controller that already runs, with its repositories and rules unchanged (section
+> 6), and to remove it (section 8). Add no repository, release rule, build rule, App key or registry token; section 10
+> does not apply any more.
+
 **Legacy path until ADR-538 P4** (rule [E-62](../KONZEPT.md#e-62), [ADR-538](../adr/538-a-runner-is-only-hardware.md)
 §2): the App's private key and the GitHub calls belong to the central executor of the platform, never to a pool
 device. From P4 `agent-ci setup` converts the manifest code and reads the installations in the central executor, which
@@ -186,9 +192,12 @@ is never built this way: a rule on `main` or `master` is refused (`build_branch_
 not the plain branch name (`refs/heads/main`, which GitHub resolves to `main`, `heads/main`, which Git resolves, `HEAD`,
 any case): write `build=develop>...`, never a ref.
 
-**Legacy path until ADR-538 P4**, like the App key: the registry token lies on the pool device, in the controller's
-own account, under the recorded exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller" (rule
-E-62). Do not put it on a further device.
+> **Not allowed any more** (rule [E-78](../KONZEPT.md#e-78), 2026-12-11): add no build rule and place no registry token.
+> The steps below only describe what is built, for its removal.
+
+**Legacy path until ADR-538 P4**, like the App key: the registry token would lie on the pool device, in the controller's
+own account, under the withdrawn exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller" (rule
+E-62). Do not put it on any device.
 
 1. **Create the token at Docker Hub** (a person with the right to do so; the platform never creates or sees it):
    - with an organization plan: Docker Hub → the organization → **Settings → Access tokens → Generate access token**;
@@ -326,6 +335,24 @@ An install from before the program was recorded (`service_program` in `/var/db/a
 with its first run of this version; until then a run without `--source` and `--program` keeps the recorded program
 environment, as before.
 
+#### Check the running commit
+
+The controller is updated by hand on each device, and the runner's update (`scripts/release/runner_update.py`) does not
+touch it, so check after every update - and on every pool device whenever a release changes the controller's rules -
+that the controller runs `<release commit>`:
+
+```sh
+sudo grep agent_ci_build_info /var/agent-ci/metrics/agent_ci.prom
+sudo grep 'ci.started' /var/agent-ci/log/agent-ci.log | tail -1
+```
+
+The first prints `agent_ci_build_info{commit="<sha>"} 1`, the second the first line of the newest start,
+`ci.started commit=<sha>`. Both must name `<release commit>`; another commit means the device still runs an older
+controller: run the update above. `commit="unknown"` (and `commit=unknown`) means pip did not build the program
+environment from a git commit: a checkout, an editable install, or a `--program` whose environment was built another
+way: update with `--source <release commit>`. A controller older than this check writes neither line; its missing
+`agent_ci_build_info` is itself the sign that it is stale.
+
 A program environment that was made by hand before install provisioned its own (for example a virtual environment
 below `/var/agent-ci`) is not in the record: once `sudo launchctl print system/swiss.dfx.agent-ci` shows the service
 running from `<env>`, remove it by hand. Root never runs an interpreter below `/var/agent-ci`, which the controller's
@@ -405,7 +432,8 @@ no live log. Who may read the task reads the page; nobody else.
 
 - `sudo launchctl print system/swiss.dfx.agent-ci` shows `state = running`.
 - `/var/agent-ci/metrics/agent_ci.prom` is rewritten every 10 s; `agent_ci_poll_age_seconds` stays below the poll
-  interval and `agent_ci_github_errors_total` does not grow.
+  interval and `agent_ci_github_errors_total` does not grow; `agent_ci_build_info{commit="<release commit>"} 1` names
+  the commit the controller runs ("Check the running commit", step 6).
 - For a pull request a platform session opened on another pool device, the first polls may show
   `ci.head_unattributed number=<n> wait_s=1800` until that device registered the pull request at the hub.
 - A draft without the label `ci` shows nothing in the log and gets no status (§11). For a pull request a platform

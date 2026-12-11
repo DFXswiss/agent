@@ -28,7 +28,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   the build `error` (`image_too_large`), a copy that fails `error` (`image_missing`), and the partial file is removed -
   and the final
   `result` names it: `image` = `{"name", "bytes", "sha256"}` (the file's name in `images`, its size and SHA-256). The
-  build gets no credential and is never handed to another device; the controller reads and deletes the archive.
+  build gets no credential; the controller reads and deletes the archive. A build is not handed to another device yet:
+  an open deviation from rule E-78 (no work is tied to a device), never a property to build on.
 
 - **app**: the controller reads its app's slug from GitHub (`GET /app` with the app's JWT) and names it every tick;
   the area keeps `<slug>[bot]` in memory, so after a restart of the runner the merge gate refuses until the next tick

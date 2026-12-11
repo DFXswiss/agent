@@ -150,6 +150,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
     " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
+    " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -266,6 +267,9 @@ workgroup for production logs."""
 LOKI02_AUDIT = "loki.claim"
 """ADR-775 section 3 (contracts/changes/LOKI-02.md): the hub decided a claim of a start outside the permitted model
 access."""
+ADR695_AUDIT = "workgroup.auto_merge pr.auto_merge_setting pr.auto_merge"
+"""ADR-695 section 10 (contracts/changes/ADR-695.md): an admin switched auto-merge of a workgroup, a person set it on a
+pull-request link, the hub ordered a merge or an attempt ended; the read comes from INDEX.json."""
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
@@ -301,6 +305,9 @@ ADR904_AUDIT = "vault.put vault.policy vault.revoke vault.use vault.web_request"
 seeing, the web request."""
 ADR904_S1C_AUDIT = "vault.vm"
 """ADR-904 stage S1c (contracts/changes/ADR-904.md): the owner's release of a vault item into the VMs of a task."""
+ADR904_S1D_AUDIT = "vault.confirm vault.ssh"
+"""ADR-904 stage S1d (contracts/changes/ADR-904.md): the owner's confirmation of a session for SSH forwarding and the
+forwarding of an SSH key into a work VM job."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
@@ -646,6 +653,7 @@ def test_enum_files_are_described() -> None:
     assert names == [
         "attention.json",
         "audit-actions.json",
+        "auto-merge-reasons.json",
         "error-codes.json",
         "event-kinds.json",
         "operation-error-codes.json",
@@ -658,3 +666,21 @@ def test_enum_files_are_described() -> None:
     ]
     for name in names:
         assert enum_file(name)["description"]
+
+
+SPEC_AUTO_MERGE_REASONS = (
+    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review2"
+    " checks migrations not_mergeable changes_requested merge_criteria protected_path approvals named_checks quiet_time"
+    " refused outdated stopped"
+)
+"""contracts/changes/ADR-695.md "Reasons": the conditions in the order the hub checks them, then the outcomes."""
+
+
+def test_auto_merge_reasons(contracts: Contracts) -> None:
+    document = enum_file("auto-merge-reasons.json")
+    assert set(document) == {"description", "reasons"}
+    assert document["reasons"] == SPEC_AUTO_MERGE_REASONS.split()
+    defs = contracts.schemas["api/objects.json"]["$defs"]
+    assert defs["auto_merge_reason"]["enum"] == document["reasons"]
+    detail = contracts.schemas["audit/pr.auto_merge.json"]["properties"]["reason"]["anyOf"][0]
+    assert detail["enum"] == document["reasons"]

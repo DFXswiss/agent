@@ -36,6 +36,12 @@ COMPANY_ACCOUNTS_KEY = "company_accounts"
 # ADR-552 of the platform: a public target's GitHub checks replace the author
 # local-CI report (tests of a public repository never run in a work VM).
 PUBLIC_CI_KEY = "public_ci_on_github"
+# ADR-695 of the platform: the bases a pull request may be merged into
+# automatically and the paths whose change always stays with a person.
+AUTO_MERGE_KEY = "auto_merge"
+AUTO_MERGE_KEYS = frozenset({"bases", "protected_paths"})
+MAX_PROTECTED_PATHS = 64
+PROTECTED_PATH_RE = re.compile(r"^[ -~]{1,255}$")
 # GitHub login: 1–39 characters, letters, digits, and hyphens that are not
 # leading, trailing, or doubled.
 _LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
@@ -221,6 +227,7 @@ def load_pr_guard_config(text: str) -> dict[str, Any]:
                 ONE_REVIEW_AUTHORS_KEY,
                 COMPANY_ACCOUNTS_KEY,
                 PUBLIC_CI_KEY,
+                AUTO_MERGE_KEY,
             }
         },
         TOP_KEYS,
@@ -373,7 +380,40 @@ def load_pr_guard_config(text: str) -> dict[str, Any]:
         if type(payload[PUBLIC_CI_KEY]) is not bool:
             raise PrGuardConfigError(f"{PUBLIC_CI_KEY} must be boolean")
         normalized[PUBLIC_CI_KEY] = payload[PUBLIC_CI_KEY]
+    if AUTO_MERGE_KEY in payload:
+        normalized[AUTO_MERGE_KEY] = _parse_auto_merge(payload[AUTO_MERGE_KEY])
     return normalized
+
+
+def _parse_auto_merge(raw: Any) -> dict[str, Any]:
+    """The optional ``auto_merge`` object (ADR-695 of the platform).
+
+    ``bases`` lists exact branch names a pull request may be merged into
+    automatically; ``protected_paths`` lists repository glob patterns
+    (``**`` and ``*`` as in ``.gitignore``) whose change always stays with a
+    person. Both keys are optional; any other key, and any value out of form,
+    fails closed. The guard itself reads nothing of it: the platform's merge
+    reads it from the trusted default-branch file.
+    """
+    if not isinstance(raw, dict):
+        raise PrGuardConfigError(f"{AUTO_MERGE_KEY} must be an object")
+    extra = set(raw) - AUTO_MERGE_KEYS
+    if extra:
+        raise PrGuardConfigError(f"{AUTO_MERGE_KEY} has unknown keys: {', '.join(sorted(extra))}")
+    found: dict[str, Any] = {}
+    if "bases" in raw:
+        found["bases"] = _parse_branch_list(raw["bases"], f"{AUTO_MERGE_KEY}.bases")
+    if "protected_paths" in raw:
+        paths = raw["protected_paths"]
+        label = f"{AUTO_MERGE_KEY}.protected_paths"
+        if not isinstance(paths, list) or len(paths) > MAX_PROTECTED_PATHS:
+            raise PrGuardConfigError(f"{label} must be an array of at most {MAX_PROTECTED_PATHS} patterns")
+        if any(not isinstance(path, str) or PROTECTED_PATH_RE.fullmatch(path) is None for path in paths):
+            raise PrGuardConfigError(f"{label} must contain glob patterns of 1-255 printable characters")
+        if len(set(paths)) != len(paths):
+            raise PrGuardConfigError(f"{label} contains a duplicate pattern")
+        found["protected_paths"] = list(paths)
+    return found
 
 
 def public_ci_on_github(config: Mapping[str, Any] | None) -> bool:

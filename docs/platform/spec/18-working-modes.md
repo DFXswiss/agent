@@ -11,8 +11,8 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   `operations`, `drivers`, `settings` (a JSON schema; catalogue v1 admits only the empty closed object), `needs`
   (`modes`, `prerequisites` of [15-prerequisites.md](15-prerequisites.md)), `accesses` (D1–D9 of ADR-098 §7),
   `passes_on` (a session of a task with the mode may pass it on to the tasks it creates), `test`.
-- Catalogue v1: `test` only. The hub lists an entry with `test: true` only with `AGENT_HUB_MODES_TEST=1` (03-api.md
-  §2); E2E and development set it, production does not.
+- Catalogue v1: `test`, then `auto_merge` (ADR-695, section 8). The hub lists an entry with `test: true` only with
+  `AGENT_HUB_MODES_TEST=1` (03-api.md §2); E2E and development set it, production does not.
 - Hub and runner keep copies (`agent_hub.modes.catalog`); a test holds them equal to the contract. A new mode or a new
   version never switches anything on.
 - `GET /v1/modes` lists each entry with `needs_all` (`contracts/modes/mode.json#/$defs/listed`): every mode it needs,
@@ -72,7 +72,8 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
 ## 5. Brief
 
 - `images/harness/RULES.md` has the section "Working modes" (how a mode is chosen, quoted, refused and switched off)
-  and one section per catalogue entry ("Working mode: test"); a test checks every entry has its section.
+  and one section per catalogue entry ("Working mode: test", "Working mode: auto_merge"); a test checks every entry
+  has its section.
 - The runner adds to the context block of a session start the line "Working modes of this task: …" naming the
   sections (request amender `modes.brief`). Without a mode nothing is added.
 
@@ -94,8 +95,30 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
 - Drivers run no repository code and start no process (a structural test); repository code runs only as `test.run` in
   a fresh VM.
 - The test driver requests `github.list_identities` once and wakes the session with it.
+- A mode without a driver (`drivers: []`, as `auto_merge`) is never worked by `run_once`: what it changes is decided
+  elsewhere (section 8).
 
-## 7. Open
+## 8. The mode `auto_merge`
+
+[ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) §10 (contracts/changes/ADR-695.md).
+
+- Entry `contracts/modes/auto_merge.json`: version 1, `drivers: []` and `operations: []` - the **hub** decides on the
+  watch of linked pull requests (ADR-608, [ADR-820](../adr/820-a-device-decides-nothing.md)), no driver of the runner
+  -, empty settings, no needs, `passes_on: false` (a subtask does not inherit the merge of its parent's pull requests),
+  `test: false` (offered everywhere), brief "Working mode: auto_merge". Chosen and switched off like every mode
+  (section 2); never on by default.
+- While it is on, every pull-request link of the task whose own setting is `inherit` (the default) wants auto-merge; a
+  link set `on` wants it without the mode, a link set `off` never (the link wins). A link is a **candidate** only when
+  the workgroup's switch is on with a merge account, the task is open, the pull request has no outcome, and the hub has
+  not ended auto-merge of the link (`merged`, `stopped`): 03-api.md §4.5 (`GET`/`PUT /v1/workgroups/{wg}/auto-merge`),
+  §4.6 (`PUT …/pr-links/{epoch}/{tag}/auto-merge`), §6.1 (`auto_merge` of `GET`/`POST /v1/device/pr-watch`).
+- The hub checks the conditions of ADR-695 §3 on the facts the watching device reports, in the order of
+  `enums/auto-merge-reasons.json` (`agent_hub.automerge.conditions`, fail closed), keeps the first missing one as the
+  link's reason (`hub.auto_merge_state`, 02-data-model.md §2.4) and, when none is missing, orders a merge (`attempt`)
+  that the device carries out at exactly the head and facts the hub decided on. Three refusals of one head stop it
+  (`stopped`) until a person sets the link again.
+
+## 9. Open
 
 - Mode settings (sealed under the workgroup key) – with the first mode that has settings.
 - A guest feature flag for `task.mode` on older goldens (they refuse the unknown type locally).

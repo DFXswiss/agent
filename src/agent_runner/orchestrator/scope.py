@@ -5,7 +5,8 @@ The runner's copy of the hub's rule (`agent_hub.agents.scope.ORCHESTRATION_WRITE
 `GET` (reading a task's state and messages needs its user's logs, keys and rows), the agent's own routes
 (`/v1/agent/...`) and exactly these writes: create a task, prompt a task, withdraw a waiting prompt, close a task, stop
 or interrupt a session, switch a working mode of a task on or off (the hub then judges it as for every session agent,
-ADR-098 section 3). Any other relayed request of such a session is refused before it reaches the hub.
+ADR-098 section 3), and - since ADR-908 - upload and commit a prompt's attachment (a Telegram picture or file, or one
+passed on with `--attach`). Any other relayed request of such a session is refused before it reaches the hub.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ ORCHESTRATOR = "orchestrator"
 _ID = r"[0-9a-f-]{36}"
 _MODE = r"[a-z][a-z0-9_]{0,31}"
 """A mode name (`agent_hub.modes.routes.mode_name`)."""
+_INDEX = r"(?:0|[1-9][0-9]?)"
+"""A chunk index (`agent_hub.attachments.routes.INDEX_RE`; the hub checks it against `MAX_CHUNKS`)."""
 ORCHESTRATION_WRITES: dict[tuple[str, str], re.Pattern[str]] = {
     ("POST", "/v1/tasks"): re.compile(r"/v1/tasks"),
     ("POST", "/v1/tasks/{task}/prompts"): re.compile(rf"/v1/tasks/{_ID}/prompts"),
@@ -24,6 +27,12 @@ ORCHESTRATION_WRITES: dict[tuple[str, str], re.Pattern[str]] = {
     ("POST", "/v1/sessions/{session}/control"): re.compile(rf"/v1/sessions/{_ID}/control"),
     ("PUT", "/v1/tasks/{task}/modes/{mode}"): re.compile(rf"/v1/tasks/{_ID}/modes/{_MODE}"),
     ("DELETE", "/v1/tasks/{task}/modes/{mode}"): re.compile(rf"/v1/tasks/{_ID}/modes/{_MODE}"),
+    ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"): re.compile(
+        rf"/v1/workgroups/{_ID}/attachments/{_ID}/chunks/{_INDEX}"
+    ),
+    ("POST", "/v1/workgroups/{wg}/attachments/{object}/commit"): re.compile(
+        rf"/v1/workgroups/{_ID}/attachments/{_ID}/commit"
+    ),
 }
 AGENT_ROUTES = re.compile(r"/v1/agent/[A-Za-z0-9/_-]*")
 

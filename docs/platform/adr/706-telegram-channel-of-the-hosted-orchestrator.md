@@ -1,6 +1,6 @@
 # ADR-706: Telegram as a second channel of the hosted orchestrator's conversation – the user's own bot, explicitly linked accounts, text only, read and written by the executing device, the hub sees no content
 
-Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6); amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, and "typing…" while the orchestrator works (§5, §11); and a command menu with `/help` and `/status`, a receipt reaction on a prompt the orchestrator took and the reply context with a prompt (§12); amended by [ADR-911](911-telegram-forwarded-messages.md) (2026-12-10): forwarded messages reach the orchestrator as marked content of third parties, grouped with the user's own text (§1, §4)
+Status: Accepted, except where the bridge runs (open deviation from E-62 / ADR-538) and pending the owner's E-57 decision (2026-12-07; step 1, text only); amended by [ADR-835](835-telegram-voice-messages-and-files.md) (2026-12-09): voice messages become prompts, files get a fixed text until D-835-2 (§1, §6); amended by [ADR-908](908-telegram-pictures-and-files-as-attachments.md) (2026-12-10, D-835-2 decided): pictures and files become prompts with the file attached, and the orchestrator's agent may upload and commit prompt attachments (§1, §8); amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, and "typing…" while the orchestrator works (§5, §11); and a command menu with `/help` and `/status`, a receipt reaction on a prompt the orchestrator took and the reply context with a prompt (§12); amended by [ADR-911](911-telegram-forwarded-messages.md) (2026-12-10): forwarded messages reach the orchestrator as marked content of third parties, grouped with the user's own text (§1, §4)
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner decides (see "Deviation from E-62 / ADR-538 (open owner decision)"); whether the channel agrees with E-57 (the business agent's daily mail as the only written exception to content-free messages to persons outside the platform) is open for the owner (see "What this amends")
@@ -48,15 +48,18 @@ The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](
   session is mirrored to every linked chat. There is no second session, no second task and no separate history: the
   web chat shows the Telegram prompts (marked "via Telegram") and the answers, Telegram shows the answers to web
   prompts as well.
-- Text and, since step 2, voice in; text out. A voice message becomes a prompt through its offline transcript, and a
-  file (a document, a photo or an audio file) gets the fixed text that files are not accepted yet
-  ([ADR-835](835-telegram-voice-messages-and-files.md)). A forwarded message (`forward_origin`: its text was written by
-  another person) reaches the orchestrator in a block marked as content of a third party, with its origin, grouped
-  with the user's own text sent with it ([ADR-911](911-telegram-forwarded-messages.md)). A sticker, a location, an
-  edit of an earlier message, a video, an animation or any other
-  message without text of a linked account in its private chat gets one fixed text that only text and voice messages
-  the user writes or speaks, and the text of messages the user forwards, reach the orchestrator (`texts.TEXT_ONLY`,
-  English and German) and becomes no prompt;
+- Text and, since step 2, voice, pictures and files in; text out. A voice message becomes a prompt through its offline
+  transcript ([ADR-835](835-telegram-voice-messages-and-files.md)), and a file (a document, a photo or an audio file)
+  a prompt with the file attached, which the orchestrator passes on to the tasks it creates
+  ([ADR-908](908-telegram-pictures-and-files-as-attachments.md); a guest without that change answers it with the fixed
+  text that files are not accepted yet). A forwarded message (`forward_origin`: its text was written by another
+  person) reaches the orchestrator in a block marked as content of a third party, with its origin, grouped with the
+  user's own text sent with it; a forwarded picture or file is named in its block, not attached
+  ([ADR-911](911-telegram-forwarded-messages.md)). A sticker, a location, an edit of an earlier message, a video, an
+  animation or any other
+  message without text of a linked account in its private chat gets one fixed text that only text and voice messages,
+  pictures and files the user sends, and the text of messages the user forwards, reach the orchestrator
+  (`texts.TEXT_ONLY`, English and German) and becomes no prompt;
   every other sender is refused silently (§6). The orchestrator writes only text; tool calls and their results are
   never mirrored.
 - Proactive messages need nothing new: whatever the orchestrator writes in its session (an answer, a question, a
@@ -416,6 +419,10 @@ credential kind (ADR-642 §6).
 allows read-only lookups of code and web pages, and the guest no longer withholds `Read`, `Glob`, `Grep` and web search
 from it; the Telegram channel itself still adds nothing, and the bridge recognizes the hosted orchestrator by the
 profile name the hub sends (ADR-912 §4).
+**Amended by [ADR-908](908-telegram-pictures-and-files-as-attachments.md) (2026-12-10, the owner's decision of
+D-835-2):** `ORCHESTRATION_WRITES` and the runner's `relay_allowed` admit the two writes of a prompt's attachments
+(upload a sealed chunk, commit the object), so the orchestrator can pass a Telegram picture or file on with
+`--attach`; `--file` stays refused in session mode, and the channel adds no other right.
 
 The profile `orchestrator` (no operation type), `ORCHESTRATION_WRITES`, the runner's `relay_allowed`, the tools the
 guest withholds and `relay.SESSION_ALLOWED` are unchanged. `telegram-prompt --session` is a command line of the guest
@@ -501,15 +508,16 @@ inventory of pull request #907). This section takes over the parts that need no 
   serving device holds it - working on a turn, waiting for a message, paused (a message wakes it when it can be resumed), starting, or
   not running (the fixed text of §6). With more text, or addressed to another bot, they are prompts like any text.
   Strangers stay refused silently (§6).
-- **Receipt** (nanobot's `react_emoji`): a prompt or voice message the orchestrator took (`accepted`) gets the reaction
+- **Receipt** (nanobot's `react_emoji`): a prompt or voice message, and since ADR-908 a picture or a file, the
+  orchestrator took (`accepted`) gets the reaction
   👀 on its message (`setMessageReaction`). When the mirror delivers a message to that chat (not one blocked or failed), the reactions of the
   messages marked until then are owed to come off, and every pass of the mirror takes off what is owed - also after a
   pass the bot's pause or a `429` ended, at the first pass after it. Best effort: a failure is logged by its kind and
   not repeated, a `401` of taking one off is `token_revoked` (it stays owed for the next token); the marks live in the
   daemon's memory, so after a restart a mark that was not taken off stays on its message. A group's prompt of
   ADR-911 §2 puts it on every message of the group, the first one first.
-- **Reply context** (nanobot's `_extract_reply_context`, OpenClaw's quoted context): a prompt that replies to a message
-  carries the part the person quoted, else that message's text or caption, in one line `[Reply to …: …]` before its
+- **Reply context** (nanobot's `_extract_reply_context`, OpenClaw's quoted context): a text prompt that replies to a message
+  (not the caption of a picture or a file, ADR-908) carries the part the person quoted, else that message's text or caption, in one line `[Reply to …: …]` before its
   text (line breaks made spaces, cut at 4096 characters; `[Reply to the orchestrator: …]` for the bot's message,
   `[Reply to the bridge: …]` for one of the bridge's fixed texts, those of §6 and of this section). A reply to a forwarded message (`forward_origin`)
   carries no context: another person wrote it, and §1 keeps it out. So nothing of another person reaches the
@@ -590,7 +598,9 @@ inventory of pull request #907). This section takes over the parts that need no 
 - Runner: the Telegram client (`getMe`, `getUpdates`, `sendMessage` and `deleteWebhook` only - the last one only to
   remove a webhook set elsewhere, §6 -, closed error kinds; since [ADR-835](835-telegram-voice-messages-and-files.md)
   also `getFile` and the download of a linked account's voice message, whose audio the device carries in memory, for the
-  one hand-over only, to the orchestrator's guest, which transcribes it offline; since §11 and §12 also
+  one hand-over only, to the orchestrator's guest, which transcribes it offline; since
+  [ADR-908](908-telegram-pictures-and-files-as-attachments.md) also of its pictures and files, whose bytes go the same
+  way to the guest, which attaches them to the prompt; since §11 and §12 also
   `sendChatAction`, `setMessageReaction` and `setMyCommands`) and the bridge (a
   reconcile step, the link, the inbound and the mirror; runner migration `0077_telegram`).
 - Guest and agent tool: the route `.../orchestrator/telegram` and the command `telegram-prompt --session`.
@@ -626,10 +636,12 @@ inventory of pull request #907). This section takes over the parts that need no 
 
 ## Follow-up
 Step 2 – voice messages (transcribed) and files from Telegram, answers still text – is decided and built separately:
-[ADR-835](835-telegram-voice-messages-and-files.md) (voice messages built; files open until the owner's decision
-D-835-2). Since ADR-835 a voice message of a linked account is a prompt (its transcript), a document, a photo or an
-audio file gets the fixed text that files are not accepted yet, and the text-only answer of §1 names text and voice
-messages.
+[ADR-835](835-telegram-voice-messages-and-files.md) (voice messages) and
+[ADR-908](908-telegram-pictures-and-files-as-attachments.md) (files: the owner decided D-835-2 on 2026-12-10). Since
+ADR-835 a voice message of a linked account is a prompt (its transcript); since ADR-908 a document, a photo or an audio
+file is a prompt with the file attached, which the orchestrator passes on to the tasks it creates (a guest without that
+change still answers the fixed text that files are not accepted yet), and the text-only answer of §1 names text and
+voice messages, pictures and files.
 
 ## Deviation from E-62 / ADR-538 (open owner decision)
 E-62 and [ADR-538](538-a-runner-is-only-hardware.md) make a runner only hardware: credentials of users are opened and
@@ -642,7 +654,9 @@ mirror reads the assistant texts from the session's drafts in `sync.outbox` and 
 [ADR-835](835-telegram-voice-messages-and-files.md) it also calls `getFile` and downloads a linked account's voice
 message with the token (`client.py` `get_file`, `download`; `media.py` `fetch`) and carries the audio, in memory for
 that hand-over only, to the guest of the orchestrator's VM, which transcribes it (`inbound.py` `_audio`, `POST
-/v1/sessions/{id}/orchestrator/telegram/voice`). The central
+/v1/sessions/{id}/orchestrator/telegram/voice`); since [ADR-908](908-telegram-pictures-and-files-as-attachments.md)
+the same for a picture or a file, whose bytes go to the guest for the tool to attach (`POST
+/v1/sessions/{id}/orchestrator/telegram/file`). The central
 executor of ADR-538 has no code and no host yet (D-538-2 is open), so the bridge has nowhere else to run today.
 
 - Target: ADR-538 already places the bridge, its token and the device request `telegram.link` at the central

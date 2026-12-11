@@ -34,7 +34,8 @@ Executor:
    dropped (as `git rebase` drops it). Otherwise the new tree (`POST /git/trees` with the
    line's tree as `base_tree` and the merged texts inline, `commit.upload_tree`, ADR-809 section 2: one write whatever
    their number, built again from blobs when GitHub builds another tree; GitHub's SHA must equal the local one,
-   `tree_mismatch`, before any commit is written) and the commit (`POST
+   `tree_mismatch`, before any commit is written; a company account's App writes a tree with an entry below
+   `.github/workflows/` with `workflows: write`, `_upload`, as GitHub asks for it) and the commit (`POST
    /git/commits`: the original message and author with its time, the committer identity at the time the pre-check
    fixed (`when`), signed like `github.commit` - so every attempt writes the same commits onto the same tip; a company
    account's GitHub App (`signing:"github"`, ADR-681 section 4) sends the message, tree and parent only, GitHub makes
@@ -61,7 +62,7 @@ be readable in the fork (forks share their network's objects at GitHub); a compa
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, cast
 from urllib.parse import quote
@@ -360,6 +361,26 @@ async def _move(ctx: OperationContext, github: GitHubClient, *, branch: str, hea
             raise OperationFailed("non_fast_forward", message=LEASE) from None
 
 
+async def _upload(
+    ctx: OperationContext,
+    github: GitHubClient,
+    tree: str,
+    entries: Sequence[Mapping[str, Any]],
+    *,
+    texts: Mapping[str, bytes],
+    read: Callable[[str], Awaitable[bytes]],
+    expected: str,
+) -> bool:
+    """The tree of one replayed commit (`commit.upload_tree`); a company account's App writes a tree with an entry
+    below `.github/workflows/` with `workflows: write` (`app.touches_workflows`, `ops.widened_client`, ADR-681 section
+    2), which GitHub asks for such a tree; every other tree with the operation's token."""
+    repo = str(ctx.params["repo"])
+    if github.company_app is None or not app.touches_workflows(str(entry["path"]) for entry in entries):
+        return await commit.upload_tree(github, repo, tree, entries, new=texts, read=read, tree_sha=expected)
+    async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
+        return await commit.upload_tree(wide, repo, tree, entries, new=texts, read=read, tree_sha=expected)
+
+
 async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     params, data = ctx.params, ctx.data
     repo, branch, onto = str(params["repo"]), str(params["branch"]), str(params["onto"])
@@ -396,7 +417,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
             return texts[sha]
 
         # the merged texts go inline into the tree: one write whatever their number (ADR-809 section 2)
-        if not await commit.upload_tree(github, repo, tree, entries, new=texts, read=read, tree_sha=expected):
+        if not await _upload(ctx, github, tree, entries, texts=texts, read=read, expected=expected):
             raise OperationFailed("tree_mismatch", message="GitHub built another tree than the rebase.")
         tree = expected
         current = await _replay(ctx, github, item, parent=current, tree=tree, before=before)

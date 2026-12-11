@@ -53,7 +53,8 @@ VALUE: Mapping[str, str] = {"api_key": "key", "login": "password", "secure_note"
 """The field of each kind the hub lets a VM tool use (`store.VM_KINDS`) whose value is placed."""
 ANY_KIND = frozenset(vault_format.KINDS)
 """The runner decides no kind (rule E-76): the hub refuses another kind for a VM tool (reason `kind`), and a record
-of a kind without a field to place does not open (`item.FIELDS`, `not_found`)."""
+of a kind without a field to place is never placed (`not_found`): it does not open (`item.FIELDS`), or - an SSH key,
+which opens for SSH forwarding (stage S1d) - it has no field in `VALUE`."""
 REMEDY = " The owner releases it with agent-platform vault vm --id <item> --task <task>."
 WORDS = item.Words(
     reasons={
@@ -139,6 +140,8 @@ async def place(context: Any, session_id: str, entries: Sequence[Mapping[str, An
         form = str(entry.get("as", "env"))
         tool = FILE_TOOL if form == "file" else env_tool
         found = await item.use(context, session_id, str(entry["item"]), tool, ANY_KIND, words=WORDS)
+        if found.kind not in VALUE:  # an SSH key opens (stage S1d), but has no value to place: never placed
+            raise CheckFailed("not_found", message=item.UNUSABLE)
         value = found.fields[VALUE[found.kind]]
         if form == "env" and "\x00" in value:
             raise CheckFailed("params_invalid", message=NUL.format(name=entry["name"]))

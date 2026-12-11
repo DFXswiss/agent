@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.auto_merge.json",
+  "title": "audit detail pr.auto_merge",
+  "description": "detail of audit rows with action pr.auto_merge: the hub ordered a merge of a pull-request link, or an attempt ended (merged, refused with its code, outdated), or the hub stopped auto-merge of the link after three refusals of one head (ADR-695 section 10 points 4 and 6); actor the watching device, the link's tag is target_id (target_kind pr_link). The facts the hub decided on are flat (flags, states and the count of approvals; never a key, a name or a path), absent when the report carried none. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "event": {
+      "type": "string",
+      "enum": [
+        "ordered",
+        "merged",
+        "refused",
+        "outdated",
+        "stopped"
+      ]
+    },
+    "attempt": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "workgroup_off",
+            "no_merge_account",
+            "unread",
+            "closed",
+            "draft",
+            "fork",
+            "release_base",
+            "base_not_allowed",
+            "draft_hold",
+            "guard",
+            "review2",
+            "checks",
+            "migrations",
+            "not_mergeable",
+            "changes_requested",
+            "merge_criteria",
+            "protected_path",
+            "approvals",
+            "named_checks",
+            "quiet_time",
+            "refused",
+            "outdated",
+            "stopped"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "code": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "rights_denied",
+            "merge_outdated",
+            "github_not_connected",
+            "upstream_error",
+            "timeout"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "open": {
+      "type": "boolean"
+    },
+    "draft": {
+      "type": "boolean"
+    },
+    "fork": {
+      "type": "boolean"
+    },
+    "draft_hold": {
+      "type": "string",
+      "enum": [
+        "none",
+        "held",
+        "unavailable",
+        "pending"
+      ]
+    },
+    "base_listed": {
+      "type": "boolean"
+    },
+    "base_release": {
+      "type": "boolean"
+    },
+    "base_default": {
+      "type": "boolean"
+    },
+    "base_excluded": {
+      "type": "boolean"
+    },
+    "base_release_rule": {
+      "type": "boolean"
+    },
+    "guard": {
+      "type": "string",
+      "enum": [
+        "success",
+        "failure",
+        "pending",
+        "missing"
+      ]
+    },
+    "review2": {
+      "type": "string",
+      "enum": [
+        "clean",
+        "defects",
+        "missing",
+        "waived"
+      ]
+    },
+    "checks": {
+      "type": "string",
+      "enum": [
+        "success",
+        "failure",
+        "pending",
+        "none"
+      ]
+    },
+    "migrations": {
+      "type": "string",
+      "enum": [
+        "success",
+        "failure",
+        "pending",
+        "missing",
+        "undeclared"
+      ]
+    },
+    "mergeable": {
+      "type": "boolean"
+    },
+    "changes_requested": {
+      "type": "boolean"
+    },
+    "criteria": {
+      "type": "boolean"
+    },
+    "protected": {
+      "type": "boolean"
+    },
+    "approvals": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "named_checks": {
+      "type": "string",
+      "enum": [
+        "success",
+        "failure",
+        "pending",
+        "missing",
+        "none"
+      ]
+    }
+  },
+  "required": [
+    "epoch",
+    "event",
+    "attempt",
+    "reason",
+    "code"
+  ],
+  "additionalProperties": false
+}

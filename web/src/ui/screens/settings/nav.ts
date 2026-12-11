@@ -25,6 +25,8 @@ export const nav: NavEntry[] = [
     id: 'settings-connections',
     order: 92,
     to: '/settings/connections',
+    // also on the full list of the agent vault (`/settings/connections/vault`, ADR-904 S1e)
+    nested: true,
     labelKey: 'shell.page.connections',
     category: 'account',
     hidden: signedOut,

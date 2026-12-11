@@ -14,7 +14,8 @@
 // - a request the device refused with `github_not_connected` offers "Connect GitHub" right in the row (E-05), then
 //   reads again;
 // - "Unlink" for a link a person made (users with write access to the workgroup);
-// - "Who worked on it" (ADR-650, `Involved`): every task and session that took part in the pull request.
+// - "Who worked on it" (ADR-650, `Involved`): every task and session that took part in the pull request;
+// - the auto-merge line as the hub decided it and, for writers, "Auto-merge settings" (ADR-695, `AutoMerge.tsx`).
 //
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The row stacks on a phone.
 import { useState } from 'react';
@@ -32,6 +33,7 @@ import { useI18n } from '../i18n';
 import { GithubConnect } from '../settings/sections/github/Connect';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
 import { Involved } from './Involved';
 
@@ -275,6 +277,7 @@ export function PullRow({
       )}
       {display.kind === 'found' && display.migrations !== null && <MigrationLines check={display.migrations} />}
       {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
+      <AutoMergeBlock link={link} writer={writer} />
       {display.kind === 'found' && display.conflict === 'conflict' && display.fork && (
         <p className="text-sm text-gray-700" data-testid="pulls.fork">
           {t('pulls.fork')}
