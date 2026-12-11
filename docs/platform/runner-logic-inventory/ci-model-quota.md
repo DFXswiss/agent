@@ -528,7 +528,7 @@
 - where: `src/agent_runner/model/retry.py` `observe` (82), `run_once` (123), `_continue` (139)
 - names: `agent_runner.model.retry:observe`, `agent_runner.model.retry:run_once`, `agent_runner.model.retry:RETRYABLE`, `agent_runner.model.retry:BACKOFF_S`, `agent_runner.model.retry:MAX_ATTEMPTS`
 - kind: retry-policy, schedule, local-state
-- decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 60, 180 and 600 s, at most three times; dropped when a person's prompt waits.
+- decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 10 (60 until 2026-12-11), 180 and 600 s, never before the provider's `Retry-After` of the refused request, at most three times; dropped when a person's prompt waits.
 - inputs: the guest's `session.state` records, `runner.turn_retry`, the wall clock.
 - hub knows today: nothing of the schedule.
 - two devices differ: only by version; the row is lost when the session moves to another device.

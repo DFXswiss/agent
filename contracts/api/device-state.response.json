@@ -602,7 +602,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "model fallback interface version; KOR-50 sends 1, HOT-26 sends 2 (the hub also accepts the cause renewed of session.model_switched), HOT-52 sends 3 (the hub also accepts cause github_quota in the item session_wait)"
+              "description": "model fallback interface version; KOR-50 sends 1, HOT-26 sends 2 (the hub also accepts the cause renewed of session.model_switched), HOT-52 sends 3 (the hub also accepts cause github_quota in the item session_wait), the FIX-02 amendment of 2026-12-11 sends 4 (the hub also accepts cause model_retry in the item session_wait)"
             }
           },
           "required": [

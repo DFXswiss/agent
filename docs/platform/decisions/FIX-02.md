@@ -94,7 +94,8 @@ posting waited for a new prompt (the person wrote twice, 17:04:39 and 17:06:04).
 - The guest journals the class with the `idle` state (`stop_error`, guest 0.12.0; `hook_addons.idle`,
   `control_routes.control.turn_ended`).
 - `model.retry`: an `idle` with `rate_limit`, `overloaded` or `server_error` of a main session is continued by the
-  platform after 1, 3 and 10 minutes (at most three continuations until a turn ends normally), with the platform's
+  platform after 1, 3 and 10 minutes (the first wait 10 s or the provider's `Retry-After` since 2026-12-11, below; at
+  most three continuations until a turn ends normally), with the platform's
   sender line and the person of the interrupted turn (section 4). It does nothing when a person's prompt waits, the
   session ended, or a credit or model pause holds the session (that pause continues it). Migration `0041`, table
   `runner.turn_retry`; run by the daemon task `model_fallback`.
@@ -120,12 +121,39 @@ continuation is due counts as interrupted, so the model pause continues it (and 
 turn is not continued twice); `model.retry` keeps its row due while a credit or model pause holds the session and
 continues it after a credit pause itself; a `rate_limit` is tried again every 15 minutes (`limits.PROBE_S`) after the three
 continuations, for up to 8 days; the task list shows the wait through the model pause's `session_wait` with its release
-time (the retry reports no wait of its own: at the hub a `wait_until` means the session holds its prompts, which a
-retry does not); subagents are continued the same way instead of being stopped (`model_quota_exhausted`) or failed
+time (until 2026-12-11 the retry reported no wait of its own: at the hub a `wait_until` means the session holds its
+prompts, which a retry does not; since then it reports its own time apart from that wait, below); subagents are continued the same way instead of being stopped (`model_quota_exhausted`) or failed
 (`agent_exited`) - their continuation waits while their access is used up and is due at once when it is free again
 (`retry.align`, every run of the model fallback), their turn stays their instruction's turn, the continued turn's
 answer is its result, and the parent's next instruction waits for that turn as behind any running turn
 (`subagent.stop` ends the wait).
+
+Later change (2026-12-11, owner 2026-12-10: a session ended its turn with "API Error: Request rejected (429) · This
+request would exceed your account's rate limit" and sat idle until someone prompted it; a rate limit must never need a
+person or an agent to push). What the code did: the guest classed that `StopFailure` by the body's `error`
+(`rate_limit` for a `429`), `model.retry` recorded the turn and continued it 60 s later, and a prompt of a person
+(or of the platform) that the guest accepted first dropped the continuation - that prompt starts a turn anyway, and a
+refusal of that turn records a new one. Nothing showed the hub, the task list or an orchestrator that a continuation
+was due, so the idle session looked stuck and was pushed by hand. Changed:
+
+- **Shown** - `model.retry` reports its continuation's time to the hub as the item `session_wait` with the cause
+  `model_retry` (only to a hub with `model_fallback.api` 4; `contracts/changes/FIX-02-retry.md`), and `null` once
+  nothing is due any more (continued, handed over to another continuation, dropped for a prompt, a normal end or a
+  give-up). The hub keeps it apart from the model-quota and GitHub waits (`hub.session.retry_wait_until`, migration
+  `20261210235036_retry_wait`; a report holds no prompt) and the task shows `working/model_retry` with that time
+  ("continues by itself at 14:05"; `agent_hub.attention.derive` rule 3d), in the web and in `task overview` of the
+  agent tool, until it has passed. The device decides nothing new: it reports the time of the schedule it already
+  had (E-71; that schedule itself is item MQ-37 of the inventory, moved to the hub by WP-22).
+- **The provider's time** - the guest's gateway journals the provider's `Retry-After` of an error answer (whole
+  seconds, `retry_after` of `usage`, guest change `RETRY-AFTER`), and the first wait is that time, at least
+  `BACKOFF_S[0]` = 10 s (60 s before) instead of a fixed minute; the later waits are unchanged and never shorter than
+  the provider's time either (`runner.turn_retry.not_before`, migration `20261210235037_retry_not_before`). The time
+  is kept in memory until the turn ends; after a daemon restart the continuation follows its own wait alone.
+- **The class** - a `StopFailure` without a known `error` class whose `error_details` or `last_assistant_message` names
+  an HTTP `429` (the text above) is `rate_limit` as well, so the continuation never depends on the class alone.
+- **A platform prompt** that takes the turn on (the wake of a finished subagent) and ends on the rate limit again is
+  continued like any other turn: the test `test_a_platform_prompt_that_hits_the_rate_limit_again_is_continued_as_well`
+  feeds that order.
 
 ## 6. Measurement
 

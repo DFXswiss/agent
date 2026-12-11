@@ -121,7 +121,10 @@ record continues by itself). The model of a task (KONZEPT E-65, hub migration `0
 the model chosen for the task, NULL for the owner's default (`user_settings.model_id`). HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
 `session.github_wait_at` timestamptz NULL - the earliest end of the GitHub quota waits of the session's operations and
 the device time of that report (item `session_wait` with `cause: github_quota`); a live session's wait gives the task
-`working/github_wait` with that time.
+`working/github_wait` with that time. FIX-02 amendment 2026-12-11 (hub migration `20261210235036_retry_wait`):
+`session.retry_wait_until` and `session.retry_wait_at` timestamptz NULL - the time the runner continues by itself the
+turn of the session that a model error ended and the device time of that report (item `session_wait` with
+`cause: model_retry`); a live session's time that has not passed gives the task `working/model_retry` with that time.
 
 Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `0039_process_analysis`):
 `task.analysis` jsonb NULL (`{scope: org|wg, since, until}` of an analysis task, plaintext metadata of the request);
@@ -430,7 +433,8 @@ The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) colum
 (– `package_ct`), `mailbox_use`, `personal_rules_use`, `github_app`, `github_default`, `github_enablement`,
 `agent_profile`, `dfx_issuer`, `dfx_key` (– `envelope`), `device` (w every column but its key, `updated_at`,
 `enrolled_at`, `load_score` and `load_measured_at`: those two are a copy of the newest row of `device_load` [AO]), `vm` (every column, also a `SET NULL` by a foreign key), `session` (w the placement: `device_id`,
-`vm_id`, `estimate_ms`, `placed_at`, `wait_until`, `wait_at`, `github_wait_until`, `github_wait_at`, `not_before`; and the newest release mark of `0103_task_move_marks`:
+`vm_id`, `estimate_ms`, `placed_at`, `wait_until`, `wait_at`, `github_wait_until`, `github_wait_at`, `not_before`,
+`retry_wait_until`, `retry_wait_at` (migration `20261210235036_retry_wait`); and the newest release mark of `0103_task_move_marks`:
 `release_requested_at`, `release_closed_at`, `release_target`, `release_cut`, `release_event_id`, `release_outcome`,
 `release_need_mib`, whose every step `session_release` [AO] also holds; and the newest outside claim of
 `0108_outside_claims`: `outside_claimed_at`, `outside_claim_position`, which a new claim replaces and a later
@@ -566,7 +570,8 @@ formerly the used-up or blocked subscription accesses of this device; since ADR-
 (`hub.access_limit`) and the runner neither reads nor writes this table, whose rows stay until the runner's tables
 are stripped (ADR-538 §6) -, `model_pause` – main sessions paused by an access order of the hub (kind `wait` with
 the hub's `until` and `dfx_choice`, kind `switch`); FIX-02 (migration 0041): `turn_retry` – turns a model rate
-limit ended and their continuation, and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
+limit ended and their continuation (`not_before`, migration `20261210235037_retry_not_before`: the provider's
+`Retry-After` after the refusal, before which the continuation is never due), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
 usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; KOR-45:
 `subagent_instruction` – the instructions of a child session in their order of creation with their acting user and

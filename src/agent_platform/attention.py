@@ -10,8 +10,8 @@ owner names (the verified profile events) and, for the reasons `question` and `a
 `operation.params` event of the operation the record names (`GET /v1/scopes/{wg}/events?kinds=operation.params&task=
 &ref=`), opened only after the reader checks (device author, kind rule, signature) and only when its body names that
 operation and the asking type. Items that do not fit the API shape are left out and counted (`unverified`). An entry
-carries the hub's `wait_until` (ADR-081 section 5: `blocked/quota_wait`, `needs_decision/quota_choice` and, HOT-52,
-`working/github_wait` continue by themselves at that time; null otherwise, and from a hub of an older release). An
+carries the hub's `wait_until` (ADR-081 section 5: `blocked/quota_wait`, `needs_decision/quota_choice`, HOT-52,
+`working/github_wait` and, FIX-02 amendment 2026-12-11, `working/model_retry` continue by themselves at that time; null otherwise, and from a hub of an older release). An
 entry names the task's main agent (`agent`: `<name> #<number>`, KOR-52, `agentnames`) and what the hub derives of the
 record for every client (contracts/changes/ATTENTION-STATE.md): the state word `agent_state` with its `since_kind`,
 the `overview` and `situation` of the open task, the `next_action` and the person it `waits_for`; the tool computes

@@ -549,3 +549,42 @@ def test_the_addon_calls_the_control_process(context: ControlContext) -> None:
     ]
     assert idle.ADDON.events == frozenset({"Stop", "StopFailure"})
     assert json.dumps(sorted(idle.ADDON.events)) == '["Stop", "StopFailure"]'
+
+
+REJECTED_429 = (
+    "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later."
+)
+"""The text a session ended its turn with on 2026-12-10 and then sat idle until a person wrote again."""
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        # the hook body of that turn: the class Claude Code names wins
+        (
+            {"error": "rate_limit", "error_details": "429 Too Many Requests", "last_assistant_message": REJECTED_429},
+            "rate_limit",
+        ),
+        # without a known class, the text that names the HTTP 429 makes it a rate limit
+        ({"error": "unknown", "last_assistant_message": REJECTED_429}, "rate_limit"),
+        ({"last_assistant_message": REJECTED_429}, "rate_limit"),
+        ({"error": "something_new", "error_details": "429 Too Many Requests"}, "rate_limit"),
+        ({"error": 429, "error_details": "429"}, "rate_limit"),
+        # a known class keeps its own meaning, and a number that only contains 429 is no 429
+        ({"error": "overloaded", "last_assistant_message": REJECTED_429}, "overloaded"),
+        ({"error": "unknown", "last_assistant_message": "API Error: 4290 tokens over the limit"}, "unknown"),
+        ({"error": "unknown", "error_details": 429, "last_assistant_message": ["429"]}, "unknown"),
+        (None, "unknown"),
+    ],
+)
+def test_the_error_class_of_a_rejected_429(body: dict[str, Any] | None, expected: str) -> None:
+    assert idle.stop_error(body) == expected
+
+
+def test_the_real_429_text_ends_the_turn_as_a_rate_limit(
+    context: ControlContext, hooks: HookClient, manager: sessions.SessionManager
+) -> None:
+    put(context, "working")
+    body = hook_body("StopFailure", session_id=CLAUDE_ID, error="unknown", last_assistant_message=REJECTED_429)
+    assert hooks.post("StopFailure", body).status == 200
+    assert states(context) == [{"state": "idle", "claude_session_id": CLAUDE_ID, "stop_error": "rate_limit"}]

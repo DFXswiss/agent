@@ -67,7 +67,7 @@ from psycopg import AsyncConnection
 from agent_runner.billing import state as billing
 from agent_runner.credentials import acting
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.model import access, limits, merge, operator, orders, revocation, served
+from agent_runner.model import access, limits, merge, operator, orders, retry, revocation, served
 from agent_runner.prompts import hub_queue
 from agent_runner.quota import after_limit
 from agent_runner.sessions.journal import MAX_COUNT, JournalRecordInvalid
@@ -195,6 +195,8 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     _foreign(journal.env, session, body.get("status"), body.get("model"))
     # the hub keeps the limits (ADR-818 section 6): the fact goes to it, and this device marks nothing
     await orders.observed(journal.env, conn, session.id, body, record.ts)
+    # the provider's own time for a request it refused: the turn it ends is not continued before it (`model.retry`)
+    retry.note(journal.env, session.id, body.get("retry_after"))
     if session.model_access == "subscription":
         context = journal.env.context
         stamp = access.provisions(context).stamps.get(session.id) if context is not None else None

@@ -2431,7 +2431,10 @@ What stays on the runner is execution, its own check, measurement and reporting:
   also while the rest is read on, and its `usage` record is taken also when the session stopped meanwhile. An
   error
   answer of the provider whose message says the subscription does not cover the requested model ("Usage credits are
-  required for this model", "not included in your plan", …) adds `refusal: "model_not_in_plan"` (HOT-26, §10.7).
+  required for this model", "not included in your plan", …) adds `refusal: "model_not_in_plan"` (HOT-26, §10.7). An
+  error answer with a provider's `Retry-After` of whole seconds adds them as `retry_after` (FIX-02 amendment
+  2026-12-11, guest change `RETRY-AFTER`): the continuation of the turn it ends is not due before that time
+  (`model.retry`, the section on model rate limits below).
 - OpenRouter provider allow-list (catalog `providers_allowed`, empty = any): a `provider` outside the list is
   recorded as audit `model.provider_outside_allowlist` (metadata) and counted; the request is not blocked
   (provider is only known after the response starts).
@@ -2583,7 +2586,8 @@ what the runner does: it carries the order out and reports facts.
   new subagent session fails with `model_quota_exhausted`; an order without an access fails the session with the
   hub's reason (`model_access_unavailable`). The hub wrote the wait of the session with its order
   (`hub.session.wait_until`, `dfx_choice`, `wait_at`); the runner sends no `session_wait` for a model wait (the item
-  stays for the wait on GitHub quota, cause `github_quota`).
+  stays for the wait on GitHub quota, cause `github_quota`, and for the continuation after a model error, cause
+  `model_retry`, below).
 - **Running sessions** (reconcile step `model_fallback`, after `billing`, on every desired state and every 5 s; one
   run at a time per daemon – a run that starts while another is still working waits for it, so two runs never pause
   or resume the same session concurrently). The occasion to act is the session's access order:
@@ -2631,7 +2635,10 @@ what the runner does: it carries the order out and reports facts.
   `model_access_unavailable`.
 - **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a session (main session or subagent) whose
   turn Claude Code ended with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle`
-  `stop_error`) is continued by the platform after 60 s, 180 s and 600 s - at most three continuations until a turn
+  `stop_error`; since 2026-12-11 also a class that is missing or `unknown` while the hook's error text names an HTTP
+  `429`) is continued by the platform after 10 s, 180 s and 600 s - never before the provider's `Retry-After` of the
+  refused request (the guest's `usage` record, `retry_after`; `runner.turn_retry.not_before`; kept in memory until
+  the turn ends, so after a daemon restart only the own wait counts) - at most three continuations until a turn
   ends normally; a `rate_limit` then every 15 minutes (`limits.PROBE_S`, the time for a release the runner does not
   know) for up to 8 days, the longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
@@ -2640,7 +2647,12 @@ what the runner does: it carries the order out and reports facts.
   an ended session drops it; while a credit or model pause holds the session it stays due. A model pause counts the
   idle session as interrupted, so it continues the turn with its own sentence when the pause ends (and marks the
   retry handed over, so the turn is not continued twice; the same after a renewal sentence); after a credit pause the
-  retry continues the session itself. The retry itself reports nothing to the hub. A subagent's turn ended this way
+  retry continues the session itself. Towards a hub with `model_fallback.api` 4 the retry reports its time as the
+  item `session_wait` with the cause `model_retry` and `null` once nothing is due any more (continued, handed over,
+  dropped, given up), so the task shows `working/model_retry` ("continues by itself at 14:05") instead of an idle
+  session that seems to need a person; that report holds no prompt (FIX-02, later change 2026-12-11). A prompt of a
+  person or of the platform (the wake of a finished subagent) that the guest accepts first drops the continuation:
+  it starts a turn anyway, and when that turn ends on a model error again, it is continued in its turn. A subagent's turn ended this way
   stays its instruction's turn (no `agent_exited`, no ping; the continuation bounds nothing); instead of the subagent
   being stopped, its continuation waits while its order waits - not before the hub's `until`, and at its own backoff
   time again once the order waits no more (`retry.align` at every run of the step) -, and when the platform gives up

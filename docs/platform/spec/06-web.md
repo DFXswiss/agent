@@ -685,7 +685,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
 
   | State | English | Deutsch | When (the hub's record) |
   |---|---|---|---|
-  | `working` | Agent is working | Agent arbeitet | `working/working`, `working/operation`, `working/subagents`, `working/github_wait` |
+  | `working` | Agent is working | Agent arbeitet | `working/working`, `working/operation`, `working/subagents`, `working/github_wait`, `working/model_retry` |
   | `result` | Result ready – waiting for you | Ergebnis liegt vor – wartet auf dich | `done/idle` |
   | `question` | Question for you | Frage an dich | every `needs_decision` record except `assigned` and `merge` |
   | `merge` | Waiting for the merge | Wartet auf Merge | `needs_decision/merge`: the task's own pull request waits for its merge (HOT-53) |
@@ -731,7 +731,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
   quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
   waits for the GitHub account's quota) names its time the same way ("Waiting for GitHub quota – continues at 00:34")
-  and needs nobody; every entry offers "Open task". Users without write access see the entry without controls.
+  and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
+  a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
+  continues by itself at 00:34") and needs nobody; every entry offers "Open task". Users without write access see the entry without controls.
 - **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
   and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without

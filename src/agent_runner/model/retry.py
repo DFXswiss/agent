@@ -6,7 +6,10 @@ idle until a person wrote again, although the instruction was not done.
 
 - `observe` (the `session.state` observer of this area, `model/session_state.py`), main sessions and subagents:
   * `idle` with a retryable `stop_error` (`RETRYABLE`: `rate_limit`, `overloaded`, `server_error`) records the turn in
-    `runner.turn_retry`: due `BACKOFF_S[attempts]` seconds later. A session that already got `MAX_ATTEMPTS`
+    `runner.turn_retry`: due `BACKOFF_S[attempts]` seconds later (the first 10 s since 2026-12-11, 60 s before), and
+    never before the provider's `Retry-After` of the turn's refused request (`note`, from the guest's `usage` record
+    `retry_after`; kept in memory per daemon until the turn ends, stored as `not_before`). A session that already got
+    `MAX_ATTEMPTS`
     continuations since its last normal turn end is left to the person (row removed, logged `retry_exhausted`) - except
     for `rate_limit`: a subscription's five-hour or weekly limit lasts hours or days, far longer than the backoff, so
     such a turn keeps waiting and is tried again every `limits.PROBE_S` - the time after which a release this device
@@ -17,8 +20,12 @@ idle until a person wrote again, although the instruction was not done.
   * `prompt_accepted` of any other prompt than this row's continuation removes the row: a person wrote (or a
     platform continuation of its own took the turn on), so this one does not continue it.
   The task list shows the wait through the hub's own decision: once it counts the access as used up, its order waits
-  and it writes `wait_until` itself (ADR-818 section 6). This row reports nothing to the hub: at the hub a
-  `wait_until` means the session holds its prompts, and this one does not - a person's prompt is delivered at once.
+  and it writes `wait_until` itself (ADR-818 section 6). This row is no such wait - a person's prompt is delivered at
+  once -, but since 2026-12-11 (FIX-02, owner: a session sat idle after a `429` until someone prompted it, because
+  nothing showed that it would go on) its time goes to the hub apart from it (`_report`: the item `session_wait` with
+  the cause `model_retry` towards a hub with `model_fallback.api` `REPORT_API`; null once nothing is due any more),
+  and the task shows `working/model_retry` with that time. The device reports the time of its schedule; it decides
+  nothing new (E-71).
   A subagent's turn that ended this way stays its instruction's turn (`subagents.session_state` does not end it, and
   the continuation does not bound it, `is_continuation`), so its result is the continued turn's answer. Until that turn
   ended, the parent's next instruction waits like behind any running turn (`subagents.instructions.ahead`) and
@@ -59,7 +66,7 @@ from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.model import limits
+from agent_runner.model import limits, policy
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
@@ -69,7 +76,7 @@ from agent_runner.subagents import instructions, remote
 
 RETRYABLE = frozenset({"rate_limit", "overloaded", "server_error"})
 RATE_LIMIT = "rate_limit"
-BACKOFF_S = (60.0, 180.0, 600.0)
+BACKOFF_S = (10.0, 180.0, 600.0)
 MAX_ATTEMPTS = len(BACKOFF_S)
 LIMIT_WAIT_S = 8 * 86400.0
 """How long a rate-limited turn waits for capacity at most: a subscription's weekly limit and a day of margin."""
@@ -83,6 +90,11 @@ LINE = speaker.check(speaker.PLATFORM_RETRY)
 CAUSE = "retry"
 """The cause of its `runner.platform_prompt` row (HOT-28)."""
 WAITING = frozenset({"idle", "suspended"})
+REPORT_API = 4
+"""`model_fallback.api` of a hub that takes the cause `model_retry` of the item `session_wait`."""
+REPORT_CAUSE = "model_retry"
+PROVIDER_WAITS = "model_provider_waits"
+"""The daemon context's attribute with the provider's earliest time per session (`note`)."""
 
 
 def prompt_id(session_id: str, failed_at: datetime) -> str:
@@ -134,22 +146,59 @@ async def is_continuation(conn: AsyncConnection[Any], session_id: str, prompt: o
     return found is not None and prompt == prompt_id(session_id, found[0])
 
 
-async def handed_over(conn: AsyncConnection[Any], session_id: str, at: datetime) -> None:
+def note(env: Any, session_id: str, wait: object) -> None:
+    """The provider answered a request of the session with an error and a `Retry-After` of `wait` seconds (the guest's
+    `usage` record, `retry_after`; `model.usage`): a continuation of the turn it ends is not due before that time
+    after now. Kept in memory per daemon until the turn's end (`observe`); a restart forgets it, and the continuation
+    then follows its own wait alone."""
+    if isinstance(wait, int) and not isinstance(wait, bool) and wait >= 0:
+        _provider_waits(env)[session_id] = env.wall() + wait
+
+
+def _provider_waits(env: Any) -> dict[str, float]:
+    found = getattr(env, PROVIDER_WAITS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(env, PROVIDER_WAITS, found)
+    return found
+
+
+async def _report(env: Any, conn: AsyncConnection[Any], session_id: str, due: datetime | None) -> None:
+    """Tell the hub when the platform continues the session's turn (`due`; None: no continuation is due any more), as
+    the item `session_wait` with the cause `model_retry`, towards a hub that takes it (`REPORT_API`): the task then
+    shows that it goes on by itself instead of an idle session that seems to need a person (module docstring)."""
+    if not policy.api(env.desired, REPORT_API):
+        return
+    body = {
+        "session_id": session_id,
+        "wait_until": None if due is None else records.time_text(due.timestamp()),
+        "dfx_choice": False,
+        "cause": REPORT_CAUSE,
+        "at": env.at(),
+    }
+    await env.outbox.enqueue(conn, "session_wait", body)
+
+
+async def handed_over(env: Any, conn: AsyncConnection[Any], session_id: str, at: datetime) -> None:
     """Another continuation of the platform took the turn on (`model.fallback`): the row is no longer due, so the turn
     is never continued twice; that prompt's acceptance removes it (`observe`), a new refusal makes it due again."""
-    await conn.execute(
-        "UPDATE runner.turn_retry SET continued_at = %s WHERE session_id = %s AND continued_at IS NULL",
+    cursor = await conn.execute(
+        "UPDATE runner.turn_retry SET continued_at = %s WHERE session_id = %s AND continued_at IS NULL"
+        " RETURNING session_id",
         (at, session_id),
     )
+    if await cursor.fetchone() is not None:
+        await _report(env, conn, session_id, None)
 
 
-async def align(conn: AsyncConnection[Any], session_id: str, until: float | None) -> None:
+async def align(env: Any, conn: AsyncConnection[Any], session_id: str, until: float | None) -> None:
     """The time of a waiting continuation follows the session's access order (module docstring): its own backoff
     time, or `until` (Unix time of the end of the wait the order names) when that is later; with `until` None it is
-    back at its backoff time, so an order that waits no more continues the turn at once."""
+    back at its backoff time, so an order that waits no more continues the turn at once. Never before the provider's
+    `not_before`; a time that moves is reported to the hub (`_report`)."""
     cursor = await conn.execute(
-        "SELECT stop_error, attempts, failed_at FROM runner.turn_retry WHERE session_id = %s AND continued_at IS NULL"
-        " FOR UPDATE",
+        "SELECT stop_error, attempts, failed_at, not_before, due_at FROM runner.turn_retry"
+        " WHERE session_id = %s AND continued_at IS NULL FOR UPDATE",
         (session_id,),
     )
     found = await cursor.fetchone()
@@ -157,14 +206,28 @@ async def align(conn: AsyncConnection[Any], session_id: str, until: float | None
         return
     delay = backoff(found[0], int(found[1]))
     assert delay is not None  # a waiting row was recorded with a backoff (`observe`)
-    due = found[2] + timedelta(seconds=delay)
+    due = _due(found[2], delay, found[3])
     if until is not None and until > due.timestamp():
         due = datetime.fromtimestamp(until, UTC)
+    if due == found[4]:
+        return
     await conn.execute("UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s", (due, session_id))
+    await _report(env, conn, session_id, due)
 
 
-async def _drop(conn: AsyncConnection[Any], session_id: str) -> None:
-    await conn.execute("DELETE FROM runner.turn_retry WHERE session_id = %s", (session_id,))
+def _due(failed_at: datetime, delay: float, not_before: datetime | None) -> datetime:
+    """The continuation's own time: its wait after the failure, and never before the provider's `not_before`."""
+    due = failed_at + timedelta(seconds=delay)
+    return due if not_before is None or not_before <= due else not_before
+
+
+async def _drop(env: Any, conn: AsyncConnection[Any], session_id: str) -> None:
+    cursor = await conn.execute(
+        "DELETE FROM runner.turn_retry WHERE session_id = %s RETURNING continued_at", (session_id,)
+    )
+    found = await cursor.fetchone()
+    if found is not None and found[0] is None:  # a continuation was still due: the hub showed its time
+        await _report(env, conn, session_id, None)
 
 
 async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSession, body: Mapping[str, Any]) -> None:
@@ -174,32 +237,41 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     if state == "prompt_accepted":
         found = await _row(conn, session.id)
         if found is not None and body.get("prompt_id") != prompt_id(session.id, found[1]):
-            await _drop(conn, session.id)
+            await _drop(env, conn, session.id)
         return
     if state != "idle":
         return
+    provider = _provider_waits(env).pop(session.id, None)  # the turn ended: its provider's time ends with it
     error = body.get("stop_error")
     if not retryable(error):
-        await _drop(conn, session.id)
+        await _drop(env, conn, session.id)
         return
     found = await _row(conn, session.id)
     attempts = 0 if found is None else found[0]
     delay = backoff(error, attempts)
     if delay is None:
-        await _drop(conn, session.id)
+        await _drop(env, conn, session.id)
         if session.depth > 0:
             ended = await instructions.turn_ended(conn, session.id, datetime.fromtimestamp(env.wall(), UTC))
             await remote.mark_ended(env, conn, session, ended)
         _line(env, f"retry_exhausted session_id={session.id} stop_error={error} attempts={attempts}")
         return
     now = datetime.fromtimestamp(env.wall(), UTC)
+    not_before = None if provider is None else datetime.fromtimestamp(provider, UTC)
+    due = _due(now, delay, not_before)
     await conn.execute(
-        "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET stop_error = EXCLUDED.stop_error,"
-        " failed_at = EXCLUDED.failed_at, due_at = EXCLUDED.due_at, continued_at = NULL",
-        (session.id, error, now, attempts, now + timedelta(seconds=delay)),
+        "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at, not_before)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET stop_error = EXCLUDED.stop_error,"
+        " failed_at = EXCLUDED.failed_at, due_at = EXCLUDED.due_at, not_before = EXCLUDED.not_before,"
+        " continued_at = NULL",
+        (session.id, error, now, attempts, due, not_before),
     )
-    _line(env, f"retry_scheduled session_id={session.id} stop_error={error} attempt={attempts + 1}")
+    await _report(env, conn, session.id, due)
+    _line(
+        env,
+        f"retry_scheduled session_id={session.id} stop_error={error} attempt={attempts + 1}"
+        f" due_s={round((due - now).total_seconds())}",
+    )
 
 
 async def _person_waits(conn: AsyncConnection[Any], session_id: str) -> bool:
@@ -237,7 +309,7 @@ async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime] | None
             # handed over meanwhile (this run listed it before another continuation took the turn on, `handed_over`)
             return None
         if session is None or session.state not in WAITING or await _person_waits(conn, session_id):
-            await _drop(conn, session_id)
+            await _drop(env, conn, session_id)
             return None
     if credit.deferred(env, session):
         return None  # a credit or model pause holds the session: the row stays due (module docstring)
@@ -274,4 +346,5 @@ async def _continue(deliverer: Any, session_id: str) -> None:
             "UPDATE runner.turn_retry SET attempts = %s, continued_at = %s WHERE session_id = %s",
             (attempts + 1, datetime.fromtimestamp(env.wall(), UTC), session_id),
         )
+        await _report(env, conn, session_id, None)
     _line(env, f"retry_continued session_id={session_id} attempt={attempts + 1} actor={'yes' if actor else 'none'}")

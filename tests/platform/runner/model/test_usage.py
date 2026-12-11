@@ -17,7 +17,7 @@ import pytest
 
 from agent_runner import registry
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.model import merge, usage
+from agent_runner.model import merge, retry, usage
 from agent_runner.model.catalog import load_catalog
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.journal import JournalRecordInvalid
@@ -210,5 +210,21 @@ def test_records_of_unknown_sessions_are_skipped(store_dsn: str) -> None:
         await consume(found, reader)
         assert await found.of_kind("usage") == []
         assert isinstance(found.guest.records[-1], JournalRecord)
+
+    run(store_dsn, body)
+
+
+def test_the_providers_retry_after_reaches_the_continuation(store_dsn: str) -> None:
+    """FIX-02 amendment 2026-12-11: the `retry_after` of a refused request is kept for the continuation of the turn it
+    ends (`model.retry.note`); a record without one keeps nothing."""
+
+    async def body(env: Env) -> None:
+        found, reader = await started(env, "subscription")
+        sid = session_id()
+        found.guest.emit(sid, "usage", record(OPUS, status=429, retry_after=37))
+        await consume(found, reader)
+        kept = getattr(found.session_env, retry.PROVIDER_WAITS)
+        assert list(kept) == [sid]
+        assert 30 < kept[sid] - found.session_env.wall() <= 37
 
     run(store_dsn, body)

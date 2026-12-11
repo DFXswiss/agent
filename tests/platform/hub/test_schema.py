@@ -429,6 +429,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outside_claim_position", BI),
         # ADR-818 section 5, migration 20261210100511_access_orders: the model a subagent asked for
         ("requested_model", T),
+        # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait: when a turn a model error ended goes on
+        ("retry_wait_until", TS),
+        ("retry_wait_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [

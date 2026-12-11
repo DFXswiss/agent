@@ -240,7 +240,7 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
         # a subagent is never paused: its turn ends on the provider's refusal and is continued (`model.retry`), not
         # before the end of the wait its order names
         async with env.transaction() as conn:
-            await retry.align(conn, session.id, None if order is None else order.until)
+            await retry.align(env, conn, session.id, None if order is None else order.until)
         return False
     if order is None or not ordered.away(env, session.model_access, wanted):
         return False
@@ -344,7 +344,7 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             )
             async with env.transaction() as conn:
                 # the sentence continues a turn the rate limit ended as well: its retry is not handed over again
-                await retry.handed_over(conn, session_id, datetime.fromtimestamp(env.wall(), UTC))
+                await retry.handed_over(env, conn, session_id, datetime.fromtimestamp(env.wall(), UTC))
             await _end(env, session_id, audit)
             return False
         await _end(env, session_id)
@@ -463,7 +463,7 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
             return True
         async with env.transaction() as conn:
             # a turn the rate limit ended as well is continued by this sentence: its retry is not handed over again
-            await retry.handed_over(conn, session_id, datetime.fromtimestamp(env.wall(), UTC))
+            await retry.handed_over(env, conn, session_id, datetime.fromtimestamp(env.wall(), UTC))
     revocation.settle(env.context, session_id, continued=True)
     _line(
         env,
