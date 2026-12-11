@@ -2,11 +2,13 @@
 
 Status: Accepted (2026-12-11, the owner's finding of the same day); amends [ADR-364](364-vms-on-demand-the-real-host-is-the-only-limit.md)
 section 3 (the host's measured use), [ADR-819](819-one-load-score-per-device.md) section 2 (the RAM use of the load
-score on macOS) and the FIFO of the work VM queue (05-runner.md §3.7, ADR-059 addendum 4)
+score on macOS), the FIFO of the work VM queue (05-runner.md §3.7, ADR-059 addendum 4) and
+[ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 4 (a move of a task whose work VM start waited out
+the queue time-out no longer needs the gate `AGENT_HUB_CAPACITY_MOVE`, decision 6)
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
-- Summary: The runner reads the memory macOS really uses the way macOS counts it (app memory, wired and compressed; the file cache is free), a work VM request too large for the free RAM or disk lets smaller requests behind it look past it until its start is slow (60 s, the runner's alarm bound) and then holds them again, and the doctor tells a busy queue (work VMs still start) from a stuck one (none started within one request's time-out, `WORKVM_QUEUE_SECONDS`), so normal load no longer stops a release. No new threshold: both reuse a bound the device already has (E-76).
+- Summary: The runner reads the memory macOS really uses the way macOS counts it (app memory, wired and compressed; the file cache is free), a work VM request too large for the free RAM or disk lets smaller requests behind it look past it until its start is slow (60 s, the runner's alarm bound) and then holds them again, and the doctor tells a busy queue (work VMs still start) from a stuck one (none started within one request's time-out, `WORKVM_QUEUE_SECONDS`), so normal load no longer stops a release. No new threshold on the device: both reuse a bound it already has (E-76). The hub moves a task whose work VM start waited longer than the queue time-out (900 s) to a device with room, also without the gate of ADR-631, at most once per task in 30 minutes; without room the task keeps waiting and its audit row `task.queue_wait` says why.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -78,17 +80,22 @@ nothing for it, and decision 1 is what lets the head request start.
 
 ### 3. A busy queue is no stuck queue
 
-`check_workvm_queue`: when the oldest request has waited more than 60 s, the check is `warn busy` while the device
-created a work VM within `WORKVM_QUEUE_SECONDS` (the device's setting of a request's time-out, default 900 s) and
-`fail stuck` only when it created none. The release's preflight stops on `fail` only, so normal load no longer stops a release; a queue that started
-nothing in a whole request's wait still does. The owner's operational check after a release still asks for `ok`.
+`check_workvm_queue`: when the oldest request has waited more than 60 s, the check is `warn busy` while the queue
+granted a request its VM within `WORKVM_QUEUE_SECONDS` (the device's setting of a request's time-out, default 900 s)
+and `fail stuck` only when it granted none. Every grant from the queue - a new VM, a pool entry or a stopped VM started
+again (a resume creates no `runner.workvm` row, so the age of the newest row proves nothing; Review 1 of 7080a3e) - is
+recorded by the daemon as `runner.sync_state` key `workvm_granted` (Unix seconds, `workvm.records.granted`), which the
+doctor reads. The release's preflight stops on `fail` only, so normal load no longer stops a release; a queue that
+granted nothing in a whole request's wait still does. The owner's operational check after a release still asks for
+`ok`.
 
-### 4. What does not change
+### 4. What the hub already had
 
-No hub change. The device already reports the queue with every request's age and reason, and the hub already decides
-with it (ADR-910 for new sessions, ADR-631 for moves); E-71 keeps placement and moves at the hub. Whether
-`AGENT_HUB_CAPACITY_MOVE` goes on in production stays the owner's decision per environment (ADR-910, Consequences).
-No smaller size is offered: the standard size is the smallest.
+The device already reports the queue with every request's task, size, age and reason (VM-QUEUE), and the hub already
+decides with it: ADR-910 keeps new sessions off a strained device, ADR-631 moves tasks off a short device behind the
+gate `AGENT_HUB_CAPACITY_MOVE`, which is off in production. No smaller size is offered: the standard size is the
+smallest. On a device that is really full - every request standard, nothing ends - decisions 1 to 3 cannot start the
+head request; decision 6 moves its task.
 
 ### 5. E-76: no new decision on the device
 
@@ -96,12 +103,46 @@ Decisions 2 and 3 refine two decisions the device already makes and the inventor
 `moves` - the order of the VM start queue (WV-07, work package WP-03) and the doctor's queue verdict (RV-05, WP-16) -
 and add no name, threshold or setting: the look past a blocked request ends at the runner's existing alarm bound
 `SLOW_QUEUE_SECONDS`, the doctor's window is the existing setting `WORKVM_QUEUE_SECONDS`. Both still move to the hub
-with their work packages; decision 1 only measures (ADR-820: measuring and reporting the device's own state).
+with their work packages; decision 1 only measures (ADR-820: measuring and reporting the device's own state). The
+record of a grant (decision 3) is a measurement as well. Decision 6 is the hub's.
+
+### 6. The hub moves a task whose work VM start waited out the queue time-out
+
+The owner, 2026-12-11: work never sits in a queue for 30 minutes without the platform moving or starting it. The hub's
+job `capacity.rebalance` runs a rule of its own in every round, with the gate of ADR-631 on or off
+(`agent_hub.capacity.stuck`; the device reports nothing new, E-71):
+
+1. **Stuck**: a work start (kind `work`, no hold) in a device's fresh VM start queue that had waited longer than
+   `STUCK_QUEUE_SECONDS` (900 s, the runner's default `WORKVM_QUEUE_SECONDS`) when the device sampled it. The runner
+   reports a request's age from its place's first age, so a request that timed out and came back through its kept
+   place counts with it. The rule takes the task of each, when its newest main session runs on that device (`idle`,
+   `suspended` or `working`) without an open mark.
+2. **The bound against a ping-pong**: a task that moved within `MOVE_COOLDOWN` (30 minutes, `task.moved_at`, written
+   by every move) stays; and a move goes only to a device that has room for the task (`room.plan`/`room.pick` of
+   ADR-631: eligible, capacity warning off, free RAM covering the task's work VMs and its waiting starts - the stuck one
+   included - plus everything booked there).
+3. **The move** is the release of ADR-631 (`rebalance.consider`): a cut of the turn that waits for the start, or a
+   release between turns, with the same locks, bookings, device decision and bound per device and round. The device
+   state lists the request also with the gate off - only the requests of this rule (`marks.QUEUE_MARK_SQL`) - and every
+   hub now sends `queue_move: {api: 1}` (contracts/changes/ADR-953.md): a runner answers release requests when the hub
+   sends `queue_move` or `capacity_move`, and takes nothing else of ADR-631 from `queue_move`. With the gate off the
+   hub holds no prompts and refuses no operations during the request (as ADR-631 with the gate off); the device's own
+   check answers `busy` to a prompt or an operation that arrived meanwhile, and the rule asks again in a later round.
+4. **Visible**: the audit row `task.queue_wait {device, waited_s, outcome, need_mib, to_device}` of the task - `moving`
+   with every request, else at most once per task and outcome within `MOVE_COOLDOWN`: `no_room` (no other device has
+   room: the start keeps waiting), `moved_lately` (decision 6.2) or `held` (busy, bound to its device, a turn that
+   cannot be cut, or the job's bound). The move itself shows on the task page as every move does (`task.moved`, the
+   move note of ADR-631 section 9).
+
+A work VM stays on its session's device (ADR-910): the session moves. The general rule of ADR-631 (a short device, a
+slow start of 60 s) stays behind the gate.
 
 ## Consequences
 
-- A runner release changes the device's admission, its heartbeat's measured figures and its doctor; the hub is not
-  released for this.
+- A runner release changes the device's admission, its heartbeat's measured figures, its doctor, the record of each
+  grant and the answers to `queue_move`; a hub release adds the rule of decision 6 and `queue_move`. Both must be
+  released; a hub without the runner's release asks, an older runner answers nothing, and the hub clears the mark
+  after its timeout (no harm, no move).
 - A device with much file cache reports more free memory and a lower RAM use in its load score; a device with much
   inactive app memory reports less. Both are what macOS reports.
 - Behind a blocked request its smaller followers now look every 2 s; each look reads `vm_stat` once (a few
@@ -118,3 +159,8 @@ with their work packages; decision 1 only measures (ADR-820: measuring and repor
   it, but a second bookkeeping beside the admission's `ahead_mib`; strict FIFO after the aging is the rule the queue
   had before.
 - **A work VM on another device**: rejected in ADR-910.
+- **Switching `AGENT_HUB_CAPACITY_MOVE` on**: moves tasks for every slow start of 60 s on a short device, hands test
+  runs and CI checks and routes children across devices - the owner's switch per environment (ADR-910); decision 6
+  takes only the case the owner named.
+- **A new attention reason on the task card instead of the audit row**: needs the attention enum, the web's and the
+  agent tool's texts; the audit row is visible today, and the move itself already shows on the task page.

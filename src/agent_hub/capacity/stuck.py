@@ -1,0 +1,192 @@
+"""The move of a task whose work VM start waited out the queue time-out (ADR-953; owner, 2026-12-11: work never sits in
+a queue for 30 minutes without the platform moving or starting it).
+
+The device reports its VM start queue (VM-QUEUE, `hub.device_vm_queue`: each waiting request's task, size, age and
+reason) and nothing more is asked of it (E-71: the hub decides, the device reports). Every round of the job
+`capacity.rebalance` - with the gate `AGENT_HUB_CAPACITY_MOVE` on or off - this rule:
+
+- finds, on every online device with a fresh queue, the work starts (kind `work`, not a hold) that had waited longer
+  than `STUCK_QUEUE_SECONDS` when the device sampled them (`stuck_starts`: the runner reports the age of the request's
+  place, so a request that timed out and came back through its kept place counts with its first age);
+- for the task of each, when its newest main session still runs on that device (`idle`, `suspended` or `working`) and
+  has no open mark: when the task moved within `marks.MOVE_COOLDOWN` (`task.moved_at`) it stays - the bound against a
+  ping-pong between devices; else it computes the task's room on the other devices (`room.plan`: the scheduler's
+  candidates for the task, eligible, capacity warning off, free RAM covering the task's work VMs and its waiting starts
+  - the stuck start included - plus everything booked there) and, with a candidate, asks for the release exactly as the
+  job of ADR-631 does (`rebalance.consider`: a cut of the turn that waits for the start, or a release between turns;
+  the same locks, bookings and bound per device and round);
+- records the outcome as the audit row `task.queue_wait {device, waited_s, outcome, need_mib, to_device}` of the task
+  (`record`): `moving` with every request (its target in `to_device`; the device state lists the request with the
+  session also while the gate is off, `marks.QUEUE_MARK_SQL`), and once per task and outcome within
+  `marks.MOVE_COOLDOWN` `no_room` (no other device has room: the start keeps waiting, and the task says why),
+  `moved_lately` (the task moved within the cooldown) or `held` (the task cannot move now: busy, bound to its device, a
+  turn that cannot be cut, or the round's bound).
+
+The end of a released session moves the task as every move of ADR-631 does (`prompts.carry_over`: the next session on
+the target, `task.moved`, the cooldown); a work VM stays on its session's device, so the session moves.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.capacity import marks, rebalance, room
+from agent_hub.crypto.encoding import parse_time
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.db.pool import transaction
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit
+
+Connection = psycopg.Connection[Any]
+STUCK_QUEUE_SECONDS = 900
+"""A work start that had waited longer than this in a device's queue is stuck: the runner's default queue time-out
+(`WORKVM_QUEUE_SECONDS`, `agent_runner.config`), after which the request ends `timeout` and comes back to its kept
+place (owner, 2026-12-11: 30 minutes in the queue on a full 32 GiB device)."""
+MOVING, NO_ROOM, MOVED_LATELY, HELD = "moving", "no_room", "moved_lately", "held"
+OUTCOMES = (MOVING, NO_ROOM, MOVED_LATELY, HELD)
+"""The outcomes of the audit row `task.queue_wait` (`contracts/audit/task.queue_wait.json`)."""
+WAITING = ("idle", "suspended", "working")
+"""States of a main session the rule may ask to release (between turns, or a turn that waits for the start)."""
+
+
+@dataclass(frozen=True)
+class Stuck:
+    """The longest stuck work start of one task on one device (`stuck_starts`)."""
+
+    device: room.Device
+    task_id: str
+    waited_s: int
+
+
+def _since(entry: Mapping[str, Any]) -> datetime | None:
+    try:
+        return parse_time(entry.get("since"))
+    except CryptoError:
+        return None
+
+
+def stuck_starts(device: room.Device) -> list[Stuck]:
+    """The tasks with a work start in the device's fresh queue that had waited longer than `STUCK_QUEUE_SECONDS` at
+    the sample (module docstring), the longest wait of each, longest first; a hold, another kind, an entry without a
+    task or with an unreadable `since` counts nothing. Never raises."""
+    if device.queue is None:
+        return []
+    sampled, entries = device.queue
+    if not isinstance(entries, list):
+        return []
+    found: dict[str, Stuck] = {}
+    for entry in entries:
+        if not isinstance(entry, Mapping) or entry.get("kind") != room.WORK or entry.get("hold") is True:
+            continue
+        task, since = entry.get("task_id"), _since(entry)
+        if not isinstance(task, str) or since is None:
+            continue
+        waited = int((sampled - since).total_seconds())
+        if waited > STUCK_QUEUE_SECONDS and (task not in found or waited > found[task].waited_s):
+            found[task] = Stuck(device, task, waited)
+    return sorted(found.values(), key=lambda item: (-item.waited_s, item.task_id))
+
+
+def _main(connection: Connection, task_id: str) -> tuple[Any, ...] | None:
+    """The task (`TaskRow` columns), its newest main session's ID, device and state, whether its mark is open, and the
+    task's `moved_at`; None for an unknown task or one without a main session."""
+    return cast(
+        tuple[Any, ...] | None,
+        connection.execute(
+            "SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, s.id, s.device_id, s.state,"
+            f" {marks.OPEN_SQL}, t.moved_at FROM hub.task t JOIN hub.session s ON s.task_id = t.id"
+            " WHERE t.id = %s AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
+            (task_id,),
+        ).fetchone(),
+    )
+
+
+def consider(connection: Connection, item: Stuck, now: datetime, *, online: int, effects: Effects) -> str | None:
+    """The rule for one stuck start (module docstring); the outcome recorded, None when the task is not the device's
+    to move (closed, its newest main session elsewhere, ended or starting, or a mark open already)."""
+    row = _main(connection, item.task_id)
+    if row is None or row[4] == "closed" or str(row[7]) != item.device.device_id or row[8] not in WAITING or row[9]:
+        return None
+    task, session_id = TaskRow(*row[:6]), UUID(str(row[6]))
+    need: int | None = None
+    if rebalance.cooling(row[10], now):
+        outcome = MOVED_LATELY
+    else:
+        chosen = room.plan(connection, task, item.device, now, online)
+        need = chosen.need_mib
+        if not chosen.candidates:
+            outcome = NO_ROOM
+        elif rebalance.consider(
+            connection, item.device, (task.id, session_id), now, online=online, effects=effects, chosen=chosen
+        ):
+            outcome = MOVING
+        else:
+            outcome = HELD
+    target = marks.mark_of(connection, session_id).target if outcome == MOVING else None
+    written = record(connection, task, item, now, session_id=session_id, outcome=outcome, need_mib=need, target=target)
+    return outcome if written else None
+
+
+def record(
+    connection: Connection,
+    task: TaskRow,
+    item: Stuck,
+    now: datetime,
+    *,
+    session_id: UUID,
+    outcome: str,
+    need_mib: int | None,
+    target: str | None,
+) -> bool:
+    """The audit row `task.queue_wait` (module docstring): every `moving`; any other outcome once per task and outcome
+    within `marks.MOVE_COOLDOWN` (read under the audit lock, which every writer of the row holds). Whether it was
+    written."""
+    if outcome != MOVING:
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        found = connection.execute(
+            "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %s AND action = %s AND detail->>'outcome' = %s"
+            " AND at > %s)",
+            (task.id, marks.QUEUE_WAIT, outcome, now - marks.MOVE_COOLDOWN),
+        ).fetchone()
+        if bool(cast(tuple[bool], found)[0]):
+            return False
+    audit(
+        connection,
+        HUB,
+        marks.QUEUE_WAIT,
+        task,
+        now,
+        detail={
+            "device": item.device.device_id,
+            "waited_s": item.waited_s,
+            "outcome": outcome,
+            "need_mib": need_mib,
+            "to_device": target,
+        },
+        session_id=session_id,
+        device_id=UUID(item.device.device_id),
+    )
+    return True
+
+
+def run(context: Any) -> int:
+    """One round of the rule (module docstring), in its own transactions after the job's clearing of overdue marks;
+    the number of releases asked."""
+    online = context.config.device_online_seconds
+    with transaction(context.pool) as connection:
+        now = context.clock()
+        found = [item for device in room.devices(connection, now, online).values() for item in stuck_starts(device)]
+    asked = 0
+    for item in found:
+        effects = Effects()
+        with transaction(context.pool) as connection:
+            asked += consider(connection, item, context.clock(), online=online, effects=effects) == MOVING
+        effects.flush()
+    return asked

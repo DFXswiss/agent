@@ -203,14 +203,26 @@ def close(connection: Connection, session_id: UUID | str, now: datetime) -> bool
     return True
 
 
-def listing(connection: Connection, session_ids: list[str]) -> dict[str, dict[str, Any]]:
+QUEUE_WAIT = "task.queue_wait"
+"""The audit row of a task whose work VM start waited longer than the queue time-out (ADR-953,
+`agent_hub.capacity.stuck`); with `outcome` `moving` it names the release request the hub asked for that reason."""
+QUEUE_MARK_SQL = (
+    "EXISTS (SELECT 1 FROM hub.audit a WHERE a.session_id = s.id AND a.action = 'task.queue_wait'"
+    " AND a.detail->>'outcome' = 'moving' AND a.at >= date_trunc('milliseconds', s.release_requested_at))"
+)
+"""SQL over `hub.session s`: the open mark was requested by the queue rule of ADR-953 (its audit row `task.queue_wait`
+with `outcome` `moving` at the request): listed to the device also with the gate off."""
+
+
+def listing(connection: Connection, session_ids: list[str], *, gate: bool = True) -> dict[str, dict[str, Any]]:
     """The release request of each session among `session_ids` with an open, unanswered mark (`release` of the device
-    state): `requested_at` is the hub time of the request, which tells one request of a session from the next."""
+    state): `requested_at` is the hub time of the request, which tells one request of a session from the next. With
+    the gate off only a mark the queue rule asked for (`QUEUE_MARK_SQL`, ADR-953)."""
     found: dict[str, dict[str, Any]] = {}
     for session_id, cut, prompt, requested in connection.execute(
         "SELECT s.id, s.release_cut, s.release_event_id, s.release_requested_at FROM hub.session s"
         f" WHERE s.id = ANY(%s::uuid[]) AND {OPEN_SQL} AND s.release_outcome IS NULL"
-        " AND s.state NOT IN ('stopping', 'stopped', 'failed')",
+        " AND s.state NOT IN ('stopping', 'stopped', 'failed')" + ("" if gate else f" AND {QUEUE_MARK_SQL}"),
         (session_ids,),
     ).fetchall():
         item: dict[str, Any] = {

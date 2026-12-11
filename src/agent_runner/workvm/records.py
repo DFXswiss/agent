@@ -348,6 +348,21 @@ async def wait_add(db: Any, ticket: str, slot: int | None, at: datetime) -> None
         )
 
 
+GRANTED_KEY = "workvm_granted"
+"""The `runner.sync_state` key of the newest grant from the work VM queue (ADR-953): Unix seconds of the wall clock."""
+
+
+async def granted(db: Any, at: datetime) -> None:
+    """A request of the queue got its VM at `at` - a new VM, a pool entry or a stopped VM started again: the doctor's
+    `workvm_queue` tells a queue that moves from a stuck one by it (`GRANTED_KEY`)."""
+    async with db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)"
+            " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            (GRANTED_KEY, str(int(at.timestamp()))),
+        )
+
+
 async def wait_remove(db: Any, ticket: str) -> None:
     async with db.connection() as conn:
         await conn.execute("DELETE FROM runner.workvm_wait WHERE ticket = %s", (ticket,))

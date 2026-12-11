@@ -677,7 +677,9 @@ machine-id at first boot (cloud-init new instance-id).
   `workvm.request` or `browser.open` ends `failed` with `device_short`, an implicit start is cancelled; 05-runner.md
   §6.7), another turn runs to its end and the task moves right after it -, a new subagent starts there and a test run
   runs there (§12.2a). The move ends the task's work VMs on the old device, running and stopped ones (`session_ended`);
-  the next session requests new ones.
+  the next session requests new ones. Without that gate one case moves as well (ADR-953 decision 6): a start that
+  waited longer than the queue time-out (900 s) moves its task to a device with room, at most once in 30 minutes;
+  without room anywhere it keeps waiting and the task's audit row `task.queue_wait` says why.
 - **Slots** (ADR-059 addendum 4, 05-runner.md §3.7): a slot is held only by a VM that is not stopped. An idle VM (no
   call, no call in progress and no running job for `WORKVM_IDLE_SECONDS`, default 600) is **stopped**
   (`workvm.state` `stopped`, reason `idle`; the chat line "Arbeits-VM angehalten, ungenutzt – startet bei Bedarf

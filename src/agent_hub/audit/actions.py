@@ -77,6 +77,7 @@ AUDIT_ACTIONS = frozenset(
         "session.recovered",
         "session.recovery_exhausted",
         "task.moved",
+        "task.queue_wait",
         "read.org.quotas",
         "read.org.models",
         "github.primary",

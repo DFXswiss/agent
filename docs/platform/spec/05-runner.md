@@ -1112,7 +1112,11 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   Every slot, RAM or place in the queue that becomes free
   (a deletion, a stop, a pool entry dropped, a request leaving) wakes the waiting requests at once; the 2 s poll stays.
   The waiting requests are mirrored in `runner.workvm_wait` (ticket, order, own slot of a stopped VM, since) for the
-  status; the mirror is display only.
+  status; the mirror is display only. Every grant from the queue - a new VM, a pool entry, a stopped VM started again -
+  writes its time to `runner.sync_state` key `workvm_granted` (`records.granted`, best effort), which the doctor's
+  `workvm_queue` reads to tell a busy queue from a stuck one (ADR-953). A request that waits out the queue time-out is
+  the hub's to move (ADR-953 decision 6): the runner answers the release request of a hub that sends `queue_move` or
+  `capacity_move` (`prompts.release.answers`, §6.7) and reports nothing new.
 - **Reconciliation at start** (task `workvm`, before the first pass, and only after the test runs' reconciliation
   `TestRuns.reconcile`, 13 §12.2; both wait while the volume of the slot homes is away, 13 §6.1, HOT-25): the work VMs of the sessions left over from
   before the restart go on (HOT-42, `runner.workvm adopted workvm_id= state=`): a running VM whose instance runs stays

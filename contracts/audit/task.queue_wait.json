@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.queue_wait.json",
+  "title": "audit detail task.queue_wait",
+  "description": "detail of audit rows with action task.queue_wait: a work VM start of the task waited longer than the queue time-out (900 s) in the VM start queue of the device its main session runs on, and the hub judged its move (ADR-953, written by the hub's job capacity.rebalance, also without the gate AGENT_HUB_CAPACITY_MOVE): device - the device the start waits on, waited_s - how long it had waited when the device sampled its queue, outcome - moving: the hub asked the device to release the main session to to_device (one row per request); no_room: no other device has room for the task's work VMs and waiting starts, the start keeps waiting; moved_lately: the task moved within the cooldown of 30 minutes and stays (the bound against a ping-pong); held: the task cannot move now (busy, bound to its device, a turn that cannot be cut, or the job's bound per device and round) - each of these at most once per task and outcome within 30 minutes; need_mib - the RAM the task needs on a target (null when no room was computed); to_device - the target of moving, else null. Metadata only (02-data-model.md section 2.9); every value is flat like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "device": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "waited_s": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "moving",
+        "no_room",
+        "moved_lately",
+        "held"
+      ]
+    },
+    "need_mib": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "to_device": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "device",
+    "waited_s",
+    "outcome",
+    "need_mib",
+    "to_device"
+  ],
+  "additionalProperties": false
+}

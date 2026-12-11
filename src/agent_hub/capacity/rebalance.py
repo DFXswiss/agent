@@ -166,11 +166,13 @@ def consider(
     *,
     online: int,
     effects: Effects,
+    chosen: room.Plan | None = None,
 ) -> bool:
     """Ask the device to release the main session of `pair` (task, session) (module docstring, the job); whether it
-    was asked."""
+    was asked. `chosen` is the room the caller computed already (the queue rule of ADR-953, `stuck`)."""
     task_id, session_id = pair
-    chosen = room.plan(connection, _task(connection, task_id), device, now, online)
+    if chosen is None:
+        chosen = room.plan(connection, _task(connection, task_id), device, now, online)
     state = _locked(connection, device, pair, now) if chosen.candidates else None
     if state is not None and requested_lately(connection, device.device_id, now) >= REBALANCE_PER_ROUND:
         return False
@@ -199,7 +201,8 @@ def consider(
 
 def run(context: Any) -> int:
     """One round of the job (module docstring); the number of releases asked. The marks nobody answered are cleared
-    also while the gate is off, so switching it off strands no mark; only the requests need the gate."""
+    also while the gate is off, so switching it off strands no mark; the requests need the gate, except those of the
+    queue rule of ADR-953 (`stuck.run`), which runs first in every round."""
     online = context.config.device_online_seconds
     with transaction(context.pool) as connection:
         stale = marks.overdue(connection, context.clock())
@@ -208,8 +211,12 @@ def run(context: Any) -> int:
         with transaction(context.pool) as connection:
             marks.expire(connection, session_id, context.clock(), effects)
         effects.flush()
+    # ADR-953: a work VM start that waited longer than the queue time-out moves its task whatever the gate says
+    from agent_hub.capacity import stuck  # noqa: PLC0415 - stuck builds on this module's `consider`
+
+    moved = stuck.run(context)
     if not context.config.capacity_move:
-        return 0
+        return moved
     with transaction(context.pool) as connection:
         now = context.clock()
         short = [item for item in room.devices(connection, now, online).values() if room.is_short(item)]
@@ -225,7 +232,7 @@ def run(context: Any) -> int:
                 count += consider(connection, device, pair, context.clock(), online=online, effects=effects)
             effects.flush()
         asked += count
-    return asked
+    return moved + asked
 
 
 @dataclass(frozen=True)

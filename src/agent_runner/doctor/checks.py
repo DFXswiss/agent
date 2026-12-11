@@ -88,7 +88,8 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   (`agent_runner.files`, stored under `files.STATE_KEY`); ok `enough`, fail `too_small` (the limit is below the need),
   warn `unknown` (no daemon start of this version yet, or the store cannot be read); value `limit=<n>,need=<n>`.
 - `workvm_queue` (owner, 2026-12-03): ok `empty` / `moving`; when a work VM request has waited longer than 60 s, warn
-  `busy` while a work VM was created within `WORKVM_QUEUE_SECONDS` (default 900 s; the queue moves: normal load
+  `busy` while the queue granted a request its VM (new, pooled or resumed) within `WORKVM_QUEUE_SECONDS` (default
+  900 s; the queue moves: normal load
   blocks no release, ADR-953), else fail `stuck` (value `waiting=<n>,oldest_s=<s>`, then `,started_s=<s>`); warn
   `unknown` without the store. The release's operational check runs it after the restart; the runner log names what
   held a request back (`runner.alert workvm_start_wait`).
@@ -147,6 +148,7 @@ from agent_runner.workvm import firewall, volume
 from agent_runner.workvm import image as workvm_image
 from agent_runner.workvm.accounts import HOME_ROOT, VOLUME_NAME
 from agent_runner.workvm.manager import SLOW_QUEUE_SECONDS
+from agent_runner.workvm.records import GRANTED_KEY
 
 OK = "ok"
 WARN = "warn"
@@ -282,8 +284,9 @@ class StoreFacts:
     """The work VM requests waiting in the queue now (`runner.workvm_wait` without a hold) and the seconds the oldest of
     them has waited."""
     workvm_started_s: int | None = None
-    """The seconds since the newest work VM was created (`runner.workvm.created_at`, a VM from the warm pool included);
-    None when the device has none (ADR-953: a queue that still starts VMs is busy, not stuck)."""
+    """The seconds since the queue last granted a request its VM - a new VM, a pool entry or a stopped VM started
+    again (`runner.sync_state` key `workvm.records.GRANTED_KEY`, written by the daemon at every grant); None before the
+    first (ADR-953: a queue that still grants is busy, not stuck)."""
     credentials: list[str] = field(default_factory=list)
     """The credential tables with a row (`CREDENTIAL_TABLES`, then `scope_key`), rule E-62."""
 
@@ -294,12 +297,13 @@ WORKVM_QUEUE = "workvm_queue"
 def check_workvm_queue(facts: StoreFacts, queue_seconds: int) -> Check:
     """`workvm_queue` (owner, 2026-12-03: no session waits minutes for a work VM; the release's operational check runs
     it after the restart): ok `empty` when no work VM request waits, ok `moving` while the oldest has waited at most
-    `SLOW_QUEUE_SECONDS` (the bound of the runner's own alarm); when it waited longer, warn `busy` while the device
-    still created a work VM within `queue_seconds` (`WORKVM_QUEUE_SECONDS`, the time-out of one request: the queue
-    moves at the pace of the host - normal load, which blocks no release, ADR-953), else fail `stuck` (nothing started
-    within a whole request's wait: the queue does not move); value `waiting=<n>,oldest_s=<s>`, for `busy` and `stuck`
-    also `,started_s=<s>` (`none`: no work VM yet). Warn `unknown` when the store cannot be read. The runner log names
-    what held it back (`runner.alert workvm_start_wait`)."""
+    `SLOW_QUEUE_SECONDS` (the bound of the runner's own alarm); when it waited longer, warn `busy` while the queue
+    still granted a request its VM within `queue_seconds` (`WORKVM_QUEUE_SECONDS`, the time-out of one request; a new
+    VM, a pool entry or a resumed stopped VM: the queue moves at the pace of the host - normal load, which blocks no
+    release, ADR-953), else fail `stuck` (nothing granted within a whole request's wait: the queue does not move);
+    value `waiting=<n>,oldest_s=<s>`, for `busy` and `stuck` also `,started_s=<s>` (`none`: no grant yet). Warn
+    `unknown` when the store cannot be read. The runner log names what held it back (`runner.alert
+    workvm_start_wait`)."""
     if not facts.reachable:
         return Check(WORKVM_QUEUE, WARN, "unknown")
     waiting, oldest = facts.workvm_waiting
@@ -381,7 +385,9 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
                 " FROM runner.workvm_wait WHERE until IS NULL AND kind <> 'session'"
             ).fetchone()
             started = conn.execute(
-                "SELECT EXTRACT(EPOCH FROM now() - max(created_at))::bigint FROM runner.workvm"
+                "SELECT max(EXTRACT(EPOCH FROM now())::bigint - value::bigint) FROM runner.sync_state"
+                " WHERE key = %s AND value ~ '^[0-9]{1,12}$'",
+                (GRANTED_KEY,),
             ).fetchone()
             credentials = held_credentials(conn)
     except psycopg.Error:

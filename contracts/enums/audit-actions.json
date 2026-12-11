@@ -1190,6 +1190,10 @@
       "group": "task"
     },
     {
+      "action": "task.queue_wait",
+      "group": "task"
+    },
+    {
       "action": "task.model_consent",
       "group": "task"
     },

@@ -587,6 +587,12 @@ processes never count the same room twice. With these terms the hub moves a task
 only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` (default off, until implementation step 5 of ADR-631 is
 merged); with the gate off an open release mark is still cleared (the job `capacity.rebalance`, the session's end)
 and the end of a session released before still completes its move, so switching the gate off strands no mark.
+One case moves whatever the gate says (ADR-953 decision 6, `agent_hub.capacity.stuck`): a work start in a device's
+fresh VM start queue that had waited longer than the queue time-out (900 s) moves its task - its newest main session on
+that device - to a device with room, by the same release (a cut of the turn that waits for it, or a release between
+turns), unless the task moved within `MOVE_COOLDOWN` (30 minutes); the device state lists such a request also with the
+gate off and every hub sends `queue_move: {api: 1}`. The audit row `task.queue_wait` records each request (`moving`)
+and, once per task and outcome within 30 minutes, why the task stays (`no_room`, `moved_lately`, `held`).
 Since ADR-819 "room for a task" includes that the device is eligible for it by this scheduler (a fresh load
 score among the points), and among several devices with room the one with the lowest load score is the target; the
 terms of the former order of the devices (CPU over its bound, the headroom step, the free RAM as a rank) are gone.

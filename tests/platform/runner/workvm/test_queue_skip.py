@@ -7,6 +7,7 @@ minutes (`reason=queue`)."""
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,9 +19,10 @@ from agent_runner.admission import Ticket
 from agent_runner.github import snapshot
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import manager as manager_module
+from agent_runner.workvm import records
 from agent_runner.workvm.manager import SIZES, SLOW_QUEUE_SECONDS, Waiter, WorkVms
 
-from .kit import World, session
+from .kit import TASK, World, session
 
 STANDARD = SIZES["standard"][1]
 LARGE = SIZES["large"][1]
@@ -118,6 +120,50 @@ def test_the_smaller_request_still_waits_when_it_does_not_fit_either(world: Worl
     waits = world.run(body)
     assert world.sleeps == [2.0, 2.0]
     assert " reason=memory " in waits[0]  # it looked itself; not `queue` behind the large one
+
+
+def granted_at(world: World) -> list[tuple[str]]:
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        return [
+            (str(row[0]),)
+            for row in conn.execute("SELECT value FROM runner.sync_state WHERE key = %s", (records.GRANTED_KEY,))
+        ]
+
+
+def test_every_grant_of_the_queue_is_recorded_a_resume_as_well(world: World) -> None:
+    """Review 1 of 7080a3e: the doctor's `workvm_queue` reads the newest grant from the queue, not the newest VM row - a
+    stopped VM started again creates no row (`_resume_queued`) and must still count as the queue moving."""
+
+    async def body(vms: WorkVms) -> tuple[list[tuple[str]], list[tuple[str]], int]:
+        created = await vms.request(session(), {})
+        first = granted_at(world)
+        found = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
+        assert found is not None
+        await vms.stop(found, reason="idle")
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute("DELETE FROM runner.sync_state WHERE key = %s", (records.GRANTED_KEY,))
+        world.now += timedelta(seconds=300)
+        resumed = await vms.request(session(), {})
+        assert resumed["workvm_id"] == created["workvm_id"]  # the same VM: started again, no new row
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            rows = conn.execute("SELECT count(*) FROM runner.workvm").fetchone()
+        assert rows is not None
+        return first, granted_at(world), int(rows[0])
+
+    first, second, rows = world.run(body)
+    assert (len(first), len(second), rows) == (1, 1, 1)
+    assert int(second[0][0]) - int(first[0][0]) >= 300  # the resume wrote its own grant
+    assert int(second[0][0]) <= int(world.now.timestamp())
+
+
+def test_a_failing_record_of_a_grant_never_fails_the_start(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def broken(db: Any, at: Any) -> None:
+        raise RuntimeError("store away")
+
+    monkeypatch.setattr(records, "granted", broken)
+    created = world.run(lambda vms: vms.request(session(), {}))
+    assert created["created"] is True
+    assert granted_at(world) == []
 
 
 def test_rows_of_the_store_stay_untouched(world: World) -> None:

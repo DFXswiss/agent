@@ -1574,6 +1574,10 @@ class WorkVms:
                             # only, not the clone and boot that follow
                             with contextlib.suppress(Exception):
                                 await records.wait_remove(self.deps.db, waiter.ticket)
+                            # every grant - a new VM, a pool entry, a stopped VM started again: the doctor tells a
+                            # queue that moves from a stuck one by it (ADR-953); display only, a failure is ignored
+                            with contextlib.suppress(Exception):
+                                await records.granted(self.deps.db, self.deps.now())
                             return found
                     elif not held:
                         admit.reason = waiter.reason = TURN  # a request before it in the FIFO goes first

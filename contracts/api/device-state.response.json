@@ -1115,6 +1115,21 @@
           ],
           "additionalProperties": false
         },
+        "queue_move": {
+          "type": "object",
+          "description": "ADR-953: sent by a hub that moves a task whose work VM start waited longer than the queue time-out on its device to a device with room, also without the gate AGENT_HUB_CAPACITY_MOVE. It accepts the outbox item session_release and the stop reason device_short, and lists the release request (sessions[].release) of such a move. A runner answers release requests when the hub sends queue_move or capacity_move; queue_move alone turns on nothing else of ADR-631 (no child_prompt, no handover, no workspace_copy). Absent from older hubs",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "queue move interface version"
+            }
+          },
+          "required": [
+            "api"
+          ],
+          "additionalProperties": false
+        },
         "remote_children": {
           "type": "array",
           "description": "ADR-631 section 7: children of this device's sessions that the hub placed on another device and that have not ended, or ended within the last hour; the device reaches them through the hub (an instruction as the event operation.params of the parent's subagent.instruct operation plus the outbox item child_prompt, results from the synchronised events of the task) instead of locally. Absent: none",
