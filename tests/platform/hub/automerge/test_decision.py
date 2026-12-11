@@ -658,7 +658,7 @@ def test_a_session_may_only_switch_a_link_off(checkpoints: Checkpoints) -> None:
 
 
 def test_a_link_nothing_wants_shows_no_old_state_and_a_merge_stays_shown(checkpoints: Checkpoints) -> None:
-    task, _session, _identity = ready(checkpoints)
+    task, _session, identity = ready(checkpoints)
     first = ordered(checkpoints)
     decided(checkpoints, merge_item(facts(), outcome(first, "refused", "rights_denied")))
     assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("waiting", "refused")
@@ -675,6 +675,9 @@ def test_a_link_nothing_wants_shows_no_old_state_and_a_merge_stays_shown(checkpo
     assert shown(checkpoints)["state"] == "merged"
     # a report on a link nothing wants: no reason, the merge still shown
     assert decided(checkpoints, merge_item(facts())) == [{"state": "merged", "reason": None, "attempt": None}]
+    # also while the workgroup switch holds the link: the merge stays shown, no `workgroup_off`
+    assert switch(checkpoints, enabled=False, identity=identity)[0] == 200
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("merged", None)
 
 
 def test_a_closed_task_shows_no_old_state(checkpoints: Checkpoints) -> None:
@@ -683,6 +686,30 @@ def test_a_closed_task_shows_no_old_state(checkpoints: Checkpoints) -> None:
     assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("waiting", "guard")
     closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
     assert closed.status_code == 200, closed.text
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == (None, None)
+
+
+def test_a_pull_request_a_person_merged_shows_no_old_state(checkpoints: Checkpoints) -> None:
+    """Still wanted, task open: a pull request merged without the hub's merge does not keep its old state."""
+    ready(checkpoints)
+    decided(checkpoints, merge_item(facts(checks="pending")))
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("waiting", "checks")
+    assert report(checkpoints, item("merged"))[0] == 200
+    found = shown(checkpoints)
+    assert (found["state"], found["reason"], found["effective"], found["setting"]) == (None, None, False, "on")
+    assert checkpoints.outbox.desk.rows("SELECT state, reason FROM hub.auto_merge_state") == [("waiting", "checks")]
+
+
+@pytest.mark.parametrize("ended", ["merged", "closed"])
+def test_a_pull_request_with_an_outcome_shows_no_old_state(checkpoints: Checkpoints, ended: str) -> None:
+    """The link's outcome (`pr_link.outcome`): a person merged or closed the pull request, the task stays open."""
+    _task, _session, identity = ready(checkpoints)
+    decided(checkpoints, merge_item(facts(checks="pending")))
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.pr_link SET outcome = %s, outcome_at = now(), outcome_seen_at = now()", ended)
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == (None, None)
+    # also while the workgroup switch holds it: no `workgroup_off` for a pull request that ended
+    assert switch(checkpoints, enabled=False, identity=identity)[0] == 200
     assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == (None, None)
 
 

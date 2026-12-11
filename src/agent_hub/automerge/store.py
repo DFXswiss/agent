@@ -24,8 +24,9 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
   candidate (`effective`), and the state with its reason: a link the setting or the mode wants that the workgroup
   switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`; a link nothing
-  wants any more (setting `off`, `inherit` with the mode off, or its task closed) shows state and reason null - only
-  `merged` stays shown.
+  wants any more (setting `off`, `inherit` with the mode off, or its task closed) and a link whose pull request ended
+  without the hub's merge (a person merged or closed it) show state and reason null - only the hub's `merged` stays
+  shown.
 - **Audit and metric.** `workgroup.auto_merge` and `pr.auto_merge_setting` for the person's changes (the same values
   again change nothing and audit nothing); `pr.auto_merge` for every order and outcome with the flags the hub decided on
   (never a key). The caller counts the events after the commit (`metrics.count`, `agent_auto_merge_total{result}`).
@@ -266,11 +267,14 @@ def view(link: Link) -> dict[str, Any]:
         "state": None if state is None else state.state,
         "reason": None if state is None else state.reason,
     }
-    if not (link.wanted and link.task_open) and (state is None or state.state != MERGED):
-        shown = {"state": None, "reason": None}  # nothing wants it any more: no old state, only a merge stays shown
+    # nothing wants it any more, or its pull request ended without the hub's merge (a person merged or closed it,
+    # `ended`): no old state, only the hub's merge stays shown
+    gone = not (link.wanted and link.task_open) or link.ended
+    if gone and (state is None or state.state != MERGED):
+        shown = {"state": None, "reason": None}
     elif link.candidate:
         shown = {"state": WAITING, "reason": "unread"} if state is None else shown
-    elif link.wanted and link.blocker is not None and link.task_open and not link.ended and not link.done:
+    elif not link.done:  # wanted, task open, not ended (above) and no candidate: the workgroup holds it (`blocker`)
         shown = {"state": WAITING, "reason": link.blocker}
     return {
         "setting": link.setting,
