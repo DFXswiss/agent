@@ -66,6 +66,9 @@ ORDERED, OK = "ordered", "ok"
 LOST, MONITOR_OFF = "lost", "monitor_off"
 KIND = "monitor.alert"
 RECOVERED = "recovered"
+UNTIL_CLEARED = datetime(9999, 12, 31, tzinfo=UTC)
+"""`muted_until` of a hit muted until it clears (`monitor.mute` without hours, ADR-940 P2): its clear ends the mute,
+so a new opening of the digest does not carry it."""
 SHOULD_RUN = (RUNNING, DEGRADED, STALE)
 LIVE_SESSION = ("sandbox_ready", "agent_starting", "prompt_delivering", "working", "idle", "suspended", "resuming")
 """The states of a main session whose VM can run a check (its device holds the VM)."""
@@ -651,9 +654,9 @@ def _succeeded(
     for cleared in result.cleared:
         connection.execute(
             "UPDATE hub.monitor_hit SET state = 'cleared', cleared_run = %s, cleared_at = %s,"
-            " told_at = CASE WHEN %s THEN %s ELSE told_at END, told_wake = CASE WHEN %s THEN NULL ELSE told_wake END"
-            " WHERE id = %s",
-            (run_id, now, cleared.quiet, now, cleared.quiet, cleared.hit.id),
+            " told_at = CASE WHEN %s THEN %s ELSE told_at END, told_wake = CASE WHEN %s THEN NULL ELSE told_wake END,"
+            " muted_until = CASE WHEN muted_until = %s THEN NULL ELSE muted_until END WHERE id = %s",
+            (run_id, now, cleared.quiet, now, cleared.quiet, UNTIL_CLEARED, cleared.hit.id),
         )
     if result.opened or result.changed:
         connection.execute("UPDATE hub.monitor SET last_hit_at = %s WHERE task_id = %s", (now, task.id))

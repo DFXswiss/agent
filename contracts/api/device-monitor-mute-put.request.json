@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-mute-put.request.json",
+  "title": "PUT /v1/device/tasks/{task}/monitor/mutes/{digest} request",
+  "description": "The outcome of an operation monitor.mute that this device executes (ADR-940 sections 4 and 8): the hit's digest is in the path (the device computed it from the key under the check's sealed salt); hours mutes it for that long (absent: until it clears), ack acknowledges it (no wake for a change). The hub changes the open hit of the digest, else the newest row of it (a mute is carried into a new opening).",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "hours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8760
+    },
+    "ack": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "operation_id",
+    "ack"
+  ],
+  "additionalProperties": false
+}

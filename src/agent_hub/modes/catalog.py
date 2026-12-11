@@ -77,21 +77,22 @@ CATALOG: tuple[Mapping[str, Any], ...] = (
             "summary": {
                 "de": (
                     "Ein Prüfskript der Aufgabe läuft nach dem Zeitplan des Hubs ohne Modell; nur ein neuer, geänderter"
-                    " oder behobener Treffer weckt die Sitzung. Bis zum Ausführungspaket nur in Testumgebungen."
+                    " oder behobener Treffer weckt die Sitzung."
                 ),
                 "en": (
                     "A check script of the task runs on the hub's schedule without a model; only a new, changed or"
-                    " cleared hit wakes the session. Test environments only until its execution package."
+                    " cleared hit wakes the session."
                 ),
             },
             "brief": "Working mode: monitor",
-            "operations": [],
+            # ADR-940 P2: the session's operations; the runs are the hub's (ADR-820), so no driver
+            "operations": ["monitor.set_check", "monitor.result", "monitor.mute", "monitor.configure"],
             "drivers": [],
             "settings": {"type": "object", "properties": {}, "additionalProperties": False},
             "needs": {"modes": [], "prerequisites": []},
             "accesses": [],
             "passes_on": False,
-            "test": True,
+            "test": False,
         }
     ),
 )

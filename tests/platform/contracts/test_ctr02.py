@@ -925,6 +925,11 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-940 section 8 (P2): the operations of a monitor's session, no dedupe
+    "monitor.set_check": ("path interpreter", "version size sha256", "", None),
+    "monitor.result": ("run_id", "run_id outcome error_code hits note", "", None),
+    "monitor.mute": ("key hours ack", "acked muted_until", "", None),
+    "monitor.configure": ("interval_s", "interval_s", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

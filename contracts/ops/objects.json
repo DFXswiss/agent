@@ -1996,6 +1996,18 @@
         },
         {
           "$ref": "#/$defs/result_web_request"
+        },
+        {
+          "$ref": "#/$defs/result_monitor_set_check"
+        },
+        {
+          "$ref": "#/$defs/result_monitor_result"
+        },
+        {
+          "$ref": "#/$defs/result_monitor_mute"
+        },
+        {
+          "$ref": "#/$defs/result_monitor_configure"
         }
       ],
       "description": "result of any operation type"
@@ -5046,6 +5058,232 @@
         "body_bytes",
         "truncated",
         "masked"
+      ],
+      "additionalProperties": false
+    },
+    "params_monitor_set_check": {
+      "type": "object",
+      "description": "monitor.set_check (ADR-940 section 2): the session publishes the check script of its monitor, a file of its workspace of at most 256 KiB; the device reads it, seals it with the monitor's key salt under the workgroup key and the hub stores it as the next version",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "the file's path relative to the session's workspace (no leading /, no .. segment), 1-1024 characters",
+          "pattern": "^[^/\u0000-\u001f\u007f\\\\][^\u0000-\u001f\u007f\\\\]{0,1023}$"
+        },
+        "interpreter": {
+          "type": "string",
+          "description": "the interpreter of the golden that runs the check (default python3)",
+          "enum": [
+            "python3",
+            "node",
+            "bash"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "result_monitor_set_check": {
+      "type": "object",
+      "description": "the version the hub stored, the size of the script and the SHA-256 of the sealed version (the hub's plaintext of it)",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 262144
+        },
+        "sha256": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        }
+      },
+      "required": [
+        "version",
+        "size",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "params_monitor_result": {
+      "type": "object",
+      "description": "monitor.result (ADR-940 section 8): a run of the session's own task, opened on the device",
+      "properties": {
+        "run_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "additionalProperties": false
+    },
+    "result_monitor_result": {
+      "type": "object",
+      "description": "the run's outcome and error code and the hits and the note of its sealed result as the check wrote them (a failed run may have none)",
+      "properties": {
+        "run_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "ordered",
+            "ok",
+            "error",
+            "timeout"
+          ]
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hits": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "the key of a hit as the check wrote it, 1-200 characters",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warn",
+                  "critical"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "description": "the text of a hit, 1-500 characters",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "data": {
+                "description": "the data of a hit as the check wrote it: any JSON value of at most 8 KiB in its canonical form (checked by the guest)"
+              }
+            },
+            "required": [
+              "key",
+              "severity",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "the note of the run, at most 500 characters",
+              "maxLength": 500
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "outcome",
+        "error_code",
+        "hits",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "params_monitor_mute": {
+      "type": "object",
+      "description": "monitor.mute (ADR-940 sections 4 and 8): mutes the hit of a key for hours (absent: until it clears), or acknowledges it (ack true: no wake for a change); the device turns the key into its digest",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "the key of a hit as the check wrote it, 1-200 characters",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8760
+        },
+        "ack": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "result_monitor_mute": {
+      "type": "object",
+      "description": "the hit's mute and acknowledgement after the operation (muted_until null: not muted)",
+      "properties": {
+        "acked": {
+          "type": "boolean"
+        },
+        "muted_until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "acked",
+        "muted_until"
+      ],
+      "additionalProperties": false
+    },
+    "params_monitor_configure": {
+      "type": "object",
+      "description": "monitor.configure (ADR-940 sections 3 and 8): the session sets its monitor's interval, never a brake",
+      "properties": {
+        "interval_s": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "interval_s"
+      ],
+      "additionalProperties": false
+    },
+    "result_monitor_configure": {
+      "type": "object",
+      "description": "the interval after the operation",
+      "properties": {
+        "interval_s": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "interval_s"
       ],
       "additionalProperties": false
     }

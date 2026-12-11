@@ -1071,6 +1071,28 @@
                   },
                   "ordered_at": {
                     "$ref": "../common.json#/$defs/time"
+                  },
+                  "last_ok_run_id": {
+                    "description": "the task's newest successful run, whose sealed state the run reads (null: none; ADR-940 P2)",
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "last_ok_at": {
+                    "description": "the hub's time of the report of the newest successful run, the run's input last_ok_at (null: none)",
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [

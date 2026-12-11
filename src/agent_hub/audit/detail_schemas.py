@@ -3227,4 +3227,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "read.monitors": {"properties": {}, "required": []},
     "read.task.monitor": {"properties": {}, "required": []},
+    "monitor.check_set": {
+        "properties": {
+            "version": [{"type": "integer", "minimum": 1}],
+            "size": [{"type": "integer", "minimum": 1, "maximum": 262144}],
+            "sha256": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+        },
+        "required": ["version", "size", "sha256"],
+    },
+    "monitor.mute": {
+        "properties": {
+            "digest": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],
+            "hours": [{"type": "integer", "minimum": 1, "maximum": 8760}, {"type": "null"}],
+            "ack": [{"type": "boolean"}],
+        },
+        "required": ["digest", "hours", "ack"],
+    },
+    "read.device.monitor.check": {"properties": {}, "required": []},
+    "read.device.monitor.run": {"properties": {}, "required": []},
 }

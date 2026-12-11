@@ -295,6 +295,30 @@
       "params": "ops/web.request.params.json",
       "result": "ops/web.request.result.json",
       "dedupe": false
+    },
+    {
+      "type": "monitor.set_check",
+      "params": "ops/monitor.set_check.params.json",
+      "result": "ops/monitor.set_check.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "monitor.result",
+      "params": "ops/monitor.result.params.json",
+      "result": "ops/monitor.result.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "monitor.mute",
+      "params": "ops/monitor.mute.params.json",
+      "result": "ops/monitor.mute.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "monitor.configure",
+      "params": "ops/monitor.configure.params.json",
+      "result": "ops/monitor.configure.result.json",
+      "dedupe": false
     }
   ]
 }

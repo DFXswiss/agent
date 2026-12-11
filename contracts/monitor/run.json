@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/monitor/run.json",
+  "title": "the contract of a run of a monitor's check",
+  "description": "ADR-940 section 2: what a check reads on stdin ($defs/input), what it may send on its socket AGENT_MONITOR_SOCKET ($defs/request, one JSON object per line; the answer $defs/answer) and what it prints on stdout ($defs/output). Anything else is an error of the run. The guest checks the bounds; data at most 8 KiB and state at most 256 KiB in their canonical JSON form.",
+  "$defs": {
+    "input": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "last_ok_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "description": "the state the previous successful run returned, null without one"
+        }
+      },
+      "required": [
+        "run_id",
+        "task_id",
+        "started_at",
+        "last_ok_at",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "request": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "dfx.debug"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_dfx_debug"
+            }
+          },
+          "required": [
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "loki.query"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_loki_query"
+            }
+          },
+          "required": [
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "answer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "result": {
+              "description": "the operation's result"
+            }
+          },
+          "required": [
+            "ok",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "code": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "ok",
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "hits": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "the key of a hit as the check wrote it, 1-200 characters",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warn",
+                  "critical"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "description": "the text of a hit, 1-500 characters",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "data": {
+                "description": "the data of a hit as the check wrote it: any JSON value of at most 8 KiB in its canonical form (checked by the guest)"
+              }
+            },
+            "required": [
+              "key",
+              "severity",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "state": {
+          "description": "what the next run reads as its input's state, at most 256 KiB"
+        },
+        "note": {
+          "type": "string",
+          "description": "the note of the run, at most 500 characters",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "hits"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

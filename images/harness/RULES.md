@@ -414,6 +414,17 @@ Operation types and parameter examples:
   SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
   `["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
   runs, and the key never enters the work VM. Reach production hosts only through the bastion and its rules.
+- `monitor.set_check` – publish the check of this task's monitor (section "Working mode: monitor"): a file of your
+  workspace of at most 256 KiB, run with `interpreter` `python3` (default), `node` or `bash`; the result names its
+  version:
+  `{"type": "monitor.set_check", "params": {"path": "monitor/check.py"}}`
+- `monitor.result` – the hits with their data and the note of a run of this task's monitor, its outcome and error:
+  `{"type": "monitor.result", "params": {"run_id": "0193002d-0000-7000-8000-0000000000d1"}}`
+- `monitor.mute` – mute the hit of a key for `hours` (without: until it clears), or acknowledge it with `"ack":
+  true` (no wake for a change), when the user asks for it:
+  `{"type": "monitor.mute", "params": {"key": "buy-147851", "hours": 24}}`
+- `monitor.configure` – set the interval of this task's monitor in seconds (at least 60):
+  `{"type": "monitor.configure", "params": {"interval_s": 300}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no

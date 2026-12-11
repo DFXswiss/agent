@@ -4381,6 +4381,104 @@
       "owner": "ADR-940"
     },
     {
+      "method": "PUT",
+      "path": "/v1/device/tasks/{task}/monitor/check",
+      "name": "device-monitor-check-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-monitor-check-put.request.json",
+      "response": "api/device-monitor-check-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/tasks/{task}/monitor/check/{version}",
+      "name": "device-monitor-check-get",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "version": "q_epoch"
+      },
+      "request_kind": "query",
+      "request": "api/device-monitor-check-get.request.json",
+      "response": "api/device-monitor-check-get.response.json",
+      "read_resource": "device.monitor.check",
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/tasks/{task}/monitor/runs/{run}/sealed",
+      "name": "device-monitor-run-sealed",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "run": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/device-monitor-run-sealed.request.json",
+      "response": "api/device-monitor-run-sealed.response.json",
+      "read_resource": "device.monitor.run",
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/tasks/{task}/monitor/mutes/{digest}",
+      "name": "device-monitor-mute-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "digest": "b64u_32"
+      },
+      "request_kind": "body",
+      "request": "api/device-monitor-mute-put.request.json",
+      "response": "api/device-monitor-mute-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/tasks/{task}/monitor/interval",
+      "name": "device-monitor-interval-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-monitor-interval-put.request.json",
+      "response": "api/device-monitor-interval-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
       "method": "GET",
       "path": "/v1/support/releases",
       "name": "support-releases",

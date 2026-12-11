@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/monitor.update.json",
   "title": "audit detail monitor.update",
-  "description": "detail of audit rows with action monitor.update: a person changed a monitor (PUT /v1/tasks/{task}/monitor; target the task; ADR-940 section 8): only the fields that changed, each with its new value. Metadata only; every value is flat.",
+  "description": "detail of audit rows with action monitor.update: a person changed a monitor (PUT /v1/tasks/{task}/monitor), or its session set the interval (monitor.configure, PUT /v1/device/tasks/{task}/monitor/interval); target the task; ADR-940 section 8: only the fields that changed, each with its new value. Metadata only; every value is flat.",
   "type": "object",
   "properties": {
     "interval_s": {

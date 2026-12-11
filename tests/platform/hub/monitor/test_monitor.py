@@ -55,7 +55,7 @@ def _checked(ops: Ops, task: str, version: int = 1) -> None:
 
 
 def _sweep(ops: Ops, now: datetime) -> int:
-    return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now))
+    return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=ops.hub.app.state.hub.config))
 
 
 def _section(ops: Ops, device: Any = None) -> dict[str, Any]:
@@ -226,6 +226,8 @@ def test_a_run_reported_ok_with_hits_wakes_the_session(ops: Ops, published: Memo
             "check_version": 1,
             "timeout_s": 30,
             "ordered_at": section["runs"][0]["ordered_at"],
+            "last_ok_run_id": None,
+            "last_ok_at": None,
         }
     ]
     assert _section(ops, ops.scene.other_device)["runs"] == []
