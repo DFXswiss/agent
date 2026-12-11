@@ -326,7 +326,7 @@ beste ist es, wenn der ci job nur läuft, wenn der pr auch über agent gestartet
 es gibt einen task, der task ist auf einen pr verknüpft, die ci läufe hängen dann an diesem pr“. Confirmed with it:
 
 - A push to develop/main after the merge belongs to the merged pull request and so to its task.
-- Scheduled runs and deploys run under a fixed task per repository (e.g. "CI DFXswiss/api") in the repository's
+- Scheduled runs and deploys run under a fixed task per repository (e.g. "CI <repository>") in the repository's
   workgroup.
 - A pull request a person opens directly on GitHub does not run on agent.dfx.swiss. **Extended 2026-12-06** (§18.2):
   the release pull request a release rule of the repository names (the repository's own branch, exactly a configured
