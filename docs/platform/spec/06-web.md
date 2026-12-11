@@ -1755,6 +1755,21 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   view shows the same for any pasted address, also of a pull request without a link, and says when no task or session
   of this workgroup worked on it (the tool's `pr show` reads every workgroup the person may read), or that the hub does
   not record it yet (every read answered `404`).
+- **Auto-merge** (ADR-695 §10, `ui/pulls/AutoMerge.tsx`, `core/pulls/autoMerge.ts`): a row whose link carries the
+  hub's `auto_merge` (`pr_link_auto_merge`; a hub before it sends none, a malformed one refuses the row) shows the line
+  "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
+  stopped) or, without one, the setting (on, off, as the task), the reason of the closed list
+  `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
+  "protected path, a person merges it", "the A38 guard is not green") and the refused attempts of the head. The line
+  is left out for a link that only follows its task (`inherit`) while the hub has it not in effect and gives no state.
+  Writers of the workgroup get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,
+  off or as the task (the working mode `auto_merge`), the optional extra conditions (GitHub approvals of the head 0-10,
+  at most 20 named checks one per line, a quiet time after the last push of 0-1440 minutes; an out-of-range field is
+  named and nothing is sent), and the sentence that the platform never merges into staging or main nor a change of a
+  protected path. "Save" sends `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge {setting, conditions}` and
+  the row shows the hub's answer; a refusal is shown in words. The browser computes neither `effective` nor the state
+  (E-58); the agent tool's `pr auto-merge` and `pr show` set and show the same. The working mode itself is chosen in
+  the task form's field "Working modes" like every mode of the catalogue (never preselected).
 - **Feedback.** "Conflicts fixed, branch updated (merge commit …)" once the task's verified operation events hold a
   succeeded `github.push` to the pull request's head branch of a commit made by `github.commit` with `merge: true`
   (`core/pulls/fixed.ts`); the state is then read again until it shows the merge commit as head.
@@ -2933,6 +2948,19 @@ of them (`14-community.md` §4.2).
   paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`; `web/src/core/wg-settings/productionLogs.ts`). The
   answer also carries who released the workgroup and each query's time range, limit and direction; the agent tool
   shows them with `agent-platform wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`.
+
+### 12.8c Auto-merge of a workgroup (ADR-695 §10)
+
+- **Workgroup settings, section "Auto-merge"** (readers of the workgroup; the switch and the account only for admins
+  of the organization; `ui/screens/wg-settings/AutoMergeSection.tsx`, `core/wg-settings/autoMerge.ts`): whether the
+  platform may merge pull requests of the workgroup and since when, a warning while it is on without a merge account
+  (nothing merges then), "Switch auto-merge on/off", and the merge account - a select of the company accounts the hub
+  lists for the workgroup (`choices`, as for the default GitHub identity), "No merge account", and an account the hub
+  names but does not offer here shown as such. `GET /v1/workgroups/{wg}/auto-merge` reads `{enabled, identity_id,
+  set_by, set_at}`; every change sends both values with `PUT /v1/workgroups/{wg}/auto-merge {enabled, identity_id}` and
+  shows the answer; a refusal is shown in words. Readers see the state and the account's name without a control. The
+  agent tool shows and sets the same with `agent-platform wg auto-merge --wg <id> [--on|--off] [--identity <id> |
+  --no-identity]`.
 
 ### 12.9 UI health (early warning, ADR-086 §5)
 
