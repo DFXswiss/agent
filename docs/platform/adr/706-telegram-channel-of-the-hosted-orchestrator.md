@@ -328,7 +328,9 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   ADR-835 for files and voice messages (files are not accepted yet, the voice message is too large, too long, could
   not be transcribed, or could not be fetched from Telegram);
   the orchestrator is not running – open the Orchestrator page (for an ended
-  orchestrator; the bridge never restarts it and never pairs it); the end-to-end notice; the message may not have
+  orchestrator; the bridge never restarts it and never pairs it); the orchestrator is not connected yet, so the
+  message was not passed on – open the Orchestrator page once to connect it and send the message again (for a running
+  or paused session nobody connected, §4, amendment of 2026-12-11); the end-to-end notice; the message may not have
   arrived (the only text once a hand-over of the update had an unknown outcome, §4); the message was not delivered –
   send it again later; some answers could not be delivered and are in the
   web (§5); the link failed - request a new code (to the sender of the right code when the record could not be
@@ -510,7 +512,9 @@ inventory of pull request #907). This section takes over the parts that need no 
 - **`/help` and `/status`** of a linked account, alone (`/help@<bot>` only for the record's username, as `/start`): a
   fixed text in English and German, never a prompt; `/status` names the state of the orchestrator's session as the
   serving device holds it - working on a turn, waiting for a message, paused (a message wakes it when it can be resumed), starting, or
-  not running (the fixed text of §6). With more text, or addressed to another bot, they are prompts like any text.
+  not running (the fixed text of §6); for a paused or running session without an orchestrator row on the device it
+  asks the hub once and answers the not-connected text of §6 when nobody connected its orchestrator (§4, amendment of
+  2026-12-11). With more text, or addressed to another bot, they are prompts like any text.
   Strangers stay refused silently (§6).
 - **Receipt** (nanobot's `react_emoji`): a prompt or voice message, and since ADR-908 a picture or a file, the
   orchestrator took (`accepted`) gets the reaction

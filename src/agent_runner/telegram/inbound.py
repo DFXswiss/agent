@@ -1230,7 +1230,7 @@ def _early(verdict: Verdict) -> str | None:
 
 
 async def _status(item: _Item) -> str:
-    """The text of `/status`: the state of the orchestrator's session as this device holds it (no hub request) - not
+    """The text of `/status`: the state of the orchestrator's session as this device holds it - not
     running (ended, unknown here, or its orchestrator revoked), working on a turn, waiting for a message, paused (a
     message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or starting. A
     paused or running session without a `runner.orchestrator` row whose orchestrator the hub names as not connected

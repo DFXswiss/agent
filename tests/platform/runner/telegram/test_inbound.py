@@ -826,8 +826,9 @@ def test_a_device_without_its_sync_runtime_keeps_the_text(store_dsn: str, monkey
 
 
 def test_a_suspended_session_whose_connection_runs_is_woken(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A paused session without a row whose connection the hub names on its way (a live pairing kept across the pause)
-    is resumed as before and the text kept."""
+    """A paused session without a row whose connection the hub names on its way is resumed as before and the text
+    kept. The hub's rules hardly produce this answer for a paused session (a suspend ends an open pairing and
+    `requested` needs a running one); the test pins that the runner follows the hub's answer, not a guess of its own."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, claimed=False, state="suspended")
