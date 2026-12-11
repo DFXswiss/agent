@@ -233,7 +233,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   item (`params_invalid`). Right before the job starts the VM's helper must place items (helper version 6, else
   `unavailable`) and the runner asks the hub for each item with the tool `work_env` or `vm_file` (`agent_runner.
   vaultuse.vm`); a refusal is the tool error `forbidden` (with the hub's reason and the owner's remedy), `not_found`,
-  `params_invalid` (a kind that cannot be placed, a NUL in an environment value) or `unavailable` (the hub not
+  `params_invalid` (a NUL in an environment value; a kind that cannot be placed is the hub's refusal `kind`) or `unavailable` (the hub not
   reached), and nothing starts. Every value is masked in the job's output by the helper (§5), so `output`, the
   `workvm.run` records and the run's log never hold it. On a platform device the hub refuses the runner the item
   (rule E-62) until the central executor seals items to the VM's boot key (ADR-538 P7); on a device of an organization
@@ -842,8 +842,9 @@ workspace; bring files changed in the work VM back with `workvm_sync from_vm` fi
 VM without asking. Further: the session never executes anything in its own sandbox; for everything that needs execution it has a
 work VM – request it with `workvm.request`, then use the `workvm_*` tools; root, internet, installing, services,
 browser are allowed there without asking; it must never say it cannot execute something; results come back with
-`workvm_sync from_vm` and leave through the GitHub operations; the VM holds no platform credentials; what the
-session puts there itself is its own business (addendum 1).
+`workvm_sync from_vm` and leave through the GitHub operations; the VM holds no platform credentials - the one
+exception are the vault items the owner released for that task, which a job or test run names (`vault`, ADR-904
+decision 3, §3), placed for that job only; what the session puts there itself is its own business (addendum 1).
 
 ## 10. Web (agent-core)
 - Operation cards and i18n for `workvm.request` and `workvm.release` (stage a).

@@ -599,6 +599,17 @@ def test_a_release_into_the_vms_needs_the_owner_alone(desk: Desk) -> None:
     shared = _stored(writer, _record(writer, "wg", own.wg))
     assert _vm(writer, shared, task).status_code == 200
     assert _use(desk, own.device, shared, session, "work_env").status_code == 200
+    # the hub decides which kinds a VM may take (rule E-71): an SSH key or a one-time-code seed never, though released
+    kind = (403, {"error": "forbidden", "detail": {"reason": "kind"}})
+    for unplaceable in ("ssh_key", "totp", "certificate", "mailbox"):
+        other = _stored(writer, _record(writer, "wg", own.wg, kind=unplaceable))
+        assert _vm(writer, other, task).status_code == 200
+        assert _refused(_use(desk, own.device, other, session, "vm_file")) == kind
+        assert _use(desk, own.device, other, session, "web_request").status_code == 200
+    for placeable in ("api_key", "secure_note"):
+        other = _stored(writer, _record(writer, "wg", own.wg, kind=placeable))
+        assert _vm(writer, other, task).status_code == 200
+        assert _use(desk, own.device, other, session, "test_env").status_code == 200
     _support_writes(desk, own)
     assert _refused(_use(desk, own.device, shared, session, "work_env")) == VM_REFUSED
     assert _use(desk, own.device, shared, session).status_code == 200  # a web request is no VM

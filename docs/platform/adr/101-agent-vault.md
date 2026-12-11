@@ -187,7 +187,7 @@ rejected for every other item.
   1 to 16 items `{item, name, as}` (`contracts/common.json#/$defs/vault_vm_items`): `as` `env` (default) puts the value
   into the variable `name`, `file` writes it into a file whose path is in `name`. Kinds and the value placed: `api_key`
   its key, `login` its password, `secure_note` its text (for a credential file such as a cloud provider's key file);
-  every other kind is refused (`params_invalid`) - an SSH key is forwarded in S1d, never placed, and a one-time-code
+  the hub refuses every other kind for a VM tool (reason `kind`, `store.VM_KINDS`; the device decides no kind) - an SSH key is forwarded in S1d, never placed, and a one-time-code
   seed never leaves the hub. The formal checks (names distinct and not also in `env`) come before any VM is used; a
   `workvm_exec` with `target: "mac"` is refused (`params_invalid`): a dedicated Mac has no helper that masks.
 - **Where and how it is placed.** The job helper of the VM (`workvm-job`, helper version 6, 13-work-vm.md section 5)

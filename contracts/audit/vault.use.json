@@ -17,7 +17,8 @@
         "task",
         "tool",
         "owner",
-        "vm"
+        "vm",
+        "kind"
       ]
     }
   },

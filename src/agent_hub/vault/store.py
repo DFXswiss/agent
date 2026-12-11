@@ -51,7 +51,8 @@ otherwise, like an unknown item, `404 not_found` - and `refusal` finds nothing: 
 of the owner's private organization - private, created by the owner, no other user a member - in which the owner is
 the only member with write access and that has no active write release to support - checked again at each use,
 ADR-904 decision 13) or `vm` (a tool of `VM_TOOLS` without a release of the item for the task that has not ended, set by
-the task's owner, while the task's workgroup is still one where the owner alone writes).
+the task's owner, while the task's workgroup is still one where the owner alone writes) or `kind` (a tool of `VM_TOOLS`
+for a kind outside `VM_KINDS`).
 Every use is audited as `vault.use` with the tool and, for a refusal, its reason - never content.
 """
 
@@ -92,7 +93,10 @@ TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env"
 plain value as a file in either (S1c). Their operations ask `use` at each use."""
 VM_TOOLS = ("test_env", "work_env", "vm_file")
 """The tools that put an item into a work or test VM: only with the owner's release for the task (`set_vm`)."""
-REASONS = ("revoked", "expired", "workgroup", "task", "tool", "owner", "vm")
+VM_KINDS = ("api_key", "login", "secure_note")
+"""The kinds a VM tool may place (their key, password or text); an SSH key is forwarded, never placed, and a one-time
+code seed, a certificate or a mailbox never reach a VM (ADR-101 section S1c): reason `kind`."""
+REASONS = ("revoked", "expired", "workgroup", "task", "tool", "owner", "vm", "kind")
 MAX_POLICY_WGS = 50
 MAX_POLICY_TASKS = 100
 MAX_VM_MINUTES = 480
@@ -618,7 +622,8 @@ def refusal(connection: Connection, item: Item, task: Task, tool: str, now: date
     one of the owner's private organization - private, created by the owner, no other user a member - in which the
     owner is the only member with write access now (`owner_only`, ADR-904 decision 13). A tool of `VM_TOOLS` needs the
     item's release for the task (`vm`, ADR-904 decision 3): it names the task, has not ended, was set by the task's
-    owner, and the task's workgroup is still one where the owner alone writes."""
+    owner, and the task's workgroup is still one where the owner alone writes; and only for a kind of `VM_KINDS`
+    (`kind`)."""
     policy = item.policy
     checks: tuple[Callable[[], bool], ...] = (
         lambda: item.revoked_at is not None,
@@ -638,6 +643,7 @@ def refusal(connection: Connection, item: Item, task: Task, tool: str, now: date
                 or not owner_only(connection, task.wg_id, task.owner_id)
             )
         ),
+        lambda: tool in VM_TOOLS and item.kind not in VM_KINDS,
     )
     return next((reason for reason, check in zip(REASONS, checks, strict=True) if check()), None)
 

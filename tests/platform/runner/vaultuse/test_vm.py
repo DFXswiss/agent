@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from agent_runner.operations.extensions import CheckFailed
-from agent_runner.vaultuse import vm
+from agent_runner.vaultuse import item, vm
 from tests.platform.runner.credentials.kit import Env, kit_env, pid
 
 from .kit import KEY, PASSWORD, api_key_body, login_body, record, serve_use, store_key, use_answer, world_with_agent
@@ -96,12 +96,15 @@ def test_the_missing_release_names_the_command_of_the_owner() -> None:
     assert "nothing was placed" in vm.WORDS.central
 
 
-def test_a_kind_that_cannot_be_placed_is_refused_before_it_is_opened(store_dsn: str) -> None:
+def test_the_device_decides_no_kind_and_opens_none_without_a_value(store_dsn: str) -> None:
+    """The hub refuses a kind a VM cannot take (reason `kind`, its sentence above); should a hub answer one all the
+    same, the record of a kind without a field to place does not open on the device - nothing is placed."""
+
     async def run_it(env: Env) -> None:
         found = record({"name": "ssh", "fields": {"private_key": "x"}}, kind="ssh_key", item_id=FIRST)
         serve_use(env.hub, [(200, use_answer(found))])
         refused = await _refused(env, [{"item": FIRST, "name": "KEY"}])
-        assert (refused.code, refused.message) == ("params_invalid", vm.WORDS.kind.format(kind="ssh_key"))
+        assert (refused.code, refused.message) == ("not_found", item.UNUSABLE)
 
     run(store_dsn, run_it)
 
@@ -132,12 +135,17 @@ def test_the_precheck_asks_the_hub_for_each_item_and_opens_none(store_dsn: str) 
             (FIRST, {"session_id": SESSION, "tool": "test_env"}),
             (SECOND, {"session_id": SESSION, "tool": "vm_file"}),
         ]
-        # a kind that cannot be placed, and the hub's refusal with its reason
-        ssh = record({"name": "ssh", "fields": {"private_key": "x"}}, kind="ssh_key", item_id=THIRD)
-        serve_use(env.hub, [(200, use_answer(ssh)), (403, {"error": "forbidden", "detail": {"reason": "vm"}})])
+        # the hub's refusals with their reasons: a kind a VM cannot take, no release
+        serve_use(
+            env.hub,
+            [
+                (403, {"error": "forbidden", "detail": {"reason": "kind"}}),
+                (403, {"error": "forbidden", "detail": {"reason": "vm"}}),
+            ],
+        )
         with pytest.raises(CheckFailed) as kind:
             await vm.precheck(env.context, SESSION, [{"item": THIRD, "name": "KEY"}], vm.TEST_ENV)
-        assert (kind.value.code, kind.value.message) == ("params_invalid", vm.WORDS.kind.format(kind="ssh_key"))
+        assert (kind.value.code, kind.value.message) == ("rights_denied", vm.WORDS.reasons["kind"])
         with pytest.raises(CheckFailed) as refused:
             await vm.precheck(env.context, SESSION, [{"item": FIRST, "name": "TOKEN"}], vm.TEST_ENV)
         assert (refused.value.code, refused.value.message) == ("rights_denied", vm.WORDS.reasons["vm"])

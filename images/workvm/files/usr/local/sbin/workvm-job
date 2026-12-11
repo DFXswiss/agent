@@ -87,7 +87,9 @@ to mask, which the supervisor reads and removes before the command starts, and o
 which the supervisor removes when the command ends (also when it cannot start). A `start` whose unit cannot be
 started removes the items at once and records the job `killed` (`not_started`) before it fails; every `start` removes
 what a job left whose supervisor ended without its cleanup or never started (`sweep_vault`: no state file, older than
-`START_GRACE_MS`, its unit not active). The supervisor masks every value in the job's output before
+`START_GRACE_MS` by the creation time in its spec, which `start` writes before the items, its unit not active). A
+supervisor that finds the items of its job gone never runs the command without them: the job ends `killed` with
+reason `vault_missing` and its note. The supervisor masks every value in the job's output before
 it is written (`Masker`): the value as it is, Base64, URL-encoded and JSON-escaped, each occurrence replaced by
 `[hidden]` - also one split across two reads, because the bytes that may begin a value are held back until the next
 read decides; at the end a held part of at least `MASK_MIN_PARTIAL` bytes is written as `[hidden]` as well. So the
@@ -164,6 +166,7 @@ REASONS = {
     "supervisor_lost": "the job's supervisor ended without a result (the VM was restarted or the job's unit was "
     "killed); processes of the job may have ended with it",
     "not_started": "the job did not start",
+    "vault_missing": "the job's vault items were gone before its command started, so it did not run; start it again",
 }
 JOB_SLICE = "workvm-jobs.slice"
 JOB_NICE = 10
@@ -451,9 +454,10 @@ def sweep_vault() -> None:
 
 
 def never_ran(directory: str) -> bool:
-    """A job without a state file that is older than `START_GRACE_MS` and whose unit does not run."""
+    """A job without a state file that is older than `START_GRACE_MS` and whose unit does not run. Without a creation
+    time in its spec (no spec yet) the job counts as within the grace: `start` writes the spec before the items."""
     created = read_json(os.path.join(directory, "spec.json")).get("created_at")
-    old = not isinstance(created, int) or now_ms() - created >= START_GRACE_MS
+    old = isinstance(created, int) and now_ms() - created >= START_GRACE_MS
     return old and not unit_active(os.path.basename(directory))
 
 
@@ -545,8 +549,12 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
     try:
         if vault:
             spec["vault"] = [{"name": entry["name"], "as": entry["as"]} for entry in vault]
+        # the spec (names and forms, never a value) comes first: a concurrent `start` sweeps a job's items only by
+        # its spec's age, so a job about to start is never swept
+        write_json(os.path.join(directory, "spec.json"), spec)
+        if vault:
             place_vault(job_id, vault)
-        start_unit(job_id, directory, spec, spec_stdin)
+        start_unit(job_id, directory, spec_stdin)
     except (OSError, subprocess.CalledProcessError):
         # nothing runs the job: its items go at once, and its end is recorded, so no reader waits for it
         clear_vault(job_id)
@@ -556,9 +564,8 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
     print(json.dumps({"job_id": job_id, "state": "running"}))
 
 
-def start_unit(job_id: str, directory: str, spec: dict, stdin: object) -> None:
-    """Write the job's files and start its supervisor as a transient unit (`_run`)."""
-    write_json(os.path.join(directory, "spec.json"), spec)
+def start_unit(job_id: str, directory: str, stdin: object) -> None:
+    """Write the job's output and stdin files and start its supervisor as a transient unit (`_run`)."""
     open(os.path.join(directory, "output"), "wb").close()
     if isinstance(stdin, str):
         with open(os.path.join(directory, "stdin"), "w", encoding="utf-8") as handle:
@@ -611,6 +618,12 @@ def cmd_run(job_id: str) -> None:
     spec = read_json(os.path.join(directory, "spec.json"))
     started = now_ms()
     secrets = take_secrets(job_id) if spec.get("vault") else {}
+    if spec.get("vault") and not secrets:  # its items are gone: never run the command without them
+        clear_vault(job_id)
+        note(directory, "vault_missing")
+        final = {"state": "killed", "exit_code": None, "started_at": started, "ended_at": now_ms()}
+        write_json(os.path.join(directory, "state.json"), {**final, "reason": "vault_missing"})
+        return
     env = {**job_env(), **spec.get("env", {}), **secrets.get("env", {})}
     masker = Masker(secrets.get("mask") or []) if spec.get("vault") else None
     cwd = spec.get("cwd") or "/workspace"

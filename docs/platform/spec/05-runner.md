@@ -3565,7 +3565,8 @@ use route of §12.3b (`vaultuse.item`, with the sentences of the VMs, `vm.WORDS`
 the owner's release of the item for this task (reason `vm`).
 - **Checks**: the names distinct and none also in `env` (`params_invalid`, before any VM is used); `target: "mac"`
   takes no item (`params_invalid`, `mac.manager.NO_VAULT`). Kinds: `api_key` (its key), `login` (its password),
-  `secure_note` (its text); another kind is `params_invalid` before it is opened; a NUL in a value placed as an
+  `secure_note` (its text); the hub refuses another kind for a VM tool (reason `kind`; the device decides no kind and
+  only carries the hub's answer out, `vm.VALUE`); a NUL in a value placed as an
   environment variable `params_invalid`.
 - **When**: `workvm_exec` right before its job starts, after the VM's helper answered `version` with at least
   `jobs.VAULT_HELPER` (6; else the tool error `unavailable` with `manager.OLD_HELPER`); `test.run` asks the hub

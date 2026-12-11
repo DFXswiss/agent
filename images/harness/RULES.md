@@ -124,7 +124,9 @@ starting services and containers are allowed there without asking.
    GitHub operations (`github.commit` and the others below).
 6. Release it with type `workvm.release` when you no longer need it.
 
-The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility.
+The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility. The only
+exception to the first sentence are the agent vault items the owner released for this task, which you name in
+`workvm_exec` or `test.run` (`vault`, below): each reaches only that job.
 
 ## A dedicated Mac
 

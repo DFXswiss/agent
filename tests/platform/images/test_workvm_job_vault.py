@@ -209,7 +209,7 @@ def test_start_sweeps_the_items_of_a_job_whose_supervisor_never_ran(
         "j-00000000e040": now - job.START_GRACE_MS - 1,  # old, inactive: swept
         "j-00000000e041": now,  # within the grace: kept
         "j-00000000e042": now - job.START_GRACE_MS - 1,  # old, its unit runs: kept
-        "j-00000000e043": None,  # no time in its spec: swept
+        "j-00000000e043": None,  # no time in its spec (a start writes it before the items): within the grace, kept
     }
     for name, created in cases.items():
         (root / name).mkdir(parents=True)
@@ -218,7 +218,44 @@ def test_start_sweeps_the_items_of_a_job_whose_supervisor_never_ran(
         (Path(job.ROOT) / name / "spec.json").write_text(json.dumps(spec))
     start(job, monkeypatch, "j-00000000e044", "true", [])
     capsys.readouterr()
-    assert sorted(path.name for path in root.iterdir()) == ["j-00000000e041", "j-00000000e042"]
+    assert sorted(path.name for path in root.iterdir()) == ["j-00000000e041", "j-00000000e042", "j-00000000e043"]
+
+
+def test_a_concurrent_start_never_sweeps_a_job_about_to_start(
+    job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`start` writes the spec (names and forms, no value) before the items, so a sweep of another `start` that runs
+    between the two sees a young job and keeps its items."""
+    monkeypatch.setattr(job, "unit_active", lambda _name: False)
+    placing = job.place_vault
+    seen: list[dict[str, Any]] = []
+
+    def place(job_id: str, items: list[dict[str, str]]) -> None:
+        seen.append(json.loads((Path(job.ROOT) / job_id / "spec.json").read_text()))
+        placing(job_id, items)
+        job.sweep_vault()  # another start sweeps right now
+
+    monkeypatch.setattr(job, "place_vault", place)
+    start(job, monkeypatch, "j-00000000e045", "true", [{"name": "T", "value": TOKEN, "as": "file"}])
+    capsys.readouterr()
+    assert seen[0]["vault"] == [{"name": "T", "as": "file"}]
+    assert TOKEN not in json.dumps(seen)
+    assert (Path(job.VAULT_ROOT) / "j-00000000e045" / "T").read_text() == TOKEN
+
+
+def test_a_supervisor_whose_items_are_gone_never_runs_the_command(
+    job: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    started: list[Any] = []
+    directory = start(job, monkeypatch, "j-00000000e046", "echo ran", [{"name": "T", "value": TOKEN, "as": "env"}])
+    capsys.readouterr()
+    job.clear_vault("j-00000000e046")  # swept or removed before the supervisor ran
+    monkeypatch.setattr(job.subprocess, "Popen", lambda *args, **kwargs: started.append(args))
+    job.cmd_run("j-00000000e046")
+    assert started == []
+    final = json.loads((directory / "state.json").read_text())
+    assert (final["state"], final["exit_code"], final["reason"]) == ("killed", None, "vault_missing")
+    assert (directory / "output").read_bytes() == f"[workvm-job] {job.REASONS['vault_missing']}\n".encode()
 
 
 def test_without_the_tmpfs_directory_nothing_is_swept(job: Any) -> None:

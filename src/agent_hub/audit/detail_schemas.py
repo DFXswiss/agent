@@ -2996,7 +2996,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "enum": ["browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file"],
                 }
             ],
-            "reason": [{"type": "string", "enum": ["revoked", "expired", "workgroup", "task", "tool", "owner", "vm"]}],
+            "reason": [
+                {"type": "string", "enum": ["revoked", "expired", "workgroup", "task", "tool", "owner", "vm", "kind"]}
+            ],
         },
         "required": ["tool"],
     },

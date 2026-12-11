@@ -11,13 +11,13 @@ hold it.
 For each item the device that starts the job asks the hub for the item for the session and the tool - `work_env` (a
 job's environment), `test_env` (a test run's environment) or `vm_file` (a file in either) - and the hub decides
 (rule E-71): the item's policy, and the owner's release of the item for exactly this task, at most 8 hours, in a
-workgroup where the owner is the only writer (reason `vm`, `agent_hub.vault.store.set_vm`). The value placed is the
-kind's secret (`VALUE`): an `api_key` its key, a `login` its password, a `secure_note` its text; any other kind is
-refused before anything is opened. A refusal stops the job before it starts - nothing is placed - with the reason and
-the owner's remedy (`WORDS`).
+workgroup where the owner is the only writer (reason `vm`, `agent_hub.vault.store.set_vm`), and the kinds a VM tool may
+place (reason `kind`, `store.VM_KINDS`). The device only carries the hub's answer out: the value placed is the field of
+the kind (`VALUE`): an `api_key`'s key, a `login`'s password, a `secure_note`'s text. A refusal stops the job before it
+starts - nothing is placed - with the reason and the owner's remedy (`WORDS`).
 
-- `check(entries, env)`: the formal checks before any VM is used - the names distinct and none also given in `env`
-  (`params_invalid`).
+- `check(entries, env)`: the formal checks before any VM is used (format) - the names distinct and none also given in
+  `env` (`params_invalid`).
 - `precheck(context, session_id, entries, env_tool)`: each item asked, nothing opened - a test run's refusal before any
   VM is used.
 - `place(context, session_id, entries, env_tool)`: each item asked, opened (`item.use`) and turned into a `Placed` for
@@ -41,6 +41,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_runner.crypto import vault as vault_format
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse import item
 
@@ -49,8 +50,10 @@ TEST_ENV = "test_env"
 FILE_TOOL = "vm_file"
 """The tools of the item's policy (`agent_hub.vault.store.VM_TOOLS`)."""
 VALUE: Mapping[str, str] = {"api_key": "key", "login": "password", "secure_note": "text"}
-"""The field of each kind whose value is placed."""
-KINDS = frozenset(VALUE)
+"""The field of each kind the hub lets a VM tool use (`store.VM_KINDS`) whose value is placed."""
+ANY_KIND = frozenset(vault_format.KINDS)
+"""The runner decides no kind (rule E-71): the hub refuses another kind for a VM tool (reason `kind`), and a record
+of a kind without a field to place does not open (`item.FIELDS`, `not_found`)."""
 REMEDY = " The owner releases it with agent-platform vault vm --id <item> --task <task>."
 WORDS = item.Words(
     reasons={
@@ -75,6 +78,10 @@ WORDS = item.Words(
         "vm": (
             "The owner has not released this vault item into the VMs of this task, the release ended (at most 8"
             " hours), or the task's workgroup has another writer now (ADR-904 decision 3); nothing was placed." + REMEDY
+        ),
+        "kind": (
+            "A vault item of this kind cannot be placed in a VM; nothing was placed. Use an item of kind api_key, login"
+            " or secure_note (an SSH key is forwarded, never placed)."
         ),
     },
     central=(
@@ -116,15 +123,12 @@ def check(entries: Sequence[Mapping[str, Any]], env: Sequence[Mapping[str, Any]]
 
 async def precheck(context: Any, session_id: str, entries: Sequence[Mapping[str, Any]], env_tool: str) -> None:
     """Ask the hub for each item of a job with the tool of its form, without opening any (a test run before its VM is
-    obtained): a refusal or a kind that cannot be placed is `CheckFailed` with the reason. The hub asks again when
-    the items are opened right before the job starts (`place`)."""
+    obtained): a refusal of the hub is `CheckFailed` with the reason. The hub decides again when the items are opened
+    right before the job starts (`place`)."""
     for entry in entries:
         tool = FILE_TOOL if str(entry.get("as", "env")) == "file" else env_tool
         answer = await item.ask(context, session_id, str(entry["item"]), tool, WORDS)
-        kind = answer.get("kind")
         answer.clear()
-        if kind not in KINDS:
-            raise CheckFailed("params_invalid", message=WORDS.kind.format(kind=kind))
 
 
 async def place(context: Any, session_id: str, entries: Sequence[Mapping[str, Any]], env_tool: str) -> list[Placed]:
@@ -133,7 +137,7 @@ async def place(context: Any, session_id: str, entries: Sequence[Mapping[str, An
     for entry in entries:
         form = str(entry.get("as", "env"))
         tool = FILE_TOOL if form == "file" else env_tool
-        found = await item.use(context, session_id, str(entry["item"]), tool, KINDS, words=WORDS)
+        found = await item.use(context, session_id, str(entry["item"]), tool, ANY_KIND, words=WORDS)
         value = found.fields[VALUE[found.kind]]
         if form == "env" and "\x00" in value:
             raise CheckFailed("params_invalid", message=NUL.format(name=entry["name"]))
