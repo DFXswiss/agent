@@ -4116,29 +4116,48 @@ RELEASE_SOURCE_RULE = (
 OLD_BRANCH_RULE = (
     "A branch created before this rule carries the old workflow files until it takes `develop`. The `pull_request` "
     "runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run at all) use "
-    "the workflow files of the pull request's merge commit, which carries `develop`'s new ones, so a pull request of "
-    "such a branch into `develop` starts nothing on its events, and its pull request starts no run of the required "
-    "check `check` until the branch takes `develop` and gets a Review 1 comment for the new head. Check runs belong "
-    "to the commit, not to the pull request: only a run dispatched by the gate or started by a person for that head "
-    "counts. The cancellers of its close run as well, from the merge commit. Only a push to such a "
-    "branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none, and the "
-    "gate skips the branch's old light workflows, which declare no input `head`, with the notice \"take develop "
-    'once, then Review 1 for the new head". Remedy: merge `develop` into the branch, so its next head follows this '
-    "rule, and post a Review 1 comment for that head; nobody dispatches the branch's old light workflows by hand, "
-    "which run without the head check."
+    "the workflow files of the merge commit GitHub computed for the pull request, not those of the tip of `develop`. "
+    "That merge commit can still hold the old workflow files for a while after this rule reached `develop`, so an "
+    "event of such a pull request into `develop` can start the old workflows on a runner, without the gate, until "
+    "GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in). Once the merge commit "
+    "carries `develop`'s new files, an event of such a pull request starts none of them, and its pull request starts "
+    "no run of the required check `check` until the branch takes `develop` and gets a Review 1 comment for the new "
+    "head. Check runs belong to the commit, not to the pull request: only a run dispatched by the gate or started by a "
+    "person for that head counts. The cancellers of its close run as well, from the merge commit, once it carries the "
+    "new files. Only a push to such a branch fires no canceller, since a push runs the workflow files of the pushed "
+    "commit, which has none, and the gate skips the branch's old light workflows, which declare no input `head`, with "
+    'the notice "take develop once, then Review 1 for the new head". Remedy: take `develop` in once - merge it into '
+    "the branch - so its next head and the merge commit GitHub computes for it follow this rule, and post a Review 1 "
+    "comment for that head; nobody dispatches the branch's old light workflows by hand, which run without the head "
+    "check."
 )
 """Review 1 of #902: a pull request's runs use its merge commit's workflow files, so an old branch's pull request into
-develop starts nothing and its required check is missing, not skipped; only its pushes fire no canceller."""
+develop starts nothing once that merge commit carries the new files and its required check is missing, not skipped;
+only its pushes fire no canceller. Follow-up of #902: GitHub recomputes the merge commit only later (a push to the
+branch, or develop taken in), so a stale one still runs the old workflows: agent#907 got a run of `a38 pr event` on
+`ready_for_review` after #902 was merged (run 48672551570)."""
 GUARD_OLD_BRANCH_RULE = (
     "A branch created before this rule carries the old workflow files until it takes the default branch. The "
     "`pull_request` runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run "
-    "at all) use the workflow files of the pull request's merge commit, which carries the default branch's new ones, "
-    "so a pull request of such a branch starts nothing on its events, and its pull request starts no run of its "
-    "required light check until the branch takes the default branch and gets a Review 1 comment for the new head. "
-    "Check runs belong to the commit, not to the pull request: only a run dispatched by the gate or started by a "
-    "person for that head counts. The cancellers of its close run as well, from the merge commit. Only a push to "
-    "such a branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none."
+    "at all) use the workflow files of the merge commit GitHub computed for the pull request, not those of the tip of "
+    "the default branch. That merge commit can still hold the old workflow files for a while after this rule reached "
+    "the default branch, so an event of such a pull request can start the old workflows on a runner, without the "
+    "gate, until GitHub recomputes the merge commit (a new push to the branch, or the default branch taken in). Once "
+    "the merge commit carries the default branch's new files, an event of such a pull request starts none of them, "
+    "and its pull request starts no run of its required light check until the branch takes the default branch and "
+    "gets a Review 1 comment for the new head. Check runs belong to the commit, not to the pull request: only a run "
+    "dispatched by the gate or started by a person for that head counts. The cancellers of its close run as well, "
+    "from the merge commit, once it carries the new files. Only a push to such a branch fires no canceller, since a "
+    "push runs the workflow files of the pushed commit, which has none. Remedy: take the default branch in once - "
+    "merge it into the branch - so its next head and the merge commit GitHub computes for it follow this rule,"
 )
+GUARD_STALE_GATE_RULE = (
+    "The `pull_request` runs of such a branch's pull request use the workflow files of the merge commit GitHub "
+    "computed for it, which can still hold the old ones for a while after this rule reached the default branch, so an "
+    "event of that pull request can start the old workflows until GitHub recomputes the merge commit; take the default "
+    "branch in once (Old branches, below)."
+)
+"""Follow-up of #902: the guard guide's gate paragraph names the stale merge commit instead of 'starts nothing'."""
 OLD_BRANCH_WRONG = (
     "its pull request events still start the old copies",
     "ends skipped there, which branch protection counts as passed though nothing ran",
@@ -4149,6 +4168,13 @@ OLD_BRANCH_WRONG = (
     "is missing - not skipped -",
     # Review 1 pass 3 (1): an old branch's pull request starts nothing; its runs use the merge commit's files
     "old `pull_request` triggers still start runs",
+    # follow-up of #902 (agent#907, run 48672551570): the merge commit GitHub computed can still hold the old
+    # workflow files, so an event of such a pull request can start the old workflows until it is recomputed
+    "starts nothing on its events",
+    "merge commit, which carries `develop`'s new ones",
+    "merge commit, which carries the default branch's new ones",
+    "merge commit, which carries `develop`'s, while",
+    "One limit holds for every claim of this rule",
 )
 """The former claims of the old-branch texts, false for a pull request whose runs use its merge commit's files."""
 
@@ -4427,7 +4453,9 @@ def test_the_adoption_steps_adapt_the_signal_and_list_the_light_workflows() -> N
 
 
 def test_the_guard_docs_state_the_old_branch_rule() -> None:
-    assert normal(GUARD_OLD_BRANCH_RULE) in _doc("docs/a38-guard.md")
+    text = _doc("docs/a38-guard.md")
+    assert normal(GUARD_OLD_BRANCH_RULE) in text
+    assert normal(GUARD_STALE_GATE_RULE) in text
 
 
 def test_adr_889_s_consequence_on_the_label_ci_refers_to_adr_902() -> None:
@@ -4731,7 +4759,7 @@ RACE_CONSEQUENCE = (
     "new tip keeps the fail-closed first step."
 )
 WORKFLOW_CHANGE_LIMIT = (
-    "One limit holds for every claim of this rule: a pull request's own changes to workflow files take effect "
+    "Two limits hold for every claim of this rule. First, a pull request's own changes to workflow files take effect "
     "before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that "
     "workflow on a runner before any review, and a run dispatched in the race between the gate's check and its "
     "dispatch runs the workflow file of the new tip, so the race costs only seconds of a runner while that tip keeps "
@@ -4739,6 +4767,20 @@ WORKFLOW_CHANGE_LIMIT = (
     "tests of this rule check the workflow files of a head, not what an unreviewed head runs."
 )
 """Review 1 of #902 (D2): the absolute claims are false for a pull request that changes its own workflow files."""
+STALE_MERGE_LIMIT = (
+    "Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow "
+    "files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after "
+    "this rule reached `develop`, so an event of a pull request from a branch created before this rule can start the "
+    "old workflows on a runner before any review until GitHub recomputes the merge commit (a new push to the branch, "
+    "or `develop` taken in); remedy: take `develop` into such a branch once."
+)
+"""Follow-up of #902: agent#907 got a run of `a38 pr event` on `ready_for_review` (run 48672551570) after #902 was
+merged, from the old workflow files of a merge commit GitHub had not yet recomputed against the new develop."""
+STALE_MERGE_CONSEQUENCE = (
+    "No pull request takes a runner or a platform VM before its Review 1 comment, apart from skipped jobs, the "
+    "release pull requests, a pull request's own changes to workflow files and the stale merge commit of an older "
+    "branch's pull request (the limits below)."
+)
 WORKFLOW_CHANGE_COMMENT = (
     "The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that "
     "adds or changes a workflow with a pull_request or push trigger starts it on a runner before any review, and a run "
@@ -4753,11 +4795,17 @@ KONZEPT_ADR_902 = (
     "aktuellen Head nennt"
 )
 KONZEPT_LIMIT = (
-    "Grenze: eigene Änderungen eines Pull Requests an Workflow-Dateien wirken schon vor dem Review 1 (ein neuer oder "
-    "geänderter Workflow mit `pull_request`- oder `push`-Auslöser startet sofort, ein im Wettlauf gestarteter Lauf "
-    "nutzt die Workflow-Datei des neuen Heads); Änderungen an Workflow-Dateien brauchen deshalb das Review einer "
-    "Person."
+    "Zwei Grenzen: Erstens wirken eigene Änderungen eines Pull Requests an Workflow-Dateien schon vor dem Review 1 "
+    "(ein neuer oder geänderter Workflow mit `pull_request`- oder `push`-Auslöser startet sofort, ein im Wettlauf "
+    "gestarteter Lauf nutzt die Workflow-Datei des neuen Heads); Änderungen an Workflow-Dateien brauchen deshalb das "
+    "Review einer Person. Zweitens nutzen die `pull_request`-Läufe eines Pull Requests die Workflow-Dateien des "
+    "Merge-Commits, den GitHub für ihn berechnet hat; dieser kann eine Zeit lang nach dem Eintreffen der Regel auf "
+    "`develop` noch die alten Workflow-Dateien enthalten, sodass ein Ereignis des Pull Requests eines Branches, der "
+    "vor der Regel entstand, die alten Workflows starten kann, bis GitHub den Merge-Commit neu berechnet (ein neuer "
+    "Push auf den Branch oder `develop` übernommen); Abhilfe: `develop` einmal in einen solchen Branch übernehmen."
 )
+KONZEPT_ONE_LIMIT_WRONG = "Grenze: eigene Änderungen"
+"""E-59 named only the first limit before the follow-up of #902."""
 KONZEPT_SUPERSEDED = (
     "ersetzt ADR-823; ihre Startteile sind durch ADR-902 ersetzt, siehe unten",
     "nur noch für die aufwendigen Prüfungen (durch ADR-902 ersetzt)",
@@ -4788,6 +4836,21 @@ def test_the_docs_state_the_limit_of_a_pull_request_s_own_workflow_changes(relat
     assert normal(WORKFLOW_CHANGE_LIMIT) in _doc(relative)
 
 
+@pytest.mark.parametrize("part", ["summary", "point 1", "consequences"])
+def test_the_adr_states_the_limit_of_an_older_branch_s_stale_merge_commit(part: str) -> None:
+    """The second limit follows the first one wherever the ADR states its limits."""
+    assert normal(f"{WORKFLOW_CHANGE_LIMIT} {STALE_MERGE_LIMIT}") in _adr_parts()[part]
+
+
+@pytest.mark.parametrize("relative", ["CONTRIBUTING.md", "docs/a38.md"])
+def test_the_docs_state_the_limit_of_an_older_branch_s_stale_merge_commit(relative: str) -> None:
+    assert normal(f"{WORKFLOW_CHANGE_LIMIT} {STALE_MERGE_LIMIT}") in _doc(relative)
+
+
+def test_the_adr_names_the_stale_merge_commit_among_the_exceptions() -> None:
+    assert normal(STALE_MERGE_CONSEQUENCE) in _adr_parts()["consequences"]
+
+
 @pytest.mark.parametrize("name", sorted(LIGHT_FILES))
 def test_the_light_workflows_state_the_limit_of_workflow_changes(name: str) -> None:
     assert normal(WORKFLOW_CHANGE_COMMENT) in _comments(f"{WF}{name}")
@@ -4798,6 +4861,7 @@ def test_konzept_e_59_states_adr_902_and_supersedes_the_start_parts_of_adr_889()
     e59 = konzept.split('<a id="e-59"></a>', 1)[1].split('<a id="e-60"></a>', 1)[0]
     for text in (KONZEPT_ADR_902, KONZEPT_LIMIT, *KONZEPT_SUPERSEDED):
         assert normal(text) in e59, text
+    assert KONZEPT_ONE_LIMIT_WRONG not in e59
 
 
 WHERE_RULE = (
@@ -4805,8 +4869,9 @@ WHERE_RULE = (
     "(`issue_comment`, `workflow_run`, `schedule`) run from the workflow files of the default branch, so they act "
     "once this change is on `develop`; the cancellers (`push`, `pull_request` `closed`) and the light workflows run "
     "from the files of the event's commit - the pushed commit, or the pull request's merge commit - so the close of a "
-    "pull request runs the cancellers of its merge commit, which carries `develop`'s, while a push fires a canceller "
-    "only once the branch carries it, that is once it has taken `develop` (Old branches)."
+    "pull request runs the cancellers of the merge commit GitHub computed for it, which carries `develop`'s once "
+    "GitHub computed it against `develop` with this rule, while a push fires a canceller only once the branch carries "
+    "it, that is once it has taken `develop` (Old branches)."
 )
 """Review 1 pass 6 (6): only the gate and the guard run from the default branch."""
 SKIP_RULE = (
@@ -4824,14 +4889,15 @@ OLD_BRANCH_CANCEL_RULE = (
     "A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a "
     "newer commit pushed to it cancels no run a person started by hand on it; the close of its pull request does "
     "cancel such a run, since the cancellers of the close run from the merge commit and join the same group "
-    "(`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict. The gate dispatches "
-    "nothing for such a branch."
+    "(`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still "
+    "holds the old workflow files. The gate dispatches nothing for such a branch."
 )
 GUARD_OLD_BRANCH_CANCEL_RULE = (
     "Such a branch carries no cancellers until the default branch is merged into it once, so until then a newer "
     "commit pushed to it cancels no run a person started by hand on it; the close of its pull request does cancel "
     "such a run, since the cancellers of the close run from the merge commit and join the same group, unless the "
-    "pull request has a merge conflict. The gate dispatches nothing for such a branch."
+    "pull request has a merge conflict or its merge commit still holds the old workflow files. The gate dispatches "
+    "nothing for such a branch."
 )
 OLD_BRANCH_CLOSE_WRONG = (
     "the old group names of its light workflows",
