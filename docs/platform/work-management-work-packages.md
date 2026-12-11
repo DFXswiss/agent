@@ -56,9 +56,9 @@ brackets, and no package carries anything its kind does not name.
 | WM-06 | web | The shared parts of the work pages: lozenge, type and priority icons, avatar, key link, progress, drag and drop with its keyboard equivalent; the ticket parts of the existing row and card; the shared read of the per-reader object. | §10, §3 |
 | WM-07 | hub | Sprints with their states, start and completion; a task's sprint with the unit of a parent and its sub-tasks; story points; the backlog the hub computes; the board's estimate unit and sprint health. | §4 |
 | WM-08 | web | The task page in two columns: status button with the hub's transitions, type, parent picker, children with progress, key, epic colour. | §10, §1, §2 |
-| WM-09 | hub, web (the time zone in the shared read of the per-reader object) | Start and due date; the time zone a request names and the overdue state for the reader's day; the timeline the hub computes with spans and dependencies. | §5, §12 |
-| WM-10 | hub | The query core: the grammar, the field lists and the shared vectors; the parser, resolver and splitter of the agent tool; the hub part of a query as a filter of the task list and the counters; saved filters. | §6 |
-| WM-11 | web | The query language in the web client: its parser against the shared vectors, the query field with completion beside the simple filters, saved filters, the query in the header search. | §6, §10 |
+| WM-09 | hub, web (the time zone in the shared read of the per-reader object) | Start and due date; the overdue state for the reader's day, for which it extends the time zone of a request to the per-reader object and puts it into the web's shared read; the timeline the hub computes with spans and dependencies. | §5, §12 |
+| WM-10 | hub | The query core: the grammar, the field lists and the shared vectors; the parser, resolver and splitter of the agent tool; the hub part of a query as a filter of the task list and the counters, with the time zone of a request on those routes and the functions of the reader's day resolved by it; the agent tool's search, which names the zone of its machine; saved filters. | §6, §12 |
+| WM-11 | web | The query language in the web client: its parser against the shared vectors, the query field with completion beside the simple filters, which sends the reader's time zone with a query, saved filters, the query in the header search. | §6, §10 |
 | WM-12 | hub | The projections of the audit rows and the five reports computed from them. | §7 |
 | WM-13 | web | The report pages of a topic. | §7, §10 |
 | WM-14 | hub | Automation rules: the catalogs of triggers, conditions and actions; running rules with the author's rights; the record of every run; loop protection; the offer to start an agent. | §8 |
@@ -72,7 +72,7 @@ brackets, and no package carries anything its kind does not name.
 | WM-21 | web | Backlog and sprints: planning by drag and drop, creating, starting and completing a sprint, the sprint choice and sprint health of the board, sprint and points on the task page and in "Create". | §4, §10 |
 | WM-22 | web | The timeline with bars, arrows, zoom and editing; start and due date on the task page and in "Create". | §5, §10 |
 | WM-23 | web, hub (one setting of the person, with its command), agent tool (bulk edit) | Keyboard shortcuts with their central switch, the command palette, bulk edit in the web client and in the agent tool. | §10 |
-| WM-24 | web, contracts (one sealed kind), agent tool (dashboards) | Dashboards and gadgets in the web client and the agent tool, with the sealed kind that holds a dashboard; "dashboard" as the name of this page alone. | §7 |
+| WM-24 | web, contracts (one sealed kind), agent tool (dashboards) | Dashboards and gadgets in the web client and the agent tool, with the sealed kind that holds a dashboard; the label of the Home link to the task overview. | §7 |
 | WM-25 | web, agent tool (list, history, import) | Tickets keep working: the existing table, its groups and filters, the history and the import know the new fields, in the web client and the agent tool. | §1–§5, §9 |
 | WM-26 | acceptance | The end-to-end flows of section 6, the final screenshots, rule E-76 and its documents marked built. | all |
 
@@ -104,15 +104,15 @@ A package depends on another when it cannot be built or tested without what the 
 | | WM-06 | the shared parts |
 | WM-09 | WM-02 | a condition on the due date joins the condition catalog |
 | | WM-03, WM-05 | the timeline lists epics and their children by rank |
-| | WM-06 | the web's shared read of the per-reader object, into which it puts the time zone in the same change in which the hub takes it |
-| | WM-10 | the query fields of the dates |
+| | WM-06 | the web's shared read of the per-reader object, into which it puts the time zone in the same change in which the hub takes it there |
+| | WM-10 | the query fields of the dates; the time zone of a request, which it extends to the per-reader object |
 | | WM-16a | the notification of a due day |
 | WM-10 | WM-01 | the switch; it needs only the columns a task has today |
-| WM-11 | WM-10 | the grammar, the vectors and the hub part of a query |
+| WM-11 | WM-10 | the grammar, the vectors, the hub part of a query and the time zone its routes take |
 | | WM-18 | the header search it extends |
 | WM-12 | WM-02, WM-07 | the projections read status and sprint changes |
 | | WM-16b | the reports in time read the estimates and the logged work |
-| | WM-09 | the day buckets of a report take the time zone of the request |
+| | WM-10 | the day buckets of a report take the time zone of a request |
 | WM-13 | WM-12 | the report data |
 | | WM-18 | the navigation |
 | WM-14 | WM-10 | a condition is the hub part of a query |
@@ -187,8 +187,8 @@ Only functions that two packages could both claim; everything else belongs to th
 | The label of the existing situation board, so that "Board" names one thing | WM-20, when the status board exists |
 | Sprint health | computed by WM-07; shown on the board by WM-21, its one place; a gadget of WM-24 links there |
 | The unit a board counts in (points, time, tasks) | WM-07, with the points, as part of the board's configuration that WM-05 built; edited on the configuration pages of WM-19 |
-| The time zone of a request (ADR-906 §12, invariant 15) | WM-09 for both sides in one change: the hub takes it with the per-reader object, and the web's shared read (WM-06) sends it – not earlier, because the hub refuses a query parameter a route does not declare (`check_query` of `src/agent_hub/http/pipeline.py`); a later hub package that answers a day-dependent figure takes the same parameter |
-| "Dashboard" as the name of one page: the label of the Home link to the task overview | WM-24 |
+| The time zone of a request (ADR-906 §12, invariant 15) | WM-10 builds it at the hub for the routes that take a query, resolves the functions of the reader's day with it and sends the machine's zone from the agent tool's search; WM-11 sends it from the web's query field; WM-09 extends the same parameter to the per-reader object and puts it into the web's shared read (WM-06's) in the same change – not earlier, because the hub refuses a query parameter a route does not declare (`check_query` of `src/agent_hub/http/pipeline.py`); a later hub package that answers a day-dependent figure declares the same parameter on its routes |
+| The label of the Home link to the task overview, once "Dashboards" names the pages of gadgets | WM-24 |
 | The sentence of a notification kind in the web client | WM-17 for the kinds of WM-16a; WM-21 for a sprint's start and end; WM-22 for a due day; WM-15 for an offer and a rule's notice |
 | The detail column of the task page | WM-08 builds it; WM-17 adds watchers and time, WM-21 sprint and points, WM-22 the dates, WM-15 the offer |
 | The fields of the capture form ("Create") | WM-18 type and parent; WM-21 sprint and points; WM-22 the dates |

@@ -2510,9 +2510,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Navigation und Wortlaut als Projekt gezeigt wird, ist der offene Entscheid D-906-1. Entscheidet der Auftraggeber
   dafür, ersetzt diese Regel die beiden Aussagen für Navigation und Wortlaut, und dieser Absatz nennt sie dann als
   ersetzt; Teil A bleibt Wortlaut ([Teil D](#teil-d--pflege) Nr. 4), und eine Ebene zwischen Workgroup und Task
-  entsteht in keinem Fall. Bis dahin gelten beide Aussagen unverändert. Gilt unter [E-58](#e-58) (der Hub rechnet), [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (der Hub
-  löscht nicht), [E-67](#e-67) (nichts doppelt) und [E-70](#e-70) (ruhige Seiten): auch ein Board, ein Backlog und
-  eine Zeitachse sind ruhige Seiten.
+  entsteht in keinem Fall. Bis dahin gelten beide Aussagen unverändert. Gilt unter [E-58](#e-58) (der Hub rechnet),
+  [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (der Hub löscht nicht), [E-67](#e-67) (nichts doppelt)
+  und [E-70](#e-70) (ruhige Seiten): auch ein Board, ein Backlog und eine Zeitachse sind ruhige Seiten.
 - **Umsetzung:** offen – [ADR-906](adr/906-work-management.md) legt die Entscheide und die Grenzen der Pakete
   WM-01 … WM-26 fest ([work-management-work-packages.md](work-management-work-packages.md)); jedes Paket schreibt
   seine Spezifikation selbst. Offene Entscheide D-906-1 … D-906-11 in Abschnitt 14 von ADR-906; Stand unter
@@ -2695,13 +2695,17 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Fortschritt, Epic-Farbe und Epic-Abzeichen, in Punkt 4 die Backlog-Ansicht, die Schritte eines Sprints und das
   Board des aktiven Sprints, in Punkt 5 das Ziehen der Daten und die Zoomstufen, in Punkt 6 die Bestandteile der
   Abfragesprache, ihre Verwendungsorte und ihr Platz neben den einfachen Filtern, die Namen der Berichte und
-  Gadgets, die Beispielregeln, die Felder der Zeiterfassung und die einzelnen Tastenkürzel; vom Teil „Design“ alles
-  ausser dem Stück zur Seitenleiste und dem Satz zur Marke (ausgelassen sind obere Leiste, Task-Seite, Lozenges,
-  Icons und Avatare, eigener Name, offenes Icon-Set und eigene Tokens, die Ansprüche an Abstände, Leerzustände,
-  hellen und dunklen Modus, Telefon und Barrierefreiheit und der Design-Abnahmeschritt mit Screenshots); der Teil
-  „Working rules for every package“ ganz; vom Teil „Acceptance“ alles ausser dem letzten Satz (ausgelassen sind die
-  Umsetzung, Prüfung und Dokumentation aller sechs Punkte und der Nachweis der Abläufe mit End-to-End-Tests und
-  Screenshots); der Teil „Report“ ganz. Ausser dem Namen der Team-Anleitung ist kein Name, keine Adresse, kein
+  Gadgets, das Schema „trigger → condition → action“ mit den Beispielregeln, die Felder der Zeiterfassung und die
+  einzelnen Tastenkürzel; vom Teil „Design“ alles ausser dem Stück zur Seitenleiste und dem Satz zur Marke
+  (ausgelassen sind die Einleitung „Familiar to Jira users in layout and flow“, obere Leiste, Task-Seite, Lozenges,
+  Icons und Avatare; eigener Name, offenes Icon-Set und eigene Tokens und der Satz „The look must be close in
+  structure, not a clone of the trade dress.“; die Ansprüche an Abstände, Typografie, Dichte, flüssiges Drag and
+  Drop, Leerzustände, hellen und dunklen Modus, Telefon und Barrierefreiheit und der Satz „Follow `DESIGN.md` and
+  extend its tokens where needed.“; der Design-Abnahmeschritt mit Screenshots, den die Reviewer prüfen); der Teil
+  „Working rules for every package“ ganz; vom Teil „Acceptance“ alles ausser dem letzten Satz (ausgelassen sind der
+  erste Punkt – alle sechs Punkte umgesetzt, getestet, dokumentiert, in Web, CLI und API erreichbar und durch beide
+  Reviews – und der zweite – die Abläufe, die ein Jira-Nutzer ohne Erklärung kann, mit ihrem Nachweis durch
+  End-to-End-Tests und Screenshots); der Teil „Report“ ganz. Ausser dem Namen der Team-Anleitung ist kein Name, keine Adresse, kein
   Konto und keine Person gekürzt.
 
 <a id="d-offen"></a>

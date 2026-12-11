@@ -72,7 +72,7 @@ package named turns the text itself, in its own pull request (invariant 14).
 |---|---|---|---|
 | ADR-107 §1 | a task's status is one of three codes | the codes become the category of a status of a workflow (section 1) | WM-02 |
 | ADR-108, ADR-455 §5 | the view switch names its third mode "Board" | the mode stays and gets a label of its own once a status board exists (section 3) | WM-20 |
-| ADR-108; 06-web.md, the task overview | the task overview is called the task dashboard, and Home links to it as "Dashboard of all tasks" | "dashboard" names the page of gadgets alone; the Home link takes the overview's name (section 7) | WM-24 |
+| ADR-108; 06-web.md, the task overview | the task overview is called the task dashboard, and Home links to it as "Dashboard of all tasks" | in the product "Dashboards" names the pages of gadgets, and the Home link takes the overview's name; the documents are not renamed (section 7) | WM-24 |
 | ADR-455 §5, §5a | the table sorts and counts its groups over the loaded rows | sorts and group counts over a hub value are the hub's; over a sealed value they stay as they are (invariant 7, D-906-11) | WM-25 |
 | ADR-642 §2 | the navigation tree | gains the pages of work management (section 10) | each web package, for its page |
 | ADR-765, decision 2 | "The header holds the brand, the header items (credit, organization, bell, notices) and this entry, and no other link" | the header gains two actions, a search and "Create"; it still holds no navigation (section 10) | WM-18 |
@@ -244,8 +244,9 @@ their routes, commands and options, tests.
 
 - **Sprints.** A sprint belongs to a board and is planned, active or closed; a board has at most one active sprint,
   and the board of a Scrum board shows that sprint. Starting a sprint gives it its dates and its goal; completing it
-  moves all its open tasks to the backlog or to another sprint, as the person chooses (the container rule of
-  invariant 1). A sprint's stored days are UTC days (invariant 15).
+  leaves no open task in it: the open tasks the acting person may write go where the person chooses – the backlog
+  or another sprint, within that sprint's capacity bound –, and the open tasks the person may not write go to the
+  backlog (the container rule of invariant 1). A sprint's stored days are UTC days (invariant 15).
 - **Only a board of mode Scrum has sprints** – at every moment every planned or active sprint belongs to a live
   board of mode Scrum. Each act that could break this is refused or settles it in the same transaction: a sprint is
   created or restored only on such a board, and a board changes its mode or is archived only without an active
@@ -284,8 +285,9 @@ task:* Jira's list of past sprints is the audit history here. *Sub-tasks planned
 sprint with its parts in another has no meaning on a board, and a bound a parent passes but its parts break is none.
 
 Settled by the package WM-07 in its own pull request, the unit a board counts in and sprint health included (the
-pages, with sprint health on the board, by WM-21): routes and their fields, rights per route, audit and read actions,
-contracts, database tables and indexes, bounds, pages and their routes, commands and options, tests.
+pages, with sprint health on the board, by WM-21; the page where the unit is edited by WM-19): routes and their
+fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and their
+routes, commands and options, tests.
 
 ### 5. Start date, due date and the timeline
 
@@ -357,7 +359,8 @@ the shared vectors of WM-10.
 - **Functions** resolve against the reader (the current user, what the reader watches, the reader's day and week)
   or against stored state (the open, planned and closed sprints, the children of a task, the tasks linked to one).
   A function of the reader's day is resolved for the time zone the request names (invariant 15): by the hub in the
-  hub part, and by the client, for the same zone, only in a predicate over a sealed value.
+  hub part, and by the client, for the same zone, only in a predicate over a sealed value. The web client names the
+  reader's zone and the agent tool the zone of the machine it runs on, as it does for the dates of ADR-455.
 - **One grammar and one shared set of vectors** for the web client and the agent tool: both implement parser,
   resolver and splitter and are tested against the same vector files, as the crypto vectors are. A package that
   adds a field to tasks adds the field to the language in the same change.
@@ -404,11 +407,12 @@ their routes, commands and options, tests.
 - **The reports** are burndown and burnup of a sprint, velocity of a board, cumulative flow and created against
   resolved of a topic. The hub computes each series and each key figure, in the unit of the board and for the days
   of the reader (invariant 15); a client derives no figure from a series.
-- **Dashboards with gadgets.** "Dashboard" names this page alone; the Home link that calls the task overview a
-  dashboard takes the overview's name. A dashboard is a sealed object of its author, shareable like a view. Sprint
-  health is no report: a gadget links to its place of section 4. A gadget shows
-  a figure or a short beginning of something whose one place is elsewhere, and links to that place: the results of a
-  filter, a pie chart by a field, sprint health, the tasks assigned to me, a report (open decision D-906-3).
+- **Dashboards with gadgets.** In the product "Dashboards" names the pages of gadgets, and the Home link that calls
+  the task overview a dashboard takes the overview's name. No rename of the existing documents is decided: they keep
+  calling the task overview the dashboard until a package that touches one changes it. A dashboard is a sealed object
+  of its author, shareable like a view. Sprint health is no report: a gadget links to its place of section 4. A gadget
+  shows a figure or a short beginning of something whose one place is elsewhere, and links to that place: the results
+  of a filter, a pie chart by a field, sprint health, the tasks assigned to me, a report (open decision D-906-3).
 - A gadget's figure is a hub answer. A gadget over a sealed value – the results of a query with a client part, a pie
   by a label or a custom field – is counted by the client over the bounded scan and says so (D-906-11).
 
@@ -450,11 +454,12 @@ indexes, bounds, pages and their routes, commands and options, tests.
   reader:** a function that resolves against a reader – the current user, what the reader watches, the reader's day
   – is not allowed in a rule; a function that resolves against stored state is.
 - **The actor of a trigger** is who caused the change, and a rule may use it in a condition and as the person an
-  action assigns. For a change by a person it is that person. For a change by an agent or by a device carrying out
-  an agent's operation it is the person the agent acts for, marked as made by an agent. For a change the hub made
-  itself – its own status paths, a pull request reported to it, a due day – there is no actor: a condition that
-  asks for a person fails, and an action that names the actor does nothing. For a change made by a rule the actor is
-  that rule, never a person.
+  action assigns. For a change by a person it is that person. A change the hub made itself – its own status paths,
+  a pull request reported to it, a due day – and a change made by an agent, or by a device carrying out an agent's
+  operation, have no person as their actor: a condition that asks for a person is false, and an action that names
+  the actor does nothing. The person named with an agent's act stays attribution in the audit and gives a rule
+  nothing ([E-72](../KONZEPT.md#e-72), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)). For a change made
+  by a rule the actor is that rule, never a person.
 - **A rule acts with the rights of the admin who last saved it** and changes nothing that admin may not write (open
   decision D-906-7). Every change a rule makes goes through the same hub functions a person's change goes through
   and is an audit row of the changed task that names the rule and the run.
@@ -502,7 +507,8 @@ options, tests.
 - **Notifications stay content-free:** a recipient, a kind and IDs, as today; the client composes the sentence. New
   kinds tell of an assignment, a status change, another change of a ticket, a mention, a due day (the UTC day,
   invariant 15), a sprint's start and end, an offer of a rule. The hub writes one only for a recipient who reads the
-  task at that moment. A person's preferences per kind are stored centrally (E-50).
+  task at that moment. A person's preferences per kind are stored centrally (E-50). A known consequence of the UTC
+  day: a recipient west of UTC is told "due today" on the previous local day.
 - **Mentions** are new (Context). A mention stands in the sealed text of a task's chat or whiteboard; the hub cannot
   find it, so the writing client names to the hub, in IDs, whom the text it has just stored mentions.
 - **Time logging.** A person logs work on a task: when and how long, held by the hub, with a sealed note. A log is
@@ -647,8 +653,11 @@ one records the exception and its reason in its amendment of this ADR.
    planning nor a rule may widen it. **The container rule:** an act on a container – a status archived, a topic
    given another workflow, a sprint completed or archived, a board archived or changed to Kanban – that would leave
    tasks in a place that no longer takes them moves all those tasks, as an integrity change of the hub: also the
-   tasks the acting person may not write or cannot read. Each move is kept and audited on its task, with the act's
-   actor and marked as the hub's consequence of that act. *Why:* an admin of the organization without explicit
+   tasks the acting person may not write or cannot read. Such a move always goes to the neutral place of its kind of
+   container – the backlog for a sprint, the default status of the same category for an archived status, the mapped
+   or default status for another workflow – and never to a place the acting person picks for tasks that person may
+   not write. Each move is kept and audited on its task, with the act's actor and marked as the hub's consequence of
+   that act. *Why:* an admin of the organization without explicit
    access only reads a workgroup (`wg_access` of `src/agent_hub/log/state.py:222`,
    [ADR-058](058-admins-read-every-workgroup.md)), and a task left in an archived status or in a sprint that is
    closed would stand in no workflow and appear in no backlog.
@@ -691,7 +700,9 @@ one records the exception and its reason in its amendment of this ADR.
 15. **One rule for days.** A figure or state shown to a reader that depends on a day – overdue, the day buckets of a
     report – is computed by the hub for the time zone the reader's request names, an IANA name, and for UTC when
     the request names none. Everything the hub does without a reader – the trigger and the notification of a due
-    day, the day bounds of a sprint in stored data – uses the UTC day. No client computes a day-dependent state.
+    day, the day bounds of a sprint in stored data – uses the UTC day. No client computes a day-dependent state, with
+    one exception: inside the client part of a query, a predicate over a sealed value, the client evaluates a
+    function of the reader's day, for the same time zone it sends to the hub (D-906-11, case 1).
     *Why:* a day is a figure like any other (invariant 7), and a job has no reader whose day it could take.
 
 ## 13. Reused and added
@@ -802,8 +813,9 @@ Each has a recommendation; the packages build by it until the owner decides othe
 - **D-906-11 – What a client forms itself over sealed values.** The owner rule "The frontend shows what the database
   holds" asks that a case which only a change of what is stored sealed could fix is named for the owner. There are
   five, in each of which the value is sealed, so the hub can neither filter, sort, group nor count by it: (1) the
-  bounded scan with its count of searched tasks, for a query with a client part, a title search and a picker over
-  titles – as the task overview does today; (2) a sort or a search by a sealed value – a title, a label, a custom
+  bounded scan with its count of searched tasks, for a query with a client part – in which the client also
+  evaluates a function of the reader's day (invariant 15) –, a title search and a picker over titles – as the task
+  overview does today; (2) a sort or a search by a sealed value – a title, a label, a custom
   field, the sealed name of an object; (3) a pie gadget grouped by a sealed field; (4) the count of a table group
   by a label or a custom field, and of every group while a filter over a sealed value is active (ADR-455 §5a);
   (5) lists that exist only as sealed objects – dashboards and saved filters –, which the client orders and counts,
