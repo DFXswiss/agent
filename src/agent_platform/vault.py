@@ -21,7 +21,8 @@ plain value into its output, a log or an error (ADR-101 decision 5).
 - `vault revoke --id`: the revocation (a mark at the hub; no device gets the item again).
 - `vault policy --id [--wg]... [--no-wg] [--task]... [--any-task] [--tool]... [--any-tool]`: the workgroups, tasks
   and tools that may use the item (ADR-101 decision 4); what is not given stays. A personal item is released only to
-  workgroups of the user's own private organization in which the user is the only member with write access (ADR-904
+  workgroups of the user's private organization - private, created by the user, no other user a member - in which
+  the user is the only member with write access (ADR-904
   decision 13, E-72 point 1B; the hub refuses others and checks it again at each use).
 
 After a rotation of the user's `CK` (`credentials rotate`, `credkey.FURTHER`) `reseal_personal` seals every personal

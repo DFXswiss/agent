@@ -987,8 +987,9 @@ its collection - your personal one (only you read it), a workgroup's (its member
 sees only ciphertext, kind, version, expiry, policy and revocation. The fields come as one JSON object on stdin, for
 example `{"key": "..."}` for `api_key` or `{"username": "...", "password": "..."}` for `login`; no command prints
 them. A personal item is used only by your own tasks in workgroups you release it to (`policy --wg`), and only in
-workgroups of your private organization where you are the only member with write access (ADR-904 decision 13): the
-hub refuses a workgroup of a team organization, and stops the use once another writer joins. After `credentials
+workgroups of your private organization - private, created by you, no other user a member - in which you are the
+only member with write access and that has no write release to support (ADR-904 decision 13): the hub refuses a
+workgroup of a team organization, and any other member of the organization ends the use. After `credentials
 rotate` your personal items are sealed again under the new key (`vault_resealed`). Stage S1a stores and governs
 items; the tools that use them (web requests, test and work VM environments, SSH) come in later stages.
 

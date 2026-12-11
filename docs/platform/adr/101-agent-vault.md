@@ -96,9 +96,9 @@ only the owner can open. Stage S1a builds the foundation; nothing of it uses an 
   decision D-538-1, only that device (`contexts.store.own_session`). The session must not have ended, and the item
   is asked for the session's task; the device gets the sealed record only when it holds the collection's key
   (otherwise the item is not found) and nothing refuses it (`revoked`, `expired`, `workgroup`, `task`, `tool`,
-  `owner`), with the reason visible. For a personal item the hub checks decision 13 again at each use (`owner`): a
-  further writer added to the workgroup after the release, or a write release to support, ends its use there. Working modes are not part of the
-  policy (ADR-904 decision 11 (a): no new mode).
+  `owner`), with the reason visible. For a personal item the hub checks decision 13 again at each use (`owner`): any
+  other member of the organization added after the release, a further writer of the workgroup or a write release to
+  support ends its use there. Working modes are not part of the policy (ADR-904 decision 11 (a): no new mode).
 - **Audit and revocation (decision 6).** `vault.put`, `vault.policy`, `vault.revoke` and `vault.use` (with the tool,
   the task, the session and, for a refusal, its reason) carry no content. A revocation is a mark that takes effect at once for
   every device, which asks the hub at each use; the hub never deletes an item (rule E-66), and every change keeps the

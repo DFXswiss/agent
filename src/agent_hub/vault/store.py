@@ -40,7 +40,9 @@ organization (the recorded exception of ADR-538 section 6, D-538-1) only that de
 collection's key (personal: `credentials.eligibility.holds`; workgroup: assigned to it; organization: a device of it) -
 otherwise, like an unknown item, `404 not_found` - and `refusal` finds nothing: `revoked`, `expired`, `workgroup`,
 `task`, `tool` or `owner` (a personal item serves only its owner's tasks, and only while the task's workgroup is one
-of a private organization where the owner is the only writer now - checked again at each use, ADR-904 decision 13).
+of the owner's private organization - private, created by the owner, no other user a member - in which the owner is
+the only member with write access and that has no active write release to support - checked again at each use,
+ADR-904 decision 13).
 Every use is audited as `vault.use` with the tool and, for a refusal, its reason - never content.
 """
 
@@ -529,7 +531,8 @@ class Task:
 def refusal(connection: Connection, item: Item, task: Task, tool: str, now: datetime) -> str | None:
     """Why the item may not be used for the task and tool (`REASONS`, the first that applies), None when it may. A
     personal item is checked again as at its release (`owner`): the task is its owner's, and the task's workgroup is
-    one of a private organization where the owner is the only writer now (`owner_only`, ADR-904 decision 13)."""
+    one of the owner's private organization - private, created by the owner, no other user a member - in which the
+    owner is the only member with write access now (`owner_only`, ADR-904 decision 13)."""
     policy = item.policy
     found = (
         item.revoked_at is not None,

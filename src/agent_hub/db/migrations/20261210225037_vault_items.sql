@@ -39,7 +39,7 @@ CREATE TABLE hub.vault_item (
   CHECK ((scope = 'cred') = (org_id IS NULL)),
   CHECK ((revoked_at IS NULL) = (revoked_by IS NULL))
 );
-CREATE INDEX vault_item_collection ON hub.vault_item (scope, scope_id, updated_at DESC, id DESC);
+CREATE INDEX vault_item_collection ON hub.vault_item (scope, scope_id, created_at DESC, id DESC);
 CREATE INDEX vault_item_policy_wgs ON hub.vault_item USING gin (policy_wgs);
 
 CREATE TRIGGER vault_item_history AFTER UPDATE OR DELETE ON hub.vault_item
