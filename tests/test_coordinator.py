@@ -7056,6 +7056,23 @@ def test_pr_review_scope_keeps_the_compliance_reminder_and_states_a_missing_issu
     assert "Logic:" in logic
 
 
+def test_pr_review_scope_has_both_lanes_check_the_a38_quality_rules() -> None:
+    """docs/a38.md, Review completion: every pass lane's prompt carries the sentence of the quality rules."""
+    from agent_cli.a38_review import COMPLIANCE_PROMPT
+    from agent_cli.coordinator_lanes import A38_QUALITY_RULES_PROMPT, _pr_review_scope
+
+    assert A38_QUALITY_RULES_PROMPT == (
+        "Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent)."
+    )
+    for dimension in ("quality", "logic"):
+        scope = _pr_review_scope(dimension, a38=True)
+        assert scope.startswith(f"{COMPLIANCE_PROMPT} {A38_QUALITY_RULES_PROMPT} ")
+        # A worker without A38 reviews a repository the A38 rules do not bind.
+        plain = _pr_review_scope(dimension)
+        assert A38_QUALITY_RULES_PROMPT not in plain
+        assert plain == scope.replace(f"{A38_QUALITY_RULES_PROMPT} ", "", 1)
+
+
 def test_execution_binding_includes_explicit_models_block(tmp_path: Path) -> None:
     """The coordinator hashes the required device model assignment."""
     from agent_cli.coordinator_runtime import execution_binding
