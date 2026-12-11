@@ -2895,11 +2895,22 @@ look of the client on a hub with the feature off.
   `ring`, `ring-offset`, `shadow`, `from`/`via`/`to`, `caret`, `accent`, `placeholder`, `stroke`, `fill`,
   `decoration`; the test compares this list with the theme keys of the installed Tailwind that hold the palette – with
   a step of any Tailwind scale or `white` or `black`, behind any variant and with any opacity (`hover:`,
-  `placeholder:`, `/40`). The test fails as well for a colour utility with an arbitrary colour value (`bg-[#fff]`).
-  It does not look at: the keywords `transparent`, `current` and `inherit`, the landing page's scale `dfx`, the
-  namespace `theme`, and colours that are no class – a colour written into an SVG attribute, a style or a canvas
-  call, as the status marks and the terminal look have them. So a new colour class is a decision: a token, or the
-  same in both themes.
+  `placeholder:`, `/40`). The test fails as well for an **arbitrary colour**: a colour utility with a value in
+  brackets, unless the value is clearly no colour – the rule fails closed. Clearly no colour is (a) a value with a
+  type hint of Tailwind that excludes a colour (`length:`, `size:`, `position:`, `percentage:`, `number:`, `url:`,
+  `line-width:`, `absolute-size:`, `relative-size:`, `family-name:`, `generic-name:`; `image:` only with an address
+  or a variable), and (b) a value all of whose parts – split at `_` and `,` outside brackets – are a number or a
+  length (`14px`, `1.5`, `10%`, `1/2`), a length function (`calc(`, `min(`, `max(`, `clamp(`), `url(…)`, or one of
+  the listed keywords of that utility (`inset` and `none` of a shadow; the positions and sizes of a background). So
+  `text-[14px]`, `border-[3px]`, `ring-[3px]`, `stroke-[1.5]`, `from-[10%]`, `bg-[url(x.svg)]`, `bg-[length:…]` and
+  `shadow-[0_1px_2px]` are none. Everything else is a colour use and fails: a hex value, a colour function
+  (`rgb(`, `hsl(`, `oklch(`, `color-mix(`), a colour name (`bg-[red]`), `theme(…)`, a gradient, a value with the
+  hint `color:`, `any:` or `shadow:`, a shadow with one part that is no length (`shadow-[0_0_0_1px_red]`), and a
+  variable without a type hint (`text-[var(--x)]`) – a variable that is no colour gets its hint
+  (`text-[length:var(--x)]`). The test does not look at: the keywords `transparent`, `current` and `inherit`, the
+  landing page's scale `dfx`, the namespace `theme`, the stylesheet `src/index.css`, and colours that are no class –
+  a colour written into an SVG attribute, a style or a canvas call, as the status marks and the terminal look have
+  them. So a new colour class is a decision: a token, or the same in both themes.
 - **What keeps its own look** takes no part in the theme: the public landing page (§2.4a, `.landing-page`), the page
   "Claude Code" of a task with its text protocol (KONZEPT E-43; `.claude-protocol` and the page's `theme-base`). These
   parts – and whatever names the class `theme-base` – carry the light set themselves, so every class inside them

@@ -719,8 +719,10 @@ bounds, pages and their routes, commands and options, tests.
   colour and only the dark values are new. Solid fills under white text, marks in a status colour and light text on
   a surface that stays dark are the same in both themes and stand on a list with their reasons; a test fails for a
   colour class in the web client's sources – any colour utility of Tailwind with a step of any Tailwind scale or
-  `white` or `black`, behind any variant and with any opacity, or with an arbitrary colour value – that is neither a
-  token's nor on that list (what the test reads and what it does not: 06-web.md §12.3a). New parts (WM-06 and later) draw with the namespace
+  `white` or `black`, behind any variant and with any opacity – that is neither a token's nor on that list, and for a
+  colour utility with a value in brackets that is not clearly no colour (a length, a number, an address, a non-colour
+  type hint, a listed keyword; a variable without a type hint counts as a colour). The exact rule, with what the
+  test reads and what it does not, is 06-web.md §12.3a. New parts (WM-06 and later) draw with the namespace
   `theme` (`bg-theme-surface`).
 - *What keeps its look.* The landing page, the page "Claude Code" with its text protocol, and whatever names the
   class `theme-base` carry the light set themselves. Toasts, tooltips and command blocks stay dark in both themes.

@@ -186,8 +186,11 @@ const ON_DARK = 'light text on a surface that stays dark (toasts, tooltips, the 
  * named without its variants and its opacity. `tests/build/theme-tokens.test.ts` runs `undecided` of
  * `theme/classes.ts` over every source of `src/` and fails for a colour class – any colour utility of Tailwind with
  * a step of any Tailwind scale or `white` or `black`, whatever its variant or opacity – that is neither a token's nor
- * listed here, and for a colour utility with an arbitrary colour value. So a new colour is a decision: a token, or
- * the same in both themes. The test also fails for an entry no source uses and for an entry a token draws.
+ * listed here, and for a colour utility with a value in brackets that is not clearly no colour and is not listed
+ * here as written (the rule of `arbitraryColours` in `theme/classes.ts`: a length, a number, an address, a
+ * non-colour type hint and a listed keyword are none; everything else, also a variable without a type hint, is a
+ * colour). So a new colour is a decision: a token, or the same in both themes. The test also fails for an entry no
+ * source uses and for an entry a token draws.
  */
 export const SAME: Readonly<Record<string, string>> = {
   'bg-blue-700': SOLID,

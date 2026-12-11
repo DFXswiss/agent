@@ -9,6 +9,8 @@ import postcss from 'postcss';
 import tailwind from 'tailwindcss';
 import resolveConfig from 'tailwindcss/resolveConfig';
 import colors from 'tailwindcss/colors';
+// @ts-expect-error Tailwind ships no types for its plugin utilities
+import { typeMap } from 'tailwindcss/lib/util/pluginUtils';
 import { describe, expect, it } from 'vitest';
 import { THEME_COLOR as APPLIED_THEME_COLOR } from '../../src/core/theme/theme';
 import { LIGHT } from '../../src/ui/charts/colors';
@@ -18,6 +20,10 @@ import {
   colourClasses,
   COLOUR_UTILITIES,
   isTokenClass,
+  noColour,
+  NON_COLOUR_HINTS,
+  NON_COLOUR_KEYWORDS,
+  parts,
   PLAIN,
   SCALES,
   tokenUses,
@@ -304,10 +310,62 @@ describe('the colour classes', () => {
           'bg-theme-surface my-text-gray-500 text-gray-500x to-do from-the-hub',
       ),
     ).toEqual([]);
+    // a class before an opacity is read without it, also before an opacity in brackets
+    expect(names('bg-black/40 text-white/[0.4] border-white/10')).toEqual(['bg-black', 'text-white', 'border-white']);
+  });
+
+  it('reads a bracket value of a colour utility as a colour unless it is clearly none', () => {
+    const read = (text: string) => arbitraryColours(text);
+    const each = (text: string) => text.split(' ');
+    // a colour: hex, every colour function, a colour name, a theme() value, a variable without a type hint, a
+    // gradient, and a shadow with one part that is no length
+    const colours =
+      'bg-[#fff] text-[rgb(0_0_0)] fill-[hsl(0,0%,0%)] bg-[red] bg-[oklch(0.5_0.1_200)] text-[var(--x)] ' +
+      'text-[theme(colors.red.500)] shadow-[0_0_0_1px_red] shadow-[0_0_0_1px_#0b1426] shadow-[0_1px_2px_rgb(0_0_0/0.1)] ' +
+      'shadow-[0_0_0_1px_var(--x)] ring-[color:var(--x)] border-[any:var(--x)] stroke-[currentColor] ' +
+      'bg-[linear-gradient(red,blue)] to-[color-mix(in_srgb,red,blue)] caret-[Highlight] decoration-[unknown:2px] ' +
+      'shadow-[inset_0_1px_red,0_2px_4px] text-[center] ring-[inset]';
+    expect(read(`hover:${colours.replaceAll(' ', ' md:hover:')}`)).toEqual(each(colours));
+    // no colour: a number or a length, a length function, an image address, a type hint that is no colour, the
+    // keywords of a shadow and of a background
+    const none =
+      'text-[14px] text-[0.875em] border-[3px] ring-[3px] outline-[2px] outline-[-2px] stroke-[1.5] decoration-[2px] ' +
+      'from-[10%] via-[1/2] to-[.5] bg-[url(x.svg)] bg-[length:200px_100px] bg-[image:var(--x)] bg-[position:var(--x)] ' +
+      'text-[length:var(--x)] bg-[size:var(--x)] text-[family-name:var(--x)] shadow-[0_1px_2px] shadow-[inset_0_1px_2px] ' +
+      'shadow-[none] shadow-[0_1px_2px,0_2px_4px] bg-[center] bg-[top_left] bg-[cover] ring-[calc(1px+2px)] ' +
+      'border-[max(1px,0.1em)] text-[clamp(1rem,2vw,2rem)] ring-offset-[3px] border-l-[3px] divide-[2px]';
+    expect(read(none)).toEqual([]);
+    // no colour utility at all, and nothing in the brackets
+    expect(read('w-[#fff] h-[red] content-[attr(data-label)] grid-cols-[red] aria-[current=page]:underline')).toEqual(
+      [],
+    );
+    // the parts of a value: split at `_` and `,` outside brackets
+    expect(parts('0_1px_rgb(0_0_0/0.1),inset_0_0_red')).toEqual([
+      '0',
+      '1px',
+      'rgb(0_0_0/0.1)',
+      'inset',
+      '0',
+      '0',
+      'red',
+    ]);
+    expect(parts('__')).toEqual([]);
+    expect(noColour('boxShadowColor', '_')).toBe(false);
+    expect(noColour('boxShadowColor', 'inset_0_1px')).toBe(true);
+    expect(noColour('textColor', 'inset')).toBe(false);
+    expect(noColour('backgroundColor', 'top_left')).toBe(true);
+    // the hints are those of the installed Tailwind's type map, without the four that do not exclude a colour
+    const open = ['any', 'color', 'lookup', 'shadow'];
+    expect(Object.keys(typeMap as Record<string, unknown>).filter((hint) => !open.includes(hint))).toEqual([
+      ...NON_COLOUR_HINTS,
+    ]);
+    expect(NON_COLOUR_HINTS.every((hint) => noColour('textColor', `${hint}:var(--x)`))).toBe(true);
+    expect(open.every((hint) => !noColour('boxShadowColor', `${hint}:0_1px_2px`))).toBe(true);
+    // an image is none as an address or a variable, and a colour use as a gradient
     expect(
-      arbitraryColours('bg-[#fff] hover:text-[rgb(0_0_0)] fill-[hsl(0,0%,0%)] shadow-[0_0_0_1px_#0b1426]'),
-    ).toEqual(['bg-[#fff]', 'text-[rgb(0_0_0)]', 'fill-[hsl(0,0%,0%)]', 'shadow-[0_0_0_1px_#0b1426]']);
-    expect(arbitraryColours('text-[11px] border-[3px] bg-[url(x.svg)] w-[#fff]')).toEqual([]);
+      read('bg-[image:url(x.png)] bg-[image:var(--x)] bg-[image:linear-gradient(red,blue)] shadow-[shadow:0_0_red]'),
+    ).toEqual(['bg-[image:linear-gradient(red,blue)]', 'shadow-[shadow:0_0_red]']);
+    expect(Object.keys(NON_COLOUR_KEYWORDS).every((key) => Object.hasOwn(COLOUR_UTILITIES, key))).toBe(true);
   });
 
   it('finds a class that is neither a token nor the same in both themes, whatever its utility, scale or variant', () => {
@@ -330,6 +388,13 @@ describe('the colour classes', () => {
       'text-black',
     ]);
     expect(undecided('bg-white ring-white bg-[#123456] ring-white')).toEqual(['ring-white', 'bg-[#123456]']);
+    expect(undecided('bg-[red] text-[var(--x)] text-[14px] shadow-[0_0_0_1px_red] shadow-[0_1px_2px]')).toEqual([
+      'bg-[red]',
+      'text-[var(--x)]',
+      'shadow-[0_0_0_1px_red]',
+    ]);
+    // an arbitrary colour is decided only by its own entry on the list
+    expect(undecided('bg-[red] text-[var(--x)]', new Set(), { 'bg-[red]': 'a reason' })).toEqual(['text-[var(--x)]']);
     // a token draws the lines between items with its border colour, and nothing else of another utility
     expect(isTokenClass({ name: 'divide-gray-200', themeKey: 'divideColor', step: 'gray-200' })).toBe(true);
     expect(isTokenClass({ name: 'ring-gray-200', themeKey: 'ringColor', step: 'gray-200' })).toBe(false);
@@ -340,20 +405,23 @@ describe('the colour classes', () => {
     expect(undecided('text-red-500', new Set(), { 'text-red-500': 'a reason' })).toEqual([]);
   });
 
-  it('leaves no colour class of the app undecided', () => {
+  it('leaves no colour class and no arbitrary colour of the app undecided', () => {
     expect([...new Set(SOURCES.flatMap((text) => undecided(text)))]).toEqual([]);
+    // the bracket values the app has on colour utilities are sizes, and are read as none
+    expect(arbitraryColours('text-[11px] text-[0.875em]')).toEqual([]);
   });
 
   it('lists as the same in both themes only what the app uses and no token draws, each with its reason', () => {
     const used = SOURCES.flatMap((text) => colourClasses(text));
-    const names = new Set(used.map((found) => found.name));
+    const names = new Set([...used.map((found) => found.name), ...SOURCES.flatMap((text) => arbitraryColours(text))]);
     expect(Object.keys(SAME).filter((name) => !names.has(name))).toEqual([]);
     expect(
       used.filter((found) => Object.hasOwn(SAME, found.name) && isTokenClass(found)).map((found) => found.name),
     ).toEqual([]);
     for (const [name, reason] of Object.entries(SAME)) expect(reason.length, name).toBeGreaterThan(20);
-    // every name is a colour class in the form the matcher reads
-    expect(Object.keys(SAME).filter((name) => colourClasses(name)[0]?.name !== name)).toEqual([]);
+    // every name is a colour class or an arbitrary colour in the form the matcher reads
+    const read = (name: string) => colourClasses(name)[0]?.name ?? arbitraryColours(name)[0];
+    expect(Object.keys(SAME).filter((name) => read(name) !== name)).toEqual([]);
   });
 });
 
