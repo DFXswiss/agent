@@ -11,6 +11,7 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { createStore } from '../../src/core/store';
 import { setProfile } from '../../src/core/store/slices/me';
 import { section, LazyVaultSection } from '../../src/ui/settings/sections/vault';
+import { WorkgroupLabel } from '../../src/ui/settings/ReleaseChoice';
 import { policyChoices } from '../../src/ui/settings/sections/vault/VaultPolicy';
 import { VaultAllPage, VaultSection } from '../../src/ui/settings/sections/vault/VaultView';
 import { blockOrg } from '../../src/core/store/slices/orgs';
@@ -886,6 +887,52 @@ describe('VaultSection', () => {
     const card = await screen.findByTestId(`vault.item.${ITEM}`);
     expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('Anmeldung · Version 1');
     expect(screen.getByTestId('vault.add')).toHaveTextContent('Eintrag hinzufügen');
+    await act(async () => undefined);
+  });
+});
+
+describe('WorkgroupLabel (shared, ReleaseChoice.tsx)', () => {
+  it("names a workgroup with its organization, by the start of its ID where a name is not known, or by the caller's words", async () => {
+    const OTHER = '0190cccc-0000-7000-8000-0000000000a3';
+    const { t } = await vaultWorld();
+    names(t);
+    const format = (workgroup: string, org: string) => `${workgroup} @ ${org}`;
+    const words = { workgroup: 'a workgroup', org: 'an organization' };
+    const label = (id: string, org: string | undefined, unknown?: typeof words) => {
+      const wg = id.startsWith('known') ? t.wg : OTHER;
+      return (
+        <p data-testid={id}>
+          <WorkgroupLabel org={org} wg={wg} format={format} unknown={unknown} />
+        </p>
+      );
+    };
+    mount(
+      t,
+      [
+        {
+          path: '/s',
+          element: (
+            <>
+              {label('known', t.org)}
+              {label('unnamed', t.org)}
+              {label('outside', undefined)}
+              {label('known-words', t.org, words)}
+              {label('unnamed-words', t.org, words)}
+              {label('outside-words', undefined, words)}
+            </>
+          ),
+        },
+      ],
+      '/s',
+    );
+    // without words (its callers outside the vault, unchanged): the start of the ID where no name is known (#963)
+    expect(screen.getByTestId('known')).toHaveTextContent('Main @ Acme');
+    expect(screen.getByTestId('unnamed')).toHaveTextContent('0190cccc @ Acme');
+    expect(screen.getByTestId('outside')).toHaveTextContent(/^0190cccc$/);
+    // with words: the names where known, the words otherwise, never a part of the ID
+    expect(screen.getByTestId('known-words')).toHaveTextContent('Main @ Acme');
+    expect(screen.getByTestId('unnamed-words')).toHaveTextContent(/^a workgroup @ Acme$/);
+    expect(screen.getByTestId('outside-words')).toHaveTextContent(/^a workgroup @ an organization$/);
     await act(async () => undefined);
   });
 });

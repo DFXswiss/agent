@@ -17,9 +17,9 @@ import {
 } from '../../../../core/vault/items';
 import { CopyButton } from '../../../calm/CopyButton';
 import { useI18n } from '../../../i18n';
-import { useDirectory, useOrgView } from '../../../screens/tasks/hooks';
+import { useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
-import { useReleasable } from '../../ReleaseChoice';
+import { type UnknownNames, useReleasable, type WorkgroupFormat, WorkgroupLabel } from '../../ReleaseChoice';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
 
@@ -58,26 +58,21 @@ export function CopyIds({
 
 /** The organization whose directory names a workgroup of the item's policy: the item's own for a workgroup or
  *  organization collection (the hub takes only workgroups of it, `agent_hub.vault.store.check_policy`), for a personal
- *  item the one the user can release the workgroup in (undefined outside it). */
-function useOrgOf(meta: Pick<Meta, 'scope' | 'org'>): (wg: string) => string | null | undefined {
+ *  item (which has none) the one the user can release the workgroup in (undefined outside it). */
+function useOrgOf(meta: Pick<Meta, 'org'>): (wg: string) => string | undefined {
   const releasable = useReleasable();
-  return (wg) => (meta.scope === CRED ? releasable.get(wg) : meta.org);
+  return (wg) => meta.org ?? releasable.get(wg);
 }
 
-/** A workgroup of a policy by name, from the directory of its organization (`useOrgOf`) - also a workgroup the user
- *  has no explicit access to (an organization's admin, an archived workgroup); in words until the names are read or
- *  when the organization is not known, never a part of its ID (ADR-796 C9). */
-function PolicyWorkgroup({ org, wg }: { readonly org: string | null | undefined; readonly wg: string }) {
+/** The texts of the shared `WorkgroupLabel` for a policy's workgroups: named from the directory of their organization
+ *  (`useOrgOf`) - also a workgroup the user has no explicit access to (an organization's admin, an archived workgroup) -
+ *  and in words until the names are read or when the organization is not known, never a part of an ID (ADR-796 C9). */
+function useWorkgroupTexts(): { readonly format: WorkgroupFormat; readonly unknown: UnknownNames } {
   const { t } = useI18n();
-  const directory = useDirectory(org ?? '', typeof org === 'string');
-  return (
-    <>
-      {t('vault-view.workgroup', {
-        workgroup: directory.workgroups.get(wg) ?? t('vault-view.collection.unnamed-wg'),
-        org: directory.orgName ?? t('vault-view.collection.unnamed-org'),
-      })}
-    </>
-  );
+  return {
+    format: (workgroup, org) => t('vault-view.workgroup', { workgroup, org }),
+    unknown: { workgroup: t('vault-view.collection.unnamed-wg'), org: t('vault-view.collection.unnamed-org') },
+  };
 }
 
 /** The workgroups the policy form offers, by the collection's rule (`agent_hub.vault.store.check_policy`): a workgroup
@@ -99,6 +94,7 @@ export function policyChoices(
 export function PolicySummary({ meta }: { readonly meta: Meta }) {
   const { t } = useI18n();
   const orgOf = useOrgOf(meta);
+  const texts = useWorkgroupTexts();
   const { policy } = meta;
   return (
     <div className="flex flex-col gap-1" data-testid="vault.policy.summary">
@@ -110,7 +106,7 @@ export function PolicySummary({ meta }: { readonly meta: Meta }) {
           <ul className="ml-4 list-disc">
             {policy.wgs.map((wg) => (
               <li key={wg}>
-                <PolicyWorkgroup org={orgOf(wg)} wg={wg} />
+                <WorkgroupLabel org={orgOf(wg)} wg={wg} format={texts.format} unknown={texts.unknown} />
               </li>
             ))}
           </ul>
@@ -155,6 +151,7 @@ export function VaultPolicy({
   const reason = useReason();
   const releasable = useReleasable();
   const orgOf = useOrgOf(item.meta);
+  const texts = useWorkgroupTexts();
   const orgState = useOrgView(item.meta.org ?? '').state;
   const orgWorkgroups = orgState === null ? [] : [...orgState.workgroups.keys()].filter((wg) => orgState.writable(wg));
   const { policy } = item.meta;
@@ -198,7 +195,7 @@ export function VaultPolicy({
               onChange={() => setWgs(toggle(wgs, wg))}
               data-testid={`vault.policy.wg.${wg}`}
             />
-            <PolicyWorkgroup org={orgOf(wg)} wg={wg} />
+            <WorkgroupLabel org={orgOf(wg)} wg={wg} format={texts.format} unknown={texts.unknown} />
           </label>
         ))}
       </fieldset>

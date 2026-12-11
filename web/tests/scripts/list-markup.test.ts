@@ -138,9 +138,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/settings/sections/vault/VaultPolicy.tsx': {
     count: 3,
     reason:
-      'the workgroups of one policy (at most 50, MAX_POLICY_WGS of the hub), the workgroups to release to (the ' +
-      "user's with explicit access and the released ones, as ReleaseChoice, at most 50 kept) and the eight tools " +
-      '(closed list, TOOLS)',
+      'the workgroups of one policy (at most 50, MAX_POLICY_WGS of the hub), the workgroups the collection allows ' +
+      "(its own one; the organization's active workgroups, as the native <option>s of the org workgroups elsewhere; " +
+      "or the user's with explicit access, as ReleaseChoice) with the released ones (at most 50 kept) and the eight " +
+      'tools (closed list, TOOLS)',
   },
   'src/ui/settings/sections/vault/VaultForm.tsx': { count: 1, reason: 'the seven item kinds (closed list, KINDS)' },
   'src/ui/settings/sections/vault/VaultReveal.tsx': {
