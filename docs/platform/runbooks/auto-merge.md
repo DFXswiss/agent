@@ -56,8 +56,7 @@ below fails closed: until all of them are done, nothing merges and the pull requ
 
 ADR-695 §10 point 8: no notice "merged automatically" to the task's session and none to the task owner after three
 refusals (read the state on the task's pull request: `merged`, `stopped`); the release pull request does not yet list
-the auto-merged pull requests (read the pull requests merged by the merge account on GitHub); `AGENTS.md` still says "A
-human merges" until a person qualifies it.
+the auto-merged pull requests (read the pull requests merged by the merge account on GitHub).
 
 ## What a person still merges
 
