@@ -83,7 +83,8 @@ def test_the_model() -> None:
     assert not model.within(read_only, narrow)
     assert model.within(Profile("x", frozenset(), "all"), narrow) is False
     assert model.tool_type("workvm_exec") == "workvm.request"
-    assert model.tool_type("browser_click") == "browser.open"
+    assert model.tool_type("browser_click") == "browser.input"  # acting in a page needs the right (ADR-912)
+    assert model.tool_type("browser_navigate") == "browser.open"
     assert model.tool_type("get_task") is None
     assert (model.reach(None), model.reach(narrow)) == ("all", "task")
 

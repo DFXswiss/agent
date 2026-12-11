@@ -11,6 +11,7 @@ The app, key and client fixtures (HUB-02) follow the database fixtures.
 from __future__ import annotations
 
 import atexit
+import dataclasses
 import json
 import os
 import re
@@ -55,6 +56,7 @@ from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.db.pool import open_pool
 from agent_hub.errors import HubError
+from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from tests.platform.contracts.harness import CONTRACTS, Contracts
@@ -458,10 +460,27 @@ def hub_environ(database: HubDatabase | None = None, **overrides: str) -> dict[s
     return environ
 
 
+SWITCHED_OFF = Switches("stg")
+"""A hub in an environment where every feature is off (ADR-906 section 11)."""
+switched_off = pytest.mark.parametrize("switches", [SWITCHED_OFF], ids=["switched-off"])
+"""Marks a test that runs against a hub with every feature off: it replaces the fixture `switches`, so `hub_config`,
+`hub` and every fixture built on them belong to that hub. Every package tests both states (rule 2 of
+work-management-work-packages.md, from ADR-906 section 11 and invariants 10 and 11): its function switched on, which
+is the test hub's own state, and with this mark the `404`, the refused fields and the unchanged old behaviour."""
+
+
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase) -> HubConfig:
+def switches() -> Switches | None:
+    """The feature switches of the test hub. None: those of the versioned feature file for the test hub's
+    environment (`local`, a hub on `localhost`); `switched_off` names others."""
+    return None
+
+
+@pytest.fixture
+def hub_config(migrated_db: HubDatabase, switches: Switches | None) -> HubConfig:
     """The hub configuration for the migrated test database."""
-    return load_config(hub_environ(migrated_db))
+    config = load_config(hub_environ(migrated_db))
+    return config if switches is None else dataclasses.replace(config, features=switches)
 
 
 @pytest.fixture

@@ -219,6 +219,13 @@ def test_the_owner_waiver_lifts_only_review_2() -> None:
     assert lifted.approve
     kept = approval_gate.evaluate(RULE, facts(review_reasons=("blocking second run",), waiver=True))
     assert kept.reasons == ("review: blocking second run",)
+    # in the gate's own A38 assessment as well: only the Review 2 reason goes, every other A38 reason stays
+    inline = approval_gate.evaluate(
+        RULE, facts(a38_reasons=(approval_gate.SECOND_REVIEW_MISSING, "author report missing"), waiver=True)
+    )
+    assert inline.reasons == ("A38: author report missing",)
+    unwaived = approval_gate.evaluate(RULE, facts(a38_reasons=(approval_gate.SECOND_REVIEW_MISSING,)))
+    assert unwaived.reasons == (f"A38: {approval_gate.SECOND_REVIEW_MISSING}",)
 
 
 def test_a_release_base_asks_no_reviews_and_main_names_a_person() -> None:
@@ -318,7 +325,7 @@ def guard_helpers(
     monkeypatch: pytest.MonkeyPatch, *, reasons: list[str], fail: BaseException | None = None
 ) -> list[Any]:
     seen: list[Any] = []
-    snap = SimpleNamespace(head_sha=HEAD, base_sha=OTHER, author_id=5, author_login="someone")
+    snap = SimpleNamespace(head_sha=HEAD, base_sha=OTHER, author_id=5, author_login="someone", review_base_sha="")
 
     def fetch(api: Any, repo: str, number: int) -> Any:
         if fail is not None:
@@ -347,6 +354,7 @@ def test_the_review_rule_is_the_guards_and_any_failure_of_it_never_passes(monkey
     assert approval_gate.reviews_sync(api, WAIVING, REPO, 5) == ((approval_gate.SECOND_REVIEW_MISSING,), True, HEAD)
     assert seen[0]["head"] == HEAD
     assert seen[0]["base_sha"] == OTHER
+    assert seen[0]["rules_base_sha"] == OTHER
     assert seen[0]["one_review_author"] is False
     guard_helpers(monkeypatch, reasons=[], fail=GuardError("pull request unavailable"))
     assert approval_gate.reviews_sync(api, WAIVING, REPO, 5) == (
@@ -366,7 +374,7 @@ def test_the_review_rule_is_the_guards_and_any_failure_of_it_never_passes(monkey
 
 
 def test_facts_read_required_checks_forks_and_shared_heads(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: (("x",), False, HEAD))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: (("x",), False, HEAD))
     rules = [
         {"type": "pull_request", "parameters": {}},
         {
@@ -440,7 +448,7 @@ def test_facts_of_a_release_base_read_no_reviews_and_a_transient_failure_is_rais
 
 
 def test_facts_of_a_list_of_checks_read_only_in_part_are_marked(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
     many = [run(f"job {index}") for index in range(1001)] + [run(A38)]
     client = FakeClient(routes_of(pull(), many))
     found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))  # type: ignore[arg-type]
@@ -450,7 +458,7 @@ def test_facts_of_a_list_of_checks_read_only_in_part_are_marked(monkeypatch: pyt
 
 def test_a_commit_with_more_statuses_than_listed_is_marked(monkeypatch: pytest.MonkeyPatch) -> None:
     """GitHub's combined status lists a page of contexts; a red one beyond it must not leave the head green."""
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
     routes = routes_of(pull(), [run("build")], [{"context": A38, "state": "success"}])
     routes[("GET", f"/repos/{REPO}/commits/{HEAD}/status")] = {
         "sha": HEAD,
@@ -468,19 +476,21 @@ def test_facts_of_a_head_that_moved_while_they_were_read_count_for_nothing(monke
     moved = pull()
     moved["head"] = {**moved["head"], "sha": OTHER}
     # the pull request moves between the first read and the read after the facts
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
     routes = routes_of(pull(), [run("build")], status)
     routes[("GET", f"/repos/{REPO}/pulls/5")] = [ANSWERS, [pull(), moved]]
     client: Any = FakeClient(routes)
     with pytest.raises(approval_gate.HeadMoved):
         asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
     # the guard judged another head than the commit whose checks were read
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, OTHER))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, OTHER))
     client = FakeClient(routes_of(pull(), [run("build")], status))
     with pytest.raises(approval_gate.HeadMoved):
         asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
     # a guard that could not read any head gives its reason and no head: the facts stay the commit's
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: (("unreadable",), False, None))
+    monkeypatch.setattr(
+        approval_gate, "reviews_sync", lambda api, rule, repo, number, current: (("unreadable",), False, None)
+    )
     client = FakeClient(routes_of(pull(), [run("build")], status))
     found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
     assert found.review_reasons == ("unreadable",)
@@ -489,9 +499,13 @@ def test_facts_of_a_head_that_moved_while_they_were_read_count_for_nothing(monke
 def test_the_guards_own_assessment_is_made_read_only_and_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[Any] = []
     monkeypatch.setenv(a38_guard.ATTRIBUTION_PATTERNS_ENV, "before")
+    current = SimpleNamespace(head_sha=HEAD, base_sha=OTHER)
+    monkeypatch.setattr(approval_gate, "current_pull", lambda api, repo, number: current)
 
     def assessed(result: Any) -> Any:
-        def assess(api: Any, repo: str, number: int, *, dry_run: bool) -> Any:
+        def assess(api: Any, repo: str, number: int, *, dry_run: bool, pull: Any, runtime_revision: str) -> Any:
+            # judged against the current base (`current_pull`, tested on its own); the revision only fills links
+            assert (pull, runtime_revision) == (current, OTHER)
             calls.append((dry_run, os.environ.get(a38_guard.ATTRIBUTION_PATTERNS_ENV)))
             if isinstance(result, BaseException):
                 raise result
@@ -509,6 +523,17 @@ def test_the_guards_own_assessment_is_made_read_only_and_fails_closed(monkeypatc
     silent = SimpleNamespace(ok=False, status="error", reasons=[], head_sha="")
     monkeypatch.setattr(a38_guard, "assess_pull", assessed(silent))
     assert approval_gate.assess_sync(api, REPO, 5, PATTERNS) == (("status error",), None)
+    # only Review 2 named, the report gate failed without a reason: a reason of its own, which no waiver lifts
+    second = approval_gate.SECOND_REVIEW_MISSING
+    unnamed = SimpleNamespace(ok=False, status="fail", reasons=[second], head_sha=HEAD, report_gate_ok=False)
+    monkeypatch.setattr(a38_guard, "assess_pull", assessed(unnamed))
+    assert approval_gate.assess_sync(api, REPO, 5, PATTERNS) == (
+        (second, f"{approval_gate.REPORT_GATE_UNNAMED}: status fail"),
+        HEAD,
+    )
+    named = SimpleNamespace(ok=False, status="fail", reasons=[second], head_sha=HEAD, report_gate_ok=True)
+    monkeypatch.setattr(a38_guard, "assess_pull", assessed(named))
+    assert approval_gate.assess_sync(api, REPO, 5, PATTERNS) == ((second,), HEAD)
     monkeypatch.setattr(a38_guard, "assess_pull", assessed(GuardError("policy unreadable")))
     assert approval_gate.assess_sync(api, REPO, 5, PATTERNS) == (
         ("assessment unreadable: GuardError: policy unreadable",),
@@ -543,7 +568,7 @@ def test_the_patterns_are_the_repositorys_variable_else_the_organizations() -> N
 
 
 def test_the_guards_status_counts_only_from_the_guards_accounts(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
     status = [{"context": A38, "state": "success"}]
     forged: Any = FakeClient(routes_of(pull(), [run("build")], status, creator="someone"))
     found = asyncio.run(approval_gate.read_facts(forged, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
@@ -569,7 +594,7 @@ def test_the_guards_status_counts_only_from_the_guards_accounts(monkeypatch: pyt
 def test_facts_of_an_inline_repository_carry_the_assessment_and_a_removed_guard_is_not_required(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
     monkeypatch.setattr(
         approval_gate, "assess_sync", lambda api, repo, number, patterns: (("author report missing",), HEAD)
     )
@@ -636,7 +661,7 @@ def test_a_change_of_ci_workflows_is_found_and_a_cut_list_is_unread(files: list[
 
 
 def test_facts_of_a_reviewed_base_read_the_workflow_change(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
     workflows = [{"filename": ".github/workflows/ci.yml"}]
     status = [{"context": A38, "state": "success"}]
     client: Any = FakeClient(routes_of(pull(), [run("build")], status, files=workflows))
@@ -647,7 +672,7 @@ def test_facts_of_a_reviewed_base_read_the_workflow_change(monkeypatch: pytest.M
 
 def test_a_policy_check_counts_only_as_a_commit_status(monkeypatch: pytest.MonkeyPatch) -> None:
     """A workflow of the pull request can name a check run like the A38 guard's report; only its status counts."""
-    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number: ((), False, HEAD))
+    monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
     named = FakeClient(routes_of(pull(), [run("build"), run(A38)]))
     found = asyncio.run(approval_gate.read_facts(named, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))  # type: ignore[arg-type]
     assert found.missing == (A38,)

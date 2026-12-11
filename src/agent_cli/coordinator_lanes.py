@@ -100,6 +100,10 @@ _REVIEWER_RESULTS = frozenset({"approved", "rejected"})
 PR_REVIEW_PROMPT_LIMIT = 20_000
 # Two prompts, each written twice (record and JSON block), must fit one GitHub comment.
 A38_REVIEW_PROMPT_LIMIT = 14_000
+# docs/a38.md "Review completion": every pass lane checks the A38 pull request quality rules.
+A38_QUALITY_RULES_PROMPT = (
+    "Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent)."
+)
 # Characters of lane output that the incomplete-review blocker quotes per dimension.
 INCOMPLETE_OUTPUT_EXCERPT_LIMIT = 200
 PR_REVIEW_PREPARATION_ERROR = "PR review lane preparation failed"
@@ -3624,11 +3628,16 @@ def _abort_prepared_pr_reviews(
     task.update(committed_task)
 
 
-def _pr_review_scope(dimension: str) -> str:
-    """Scope text embedded in one pull-request review specification."""
+def _pr_review_scope(dimension: str, a38: bool = False) -> str:
+    """Scope text embedded in one pull-request review specification.
+
+    An A38 worker's lanes also check the A38 pull request quality rules (docs/a38.md, Review completion).
+    """
+    rules = f"{A38_QUALITY_RULES_PROMPT} " if a38 else ""
     if dimension == "quality":
         return (
             f"{COMPLIANCE_PROMPT} "
+            f"{rules}"
             "Quality: judge this exact merge-base→head diff against CONTRIBUTING.md, "
             "REVIEW.md, and the attached skills, read at the base revision. "
             "Also judge it against the linked issue. "
@@ -3636,6 +3645,7 @@ def _pr_review_scope(dimension: str) -> str:
         )
     return (
         f"{COMPLIANCE_PROMPT} "
+        f"{rules}"
         "Logic: judge whether this exact merge-base→head diff is sound and "
         "complete for the linked issue, and whether it adds a second "
         "mechanism for a job those files say to reuse. "
@@ -4112,7 +4122,7 @@ def phase_pr_gates(
         source = c.get("source") if isinstance(c.get("source"), dict) else {}
         try:
             for dimension, role in needed:
-                scope = _pr_review_scope(dimension)
+                scope = _pr_review_scope(dimension, a38=bool(worker.a38))
                 source_description = (
                     f"Order: {source.get('order_id')} "
                     f"{redact(str(source.get('title') or ''))}\n"

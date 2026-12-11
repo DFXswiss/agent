@@ -21,10 +21,13 @@ from typing import Any, BinaryIO, Protocol
 from agent_runner.errors import RunnerError
 
 HELPER = "/usr/local/sbin/workvm-job"
-HELPER_VERSION = 5
+HELPER_VERSION = 6
 """The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`); the
 work image's smoke step checks it (HOT-60). Whether the image in use is the one of the runner's sources decides its
 source tag (`image.source_tag`)."""
+VAULT_HELPER = 6
+"""The first helper that places vault items of a job and masks them in its output (ADR-904 stage S1c): a job with
+items starts only in a VM whose helper answers `version` with at least this (`helper_version`)."""
 PACK_TOO_LARGE = 3
 """The exit code of `workvm-job pack` for a directory beyond its entries or bytes (`TOO_LARGE_EXIT` of the helper,
 ADR-524); a helper of an older image answers it with 2, like any other refusal."""
@@ -191,11 +194,32 @@ def start_argv(job_id: str, cwd: str, timeout: int | None) -> list[str]:
     return ["sudo", "-n", HELPER, "start", job_id, cwd, str(timeout or 0)]
 
 
-def start_input(command: str, env: Sequence[Mapping[str, str]], stdin: str | None) -> bytes:
+def start_input(
+    command: str,
+    env: Sequence[Mapping[str, str]],
+    stdin: str | None,
+    vault: Sequence[Mapping[str, str]] = (),
+) -> bytes:
+    """The job spec `start` reads on stdin; `vault` the placed items `{name, value, as}` (ADR-904 stage S1c), which
+    the helper keeps in a tmpfs and masks in the output, never in the job's directory."""
     spec: dict[str, Any] = {"command": command, "env": {item["name"]: item["value"] for item in env}}
     if stdin is not None:
         spec["stdin"] = stdin
+    if vault:
+        spec["vault"] = [{"name": item["name"], "value": item["value"], "as": item["as"]} for item in vault]
     return json.dumps(spec).encode("utf-8")
+
+
+def version_argv() -> list[str]:
+    return ["sudo", "-n", HELPER, "version"]
+
+
+def helper_version(result: ShellResult) -> int | None:
+    """The helper's answer to `version` (one integer line); None for any other answer (an untrusted VM)."""
+    text = result.stdout.decode("ascii", errors="replace").strip()
+    if result.returncode != 0 or result.truncated or not text.isdigit() or len(text) > 6:
+        return None
+    return int(text)
 
 
 def wait_argv(job_id: str, offset: int | None, limit: int, wait: float) -> list[str]:

@@ -4,9 +4,10 @@ text of its user into a prompt of its own task, sealed and signed here with `"ch
 The guest's `orch.sock` and the runner are played by `test_session.RelayFake` (each relay line forwarded to the hub
 double unchanged); the hub double answers `GET /v1/me/orchestrator` as the hub does (`agent_hub.agents.hosted.view`).
 Also pinned here: the command adds no permission - the session's agent cannot run it (MCP `run`, session mode), and
-`relay.SESSION_ALLOWED` and the guest's withheld tools of the profile `orchestrator` are exactly as before; the hub's
-and the runner's orchestration writes gain only the upload of a prompt's attachments (ADR-908, the owner's decision
-of D-835-2: a Telegram picture or file; `test_telegram_files`)."""
+`relay.SESSION_ALLOWED` is exactly as before, the guest's withheld tools of the profile `orchestrator` are those of
+ADR-912 (read-only lookups, nothing for Telegram), and the hub's and the runner's orchestration writes gain only the
+upload of a prompt's attachments (ADR-908, the owner's decision of D-835-2: a Telegram picture or file;
+`test_telegram_files`)."""
 
 from __future__ import annotations
 
@@ -597,15 +598,18 @@ def test_the_runners_relay_rule_for_the_orchestrator_adds_only_the_attachments()
         assert not scope.relay_allowed("orchestrator", method, target), (method, target)
 
 
-def test_the_guests_withheld_tools_of_the_orchestrator_are_unchanged() -> None:
+def test_the_guests_withheld_tools_of_the_orchestrator_are_those_of_adr_912() -> None:
+    """The Telegram channel adds no tool: the orchestrator's tools are those of ADR-320 section 3 as amended by ADR-912
+    (read-only lookups), nothing that sends to Telegram."""
     assert profiles.ORCHESTRATOR == "orchestrator"
-    withheld = ("AskUserQuestion", "Edit", "Glob", "Grep", "NotebookEdit", "Read", "Write")
+    withheld = ("AskUserQuestion", "Edit", "NotebookEdit", "Write")
     assert withheld == profiles.ORCHESTRATOR_WITHHELD
     assert frozenset({"get_context", "get_notifications", "get_task", "get_task_messages", "list_tasks"}) == (
         profiles.ORCHESTRATOR_READS
     )
-    assert frozenset({"analysis", "orchestrator"}) == profiles.NO_WEB_SEARCH
+    assert frozenset({"get_operation", "list_operations", "request_operation"}) == profiles.ORCHESTRATOR_LOOKUPS
+    assert frozenset({"analysis"}) == profiles.NO_WEB_SEARCH
     hidden = set(profiles.disallowed_tools({"name": "orchestrator", "operations": []}))
-    kept = {f"mcp__platform__{tool}" for tool in profiles.ORCHESTRATOR_READS}
+    kept = {f"mcp__platform__{tool}" for tool in profiles.ORCHESTRATOR_READS | profiles.ORCHESTRATOR_LOOKUPS}
     assert hidden.isdisjoint(kept)
-    assert {"Read", "Write", "Edit", "WebSearch", "mcp__platform__request_operation"} <= hidden
+    assert {"Write", "Edit", "mcp__platform__browser_navigate", "mcp__platform__workvm_exec"} <= hidden

@@ -4,9 +4,15 @@
 
 1. **Checks** (the operation fails, nothing ran): credit on a platform device (`credit_exhausted`), size cap of the
    one VM, a ready work image and boundary (`workvm_unavailable`); no number of VMs per organization or owner - the
-   run VM waits in the queue until the free resources admit it (ADR-075 addendum 2).
+   run VM waits in the queue until the free resources admit it (ADR-075 addendum 2). Vault items of the run (`vault`,
+   ADR-904 stage S1c) are asked from the hub before the run VM is obtained without being opened
+   (`_vault_precheck`): a refusal fails the operation with its reason. They are opened only in the VM's turn, right
+   before the job starts (`_open_vault`): the hub decides each use again then, so a revocation, the end of the release
+   or a further writer during the queue wait is honoured (the run ends `error`, `vault_refused`, unstarted, the
+   reason as its tail); a run VM whose helper cannot place them ends `error`, `vault_helper`, with `OLD_HELPER`.
 2. **Workspace**: the guest exports the session workspace; its digest (SHA-256 over the export manifest: each file's
-   content and, HOT-62, execute bit) together with `kind`, `command`, `cwd`, `size` and `timeout_seconds` is the
+   content and, HOT-62, execute bit) together with `kind`, `command`, `cwd`, `size`, `timeout_seconds` and `vault`
+   (the items as named, ADR-904 stage S1c) is the
    **duplicate key**: a request of the same session with the same key while a run is queued, starting or running joins
    that run (same `run_id`, same result). A finished run is never joined.
 3. **VM**: a fresh VM of scope `run` (`WorkVms.obtain`: warm pool, else the FIFO queue and a cold clone); a failed
@@ -71,11 +77,13 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import bulkio, sealfile
-from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
+from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.workvm import jobmemory, jobs, records, resources, sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
+    OLD_HELPER,
     RUN_COMMAND_LIMIT,
     RUN_SCOPE,
     SIZE_ORDER,
@@ -390,6 +398,7 @@ class TestRuns:
                 size,
                 str(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
                 digest,
+                json.dumps(params.get("vault", []), sort_keys=True),
             )
             joined = next((found for found in self.active.values() if found.key == key and not found.cancel), None)
             if joined is None:
@@ -442,6 +451,9 @@ class TestRuns:
     ) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         size = choice.size
+        vault: Sequence[Mapping[str, Any]] = params.get("vault") or []
+        if vault:
+            await self._vault_precheck(ctx, vault)
         begun = self.clock()
         vm = await self.workvms.obtain(session, scope=RUN_SCOPE, size=size, triggered_by=ctx.operation.actor_id)
         ready_ms = int((self.clock() - begun) * 1000)
@@ -467,22 +479,77 @@ class TestRuns:
             self.store.log(f"runner.testrun ready run_id={active.run_id} ready_ms={ready_ms} workvm_id={vm.id}")
             await self._insert(run, vm, digest)
             await self._event(run, "running")
-            await self._execute_job(vm, session, run=run, active=active, exported=exported, outcome=outcome)
+            await self._execute_job(
+                vm,
+                session,
+                run=run,
+                active=active,
+                exported=exported,
+                outcome=outcome,
+                vault=Items(ctx.context, vault),
+            )
         finally:
             await asyncio.shield(asyncio.ensure_future(self._finish(vm, run, outcome, active)))
         return run.result
 
+    async def _vault_precheck(self, ctx: OperationContext, entries: Sequence[Mapping[str, Any]]) -> None:
+        """The vault items of the run (ADR-904 stage S1c), checked before any VM is used and asked from the hub without
+        opening any (`vault_vm.precheck`): a refusal fails the operation with its reason and nothing runs. The items
+        are opened only right before the job starts (`_open_vault`), so the hub decides again then."""
+        try:
+            vault_vm.check(entries, [])
+            await vault_vm.precheck(ctx.context, ctx.session.id, entries, vault_vm.TEST_ENV)
+        except CheckFailed as refused:
+            retryable = refused.code == "hub_unreachable"
+            raise OperationFailed(refused.code, retryable=retryable, message=refused.message) from None
+
+    async def _open_vault(
+        self, shell: jobs.Shell, session: LocalSession, run: Run, outcome: Outcome, vault: Items
+    ) -> list[vault_vm.Placed] | None:
+        """The items of the run, opened in its VM's turn (module docstring step 1): the helper must place them
+        (`vault_helper`, `manager.OLD_HELPER`), and the hub decides each use again now (`vault_refused` with its
+        reason: a revocation, the end of the release or a further writer during the queue wait is honoured). None:
+        the run ends unstarted with the reason and the sentence as its tail."""
+        found = jobs.helper_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
+        if found is None or found < jobs.VAULT_HELPER:
+            self.store.log(f"runner.testrun vault_old_helper run_id={run.run_id}")
+            outcome.end("error", reason="vault_helper")
+            outcome.note = OLD_HELPER
+            return None
+        try:
+            return await vault_vm.place(vault.context, session.id, vault.entries, vault_vm.TEST_ENV)
+        except CheckFailed as refused:
+            self.store.log(f"runner.testrun vault_refused run_id={run.run_id} error={refused.code}")
+            outcome.end("error", reason="vault_refused")
+            outcome.note = str(refused.message)
+            return None
+
     async def _execute_job(
-        self, vm: WorkVm, session: LocalSession, *, run: Run, active: Active, exported: Path, outcome: Outcome
+        self,
+        vm: WorkVm,
+        session: LocalSession,
+        *,
+        run: Run,
+        active: Active,
+        exported: Path,
+        outcome: Outcome,
+        vault: Items | None = None,
     ) -> None:
         try:
             await self.workvms.push_export(vm, session, ".", exported)
         except (WorkVmError, CallFailed):
             outcome.end("error", reason="transfer_failed")
             return
-        spec = jobs.start_input(run.command, [], None)
-        job_id = jobs.new_job_id()
         shell = self.workvms.deps.shell_for(vm)
+        placed: list[vault_vm.Placed] = []
+        if vault is not None and vault.entries:  # opened now, in the VM's turn (ADR-904 stage S1c)
+            opened = await self._open_vault(shell, session, run, outcome, vault)
+            if opened is None:
+                return
+            placed = opened
+        spec = jobs.start_input(run.command, [], None, [item.spec() for item in placed])
+        placed.clear()
+        job_id = jobs.new_job_id()
         started = await shell(jobs.start_argv(job_id, run.cwd, run.timeout), stdin=spec, timeout=30.0, limit=4096)
         if started.returncode != 0:
             outcome.end("error", reason="start_failed")
@@ -672,7 +739,7 @@ class TestRuns:
         """Keep the log, delete the VM, record the result (runs on every path, module docstring step 5)."""
         if outcome.state is None:
             outcome.end("error", reason="vm_lost")  # the executor was cancelled while the job ran
-        tail = ""
+        tail = outcome.note
         log: dict[str, Any] | None = None
         reason = outcome.reason if outcome.reason in ("credit_exhausted", "task_closed", "session_ended") else None
         ended = self.store.now()  # the job's end, before the log capture takes its time
@@ -946,6 +1013,14 @@ class Run:
     """The declared need, the size and the reason (`resources.Choice.body`, ADR-390)."""
 
 
+@dataclass(frozen=True)
+class Items:
+    """The vault items of a run (`vault`) and the runner context their hub calls need (ADR-904 stage S1c)."""
+
+    context: Any
+    entries: Sequence[Mapping[str, Any]]
+
+
 @dataclass
 class Outcome:
     state: str | None = None
@@ -962,6 +1037,8 @@ class Outcome:
     unanswered: bool = False
     """The VM gave no answer to the last call for the job before the run ended (a poll, the kill, or `_keep`'s read of
     the job's end): its timeline is not asked for then (HOT-45)."""
+    note: str = ""
+    """Why a run ended before its job started, as its tail (the vault items, ADR-904 stage S1c)."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None, silent: bool = False) -> None:
         self.state, self.reason, self.exit_code, self.silent = state, reason, exit_code, silent

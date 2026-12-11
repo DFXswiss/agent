@@ -152,6 +152,7 @@ def test_add_and_list_a_personal_item_without_any_value(tool: Tool, hub: HubFake
                 "expires_at": "2027-01-01T00:00:00.000Z",
                 "revoked_at": None,
                 "policy": {"wgs": [], "tasks": None, "tools": None},
+                "vm": None,
                 "status": "verified",
                 "name": "tracker",
                 "purpose": "the tracker of the team",
@@ -302,6 +303,38 @@ def test_revoke_and_policy(tool: Tool, hub: HubFake, account: User, monkeypatch:
     code, revoked = tool.run("vault", "revoke", "--id", item)
     assert (code, revoked["item_id"]) == (0, item)
     assert tool.run("vault", "list")[1]["items"][0]["revoked_at"] == revoked["revoked_at"]
+
+
+def test_vm_releases_an_item_into_the_vms_of_one_task_and_ends_it(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-904 decision 3 (stage S1c): `vault vm` sets the release for one task, 8 hours by default or the minutes
+    given, and `--off` ends it; no confirmation step (E-11); `vault list` shows it, never a value."""
+    item = add(tool)[1]["item_id"]
+    task = uuid7()
+    code, released = tool.run("vault", "vm", "--id", item, "--task", task, "--minutes", "90")
+    assert code == 0
+    assert (released["item_id"], released["vm"]["task_id"], released["vm"]["set_by"]) == (item, task, account.id)
+    assert tool.run("vault", "vm", "--id", item, "--task", task)[1]["vm"]["task_id"] == task
+    assert tool.run("vault", "list")[1]["items"][0]["vm"]["task_id"] == task
+    assert out(tool.run("vault", "vm", "--id", item, "--off")[1]) == {"item_id": item, "vm": None}
+    assert state_of(hub).vm_puts == [
+        {"task_id": task, "minutes": 90},
+        {"task_id": task, "minutes": 480},
+        {"task_id": None},
+    ]
+    assert tool.run("vault", "list")[1]["items"][0]["vm"] is None
+    # a task and --off together, neither, minutes outside 1 to 480: refused before the hub is asked
+    for argv, reason in (
+        (("--task", task, "--off"), "vm"),
+        ((), "vm"),
+        (("--task", task, "--minutes", "0"), "minutes"),
+        (("--task", task, "--minutes", "481"), "minutes"),
+    ):
+        refused = tool.run("vault", "vm", "--id", item, *argv)[1]
+        assert (refused["error"], refused["reason"]) == ("invalid_argument", reason), argv
+    assert len(state_of(hub).vm_puts) == 3
+    # an unknown item is the hub's refusal
+    refused = tool.run("vault", "vm", "--id", uuid7(), "--task", task)[1]
+    assert (refused["error"], refused.get("hub_error")) == ("hub_refused", "not_found")
 
 
 def test_list_marks_every_item_that_does_not_open(tool: Tool, hub: HubFake, account: User) -> None:

@@ -199,6 +199,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag
     "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}": "capped:1000",
+    # ADR-930: at most PLACES_MAX (200) places, each the bounded answer of the workgroup route
+    "/v1/me/pr-involvement": "capped:20000",
     "/v1/workgroups/{wg}/device-candidates": "paged",
     "/v1/workgroups/{wg}/tasks": "paged",
     "/v1/wraps": KEYS,

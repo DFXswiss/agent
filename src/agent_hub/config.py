@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 from agent_core.record.connection import ConnectionString, ConnectionStringError, parse_connection_string
 from agent_core.signing import SEED_RE, HubSigner, b64url_decode, ed25519_public_key_valid, valid_key_id
+from agent_hub import features as feature_file
 from agent_hub.http.forwarded import HEADERS as FORWARDING_HEADERS
 from agent_hub.http.forwarded import X_FORWARDED_FOR, Network
 
@@ -375,6 +376,10 @@ class HubConfig:
     prompts for the next session; an open mark is still cleared - the job's `marks.expire`, the end's carry-over, which
     completes the move of a session released before - so switching the gate off strands no mark; a run or check handed
     before the gate went off still ends on its target)."""
+    features: feature_file.Switches = feature_file.OFF
+    """The feature switches of this hub's environment, from the versioned file `agent_hub/features.json` and the
+    host of `AGENT_HUB_PUBLIC_URL` (ADR-906 section 11, `agent_hub.features`); a configuration built without the file
+    has every feature off."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -726,11 +731,20 @@ def _loki(environ: Mapping[str, str]) -> LokiLogin | None:
     return LokiLogin(url=url.rstrip("/"), user=login, password=password, access=access)
 
 
-def load_config(environ: Mapping[str, str]) -> HubConfig:
+def _features(public: PublicOrigin, path: Path) -> feature_file.Switches:
+    """The feature switches of the hub's environment (`agent_hub.features`); a file out of form stops the start."""
+    try:
+        return feature_file.switches(public.origin, path)
+    except feature_file.FeaturesInvalid as error:
+        raise ConfigError(f"{path.name}: {error}") from None
+
+
+def load_config(environ: Mapping[str, str], *, features_path: Path = feature_file.PATH) -> HubConfig:
     """The configuration of the hub process from the environment; raises `ConfigError` on the first problem.
 
     An unknown `AGENT_HUB_*` variable is refused (a misspelt optional setting must not silently fall back to its
-    default); `AGENT_HUB_TEST_*` belongs to the test suites and is ignored."""
+    default); `AGENT_HUB_TEST_*` belongs to the test suites and is ignored. `features_path` is the versioned feature
+    file (ADR-906 section 11); it is no setting of the environment, the tests name another file."""
     if OWNER_DATABASE in environ:
         raise ConfigError(f"{OWNER_DATABASE} must not be set in the hub process (it belongs to agent-hub migrate)")
     unknown = sorted(
@@ -822,4 +836,5 @@ def load_config(environ: Mapping[str, str]) -> HubConfig:
         modes_test=_switch(environ, MODES_TEST),
         capacity_move=_switch(environ, CAPACITY_MOVE),
         loki=_loki(environ),
+        features=_features(public, features_path),
     )

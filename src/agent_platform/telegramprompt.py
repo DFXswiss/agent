@@ -37,12 +37,12 @@ the guest control process runs it as that account), and not through the MCP serv
    caption), seals the file as an attachment of the task's workgroup (`attachments.seal_blobs`), uploads and commits it
    through the relay and sends the prompt naming it, as `task prompt --file` does; the runner's delivery then imports
    it into the orchestrator's workspace under `attachments/<event id>/` and lists its path, type and size below the
-   text, so its agent knows the file and passes it on by that path (`task create --attach`, `tasks.attached`) - it
-   does not open the picture itself (the profile `orchestrator` withholds `Read`, ADR-908 §4); the sessions of the task
-   it creates do. Stdin is read up to `STDIN_MAX`, not `commands.MAX_STDIN`. The file is never written to a
-   disk. A final refusal of the hub (`UPLOAD_REFUSALS`: the attachment quota, a size, the right) is `invalid_argument`
-   with the reason `file_refused`: nothing was sent. A repeat after a lost answer seals it again under the same event
-   ID: the hub refuses the prompt
+   text, so its agent knows the file and passes it on by that path (`task create --attach`, `tasks.attached`); since
+   ADR-912 it may also open a picture there with `Read` (ADR-908 §4), and the sessions of the task it creates find
+   the file in their own workspace. Stdin is read up to `STDIN_MAX`, not `commands.MAX_STDIN`. The file is never
+   written to a disk. A final refusal of the hub (`UPLOAD_REFUSALS`: the attachment quota, a size, the right) is
+   `invalid_argument` with the reason `file_refused`: nothing was sent. A repeat after a lost answer seals it again
+   under the same event ID: the hub refuses the prompt
    (`prompt_taken`) and the objects of that repeat stay unnamed (E-66: nothing is deleted).
 """
 

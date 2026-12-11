@@ -2,13 +2,21 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-tasks.response.json",
   "title": "GET /v1/workgroups/{wg}/tasks response",
-  "description": "Body of a successful response to GET /v1/workgroups/{wg}/tasks (03-api.md section 4.6).",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/tasks (03-api.md section 4.6). readers: per task of the page what the answer holds for the caller alone (ADR-906; contracts/changes/WM-01.md), in the order of tasks; absent while the hub's feature work_management is off and from an older hub.",
   "type": "object",
   "properties": {
     "tasks": {
       "type": "array",
       "items": {
         "$ref": "objects.json#/$defs/task_row"
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
+    "readers": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/task_reader"
       },
       "minItems": 0,
       "maxItems": 200

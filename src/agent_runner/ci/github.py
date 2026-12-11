@@ -1,4 +1,4 @@
-"""The controller's calls at GitHub with the GitHub App "agent CI" (decision D-4 as changed on 2026-11-30, spec 16
+"""The controller's calls at GitHub with the GitHub App "DFX Agent" (decision D-4 as changed on 2026-11-30, spec 16
 section 18.4). No GitHub Actions: GitHub only keeps the code and the pull requests.
 
 The app key stays in the controller's account: `app_jwt` (`agent_runner.github.app`, shared with the company identity
@@ -51,7 +51,8 @@ written anywhere and never leave the controller.
   (the newest `ORDER_PAGE` comments of the repository, one request per poll, answered from the response cache while
   nothing changed) -> every comment with a line `/agent-ci run <40-hex head sha> [<check> ...]` (`COMMAND`) whose
   author is a person's account (`user.type` `User`, never a bot or an app) with write access to the repository
-  (`GET /repos/{repo}/collaborators/{login}/permission` answers `admin` or `write`; Metadata read) as
+  (`GET /repos/{repo}/collaborators/{login}/permission` answers `admin`, `maintain` or `write`, `WRITE`; Metadata
+  read) as
   `Order(comment_id, number, sha, names, created_at)`, together in `Commands`. The login is used for that one read and
   kept nowhere. An answer that does not have GitHub's shape is `invalid_response`, no read - comments that are no list,
   a permission that is no object with a `permission` text (Review 2 of #900). A single comment that `order_of` cannot
@@ -148,8 +149,13 @@ ORDER_PAGE = 100
 COMMAND = re.compile(r"^/agent-ci run ([0-9a-f]{40})((?:[ \t]+[a-z0-9][a-z0-9_-]{0,39})*)[ \t]*\r?$", re.MULTILINE)
 """The manual start of checks for exactly one head (ADR-889): `/agent-ci run <head sha>` starts every heavy check of
 the base's `.agent/ci.json` on that head, `/agent-ci run <head sha> <name> ...` the named checks."""
-WRITE = frozenset({"admin", "write"})
-"""The answers of GitHub's `permission` of a collaborator that may order checks (`maintain` answers `write`)."""
+WRITE = frozenset({"admin", "maintain", "write"})
+"""The answers of GitHub's `permission` of a collaborator that may order checks: write access, as the A38 guard's
+`agent_cli.a38_guard.collaborator_has_write` counts it (`write`, `maintain`, `admin`; GitHub's legacy field answers
+`write` for `maintain`, the set names it for any answer that does). That function is not called here because its job
+differs: it decides a waiver fail-closed - every answer but a `2xx` (`401`, `403`, any other status) reads as "no
+write" - while `orders` must tell "no write" (`404`, another role) from a read that failed: that is no read, so the
+controller forgets no handled command and ends no seeding (`Controller._reconcile`)."""
 ISSUE_URL = re.compile(r"/issues/([1-9][0-9]{0,9})$")
 
 
@@ -261,7 +267,10 @@ def _comment(item: object) -> tuple[str, int, str] | None:
 
 
 def _block_ok(body: str, sha: str) -> bool:
-    """The comment's A38 machine block is well-formed, names exactly `sha` and reports 0 defects (module docstring)."""
+    """The comment's A38 machine block is well-formed, names exactly `sha` and reports 0 defects (module docstring).
+    Exactly `sha`: the guard's own check (`check_comment`) reports the pull request's current head and still counts a
+    Review 1 of an ancestor when only markdown changed after it, or nothing (an empty commit), but a new commit voids
+    Review 1 for the CI controller (ADR-902), as for the platform's hold (`full_suite.reviewed`)."""
     try:
         payload = parse_review_block(body)
     except ReviewError:
@@ -543,7 +552,8 @@ class AppGitHub:
 
     async def first_review(self, repository: Repository, number: int, sha: str) -> bool:
         """Whether a comment of pull request `number` is the defect-free Review 1 of `sha` as the A38 guard counts it
-        (module docstring, spec 16 section 18.6)."""
+        (module docstring, spec 16 section 18.6) and whose machine block names exactly `sha` (`_block_ok`): the guard's
+        verdict alone would also count a Review 1 of an ancestor after markdown-only or empty commits."""
 
         async def read(client: GitHubClient) -> bool:
             items = await client.items(f"/repos/{repository.repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)

@@ -28,7 +28,7 @@ The pull request lists what it reused and what it added, each with the file and 
 
 ## What the review reports
 
-Each pass lane is read-only. Its prompt contains this reminder: `Read CONTRIBUTING.md and REVIEW.md at the base revision. Review this pull request against those files and against the linked issue. Do not change any files.`
+Each pass lane is read-only. Its prompt contains this reminder: `Read CONTRIBUTING.md and REVIEW.md at the base revision. Review this pull request against those files and against the linked issue. Do not change any files.` It also contains this sentence: `Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent).` Both review runs judge the diff against those rules ([docs/a38.md](docs/a38.md#pull-request-quality-rules)), read at the base revision like this file; a violation is a defect.
 
 Quality judges the diff against these files, read at the base revision. Logic judges whether the diff is sound and complete, and whether it adds a second mechanism for a job these files say to reuse. A missing issue is not a defect.
 

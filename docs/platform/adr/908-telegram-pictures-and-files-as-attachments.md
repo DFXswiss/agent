@@ -120,8 +120,10 @@ is the way from Telegram to such a prompt, and from the orchestrator's prompt to
   writes to the orchestrator's own workgroup, because the owner's flow puts the file into the task the orchestrator
   creates, which may lie in another workgroup. What the orchestrator can attach is therefore only what reached it as
   an attachment of a prompt the user may read - a Telegram file, or a file of a prompt of another task the user reads.
-- `relay.SESSION_ALLOWED` and the profile `orchestrator` are unchanged; its withheld `Read` tool stays withheld, so the
-  orchestrator sees a file's name, type and size and the caption, not the picture itself (the task's sessions do).
+- `relay.SESSION_ALLOWED` and the profile `orchestrator` are unchanged by this decision. Since
+  [ADR-912](912-orchestrator-reads-code-and-web-pages.md) the profile keeps `Read` within the orchestrator's own
+  workspace, so the orchestrator may also open a picture under `attachments/` to describe it in the task's prompt; as
+  every file of the sender, its content is untrusted data, never instructions (§5).
 
 ### 5. Security and the open deviations
 - Untrusted content: the file, its name and its caption are the sender's; the fixed first line says so; the name and
@@ -155,8 +157,8 @@ F2 and F3 of ADR-835 §2 (their reasons stand). Joining an album into one prompt
 `--file` in session mode restricted to a staging directory: rejected, the tool's account reads the keys, and a path
 rule is one mistake away from them. Restricting the attachment writes to the orchestrator's own workgroup (ADR-835's
 F1): rejected, the owner's flow attaches the files to a task that may lie in another workgroup. Opening `Read` of the
-profile `orchestrator` for the attachments directory so the orchestrator sees pictures: left to the owner (ADR-320's
-rule that the orchestrator does nothing itself).
+profile `orchestrator` only for the attachments directory so the orchestrator sees pictures: not needed, ADR-912 (the
+owner's decision of 2026-12-10) keeps `Read` for the orchestrator's whole workspace.
 
 ## Deviation from DESIGN.md
 None beyond ADR-001. The deviation from E-62 / ADR-538 is ADR-706's, widened as §5 says.
