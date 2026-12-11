@@ -878,7 +878,7 @@ passkey, `passkey_added`) → `get()` restricted to the new credential (PRF) →
 passkey without PRF output is removed again by the previous session
 (`DELETE /v1/passkeys/{id}`, KOR-22). The passkey is registered at `register/finish`, before its PRF output is seen:
 a confirmation that is skipped leaves it without slot (`prf_seen` false), and the passkey list offers the same
-confirmation later (`06-web.md` §3.6). Passkey removal: `DELETE /v1/passkeys/{id}` (not the
+confirmation later, with the same removal without PRF output (`06-web.md` §3.6). Passkey removal: `DELETE /v1/passkeys/{id}` (not the
 last one). With ADR-563 (AUTH-03, AUTH-06): the slot upload carries `method_sig` (§4.18) and the fresh proof of
 §5.14.5; a new passkey without PRF is kept and gets a passphrase (§5.14.4); removal refuses only the account's last
 sign-in method (`last_method`), whatever its kind. Adding a password or an access key: §5.14.5. Until §5.14.5 is

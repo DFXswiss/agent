@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
+import { registerPasskey } from '../../src/core/account/passkeys';
 import { b64uEncode } from '../../src/core/encoding/b64u';
 import { register } from '../../src/core/account/register';
 import { parseRecoveryCode, recoveryId } from '../../src/core/crypto/recovery';
@@ -112,45 +113,69 @@ describe('passkeys section', () => {
   it('lists an added passkey whose confirmation was skipped as not confirmed and confirms it from the list', async () => {
     const { hub, auth, app, userId } = await settingsPage();
     const user = hub.users.get(userId)!;
-    // the passkey is created and registered, but the page is left before "Confirm with the new passkey"
+    const first = app.credentialId!;
+    const ends = () => hub.log.filter((entry) => entry.target === '/v1/session/end').length;
+    // a passkey is created and registered, but the page is left before "Confirm with the new passkey"
     fireEvent.click(screen.getByTestId('passkeys.add.this-device'));
     await waitFor(() => expect(screen.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'confirm'));
     await act(async () => void (await app.loadMe()));
-    const added = b64uEncode(auth.credentials.at(-1)!.id);
-    const row = () => screen.getAllByTestId('passkeys.item').find((item) => item.dataset.credential === added)!;
-    const current = () => screen.getAllByTestId('passkeys.item').find((item) => item.dataset.credential !== added)!;
+    let added = b64uEncode(auth.credentials.at(-1)!.id);
+    const item = (id: string) =>
+      screen.getAllByTestId('passkeys.item').find((entry) => entry.dataset.credential === id)!;
+    const row = () => item(added);
     expect(user.bundles.has(`passkey:${added}`)).toBe(false);
-    // not a limit of the device: it was never confirmed, and the list says so
-    expect(row().querySelector('[data-testid="passkeys.item.prf"]')).toHaveTextContent('Not confirmed yet');
-    // the passkey of this session signed in without a slot: it is not offered for a confirmation
-    expect(current().querySelector('[data-testid="passkeys.item.prf"]')).toHaveTextContent('Signs you in only');
-    expect(current().querySelector('[data-testid="passkeys.item.confirm"]')).toBeNull();
+    // not a limit of the device: the stored row has no slot, and the list says it is not confirmed
+    expect(row().querySelector('[data-testid="passkeys.item.prf"]')).toHaveTextContent('not confirmed yet');
+    // the passkey of this session reads the same from its stored row, but is not offered for a confirmation
+    expect(item(first).querySelector('[data-testid="passkeys.item.prf"]')).toHaveTextContent('not confirmed yet');
+    expect(item(first).querySelector('[data-testid="passkeys.item.confirm"]')).toBeNull();
     const confirm = () => fireEvent.click(row().querySelector('[data-testid="passkeys.item.confirm"]')!);
-    // a cancelled gesture, another passkey answering and a refusal of the hub change nothing
+    // a cancelled gesture, another passkey answering (its session is ended) and a refusal of the hub change nothing
     auth.refuse = 'NotAllowedError';
     confirm();
     expect(await screen.findByTestId('passkeys.notice')).toHaveTextContent('The passkey ceremony was cancelled');
     auth.refuse = null;
     auth.use = auth.credentials[0]!;
+    let before = ends();
     confirm();
-    await waitFor(() =>
-      expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('Confirm with the passkey of this entry'),
-    );
+    await waitFor(() => expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('Another passkey answered'));
+    expect(ends()).toBe(before + 1);
+    expect(app.credentialId).toBe(first);
     auth.use = null;
     hub.override.set('POST /v1/passkeys/login/finish', new HubFailure(503, 'unavailable'));
     confirm();
     await waitFor(() => expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('Service unavailable'));
     hub.override.delete('POST /v1/passkeys/login/finish');
-    // without PRF output it stays, unconfirmed, for the user to remove
+    // without PRF output it is removed again (KOR-22); a refused removal says so and ends the confirmation's session
     auth.prf = false;
+    hub.override.set(`DELETE /v1/passkeys/${added}`, new HubFailure(503, 'unavailable'));
+    // ending that session may fail as well: it then expires
+    hub.override.set('POST /v1/session/end', new HubFailure(503, 'unavailable'));
+    before = ends();
+    confirm();
+    await waitFor(() => expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('could not be removed'));
+    expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('This passkey cannot open your data');
+    expect(ends()).toBe(before + 1);
+    expect(user.credentials.has(added)).toBe(true);
+    hub.override.delete(`DELETE /v1/passkeys/${added}`);
+    hub.override.delete('POST /v1/session/end');
     confirm();
     await waitFor(() =>
-      expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('cannot open your data on this device'),
+      expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('it was removed from your account'),
     );
-    expect(user.credentials.has(added)).toBe(true);
-    expect(user.bundles.has(`passkey:${added}`)).toBe(false);
+    expect(user.credentials.has(added)).toBe(false);
+    await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(1));
+    expect(app.credentialId).toBe(first);
     // with PRF output its slot is uploaded and this browser continues with its session
     auth.prf = true;
+    // a second skipped confirmation (registered like "Add passkey" does, from another page of this browser)
+    const request = (method: string, target: string, options?: { body: unknown }) =>
+      app.client.request(method, target, options);
+    added = await act(async () => {
+      const id = await registerPasskey(request, auth, userId, 'this-device', [first]);
+      await app.loadMe();
+      return id;
+    });
     confirm();
     await waitFor(() => expect(screen.getByTestId('passkeys.notice')).toHaveTextContent('The passkey is confirmed'));
     expect(user.bundles.has(`passkey:${added}`)).toBe(true);
@@ -162,10 +187,10 @@ describe('passkeys section', () => {
     );
     expect(row().querySelector('[data-testid="passkeys.item.confirm"]')).toBeNull();
     // the first passkey never had a slot either and is no longer the one of this session: now it is offered
-    expect(current().querySelector('[data-testid="passkeys.item.prf"]')).toHaveTextContent('Not confirmed yet');
+    expect(item(first).querySelector('[data-testid="passkeys.item.prf"]')).toHaveTextContent('not confirmed yet');
     // without the unlocked identity nothing can be confirmed
     act(() => setIdentity(app.store, null));
-    expect(current().querySelector('[data-testid="passkeys.item.confirm"]')).toBeDisabled();
+    expect(item(first).querySelector('[data-testid="passkeys.item.confirm"]')).toBeDisabled();
   });
 
   it('keeps a passkey when its removal is cancelled', async () => {

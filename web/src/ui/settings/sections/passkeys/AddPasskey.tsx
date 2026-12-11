@@ -15,7 +15,6 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
-import { rejectPasskey } from '../../../prf-missing/device';
 import { PrfRequired } from '../../../prf-missing/PrfRequired';
 import { confirmPasskey } from './confirm';
 
@@ -61,10 +60,8 @@ export function AddPasskey() {
         setState({ ...current, notice: t('passkeys.add.other'), busy: false });
         return;
       }
-      if (outcome === 'no_prf') {
-        const removed = await rejectPasskey(app, current.credentialId);
-        await app.loadMe();
-        setState({ step: 'prf_required', removed });
+      if (outcome !== 'done') {
+        setState({ step: 'prf_required', removed: outcome === 'rejected' });
         return;
       }
       setState({ step: 'idle', notice: t('passkeys.add.done'), busy: false });

@@ -19,12 +19,11 @@ No extra tool is needed: the product shows, without sending anything new anywher
   with the screen "This passkey cannot open your data" / "Dieser Passkey kann Ihre Daten nicht öffnen", and it is not
   kept. The screen always names the passkeys that work and says that Bitwarden currently cannot – whichever provider
   was used.
-- In the **passkey list** every passkey carries one of three lines: "Signs you in and opens your data" / "Meldet an und
-  öffnet Ihre Daten" (PRF delivered); "Not confirmed yet – …" / "Noch nicht bestätigt – …" with the button "Confirm
-  with this passkey" / "Mit diesem Passkey bestätigen" (added, but step 3 below was never done – this says nothing
-  about PRF yet; press the button to do it now); or, for the passkey of the current sign-in, "Signs you in only – does
-  not open your data on this device" / "Meldet nur an – öffnet Ihre Daten auf diesem Gerät nicht" (it signed in here
-  without PRF).
+- In the **passkey list** every passkey carries one of two lines: "Signs you in and opens your data" / "Meldet an und
+  öffnet Ihre Daten" (PRF delivered) or "Signs you in – not confirmed yet, so it does not open your data" / "Meldet an
+  – noch nicht bestätigt, öffnet Ihre Daten daher nicht" (no PRF seen yet: an older passkey without PRF, or one whose
+  step 3 below was never done – this alone says nothing about the provider). A further passkey with the second line
+  has the button "Confirm with this passkey" / "Mit diesem Passkey bestätigen", which runs step 3 now.
 - A passkey that was added but never confirmed signs in on another device with "This passkey cannot open your data on
   this device" and the line "It can open your data, but it was not confirmed after it was added." – that is no
   finding about the provider; confirm it (step 3 or the list button) and sign in again.

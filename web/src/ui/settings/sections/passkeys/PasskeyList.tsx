@@ -3,8 +3,8 @@
 // for the last passkey (the hub refuses it with `last_passkey`, e.g. when another device removed one meanwhile).
 // Removing the passkey of this session ends the session (the hub ends it with the passkey): the browser signs out.
 // A further passkey without slot (`prf_seen` false: added, but its confirmation of 04-crypto.md section 5.6 was
-// skipped) is "not confirmed yet" with "Confirm with this passkey" (`confirm.ts`): with PRF output its slot is uploaded;
-// without, the list says so and the passkey stays for the user to remove.
+// skipped) is "not confirmed yet" with "Confirm with this passkey" (`confirm.ts`, kept in the text column, apart from
+// "Remove"): with PRF output its slot is uploaded; without, it is removed again as at "Add passkey" (KOR-22).
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CeremonyCancelled } from '../../../../core/account/ceremony';
@@ -20,9 +20,10 @@ import { errorCode } from '../../../shell/errors';
 import { confirmPasskey } from './confirm';
 
 const CONFIRMED = {
-  other: 'passkeys.confirm.other',
-  no_prf: 'passkeys.confirm.no-prf',
-  done: 'passkeys.confirm.done',
+  other: ['passkeys.add.other'],
+  rejected: ['passkeys.confirm.removed'],
+  not_removed: ['passkeys.prf-required.title', 'passkeys.prf-required.not-removed'],
+  done: ['passkeys.confirm.done'],
 } as const;
 
 export function PasskeyList() {
@@ -68,7 +69,8 @@ export function PasskeyList() {
     setBusy(true);
     setNotice(null);
     try {
-      setNotice(t(CONFIRMED[await confirmPasskey(app, credentials, origin, row.credentialId, unlocked)]));
+      const outcome = await confirmPasskey(app, credentials, origin, row.credentialId, unlocked);
+      setNotice(CONFIRMED[outcome].map((key) => t(key)).join('. '));
     } catch (caught) {
       setNotice(caught instanceof CeremonyCancelled ? t('passkeys.add.cancelled') : error(errorCode(caught)).title);
     }
@@ -79,8 +81,9 @@ export function PasskeyList() {
     <div className="flex flex-col gap-3">
       <ul className="flex flex-col gap-3" data-testid="passkeys.list">
         {passkeys.map((row, index) => {
-          // a further passkey without slot was added but never confirmed; the one of this session signed in without PRF
-          const unconfirmed = !row.prfSeen && row.credentialId !== app.credentialId;
+          // the line shows the stored `prf_seen`; the confirmation is offered for a further passkey without slot, never for
+          // the one of this session (which signed in without PRF here: its removal would end this session)
+          const offerConfirm = !row.prfSeen && row.credentialId !== app.credentialId;
           return (
             <li
               key={row.credentialId}
@@ -107,24 +110,20 @@ export function PasskeyList() {
                     : t('passkeys.item.last-used', { time: when(row.lastUsedAt) })}
                 </span>
                 <span className="text-sm" data-testid="passkeys.item.prf">
-                  {row.prfSeen
-                    ? t('passkeys.item.prf')
-                    : unconfirmed
-                      ? t('passkeys.item.unconfirmed')
-                      : t('passkeys.item.no-prf')}
+                  {row.prfSeen ? t('passkeys.item.prf') : t('passkeys.item.unconfirmed')}
                 </span>
+                {offerConfirm && (
+                  <button
+                    type="button"
+                    className="min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-60"
+                    onClick={() => void confirm(row, identity!)}
+                    disabled={busy || identity === null}
+                    data-testid="passkeys.item.confirm"
+                  >
+                    {t('passkeys.item.confirm')}
+                  </button>
+                )}
               </div>
-              {unconfirmed && (
-                <button
-                  type="button"
-                  className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-60"
-                  onClick={() => void confirm(row, identity!)}
-                  disabled={busy || identity === null}
-                  data-testid="passkeys.item.confirm"
-                >
-                  {t('passkeys.item.confirm')}
-                </button>
-              )}
               {passkeys.length > 1 ? (
                 <button
                   type="button"

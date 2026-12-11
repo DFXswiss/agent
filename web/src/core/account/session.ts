@@ -438,6 +438,22 @@ export class AppSession {
     return true;
   }
 
+  /**
+   * Ends the hub session of a sign-in this browser does not continue with (`POST /v1/session/end` signed with its own
+   * key; the current session stays). Best effort: a refusal leaves it to expire.
+   */
+  async endSignIn(signIn: SignIn): Promise<void> {
+    const config = this.#deps.config;
+    const client = new SignedClient({
+      fetch: this.#deps.fetch,
+      host: hostOf(config.origin),
+      hubKey: { id: config.hub_key.id, publicKey: b64uDecode(config.hub_key.public_key) },
+      session: () => signIn,
+      now: this.#now,
+    });
+    await client.request('POST', '/v1/session/end', { body: {} }).catch(() => null);
+  }
+
   /** The recovery slot for an unlock without PRF (`GET /v1/me/bundles/recovery`, no rotation). */
   async recoveryBundle(): Promise<string> {
     const body = await this.client.request('GET', '/v1/me/bundles/recovery');
