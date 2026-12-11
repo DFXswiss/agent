@@ -1180,4 +1180,46 @@ def test_the_app_reads_the_commands_and_the_write_access_of_their_authors() -> N
     with pytest.raises(GitHubUnavailable):
         asyncio.run(app.orders(repository))
     answer["comments"] = {"message": "not a list"}
-    assert asyncio.run(app.orders(repository)) == []
+    with pytest.raises(GitHubUnavailable):
+        asyncio.run(app.orders(repository))
+
+
+@pytest.mark.parametrize("broken", ["comments not a list", "permission not an object"])
+def test_an_answer_of_the_wrong_shape_forgets_and_seeds_nothing(tmp_path: Path, broken: str) -> None:
+    """Review 2 of #900 at 566c352a: a 2xx answer of the comments that is no list, or of an author's permission that is
+    no object, is no read (`invalid_response`): the handled command stays in the ledger and the repository stays
+    seeding, so no restart applies an old command again."""
+    from .test_github import NOW, PEM, _github  # noqa: PLC0415
+
+    control, _link, github, _clock, logs, orders = _mixed(tmp_path)
+    github.open = [Pull(7, SHA, "develop")]
+    orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
+    _tick(control)
+    _tick(control)
+    assert list(control.handled) == [1]
+    double = _github()
+    writer = {"login": "writer", "type": "User", "id": 1}
+    comments = [{**_comment(f"/agent-ci run {SHA} suite"), "id": 1, "user": writer}]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == f"/repos/{REPO}/issues/comments":
+            return httpx.Response(200, json={"message": "x"} if broken == "comments not a list" else comments)
+        if path.startswith(f"/repos/{REPO}/collaborators/"):
+            return httpx.Response(200, json=["write"])
+        status, headers, body = double.handle(
+            request.method, path, dict(request.headers), request.url.query.decode(), request.content
+        )
+        return httpx.Response(status, headers=headers, content=body)
+
+    async def sleep(_seconds: float) -> None:
+        return None
+
+    app = AppGitHub(config(), lambda: PEM, transport=httpx.MockTransport(handler), wall=lambda: NOW, sleep=sleep)
+    control.commands = app.orders
+    control.seeding = {REPO}
+    _tick(control)
+    assert list(control.handled) == [1]
+    assert control.seeding == {REPO}
+    assert _ledger(control)["seeding"] == [REPO]
+    assert "ci.github_failed call=orders error=invalid_response" in logs

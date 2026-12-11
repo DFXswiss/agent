@@ -52,7 +52,9 @@ written anywhere and never leave the controller.
   nothing changed) -> every comment with a line `/agent-ci run <40-hex head sha> [<check> ...]` (`COMMAND`) whose
   author is a person's account (`user.type` `User`, never a bot or an app) with write access to the repository
   (`GET /repos/{repo}/collaborators/{login}/permission` answers `admin` or `write`; Metadata read) as
-  `Order(comment_id, number, sha, names, created_at)`. The login is used for that one read and kept nowhere.
+  `Order(comment_id, number, sha, names, created_at)`. The login is used for that one read and kept nowhere. An
+  answer of either read that is not a list (comments) or an object (permission) is `invalid_response`, no read: the
+  controller forgets handled commands and ends its seeding only on a successful read (Review 2 of #900).
 
 Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write, Checks write. Every
 failure is
@@ -637,10 +639,12 @@ class AppGitHub:
                 f"/repos/{repository.repo}/issues/comments",
                 params={"sort": "created", "direction": "desc", "per_page": ORDER_PAGE},
             )
-            items = answer.data if isinstance(answer.data, list) else []
+            if not isinstance(answer.data, list):
+                # no read: the controller forgets handled commands and ends seeding only on a successful one
+                raise GitHubError("invalid_response", status=answer.status)
             found: list[Order] = []
             allowed: dict[str, bool] = {}
-            for item in items:
+            for item in answer.data:
                 parsed = order_of(item)
                 if parsed is None:
                     continue
@@ -655,8 +659,9 @@ class AppGitHub:
                             raise
                         allowed[login] = False  # not a collaborator
                     else:
-                        data = permission.data if isinstance(permission.data, dict) else {}
-                        allowed[login] = data.get("permission") in WRITE
+                        if not isinstance(permission.data, dict):
+                            raise GitHubError("invalid_response", status=permission.status)
+                        allowed[login] = permission.data.get("permission") in WRITE
                 if allowed[login]:
                     found.append(order)
             return found
