@@ -308,6 +308,12 @@ describe('the app on a hub with work management switched on', () => {
     expect(await screen.findByTestId('settings.appearance.saved')).toBeVisible();
     expect(screen.getByTestId('settings.appearance.theme')).toHaveAttribute('data-saving', 'false');
     expect(root().dataset.theme).toBe('dark');
+    // the click made while the first save was on its way was dropped, not queued behind it
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(sent).toHaveLength(1);
+    expect(screen.getByTestId('settings.appearance.theme.dark')).toHaveAttribute('aria-pressed', 'true');
   });
 });
 

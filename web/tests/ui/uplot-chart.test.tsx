@@ -2,7 +2,7 @@
 // they come – a new read, or a preview whose start moves with the page's clock – without being built again (a tooltip,
 // the series hidden in the legend and the canvas stay); it is built again when its labels, its top or its preview's
 // presence or texts change. uPlot itself is replaced here (drawn in the browser specs).
-import { render } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
 import { LIGHT, seriesColor } from '../../src/ui/charts/colors';
@@ -119,6 +119,44 @@ describe('the uPlot chart', () => {
     ]);
     view.unmount();
     expect(plots[2]!.gone).toBe(true);
+  });
+
+  it('is built again in the colours of the theme when the look of the page changes', async () => {
+    type Drawn = {
+      series: { stroke?: string }[];
+      axes: { stroke: string; grid: { stroke: string }; ticks: { stroke: string } }[];
+    };
+    plots.length = 0;
+    const view = render(<UPlotChart {...props(data([0, 60, 120]))} />);
+    expect(plots).toHaveLength(1);
+    const light = plots[0]!.options as unknown as Drawn;
+    expect(light.series[1]!.stroke).toBe(LIGHT.series[0]);
+    // in the light theme the axes are drawn in uPlot's own colours
+    expect(light.axes.map((axis) => [axis.stroke, axis.grid.stroke, axis.ticks.stroke])).toEqual([
+      ['#000', 'rgba(0,0,0,0.07)', 'rgba(0,0,0,0.07)'],
+      ['#000', 'rgba(0,0,0,0.07)', 'rgba(0,0,0,0.07)'],
+    ]);
+    const dark: Readonly<Record<string, string>> = {
+      '--theme-chart-series-1': '#7aa7ff',
+      '--theme-chart-axis': '#c9d3e1',
+      '--theme-chart-grid': 'rgba(255,255,255,0.12)',
+    };
+    vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+      getPropertyValue: (name: string) => dark[name] ?? '',
+    } as CSSStyleDeclaration);
+    act(() => {
+      document.documentElement.dataset.theme = 'dark';
+    });
+    await waitFor(() => expect(plots).toHaveLength(2));
+    expect(plots[0]!.gone).toBe(true);
+    const drawn = plots[1]!.options as unknown as Drawn;
+    expect(drawn.series[1]!.stroke).toBe('#7aa7ff');
+    expect(drawn.axes.map((axis) => [axis.stroke, axis.grid.stroke, axis.ticks.stroke])).toEqual([
+      ['#c9d3e1', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0.12)'],
+      ['#c9d3e1', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0.12)'],
+    ]);
+    view.unmount();
+    delete document.documentElement.dataset.theme;
   });
 
   it('spans the axis of the preview with "now" in the middle and moves it with the clock without a new build', () => {

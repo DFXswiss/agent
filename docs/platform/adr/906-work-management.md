@@ -730,6 +730,12 @@ bounds, pages and their routes, commands and options, tests.
   page and for the moment until `GET /v1/me` answers. (2) Before the hub's configuration is read – the start loader
   and the two blocking pages – the client cannot know the switch and applies no theme. (3) Charts read their colours
   from the tokens when they are drawn, because a canvas takes no class.
+- *Calm pages* (invariant 13). No new page. The existing page "Preferences" gains one section of three buttons, a
+  sentence and the answer of a save: no list, no figure, no time, no code and no ID; measured with the section, the
+  page is 1292 px high at 1470 × 923 and 1492 px at 390 × 844 (C2: at most 1385 and 2532), and each button is at least
+  44 px high. No entry of the calm guard's allow-list was added.
+- *Design acceptance.* The pictures – light and dark, desktop and phone – are
+  [design-acceptance/WM-04](../design-acceptance/WM-04/README.md).
 - *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment

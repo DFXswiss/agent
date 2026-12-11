@@ -63,6 +63,8 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     const { targets } = await taskPage(t);
     expect(screen.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal');
     expect(screen.getByTestId('task.screen')).toHaveClass('fixed', 'inset-0');
+    // the page keeps its own dark look in both themes: it carries the light set of tokens itself (06-web.md 12.3a)
+    expect(screen.getByTestId('task.screen')).toHaveClass('theme-base');
     expect(screen.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('task.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}`);
     expect(screen.queryByTestId('task.menu')).toBeNull();
