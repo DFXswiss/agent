@@ -3608,7 +3608,10 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   decision holds (`valid_seconds`, 5 s; without it the key is refused, `decision_missing`); before any message of a
   connection - a new one or an open one - is answered after that time, the device asks the hub again for each key (rule
   E-71): a refusal drops the key before it signs again, for the rest of the job, no key left ends the forwarding
-  (`refused`), a hub out of reach closes that connection; an answer that now says `session_vm_only` drops the key
+  (`refused`), a hub out of reach closes that connection and holds: until the hub's `Retry-After` of a `429` or `5xx`
+  has passed (`vaultuse.item.Unreachable`), else the transport backoff `sync.backoff.Backoff` (1 s doubling to 30 s,
+  ADR-820 section 3.2), new connections and messages that need a fresh decision are closed without asking the hub; an
+  answer that now says `session_vm_only` drops the key
   unless the job runs in a work VM of scope `session` of its session (`ssh.still_allowed`, code `session_vm`). At most
   `sshagent.MAX_PER_VM` (8) forwardings run in one VM; a further job with SSH keys is `unavailable` (`manager.SSH_FULL`)
   before the hub is asked. A key whose item

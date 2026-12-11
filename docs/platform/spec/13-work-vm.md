@@ -251,7 +251,9 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   forwarded only into a work VM of scope `session` of the calling session; in a task VM the call is `forbidden`
   (`ssh.SESSION_VM`: request a VM with scope `session`) and nothing starts. Each answer of the hub says how long its
   decision holds (5 s); after that, before any message of an agent connection - new or open - is answered, the hub
-  decides each key again, and a refused key is dropped for the rest of the job before it signs again; at most 64
+  decides each key again, and a refused key is dropped for the rest of the job before it signs again; after the hub
+  could not be reached, new connections and messages that need a fresh decision are closed without asking it until
+  the hub's `Retry-After` has passed, else the transport backoff of the device's sync client (1 s doubling to 30 s); at most 64
   connections are open at once, a further one is closed at once; at most 8 jobs with SSH keys run at once in one VM, a
   further one is `unavailable` before the hub is asked. A key whose item names `hosts` signs only in a
   connection bound to one of those host keys. The socket ends with the job on every path; its audit says `ended` when
