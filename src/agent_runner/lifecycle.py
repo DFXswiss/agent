@@ -394,6 +394,21 @@ def uninstall_runner(config: Config, host: Host, *, keep_identity: bool) -> dict
     }
 
 
+def _launchd_account_env(host: Host, name: str) -> dict[str, str]:
+    """What launchd sets for a LaunchDaemon with `UserName` below the plist's `EnvironmentVariables` (which win):
+    `HOME`, `USER`, `LOGNAME` and `SHELL` of the account (`host.account`). The installers write none of them into the
+    plist and `env -i` drops the `HOME` of `sudo -H`, so the account step gets them from here: without `HOME` Lima's
+    `limactl` stops and the VM cleaner fails. An account the database does not know is `service_user_invalid`, before
+    anything is removed."""
+    account = host.account(name)
+    if account is None:
+        raise RunnerError("service_user_invalid")
+    found = {"HOME": str(account.home), "USER": name, "LOGNAME": name}
+    if account.shell is not None:
+        found["SHELL"] = account.shell
+    return found
+
+
 def _uninstall_as_root(config: Config, host: Host, *, keep_identity: bool) -> dict[str, str | int]:
     data = service.read_plist(service.plist_path(config, host))
     user = data.get("UserName") if data is not None else None
@@ -406,8 +421,9 @@ def _uninstall_as_root(config: Config, host: Host, *, keep_identity: bool) -> di
         # Without an installed service the runner account is unknown: run `uninstall` as that account instead.
         raise RunnerError("uninstall_as_root")
     account = service.runner_user(host, user)
+    merged = {**_launchd_account_env(host, account), **env}
     service.uninstall(config, host)
-    argv = ["-u", account, "-H", "--", "/usr/bin/env", "-i", *(f"{k}={v}" for k, v in sorted(env.items()))]
+    argv = ["-u", account, "-H", "--", "/usr/bin/env", "-i", *(f"{k}={v}" for k, v in sorted(merged.items()))]
     argv += [*host.cli(), "uninstall", *(["--keep-identity"] if keep_identity else [])]
     done = host.sudo(argv)
     for line in (done.stdout + done.stderr).splitlines():

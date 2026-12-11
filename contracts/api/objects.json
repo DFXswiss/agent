@@ -703,7 +703,7 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, HOT-52, a github_wait record: an operation waits for the GitHub account's quota) continues by itself (null: unknown); absent for every other reason and from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, HOT-52, a github_wait record: an operation waits for the GitHub account's quota; FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself (null: unknown); absent for every other reason and from an older hub"
         },
         "agent_state": {
           "type": "string",

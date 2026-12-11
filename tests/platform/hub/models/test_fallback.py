@@ -289,6 +289,50 @@ def test_a_github_quota_wait_whose_time_passed_holds_nothing(keys: Keys) -> None
     assert _attention(keys, task)[:2] == ("working", "working")
 
 
+def _retry_wait(keys: Keys, session: str, until: str | None, at: str) -> tuple[str, Any]:
+    body = {"session_id": session, "wait_until": until, "dfx_choice": False, "cause": "model_retry", "at": at}
+    return keys.status("session_wait", body, keys.device)
+
+
+def test_a_continuation_after_a_model_error_shows_in_the_overview_with_its_time(keys: Keys) -> None:
+    """FIX-02 amendment 2026-12-11: a turn ended on a rate limit (`429`) and the session sat idle; nothing showed that
+    the platform would continue it, so a person wrote to it. The runner reports when it continues the turn (cause
+    `model_retry`): the task is "In progress" and names that time, kept apart from both other waits."""
+    task, session = keys.bill.meter.session("subscription")
+    _transition(keys, session, "working")
+    _transition(keys, session, "idle")
+    assert _attention(keys, task)[:2] == ("done", "idle")
+    until = keys.bill.meter.time(37)
+    assert _retry_wait(keys, session, until, keys.bill.meter.time(-1)) == ("ok", None)
+    assert _attention(keys, task) == ("working", "model_retry", None, None, parse_time(until))
+    assert keys.rows(
+        "SELECT wait_until, github_wait_until, retry_wait_until FROM hub.session WHERE id = %s", session
+    ) == [(None, None, parse_time(until))]
+    # an older report changes nothing
+    assert _retry_wait(keys, session, None, keys.bill.meter.time(-30)) == ("ok", None)
+    assert _attention(keys, task)[:2] == ("working", "model_retry")
+    # handed over: the session is idle and nothing is due any more
+    assert _retry_wait(keys, session, None, keys.bill.meter.time()) == ("ok", None)
+    assert _attention(keys, task)[:2] == ("done", "idle")
+    # a GitHub wait of the same session is kept apart
+    assert _github_wait(keys, session, keys.bill.meter.time(600), keys.bill.meter.time()) == ("ok", None)
+    assert keys.rows("SELECT retry_wait_until FROM hub.session WHERE id = %s", session) == [(None,)]
+    # an ended session's continuation does not hold the task
+    assert _retry_wait(keys, session, until, keys.bill.meter.time(1)) == ("ok", None)
+    _transition(keys, session, "failed", "agent_exited")
+    assert _attention(keys, task)[1] != "model_retry"
+
+
+def test_a_continuation_whose_time_passed_holds_nothing(keys: Keys) -> None:
+    task, session = keys.bill.meter.session("subscription")
+    _transition(keys, session, "working")
+    _transition(keys, session, "idle")
+    until = keys.bill.meter.time(-60)
+    assert _retry_wait(keys, session, until, keys.bill.meter.time(-61)) == ("ok", None)
+    assert keys.rows("SELECT retry_wait_until FROM hub.session WHERE id = %s", session) == [(parse_time(until),)]
+    assert _attention(keys, task)[:2] == ("done", "idle")
+
+
 def test_a_session_wait_comes_from_the_session_s_device(keys: Keys) -> None:
     _task, session = keys.bill.meter.session("subscription")
     at = keys.bill.meter.time(-1)

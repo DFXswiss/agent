@@ -10,7 +10,8 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   used up ("Deciding again" below).
 - `access_observation` (ADR-818 section 6; `device:session`, else `404 not_found` / `403 forbidden`; `404 not_found`
   also for an order `seq` the hub never made for the session): what the gateway of a session observed of the access
-  of that order. The hub keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
+  of that order, a `429` with the provider's `Retry-After` (`retry_after`, FIX-02 amendment 2026-12-11). The hub
+  keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
   `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now
   (not for a deferral, which holds for new placements only). Only the item's own content refuses it: an error of
   the hub or its database fails the push.
@@ -32,7 +33,10 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   nothing. A change derives the task again (its attention record shows `quota_wait` / `quota_choice` while its main
   session waits). With `cause: github_quota` (HOT-52) the item is instead the GitHub quota wait of the session's
   operations: `session.github_wait_until` / `github_wait_at` the same way (the model-quota wait stays as it is); the
-  task shows `working/github_wait` with that time while a live session of it waits.
+  task shows `working/github_wait` with that time while a live session of it waits. With `cause: model_retry` (FIX-02
+  amendment 2026-12-11) it is the time the platform continues by itself the turn a model error ended
+  (`agent_runner.model.retry`; null: none is due any more): `session.retry_wait_until` / `retry_wait_at` the same way;
+  the task shows `working/model_retry` with that time while a live session of it waits.
 - `audit` (an extension after the outbox area's handler): a stored `session.model_switched` notifies the task's
   owner (`agent_hub.notifications.rules.switch_rule`, published after the commit) - except the cause `renewed`
   (HOT-26: a refused access continued on its renewal; the task's line is enough, nobody needs to act).
@@ -99,6 +103,12 @@ from agent_hub.subscriptions import history
 
 RENEWED = "renewed"
 GITHUB_QUOTA = "github_quota"
+MODEL_RETRY = "model_retry"
+KEPT_APART: Mapping[str, tuple[str, str]] = {
+    GITHUB_QUOTA: ("github_wait_until", "github_wait_at"),
+    MODEL_RETRY: ("retry_wait_until", "retry_wait_at"),
+}
+"""The causes of `session_wait` kept apart from the model-quota wait: the columns of their time and report time."""
 UPSERT_SNAPSHOT = (
     "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (device_id) DO UPDATE SET at = EXCLUDED.at, snapshot = EXCLUDED.snapshot,"
@@ -196,7 +206,9 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     key, provisioned = found
     # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
     at = min(moment(body.at), item.now)
-    seen = limits.Observed(session, body.seq, org, item.device, key, body.status, body.model, at, provisioned)
+    seen = limits.Observed(
+        session, body.seq, org, item.device, key, body.status, body.model, at, provisioned, body.retry_after
+    )
     made = limits.observe(item.connection, seen, item.now)
     # a deferral holds for new placements only: the sessions on the access stay
     if key is not None and set(made) - {limits.DEFERRED}:
@@ -267,11 +279,12 @@ def session_wait(item: ItemContext, body: SessionWaitBody) -> None:
     _org, _wg, task_id, session = session_on_device(item, body.session_id)
     task = cast(TaskRow, lock_task(item.connection, task_id))
     until = None if body.wait_until is None else moment(body.wait_until)
-    if body.cause == GITHUB_QUOTA:
+    if body.cause in KEPT_APART:
+        until_column, at_column = KEPT_APART[body.cause]
         changed = item.connection.execute(
-            "UPDATE hub.session SET github_wait_until = %s, github_wait_at = %s WHERE id = %s"
-            " AND (github_wait_at IS NULL OR github_wait_at <= %s)"
-            " AND github_wait_until IS DISTINCT FROM %s::timestamptz RETURNING id",
+            f"UPDATE hub.session SET {until_column} = %s, {at_column} = %s WHERE id = %s"
+            f" AND ({at_column} IS NULL OR {at_column} <= %s)"
+            f" AND {until_column} IS DISTINCT FROM %s::timestamptz RETURNING id",
             (until, moment(body.at), session, moment(body.at), until),
         ).fetchone()
         if changed is not None:

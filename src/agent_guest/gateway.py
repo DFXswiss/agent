@@ -42,7 +42,9 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    request/response bytes and status; ``provider_outside_allowlist`` when OpenRouter named a provider outside the
    provisioned list (never blocked, 05 §10.2). OpenRouter ``usage.cost`` is charged against the budget. An error
    answer of the provider whose message says the subscription does not cover the model ("Usage credits are required
-   for this model", ``refusal_of``) adds ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota).
+   for this model", ``refusal_of``) adds ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota). An error answer
+   of the provider with a ``Retry-After`` of whole seconds adds them as ``retry_after`` (``provider_wait``; FIX-02
+   amendment 2026-12-11: the runner continues a turn a rate limit ended not before that time).
 
 ``count_tokens`` goes the same way but writes no ``usage`` (it bills nothing and would distort the context figure of
 the latest request, 05 §10.4). ``HEAD|GET /model/api/hello`` answers 200 locally without a token. Every other path under
@@ -88,6 +90,8 @@ MAX_USAGE_JSON = 16 * 1024 * 1024
 MAX_SSE_EVENT = 1024 * 1024
 MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 REQUEST_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+WHOLE_SECONDS_RE = re.compile(r"[0-9]{1,9}")
+"""A ``Retry-After`` the journal takes: whole seconds (a date or anything else is left out)."""
 PROVIDER_RE = re.compile(r"[ -~]{1,64}")
 COUNT_MAX = 9007199254740991
 # Response headers that the gateway sets itself or that only describe the upstream connection.
@@ -123,6 +127,12 @@ def anthropic_error(status: int, error_type: str, message: str, headers: dict[st
     response = json_response({"type": "error", "error": {"type": error_type, "message": message}}, status)
     response.headers.update(headers or {})
     return response
+
+
+def provider_wait(value: str | None) -> int | None:
+    """The seconds of a provider's ``Retry-After`` header; None without one or for another form (an HTTP date)."""
+    text = (value or "").strip()
+    return int(text) if WHOLE_SECONDS_RE.fullmatch(text) else None
 
 
 def session_token(headers: Message, *, api_key: bool) -> str | None:
@@ -223,6 +233,8 @@ class UsageMeter:
     provider: str | None = None
     refusal: str | None = None
     """`MODEL_NOT_IN_PLAN` when the provider's error answer says the subscription does not cover the model."""
+    provider_wait: int | None = None
+    """The seconds of the provider's ``Retry-After`` (``provider_wait``), journaled with an error answer."""
     _buffer: bytearray = field(default_factory=bytearray)
     _skipping: bool = False
     _overflow: bool = False
@@ -396,6 +408,7 @@ class Gateway:
                 if name.lower() not in RESPONSE_DROPPED:
                     headers[name] = f"{headers[name]}, {value}" if name in headers else value
             meter = UsageMeter(streaming=content_type.lower().startswith("text/event-stream"))
+            meter.provider_wait = provider_wait(upstream.getheader("Retry-After"))
             # The answer keeps the slot until it ended (``Gateway._finish``), also while the rest is read on.
             relay = self._relay(connection, upstream, call, credential=credential, meter=meter, slot=slot)
             return Response(status=upstream.status, body=relay, content_type=content_type, headers=headers)
@@ -610,6 +623,8 @@ class Gateway:
             body["cost_usd"] = meter.cost
         if meter.refusal is not None and status >= 400:
             body["refusal"] = meter.refusal
+        if meter.provider_wait is not None and status >= 400:
+            body["retry_after"] = meter.provider_wait
         return self._append("usage", body, call.session_id)
 
     def _append(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:

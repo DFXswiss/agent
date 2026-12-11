@@ -1,0 +1,7 @@
+{
+  "summary": "Repairs the description change of github.get_pull_request's brief answer that reached develop without a change file; no field changes.",
+  "parts": [],
+  "covers": [
+    "ffb6f7f02f62d2990c4207375410762aacb3f211"
+  ]
+}

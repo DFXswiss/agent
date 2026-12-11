@@ -5,11 +5,11 @@ the registry credential of an image build lives) and §18.5 (stage R4: the build
 credential of the CI controller, the registry token of section 5, rests on the recorded exception of
 [ADR-538](538-a-runner-is-only-hardware.md) §6 "Registry token of the CI controller" (rule E-62) and in
 [KONZEPT part D](../KONZEPT.md#d-offen), row "[E-62] Registry-Token des CI-Controllers"; this ADR does not amend
-ADR-538.
+ADR-538. Related: [ADR-889](889-one-ci-start-rule.md) (one CI start rule; a build rule is a deploy step outside it,
+section 2).
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-36](../KONZEPT.md#e-36), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
-- Related: [ADR-889](889-one-ci-start-rule.md) (one CI start rule; a build rule is a deploy step outside it, section 2)
 - Summary: For each build rule `(branch, image, channel tag)` of a configured repository the CI controller follows the head of that branch. Every new head is built in a fresh CI VM of scope `ci` with a fixed command the platform defines (Buildx, `linux/arm64`, the repository's `Dockerfile`, build argument `GIT_COMMIT=<sha>`), which writes an OCI archive and nothing else. The controller checks the archive, pushes it to the registry under the full commit SHA and then moves the channel tag (`:beta` for `develop`, `:stg` for `staging`). The registry credential is a token limited to that one image repository, kept in a file of the controller's own account on its pool device; it never enters a VM, is never readable by the runner's account and is never used for a pull-request check. A build rule on `main` is refused: production stays manual.
 
 (Numbered after its pull request, `adr/README.md`.)

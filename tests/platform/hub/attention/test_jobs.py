@@ -72,24 +72,30 @@ def test_recheck_follows_the_device_assignment_of_a_waiting_task(
     assert [data["task_id"] for _, data in attention_frames(published)] == [waiting]
 
 
-def test_recheck_ends_a_github_wait_whose_time_passed(situation: Situation, published: MemoryPublisher) -> None:
+@pytest.mark.parametrize(
+    ("column", "reason"), [("github_wait_until", "github_wait"), ("retry_wait_until", "model_retry")]
+)
+def test_recheck_ends_a_timed_wait_whose_time_passed(
+    situation: Situation, published: MemoryPublisher, column: str, reason: str
+) -> None:
     """HOT-52, review of stage 3b: a runner restarted during a reported GitHub wait never reports its end; once the
-    time has passed the recheck derives the task again, without any further report."""
+    time has passed the recheck derives the task again, without any further report. The same holds for the
+    continuation of a turn a model error ended (`model_retry`, FIX-02 amendment 2026-12-11)."""
     task, session = situation.working()
     context = situation.hub.app.state.hub
     now = context.clock()
     future = now + timedelta(minutes=20)
-    situation.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", future, session)
+    situation.desk.execute(f"UPDATE hub.session SET {column} = %s WHERE id = %s", future, session)
     assert jobs.recheck(context) == 0  # nothing passed yet, no task waits for a device
     effects = Effects()
     with context.pool.connection() as connection, connection.transaction():
         store.refresh(connection, task, now, effects)
     effects.flush()
-    assert situation.kind(task) == ("working", "github_wait")
+    assert situation.kind(task) == ("working", reason)
     published.clear()
     # the time passes without a report: the session's column still holds it
     situation.desk.execute("UPDATE hub.task_attention SET wait_until = %s WHERE task_id = %s", now, task)
-    situation.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", now, session)
+    situation.desk.execute(f"UPDATE hub.session SET {column} = %s WHERE id = %s", now, session)
     assert jobs.recheck(context) == 1
     assert situation.kind(task) == ("working", "working")
     assert [data["task_id"] for _, data in attention_frames(published)] == [task]

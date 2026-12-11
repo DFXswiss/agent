@@ -92,7 +92,7 @@ only the owner can open. Stage S1a builds the foundation; nothing of it uses an 
   the support people writers), never to a workgroup of a team organization, and serves only the
   owner's own tasks there - the release of a personal capability of rule E-72 point 1B as ADR-904 decision 13 decides
   it (`agent_hub.vault.store.owner_only`, `403 forbidden` at the release).
-  The hub decides every use (`POST /v1/device/vault/items/{id}/use`, rule E-71, right `device:session`). Which device
+  The hub decides every use (`POST /v1/device/vault/items/{id}/use`, rule E-76, right `device:session`). Which device
   asks follows rule E-62 (the Target line above, ADR-538 §4, ADR-904 section 3): for a session on a platform device
   only a valid central executor (named in a valid central certificate, `central.store.is_executor`) assigned to the
   session's workgroup - the shape of `tasks.completion._central_session` -, never the runner device the session runs

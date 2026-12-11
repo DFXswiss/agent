@@ -1,11 +1,16 @@
 // Production logs of a workgroup in jsdom (ADR-775 section 3): the release state, the switch of the organization's
 // admins, the record of the log queries with "Load more", a hub without a login, and failed loads and changes.
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { Prefs } from '../../src/core/account/prefs';
+import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
+import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/wg-settings/routes';
+import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
-import { mount } from './chat-world';
+import { emptyBrowser, mount } from './chat-world';
 
 const QUERY = {
   operation_id: '0193002d-0000-7000-8000-0000000000b7',
@@ -117,6 +122,41 @@ describe('production logs of a workgroup', () => {
     fireEvent.click(await screen.findByTestId('wg-settings.logs.queries.load-more'));
     expect(await screen.findByTestId('wg-settings.logs.failed')).toBeVisible();
     expect(screen.getAllByTestId('wg-settings.logs.query')).toHaveLength(1);
+  });
+
+  it('reads the first page once although the app answers a new task context on every read', async () => {
+    // `AppSession.tasks` is a getter that builds its context on every read: a `read` that depended on it was new on
+    // every render, and the list re-read its first page without end and showed no row (the volume run of
+    // e2e/volume/wg-settings.spec.ts: thousands of reads, `list:wg-settings.logs not shown`)
+    const t = await taskWorld();
+    serveSettings(t);
+    t.client.on(`GET /v1/workgroups/${t.wg}/logs`, () => ({
+      released: true,
+      set_by: null,
+      set_at: null,
+      configured: true,
+      queries: [QUERY],
+      next_before: null,
+    }));
+    const app = {
+      store: t.store,
+      get tasks() {
+        return { ...t.context };
+      },
+      browser: emptyBrowser(t),
+      prefs: new Prefs(null),
+    } as never;
+    const router = createMemoryRouter(routes as never, { initialEntries: [`/o/${t.org}/w/${t.wg}/settings`] });
+    render(
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    expect(await screen.findByTestId('wg-settings.logs.query')).toHaveTextContent('{app="api"} |= "error"');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/logs`)).toHaveLength(1);
   });
 
   it('says when the record cannot be loaded at all', async () => {

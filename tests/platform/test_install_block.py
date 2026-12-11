@@ -31,7 +31,10 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GUIDE = REPO_ROOT / "src" / "agent_platform" / "guide.md"
-PUBLISHED = "https://github.com/DFXswiss/agent/archive/refs/heads/ad5f2026-live.tar.gz"
+PUBLISHED = "https://github.com/DFXswiss/agent/archive/refs/heads/main.tar.gz"
+"""The branch production's hub runs (`docs/platform/runbooks/platform-release.md`: `main` -> agent.dfx.swiss), so the
+installed tool has the commands the live hub serves. `ad5f2026-live` was the former name and stopped following on
+2026-12-07 (4249c10f, without `telegram`) while the hub went on."""
 # The paths a source archive of the distribution needs (pyproject.toml: readme, license, packages below src).
 ARCHIVED = ("pyproject.toml", "README.md", "LICENSE", "src")
 BOUND_SECONDS = 60

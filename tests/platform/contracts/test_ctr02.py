@@ -210,7 +210,7 @@ JOURNAL_ADDITIONS = {
     "session.state": "harness_version stop_error",  # contracts/changes/FIX-02.md (a turn a model error ended)
     "session.output": "truncated",
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
-    "usage": "provider_outside_allowlist refusal",  # contracts/changes/GST-04.md, HOT-26.md
+    "usage": "provider_outside_allowlist refusal retry_after",  # contracts/changes/GST-04.md, HOT-26.md, FIX-02-retry
     "operation.request": "local_check local_error",  # contracts/changes/GST-07.md (05-runner.md section 12 step 1)
     "session.file": "files deleted bytes paths reason",  # contracts/changes/HOT-06.md (summary of many files)
 }
