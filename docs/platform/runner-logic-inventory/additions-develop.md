@@ -26,8 +26,8 @@ section 6, the exception for a decision the inventory missed). Line numbers refe
 - kind: retry-policy, schedule, threshold
 - decides: that after the three continuations of MQ-37 a turn a rate limit ended is tried again every `limits.PROBE_S` until about eight days (`LIMIT_WAIT_S`) have passed, that the time of a waiting continuation follows the release of the used-up access, and when the device gives up and leaves the turn to the person (develop's extension of MQ-37).
 - inputs: the guest's `stop_error` of the turn, the attempts in the device's table `runner.turn_retry`, the device's clock, the session state and the prompts waiting on the device.
-- hub knows today: nothing of the schedule; it sees the continuation prompt and the outcome, and at most a model pause's `session_wait`.
-- two devices differ: a turn that ended the same way is continued after one minute on one device and given up on another of an older version; a session that moves to another device loses its count and starts the schedule again.
+- hub knows today: since 2026-12-11 the time of each scheduled continuation (`session_wait` with the cause `model_retry`, `hub.session.retry_wait_until`), only to show it in the task (`working/model_retry`), not to decide; besides it sees the continuation prompt and the outcome, and a model pause's `session_wait`.
+- two devices differ: a turn that ended the same way is continued after its first wait (the provider's `Retry-After`, at least 10 s; one minute before 2026-12-11) on one device and given up on another of an older version; a session that moves to another device loses its count and starts the schedule again.
 - verdict: moves
 - why: when and how often the platform continues a person's turn is policy for every session alike (ADR-820 section 2: retry-policy); the hub keeps the count with the session and orders each continuation as it orders the other continuations of the platform (WP-22), the device delivers it.
 - adr538: none
