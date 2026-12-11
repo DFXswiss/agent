@@ -145,7 +145,8 @@ was due, so the idle session looked stuck and was pushed by hand. Changed:
   agent tool, until it has passed. The device decides nothing new: it reports the time of the schedule it already
   had (E-71; that schedule itself is item MQ-37 of the inventory, moved to the hub by WP-22).
 - **The provider's time** - the guest's gateway journals the provider's `Retry-After` of an error answer (whole
-  seconds, `retry_after` of `usage`, guest change `RETRY-AFTER`), and the first wait is that time, at least
+  seconds, `retry_after` of `usage`, guest change `RETRY-AFTER`; counted for at most 8 days, `model.retry.LIMIT_WAIT_S`,
+  the same bound as the hub's mark), and the first wait is that time, at least
   `BACKOFF_S[0]` = 10 s (60 s before) instead of a fixed minute; the later waits are unchanged and never shorter than
   the provider's time either (`runner.turn_retry.not_before`, migration `20261210235037_retry_not_before`). The time
   is kept in memory until the turn ends; after a daemon restart the continuation follows its own wait alone.

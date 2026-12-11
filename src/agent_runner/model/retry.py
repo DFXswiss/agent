@@ -94,7 +94,8 @@ REPORT_API = 4
 """`model_fallback.api` of a hub that takes the cause `model_retry` of the item `session_wait`."""
 REPORT_CAUSE = "model_retry"
 PROVIDER_WAITS = "model_provider_waits"
-"""The daemon context's attribute with the provider's earliest time per session (`note`)."""
+"""The attribute of the session environment (`SessionEnv`, one per daemon) with the provider's earliest time per
+session and the order it came under (`note`)."""
 
 
 def prompt_id(session_id: str, failed_at: datetime) -> str:
@@ -150,10 +151,12 @@ def note(env: Any, session_id: str, wait: object, seq: int | None = None) -> Non
     """The provider answered a request of the session with an error and a `Retry-After` of `wait` seconds (the guest's
     `usage` record, `retry_after`; `model.usage`) on the access of the order `seq` the gateway held (None: none known):
     a continuation of the turn it ends is not due before that time after now - as long as the session stays on that
-    access (`align`). Kept in memory per daemon until the turn's end (`observe`); a restart forgets it, and the
-    continuation then follows its own wait alone."""
+    access (`align`). The wait is the untrusted guest's word: it counts for at most `LIMIT_WAIT_S` (8 days, the
+    longest limit of a subscription; the hub bounds its mark the same, `agent_hub.models.limits.LONGEST_WAIT`). Kept
+    in memory per daemon until the turn's end (`observe`); a restart forgets it, and the continuation then follows its
+    own wait alone."""
     if isinstance(wait, int) and not isinstance(wait, bool) and wait >= 0:
-        _provider_waits(env)[session_id] = (env.wall() + wait, seq)
+        _provider_waits(env)[session_id] = (env.wall() + min(wait, LIMIT_WAIT_S), seq)
 
 
 def _provider_waits(env: Any) -> dict[str, tuple[float, int | None]]:

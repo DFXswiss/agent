@@ -2638,7 +2638,7 @@ what the runner does: it carries the order out and reports facts.
   turn Claude Code ended with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle`
   `stop_error`; since 2026-12-11 also a class that is missing or `unknown` while the hook's error text names an HTTP
   `429`) is continued by the platform after 10 s, 180 s and 600 s - never before the provider's `Retry-After` of the
-  refused request (the guest's `usage` record, `retry_after`; `runner.turn_retry.not_before`; kept in memory until
+  refused request (counted for at most 8 days, `LIMIT_WAIT_S`, the bound of the hub's mark as well) (the guest's `usage` record, `retry_after`; `runner.turn_retry.not_before`; kept in memory until
   the turn ends, so after a daemon restart only the own wait counts) while the session stays on the access of the
   order the refusal came under (`not_before_seq`: the order the gateway holds, else the newest one the device state
   lists): only a known, newer order without a wait - also a move to another access of the same kind in place -

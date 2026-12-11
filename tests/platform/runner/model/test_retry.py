@@ -722,3 +722,17 @@ def test_an_unknown_the_same_or_an_older_order_keeps_the_providers_time(
         assert "retry_released" not in found.log()
 
     run(store_dsn, body)
+
+
+def test_the_providers_wait_counts_for_at_most_the_longest_limit(store_dsn: str) -> None:
+    """Review 2 of #903 at fc2f21b: the wait is the untrusted guest's word, so it holds the continuation for at most
+    `LIMIT_WAIT_S` (8 days, the longest limit of a subscription; the hub bounds its mark the same)."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        retry.note(found.kit.session_env, sid, 999_999_999, 1)
+        await failed(found, sid)
+        assert retry.LIMIT_WAIT_S == 8 * 86400
+        assert await row(found, sid) == ("rate_limit", 0, at(T0 + retry.LIMIT_WAIT_S), None)
+
+    run(store_dsn, body)

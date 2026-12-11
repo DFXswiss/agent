@@ -68,7 +68,6 @@ ORDER_INVALID, MODEL_NOT_SERVED, LOGS_READ = "order_invalid", "model_not_served"
 """The reasons of `access_refused` (`contracts/outbox/objects.json#/$defs/body_access_refused`); `logs_read`: an order
 of DFX access for a task that has read production logs (ADR-775 section 3, `model.ordered.outside`)."""
 STATUSES = frozenset({401, 403, 429, 402})
-LIMITED = 429
 WAIT_API = 4
 """`model_fallback.api` of a hub that takes `retry_after` of a `429` in `access_observation` (FIX-02, 2026-12-11)."""
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
@@ -364,10 +363,12 @@ def observation(
         return {**body, "status": MODEL_NOT_IN_PLAN, "model": model}
     if isinstance(status, bool) or not isinstance(status, int) or status not in STATUSES:
         return None
+    body["status"] = str(status)
     seconds = record.get("retry_after")
-    if wait and status == LIMITED and isinstance(seconds, int) and not isinstance(seconds, bool) and seconds >= 0:
+    # the contract takes the provider's wait with the status `429` only: relayed as it came, never judged here
+    if wait and body["status"] == "429" and isinstance(seconds, int) and not isinstance(seconds, bool) and seconds >= 0:
         body["retry_after"] = seconds
-    return {**body, "status": str(status)}
+    return body
 
 
 async def observed(env: Any, conn: Any, session_id: str, record: Mapping[str, Any], at: str) -> bool:
