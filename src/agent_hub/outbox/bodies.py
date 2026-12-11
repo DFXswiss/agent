@@ -93,6 +93,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "runner.task_wiped",
     "cloudflare.pages",
     "session.skills",
+    "vault.web_request",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -1014,6 +1015,19 @@ class CloudflarePages(Strict):
     result: Literal["ok", "params_invalid", "not_found", "upstream_error", "timeout", "workvm_unavailable"]
 
 
+class VaultWebRequest(Strict):
+    """`vault.web_request` (ADR-904 stage S1b): a session made an HTTPS request with an agent vault item - the
+    item's scope, method, host, status, bytes read and outcome; never the secret, a header, the path or the body."""
+
+    operation_id: Uuid7
+    scope: Literal["cred", "wg", "org"]
+    method: Literal["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
+    host: Annotated[str, StringConstraints(pattern=r"^[a-z0-9.-]{0,253}$")]
+    status: Annotated[int, Field(ge=100, le=999)] | None
+    bytes: Annotated[int, Field(ge=0, le=1_048_576)]
+    result: Literal["ok", "params_invalid", "rights_denied", "not_found", "upstream_error", "timeout"]
+
+
 class Continued(Strict):
     """`session.continued` (HOT-28): the runner continued an interrupted turn itself; the person of that turn."""
 
@@ -1105,6 +1119,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "mail.read": MailRead,
     "dfx.read": DfxRead,
     "cloudflare.pages": CloudflarePages,
+    "vault.web_request": VaultWebRequest,
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
@@ -1158,6 +1173,7 @@ class AuditBody(Strict):
         "runner.task_wiped",
         "cloudflare.pages",
         "session.skills",
+        "vault.web_request",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

@@ -1,0 +1,14 @@
+{
+  "item": "0193002d-0000-7000-8000-0000000000c3",
+  "url": "https://api.example.com/v1/accounts?page=2",
+  "method": "POST",
+  "place": "header",
+  "name": "X-Api-Key",
+  "prefix": "",
+  "headers": {
+    "Accept": "application/json",
+    "Content-Type": "application/json"
+  },
+  "body": "{\"name\": \"example\"}",
+  "timeout_seconds": 60
+}

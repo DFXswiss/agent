@@ -1,0 +1,17 @@
+{
+  "action": "vault.web_request",
+  "result": "ok",
+  "task_id": "0193001e-0000-7000-8000-00000000001e",
+  "session_id": "01930028-0000-7000-8000-000000000028",
+  "target_kind": "vault_item",
+  "target_id": "0193002d-0000-7000-8000-0000000000c3",
+  "detail": {
+    "operation_id": "0193002d-0000-7000-8000-0000000000b3",
+    "scope": "wg",
+    "method": "GET",
+    "host": "api.example.com",
+    "status": 200,
+    "bytes": 512,
+    "result": "ok"
+  }
+}

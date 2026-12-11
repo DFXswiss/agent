@@ -1,0 +1,7 @@
+{
+  "summary": "The operation web.request: its result with the masked answer of an HTTPS request made with an agent vault item (ADR-904 stage S1b).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_web_request"
+  ]
+}

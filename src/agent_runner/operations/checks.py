@@ -17,7 +17,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
    `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.get_job_logs` names
    exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); `loki.query`: the rules between the
-   fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-775 section 4);
+   fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-775 section 4); `web.request`:
+   the address and the rules between its fields (`vaultuse.web.check`, `params_invalid` with pointers, ADR-904 S1b);
 2. commit paths (`path_invalid`, with pointers): relative, no empty, `.`, `..` or `.git` segment;
 3. repository allow-list of the workgroup settings when it is set (`repo_not_allowed`; every repository a request
    names: `repo` of every type with it, so not `github.list_repositories` and `github.request_connection`, and the
@@ -59,6 +60,7 @@ from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.profiles.model import NAME_RE as PROFILE_NAME_RE
 from agent_runner.sessions.records import LocalSession
+from agent_runner.vaultuse import web
 from agent_runner.workvm import sync
 
 MAX_POINTERS = 32
@@ -570,6 +572,21 @@ TYPES: Mapping[str, TypeRules] = {
         },
         ("query",),
     ),
+    # ADR-904 stage S1b (the rules between the fields: `vaultuse.web.check`, step 1)
+    "web.request": TypeRules(
+        {
+            "item": UUID,
+            "url": _text(1, web.MAX_URL),
+            "method": _one_of(*web.METHODS),
+            "place": _one_of(*web.PLACES),
+            "name": _matches(web.TOKEN_RE),
+            "prefix": _matches(re.compile(rf"[ -~]{{0,{web.MAX_PREFIX}}}")),
+            "headers": web.headers_valid,
+            "body": _text(0, web.MAX_REQUEST_BODY),
+            "timeout_seconds": _range(1, web.MAX_TIMEOUT),
+        },
+        ("item", "url"),
+    ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 
@@ -701,6 +718,15 @@ def _job_logs_check(params: Mapping[str, Any]) -> None:
         )
 
 
+BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
+    "github.update_issue": _update_check,
+    "github.update_pull_request": _pull_update_check,
+    "github.get_job_logs": _job_logs_check,
+    "web.request": web.check,
+}
+"""The rules between the fields of a type that its schema cannot express (step 1)."""
+
+
 def effective(op_type: str, params: Mapping[str, Any], settings: WorkgroupSettings) -> dict[str, Any]:
     """Branch names without `refs/heads/`; a pull request's missing `draft` from the settings."""
     out = dict(params)
@@ -720,12 +746,9 @@ def check(request: CheckRequest) -> dict[str, Any]:
         _commit_check(params)
         _paths_check(params)
         _merge_check(params)
-    if op_type == "github.update_issue":
-        _update_check(params)
-    if op_type == "github.update_pull_request":
-        _pull_update_check(params)
-    if op_type == "github.get_job_logs":
-        _job_logs_check(params)
+    between = BETWEEN.get(op_type)
+    if between is not None:
+        between(params)
     if op_type == "loki.query":
         window.check(params, datetime.now(UTC))
     out = effective(op_type, params, settings)

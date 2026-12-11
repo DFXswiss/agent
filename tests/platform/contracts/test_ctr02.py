@@ -916,6 +916,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-904 stage S1b: one HTTPS request with an agent vault item placed by the device, no dedupe
+    "web.request": (
+        "item url method place name prefix headers body timeout_seconds",
+        "status headers body body_bytes truncated masked",
+        "",
+        None,
+    ),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

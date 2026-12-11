@@ -118,6 +118,7 @@ AUDIT_ACTIONS = frozenset(
         "vault.policy",
         "vault.revoke",
         "vault.use",
+        "vault.web_request",
         "read.vault.items",
         "read.vault.item",
         "telegram.status",

@@ -393,6 +393,15 @@ Operation types and parameter examples:
   `direction`, `step`. There is no write. Never sign in to the log store yourself, never run `logcli` in a work VM
   and never ask for a password:
   `{"type": "loki.query", "params": {"query": "{app=\"api\"} |= \"error\"", "since_minutes": 30, "limit": 50}}`
+- `web.request` – one HTTPS request with an item of the agent vault that you never see: name the item by its ID
+  (`agent-platform vault list` shows it to its owner) and the platform puts its secret in place on its own device -
+  an `api_key` item as a header (default `Authorization: Bearer`, or `name` and `prefix`) or as a query parameter
+  (`place` `query` with `name`), a `login` item as basic authentication. Only for an item whose policy names this
+  task's workgroup, the task and the tool `web_request`, and only to the address its owner stored with it. `method`
+  (default `GET`), `headers`, `body` (text) and `timeout_seconds` (at most 60) are optional; a redirect is not
+  followed. The answer is the status, the headers and the body (at most 200 KiB), with every occurrence of the
+  secret replaced by `[hidden]`. Never ask for the secret and never put it into a prompt, a file or a work VM:
+  `{"type": "web.request", "params": {"item": "0193002d-0000-7000-8000-0000000000c3", "url": "https://api.example.com/v1/accounts", "method": "GET"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no

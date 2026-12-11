@@ -120,6 +120,42 @@ again - it has no vault record code before that view; until it does, the agent t
 also when nothing is owed and no agent was replaced (`credkey._rotate`, `vault_resealed`, also 0) - or its next
 rotation re-seals what the browser's rotation left under the older epoch.
 
+## Stage 1 as built (S1b, ADR-904): web requests without seeing the secret
+
+The first tool of decision 2: the operation `web.request` (class `write`, ADR-094; 03-api.md section 9, 05-runner.md
+section 12.3b, `agent_runner.vaultuse`). A session names an item by its ID and the request; it never gets the secret.
+
+- **Where it runs (rule E-62).** The device that executes the operation asks the hub for the item at each use
+  (`POST /v1/device/vault/items/{id}/use`, tool `web_request`, audited as `vault.use`), opens it in memory, puts the
+  secret in place and sends the request itself - never the session, the chat or a work VM. The hub answers the record
+  only to the device rule E-62 names: for a session on a platform device the central executor that serves its
+  workgroup, for a session on a device of an organization that device (ADR-538 section 6). `web.request` is one of the
+  credential types the hub routes to a central executor (`central.store.needs_credential`), like `mail.find` and
+  `dfx.debug`. Until a central executor takes such operations (ADR-538 steps P2 and P4), a session on a platform device
+  is executed by its runner device as every credential operation is today; the hub refuses that device the item, so the
+  operation fails `rights_denied` with that sentence and nothing is sent. On a device of an organization it works now.
+- **Which items, where they go.** Kinds `api_key` (as a header - by default `Authorization: Bearer` or the item's own
+  `header` - or as a query parameter) and `login` (basic authentication). An item goes only to the origin (scheme,
+  host, port) its `url` field names; an item without `url` is never sent - so no session can send a key to a host of
+  its own choice. Every address the host resolves to must be public (no loopback, private, link-local or metadata
+  address), the connection goes to the checked address with the host as TLS server name, a redirect is not followed and
+  no environment proxy is used.
+- **The answer.** Status, at most 50 headers and the body (UTF-8 text, at most 1 MiB read, at most 200 KiB returned),
+  every occurrence of the secret - as it is, URL-encoded, Base64 (also `username:password`) and JSON-escaped -
+  replaced by `[hidden]` before anything is cut, with the count of the replacements. The bounds are answer bounds
+  (`tests/platform/fixed_limits.json`), no count of things people create (A5).
+- **Refusals with their reason (E-05).** The hub's reasons (`revoked`, `expired`, `workgroup`, `task`, `tool`, `owner`)
+  each with the owner's remedy; a device that may not ask; an unknown item or one whose collection key the device does
+  not hold; an item that does not verify (author not a writer, signature, epoch, fields); a kind or place that does not
+  fit; another origin. A failure without an answer is retried only for `GET` and `HEAD`.
+- **Audit without content (decision 6).** Besides the hub's `vault.use`, each attempt after the item opened is
+  `vault.web_request` (the item as target; scope, method, host, status, bytes read, outcome) - never the secret, a
+  header, the path, the query or the body.
+- **Not in S1b.** The item is named by its ID only: its name is sealed and the hub cannot match it (ADR-003); a name
+  needs a listing of the items a session may use, which a later step adds. No dedicated MCP tool: sessions use
+  `request_operation` like `loki.query`. The environment of work VMs, a plain value in a VM, SSH forwarding and the web
+  view stay later steps of stage S1.
+
 ## Alternatives considered
 - **Use the operator's staff vault.** Rejected by the owner: it is internal to the operator; agent needs its own.
 - **Secrets as files in work VMs.** Rejected: a VM image, a log or a compromised session would expose them (E-37).
