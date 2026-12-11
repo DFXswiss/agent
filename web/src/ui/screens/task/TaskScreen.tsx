@@ -178,7 +178,8 @@ function TaskView({ row }: { readonly row: TaskRow }) {
     // tasks, the title and the tabs; the details of the task are on the other tabs
     return (
       <main
-        className="fixed inset-0 z-50 flex flex-col"
+        // `theme-base`: the page keeps its own dark look in both themes (KONZEPT E-43; 06-web.md section 12.3a)
+        className="theme-base fixed inset-0 z-50 flex flex-col"
         style={{ background: THEME.background, color: THEME.foreground }}
         data-testid="task.screen"
         data-layout="terminal"

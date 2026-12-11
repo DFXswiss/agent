@@ -5,14 +5,8 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
-import {
-  type ChartPreview,
-  type ChartProps,
-  colorOf,
-  NOW_STROKE,
-  PREVIEW_FILL,
-  PREVIEW_TEXT,
-} from '../../src/ui/charts/types';
+import { LIGHT, seriesColor } from '../../src/ui/charts/colors';
+import { type ChartPreview, type ChartProps, NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT } from '../../src/ui/charts/types';
 import UPlotChart, {
   HEIGHT,
   TICK_SPACE,
@@ -288,7 +282,7 @@ describe('what the chart draws and names', () => {
       ['text', '600 12px system-ui, sans-serif', NOW_STROKE, 'left', 'now', 66, 14],
       ['text', '400 12px system-ui, sans-serif', PREVIEW_TEXT, 'left', 'Preview · without further use', 66, 30],
       // the series reaches the top of the axis (100) at 120
-      ['dot', colorOf(0), 120, 0, 4.5],
+      ['dot', seriesColor(LIGHT, 0), 120, 0, 4.5],
       ['restore'],
     ]);
     // a narrow area: "now" fits, neither the caption nor its short form – no caption at all

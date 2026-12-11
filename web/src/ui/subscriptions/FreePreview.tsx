@@ -15,7 +15,7 @@ import { localTimeZone } from '../../core/i18n';
 import type { ChartData } from '../../core/monitoring/series';
 import { centred, type Preview } from '../../core/subscriptions/summary';
 import { Chart } from '../charts/Chart';
-import { colorOf } from '../charts/types';
+import { seriesColor, useChartColors } from '../charts/colors';
 import { useUnits } from '../screens/monitoring/units';
 import { useTexts } from './texts';
 
@@ -87,6 +87,8 @@ export function PreviewMilestones({
   readonly now: number;
 }) {
   const { t, release, freeText } = useTexts();
+  // the colour of each line as the chart draws it in the page's theme
+  const colors = useChartColors();
   const shown = [...preview.lines.keys()].flatMap((line, index) => {
     // every line of the preview has its milestones (`parseSummary` keeps both together)
     const found = preview.milestones.get(line)!;
@@ -103,7 +105,7 @@ export function PreviewMilestones({
               <span
                 aria-hidden="true"
                 className="mr-2 inline-block w-5 border-t-2 border-dashed align-middle"
-                style={{ borderColor: colorOf(index) }}
+                style={{ borderColor: seriesColor(colors, index) }}
               />
               {labels[index]}
             </caption>

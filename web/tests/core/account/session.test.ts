@@ -83,6 +83,8 @@ describe('session slice', () => {
     expect(store.getState().session).toEqual({
       phase: 'locked',
       locale: 'de',
+      // the hub named no theme yet (`core/theme/theme.ts`)
+      theme: null,
       activeOrg: 'o',
       prfMissing: true,
     });
@@ -644,6 +646,43 @@ describe('AppSession', () => {
     store.update('me', (me) => ({ ...me, profile: null }));
     await app.saveLocale('de');
     expect(store.getState().me.profile!.settings).toEqual({ model_access: 'auto', model_id: null, locale: 'de' });
+  });
+
+  it('reads the theme with the profile and saves a new one, which the hub must answer', async () => {
+    const context = await setup();
+    const { app, hub, store } = context;
+    const { registration } = await onboarded(context);
+    const user = hub.users.get(registration.userId)!;
+    // a hub that names no theme (work management switched off, or an older hub)
+    expect(store.getState().session.theme).toBeNull();
+    user.settings = { model_access: 'platform', model_id: 'm', locale: 'en', theme: 'dark' };
+    await app.loadMe();
+    expect(store.getState().session.theme).toBe('dark');
+    await app.saveTheme('light', 'de');
+    expect(user.settings).toEqual({ model_access: 'platform', model_id: 'm', locale: 'de', theme: 'light' });
+    expect(store.getState().session).toMatchObject({ theme: 'light', locale: 'de' });
+    expect(store.getState().me.profile!.settings).toEqual(user.settings);
+    // a save of the language names no theme, and the hub keeps the stored one
+    await app.saveLocale('en');
+    await app.loadMe();
+    expect(store.getState().session).toMatchObject({ theme: 'light', locale: 'en' });
+    // an answer that does not carry the theme sent is no answer: nothing changes
+    const before = store.getState();
+    hub.override.set('PUT /v1/me/settings', () => ({ model_access: 'platform', model_id: 'm', locale: 'en' }));
+    await expect(app.saveTheme('dark', 'en')).rejects.toMatchObject({ code: 'unavailable' });
+    hub.override.set('PUT /v1/me/settings', () => 'ok');
+    await expect(app.saveTheme('dark', 'en')).rejects.toMatchObject({ code: 'unavailable' });
+    expect(store.getState().session).toBe(before.session);
+    expect(store.getState().me).toBe(before.me);
+    hub.override.delete('PUT /v1/me/settings');
+    // a profile without settings sends the defaults of the model settings
+    store.update('me', (me) => ({ ...me, profile: { settings: { model_access: 1, model_id: 2 } } }));
+    await app.saveTheme('system', 'en');
+    expect(user.settings).toEqual({ model_access: 'auto', model_id: null, locale: 'en', theme: 'system' });
+    store.update('me', (me) => ({ ...me, profile: null }));
+    await app.saveTheme('dark', 'de');
+    expect(user.settings).toEqual({ model_access: 'auto', model_id: null, locale: 'de', theme: 'dark' });
+    expect(store.getState().session.theme).toBe('dark');
   });
 
   it('signs out at the hub, clears IndexedDB and memory, also when the hub is gone', async () => {
