@@ -252,7 +252,7 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
 - **A private product repository** (`format`, `checks`, `test`): with the default `heavy` all three become
   manual-only until its file names kinds; a pull request of it adds them and depends on this change (a definition with
   `kind` is refused by a controller without this change): merge and deploy this one first, then that pull request.
-- **DFXswiss/tools**: its checks name no kind, so after this change every check of it is heavy - nothing starts by
+- **A private tools repository**: its checks name no kind, so after this change every check of it is heavy - nothing starts by
   itself, the merge gate (if switched on for it) requires nothing until a check ran, and a person starts them with the
   command. It keeps that state until a pull request of it names `kind` for its light checks.
 
