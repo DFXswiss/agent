@@ -17,7 +17,8 @@ ADR-657), the legacy files ordered changed on 8 December so that the agent tool 
 (`ORDERED_IMPORT_FILES`), the review rules, which name what counts as a defect under the owner's rule on calm pages
 of 8 December (`ORDERED_RULE_FILES`, E-70, ADR-796) and under the rule that a device decides nothing (E-76, ADR-820),
 and the legacy files whose statements about when CI runs the order of 9 December changed (`ORDERED_LEAN_CI_FILES`,
-ADR-854).
+ADR-854), and the guard's configuration reader that the acceptance of ADR-695 on 11 December extended by the key
+`auto_merge` (`ORDERED_AUTO_MERGE_FILES`).
 """
 
 from __future__ import annotations
@@ -214,6 +215,10 @@ ORDERED_RELEASE_FILES = frozenset({"DESIGN.md"})
 # The legacy files whose statements about when CI runs the owner's order of 9 December changed (ADR-854: only lean
 # checks run automatically, the heavy suites only on request, no suite on a push to a branch). These may change as well.
 ORDERED_LEAN_CI_FILES = frozenset({"PASSKEY-PROTOCOL.md"})
+# The A38 guard's reader of `.github/pr-guard.json` and its tests, which the owner's acceptance of ADR-695 on
+# 11 December changed: a repository names its auto-merge bases and protected paths under the new key `auto_merge` of
+# that file, and the guard's strict schema must take that key, or the guard would fail on every pull request of it.
+ORDERED_AUTO_MERGE_FILES = frozenset({"src/agent_cli/pr_guard_config.py", "tests/test_pr_guard_config.py"})
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -428,7 +433,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
         if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES | (
-            ORDERED_IMPORT_FILES | ORDERED_RULE_FILES | ORDERED_LEAN_CI_FILES
+            ORDERED_IMPORT_FILES | ORDERED_RULE_FILES | ORDERED_LEAN_CI_FILES | ORDERED_AUTO_MERGE_FILES
         ):
             continue
         if path in agent_paths and path in core_paths:

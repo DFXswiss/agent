@@ -128,7 +128,7 @@ def contents(data: Any) -> dict[str, Any]:
     return {"content": base64.b64encode(json.dumps(data).encode()).decode()}
 
 
-CONFIG = {
+CONFIG: dict[str, Any] = {
     "schema": "pr-guard/v1",
     "a38": {"enforce": [], "exclude": ["main"], "default": "enforce"},
     "auto_merge": {"bases": ["develop"], "protected_paths": ["deploy/**"]},
@@ -424,8 +424,13 @@ def test_without_a_trusted_file_only_develop_is_listed() -> None:
     client = FakeClient(routes(pull=pull_data(base=base("feature-base"))))
     del client.routes[("GET", f"/repos/{REPO}/contents/.github/pr-guard.json")]
     assert facts_read(client).facts["base_listed"] is False
-    sections = FakeClient(routes(config={"auto_merge": {}, "a38": {}}))
+    sections = FakeClient(routes(config={**CONFIG, "auto_merge": {}}))
     assert facts_read(sections).facts["base_listed"] is True
+    no_section = FakeClient(routes(config={key: value for key, value in CONFIG.items() if key != "auto_merge"}))
+    facts = facts_read(no_section).facts
+    assert (facts["base_listed"], facts["base_excluded"]) == (True, False)
+    protected = FakeClient(routes(files=[{"filename": "deploy/a.yaml"}], config={**CONFIG, "auto_merge": {}}))
+    assert facts_read(protected).facts["protected"] is False  # the repository names no protected path of its own
 
 
 def test_the_default_branch_is_read_when_the_pull_request_names_none() -> None:
@@ -446,13 +451,17 @@ def test_a_base_ref_out_of_form_is_no_facts() -> None:
     "config",
     [
         [1],
-        {"auto_merge": []},
-        {"auto_merge": {"bases": "develop"}},
-        {"auto_merge": {"protected_paths": [1]}},
-        {"a38": {"exclude": "main"}},
+        {**CONFIG, "auto_merge": []},
+        {**CONFIG, "auto_merge": {"bases": "develop"}},
+        {**CONFIG, "auto_merge": {"protected_paths": [1]}},
+        {**CONFIG, "auto_merge": {"bases": ["develop"], "merge": True}},
+        {**CONFIG, "a38": {**CONFIG["a38"], "exclude": "main"}},
+        {**CONFIG, "schema": "pr-guard/v2"},
+        {key: value for key, value in CONFIG.items() if key != "schema"},
     ],
 )
 def test_a_trusted_file_out_of_form_is_no_facts(config: Any) -> None:
+    """The guard's own schema (`load_pr_guard_config`) reads the file: what the guard refuses gives no facts."""
     with pytest.raises(automerge.Unread):
         facts_read(FakeClient(routes(config=config)))
 

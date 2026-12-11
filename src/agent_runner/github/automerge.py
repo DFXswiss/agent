@@ -20,11 +20,11 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
 - `open`, `draft`, `fork` (the head's repository is not the base's, also a deleted fork), `mergeable` (GitHub's
   `mergeable` true and `mergeable_state` `clean`) of `GET /pulls/{n}`;
 - from the trusted `.github/pr-guard.json` on the default branch's tip (`trusted_config`; a missing file is the
-  defaults, a file that does not parse is no facts): `base_listed` (the base in `auto_merge.bases`, default
-  `["develop"]`), `base_excluded` (in `a38.exclude`), and the repository's `auto_merge.protected_paths`;
-  `base_release` (one of the hub's `release_bases`), `base_default` (the default branch), `base_release_rule` (a base
-  of the release rule of spec 16 section 18.2 in the shipped approval policy, `approval_policy`: a base that takes only
-  named heads; true when the policy does not load);
+  defaults, a file the guard's own schema refuses, `agent_cli.pr_guard_config`, is no facts): `base_listed` (the
+  base in `auto_merge.bases`, default `["develop"]`), `base_excluded` (in `a38.exclude`), and the repository's
+  `auto_merge.protected_paths`; `base_release` (one of the hub's `release_bases`), `base_default` (the default
+  branch), `base_release_rule` (a base of the release rule of spec 16 section 18.2 in the shipped approval policy,
+  `approval_policy`: a base that takes only named heads; true when the policy does not load);
 - `draft_hold` as lifecycle reconciliation reads it (`agent_cli.a38_guard.load_draft_hold`, released by a first-run
   review comment on the head that is newer than the hold, as `agent_cli.pr_lifecycle._draft_hold_state` classifies it):
   `none`, `held`, `pending`, else `unavailable`;
@@ -70,7 +70,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -78,6 +77,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agent_cli.a38_errors import GuardError
+from agent_cli.pr_guard_config import load_pr_guard_config
 from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
 from agent_runner.github import app, approval_gate, approval_policy, keeper, merge, migration_numbers, ops
@@ -263,27 +263,17 @@ async def trusted_config(client: GitHubClient, repo: str, default_branch: str) -
     if not isinstance(content, str):
         raise Unread("no file")
     try:
-        data = json.loads(base64.b64decode(content).decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        raise Unread("no JSON") from None
-    if not isinstance(data, dict):
-        raise Unread("no object")
-    return data
+        # the guard's own schema (`pr_guard_config.load_pr_guard_config`): a file the guard refuses is no facts
+        return load_pr_guard_config(base64.b64decode(content).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):  # `PrGuardConfigError` is a `ValueError`
+        raise Unread("out of form") from None
 
 
 def _listed(section: object, key: str, absent: tuple[str, ...]) -> tuple[str, ...]:
-    """A list of names of a section of the trusted file, `absent` without it; `Unread` when it is out of form."""
-    if section is None:
-        return absent
-    if not isinstance(section, dict):
-        raise Unread("section")
-    value = section.get(key)
-    if value is None:
-        return absent
-    found = _names(value, 0, 256)
-    if found is None:
-        raise Unread(key)
-    return found
+    """A list of names of a section of the normalized trusted file (`load_pr_guard_config` checked its form), `absent`
+    without it."""
+    value = section.get(key) if isinstance(section, dict) else None
+    return absent if value is None else tuple(value)
 
 
 def release_rule_bases() -> frozenset[str] | None:
