@@ -42,6 +42,11 @@ class Rounds:
             await stubborn_probe()
         elif step == "thread":
             await asyncio.to_thread(self.thread_release.wait)
+        elif step == "swallow":
+            try:
+                await hanging_probe(self.release)
+            except asyncio.CancelledError:
+                return  # ends without an error after its cancel
         elif step == "dirty":
             try:
                 await hanging_probe(self.release)
@@ -188,6 +193,17 @@ def test_a_cancelled_round_that_fails_in_its_cleanup_logs_the_error(short: None)
         "runner.metrics sample_failed error=RuntimeError after=stalled",
         "runner.alert metrics_recovered stalled=1",
     ]
+
+
+def test_a_cancelled_round_that_ends_well_logs_no_failure(short: None) -> None:
+    async def scenario() -> tuple[str, Rounds]:
+        context, rounds = context_with(["swallow", "ok"])
+        sampler: Any = rounds
+        return await tasks.one_round(context, sampler, limit_s=0.05, grace_s=0.5), rounds
+
+    outcome, rounds = asyncio.run(scenario())
+    assert outcome == tasks.STALLED
+    assert [line.split(" at=")[0] for line in rounds.lines] == ["runner.alert metrics_stalled after_s=0.05"]
 
 
 def test_one_round_answers_its_outcome() -> None:

@@ -144,7 +144,7 @@ async def one_round(
     ended, _ = await asyncio.wait({work}, timeout=grace_s)
     if ended:
         failure = _settle(work)
-        if failure != "CancelledError":  # the cancelled round failed in its cleanup: its error is part of the story
+        if failure not in (None, "CancelledError"):  # it failed in its cleanup: its error is part of the story
             sampler.line(f"sample_failed error={failure} after=stalled")
         return STALLED
     sampler.runner_line(f"alert metrics_stuck after_s={grace_s:g} at={waiting_at(work)}")
