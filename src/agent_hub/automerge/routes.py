@@ -62,7 +62,7 @@ def _link_path(wg: str, epoch: str, tag: str) -> tuple[UUID, int, str]:
 
 
 def _set_link(
-    context: HubContext, user: UUID, link: tuple[UUID, int, str], *, setting: str, conditions: Conditions
+    context: HubContext, user: UUID, link: tuple[UUID, int, str], *, setting: str, conditions: Conditions | None
 ) -> dict[str, Any]:
     wg, epoch, tag = link
     with context.pool.connection() as connection, connection.transaction():
@@ -77,7 +77,8 @@ async def put_link_auto_merge(
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     link = _link_path(wg, epoch, tag)
-    conditions = Conditions() if body.conditions is None else body.conditions.conditions()
+    # absent: the stored conditions stay (the agent tool sends none without a condition option); `{}` clears them
+    conditions = None if body.conditions is None else body.conditions.conditions()
     return await asyncio.to_thread(
         functools.partial(_set_link, setting=body.setting, conditions=conditions), context, user, link
     )

@@ -6051,8 +6051,8 @@
     },
     "auto_merge_check_name": {
       "type": "string",
-      "description": "contracts/changes/ADR-695.md: the name of a check run or commit status a person named as an extra condition (decision D1), printable ASCII",
-      "pattern": "^[ -~]{1,100}$"
+      "description": "contracts/changes/ADR-695.md: the name of a check run or commit status a person named as an extra condition (decision D1): 1-200 characters of printable ASCII, no space at either end",
+      "pattern": "^[!-~]([ -~]{0,198}[!-~])?$"
     },
     "auto_merge_conditions": {
       "type": "object",

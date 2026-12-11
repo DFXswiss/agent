@@ -530,13 +530,14 @@ def set_link(
     tag: str,
     *,
     setting: str,
-    conditions: Conditions,
+    conditions: Conditions | None,
     now: datetime,
 ) -> dict[str, Any]:
     """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (a person with `wg:write`). The setting replaces the
-    previous one; a link the hub stopped (three refusals) or that waits for the outcome of an attempt starts afresh
-    (`waiting`, no attempt, no refusals): the person decided again. The same setting and conditions of a link that
-    is not stopped change nothing."""
+    previous one; `conditions` replace the stored ones, None keeps them (the agent tool sends none without a condition
+    option, the web always sends them, `{}` clears them); a link the hub stopped (three refusals) or that waits for the
+    outcome of an attempt starts afresh (`waiting`, no attempt, no refusals): the person decided again. The same
+    setting and conditions of a link that is not stopped change nothing."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
@@ -551,6 +552,8 @@ def set_link(
         key,
     ).fetchone()
     state = _locked(connection, key)
+    if conditions is None:  # none sent: the stored conditions stay (none without a row)
+        conditions = conditions_of(None if stored is None else stored[1])
     wanted = conditions_json(conditions)
     changed = stored is None or (stored[0], stored[1]) != (setting, wanted)
     restart = state is not None and state.state in (STOPPED, MERGING)

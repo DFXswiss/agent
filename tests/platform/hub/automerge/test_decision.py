@@ -280,16 +280,27 @@ def test_a_person_sets_the_link(checkpoints: Checkpoints) -> None:
     assert setting(checkpoints, "on", conditions) == (200, body)
     status, partial = setting(checkpoints, "on", {"quiet_minutes": 5})
     assert partial["conditions"] == {"github_approvals": 0, "checks": [], "quiet_minutes": 5}
+    # without `conditions` the stored ones stay (the agent tool's `pr auto-merge on`); `{}` clears them (the web)
+    assert setting(checkpoints, "inherit")[1]["conditions"] == partial["conditions"]
+    assert setting(checkpoints, "inherit", {})[1]["conditions"] == NO_AUTO_MERGE["conditions"]
     assert setting(checkpoints, "inherit")[1]["conditions"] == NO_AUTO_MERGE["conditions"]
     rows = audit_rows(desk, store.AUDIT_SETTING)
     assert {(row[0], str(row[1]), row[2]) for row in rows} == {("user", scene_.writer.id, TAG)}
     assert [row[3] for row in rows] == [
         {"epoch": 1, "setting": "on", "github_approvals": 1, "checks": 2, "quiet_minutes": 30},
         {"epoch": 1, "setting": "on", "github_approvals": 0, "checks": 0, "quiet_minutes": 5},
+        {"epoch": 1, "setting": "inherit", "github_approvals": 0, "checks": 0, "quiet_minutes": 5},
         {"epoch": 1, "setting": "inherit", "github_approvals": 0, "checks": 0, "quiet_minutes": 0},
     ]
-    assert desk.rows("SELECT task_id::text FROM hub.audit WHERE action = %s", store.AUDIT_SETTING) == [(task,)] * 3
-    assert [kept[0] for kept in history(desk.hub.pool, "pr_link_auto_merge")] == ["update", "update"]
+    assert desk.rows("SELECT task_id::text FROM hub.audit WHERE action = %s", store.AUDIT_SETTING) == [(task,)] * 4
+    assert [kept[0] for kept in history(desk.hub.pool, "pr_link_auto_merge")] == ["update"] * 3
+    # a check name: 1-200 printable characters without a space at either end
+    longest = "c" * 199 + "d"
+    assert setting(checkpoints, "inherit", {"checks": ["unit tests", longest]})[1]["conditions"]["checks"] == [
+        "unit tests",
+        longest,
+    ]
+    assert setting(checkpoints, "inherit", {})[0] == 200
     # only a writer of the workgroup, only a link that exists, only valid conditions
     assert setting(checkpoints, actor=scene_.reader)[0] == 403
     assert setting(checkpoints, actor=scene_.stranger)[0] in (403, 404)
@@ -298,10 +309,19 @@ def test_a_person_sets_the_link(checkpoints: Checkpoints) -> None:
     for epoch, tag in (("0", TAG), ("2147483648", TAG), ("x", TAG), ("1", "short")):
         found = setting(checkpoints, path=f"{base}/{epoch}/{tag}/auto-merge", extensions=NOT_CONTRACT)
         assert found == (404, {"error": "not_found"}), (epoch, tag)
-    for wrong in ({"checks": ["e2e", "e2e"]}, {"github_approvals": 11}, {"quiet_minutes": -1}, {"checks": ["\n"]}):
+    for wrong in (
+        {"checks": ["e2e", "e2e"]},
+        {"github_approvals": 11},
+        {"quiet_minutes": -1},
+        {"checks": ["\n"]},
+        {"checks": [""]},
+        {"checks": [" e2e"]},
+        {"checks": ["e2e "]},
+        {"checks": ["c" * 201]},
+    ):
         assert setting(checkpoints, "on", wrong, extensions=NOT_CONTRACT)[0] == 400, wrong
     assert setting(checkpoints, "always", extensions=NOT_CONTRACT)[0] == 400
-    assert len(audit_rows(desk, store.AUDIT_SETTING)) == 3
+    assert len(audit_rows(desk, store.AUDIT_SETTING)) == 6
 
 
 def test_the_rows_of_a_link_go_with_the_link(checkpoints: Checkpoints) -> None:
