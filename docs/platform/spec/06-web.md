@@ -807,14 +807,14 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   for organizations the provider verified", "retired"). A chosen model goes into `POST /v1/tasks` as `model_id`; a
   failed send repeats the same request only while the model is unchanged. While the list is not read (or a hub of an
   older release has none) the field is not shown and the task takes the default.
-- **Agent**: Claude Code by default. Codex is offered only when the authenticated device list contains an online
-  device permitted for this workgroup that explicitly announces `agent.codex-app-server` (and, for an explicit
-  device choice, that device announces it). The selection is sealed into the initial `task.meta` and repeated as the
-  narrow `agent_kind:"codex-app-server"` request field; it is not offered for a merely present or unknown device.
+- **Agent**: Claude Code by default. Codex is offered only where the hub names a device for it (`codex.devices` of
+  `GET /v1/workgroups/{wg}`, the rule of `POST /v1/tasks`, ADR-431): for "Automatic" when it names any, for a chosen
+  device when it names that one; the client computes no capability itself (E-58). The selection is sealed into the
+  initial `task.meta` and repeated as the narrow `agent_kind:"codex-app-server"` request field.
   While Codex is selected, the model choice is hidden and the request has no `model_id`; switching back to Claude
   restores the person's previous model choice.
-  If that capability disappears after selection, the composer keeps Codex selected, explains that the selected route
-  is unavailable and refuses submission until the person deliberately chooses Claude or a capable device.
+  When the hub refuses the task because no device can run Codex now (`409 peer_outdated`), the composer keeps Codex
+  selected, explains that it is unavailable and refuses submission until the person chooses Claude or another device.
 
 Every send creates a task (KONZEPT §2), even for a short knowledge question.
 
