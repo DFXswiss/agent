@@ -29,9 +29,9 @@ and that the platform builds on what it has and does not duplicate it.
 
 | Existing | Decided in |
 |---|---|
-| A task is captured like a ticket, without an agent; it has one of the three status codes `todo`, `inProgress`, `completed`, an urgency, an assignee and a topic; `completed` closes the task; one route writes these fields | [ADR-107](107-captured-tasks.md) |
-| A topic is a sealed profile of the organization; a topic has custom fields; labels; links between two tasks (`relates`, `blocks`, `duplicates`); the table with groups; saved, shared views; the history of a task from audit rows and signed events; the bulk import | [ADR-455](455-jira-like-tickets.md) |
-| The task overview with its three modes list, table and board – the board's columns are the situations of the agents –, its filters, counters and orders, counted by the hub | [ADR-108](108-task-dashboard.md) |
+| A task is captured like a ticket, without an agent; it has one of the three status codes `todo`, `inProgress`, `completed`, an urgency, an assignee and a topic, whose name is a sealed profile of the organization; `completed` closes the task; one route writes these fields | [ADR-107](107-captured-tasks.md) |
+| A topic has custom fields; labels; links between two tasks (`relates`, `blocks`, `duplicates`); the table with groups; saved, shared views; the history of a task from audit rows and signed events; the bulk import | [ADR-455](455-jira-like-tickets.md) |
+| The task overview with its three modes list, table and board – the board places each task by the hub's overview of its agent: waiting, working, no agent, closed –, its filters, counters and orders, counted by the hub | [ADR-108](108-task-dashboard.md) |
 | The number of a task in its organization, the handle `#<number>` | [ADR-095](095-main-agents-with-names.md) |
 | The bounded scan: a search over sealed values opens a bounded number of rows and says how many it searched | [ADR-086](086-volume-resilience.md) |
 | The navigation tree with one place per view; a header without navigation | [ADR-642](642-every-view-in-one-place.md), [ADR-765](765-header-without-navigation.md) |
@@ -94,7 +94,9 @@ themes.
 ### 1. Workflows and statuses
 
 **Decision.** A status is an entry of a workflow and belongs to one of three categories: to do, in progress, done.
-The three existing status codes stay and become the category. A workflow is a set of statuses and of transitions
+The three existing status codes stay and become the category. Those three words are the order's; what the client
+calls a category is the word it has for the code today (06-web.md §5.1a: "To do", "Begun" – not "In progress" –,
+"Completed") and is not changed here. A workflow is a set of statuses and of transitions
 between them; a topic uses a workflow of its own or one it shares with other topics, and a topic without one, like a
 task without a topic, uses the built-in default workflow.
 
@@ -239,8 +241,9 @@ read actions, contracts, database tables and indexes, bounds, pages and their ro
   mark shows no number of unreadable tasks beyond the column's count (invariant 2, the exception of a bound).
 - **Board configuration** holds the mode (Scrum or Kanban, section 4), the columns with their statuses and limits,
   the swimlane and quick filters, which are queries of section 6. The unit a board counts in is section 4's.
-- **The situation board stays its own view:** the third mode of the task overview (ADR-108), with its code in saved
-  views. Its label changes when the status board exists, so that "Board" names one thing.
+- **The situation board stays its own view:** that is the order's name for the existing board, the third mode of the
+  task overview (ADR-108; its columns are named in the Context), with its code in saved views. Its label changes when
+  the status board exists, so that "Board" names one thing.
 
 **Where each datum lives.**
 
@@ -638,10 +641,12 @@ are not used.
   client draws one icon per code of the hub's list of type icons (section 2), and a code without a drawing fails its
   test, so a new code is added in both places in one pull request. A priority icon is one per urgency of the
   existing closed list (ADR-107); it needs no list of its own.
-- **Tokens, light and dark.** The client has one look today and no choice of a theme; dark today are the page "Claude
-  Code" of a task, by rule E-43 (Context), and toasts, tooltips and command blocks (06-web.md §12.3a), and all of them
-  stay so. The colours become semantic tokens with a light and a dark set for the whole client (open decision
-  D-906-4); a person's choice is stored centrally, and the client follows the system until the person chooses.
+- **Tokens, light and dark.** The pages of the app have one look today and no choice of a theme. The colours
+  become semantic tokens with a light and a dark set for every page of the app (open decision D-906-4); a person's
+  choice is stored centrally, and the client follows the system until the person chooses. What has a look of its own
+  on the base keeps it and takes no part in the theme – among it the public landing page at `/`, in the look of
+  dfx.swiss ([E-42](../KONZEPT.md#e-42), 06-web.md §2.4a), the page "Claude Code" of a task, dark by rule E-43
+  (Context), and toasts, tooltips and command blocks, which stay dark (06-web.md §12.3a).
   Spacing, typography and density are those of the existing design system; every list has an empty state that says
   what to do next.
 - **Phone.** Every page works down to a phone: a board shows one column at a time, dialogs become sheets, and no
@@ -910,8 +915,8 @@ Each has a recommendation; the packages build by it until the owner decides othe
 - **D-906-3 – What may a gadget show?** The order names gadgets that show rows or a chart whose one place is
   elsewhere; E-61 wants every view in one place. (a) A gadget shows a figure or the beginning of that place and
   links to it, never a second full presentation; or (b) a gadget is only a figure with a link. *Recommendation:* (a).
-- **D-906-4 – Dark mode for the whole web client** as part of this work, or for the new pages only.
-  *Recommendation:* the whole client: one look, one switch.
+- **D-906-4 – Dark mode for every page of the app** as part of this work, or for the new pages only. What has a
+  look of its own keeps it either way (section 10). *Recommendation:* every page of the app: one look, one switch.
 - **D-906-5 – A board column opens with a bounded beginning of its cards** and its full list one step away (C3). Is
   that the reading of E-70 the owner wants for a board? *Recommendation:* yes; the alternative is an explicit
   exception of the owner for work surfaces, which this design does not assume.

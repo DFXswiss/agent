@@ -48,22 +48,20 @@ Kind: **hub** – the hub with its contracts and migrations and the agent tool's
 the web client; **acceptance** – end-to-end tests and documents. A package that carries more than its kind says so in
 brackets, and no package carries anything its kind does not name, with one exception that holds for every kind: a
 package whose scope names a sealed event kind enters that kind, in its own pull request, at every place the base
-keeps the list of event kinds, as the base's own tests for a kind demand and as the kind `view.profile` of ADR-455
-shows. On `develop` at `bfd65832` those are: the contracts of the kind – the enum `contracts/enums/event-kinds.json`,
-the table `contracts/events/kinds.json`, the body schema `contracts/events/<kind>.json`, the event-kind enums of
-`contracts/common.json` and the vectors `contracts/vectors/log-events.json` –, the copies of the kind table in the
-hub, the runner and the web client that tests keep equal to the contract (`KIND_RULES` of
-`src/agent_hub/log/events.py`, `src/agent_runner/crypto/log/events.py` and `web/src/core/log/events.ts`), the hub's
-audit detail schema for an appended event (`src/agent_hub/audit/detail_schemas.py`) and the hub's switch gate for
-the kind (ADR-906 §12, invariant 10). It changes nothing else outside its kind; the runner's copy is a check of the
-sealed log and decides nothing (E-62, E-71).
+keeps the list of event kinds or a kind's body, and at the hub's switch gate for the kind (ADR-906 §12, invariant
+10). It finds those places by following an existing kind such as `view.profile` through `contracts/`, `src/`,
+`web/src/` and the tests that keep them equal; among them are the enum `contracts/enums/event-kinds.json`, the kind's
+file, which is a reference to its body in `contracts/events/objects.json`, the copies of the kind table `KIND_RULES`
+in the hub, the runner and the web client, and `OTHER_KINDS` of `web/src/core/store/focus.ts`. Those places lie in
+the contracts, the hub, the runner and the web client, so this is the one thing a package changes outside its kind;
+the runner's copy is a check of the sealed log and decides nothing (E-62, E-71).
 
 | Package | Kind | Scope | ADR-906 |
 |---|---|---|---|
 | WM-01 | hub, web | The feature switch per environment and the extension points every later package declares through: the feature of a route, the registry of task fields, the per-reader object, the web client's and the agent tool's read of the switch. | §11 |
 | WM-02 | hub | Workflows with statuses in three categories, transitions and conditions; the built-in default workflow; the resolutions of the organization; the hub's enforcement and its answer of the moves a task may take; the status of a task moved to another topic; what the hub holds about a topic; the sealed event kinds for the names of workflows, statuses, transitions and resolutions. | §1 |
 | WM-03 | hub | Issue types, built-in and own, with the closed list of icon codes a type takes, and the types a topic offers; the hierarchy in three levels within one workgroup; children and their progress; keys per topic with their start and the adoption of an existing number list; the sealed event kinds for the name of an own type and for the key prefix of a topic, whose form the sealing client checks; the hub's resolution of a key to its task, the agent tool's acceptance of a key wherever a command names a task, and the key beside the handle in every object the tool answers for a task (on the base those objects are built in several modules, which all form the handle with `handle` of `src/agent_platform/agentnames.py`). | §2 |
-| WM-04 | web, hub (one setting of the person, with its command) | The theme: semantic colour tokens with a light and a dark set for the whole client, and the person's choice as a central setting. | §10 |
+| WM-04 | web, hub (one setting of the person, with its command) | The theme: semantic colour tokens with a light and a dark set for every page of the app, and the person's choice as a central setting; what has a look of its own on the base – among it the public landing page – keeps it (ADR-906 §10). | §10 |
 | WM-05 | hub | The rank and its moves; boards with their configuration, the computed default board, the board the hub computes with columns, swimlanes and WIP marks; the sealed event kind for the names of a board and its columns and for its quick filters. | §3 |
 | WM-06 | web | The shared parts of the work pages: lozenge, type and priority icons (one drawing per code of WM-03's list of type icons, checked by a test, and one per urgency), avatar, key link, progress, drag and drop with its keyboard equivalent and its pending state until the hub answers; the ticket parts of the existing row and card; the one shared part that names a task – its key before its title, as a link, `#<number>` where a topic has no keys –, applied at every kind of place of the web client that names a task: lists and cards, the task page with its links and history, pull-request rows, notifications, the start tree, operation cards (only the task a card names; the `#<number>` of an issue or a pull request is left alone, and a task the reader cannot read stays as invariant 2 says), and the support, monitoring, audit and usage pages; what a reader who cannot open the organization's sealed events sees instead – of a key, of a status name and of a type name – is ADR-906 §12, invariant 16, which these shared parts implement in one place; the key link, applied where the web client renders sealed text – prompts (`LinkedText`), an agent's output and whiteboard entries (`Markdown`), a task's description; the shared read of the per-reader object. | §10, §2, §3 |
 | WM-07 | hub | Sprints with their states, start and completion; a task's sprint with the unit of a parent and its sub-tasks; story points; the backlog the hub computes; the board's estimate unit and sprint health; the notification kind of a sprint's start and end; the sealed event kind for a sprint's name and goal. | §4, §9 |
@@ -218,7 +216,7 @@ Only functions that two packages could both claim; everything else belongs to th
 | Drag and drop with its pending state (ADR-906 §10) | WM-06 owns it; WM-20 (columns and rank), WM-21 (backlog ranking, sprint planning) and WM-22 (timeline bars) use it and build no second behaviour |
 | What names a status when that status goes (ADR-906 §1) | WM-02 owns the path of a status that goes; WM-05 extends it for boards and WM-14 for rules, each for its own object |
 | The icon of an issue type (ADR-906 §2, §10) | WM-03 owns the closed list of icon codes at the hub, which refuses any other code; WM-06 draws one icon per code, and its test fails for a code without a drawing; a new code is added in both places in one pull request, by the package that needs it |
-| A new sealed event kind | the package whose scope names it, whatever its kind, enters it at every place the base keeps the list of event kinds, by the rule of section 2, which names those places |
+| A new sealed event kind | the package whose scope names it, whatever its kind, enters it at every place the base keeps the list of event kinds or a kind's body, by the rule of section 2 |
 | A board's quick filters | stored with the board by WM-05, edited by WM-19, applied by WM-20 |
 | The label of the existing situation board, so that "Board" names one thing | WM-20, when the status board exists |
 | Sprint health | computed by WM-07; shown on the board by WM-21, its one place; a gadget of WM-24 links there |
