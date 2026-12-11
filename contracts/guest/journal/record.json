@@ -582,6 +582,13 @@
         "local_error": {
           "$ref": "../../ops/objects.json#/$defs/error",
           "description": "the operation error the guest returned to the session (unknown_type or params_invalid); exactly with local_check rejected"
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "monitor"
+          ],
+          "description": "monitor: a request of a monitor's check through its door (ADR-940 section 3), set only by the guest's control process, never by a session's tool (the api.sock op pending.create refuses it); the runner records it with the person who chose the mode monitor as its acting user (for the audit only, ADR-636) instead of the user of the session's turn"
         }
       },
       "required": [

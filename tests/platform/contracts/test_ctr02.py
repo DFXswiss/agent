@@ -223,7 +223,8 @@ JOURNAL_ADDITIONS = {
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
     # contracts/changes/GST-04.md, HOT-26.md, CONTEXT-OVERFLOW.md, FIX-02-retry
     "usage": "provider_outside_allowlist refusal context_answered retry_after",
-    "operation.request": "local_check local_error",  # contracts/changes/GST-07.md (05-runner.md section 12 step 1)
+    # contracts/changes/GST-07.md (05-runner.md section 12 step 1); origin: a monitor's door (ADR-940 section 3)
+    "operation.request": "local_check local_error origin",
     "session.file": "files deleted bytes paths reason",  # contracts/changes/HOT-06.md (summary of many files)
 }
 SPEC_JOURNAL_RECORD = "seq ts session_id kind body"

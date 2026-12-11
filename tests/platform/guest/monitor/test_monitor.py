@@ -20,8 +20,9 @@ import pytest
 from agent_guest import files, monitor
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import monitor as routes
+from agent_guest.control_routes import pending
 from agent_guest.monitorkit import agent_monitor
-from agent_guest.state import Session
+from agent_guest.state import Session, StateError
 from tests.platform.guest.conftest import ControlClient
 
 SID = "01a1ee56-5e00-7003-8f1b-340691d99f07"
@@ -213,6 +214,14 @@ def test_the_door_asks_through_the_session_operations(
     ws: Session, context: ControlContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(monitor, "WAIT_STEP_SECONDS", 0.2)  # several waits before the answer comes
+    journaled: list[dict[str, Any]] = []
+    created = pending.created
+
+    def spy(context_: Any, session_id: str, kind: pending.Kind, body: dict[str, Any]) -> dict[str, Any]:
+        journaled.append(body)
+        return created(context_, session_id, kind, body)
+
+    monkeypatch.setattr(pending, "created", spy)
     ask = monitor.asker(context, SID)
     refused = ask("dfx.debug", {"nonsense": True}, 1.0)
     assert (refused["ok"], refused["code"]) == (False, "params_invalid")
@@ -237,6 +246,14 @@ def test_the_door_asks_through_the_session_operations(
     worker.join()
     assert answered.is_set()
     assert got == {"ok": True, "result": {"rows": []}}
+    assert [body["origin"] for body in journaled] == ["monitor", "monitor"]  # the runner names the mode's chooser
+
+
+def test_a_session_s_tool_cannot_journal_a_door_request(ws: Session, context: ControlContext) -> None:
+    body = {"operation_id": RUN, "type": "dfx.debug", "params": {}, "requested_at": "2026-12-11T10:00:00.000Z"}
+    with pytest.raises(StateError) as refused:
+        pending.create(context, {"session_id": SID, "kind": "operation", "body": {**body, "origin": "monitor"}})
+    assert refused.value.code == "request_invalid"
 
 
 # -- the sandbox and the run -----------------------------------------------------------------------------------------

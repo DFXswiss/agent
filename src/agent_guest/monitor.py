@@ -206,10 +206,15 @@ def asker(context: Any, session_id: str, clock: Callable[[], float] = time.time)
         if refused is not None:
             return {"ok": False, "code": refused["code"], "message": refused["message"]}
         now = clock()
-        body = {"operation_id": uuid7(now), "type": op_type, "params": params, "requested_at": iso_ms(now)}
-        created = pending.create(
-            context, {"session_id": session_id, "kind": "operation", "body": {**body, "local_check": "passed"}}
-        )
+        body = {
+            "operation_id": uuid7(now),
+            "type": op_type,
+            "params": params,
+            "requested_at": iso_ms(now),
+            "local_check": "passed",
+            pending.ORIGIN: "monitor",  # the runner names the mode's chooser as acting user (ADR-940 section 3)
+        }
+        created = pending.created(context, session_id, "operation", body)
         deadline = time.monotonic() + seconds
         while True:
             step = min(max(deadline - time.monotonic(), 0.0), WAIT_STEP_SECONDS)

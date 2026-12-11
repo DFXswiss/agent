@@ -12,7 +12,8 @@ answers with ``POST /v1/pending/{id}/answer``; the API process waits for the ans
   kind ``relay`` is the orchestrator tool's alone (``orch.sock``, ``control_routes/orchestrator.py``) and refused here;
   an operation the session's rights profile does not allow is recorded ``local_check: "rejected"`` with
   ``rights_denied`` (``profiles.refusal``, ADR-094 section 3), so the runner never executes it; the call is answered
-  at once with that rejection (the runner answers no locally rejected request)
+  at once with that rejection (the runner answers no locally rejected request); a body with ``origin`` is refused
+  (``request_invalid``): only the control process's own door of a monitor's check journals it (``created``, ADR-940)
 * op ``pending.wait {pending_id, session_id, timeout <= 33} -> {state: "answered", answer} | {state: "waiting"}``;
   33 s is the longest MCP wait (``get_operation``/``get_subagent_result``: ``wait_seconds`` ≤ 30 plus the read margin,
   GST-07; the work VM tools: ``wait_seconds`` ≤ 30 plus 5 s, KOR-29); a longer wait (``request_operation`` of
@@ -21,7 +22,7 @@ answers with ``POST /v1/pending/{id}/answer``; the API process waits for the ans
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal, cast
 
 from agent_guest import profiles, sessions
 from agent_guest.control import ControlContext
@@ -30,6 +31,7 @@ from agent_guest.routing import HttpError, Request, Response, Route, json_respon
 from agent_guest.state import PENDING_KINDS, StateError
 
 MAX_WAIT_SECONDS = 33
+Kind = Literal["operation", "query", "workvm", "relay"]
 
 
 def answer(context: ControlContext, request: Request) -> Response:
@@ -49,8 +51,20 @@ def create(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
         or kind == "relay"
         or not isinstance(body, dict)
         or "pending_id" in body
+        or ORIGIN in body
     ):
         raise StateError("request_invalid")
+    return created(context, session_id, cast(Kind, kind), body)
+
+
+ORIGIN = "origin"
+"""A journal field only the control process sets (a monitor's door, `agent_guest.monitor.asker`), never a session's
+tool through api.sock: the op `pending.create` refuses it."""
+
+
+def created(context: ControlContext, session_id: str, kind: Kind, body: dict[str, Any]) -> dict[str, Any]:
+    """Journal a pending call of the session (module docstring, `pending.create`); the control process's own callers
+    (a monitor's door) come here directly."""
     refused = None
     if kind == "operation" and body.get("local_check") == "passed":
         refused = profiles.refusal(sessions.manager(context).profile(session_id), body.get("type"))
