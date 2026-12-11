@@ -205,7 +205,9 @@ step 3); before, the ruleset would block every merge.
 `src/agent_runner/github/approval-policy.json` (schema `approval-policy/v1`, `approval_policy.py`; every form error
 approves nothing):
 
-- `check_name` `agent/approval`; `repositories` the patterns the gate serves (`DFXswiss/*`);
+- `check_name` `agent/approval`; `check_app_id` the App whose check run of that name is the verdict (6 080 269, the
+  rulesets' `integration_id`; read by the auto-merge facts of a repository in `a38.guard_removed`, second addendum of
+  2026-12-11); `repositories` the patterns the gate serves (`DFXswiss/*`);
 - `bases`: `develop` takes any head that is no base branch and asks `reviews: a38`; `staging` takes only `develop`,
   `main` only `staging` - a listed head only from the repository itself, never a fork's branch of that name - both
   `reviews: none` (a release pull request: each of its commits was reviewed in its own pull request, the rule ADR-692
@@ -347,6 +349,8 @@ without the A38 judgment:
    repository, the review hold of ADR-692 (`platform-review-hold`, `scripts/review_hold.py` and the `review 1` jobs of
    its workflows). Draft and Ready stay the author's (the lifecycle of `docs/pull-request-lifecycle.md` without
    auto-ready); the guard's comments end. CONTRIBUTING, `docs/a38.md` and `docs/a38-guard.md` say that the gate judges.
+   (The second addendum of 2026-12-11 records phase 3 for this repository: `scripts/review_hold.py` stays, and
+   auto-merge takes `agent/approval` where it took the guard's status.)
 
 A deletion of workflow files is a change below `.github/workflows/`: the gate never approves it (section 4), and a
 person merges it with the admin bypass of section 2 - the last act of the guard is a person's.
@@ -557,4 +561,54 @@ every A38 rule holds, so the separate A38 run in GitHub Actions is no longer nee
   Variables permissions and its webhook) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor),
   both operator steps outside this repository.
 - **Phase 3** (`a38.guard_removed`, the removal of `a38-guard.yml`, `a38-pr-event.yml` and the review hold) follows in
-  its own pull request once phase 2 has judged real pull requests of this repository without disagreement.
+  its own pull request once phase 2 has judged real pull requests of this repository without disagreement (next
+  addendum).
+
+## Addendum (2026-12-11): phase 3 for this repository
+
+The owner's order of the addendum above, carried to its end: the separate A38 run in GitHub Actions goes for
+`DFXswiss/agent`.
+
+- **Policy.** `a38.guard_removed` names `DFXswiss/agent`. The gate no longer demands `A38 / report ({base})` there
+  (`read_facts` drops `GUARD_CHECK` from `required_checks` for such a repository); its own assessment
+  (`assess_sync`, section 7 phase 2, against the current base) is the A38 judgment, and any reason of it keeps
+  `agent/approval` red. `parse` still refuses a `guard_removed` entry that `inline` does not name. The other adopters
+  keep phase 1 and the guard's status.
+- **Removed.** `.github/workflows/a38-guard.yml` ("dfx pr guard", with its `schedule`, `workflow_run` and comment
+  triggers) and `.github/workflows/a38-pr-event.yml` ("a38 pr event"); their exclusions in `.github/a38.json` and
+  their entries in `lifecycle.ignored_workflows` of `.github/pr-guard.json`. The review hold workflows of ADR-692
+  were already gone (ADR-863, ADR-902); `scripts/review_hold.py` stays, against what section 7 phase 3 planned: it is
+  no hold of reviews any more but answers `released=false` to the `review 1` job of an old copy of `test.yml` or
+  `platform-runner.yml` on a branch from before ADR-823, and a missing file would release that copy's heavy jobs.
+- **Kept for the adopters.** The composite action `.github/actions/a38-guard`, `examples/a38-guard.yml`,
+  `examples/a38-pr-event.yml`, `docs/a38-guard.md` and the guard's code (`agent_cli.a38_guard`), which the gate runs
+  in-process. The adopters pin the action to a commit of this repository, so nothing they run changes with this
+  pull request.
+- **Auto-merge.** ADR-695's hub condition `guard` demanded the guard's status; for a repository in
+  `a38.guard_removed` the watching device now reports the gate's verdict in that fact instead
+  (`automerge.approval_state`): the newest check run `agent/approval` on the head from the App the policy names in the
+  new key `check_app_id` (6 080 269, the rulesets' `integration_id`), `success` only for a completed successful run; a
+  run of that name from any other App (a workflow can name a check run anything) counts for nothing. The contract and
+  the hub's conditions are unchanged.
+- **The CI start rule** (`tests/platform/test_ci_start_rule.py`): no workflow of this repository may follow another
+  (`workflow_run`) or run on a comment but the gate `ci after review 1`, and a guard workflow added again is refused
+  as an automatic workflow nobody allowlisted. The guard's conditions stay proved on the examples. ADR-902's texts
+  about the guard of this repository are its record; the guard's job they describe no longer runs here, and the gate's
+  header comment that counts a guard job in the race cost stays pinned until that workflow changes for another reason.
+- **Nothing ungated in between.** The policy entry and the deletion land in one commit of one pull request: there is
+  no state of `develop` with the guard gone and its status still demanded, or the status no longer demanded while the
+  gate does not assess. This pull request changes workflow files, so the gate never approves it (section 4); a person
+  merges it with the admin bypass of section 2.
+- **Precondition, not met on 2026-12-11.** ADR-871 asks phase 2 to judge real pull requests first. On 2026-12-11 no
+  commit of `DFXswiss/agent` carries a check run `agent/approval` (the tip of `develop`, `6775b921`, and the open #968
+  read): no central executor runs the gate yet (ADR-538 P2, #944, open; section 8 steps 2 and 3). The guard's status
+  is no required check of the `develop` ruleset either, so until the gate runs, removing the guard leaves this
+  repository's pull requests without any A38 judgment. This pull request is therefore merged only after the gate has
+  posted `agent/approval` on real pull requests of this repository, red while an A38 rule is unmet and green once all
+  hold (a head on a stale base included), and that evidence is recorded in it.
+- **Fail-closed effects to expect.** A head pushed before the merge may still carry a red `A38 / report` status;
+  every failing status of a head keeps `agent/approval` red, so such a head needs a new push. A branch from before the
+  merge still carries the two workflow files: until it takes `develop`, the gate refuses it with "unclassified
+  workflow job" (the policy at the tip no longer classifies them, limit 1 of the addendum above).
+- **Rollback** (section 9): revert this pull request; the guard workflows, their exclusions and the demanded status
+  come back together.

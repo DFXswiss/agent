@@ -11,7 +11,7 @@
 - **Calm pages** ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70), [ADR-796](docs/platform/adr/796-calm-pages.md)): a rule of the owner for every page of the web client, in the owner's words: „Jede Seite soll grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt sind. Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange Listen, in denen man scrollen muss, sind als Bug zu bewerten.“ A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change. Build pages from the building blocks in `web/src/ui/calm/` and keep the criteria C1–C14 ([06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages)). The guard of the volume suite checks every route; its allow-list `web/e2e/volume/calm-allow.ts` only shrinks: never add an entry, and remove a route's entry in the change that makes the route pass. What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).
 - Branch from `develop`. Never push to `develop`, `staging` or `main`.
 - **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production. A merge into one of these branches is the release of its environment; nothing and nobody starts a release after it. A change reaches `staging` and `main` only through the release pull requests `develop` -> `staging` and `staging` -> `main`, which the release automation (`.github/workflows/auto-release-pr.yaml`) opens. Never open a pull request into `staging` or `main` yourself - not on GitHub, not with `gh pr create`, not with an operation of the platform - and never merge into `main`: the owner does.
-- Push the branch to this repository or to a fork of it. GitHub may hold the workflow runs of a pull request from a fork; the guard approves them as described in [docs/a38-guard.md](docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+- Push the branch to this repository or to a fork of it. A pull request from a fork gets no CI from the gate (ADR-902), so no held run of it waits for an approval; this repository runs no A38 guard workflow that would approve one ([ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 7, phase 3).
 - Open the **draft** pull request before you write any code: the first step of a task that will change this repository is the branch, one signed initial commit (an empty commit is allowed), the push and the draft pull request ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md), "Draft publication"). A task that already holds written files without a draft opens it immediately, as the next rule says for a commit.
 - As soon as the first signed task commit exists, push and open a **draft** pull request immediately ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)). Stay draft until **Ready for review** (below). A human merges; only then is the pull request completed.
 - Sign commits with the GitHub identity that owns the commits.
@@ -98,11 +98,18 @@ It starts the named checks (without names: every heavy check) for exactly that h
 Pull requests in this repository follow the A38 process defined in
 [docs/a38.md](docs/a38.md) and the guard guide
 [docs/a38-guard.md](docs/a38-guard.md): the author posts a complete local CI
-report for the current head and a review record as separate comments, and the
-guard workflow owns leaving draft. The configuration is
+report for the current head and a review record as separate comments. The
+approval gate of agent.dfx.swiss judges these rules itself: this repository
+runs no A38 guard workflow any more, and its check run `agent/approval` turns
+green only when every A38 rule holds on the current head
+([ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)
+section 7, phase 3). Draft and Ready are the author's: no guard leaves draft
+here. The configuration is
 [`.github/a38.json`](.github/a38.json) and
-[`.github/pr-guard.json`](.github/pr-guard.json). Bootstrap of this policy
-follows the approval path in the standard.
+[`.github/pr-guard.json`](.github/pr-guard.json); the gate reads both from the
+tip of the base branch. A change of either file is a policy migration that a
+person decides. Where the text above still names the guard's jobs, comments or
+holds, it describes the repositories that still run the guard.
 
 ## Ready for review
 
