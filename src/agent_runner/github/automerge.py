@@ -37,20 +37,32 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   cannot be read;
 - `checks`: the check runs and statuses of the head together with those of GitHub's merge commit (`merge_commit_sha`)
   as Ready reads them (`merge.checks_state` over both lists): `failure`, `pending`, `success`, `none`; a list read only
-  in part, or not at all, `failure`;
+  in part, or not at all, `failure`. Stricter for what the trusted file's `lifecycle` requires (`required_lifecycle`:
+  `required_workflows`, the `conditional_workflows` the base or a label of the pull request selects, and the
+  `required_checks` of those workflows, matched as `agent_cli.pr_lifecycle.required_check_matches` does): every
+  required workflow needs its deciding run on the head or the merge commit (`GET /actions/runs`, `workflows_state`) and
+  every required check a run or status on them (`required_state`), each `success` only - a skipped, neutral, cancelled
+  or other conclusion is `failure`, one that is missing or still runs `pending`;
 - `migrations`: `undeclared` when the base declares no `.agent/migrations.json`, else the head's status
   `agent/migrations` (`success`, `failure` also for `error`, `pending`, `missing`); unread `failure`;
 - `changes_requested`: a review `CHANGES_REQUESTED` that is the newest approving, requesting or dismissed review of its
   author; `approvals`: the accounts whose newest review of the head approved it (`criteria.approvals_of`, at most 100);
   unread true and 0;
-- `criteria`: the workgroup's merge criteria and separate duties hold for the merge account (`criteria.refusal` of
-  ADR-094 sections 5-6 on the verdicts and committers this device knows; the merger is no session); unread false;
+- `criteria`: the merge account is none of the people of the head (decision D4, always, `duties_apart`: its own
+  GitHub user, `FactsApi.resolve_own_user`, is not the pull request's author, not the author or committer of a commit
+  of the pull request, and did not post the Review 1 or Review 2 comment the guard counts), and the workgroup's merge
+  criteria and separate duties hold for it (`criteria.refusal` of ADR-094 sections 5-6 on the verdicts and committers
+  this device knows; the merger is no session); unread false - also an own user or a list of comments that cannot be
+  read;
 - `protected`: a changed path (or the old path of a rename) matches the hub's `protected_paths` or the repository's
   (`gitignore`-like globs, `matches`); a list GitHub cuts (`MAX_FILES`, fewer files than `changed_files`) or one that
   cannot be read is protected;
 - `named_checks`: `none` without named checks, else over each name the head's runs and statuses (both lists):
   `failure` when one failed, `missing` when one is absent, `pending` while one runs, else `success`; unread `failure`;
-- `head_at`: the committer time of the head commit; unread the time of the read.
+- `head_at`: when the head reached the pull request's branch - the newest of the head commit's committer time (which
+  the author sets and may backdate) and the time GitHub's repository activity (`GET /activity` of the head branch)
+  names for the push that set the branch to the head; without such a push time (none listed, a fork, a list that does
+  not read) the time of the read, so a quiet time always waits a full period.
 
 **Attempt** (`carry_out`): an attempt ID is carried out at most once on this device - its row in
 `runner.auto_merge_attempt` is written before anything else (`begin`), and an ID with a row is never carried out again,
@@ -96,13 +108,17 @@ DEFAULT_BASES = ("develop",)
 MIGRATIONS = "agent/migrations"
 MERGE_TYPE = "github.merge"
 """The scope of the merge call's client (`app.WANTED`: `contents: write`)."""
-READS = ("pull_requests", "issues", "checks", "statuses")
+READS = ("pull_requests", "issues", "checks", "statuses", "actions")
 """What the facts' client reads beyond `contents` (`app.reading`): the pull request, its files, reviews, comments,
-commits and timeline, the head's check runs and statuses."""
+commits and timeline, the head's check runs, statuses and workflow runs (the repository activity is `contents`)."""
+WORKFLOW_PAGES = 10
+"""At most this many pages of a commit's workflow runs; a longer list does not read (`failure`)."""
 MAX_FILES = 3000
 """GitHub lists at most this many files of a pull request: a list that long may be cut (`protected`)."""
 FILE_PAGES = MAX_FILES // 100
 MAX_APPROVALS = 100
+MAX_COMMITS = 250
+"""GitHub lists at most this many commits of a pull request: a list that long may be cut (`criteria` false)."""
 MERGED, REFUSED, OUTDATED = "merged", "refused", "outdated"
 REFUSALS: Mapping[int | None, str] = {405: "rights_denied", 409: "merge_outdated"}
 """GitHub's refusals of the merge call as `github.merge` passes them on (`merge._put`); any other is
@@ -330,6 +346,110 @@ def named_state(names: tuple[str, ...], runs: list[dict[str, Any]], statuses: li
     return "success"
 
 
+def required_lifecycle(
+    config: Mapping[str, Any], base_ref: str, labels: frozenset[str]
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The workflows and the checks the trusted file's `lifecycle` requires of the pull request (module docstring,
+    `checks`), as `agent_cli.pr_lifecycle` selects them: `required_workflows`, each of `conditional_workflows` whose
+    `base_branches` name the base or whose `labels_any` name a label of the pull request, and the `required_checks` of
+    those workflows; nothing without a `lifecycle`. Whether it is `enabled` does not matter: what the repository
+    requires holds for an automatic merge (`load_pr_guard_config` checked the form)."""
+    lifecycle = config.get("lifecycle")
+    if not isinstance(lifecycle, Mapping):
+        return (), ()
+    paths = set(lifecycle["required_workflows"])
+    for condition in lifecycle.get("conditional_workflows", []):
+        if base_ref in condition["base_branches"] or labels & set(condition["labels_any"]):
+            paths.add(condition["workflow"])
+    checks = lifecycle.get("required_checks", {})
+    ordered = tuple(sorted(paths))
+    return ordered, tuple(name for path in ordered for name in checks.get(path, []))
+
+
+def check_matches(name: object, required: str) -> bool:
+    """`agent_cli.pr_lifecycle.required_check_matches` (that module is not the runner's to import): the exact name, or
+    the job of a reusable workflow, `<required> / <called>`; another prefix (`Testing` for `Test`) does not match."""
+    return isinstance(name, str) and (name == required or name.startswith(required + " / "))
+
+
+def _worst(states: Iterable[str]) -> str:
+    """`failure` when a state is neither `success` nor `pending`, else `pending` when one is, else `success`."""
+    found = set(states)
+    if found - {"success", "pending"}:
+        return "failure"
+    return "pending" if "pending" in found else "success"
+
+
+def required_state(names: tuple[str, ...], runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> str:
+    """The required checks over the runs and statuses of the head and the merge commit: each needs one, and every one
+    of them `success` - a run that ended otherwise (skipped, neutral and cancelled too) or a status that is not
+    `success` or `pending` is `failure`; a name without any, or one still running, `pending`. A skipped or neutral
+    placeholder of a matrix job that never expanded (`${{` in its name) is no result (as Ready reads it)."""
+    states: list[str] = []
+    for required in names:
+        found = [
+            str(run["conclusion"]) if run["status"] == "completed" else "pending"
+            for run in runs
+            if check_matches(run["name"], required)
+            and not (run["conclusion"] in {"skipped", "neutral"} and "${{" in run["name"])
+        ]
+        found += [str(status["state"]) for status in statuses if check_matches(status["context"], required)]
+        states += found or ["pending"]
+    return _worst(states)
+
+
+def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
+    """The required workflows over the workflow runs of the head and the merge commit (`_workflow_runs`): the newest run
+    of each (`created_at`, then ID) decides, except a skipped one while an older run of it did work; only `success`
+    passes, another conclusion is `failure`, a workflow without a run or whose run still goes `pending`."""
+    states: list[str] = []
+    for path in paths:
+        own = sorted((run for run in runs if run["path"] == path), key=lambda run: run["order"], reverse=True)
+        deciding = next(
+            (
+                run
+                for index, run in enumerate(own)
+                if not (_skipped(run) and any(not _skipped(older) for older in own[index + 1 :]))
+            ),
+            None,
+        )
+        if deciding is None or deciding["status"] != "completed":
+            states.append("pending")
+        else:
+            states.append(str(deciding["conclusion"]))
+    return _worst(states)
+
+
+def _skipped(run: Mapping[str, Any]) -> bool:
+    """A completed run GitHub concluded `skipped`: no job of it ran."""
+    return bool(run["status"] == "completed" and run["conclusion"] == "skipped")
+
+
+async def _workflow_runs(client: GitHubClient, repo: str, sha: str, number: int) -> list[dict[str, Any]]:
+    """The workflow runs of a commit (`GET /actions/runs?head_sha=`); a run linked only to other pull requests is left
+    out (no evidence for this one). `GitHubError` when the list does not read in its form or is longer than
+    `WORKFLOW_PAGES` pages."""
+    found = await client.items(
+        f"/repos/{repo}/actions/runs", key="workflow_runs", max_pages=WORKFLOW_PAGES, query={"head_sha": sha}
+    )
+    runs: list[dict[str, Any]] = []
+    for raw in found:
+        item = ops.obj(raw)
+        links = item.get("pull_requests")
+        if isinstance(links, list) and links and not any(ops.obj(link).get("number") == number for link in links):
+            continue
+        ident = item.get("id")
+        runs.append(
+            {
+                "path": item.get("path"),
+                "status": item.get("status"),
+                "conclusion": item.get("conclusion"),
+                "order": (str(item.get("created_at") or ""), ident if type(ident) is int else 0),
+            }
+        )
+    return runs
+
+
 async def migrations_state(client: GitHubClient, repo: str, base_ref: str, statuses: list[dict[str, Any]]) -> str:
     """`undeclared`, or the head's status `agent/migrations` (module docstring)."""
     try:
@@ -354,6 +474,17 @@ def changes_requested(reviews: Iterable[tuple[str | None, str, str | None]]) -> 
     return "CHANGES_REQUESTED" in newest.values()
 
 
+def duties_apart(merger: int, commits: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether the merge account's GitHub user is neither the author nor the committer of any commit of the pull
+    request (GitHub's `author` and `committer` users; a commit whose e-mail GitHub maps to no user names none)."""
+    for commit in commits:
+        for role in ("author", "committer"):
+            user = commit.get(role)
+            if isinstance(user, dict) and user.get("id") == merger:
+                return False
+    return True
+
+
 async def criteria_hold(
     client: GitHubClient,
     pool: Any,
@@ -365,15 +496,21 @@ async def criteria_hold(
     head: str,
     checks_state: str,
     approvals: frozenset[str],
+    merger: int | None,
+    people: frozenset[int] | None,
 ) -> bool:
-    """ADR-094 sections 5-6 for the merge account (`criteria.refusal`; the merger is no session, so no verdict is its
-    own and it made no commit)."""
+    """Decision D4 for the merge account, always (`duties_apart`), then ADR-094 sections 5-6 for it
+    (`criteria.refusal`; the merger is no session, so no verdict is its own and it made no commit of a session)."""
+    if merger is None or people is None or merger in people:
+        return False
+    listed = [ops.obj(item) for item in await client.items(f"/repos/{repo}/pulls/{number}/commits")]
+    if len(listed) >= MAX_COMMITS or not duties_apart(merger, listed):
+        return False
     wanted, separate = settings.merge_criteria, settings.separate_duties
     committers: frozenset[str] = frozenset()
     verdicts: tuple[store.Verdict, ...] = ()
     if separate or wanted.passed_verdicts > 0:
-        listed = await client.items(f"/repos/{repo}/pulls/{number}/commits")
-        shas = {str(ops.obj(item).get("sha")).lower() for item in listed}
+        shas = {str(item.get("sha")).lower() for item in listed}
         async with store_session(pool) as conn:
             committers = frozenset(await store.committers(conn, wg_id, shas))
             verdicts = tuple(await store.verdicts(conn, wg_id, repo, number, kept=True))
@@ -404,14 +541,46 @@ def _ms(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z"
 
 
-async def head_time(client: GitHubClient, repo: str, head: str) -> str:
-    """The committer time of the head commit; the time of the read when it cannot be read."""
+def _time(value: object) -> datetime | None:
+    """A time of GitHub's answer with its zone, else None."""
+    try:
+        found = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return found if found.tzinfo is not None else None
+
+
+async def push_time(client: GitHubClient, repo: str, branch: object, head: str) -> datetime | None:
+    """The newest time GitHub's repository activity of `branch` (newest first, one page) names for a change that set
+    the branch to `head` - GitHub's own clock, unlike a commit's dates; None when there is none or it does not read."""
+    if not branch_valid(branch):
+        return None
+    params: dict[str, str | int] = {"ref": f"refs/heads/{branch}", "per_page": 100}
+    try:
+        found = (await client.request("GET", f"/repos/{repo}/activity", params=params)).data
+    except GitHubError:
+        return None
+    times = [
+        _time(item.get("timestamp"))
+        for item in (found if isinstance(found, list) else [])
+        if isinstance(item, dict) and item.get("after") == head
+    ]
+    known = [stamp for stamp in times if stamp is not None]
+    return max(known) if known else None
+
+
+async def head_time(client: GitHubClient, repo: str, head: str, branch: object) -> str:
+    """`head_at` (module docstring): the newest of the head commit's committer time and its push time; the time of the
+    read without a push time."""
+    pushed = await push_time(client, repo, branch, head)
+    if pushed is None:
+        return _ms(datetime.now(UTC))
     try:
         data = ops.obj((await client.request("GET", f"/repos/{repo}/commits/{head}")).data)
-        stamp = ops.obj(ops.obj(data.get("commit")).get("committer")).get("date")
-        return _ms(datetime.fromisoformat(str(stamp).replace("Z", "+00:00")))
-    except (GitHubError, ValueError):
-        return _ms(datetime.now(UTC))
+        committed = _time(ops.obj(ops.obj(data.get("commit")).get("committer")).get("date"))
+    except GitHubError:
+        committed = None
+    return _ms(pushed if committed is None else max(pushed, committed))
 
 
 class FactsApi(approval_gate.GateApi):
@@ -460,9 +629,44 @@ def review2_of(status: str, comment: Mapping[str, Any] | None, one_review: bool)
     return "missing"
 
 
-def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping[str, Any]) -> tuple[str, str]:
-    """`(draft_hold, review2)` as the guard reads them (synchronous: in a worker thread); any failure of the guard's
-    code is the failing value, only a transient GitHub failure is raised."""
+@dataclass(frozen=True)
+class Guarded:
+    """What the guard's readers give (`guard_sync`): `draft_hold` and `review2`, the merge account's own GitHub user
+    (`merger`, None when it cannot be resolved) and the people of the head it must not be (`people`: the pull request's
+    author and the posters of the Review 1 and Review 2 comments the guard counts; None when they cannot be read)."""
+
+    draft_hold: str
+    review2: str
+    merger: int | None = None
+    people: frozenset[int] | None = None
+
+
+def poster(comment: Mapping[str, Any]) -> int | None:
+    """The GitHub user ID of a comment's poster; None when it names none in its form."""
+    user = comment.get("user")
+    ident = user.get("id") if isinstance(user, dict) else None
+    return ident if type(ident) is int else None
+
+
+def people_of(author_id: object, comments: Iterable[Mapping[str, Any] | None]) -> frozenset[int] | None:
+    """The author and the posters of the counted review comments (`comments`, None for a run without one); None when one
+    of them names no user."""
+    if type(author_id) is not int:
+        return None
+    found = {author_id}
+    for comment in comments:
+        if comment is None:
+            continue
+        ident = poster(comment)
+        if ident is None:
+            return None
+        found.add(ident)
+    return frozenset(found)
+
+
+def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping[str, Any]) -> Guarded:
+    """The guard's facts as it reads them (`Guarded`; synchronous: in a worker thread); any failure of the guard's code
+    is the failing value, only a transient GitHub failure is raised."""
     from agent_cli import a38_guard, a38_review, pr_guard_config, readme_only  # noqa: PLC0415
 
     guard: Any = api
@@ -472,8 +676,9 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
     except Transient:
         raise
     except Exception:  # fail closed: the guard's code may raise anything on an answer it does not expect
-        return "unavailable", "missing"
+        return Guarded("unavailable", "missing")
     review2, first_head, first_created_at = "missing", "", ""
+    people: frozenset[int] | None = None
     try:
         comments = a38_guard.collect_comments(guard, repo, number)
         markdown_only = readme_only.pull_markdown_and_guard_docs(api, repo, number)[0]
@@ -498,6 +703,7 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
             first, _reasons = a38_review.select_review_comment(comments, **args)
             status, second = a38_review._second_run_selection(comments, **args)
             review2 = review2_of(status, second, pr_guard_config.one_review_for(config, snap.author_login))
+            people = people_of(snap.author_id, (first, second))
             if first is not None:
                 record: dict[str, Any] = {}
                 a38_review._record_review_comment(record, "first", first)
@@ -505,14 +711,15 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
     except Transient:
         raise
     except Exception:  # the review's facts fail closed; the hold is still read
-        review2 = "missing"
+        review2, people = "missing", None
     try:
         status, hold = a38_guard.load_draft_hold(guard, repo, number, guard_user_id=guard_id)
     except Transient:
         raise
     except Exception:
-        return "unavailable", review2
-    return hold_state(status, hold, head=head, first_head=first_head, first_created_at=first_created_at), review2
+        return Guarded("unavailable", review2, guard_id, people)
+    found = hold_state(status, hold, head=head, first_head=first_head, first_created_at=first_created_at)
+    return Guarded(found, review2, guard_id, people)
 
 
 async def _branches(client: GitHubClient, repo: str, pull: Mapping[str, Any]) -> tuple[str, str]:
@@ -533,8 +740,55 @@ def _fork(pull: Mapping[str, Any], repo: str) -> bool:
     return not isinstance(name, str) or name.lower() != repo.lower()
 
 
+def _labels(pull: Mapping[str, Any]) -> frozenset[str]:
+    """The names of the pull request's labels (none when GitHub lists none in its form)."""
+    found = pull.get("labels")
+    if not isinstance(found, list):
+        return frozenset()
+    return frozenset(name for name in (ops.obj(label).get("name") for label in found) if isinstance(name, str))
+
+
+async def lifecycle_state(
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    pull: Mapping[str, Any],
+    config: Mapping[str, Any],
+    *,
+    shas: tuple[str, ...],
+    base_ref: str,
+    lists: Lists,
+) -> str:
+    """What the trusted `lifecycle` requires (`required_lifecycle`) over the head and the merge commit: `success` also
+    when it requires nothing; the workflow runs are read only when it names a workflow (`failure` when they or the
+    labels do not read)."""
+    try:
+        paths, names = required_lifecycle(config, base_ref, _labels(pull))
+        if not paths:
+            return "success"
+        runs = [run for sha in shas for run in await _workflow_runs(client, repo, sha, number)]
+    except GitHubError:
+        return "failure"
+    return _worst((workflows_state(paths, runs), required_state(names, *lists)))
+
+
+def checks_with(state: str, required: str) -> str:
+    """The `checks` fact of Ready's state of every check and the state of what the lifecycle requires."""
+    if state == "none" and required == "success":
+        return "none"
+    return _worst(("success" if state == "none" else state, required))
+
+
 async def _check_facts(
-    client: GitHubClient, repo: str, pull: Mapping[str, Any], *, head: str, base_ref: str, order: Order
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    pull: Mapping[str, Any],
+    config: Mapping[str, Any],
+    *,
+    head: str,
+    base_ref: str,
+    order: Order,
 ) -> dict[str, Any]:
     """`checks`, `migrations` and `named_checks` (module docstring)."""
     merge_sha = pull.get("merge_commit_sha")
@@ -548,8 +802,13 @@ async def _check_facts(
         migrations = "failure" if head_lists is None else await migrations_state(client, repo, base_ref, head_lists[1])
     except GitHubError:
         migrations = "failure"
+    checks = "failure"
+    if both is not None:
+        shas = (head,) if other == head else (head, other)
+        required = await lifecycle_state(client, repo, number, pull, config, shas=shas, base_ref=base_ref, lists=both)
+        checks = checks_with(merge.checks_state(*both), required)
     return {
-        "checks": "failure" if both is None else merge.checks_state(*both),
+        "checks": checks,
         "migrations": migrations,
         "named_checks": "none"
         if not order.checks
@@ -558,7 +817,14 @@ async def _check_facts(
 
 
 async def _review_facts(
-    client: GitHubClient, pool: Any, settings: WorkgroupSettings, *, target: Target, head: str, checks: str
+    client: GitHubClient,
+    pool: Any,
+    settings: WorkgroupSettings,
+    *,
+    target: Target,
+    head: str,
+    checks: str,
+    guarded: Guarded,
 ) -> dict[str, Any]:
     """`changes_requested`, `approvals` and `criteria` (module docstring)."""
     try:
@@ -577,6 +843,8 @@ async def _review_facts(
             head=head,
             checks_state=checks,
             approvals=approvers,
+            merger=guarded.merger,
+            people=guarded.people,
         )
     except GitHubError:
         holds = False
@@ -620,19 +888,22 @@ async def read_facts(
         "guard": await guard_state(client, repo, head, base_ref),
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
     }
-    facts.update(await _check_facts(client, repo, pull, head=head, base_ref=base_ref, order=order))
-    facts.update(await _review_facts(client, pool, settings, target=target, head=head, checks=facts["checks"]))
+    facts.update(await _check_facts(client, repo, number, pull, config, head=head, base_ref=base_ref, order=order))
+    api = FactsApi(client, asyncio.get_running_loop())
+    try:
+        guarded = await asyncio.to_thread(guard_sync, api, repo, number, head, config)
+    except Transient as transient:
+        raise transient.error from None
+    facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
+    facts.update(
+        await _review_facts(client, pool, settings, target=target, head=head, checks=facts["checks"], guarded=guarded)
+    )
     try:
         paths = await changed_paths(client, repo, number, pull.get("changed_files"))
     except GitHubError:
         paths = None
     facts["protected"] = paths is None or matches(paths, (*order.protected_paths, *own_protected))
-    facts["head_at"] = await head_time(client, repo, head)
-    api = FactsApi(client, asyncio.get_running_loop())
-    try:
-        facts["draft_hold"], facts["review2"] = await asyncio.to_thread(guard_sync, api, repo, number, head, config)
-    except Transient as transient:
-        raise transient.error from None
+    facts["head_at"] = await head_time(client, repo, head, ops.obj(pull.get("head")).get("ref"))
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     if ops.obj(again.get("head")).get("sha") != head:
         raise Moved

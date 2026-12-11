@@ -66,13 +66,33 @@ PROTECTED_PATHS = (
     ".agent/ci.json",
     "src/agent_cli/a38_guard.py",
     "src/agent_cli/a38_review.py",
+    "src/agent_cli/pr_guard_config.py",
+    "src/agent_cli/pr_lifecycle.py",
     "src/agent_hub/automerge/**",
+    "src/agent_hub/contexts/watch.py",
+    "src/agent_hub/db/migrations/*_auto_merge*.sql",
     "src/agent_runner/github/automerge*.py",
+    "src/agent_runner/github/watch.py",
+    "src/agent_runner/github/approval_policy.py",
+    "src/agent_runner/github/approval-policy.json",
+    "src/agent_runner/github/merge.py",
+    "src/agent_runner/crypto/prnotice.py",
+    "src/agent_runner/reviews/criteria.py",
+    "src/agent_runner/store/migrations/*_auto_merge*.sql",
+    "src/agent_platform/automerge.py",
     "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
     "docs/pull-request-lifecycle.md",
     "contracts/changes/ADR-695.md",
+    "contracts/modes/auto_merge.json",
+    "contracts/api/workgroup-*auto-merge*.json",
+    "contracts/audit/*auto_merge*.json",
+    "contracts/enums/auto-merge-reasons.json",
 )
-"""The built-in protected paths of ADR-695 section 4: the gate itself always stays with a person."""
+"""The built-in protected paths of ADR-695 section 4: the gate itself always stays with a person - the guard and its
+trusted configuration, the hub's decision and the device's facts and merge with what they read (the watch, the keys,
+the approval policy, the merge's checks, the merge criteria), their records, contracts, documents and the agent's
+command. Globs as the device matches them (`agent_runner.github.automerge.matches`; at most 64, the contract's
+`protected_paths`)."""
 RELEASE_BASES = ("staging", "main")
 """The branches that are never an auto-merge base (ADR-695 section 2)."""
 AUDIT_RELEASE, AUDIT_SETTING, AUDIT = "workgroup.auto_merge", "pr.auto_merge_setting", "pr.auto_merge"

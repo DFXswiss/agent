@@ -21,6 +21,44 @@ from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
+PINNED_PROTECTED_PATHS = (
+    ".github/workflows/**",
+    ".github/pr-guard.json",
+    ".github/a38.json",
+    ".agent/ci.json",
+    "src/agent_cli/a38_guard.py",
+    "src/agent_cli/a38_review.py",
+    "src/agent_cli/pr_guard_config.py",
+    "src/agent_cli/pr_lifecycle.py",
+    "src/agent_hub/automerge/**",
+    "src/agent_hub/contexts/watch.py",
+    "src/agent_hub/db/migrations/*_auto_merge*.sql",
+    "src/agent_runner/github/automerge*.py",
+    "src/agent_runner/github/watch.py",
+    "src/agent_runner/github/approval_policy.py",
+    "src/agent_runner/github/approval-policy.json",
+    "src/agent_runner/github/merge.py",
+    "src/agent_runner/crypto/prnotice.py",
+    "src/agent_runner/reviews/criteria.py",
+    "src/agent_runner/store/migrations/*_auto_merge*.sql",
+    "src/agent_platform/automerge.py",
+    "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
+    "docs/pull-request-lifecycle.md",
+    "contracts/changes/ADR-695.md",
+    "contracts/modes/auto_merge.json",
+    "contracts/api/workgroup-*auto-merge*.json",
+    "contracts/audit/*auto_merge*.json",
+    "contracts/enums/auto-merge-reasons.json",
+)
+"""ADR-695 section 4: the built-in protected paths, pinned (the device's matcher proves they cover the gate,
+`tests/platform/runner/github/test_automerge.py`)."""
+
+
+def test_the_built_in_protected_paths_are_pinned() -> None:
+    assert store.PROTECTED_PATHS == PINNED_PROTECTED_PATHS
+    assert len(store.PROTECTED_PATHS) <= 64  # the contract's `protected_paths`
+
+
 HEAD = "H" * 42 + "A"
 NEW_HEAD = "I" * 42 + "A"
 FACTS = "F" * 42 + "Q"
@@ -200,8 +238,7 @@ def test_nothing_is_on_by_default(checkpoints: Checkpoints) -> None:
         "checks": [],
         "attempt": None,
     }
-    assert ".github/workflows/**" in store.PROTECTED_PATHS
-    assert "src/agent_hub/automerge/**" in store.PROTECTED_PATHS
+    assert store.PROTECTED_PATHS == PINNED_PROTECTED_PATHS
     # a person's `off` wins over the task's mode; `inherit` follows it again
     assert setting(checkpoints, "off")[0] == 200
     assert shown(checkpoints) == {**NO_AUTO_MERGE, "setting": "off"}

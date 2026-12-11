@@ -10,10 +10,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -99,6 +101,9 @@ class FakeClient:
         return Answer(self._found((method, path)))
 
     async def items(self, path: str, *, key: str | None = None, max_pages: int = 100, query: Any = None) -> list[Any]:
+        """A list; with `query` its route is `path?k=v&...` (the workflow runs of one commit)."""
+        if query:
+            path += "?" + "&".join(f"{name}={value}" for name, value in sorted(query.items()))
         self.calls.append(("ITEMS", path, key))
         if ("ITEMS", path) not in self.routes:
             raise GitHubError("not_found", status=404)
@@ -162,6 +167,22 @@ def review(user: str | None, state: str, commit: str = HEAD, ident: int = 1) -> 
     return {"id": ident, "user": None if user is None else {"login": user}, "state": state, "commit_id": commit}
 
 
+MERGER_ID = 900
+"""The merge account's own GitHub user (`FactsApi.resolve_own_user`)."""
+AUTHOR_ID = 3
+"""The pull request's author, who also posted the counted review comments."""
+GUARDED = automerge.Guarded("none", "clean", MERGER_ID, frozenset({AUTHOR_ID}))
+
+
+def commit(author: int | None, committer: int | None = None, sha: str = HEAD) -> dict[str, Any]:
+    """A commit of the pull request's list with GitHub's `author` and `committer` users (None: no user)."""
+    return {
+        "sha": sha,
+        "author": None if author is None else {"id": author},
+        "committer": None if committer is None else {"id": committer},
+    }
+
+
 def routes(
     *,
     pull: dict[str, Any] | None = None,
@@ -179,6 +200,8 @@ def routes(
         ("ITEMS", f"/repos/{REPO}/pulls/5/reviews"): reviews if reviews is not None else [review("person", "APPROVED")],
         ("ITEMS", f"/repos/{REPO}/pulls/5/files"): files if files is not None else [{"filename": "src/app.py"}],
         ("GET", f"/repos/{REPO}/commits/{HEAD}"): {"commit": {"committer": {"date": "2026-12-11T10:00:00Z"}}},
+        ("GET", f"/repos/{REPO}/activity"): [{"after": HEAD, "timestamp": "2026-12-11T10:00:00Z"}],
+        ("ITEMS", f"/repos/{REPO}/pulls/5/commits"): [commit(AUTHOR_ID)],
     }
     found.update(
         commit_routes(
@@ -199,7 +222,7 @@ ORDER = automerge.Order(IDENTITY, (".github/workflows/**",), frozenset({"main", 
 def _guard_read(monkeypatch: pytest.MonkeyPatch) -> None:
     """The guard's own readers (`guard_sync`) are proved on their own below; here they answer a pull request without a
     hold and a clean Review 2, and the base declares migration series."""
-    monkeypatch.setattr(automerge, "guard_sync", lambda api, repo, number, head, config: ("none", "clean"))
+    monkeypatch.setattr(automerge, "guard_sync", lambda api, repo, number, head, config: GUARDED)
 
     async def declared(client: Any, repo: str, ref: str) -> tuple[Any, ...]:
         return ("runner",)
@@ -565,6 +588,224 @@ def test_checks_read_in_part_or_not_at_all_are_a_failure() -> None:
     assert facts_read(gone, named).facts["named_checks"] == "failure"
 
 
+CI = ".github/workflows/ci.yml"
+E2E = ".github/workflows/e2e.yml"
+LIFECYCLE: dict[str, Any] = {
+    "enabled": True,
+    "auto_ready": False,
+    "required_workflows": [CI],
+    "ignored_workflows": [],
+    "conditional_workflows": [{"workflow": E2E, "base_branches": ["release"], "labels_any": ["e2e"]}],
+    "required_checks": {CI: ["Test"], E2E: ["E2E"]},
+}
+REQUIRING = {**CONFIG, "lifecycle": LIFECYCLE}
+
+
+def wf(
+    path: str = CI,
+    conclusion: str | None = "success",
+    status_word: str = "completed",
+    *,
+    at: str | None = "2026-12-11T10:00:00Z",
+    ident: Any = 1,
+    links: Any = None,
+) -> dict[str, Any]:
+    """A workflow run of `GET /actions/runs`."""
+    found: dict[str, Any] = {
+        "id": ident,
+        "path": path,
+        "status": status_word,
+        "conclusion": conclusion,
+        "created_at": at,
+    }
+    if links is not None:
+        found["pull_requests"] = links
+    return found
+
+
+def requiring(
+    runs: list[dict[str, Any]] | None = None,
+    workflows: Any = None,
+    *,
+    merge_workflows: Any = None,
+    statuses: list[dict[str, Any]] | None = None,
+    pull: dict[str, Any] | None = None,
+    config: Any = REQUIRING,
+) -> FakeClient:
+    """A pull request whose trusted file requires the workflow `CI` with its check `Test` (and `E2E` on a base
+    `release` or with the label `e2e`)."""
+    client = FakeClient(
+        routes(
+            config=config,
+            pull=pull,
+            runs=[run("lint"), run("Test")] if runs is None else runs,
+            statuses=[status(A38), status("agent/migrations"), *(statuses or [])],
+        )
+    )
+    client.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}")] = [wf()] if workflows is None else workflows
+    client.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}")] = merge_workflows or []
+    return client
+
+
+@pytest.mark.parametrize(
+    ("runs", "statuses", "expected"),
+    [
+        ([run("lint"), run("Test")], [], "success"),
+        # a required check that never ran: Ready's state alone reads success
+        ([run("lint")], [], "pending"),
+        # skipped, neutral and cancelled required checks are no success (Ready's state counts the first two green)
+        ([run("lint"), run("Test", "skipped")], [], "failure"),
+        ([run("lint"), run("Test", "neutral")], [], "failure"),
+        ([run("lint"), run("Test", "cancelled")], [], "failure"),
+        ([run("lint"), run("Test", None, "in_progress")], [], "pending"),
+        ([run("Test"), run("Test", "skipped")], [], "failure"),  # one of them is not a success
+        # a reusable workflow's job matches, another prefix does not
+        ([run("Test / unit")], [], "success"),
+        ([run("Testing")], [], "pending"),
+        ([run("Test / unit"), run("Test / e2e", "skipped")], [], "failure"),
+        # a matrix placeholder that never expanded is no result
+        ([run("Test"), run("Test / a (${{ matrix.l }})", "skipped")], [], "success"),
+        ([run("Test"), run("Test / a (${{ matrix.l }})", "neutral")], [], "success"),
+        ([run("Test"), run("Test / a (${{ matrix.l }})", "failure")], [], "failure"),
+        # a commit status of the name counts like a run
+        ([run("lint")], [status("Test")], "success"),
+        ([run("lint")], [status("Test", "pending")], "pending"),
+        ([run("lint"), run("Test")], [status("Test", "error")], "failure"),
+    ],
+)
+def test_the_required_checks_of_the_trusted_lifecycle(
+    runs: list[dict[str, Any]], statuses: list[dict[str, Any]], expected: str
+) -> None:
+    assert facts_read(requiring(runs, statuses=statuses)).facts["checks"] == expected
+
+
+def test_a_required_check_on_the_merge_commit_counts() -> None:
+    client = requiring([run("lint")])
+    client.routes.update(commit_routes(MERGE, [run("Test")], []))
+    assert facts_read(client).facts["checks"] == "success"
+    client.routes.update(commit_routes(MERGE, [run("Test", "skipped")], []))
+    assert facts_read(client).facts["checks"] == "failure"
+
+
+@pytest.mark.parametrize(
+    ("workflows", "expected"),
+    [
+        ([wf()], "success"),
+        ([], "pending"),  # the required workflow never ran
+        ([wf(E2E)], "pending"),  # another workflow does not stand in for it
+        ([wf(conclusion="skipped")], "failure"),
+        ([wf(conclusion="neutral")], "failure"),
+        ([wf(conclusion="cancelled")], "failure"),
+        ([wf(conclusion="failure")], "failure"),
+        ([wf(conclusion=None, status_word="in_progress")], "pending"),
+        ([wf(conclusion=None, status_word="queued")], "pending"),
+        # the newest run decides; a skipped one only while no older run did work
+        ([wf(conclusion="skipped", at="2026-12-11T11:00:00Z"), wf(ident=2)], "success"),
+        ([wf(conclusion="skipped", at="2026-12-11T11:00:00Z"), wf(conclusion="skipped", ident=2)], "failure"),
+        ([wf(conclusion="neutral", at="2026-12-11T11:00:00Z"), wf(ident=2)], "failure"),  # neutral decides
+        ([wf(conclusion="failure", at="2026-12-11T11:00:00Z"), wf(ident=2)], "failure"),
+        ([wf(at="2026-12-11T11:00:00Z"), wf(conclusion="failure", ident=2)], "success"),
+        ([wf(ident=1), wf(conclusion="failure", ident=2)], "failure"),  # the same time: the higher ID is newer
+        ([wf(conclusion="failure", ident=1), wf(ident=2)], "success"),
+        ([wf(conclusion="failure", ident="x"), wf(ident=2)], "success"),
+        ([wf(conclusion="failure", at=None, ident=9), wf(ident=2)], "success"),
+        # a run linked only to another pull request is no evidence for this one
+        ([wf(links=[{"number": 6}])], "pending"),
+        ([wf(links=[{"number": 6}, {"number": 5}])], "success"),
+        ([wf(links=[])], "success"),
+        ([wf(links=[{"number": 6}]), wf(conclusion="failure", ident=2)], "failure"),
+        # a list that does not read is a failure
+        (GitHubError("server_error", status=500), "failure"),
+        (["x"], "failure"),
+        ([wf(links=["x"])], "failure"),
+    ],
+)
+def test_the_required_workflows_of_the_trusted_lifecycle(workflows: Any, expected: str) -> None:
+    assert facts_read(requiring(workflows=workflows)).facts["checks"] == expected
+
+
+def test_the_required_workflows_are_read_on_the_head_and_the_merge_commit() -> None:
+    client = requiring(workflows=[], merge_workflows=[wf()])
+    assert facts_read(client).facts["checks"] == "success"
+    assert ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}", "workflow_runs") in client.calls
+    assert ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}", "workflow_runs") in client.calls
+    # a success on the merge commit does not hide a newer failure on the head
+    newer = requiring(workflows=[wf(conclusion="failure", at="2026-12-11T11:00:00Z")], merge_workflows=[wf()])
+    assert facts_read(newer).facts["checks"] == "failure"
+    gone = requiring(merge_workflows=[wf()])
+    gone.routes[("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={MERGE}")] = GitHubError("server_error", status=500)
+    assert facts_read(gone).facts["checks"] == "failure"
+    alone = requiring(pull=pull_data(merge_commit_sha=None))
+    assert facts_read(alone).facts["checks"] == "success"
+    assert f"/repos/{REPO}/actions/runs?head_sha={MERGE}" not in alone.paths("ITEMS")
+
+
+@pytest.mark.parametrize(
+    ("pull", "expected"),
+    [
+        (pull_data(), "success"),  # neither the base nor a label selects E2E
+        (pull_data(base=base("release")), "pending"),
+        (pull_data(labels=[{"name": "e2e"}]), "pending"),
+        (pull_data(labels=[{"name": "other"}, {"name": None}]), "success"),
+        (pull_data(labels="e2e"), "success"),
+        (pull_data(labels=["e2e"]), "failure"),  # labels out of form: fail closed
+    ],
+)
+def test_a_conditional_workflow_is_required_on_its_base_or_label(pull: dict[str, Any], expected: str) -> None:
+    assert facts_read(requiring(pull=pull)).facts["checks"] == expected
+    with_e2e = requiring([run("lint"), run("Test"), run("E2E")], [wf(), wf(E2E, ident=2)], pull=pull)
+    assert facts_read(with_e2e).facts["checks"] == ("failure" if expected == "failure" else "success")
+
+
+def test_a_required_workflow_without_named_checks_needs_only_its_run() -> None:
+    lifecycle = {**LIFECYCLE, "required_checks": {}}
+    client = requiring([run("lint")], config={**CONFIG, "lifecycle": lifecycle})
+    assert facts_read(client).facts["checks"] == "success"
+
+
+def test_without_a_required_workflow_no_workflow_run_is_read() -> None:
+    lifecycle = {**LIFECYCLE, "required_workflows": [], "conditional_workflows": [], "required_checks": {}}
+    for config in (CONFIG, {**CONFIG, "lifecycle": lifecycle}):
+        client = requiring([run("lint", "skipped")], config=config)
+        assert facts_read(client).facts["checks"] == "success"  # Ready's reading: an optional skipped check is green
+        assert not any("/actions/runs" in path for path in client.paths("ITEMS"))
+    disabled = requiring([run("lint")], config={**CONFIG, "lifecycle": {**LIFECYCLE, "enabled": False}})
+    assert facts_read(disabled).facts["checks"] == "pending"  # what the file requires holds also while it is off
+
+
+@pytest.mark.parametrize(
+    ("state", "required", "expected"),
+    [
+        ("none", "success", "none"),
+        ("none", "pending", "pending"),
+        ("none", "failure", "failure"),
+        ("success", "success", "success"),
+        ("success", "pending", "pending"),
+        ("pending", "success", "pending"),
+        ("success", "failure", "failure"),
+        ("failure", "success", "failure"),
+        ("pending", "failure", "failure"),
+    ],
+)
+def test_the_checks_fact_combines_readys_state_and_the_lifecycle(state: str, required: str, expected: str) -> None:
+    assert automerge.checks_with(state, required) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "required", "expected"),
+    [
+        ("Test", "Test", True),
+        ("Test / unit", "Test", True),
+        ("Testing", "Test", False),
+        ("Test /unit", "Test", False),
+        ("A / Test", "Test", False),
+        (None, "Test", False),
+    ],
+)
+def test_a_required_check_matches_as_the_lifecycle_matches(name: Any, required: str, expected: bool) -> None:
+    assert automerge.check_matches(name, required) is expected
+
+
 @pytest.mark.parametrize(
     ("statuses", "expected"),
     [
@@ -726,6 +967,66 @@ def test_the_protected_patterns_match_like_gitignore(pattern: str, path: str, ex
     assert automerge.matches([path], [pattern]) is expected
 
 
+GATE = (
+    ".github/workflows/ci.yml",
+    ".github/pr-guard.json",
+    ".github/a38.json",
+    ".agent/ci.json",
+    "src/agent_cli/a38_guard.py",
+    "src/agent_cli/a38_review.py",
+    "src/agent_cli/pr_guard_config.py",
+    "src/agent_cli/pr_lifecycle.py",
+    "src/agent_hub/automerge/store.py",
+    "src/agent_hub/automerge/conditions.py",
+    "src/agent_hub/contexts/watch.py",
+    "src/agent_hub/db/migrations/20261211124936_auto_merge.sql",
+    "src/agent_runner/github/automerge.py",
+    "src/agent_runner/github/watch.py",
+    "src/agent_runner/github/approval_policy.py",
+    "src/agent_runner/github/approval-policy.json",
+    "src/agent_runner/github/merge.py",
+    "src/agent_runner/crypto/prnotice.py",
+    "src/agent_runner/reviews/criteria.py",
+    "src/agent_runner/store/migrations/20261211125621_auto_merge_attempt.sql",
+    "src/agent_platform/automerge.py",
+    "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
+    "docs/pull-request-lifecycle.md",
+    "contracts/changes/ADR-695.md",
+    "contracts/modes/auto_merge.json",
+    "contracts/api/workgroup-auto-merge.request.json",
+    "contracts/api/workgroup-auto-merge.response.json",
+    "contracts/api/workgroup-auto-merge-put.request.json",
+    "contracts/api/workgroup-auto-merge-put.response.json",
+    "contracts/api/workgroup-pr-link-auto-merge-put.request.json",
+    "contracts/api/workgroup-pr-link-auto-merge-put.response.json",
+    "contracts/audit/pr.auto_merge.json",
+    "contracts/audit/pr.auto_merge_setting.json",
+    "contracts/audit/workgroup.auto_merge.json",
+    "contracts/audit/read.workgroup.auto_merge.json",
+    "contracts/enums/auto-merge-reasons.json",
+)
+"""Every file of the gate (ADR-695 section 4): each must match a built-in protected path."""
+
+
+def test_the_built_in_protected_paths_cover_the_whole_gate() -> None:
+    """The hub's list (`agent_hub.automerge.store.PROTECTED_PATHS`) as the device matches it: every file of the gate is
+    protected, every pattern fits the contract (at most 64, printable, at most 200 characters) and the device's order
+    reader takes the list."""
+    from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the hub's list, read as the device gets it
+
+    root = Path(__file__).resolve().parents[4]
+    for path in GATE:
+        assert automerge.matches([path], PROTECTED_PATHS), path
+        if "/workflows/" not in path:
+            assert (root / path).is_file(), path  # a pattern that names a file that is gone protects nothing
+    assert 1 <= len(PROTECTED_PATHS) <= 64
+    assert all(re.fullmatch(r"[ -~]{1,200}", pattern) for pattern in PROTECTED_PATHS)
+    found = automerge.order_of(order_json(protected_paths=list(PROTECTED_PATHS)))
+    assert found is not None
+    assert found.protected_paths == PROTECTED_PATHS
+    assert not automerge.matches(["src/agent_hub/contexts/tasks.py", "contracts/api/workgroup.json"], PROTECTED_PATHS)
+
+
 @pytest.mark.parametrize(
     ("data", "expected"),
     [
@@ -734,18 +1035,81 @@ def test_the_protected_patterns_match_like_gitignore(pattern: str, path: str, ex
     ],
 )
 def test_the_time_of_the_head_commit(data: dict[str, Any], expected: str) -> None:
+    """A committer time after the push (set ahead by the author) counts: the newest of both."""
     client = FakeClient(routes())
     client.routes[("GET", f"/repos/{REPO}/commits/{HEAD}")] = data
     assert facts_read(client).facts["head_at"] == expected
 
 
+def activity(after: str = HEAD, at: Any = "2026-12-11T10:00:00Z") -> dict[str, Any]:
+    return {"after": after, "timestamp": at, "activity_type": "push"}
+
+
+@pytest.mark.parametrize(
+    ("entries", "expected"),
+    [
+        # a backdated committer time does not shorten the quiet time: the push time counts
+        ([activity(at="2026-12-11T15:30:00Z")], "2026-12-11T15:30:00.000Z"),
+        # the newest push that set the branch to the head (pushed, reset, pushed again)
+        (
+            [
+                activity(at="2026-12-11T12:00:00Z"),
+                activity(OTHER, "2026-12-11T13:00:00Z"),
+                activity(at="2026-12-11T14:00:00Z"),
+            ],
+            "2026-12-11T14:00:00.000Z",
+        ),
+        ([activity(at="not a time"), activity(at="2026-12-11T11:00:00Z")], "2026-12-11T11:00:00.000Z"),
+        ([activity(at="2026-12-11T11:00:00"), activity(at="2026-12-11T11:30:00Z")], "2026-12-11T11:30:00.000Z"),
+        (["x", activity(at="2026-12-11T11:00:00Z")], "2026-12-11T11:00:00.000Z"),
+    ],
+)
+def test_the_head_time_is_the_push_time_github_names(entries: list[Any], expected: str) -> None:
+    client = FakeClient(routes())
+    backdated = {"commit": {"committer": {"date": "2026-01-01T00:00:00Z"}}}
+    client.routes[("GET", f"/repos/{REPO}/commits/{HEAD}")] = backdated
+    client.routes[("GET", f"/repos/{REPO}/activity")] = entries
+    assert facts_read(client).facts["head_at"] == expected
+    asked = [params for method, path, params in client.calls if path == f"/repos/{REPO}/activity"]
+    assert asked == [{"ref": "refs/heads/feature-x", "per_page": 100}]
+
+
 @pytest.mark.parametrize("answer", [{"commit": {}}, GitHubError("server_error", status=500), "x"])
-def test_a_head_time_that_does_not_read_is_the_time_of_the_read(answer: Any) -> None:
+def test_a_committer_time_that_does_not_read_leaves_the_push_time(answer: Any) -> None:
     client = FakeClient(routes())
     client.routes[("GET", f"/repos/{REPO}/commits/{HEAD}")] = answer
+    assert facts_read(client).facts["head_at"] == "2026-12-11T10:00:00.000Z"
+
+
+def now_between(found: str, before: datetime) -> bool:
+    return before <= datetime.fromisoformat(found.replace("Z", "+00:00")) <= datetime.now(UTC)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        [],  # no push of the head listed (pushed before the branch's listed activity, or not to this repository)
+        [activity(OTHER)],
+        [activity(at=None)],
+        GitHubError("server_error", status=500),
+        {"after": HEAD},  # no list
+    ],
+)
+def test_without_a_push_time_the_head_time_is_the_time_of_the_read(answer: Any) -> None:
+    """Fail closed: a quiet time then waits a full period from now."""
+    client = FakeClient(routes())
+    client.routes[("GET", f"/repos/{REPO}/activity")] = answer
     before = datetime.now(UTC).replace(microsecond=0)
-    found = datetime.fromisoformat(facts_read(client).facts["head_at"].replace("Z", "+00:00"))
-    assert before <= found <= datetime.now(UTC)
+    assert now_between(facts_read(client).facts["head_at"], before)
+    assert f"/repos/{REPO}/commits/{HEAD}" not in client.paths("GET")  # the committer time alone is never trusted
+
+
+def test_a_head_branch_out_of_form_has_no_push_time() -> None:
+    pull = pull_data(head={"sha": HEAD, "ref": None, "repo": {"full_name": REPO}})
+    client = FakeClient(routes(pull=pull))
+    before = datetime.now(UTC).replace(microsecond=0)
+    assert now_between(facts_read(client).facts["head_at"], before)
+    assert f"/repos/{REPO}/activity" not in client.paths("GET")
 
 
 def test_the_merge_criteria_hold_for_the_merge_account(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -789,6 +1153,73 @@ def test_the_merge_criteria_hold_for_the_merge_account(monkeypatch: pytest.Monke
     assert facts_read(client, settings=one).facts["criteria"] is False
 
 
+def guarded_by(monkeypatch: pytest.MonkeyPatch, guarded: automerge.Guarded) -> None:
+    monkeypatch.setattr(automerge, "guard_sync", lambda api, repo, number, head, config: guarded)
+
+
+@pytest.mark.parametrize(
+    ("guarded", "commits", "expected"),
+    [
+        (GUARDED, [commit(AUTHOR_ID), commit(None, 7)], True),
+        (GUARDED, [], True),
+        # the merge account is the pull request's author or posted a counted review comment (D4)
+        (replace(GUARDED, people=frozenset({AUTHOR_ID, MERGER_ID})), [commit(AUTHOR_ID)], False),
+        (replace(GUARDED, merger=AUTHOR_ID), [commit(7)], False),
+        # the merge account wrote or committed a commit of the pull request
+        (GUARDED, [commit(AUTHOR_ID), commit(MERGER_ID, AUTHOR_ID)], False),
+        (GUARDED, [commit(AUTHOR_ID, MERGER_ID)], False),
+        # its own user or the people of the head cannot be read
+        (replace(GUARDED, merger=None), [commit(AUTHOR_ID)], False),
+        (replace(GUARDED, people=None), [commit(AUTHOR_ID)], False),
+        # GitHub lists at most 250 commits: a list that long may hide one of the merge account's
+        (GUARDED, [commit(AUTHOR_ID)] * automerge.MAX_COMMITS, False),
+        (GUARDED, [commit(AUTHOR_ID)] * (automerge.MAX_COMMITS - 1), True),
+        (GUARDED, ["x"], False),
+    ],
+)
+def test_the_merge_account_is_none_of_the_people_of_the_head_always(
+    monkeypatch: pytest.MonkeyPatch, guarded: automerge.Guarded, commits: list[Any], expected: bool
+) -> None:
+    """Decision D4 also without separate duties: author, reviewer and merger stay apart."""
+    guarded_by(monkeypatch, guarded)
+    client = FakeClient(routes())
+    client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/commits")] = commits
+    assert facts_read(client).facts["criteria"] is expected
+
+
+@pytest.mark.parametrize(
+    ("commits", "expected"),
+    [
+        ([], True),
+        ([{"author": {"id": 1}, "committer": {"id": 2}}], True),
+        ([{"author": {"id": 9}}], False),
+        ([{"committer": {"id": 9}}], False),
+        ([{"author": None, "committer": "9"}], True),
+        ([{"author": {"id": "9"}}], True),
+        ([{"author": {"id": 1}}, {"author": {"id": 1}, "committer": {"id": 9}}], False),
+    ],
+)
+def test_duties_apart_reads_author_and_committer(commits: list[dict[str, Any]], expected: bool) -> None:
+    assert automerge.duties_apart(9, commits) is expected
+
+
+@pytest.mark.parametrize(
+    ("author", "comments", "expected"),
+    [
+        (3, (None, None), frozenset({3})),
+        (3, ({"user": {"id": 3}}, {"user": {"id": 21}}), frozenset({3, 21})),
+        (3, ({"user": {"id": 21}}, None), frozenset({3, 21})),
+        (3, ({"user": None},), None),
+        (3, ({"user": {"id": "21"}},), None),
+        (3, ({},), None),
+        (None, (None,), None),
+        (True, (None,), None),
+    ],
+)
+def test_the_people_of_the_head(author: Any, comments: tuple[Any, ...], expected: frozenset[int] | None) -> None:
+    assert automerge.people_of(author, comments) == expected
+
+
 def test_a_head_that_moved_while_the_facts_were_read_is_no_facts() -> None:
     client = FakeClient(routes())
     moved = pull_data(head={"sha": OTHER, "ref": "feature-x", "repo": {"full_name": REPO}})
@@ -802,16 +1233,16 @@ def test_the_guards_facts_come_from_its_readers_and_a_transient_failure_is_raise
 ) -> None:
     seen: list[Any] = []
 
-    def held(api: Any, repo: str, number: int, head: str, config: Any) -> tuple[str, str]:
+    def held(api: Any, repo: str, number: int, head: str, config: Any) -> automerge.Guarded:
         seen.append((type(api).__name__, repo, number, head, config))
-        return "held", "defects"
+        return replace(GUARDED, draft_hold="held", review2="defects")
 
     monkeypatch.setattr(automerge, "guard_sync", held)
     facts = facts_read(FakeClient(routes())).facts
-    assert (facts["draft_hold"], facts["review2"]) == ("held", "defects")
+    assert (facts["draft_hold"], facts["review2"], facts["criteria"]) == ("held", "defects", True)
     assert seen == [("FactsApi", REPO, 5, HEAD, CONFIG)]
 
-    def transient(api: Any, repo: str, number: int, head: str, config: Any) -> tuple[str, str]:
+    def transient(api: Any, repo: str, number: int, head: str, config: Any) -> automerge.Guarded:
         raise Transient(GitHubError("rate_limited", retryable=True))
 
     monkeypatch.setattr(automerge, "guard_sync", transient)
@@ -933,6 +1364,11 @@ SNAP = a38_guard.PullSnapshot(
 )
 
 
+REVIEWER_ID = 21
+"""The poster of the counted Review 2 comment of `guard_world`."""
+PEOPLE = frozenset({3, REVIEWER_ID})
+
+
 def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
     """The guard's readers answering a head with a first and a clean second run and no hold; `answers` replaces one."""
     seen: list[Any] = []
@@ -947,7 +1383,8 @@ def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
 
         return reader
 
-    first = {"body": f"first {HEAD}", "created_at": "2026-12-11T11:00:00Z"}
+    first = {"body": f"first {HEAD}", "created_at": "2026-12-11T11:00:00Z", "user": {"id": 3}}
+    second = {"body": "zero", "user": {"id": REVIEWER_ID}}
     monkeypatch.setattr(a38_guard, "fetch_pull", answer("fetch_pull", SNAP))
     monkeypatch.setattr(a38_guard, "collect_comments", answer("collect_comments", [first]))
     monkeypatch.setattr(readme_only, "pull_markdown_and_guard_docs", answer("markdown", (False, False)))
@@ -955,7 +1392,7 @@ def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
     monkeypatch.setattr(a38_review, "_head_committed_at", answer("committed_at", "2026-12-11T09:00:00Z"))
     monkeypatch.setattr(a38_review, "_covering_review_heads", answer("covering", ({}, set(), set())))
     monkeypatch.setattr(a38_review, "select_review_comment", answer("select", (first, [])))
-    monkeypatch.setattr(a38_review, "_second_run_selection", answer("second", ("clear", {"body": "zero"})))
+    monkeypatch.setattr(a38_review, "_second_run_selection", answer("second", ("clear", second)))
     monkeypatch.setattr(a38_review, "_declared_sha", lambda body: HEAD)
     monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0})
     monkeypatch.setattr(a38_guard, "load_draft_hold", answer("hold", ("ok", HOLD)))
@@ -965,7 +1402,8 @@ def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
 def test_the_guards_readers_give_the_hold_and_review_2(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = guard_world(monkeypatch)
     api: Any = StubApi()
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == ("none", "clean")  # the first run released the hold
+    # the first run released the hold; the merge account and the people of the head (author, Review 1 and 2 posters)
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("none", "clean", 11, PEOPLE)
     covering = next(kwargs for name, kwargs in seen if name == "covering")
     assert covering == {"base_sha": OTHER, "author_id": 3, "guard_user_id": 11}
     second = next(kwargs for name, kwargs in seen if name == "second")
@@ -978,36 +1416,50 @@ def test_the_guards_readers_give_the_hold_and_review_2(monkeypatch: pytest.Monke
 def test_the_one_review_opener_is_read_from_the_trusted_file(monkeypatch: pytest.MonkeyPatch) -> None:
     guard_world(monkeypatch, second=("absent", None))
     api: Any = StubApi()
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG)[1] == "waived"
-    assert GUARD_SYNC(api, REPO, 5, HEAD, {})[1] == "missing"
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "waived"
+    assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "missing"
 
 
 @pytest.mark.parametrize(
     ("answers", "expected"),
     [
-        ({"fetch_pull": GuardError("gone")}, ("unavailable", "missing")),
-        ({"rules_bound": None}, ("held", "missing")),
-        ({"committed_at": None}, ("held", "missing")),
-        ({"fetch_pull": replace(SNAP, head_sha=OTHER)}, ("held", "missing")),
-        ({"collect_comments": GuardError("gone")}, ("held", "missing")),
-        ({"select": (None, ["review completion comment missing"])}, ("held", "clean")),
-        ({"hold": GuardError("timeline")}, ("unavailable", "clean")),
-        ({"hold": ("unavailable", None)}, ("unavailable", "clean")),
-        ({"hold": ("ok", None)}, ("none", "clean")),
+        ({"fetch_pull": GuardError("gone")}, ("unavailable", "missing", None, None)),
+        ({"rules_bound": None}, ("held", "missing", 11, None)),
+        ({"committed_at": None}, ("held", "missing", 11, None)),
+        ({"fetch_pull": replace(SNAP, head_sha=OTHER)}, ("held", "missing", 11, None)),
+        ({"collect_comments": GuardError("gone")}, ("held", "missing", 11, None)),
+        ({"select": (None, ["review completion comment missing"])}, ("held", "clean", 11, PEOPLE)),
+        ({"second": ("absent", None)}, ("none", "waived", 11, frozenset({3}))),
+        ({"second": ("clear", {"body": "zero"})}, ("none", "clean", 11, None)),  # a counted poster unknown
+        ({"hold": GuardError("timeline")}, ("unavailable", "clean", 11, PEOPLE)),
+        ({"hold": ("unavailable", None)}, ("unavailable", "clean", 11, PEOPLE)),
+        ({"hold": ("ok", None)}, ("none", "clean", 11, PEOPLE)),
     ],
 )
 def test_the_guards_readers_fail_closed(
-    monkeypatch: pytest.MonkeyPatch, answers: dict[str, Any], expected: tuple[str, str]
+    monkeypatch: pytest.MonkeyPatch, answers: dict[str, Any], expected: tuple[Any, ...]
 ) -> None:
     guard_world(monkeypatch, **answers)
     api: Any = StubApi()
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == expected
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded(*expected)
+
+
+def test_a_failure_after_the_selection_leaves_the_people_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The people of the head are only known when the whole review read succeeded."""
+    guard_world(monkeypatch)
+
+    def broken(record: Any, which: str, comment: Any) -> None:
+        raise RuntimeError("unexpected answer")
+
+    monkeypatch.setattr(a38_review, "_record_review_comment", broken)
+    api: Any = StubApi()
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("held", "missing", 11, None)
 
 
 def test_the_guards_readers_fail_closed_without_their_own_user(monkeypatch: pytest.MonkeyPatch) -> None:
     guard_world(monkeypatch)
     api: Any = StubApi(GuardError("guard identity unavailable"))
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == ("unavailable", "missing")
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("unavailable", "missing", None, None)
 
 
 @pytest.mark.parametrize("where", ["fetch_pull", "collect_comments", "hold"])

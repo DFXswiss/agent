@@ -11,7 +11,9 @@ below fails closed: until all of them are done, nothing merges and the pull requ
 
 1. **Create the merge account (D4).** A GitHub identity of the organization that is used for nothing else, so that
    author, reviewer and merger stay apart: a second GitHub App of the GitHub organization (preferred, ADR-681) with the
-   repository permissions `Contents: write` and `Pull requests: write` and nothing else (no `Workflows`: a pull request
+   repository permissions `Contents: write` and `Pull requests: write`, read access to `Checks`, `Commit statuses`,
+   `Issues` and `Actions` (the facts it reads: check runs, statuses, review comments, workflow runs), and nothing else
+   (no `Workflows`: a pull request
    that changes a workflow is a protected path and stays with a person), installed on the repositories that may be
    auto-merged - or a dedicated machine user with write access to them. Never the platform App that opens the pull
    requests and never a person's account.
@@ -67,4 +69,4 @@ every pull request without auto-merge.
 | `release_base`, `protected_path`, `fork` | never automatic | a person merges |
 | `guard`, `review2`, `checks`, `migrations`, `draft_hold`, … | a condition of §3 is missing on the head | the task's session goes on as usual; nothing to do |
 | `refused` | GitHub refused the merge (`405`: rules; `409`: the head moved) | check the rulesets (step 3) |
-| `stopped` | three refusals of one head | fix the cause; a new head starts again |
+| `stopped` | three refusals of one head | fix the cause, then a person sets the pull request's auto-merge again (`agent-platform pr auto-merge ... on`, or `off`/`inherit` and then `on`, or the pull request on the task's page); a new head does not start it again |
