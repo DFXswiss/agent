@@ -309,7 +309,7 @@ ADR904_S1D_AUDIT = "vault.confirm vault.ssh"
 """ADR-904 stage S1d (contracts/changes/ADR-904.md): the owner's confirmation of a session for SSH forwarding and the
 forwarding of an SSH key into a work VM job."""
 ADR953_AUDIT = "task.queue_wait"
-"""ADR-953 (contracts/changes/ADR-953.md): a work VM start of the task waited out the queue time-out; the hub's move."""
+"""ADR-953 (contracts/changes/ADR-953.md): a work VM start of the task is stuck in its device's queue."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (

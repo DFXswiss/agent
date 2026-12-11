@@ -2,8 +2,8 @@
 sections 3 and 6, implementation step 2; contracts/changes/ADR-631.md).
 
 The hub asks with `release {reason, within_s, cut, prompt_event_id?}` on a main session of the device state - only a
-hub that sends `capacity_move`, or `queue_move` (ADR-953: a move of a task whose work VM start waited longer than the
-queue time-out, without the rest of ADR-631); before that the device answers nothing and sends nothing new
+hub that sends `capacity_move`, or `queue_move` (ADR-953: a move of a task whose work VM start is stuck in the queue,
+without the rest of ADR-631); before that the device answers nothing and sends nothing new
 (`parse_requests`).
 Reconcile step 62 (`apply`) answers each request once with the outbox item `session_release {session_id, outcome,
 at}`, in the order of the desired sessions:
@@ -191,7 +191,7 @@ class Interrupts(Locks, Protocol):
 
 def answers(desired: Mapping[str, Any]) -> bool:
     """The hub takes the answers to release requests: it sends `capacity_move` (ADR-631) or `queue_move` (ADR-953: it
-    moves only a task whose work VM start waited longer than the queue time-out; nothing else of ADR-631)."""
+    moves only a task whose work VM start is stuck in the queue; nothing else of ADR-631)."""
     return desired.get("capacity_move") is not None or desired.get("queue_move") is not None
 
 

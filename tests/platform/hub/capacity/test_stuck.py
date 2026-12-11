@@ -1,5 +1,6 @@
-"""ADR-953: a task whose work VM start waited longer than the queue time-out moves to a device with room, also with the
-gate `AGENT_HUB_CAPACITY_MOVE` off; without room it keeps waiting, visibly; a task that moved lately stays.
+"""ADR-953: a task whose work VM start is stuck (waited 600 s, before the runner's time-out of 900 s) moves to a device
+with room, also with the gate `AGENT_HUB_CAPACITY_MOVE` off; without room it keeps waiting, visibly; a task that
+moved lately stays.
 
 The scene of `test_moves` (ADR-631): the device `S` (here full: the start of the task waits in its queue) and the
 device `B` with room, with the hub's gate OFF. The job `capacity.rebalance`, the device state and the end of a released
@@ -26,7 +27,7 @@ from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import Desk
 
 STUCK = stuck.STUCK_QUEUE_SECONDS + 1
-"""A wait just over the queue time-out."""
+"""A wait just over the stuck bound (600 s)."""
 
 
 @pytest.fixture
@@ -54,8 +55,8 @@ def waits(moves: Moves, task: str) -> list[dict[str, Any]]:
 
 
 def test_a_stuck_start_on_a_full_device_moves_its_task_to_a_device_with_room(moves: Moves) -> None:
-    """Owner, 2026-12-11: the start of the task waited out the queue time-out on `S` while `B` has room - with the gate
-    off the hub asks `S` to release the task's main session to `B`, lists the request to `S` (with `queue_move`, without
+    """Owner, 2026-12-11: the start of the task is stuck (waited 600 s) on `S` while `B` has room - with the gate off
+    the hub asks `S` to release the task's main session to `B`, lists the request to `S` (with `queue_move`, without
     `capacity_move`), records it on the task, and the device's release moves the task: its next session runs on `B`."""
     task, session = moves.task()
     moves.queue(moves.short, task, waited=STUCK)
@@ -92,6 +93,26 @@ def test_a_stuck_start_on_a_full_device_moves_its_task_to_a_device_with_room(mov
         ("stopped", moves.short.id, None),
         ("requested", moves.room.id, session),
     ]
+
+
+def test_a_request_moves_within_its_real_lifetime_in_the_queue(moves: Moves) -> None:
+    """Review 2 of f55d826a, D1: the runner reports the request every 15 s and takes it out of its queue at its own
+    time-out of 900 s (`timeout`, then 961 s until the next request). The rule must move the task while the request is
+    still reported - with a bound of 900 s it never would have."""
+    task, session = moves.task()
+    asked_at = None
+    for waited in range(0, stuck.QUEUE_TIMEOUT_SECONDS, 15):  # the samples while the request waits, gone at 900 s
+        moves.desk.online(moves.short, SHORT)
+        moves.desk.online(moves.room, ROOM)
+        moves.queue(moves.short, task, waited=waited)
+        if moves.run() and asked_at is None:
+            asked_at = waited
+        moves.desk.hub.clock.advance(15)
+    assert asked_at is not None
+    assert stuck.STUCK_QUEUE_SECONDS < asked_at <= stuck.STUCK_QUEUE_SECONDS + 15
+    assert stuck.QUEUE_TIMEOUT_SECONDS - asked_at >= 2 * (marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW)
+    assert moves.mark(session).target == moves.room.id
+    assert stuck.STUCK_QUEUE_SECONDS == 600
 
 
 def test_a_start_that_waited_less_than_the_queue_time_out_does_not_move(moves: Moves) -> None:

@@ -73,7 +73,8 @@ load average.
   - The first heartbeat after the runner starts has no previous reading and carries no CPU figure; so does a heartbeat
     whose counters cannot be read or went backwards.
 - **RAM use** (`memory_use_pct`): `100 x (total - available) / total` of the host.
-  - macOS: used is active + wired + occupied by the compressor of `vm_stat` (`measured_used_mib`, the reading the
+  - macOS: used is active + wired + occupied by the compressor of `vm_stat` (amended by ADR-953 decision 1: anonymous
+    less purgeable + wired + compressor; stored values keep their formula) (`measured_used_mib`, the reading the
     admission and the device sample already use), total is `hw.memsize`; available is the rest.
   - Linux: `MemTotal` and `MemAvailable` of `/proc/meminfo`.
   - A reading that cannot be true (`plausible_used_mib`) or a failed probe: no RAM figure in that heartbeat. The
@@ -600,7 +601,8 @@ statement (REVIEW.md, "A changed rule, an old text"):
 1. **The formula.** The score is the larger of CPU use and RAM use (section 1). That is the orchestrator's reading of
    the two examples; the average of the two is the other reading that fits "beides 50 % ist 50 %".
 2. **What CPU use and RAM use are.** CPU: the busy share of all cores over the last 15 seconds; RAM: the memory in
-   use of the whole machine (on a Mac active + wired + compressed, without the file cache) - not the load average and
+   use of the whole machine (on a Mac active + wired + compressed, without the file cache - amended by ADR-953: `Pages
+   active` holds the recently used file cache, so the reading is anonymous less purgeable + wired + compressed) - not the load average and
    not the share of the VM budget (section 2). "Every 15 seconds" is read in its simplest sense: the device measures
    with its regular 15-second heartbeat only; a heartbeat sent early because a VM changed its state carries no
    measurement and the stored score stays.

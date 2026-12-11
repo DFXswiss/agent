@@ -1,13 +1,15 @@
-"""The move of a task whose work VM start waited out the queue time-out (ADR-953; owner, 2026-12-11: work never sits in
-a queue for 30 minutes without the platform moving or starting it).
+"""The move of a task whose work VM start is stuck in its device's queue - waiting for 600 s, well before the runner's
+own time-out of 900 s (ADR-953; owner, 2026-12-11: work never sits in a queue for 30 minutes without the platform
+moving or starting it).
 
 The device reports its VM start queue (VM-QUEUE, `hub.device_vm_queue`: each waiting request's task, size, age and
 reason) and nothing more is asked of it (E-71: the hub decides, the device reports). Every round of the job
 `capacity.rebalance` - with the gate `AGENT_HUB_CAPACITY_MOVE` on or off - this rule:
 
 - finds, on every online device with a fresh queue, the work starts (kind `work`, not a hold) that had waited longer
-  than `STUCK_QUEUE_SECONDS` when the device sampled them (`stuck_starts`: the runner reports the age of the request's
-  place, so a request that timed out and came back through its kept place counts with its first age);
+  than `STUCK_QUEUE_SECONDS` (600 s) when the device sampled them, while the request still waits in the queue it
+  leaves at the runner's time-out (`stuck_starts`; the runner reports the age of the request's place, so a request
+  that timed out and came back through its kept place counts with its first age);
 - for the task of each, when its newest main session still runs on that device (`idle`, `suspended` or `working`) and
   has no open mark: when the task moved within `marks.MOVE_COOLDOWN` (`task.moved_at`) it stays - the bound against a
   ping-pong between devices; else it computes the task's room on the other devices (`room.plan`: the scheduler's
@@ -50,10 +52,17 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
 
 Connection = psycopg.Connection[Any]
-STUCK_QUEUE_SECONDS = 900
-"""A work start that had waited longer than this in a device's queue is stuck: the runner's default queue time-out
-(`WORKVM_QUEUE_SECONDS`, `agent_runner.config`), after which the request ends `timeout` and comes back to its kept
-place (owner, 2026-12-11: 30 minutes in the queue on a full 32 GiB device)."""
+QUEUE_TIMEOUT_SECONDS = 900
+"""The runner's default queue time-out (`WORKVM_QUEUE_SECONDS`, `agent_runner.config`): at it a request leaves the
+reported queue with `timeout` (`retry_after` 961 s) and comes back to its kept place only with the next request."""
+STUCK_QUEUE_SECONDS = (
+    QUEUE_TIMEOUT_SECONDS - 2 * (marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW) - 4 * int(rebalance.INTERVAL_SECONDS)
+)
+"""A work start that had waited longer than this (600 s) in a device's queue is stuck (Review 2 of f55d826a: a bound of
+900 s first saw a request about 31 minutes after it was made, since it leaves the queue at 900 s). Derived from the
+time a move needs while the start still waits - a cut needs the waiting start: two requests with their answer window
+(`RELEASE_TIMEOUT` plus `DELIVERY_WINDOW`, one more after a `busy`) and four rounds of the job (`INTERVAL_SECONDS`,
+which also cover the device's 15 s samples of its queue) before the runner's time-out."""
 MOVING, NO_ROOM, MOVED_LATELY, HELD = "moving", "no_room", "moved_lately", "held"
 OUTCOMES = (MOVING, NO_ROOM, MOVED_LATELY, HELD)
 """The outcomes of the audit row `task.queue_wait` (`contracts/audit/task.queue_wait.json`)."""

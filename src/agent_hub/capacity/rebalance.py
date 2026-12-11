@@ -211,7 +211,8 @@ def run(context: Any) -> int:
         with transaction(context.pool) as connection:
             marks.expire(connection, session_id, context.clock(), effects)
         effects.flush()
-    # ADR-953: a work VM start that waited longer than the queue time-out moves its task whatever the gate says
+    # ADR-953: a work VM start that is stuck (waited 600 s, before the runner's time-out of 900 s) moves its task
+    # whatever the gate says
     from agent_hub.capacity import stuck  # noqa: PLC0415 - stuck builds on this module's `consider`
 
     moved = stuck.run(context)
@@ -358,7 +359,7 @@ def after_turn(
     now = prepared.now
     target = room.pick(connection, prepared.plan, now) if _movable(connection, task.id, session.id) else None
     if target is None:
-        if prepared.queue:  # a flag of the queue rule never stays behind (ADR-953 decision 6)
+        if prepared.queue:  # a flag of the queue rule never stays behind (ADR-953 decision 4)
             connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task.id,))
         return False
     if prepared.queue:

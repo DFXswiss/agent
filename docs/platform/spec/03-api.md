@@ -589,8 +589,8 @@ processes never count the same room twice. With these terms the hub moves a task
 only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` (default off, until implementation step 5 of ADR-631 is
 merged); with the gate off an open release mark is still cleared (the job `capacity.rebalance`, the session's end)
 and the end of a session released before still completes its move, so switching the gate off strands no mark.
-One case moves whatever the gate says (ADR-953 decision 6, `agent_hub.capacity.stuck`): a work start in a device's
-fresh VM start queue that had waited longer than the queue time-out (900 s) moves its task - its newest main session on
+One case moves whatever the gate says (ADR-953 decision 4, `agent_hub.capacity.stuck`): a work start in a device's
+fresh VM start queue that had waited longer than 600 s (before the runner's time-out of 900 s) moves its task - its newest main session on
 that device - to a device with room, by the same release (a cut of the turn that waits for it, or a release between
 turns), unless the task moved within `MOVE_COOLDOWN` (30 minutes); the device state lists such a request also with the
 gate off and every hub sends `queue_move: {api: 1}`. The audit row `task.queue_wait` records each request (`moving`)
@@ -655,7 +655,7 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
 (KOR-11).
 
 **A task that moves off a device short of room (ADR-631 §§3, 4; asked, refused and held back for an open mark only
-with `AGENT_HUB_CAPACITY_MOVE=1`; with the gate off an open mark is still cleared, a session `stopping` for the move
+with `AGENT_HUB_CAPACITY_MOVE=1` - asked also without it when a work VM start that has waited 600 s in its device's queue - before the runner's own time-out of 900 s - moves its task to a device with room (ADR-953 decision 4, `agent_hub.capacity.stuck`), §4.6.2; with the gate off an open mark is still cleared, a session `stopping` for the move
 still holds its prompts back, and the end of a session released before still completes its move, §4.6.2).** A task
 whose
 device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no open operation, not
@@ -764,7 +764,7 @@ stays.
   (`device_shutdown`, `guest_unreachable`) gets the successor on any device, itself included.
 - **Lost device.** Its later transitions for the session are refused, its registrations denied (H1), its events
   stamped after the move refused (E7); it gets `reconcile` and finds the session no longer listed.
-- **A device short of room (ADR-631; asked only with `AGENT_HUB_CAPACITY_MOVE=1`; a session cut before the gate went
+- **A device short of room (ADR-631; asked only with `AGENT_HUB_CAPACITY_MOVE=1`, or without it when a work VM start that has waited 600 s in its device's queue - before the runner's own time-out of 900 s - moves its task to a device with room (ADR-953 decision 4, `agent_hub.capacity.stuck`); a session cut before the gate went
   off is still repeated).** A task also moves off a device that
   works but is short (§4.6.2) while another device has room: between its turns through the release of §4.6.3, and in
   the middle of a turn that waits for a work VM start by a **cut**. The cut is asked for only while the turn has had

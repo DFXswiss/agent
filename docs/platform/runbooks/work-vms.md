@@ -139,15 +139,16 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 - **Operational check of every release** (owner, 2026-12-03: no session waits minutes for a work VM): on every
   device whose runner the release restarted ([platform-release.md §1](platform-release.md#1-what-one-release-does):
   a release that keeps the runner restarts none), 2, 5 and 15 minutes after the restart of the runner, `agent-runner doctor` must show
-  `workvm_queue ok` (`empty` or `moving`). A request that has waited longer than 60 s is `warn busy` while the queue
-  granted a request its VM (new, pool or resumed; `runner.sync_state` key `workvm_granted`) within
-  `WORKVM_QUEUE_SECONDS` (default 900 s; the queue moves at the pace of the host; normal load, which does not stop the
-  release's preflight, ADR-953) and `fail stuck` when it granted none (the queue does not move). Besides,
+  `workvm_queue ok` (`empty` or `moving`); `fail stuck` means a work VM request has waited longer than 60 s. Its value
+  names `granted_s`, the time since the queue last granted a request its VM (new, pool or resumed; `runner.sync_state`
+  key `workvm_granted`); the release's preflight (`runner_update.py` `queue_moves`) lets a `stuck` queue with
+  `granted_s` of at most 900 s pass as normal load (`release.preflight workvm_queue_busy`, ADR-953). Besides,
   the audit holds no `runner.alert` `workvm_start_wait` for the device since the restart (the runner log line
   `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` names what held the start back:
   `slot`, `cpu`, `memory`, `disk` or `turn`, and whether it got its VM). Every start logs the same reason in `runner.workvm start_phases … held_back=`.
 - **A task moves off a device short of room** (ADR-631; asked only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`,
-  off until implementation step 5 of ADR-631 is merged; with the gate off a session released before still ends and
+  off until implementation step 5 of ADR-631 is merged - and also without it when a work VM start that has waited 600 s in its device's queue - before the runner's own time-out of 900 s - moves its task to a device with room (ADR-953 decision 4, `agent_hub.capacity.stuck`); the task's audit row
+  `task.queue_wait` names each request or why the task stays; with the gate off a session released before still ends and
   moves, and open release marks are still cleared): while a device is short - its capacity warning is on and a work start waits longer than 60 s there
   (`03-api.md` §4.6.2) -, the hub moves its tasks to a device with room (an idle one between turns, a turn that waits for its work
   VM and did nothing outside the platform yet by a cut and a repeat there), places new subagents and hands test runs
@@ -167,7 +168,7 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 | Symptom | Meaning | Action |
 |---|---|---|
 | Sessions answer "not switched on … on this execution device" | not installed (no first slot account) | §3 |
-| Requests wait ("capacity queue") | RAM, CPU or disk short, or a request of a kind with fewer active instances waits (`agent-runner status`: `runner.status.workvm memory_free_mib load_pct disk_used_gib`, `runner.status.admission`) | by design; fewest active first. With `AGENT_HUB_CAPACITY_MOVE=1` the hub moves the waiting tasks to a device with room (§4); a wait while another device has room names its reason in 03-api.md §4.6.3/§4.6.5 |
+| Requests wait ("capacity queue") | RAM, CPU or disk short, or a request of a kind with fewer active instances waits (a start stuck for 600 s moves its task to a device with room, ADR-953; `task.queue_wait` of the task says why it stays) (`agent-runner status`: `runner.status.workvm memory_free_mib load_pct disk_used_gib`, `runner.status.admission`) | by design; fewest active first. With `AGENT_HUB_CAPACITY_MOVE=1` the hub moves the waiting tasks to a device with room (§4); a wait while another device has room names its reason in 03-api.md §4.6.3/§4.6.5 |
 | Sessions answer "not ready right now" | no ready image, or the boundary check fails | `workvm status`; `workvm image list` |
 | `not_hooked` / state `unhooked` | something replaced the running main ruleset without Apple's `anchor "com.apple/*"` first | The watcher keeps the slot accounts stopped. Find what reloaded pf (the client's update, an admin), restore Apple's main ruleset, never with a hand-made rule. The watcher then opens by itself. |
 | `not_first` / state `unordered` | another child of `com.apple` sorts before ours | rename or remove that child; report it |

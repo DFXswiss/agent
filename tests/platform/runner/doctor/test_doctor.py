@@ -224,9 +224,9 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
 
 def test_doctor_fails_while_a_work_vm_request_waits_longer_than_a_minute(case: Case) -> None:
     """Owner, 2026-12-03 (the release's operational check): a work VM request that has waited longer than 60 s fails
-    `workvm_queue` unless the queue granted a request its VM in the last 900 s (then it is `busy`, ADR-953; the age of
-    a VM row says nothing: a resume creates none); a younger one is
-    `moving`; the holds of refused sessions do not count."""
+    `workvm_queue`; a younger one is `moving`; the holds of refused sessions do not count. With `stuck` the doctor
+    reports `granted_s`, the time since the queue's last grant (ADR-953: a fact; the release's preflight judges it; the
+    age of a VM row says nothing - a resume creates none)."""
     case.enroll()
     case.golden()
 
@@ -257,7 +257,7 @@ def test_doctor_fails_while_a_work_vm_request_waits_longer_than_a_minute(case: C
     result, detail, waiting, oldest = queue(out)
     assert (code, result, detail, waiting) == (1, "fail", "stuck", 2)
     assert oldest >= 377
-    assert numbers(out)[2]["started_s"] == "none"  # the queue never granted a request: nothing moves
+    assert numbers(out)[2]["granted_s"] == "none"  # the queue never granted a request
     assert out.splitlines()[-1] == "runner.doctor result=fail"
 
     def granted(seconds: int) -> None:
@@ -279,45 +279,37 @@ def test_doctor_fails_while_a_work_vm_request_waits_longer_than_a_minute(case: C
         )
         conn.execute("INSERT INTO runner.sync_state (key, value) VALUES (%s, 'soon')", (GRANTED_KEY,))
     code, out, _err = case.cli("doctor")
-    assert numbers(out)[:2] == ("fail", "stuck")
-    granted(1000)  # the newest grant is older than a request's whole wait: the queue still does not move
+    assert numbers(out)[2]["granted_s"] == "none"
+    granted(120)  # a grant two minutes ago (a resume counts as one): reported, the verdict stays the device's alarm
     code, out, _err = case.cli("doctor")
     result, detail, found = numbers(out)
     assert (code, result, detail) == (1, "fail", "stuck")
-    assert 1000 <= int(found["started_s"]) < 1060
-    granted(120)  # a grant two minutes ago (a resume counts as one): the queue moves at the host's pace - busy
-    code, out, _err = case.cli("doctor")
-    result, detail, found = numbers(out)
-    assert (code, result, detail) == (0, "warn", "busy")
-    assert (int(found["waiting"]), 120 <= int(found["started_s"]) < 180) == (2, True)
-    assert out.splitlines()[-1] == "runner.doctor result=warn"
+    assert (int(found["waiting"]), 120 <= int(found["granted_s"]) < 180) == (2, True)
 
 
 @pytest.mark.parametrize(
-    ("waiting", "started", "expected"),
+    ("waiting", "granted", "expected"),
     [
-        ((0, 0), None, ("ok", "empty", "waiting=0,oldest_s=0")),
-        ((3, 60), None, ("ok", "moving", "waiting=3,oldest_s=60")),
-        ((3, 61), None, ("fail", "stuck", "waiting=3,oldest_s=61,started_s=none")),
-        ((3, 61), 900, ("warn", "busy", "waiting=3,oldest_s=61,started_s=900")),
-        ((3, 1798), 901, ("fail", "stuck", "waiting=3,oldest_s=1798,started_s=901")),
-        ((8, 1798), 0, ("warn", "busy", "waiting=8,oldest_s=1798,started_s=0")),
+        ((0, 0), 5, ("ok", "empty", "waiting=0,oldest_s=0")),
+        ((3, 60), 5, ("ok", "moving", "waiting=3,oldest_s=60")),
+        ((3, 61), None, ("fail", "stuck", "waiting=3,oldest_s=61,granted_s=none")),
+        ((8, 1798), 0, ("fail", "stuck", "waiting=8,oldest_s=1798,granted_s=0")),
+        ((8, 1798), 4000, ("fail", "stuck", "waiting=8,oldest_s=1798,granted_s=4000")),
     ],
 )
-def test_a_busy_queue_is_no_stuck_queue(
-    waiting: tuple[int, int], started: int | None, expected: tuple[str, str, str]
+def test_the_queue_verdict_is_the_alarm_bound_and_the_grant_only_a_fact(
+    waiting: tuple[int, int], granted: int | None, expected: tuple[str, str, str]
 ) -> None:
-    """ADR-953: a request that waits longer than 60 s is `busy` (warn: normal load, the release's preflight goes on)
-    while the device created a work VM within `WORKVM_QUEUE_SECONDS` (900 s here), and `stuck` (fail) only when it
-    created none."""
+    """Review 2 of f55d826a (E-76): the doctor decides nothing new - `stuck` beyond the runner's alarm bound, whatever
+    the time since the last grant, which it only reports with `stuck`."""
     found = checks.check_workvm_queue(
-        checks.StoreFacts(reachable=True, workvm_waiting=waiting, workvm_started_s=started), 900
+        checks.StoreFacts(reachable=True, workvm_waiting=waiting, workvm_granted_s=granted)
     )
     assert (found.result, found.detail, found.value) == expected
 
 
 def test_the_work_vm_queue_check_without_the_store() -> None:
-    found = checks.check_workvm_queue(checks.StoreFacts(), 900)
+    found = checks.check_workvm_queue(checks.StoreFacts())
     assert (found.name, found.result, found.detail, found.value) == ("workvm_queue", "warn", "unknown", None)
 
 

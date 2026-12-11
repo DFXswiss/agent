@@ -523,7 +523,8 @@ the source and the target device.
 Six pull requests, each with its tests, stacked on the contracts of 1. 3, 4 and 5 compute short and room behind one
 function of today's terms (`Capacity.low` and the free RAM) that #626's terms replace once it is merged. The hub's
 switch `AGENT_HUB_CAPACITY_MOVE` stays off until 5 is merged (decided 2026-12-04), so no task moves before subagents
-and test runs can go elsewhere as well.
+and test runs can go elsewhere as well. Amended by [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md)
+decision 4: a task whose work VM start is stuck for 600 s moves also with the switch off.
 
 1. Contracts (hub first): the release request with `cut` and `prompt_event_id`, the item `session.release` with the
    outcomes `releasing`, `cutting` (with `prompt_event_id`) and `busy`, the transition reason `device_short` (the
@@ -638,7 +639,8 @@ docs) keeps every guarantee of this decision. Where it differs from the text abo
 open, it is recorded here; the sections above stay as accepted.
 
 1. **The switch.** Everything is behind the hub's `AGENT_HUB_CAPACITY_MOVE`, which stays off until step 5 (#674) is
-   merged (decided 2026-12-04). The hub sends `capacity_move` to devices only from then on, so a runner never meets a
+   merged (decided 2026-12-04). Amended by ADR-953 decision 4: the move of a task whose work VM start is stuck is
+   asked whatever the switch says, and every hub sends `queue_move`, for which a runner answers release requests. The hub sends `capacity_move` to devices only from then on, so a runner never meets a
    hub that accepts only part of what it sends. Without `capacity_move` no runner changes anything. With the switch
    off the hub asks for no release, holds no prompt back for an open mark and refuses no operation, but it still clears
    an open mark (the job's timeout, the session's end), still holds the prompts of a session `stopping` for the move

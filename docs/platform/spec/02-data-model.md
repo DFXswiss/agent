@@ -181,7 +181,8 @@ stays) and `interruption_ended_at` (its device was back before a move; interrupt
 successor again), `restore_object` (the checkpoint pinned for a successor).
 
 A task that moves off a device short of room (ADR-631, hub migration `0103_task_move_marks`; a mark is set only while
-the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 is merged; with the gate off an open
+the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` - or, whatever the gate says, for a task whose work VM start is stuck
+(ADR-953 decision 4, its audit row `task.queue_wait` `moving` names the request) - off until implementation step 5 is merged; with the gate off an open
 mark is still cleared - by the job's `marks.expire` and at the end of the session, whose carry-over completes the move
 of a session released before - and kept in `session_release`, so switching the gate off strands no mark): on the main
 session the hub asks to release, the mark `release_requested` - `session.release_requested_at` (hub time of the

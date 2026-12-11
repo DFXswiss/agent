@@ -115,9 +115,9 @@
 
 ### WV-07  Order of the VM start queue
 - where: `src/agent_runner/workvm/manager.py` `WorkVms._queued` (1412), `WorkVms._turn` (1646), `WorkVms._obtain` (1281, 1311)
-- names: `agent_runner.workvm.manager:WorkVms._queued`, `agent_runner.workvm.manager:WorkVms._turn`, `agent_runner.workvm.manager:WorkVms.queue`, `agent_runner.workvm.manager:Waiter`, `agent_runner.workvm.manager:WorkVms._held`, `agent_runner.workvm.manager:WorkVms._count_in_admission`, `agent_runner.workvm.manager:WorkVms._blocked`
+- names: `agent_runner.workvm.manager:WorkVms._queued`, `agent_runner.workvm.manager:WorkVms._turn`, `agent_runner.workvm.manager:WorkVms.queue`, `agent_runner.workvm.manager:Waiter`, `agent_runner.workvm.manager:WorkVms._held`, `agent_runner.workvm.manager:WorkVms._count_in_admission`
 - kind: schedule, rank
-- decides: who gets the next free room on this device: FIFO by the place's age, stopped VMs waiting for their own slot do not block, a request too large for the free RAM or disk does not block a smaller one until its start is slow (`SLOW_QUEUE_SECONDS`, ADR-953), and the admission ranks kinds (`agent_runner.admission`, other group).
+- decides: who gets the next free room on this device: FIFO by the place's age, stopped VMs waiting for their own slot do not block, and the admission ranks kinds (`agent_runner.admission`, other group).
 - inputs: the in-memory queue, the admission's tickets, local rows.
 - hub knows today: the outcome as a sample (`hub.device_vm_queue`, `vms_queued`, `memory_queued_mib`); `src/agent_hub/scheduler/load.py` uses it only to pass a device over for new sessions (`Candidate.work_waits`).
 - two devices differ: a request waits on a full device while another has room; the module's own comments record 34 requests waiting with the oldest at 26 minutes. A restart empties the queue.

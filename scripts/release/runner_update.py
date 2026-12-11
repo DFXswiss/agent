@@ -139,6 +139,11 @@ SWITCH_PENDING = ".switch-pending"
 exists every switch is red `switch_unfinished` (exit 3): the store may still carry the old daemon's hub connection, so
 no health check can tell whether the new runner ever connected (runbook, faults)."""
 MIN_FREE_GIB = 5
+QUEUE_MOVES_S = 900
+"""A work VM queue whose oldest request waited longer than the runner's alarm bound still moves while it granted a
+request its VM within this many seconds (`queue_moves`, ADR-953): the runner's default request time-out
+(`agent_runner/config.py` `workvm_queue_seconds`; this script cannot import the runner) - a queue that granted
+nothing within a whole request's wait does not move and stops the release."""
 MAX_DRAIN_S = 1200
 """How long a drain marker holds (`agent_runner/operations/drain.py` `MAX_DRAIN_S`; this script runs before the
 release's own environment exists and cannot import it)."""
@@ -561,6 +566,21 @@ def last_connect(device: Device, release: Path, timeout: float | None = None) ->
     return str(hub.get("last_connect", "never"))
 
 
+def queue_moves(device: Device, fact: dict[str, object]) -> bool:
+    """A failed `workvm_queue` of a queue that still moves (ADR-953): a request has waited longer than the runner's
+    alarm bound, but the queue granted a request its VM (new, pooled or resumed) within `QUEUE_MOVES_S` - normal load,
+    which stops no release. The device reports the facts (`granted_s` of the check's value); the judgement is the
+    release's, not the device's (E-76). Such a check is logged and counted as a warning."""
+    if fact.get("name") != "workvm_queue" or fact.get("detail") != "stuck":
+        return False
+    parts = dict(part.partition("=")[::2] for part in str(fact.get("value") or "").split(","))
+    granted = parts.get("granted_s", "")
+    if not granted.isdigit() or int(granted) > QUEUE_MOVES_S:
+        return False
+    device.system.out(f"release.preflight workvm_queue_busy {fact.get('value')}")
+    return True
+
+
 def preflight(device: Device) -> None:
     started = device.system.clock()
     commit = active(device)
@@ -570,12 +590,14 @@ def preflight(device: Device) -> None:
     if last_connect(device, current) == "never":
         raise Red("hub_never_connected")
     doctor = device.document(current, ["doctor"])
-    results = [str(fact.get("result")) for fact in facts(doctor, "doctor.check")]
-    failed = [str(fact.get("name")) for fact in facts(doctor, "doctor.check") if fact.get("result") == "fail"]
+    checks = facts(doctor, "doctor.check")
+    busy = [fact for fact in checks if fact.get("result") == "fail" and queue_moves(device, fact)]
+    failed = [str(fact.get("name")) for fact in checks if fact.get("result") == "fail" and fact not in busy]
     if failed:
         device.system.out(f"release.preflight doctor_fail={','.join(failed)}")
         raise Red("doctor_failed")
-    device.say("preflight", started, active=commit[:12], doctor_warn=results.count("warn"))
+    warned = sum(1 for fact in checks if fact.get("result") == "warn") + len(busy)
+    device.say("preflight", started, active=commit[:12], doctor_warn=warned)
 
 
 def fetch(device: Device, sha: str) -> None:

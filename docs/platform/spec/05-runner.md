@@ -1095,20 +1095,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   request before it that has no VM yet is a stopped VM whose own slot another VM holds (it could not start now anyway).
   A request that got its VM no longer holds the ones behind it while it boots - its `starting` row already holds its
   slot, RAM and disk (HOT-42: before, work VMs started one after another, 5-6 minutes in the queue with 310 GiB free).
-  A request that looked and found too little RAM or disk for its size (`memory`, `disk`; `WorkVms._blocked`) holds no
-  smaller request behind it back while it has waited at most `SLOW_QUEUE_SECONDS` (60 s, the bound of the alarm
-  `workvm_start_wait`): a smaller request looks past it and starts when it fits (ADR-953: on a 32 GiB platform device
-  one standard request short by 10 to 130 MiB held seven others for up to 21 minutes). A request of its size or larger,
-  and every request behind one that waits for a slot or the CPU, keeps the order (it would only race it for the same
-  room). Once its start is slow it holds every request behind it again, so the room the ending VMs give back goes to it
-  and a large request is not starved.
   Every slot, RAM or place in the queue that becomes free
   (a deletion, a stop, a pool entry dropped, a request leaving) wakes the waiting requests at once; the 2 s poll stays.
   The waiting requests are mirrored in `runner.workvm_wait` (ticket, order, own slot of a stopped VM, since) for the
   status; the mirror is display only. Every grant from the queue - a new VM, a pool entry, a stopped VM started again -
   writes its time to `runner.sync_state` key `workvm_granted` (`records.granted`, best effort), which the doctor's
-  `workvm_queue` reads to tell a busy queue from a stuck one (ADR-953). A request that waits out the queue time-out is
-  the hub's to move (ADR-953 decision 6): the runner answers the release request of a hub that sends `queue_move` or
+  `workvm_queue` reports with `stuck` (`granted_s`) for the runner release's preflight (ADR-953 decision 2). A request
+  that is stuck in the queue is the hub's to move (ADR-953 decision 4): the runner answers the release request of a hub that sends `queue_move` or
   `capacity_move` (`prompts.release.answers`, §6.7) and reports nothing new.
 - **Reconciliation at start** (task `workvm`, before the first pass, and only after the test runs' reconciliation
   `TestRuns.reconcile`, 13 §12.2; both wait while the volume of the slot homes is away, 13 §6.1, HOT-25): the work VMs of the sessions left over from
@@ -1179,9 +1172,8 @@ use it up to 100 %.
   (a stay of §3.3.1, the older-golden fallback of §3.3: then no next attempt follows; `ensure_vm`)
   (`refused`/`started`, at most `REFUSAL_HOLD_S`, 120 s). A new
   request may start only with the RAM the waiting requests ahead of it leave (`ahead_mib`, reason `turn`); with room
-  for all, all start. Within a kind its own queue keeps the order (work VMs FIFO; a request too large for the room
-  lets smaller ones behind it look past it until its start is slow, 60 s, then holds them again - §3.7, ADR-953); CI
-  requests carry a group (organisation, class) and the same rule holds between the groups.
+  for all, all start. Within a kind its own queue keeps the order (work VMs FIFO); CI requests carry a group
+  (organisation, class) and the same rule holds between the groups.
 - **One transaction**: the workgroup VM area and the work VM area take the same lock (`Admission.lock`;
   `Pool.slot_lock` and `WorkVms.slot_lock` are this lock) from the check to the row that holds the capacity. RAM of
   workgroup VMs being started or filled into the pool counts while they start (`Admission.pending`); the warm pool of
@@ -1223,9 +1215,8 @@ use it up to 100 %.
   reason (`runner.vm.placement … code=capacity_exhausted detail=`). A stopped VM of an older golden whose replacement
   was refused for capacity is not restarted against the same refusal (the restart needs the same slot). A waiting work,
   browser, test or CI VM logs why it waits when it begins and every 30 s: `runner.workvm admission_wait ticket= kind=
-  waited_s= reason=` - `queue` (its turn in the FIFO: a request before it has not looked yet, waits for its turn, a
-  slot or the CPU, needs no more than it, or has waited longer than `SLOW_QUEUE_SECONDS`), `slot`, or the admission's last
-  refusal of its kind with its numbers. `agent-runner status` shows per kind the active, the waiting and the longest wait (`status.admission …
+  waited_s= reason=` - `queue` (its turn in the FIFO), `slot`, or the admission's last refusal of its kind with its
+  numbers. `agent-runner status` shows per kind the active, the waiting and the longest wait (`status.admission …
   waited_s=`); the metric `agent_runner_admission_wait_seconds{kind}` and the alert `agent-runner-admission-wait`
   (over two minutes, 08-monitoring.md) watch it. The guest's control service takes about 1.6 cores per active session
   VM (2026-12-02: 213 threads, 12-16 sessions) - together more than every test run; it counts in the measured idle
@@ -2006,7 +1997,9 @@ Until ADR-631 everything of a task stayed on the device of its main session exce
 The hub now also moves a task off a device that works but is short of room while another device has room (03-api.md
 §4.6.2, §4.6.3, §4.6.5). Only while the hub sends `capacity_move` in the device state (it does so behind
 `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged); before that the runner answers
-nothing and sends nothing of this section. The decision is `agent_runner.prompts.release`, reconcile step 62; the
+nothing and sends nothing of this section - except that it answers the release request of a hub that sends
+`queue_move` (every hub from ADR-953 on: it asks only for the move of a task whose work VM start is stuck, decision
+4; nothing else of this section). The decision is `agent_runner.prompts.release`, reconcile step 62; the
 registry of what a move closes is `agent_runner.sessions.moving`.
 
 - **The request.** `release {reason: "device_short", within_s, cut, prompt_event_id?, requested_at}` on a main session

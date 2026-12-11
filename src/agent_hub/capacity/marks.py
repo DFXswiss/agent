@@ -204,7 +204,7 @@ def close(connection: Connection, session_id: UUID | str, now: datetime) -> bool
 
 
 QUEUE_WAIT = "task.queue_wait"
-"""The audit row of a task whose work VM start waited longer than the queue time-out (ADR-953,
+"""The audit row of a task whose work VM start is stuck (waited 600 s, before the runner's time-out of 900 s) (ADR-953,
 `agent_hub.capacity.stuck`); with `outcome` `moving` it names the release request the hub asked for that reason."""
 QUEUE_MARK_SQL = (
     "EXISTS (SELECT 1 FROM hub.audit a WHERE a.session_id = s.id AND a.action = 'task.queue_wait'"

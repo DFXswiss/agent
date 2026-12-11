@@ -166,7 +166,7 @@ def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 
 def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
     """`release` of each main session the hub asks to release (behind the gate; with the gate off only the move of a
-    task whose work VM start waited longer than the queue time-out, ADR-953, `marks.QUEUE_MARK_SQL`), and the main
+    task whose work VM start is stuck, ADR-953, `marks.QUEUE_MARK_SQL`), and the main
     sessions whose prompts the hub holds back for a move (module docstring; with the gate off only one `stopping` for a
     move, `marks.held`)."""
     ids = [item["session_id"] for item in mains]
