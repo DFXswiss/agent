@@ -6,6 +6,7 @@ tool and the other way round. Every body of the vectors is a body the agent tool
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from agent_runner.crypto.keys import ed25519_private
 DOCUMENT: dict[str, Any] = json.loads(
     (Path(__file__).resolve().parents[3] / "contracts" / "vectors" / "vault.json").read_text(encoding="utf-8")
 )
-OPS = {
+OPS: dict[str, Callable[[dict[str, Any]], object]] = {
     "verify_vault_item": lambda a: vault.verify_item(a["record"], b64u_decode(a["author_sig_pk"])),
     "open_vault_item": lambda a: vault.open_item(
         b64u_decode(a["scope_key"]), a["record"], b64u_decode(a["author_sig_pk"])
