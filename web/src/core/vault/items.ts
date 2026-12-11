@@ -53,7 +53,17 @@ export const CRED: VaultScope = 'cred';
 export const VAULT_KINDS: readonly VaultKind[] = KINDS;
 
 /** The tools of a policy (ADR-101 decision 2; `agent_hub.vault.store.TOOLS`). */
-export const TOOLS = ['browser', 'mail', 'web_request', 'ssh', 'totp', 'test_env', 'work_env', 'vm_file'] as const;
+export const TOOLS = [
+  'browser',
+  'mail',
+  'web_request',
+  'ssh',
+  'totp',
+  'test_env',
+  'work_env',
+  'vm_file',
+  'telegram',
+] as const;
 export type VaultTool = (typeof TOOLS)[number];
 /** The tools that reach a work or test VM only under a release of the item for one task (ADR-904 decision 3). */
 export const VM_TOOLS: readonly VaultTool[] = ['test_env', 'work_env', 'vm_file', 'ssh'];
@@ -87,6 +97,8 @@ export const FIELDS: Readonly<
   totp: { required: ['seed'], optional: ['digits', 'period', 'algorithm'] },
   certificate: { required: ['certificate'], optional: ['private_key', 'chain'] },
   secure_note: { required: ['text'], optional: [] },
+  // ADR-904 stage S2b: the owner's Telegram account; the agent tool's sign-in (`vault telegram`) fills it
+  telegram_account: { required: ['api_id', 'api_hash', 'session'], optional: [] },
 };
 /** The fields that are integers, with their bounds; every other field is a text of 1 to `MAX_FIELD` characters. */
 export const NUMBERS: Readonly<Record<string, readonly [number, number]>> = {

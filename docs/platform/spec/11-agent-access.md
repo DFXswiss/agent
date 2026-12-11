@@ -507,7 +507,7 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 `telegram-prompt --session`), `bot_in_use` (ADR-706, `telegram connect` and `telegram unlink`), `claude_account_unreadable`,
 `subscription_duplicate_account` (HOT-39), `ssh_missing`, `terminal_refused` (ADR-544),
 `kas_refused`, `kas_incomplete` (`subscriptions mailbox --from-kas`), `github_app_refused` (ADR-681, `github connect
---app-id`).
+--app-id`), `telegram_refused`, `telegram_unreachable` (ADR-904 S2b, `vault telegram`).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).
 
