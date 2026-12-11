@@ -3633,14 +3633,14 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   names `ssh_agent`. A job that then does not start ends its forwarding at once (`not_started`). When the hub's answer
   says `session_vm_only` (the release asks for a confirmation per session), the keys go only into a work VM of scope
   `session` of the calling session; otherwise the call is `forbidden` with `ssh.SESSION_VM` before the relay starts
-  (the device carries out the hub's answer, rule E-71).
+  (the device carries out the hub's answer, rule E-76).
 - **Serving** (`workvm.sshagent.Forwarding`): each frame of the relay is one agent message of one connection, answered
   by that connection's `ssh.Agent` (identities, signatures, `session-bind@openssh.com` with session IDs of at most
   `ssh.MAX_SESSION_ID` = 128 bytes; every other request `FAILURE`). At most `sshagent.MAX_CHANNELS` (64) connections
   are open at once; a further one is closed at once without asking the hub. Each answer of the hub says how long its
   decision holds (`valid_seconds`, 5 s; without it the key is refused, `decision_missing`); before any message of a
   connection - a new one or an open one - is answered after that time, the device asks the hub again for each key (rule
-  E-71): a refusal drops the key before it signs again, for the rest of the job, no key left ends the forwarding
+  E-76): a refusal drops the key before it signs again, for the rest of the job, no key left ends the forwarding
   (`refused`), a hub out of reach closes that connection and holds: until the hub's `Retry-After` of a `429` or `5xx`
   has passed (`vaultuse.item.Unreachable`), else the transport backoff `sync.backoff.Backoff` (1 s doubling to 30 s,
   ADR-820 section 3.2), new connections and messages that need a fresh decision are closed without asking the hub; an

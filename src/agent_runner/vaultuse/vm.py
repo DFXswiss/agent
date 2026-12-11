@@ -10,7 +10,7 @@ hold it.
 
 For each item the device that starts the job asks the hub for the item for the session and the tool - `work_env` (a
 job's environment), `test_env` (a test run's environment) or `vm_file` (a file in either) - and the hub decides
-(rule E-71): the item's policy, and the owner's release of the item for exactly this task, at most 8 hours, in a
+(rule E-76): the item's policy, and the owner's release of the item for exactly this task, at most 8 hours, in a
 workgroup where the owner is the only writer (reason `vm`, `agent_hub.vault.store.set_vm`), and the kinds a VM tool may
 place (reason `kind`, `store.VM_KINDS`). The device only carries the hub's answer out: the value placed is the field of
 the kind (`VALUE`): an `api_key`'s key, a `login`'s password, a `secure_note`'s text. A refusal stops the job before it
@@ -52,7 +52,7 @@ FILE_TOOL = "vm_file"
 VALUE: Mapping[str, str] = {"api_key": "key", "login": "password", "secure_note": "text"}
 """The field of each kind the hub lets a VM tool use (`store.VM_KINDS`) whose value is placed."""
 ANY_KIND = frozenset(vault_format.KINDS)
-"""The runner decides no kind (rule E-71): the hub refuses another kind for a VM tool (reason `kind`), and a record
+"""The runner decides no kind (rule E-76): the hub refuses another kind for a VM tool (reason `kind`), and a record
 of a kind without a field to place is never placed (`not_found`): it does not open (`item.FIELDS`), or - an SSH key,
 which opens for SSH forwarding (stage S1d) - it has no field in `VALUE`."""
 REMEDY = " The owner releases it with agent-platform vault vm --id <item> --task <task>."

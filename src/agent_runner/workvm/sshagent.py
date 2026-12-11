@@ -12,7 +12,7 @@ other than the ready frame ends the forwarding (`broken`).
 
 **Bounded from inside the VM.** At most `MAX_CHANNELS` connections of a job are open at once and at most
 `MAX_PER_VM` forwardings run in one VM; a further connection is closed at once without asking the hub, a further
-forwarding is refused before the hub is asked (`SshAgents.room`). **The hub decides each use** (rule E-71): each
+forwarding is refused before the hub is asked (`SshAgents.room`). **The hub decides each use** (rule E-76): each
 answer of the hub for the tool `ssh` says how long it stays valid (`valid_seconds`, `ssh.Key.valid_seconds`; without it
 the key is dropped, `decision_missing`). Before any message of a connection - a new one or an open one - is answered
 after that time, the device asks the hub again for each key (`Link.allowed`, audited by the hub as `vault.use`); within
