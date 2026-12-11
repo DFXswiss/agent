@@ -606,9 +606,10 @@ among the newest 100 whose fields do not have GitHub's shape (for example `user:
 whether it is a command, so while it is read, the other commands still apply, but no handled command is forgotten and
 a repository still seeding stays seeding and applies nothing; it clears by itself once 100 newer comments push it out.
 
-**The first start after the deploy of #900** finds a ledger without `orders` (written before #895): the first read of
-the comments of each repository marks every command it returns handled without applying it (`ci.orders_seeded
-commands=<n>`), so the deploy starts no check again. A command posted shortly before that start, whose checks had not
+**The first start after the deploy of #900** finds a ledger without `orders` (written before #895): the first
+successful and complete read of the comments of each repository marks every command it returns handled without
+applying it (`ci.orders_seeded commands=<n>`), so the deploy starts no check again; until then the repository stays
+seeding, also across restarts, and applies no command. A command posted shortly before that start, whose checks had not
 started yet, is not applied either: post it again. GitHub Actions' heavy suites start separately with
 `gh workflow run <workflow>.yml --ref <branch>` (CONTRIBUTING.md, "Heavy test suites").
 

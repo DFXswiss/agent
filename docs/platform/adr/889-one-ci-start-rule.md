@@ -202,8 +202,8 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    (`open-heads.json` of #888) keeps every handled command, by comment ID with its head and names (`orders`), for as
    long as the read of the newest 100 comments returns it - also while its pull request is closed or its head is pushed
    over, because a reopen or a push back makes that head current again; a failed read forgets nothing - and every
-   command not applied yet (`pending`); a ledger without `orders` (written before #895) makes the first read of each
-   repository's comments mark the commands it returns handled without applying them, so the deploy replays none.
+   command not applied yet (`pending`); a ledger without `orders` (written before #895) makes the first successful
+   and complete read of each repository's comments mark the commands it returns handled without applying them, so the deploy replays none.
    A comment the read cannot judge (`ci.order_unjudged`) makes the read incomplete: its other commands apply, but it
    forgets no handled command, and a repository still seeding applies nothing and stays seeding.
    A restarted controller skips every comment the ledger names, so a heavy check that had ended is not

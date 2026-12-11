@@ -1124,8 +1124,9 @@ class Controller:
             return
         self._load_commands(orders, pending)
         if "orders" not in data:
-            # a ledger of a start before #895 knows no handled command: the first read of each repository marks the
-            # commands it returns handled without applying them, so the deploy replays none (`_orders`)
+            # a ledger of a start before #895 knows no handled command: the first successful and complete read of each
+            # repository marks the commands it returns handled without applying them, so the deploy replays none
+            # (`_orders`, `_reconcile`)
             self.seeding = {repository.key for repository in self.config.repositories}
         else:
             # repositories whose first successful and complete read was still due when the last start stopped (Review 2

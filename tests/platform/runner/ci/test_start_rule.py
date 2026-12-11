@@ -545,8 +545,8 @@ def test_a_head_resumed_on_an_unlabelled_draft_reports_a_valid_queued_at(tmp_pat
 @pytest.mark.usefixtures("tick_order")
 def test_a_ledger_without_orders_replays_no_command_after_the_deploy(tmp_path: Path) -> None:
     """Review 2 of #895, finding 7: a ledger written before the handled commands were kept has no `orders`; the first
-    start after the deploy marks the commands of its first read handled without applying them, so `suite` does not
-    start again. A new comment still applies."""
+    start after the deploy marks the commands of its first successful and complete read handled without applying
+    them, so `suite` does not start again. A new comment still applies."""
     control, link, github, _clock, logs, orders = _mixed(tmp_path)
     github.open = [Pull(7, SHA, "develop")]
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
@@ -574,8 +574,9 @@ def test_a_ledger_without_orders_replays_no_command_after_the_deploy(tmp_path: P
 @pytest.mark.usefixtures("tick_order")
 def test_the_seeding_survives_a_restart_before_its_first_read(tmp_path: Path) -> None:
     """Review 2 of #900, D2: the first start after the deploy finds a ledger without `orders`, but its first read of
-    the commands fails; it writes the repository as still seeding. The next start reads the commands and marks them
-    handled without applying them: `suite`, which ran and failed before the deploy, does not start again."""
+    the commands fails; it writes the repository as still seeding. The next start reads the commands successfully and
+    completely and marks them handled without applying them: `suite`, which ran and failed before the deploy, does
+    not start again."""
     control, link, github, _clock, logs, orders = _mixed(tmp_path)
     github.open = [Pull(7, SHA, "develop")]
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
@@ -778,7 +779,8 @@ def test_a_restart_keeps_what_a_command_ordered_and_how_often_a_check_was_stoppe
 @pytest.mark.usefixtures("tick_order")
 def test_a_handled_command_is_forgotten_once_the_read_no_longer_returns_it(tmp_path: Path) -> None:
     """A handled command stays in the ledger while the read of the newest comments returns it - also when its head is
-    no longer the head - and a failed read forgets nothing; once the read no longer returns it, it is forgotten."""
+    no longer the head - and a failed read forgets nothing; once a complete read no longer returns it, it is
+    forgotten."""
     control, _link, github, _clock, _logs, orders = _mixed(tmp_path)
     github.open = [Pull(7, SHA, "develop")]
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
