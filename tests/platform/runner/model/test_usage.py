@@ -256,6 +256,47 @@ def test_the_providers_retry_after_reaches_the_continuation(store_dsn: str) -> N
     run(store_dsn, body)
 
 
+def test_an_answered_request_after_a_refusal_forgets_the_providers_wait(store_dsn: str) -> None:
+    """Review 2 of #903 at db5b3da: a refused request that did not end the turn (a later request of it was answered)
+    must not hold the continuation of a later, unrelated failure; a refusal after the answer is kept again, and a
+    further refusal without an answer keeps the time it noted."""
+
+    async def body(env: Env) -> None:
+        found, reader = await started(env, "subscription")
+        sid = session_id()
+        found.guest.emit(sid, "usage", record(OPUS, status=429, retry_after=3600))
+        found.guest.emit(sid, "usage", record(OPUS, input_tokens=10, output_tokens=5))  # answered: the turn went on
+        await consume(found, reader)
+        assert getattr(found.session_env, retry.PROVIDER_WAITS) == {}
+        found.guest.emit(sid, "usage", record(OPUS, status=429, retry_after=37))
+        found.guest.emit(sid, "usage", record(OPUS, status=529))  # refused again, no answer: the time stays
+        await consume(found, reader)
+        kept = getattr(found.session_env, retry.PROVIDER_WAITS)
+        assert 30 < kept[sid][0] - found.session_env.wall() <= 37
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("status", "wait", "forgotten"),
+    [
+        (200, None, True),
+        (399, None, True),
+        (400, None, False),
+        (529, None, False),
+        (200, 5, False),
+        (None, None, False),
+        (True, None, False),
+        ("200", None, False),
+    ],
+)
+def test_only_an_answered_request_forgets_the_providers_wait(status: object, wait: object, forgotten: bool) -> None:
+    env = SimpleNamespace(wall=lambda: 1000.0)
+    retry.note(env, "s1", 60, 1)
+    retry.answered(env, "s1", status, wait)
+    assert (getattr(env, retry.PROVIDER_WAITS) == {}) is forgotten
+
+
 def test_the_order_of_a_refusal_is_the_held_one_else_the_listed_one() -> None:
     """Review 1 of #903 at 330b9ae: when the gateway holds no order known to this daemon (after a restart until the
     next provisioning), the provider's wait is bound to the session's newest order the device state lists, so a later

@@ -736,3 +736,19 @@ def test_the_providers_wait_counts_for_at_most_the_longest_limit(store_dsn: str)
         assert await row(found, sid) == ("rate_limit", 0, at(T0 + retry.LIMIT_WAIT_S), None)
 
     run(store_dsn, body)
+
+
+def test_a_refusal_the_turn_went_on_after_holds_no_later_failure(store_dsn: str) -> None:
+    """Review 2 of #903 at db5b3da: refused with an hour's `Retry-After`, then answered (the turn went on), then the
+    turn ends on another retryable error: no provider's time holds that continuation. A refusal that is the turn's
+    last request still holds it (`test_the_providers_retry_after_sets_the_wait_and_the_hub_shows_it`)."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        env = found.kit.session_env
+        retry.note(env, sid, 3600, 1)
+        retry.answered(env, sid, 200, None)
+        await failed(found, sid, "overloaded")
+        assert await row(found, sid) == ("overloaded", 0, at(T0 + FIRST), None)
+
+    run(store_dsn, body)

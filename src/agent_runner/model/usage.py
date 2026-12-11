@@ -208,8 +208,10 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     # the hub keeps the limits (ADR-818 section 6): the fact goes to it, and this device marks nothing
     await orders.observed(journal.env, conn, session.id, body, record.ts)
     # the provider's own time for a request it refused: the turn it ends is not continued before it while the session
-    # stays on the access of the order the gateway holds (`model.retry`)
+    # stays on the access of the order the gateway holds (`model.retry`); an answered request after it shows that the
+    # refusal did not end the turn, and its time is forgotten
     retry.note(journal.env, session.id, body.get("retry_after"), _order_of(journal.env, session.id))
+    retry.answered(journal.env, session.id, body.get("status"), body.get("retry_after"))
     if session.model_access == "subscription":
         context = journal.env.context
         stamp = access.provisions(context).stamps.get(session.id) if context is not None else None

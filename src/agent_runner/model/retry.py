@@ -159,6 +159,15 @@ def note(env: Any, session_id: str, wait: object, seq: int | None = None) -> Non
         _provider_waits(env)[session_id] = (env.wall() + min(wait, LIMIT_WAIT_S), seq)
 
 
+def answered(env: Any, session_id: str, status: object, wait: object) -> None:
+    """A later request of the session was answered (an HTTP status below 400 without a `Retry-After`): the refusal
+    `note` kept did not end the turn - the turn went on - so its time is forgotten and never holds the continuation of
+    a later, unrelated failure (review 2 of #903 at db5b3da). A refusal that is the turn's last request keeps it until
+    the turn's end (`observe`)."""
+    if isinstance(status, int) and not isinstance(status, bool) and status < 400 and wait is None:
+        _provider_waits(env).pop(session_id, None)
+
+
 def _provider_waits(env: Any) -> dict[str, tuple[float, int | None]]:
     found = getattr(env, PROVIDER_WAITS, None)
     if not isinstance(found, dict):
