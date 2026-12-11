@@ -1,5 +1,6 @@
--- 20261210235036_retry_wait: The time the platform continues a turn a model error ended, per session (FIX-02 amendment 2026-12-11)
+-- 20261210235036_retry_wait: The time the platform continues a turn a model error ended, per session, and the provider's Retry-After of a 429 observation (FIX-02 amendment 2026-12-11)
 -- requires: 20261210092540_row_history
+-- requires: 20261210100510_access_limits
 --
 -- `hub.session.retry_wait_until`: when the runner continues by itself the turn of this session that a model rate
 -- limit, an overload or a server error ended (the item `session_wait` with `cause: model_retry`; NULL: none is due);

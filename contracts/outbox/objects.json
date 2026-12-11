@@ -4951,12 +4951,43 @@
               "enum": [
                 "401",
                 "403",
-                "429",
                 "402"
               ]
             },
             "at": {
               "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "session_id",
+            "seq",
+            "status",
+            "at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/positive",
+              "description": "seq of the access order (sessions[].access) the request was sent under"
+            },
+            "status": {
+              "type": "string",
+              "const": "429"
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "retry_after": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999999999,
+              "description": "FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more: the provider's Retry-After of this 429 in whole seconds (the guest's usage.retry_after); a wait longer than the hub's streak window marks the access used up until at + retry_after"
             }
           },
           "required": [
@@ -4994,39 +5025,6 @@
             "seq",
             "status",
             "model",
-            "at"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "session_id": {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            "seq": {
-              "$ref": "../common.json#/$defs/positive",
-              "description": "seq of the access order (sessions[].access) the request was sent under"
-            },
-            "status": {
-              "type": "string",
-              "const": "429"
-            },
-            "at": {
-              "$ref": "../common.json#/$defs/time"
-            },
-            "retry_after": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 999999999,
-              "description": "FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more: the provider's Retry-After of this 429 in whole seconds (the guest's usage.retry_after); a wait longer than the hub's streak window marks the access used up until at + retry_after"
-            }
-          },
-          "required": [
-            "session_id",
-            "seq",
-            "status",
-            "retry_after",
             "at"
           ],
           "additionalProperties": false

@@ -12,8 +12,10 @@ ADR-027 section 3 (additive). Decision: `docs/platform/decisions/FIX-02.md`, sec
   a model rate limit, an overload or a server error ended (null: no such continuation is due any more), kept apart from
   the model-quota wait and the GitHub wait; `dfx_choice` is then false. A runner sends it only to a hub with
   `model_fallback.api` 4 or more.
-- `body_access_observation` gains a third form `{session_id, seq, status: "429", retry_after, at}`: the provider's
-  `Retry-After` of that `429` in whole seconds (review 2 of #903). The hub keeps it
+- `body_access_observation`: a `429` has a form of its own, `{session_id, seq, status: "429", retry_after?, at}`
+  (`401`, `403` and `402` keep the form without it), with the optional `retry_after`: the provider's `Retry-After` of
+  that `429` in whole seconds (review 2 of #903). Fixtures: `fixtures/outbox/access_observation/valid/
+  limited-retry-after.json`, and `invalid/retry-after-*.json` (with a `401`, negative, text, null). The hub keeps it
   (`hub.access_observation.retry_after`) and marks the access used up until `at + retry_after` when that is longer
   than its streak window. A runner sends it only to a hub with `model_fallback.api` 4 or more; an older hub
   refuses the field.

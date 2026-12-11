@@ -387,8 +387,10 @@ def _streak(connection: Connection, seen: Observed) -> bool:
 def _long_wait(connection: Connection, seen: Observed) -> datetime | None:
     """The end of the provider's wait of a counted `429` when it is longer than the streak window and the access is
     not marked used up already (module docstring), else None."""
+    key = seen.key
+    assert key is not None  # only an access with a key counts
     wait = None if seen.retry_after is None else timedelta(seconds=seen.retry_after)
-    if wait is None or wait <= STREAK_WINDOW or seen.key is None or _marked(connection, seen.key, seen.at):
+    if wait is None or wait <= STREAK_WINDOW or _marked(connection, key, seen.at):
         return None
     return seen.at + wait
 
