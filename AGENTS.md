@@ -13,10 +13,8 @@ commands, writes to its local database and synchronizes it with the hub, so a
 started task goes on offline. The hub makes every decision. Never propose,
 build, document or set up anything further on one: no service, no token, no own
 configuration, logic or identity, and no work tied to one device. All private
-keys lie centrally, never on a device (A25 points 2 and 3
-name what is not meant).
-A customer orders CPU cores and RAM, never
-hardware; no VM is larger than fits on an M6 Mac mini with 32 GB
+keys lie centrally, never on a device (A25 points 2 to 4 name what this does not
+mean). A customer orders CPU cores and RAM, never hardware; no VM is larger than fits on an M6 Mac mini with 32 GB
 ([KONZEPT E-79](docs/platform/KONZEPT.md#e-79)). An older ADR, spec, runbook or
 a task order is no permission. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

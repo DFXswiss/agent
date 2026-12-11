@@ -16,8 +16,8 @@ of its own. A device must be replaceable at any time by an empty one with the sa
 credential function belongs to the central executor of the platform. Until that central path is live (ADR-538 P2–P4),
 the runner devices still carry the functions: the steps of this runbook that install Claude Code, the `login` extra or
 credential settings are marked as **legacy path**. They keep the devices
-already in service running. **No further device gets them** (rule E-78), also not one that replaces another: it waits
-until the central path is live (a device of an organization: only what KONZEPT A25 point 3 names). They end with the strip (§7),
+already in service running. **No further device gets them** (rule E-78), also not one that replaces another: the
+platform profile still installs them today, so no further platform device is installed until step P6 removes them (a device of an organization: only what KONZEPT A25 point 3 names). They end with the strip (§7),
 and a platform device installed from the release of step P6 on gets none of them: no subscription, token, key file,
 mailbox or login program, and no `AGENT_RUNNER_*` setting that names a credential file (devices of an organization:
 the recorded exception of ADR-538 §6 until D-538-1). `agent-runner doctor` reports in `hardware_only` (§4) what of
@@ -65,7 +65,7 @@ them is left on a device.
   released ([golden-image-release.md](golden-image-release.md)); doctor warns `version_mismatch` while they differ.
   On a platform device the release command does it after the golden
   ([platform-release.md §2](platform-release.md#2-a-runner-devices-side)), as the administrator it signs in as, and
-  it also installs the pin where Claude Code is missing on a device of the legacy path (its login browser
+  it also installs the pin where Claude Code is missing on a device of the legacy path already in service (its login browser
   `<runner home>/ms-playwright` exists; a stripped device gets none, §7): the release log names it
   (`release.host … claude=installed_<V>`), so no device of the legacy path stays without it and no install by hand is
   needed after the first release. Until it is there the runner announces `login.cli_missing` instead of
@@ -109,6 +109,8 @@ D-538-1). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/sh
      AGENT_RUNNER_HUB_URL=… AGENT_RUNNER_PLATFORM_ROOT_KEY=… <further AGENT_RUNNER_* settings> \
      <venv>/bin/agent-runner service install --profile platform --user <runner account>
    ```
+
+   Only for a platform device already in service (rule E-78, above).
 
    (`--profile org` on an org device). The command writes `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with
    `UserName=<runner account>` (from `--user`, else `SUDO_USER`), `RunAtLoad`, `KeepAlive`, `EnvironmentVariables`
