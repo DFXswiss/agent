@@ -3,8 +3,9 @@
 The CI start rule of [ADR-889](../adr/889-one-ci-start-rule.md) and its follow-ups #895 and #900 put new decisions
 into the CI controller (`agent-ci`, a device program of ADR-820 section 1) without an item of this inventory: the
 post-merge reviews of #889 and #895 named them under `REVIEW.md` "A device decides nothing (E-71)". ADR-889 places the
-start rule in the controller for now; every item below has the verdict "moves" and belongs to WP-20, whose central side
-holds the open heads and hands a device single jobs. None of the names below has the shape the guard's scan flags, so
+start rule in the controller for now; every item below has the verdict "moves". ED-01 to ED-04 belong to WP-20, whose
+central side holds the open heads and hands a device single jobs; ED-05, the merge gate's reading of the heavy checks
+(post-merge Review 2 of #895), belongs to WP-29 with the other items of `merge.py`. None of the names below has the shape the guard's scan flags, so
 no allow-list of `tests/platform/runner_decisions/` changes. Line numbers refer to `develop` bc19cef with the change
 of the pull request that added this file.
 
@@ -14,6 +15,7 @@ of the pull request that added this file.
 `src/agent_runner/ci/definition.py` | ED-02
 `src/agent_runner/ci/github.py` | ED-03
 `src/agent_runner/ci/area.py` | ED-04
+`src/agent_runner/github/merge.py` | ED-05
 
 ## Items
 
@@ -44,10 +46,10 @@ of the pull request that added this file.
 - risk: high
 
 ### ED-03  The controller decides which comments start checks, who may give them and which are applied again after a restart
-- where: `src/agent_runner/ci/github.py` `COMMAND` (149), `WRITE` (152), `ORDER_PAGE` (147), `order_of` (219), `AppGitHub.orders` (667); `src/agent_runner/ci/controller.py` `ORDERS_SEEN_MAX` (311), `Controller._load_commands` (1165), `Controller._orders` (1398), `Controller._reconcile` (1448), `Controller._forget` (1469), `Controller._seed` (1476), `Controller._take_orders` (1490)
+- where: `src/agent_runner/ci/github.py` `COMMAND` (149), `WRITE` (152), `ORDER_PAGE` (147), `order_of` (219), `AppGitHub.orders` (667); `src/agent_runner/ci/controller.py` `ORDERS_SEEN_MAX` (311), `Controller.seen` (958), `Controller.dropped` (961), `Controller.handled` (972), `Controller.pending` (976), `Controller._load_commands` (1165), `Controller._orders` (1398), `Controller._reconcile` (1448), `Controller._forget` (1469), `Controller._seed` (1476), `Controller._take_orders` (1490)
 - names: `agent_runner.ci.github:order_of`, `agent_runner.ci.github:AppGitHub.orders`, `agent_runner.ci.controller:Controller._orders`, `agent_runner.ci.controller:Controller._reconcile`, `agent_runner.ci.controller:Controller._forget`, `agent_runner.ci.controller:Controller._seed`
 - kind: admit, policy-check, local-state, threshold
-- decides: that a line `/agent-ci run <head sha> [<check> ...]` among the newest 100 comments of the repository starts checks, only from a person's account (`user.type` `User`) whose collaborator permission is `admin`, `maintain` or `write` (the set of the A38 guard's `collaborator_has_write`); that a command for another head waits until that head is current; that the ledger keeps every handled command while the read still returns it, forgets it once a complete read no longer does, and that the first complete read after a ledger without `orders` marks every command handled without applying it (seeding); and that at most 10 000 handled commands are remembered.
+- decides: that a line `/agent-ci run <head sha> [<check> ...]` among the newest 100 comments of the repository starts checks, only from a person's account (`user.type` `User`) whose collaborator permission is `admin`, `maintain` or `write` (the set of the A38 guard's `collaborator_has_write`); that a command for another head waits until that head is current (`dropped`: logged once, read again every poll); that a command is applied once (`seen` in memory, `handled` in the ledger, `pending` until its checks are added, all read back by `_load_commands`); that the ledger keeps every handled command while the read still returns it, forgets it once a complete read no longer does, and that the first complete read after a ledger without `orders` marks every command handled without applying it (seeding); and that at most 10 000 handled commands are remembered.
 - inputs: GitHub's comments and collaborator permissions, the open pull requests, the controller's ledger on the device.
 - hub knows today: nothing of the commands; a heavy check that ran shows only as its audit rows.
 - two devices differ: two controllers, or one before and after a restart with another ledger, apply the same comment a different number of times, so a heavy check runs twice or not at all; the permission is read by each device at its own time.
@@ -68,3 +70,16 @@ of the pull request that added this file.
 - why: the open heads and their checks are state the hub holds in WP-20; a device that restarts asks for its jobs instead of rebuilding the decision from a local file.
 - adr538: none
 - risk: medium
+
+### ED-05  The merge gate decides from the statuses on the head which heavy checks are required
+- where: `src/agent_runner/github/merge.py` `ran_of` (383), `failed_earlier` (513), `_decide` (318-322)
+- names: `agent_runner.github.merge:ran_of`, `agent_runner.github.merge:failed_earlier`
+- kind: admit, policy-check
+- decides: that a heavy check of the base's definition is required for the merge only when the app posted a status of it for the head under the current digest (`ran_of`), or when its newest result under an earlier digest is `failure` (`failed_earlier`: a changed definition does not make the head pass, so it stays required until it passes under the current one); a later `pending` or `error` (queued, superseded, stopped, cancelled) is no result and neither hides nor is that failure.
+- inputs: the head's commit statuses and check runs of the app, the base's `.agent/ci.json` and its digest.
+- hub knows today: nothing of it; it is part of the device's merge gate (GA-48).
+- two devices differ: a device of another version, or one that reads the statuses before an earlier failure is posted, requires other heavy checks and merges a head another device refuses.
+- verdict: moves
+- why: which checks a merge requires is the merge criterion the hub holds with WP-29 (GA-47, GA-48); the device reads the statuses and reports them.
+- adr538: none
+- risk: high
