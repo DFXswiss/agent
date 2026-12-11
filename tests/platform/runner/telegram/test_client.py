@@ -638,7 +638,7 @@ def test_only_the_bot_api_records_of_httpx_are_dropped(caplog: pytest.LogCapture
     before = list(logging.getLogger("httpcore").filters)
     call(Telegram(ok(BOT)), get_me)
     assert logging.getLogger("httpcore").filters == before
-    assert all(type(found).__module__ != client_module.__name__ for found in before)
+    assert all(getattr(found, "__module__", None) != client_module.__name__ for found in before)
     logging.getLogger("httpx").info("HTTP Request: GET https://example.org/other")
     logging.getLogger("httpx").info("a record that names %s", TOKEN)
     assert "https://example.org/other" in caplog.text
