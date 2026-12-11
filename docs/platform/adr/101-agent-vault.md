@@ -79,7 +79,8 @@ only the owner can open. Stage S1a builds the foundation; nothing of it uses an 
   task of those workgroups) and the tools (or every tool of `browser`, `mail`, `web_request`, `ssh`, `totp`,
   `test_env`, `work_env`). A workgroup's item is usable in its workgroup by default, every other item nowhere until
   its policy names workgroups. A personal item is released only to workgroups of a private organization in which its
-  owner is the only member with write access, never to a workgroup of a team organization, and serves only the
+  owner is the only member with write access and that has no active write release to support (ADR-096, which makes
+  the support people writers), never to a workgroup of a team organization, and serves only the
   owner's own tasks there - the release of a personal capability of rule E-72 point 1B as ADR-904 decision 13 decides
   it (`agent_hub.vault.store.owner_only`, `403 forbidden` at the release).
   The hub decides every use (`POST /v1/device/vault/items/{id}/use`, rule E-71, right `device:session`). Which device
@@ -91,7 +92,7 @@ only the owner can open. Stage S1a builds the foundation; nothing of it uses an 
   is asked for the session's task; the device gets the sealed record only when it holds the collection's key
   (otherwise the item is not found) and nothing refuses it (`revoked`, `expired`, `workgroup`, `task`, `tool`,
   `owner`), with the reason visible. For a personal item the hub checks decision 13 again at each use (`owner`): a
-  further writer added to the workgroup after the release ends its use there. Working modes are not part of the
+  further writer added to the workgroup after the release, or a write release to support, ends its use there. Working modes are not part of the
   policy (ADR-904 decision 11 (a): no new mode).
 - **Audit and revocation (decision 6).** `vault.put`, `vault.policy`, `vault.revoke` and `vault.use` (with the tool,
   the task, the session and, for a refusal, its reason) carry no content. A revocation is a mark that takes effect at once for
@@ -101,7 +102,9 @@ only the owner can open. Stage S1a builds the foundation; nothing of it uses an 
   §8.4): fields only from stdin, never printed; `list` opens and checks every item and shows name, purpose, tags and
   metadata. No step asks for a confirmation; every confirmation of ADR-904 stays an optional setting of the owner
   (rule E-11). After a rotation of the owner's `CK` the agent tool seals every personal item again under the new
-  epoch (`credentials rotate`, `vault.reseal_personal`, `vault_resealed`); the hub takes it as `version + 1`.
+  epoch (`credentials rotate`, `vault.reseal_personal`, `vault_resealed`); the hub takes it as `version + 1`. A
+  personal item a replaced agent of the owner wrote is re-signed by the actor in the same step, also under the
+  newest epoch (ADR-082 §9.14, "never orphan"); `vault list` names it `author_not_writer` with the repair.
 
 Not built in S1a (later pull requests of ADR-904 stage S1): the use without seeing (web requests, browser sign-in,
 mailbox, one-time codes), the masked environment of test and work VMs and the per-item plain value (decisions 2 and 3,

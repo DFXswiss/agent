@@ -21,10 +21,11 @@ workgroup's item is usable in its workgroup, every other item nowhere until its 
 
 **Policy** (`set_policy`, ADR-101 decision 4): `wgs` the workgroups whose tasks may use the item, `tasks` the tasks
 (None: every task of those workgroups) and `tools` the tools (None: every tool of `TOOLS`). A personal item is released
-only to workgroups of a private organization in which its owner is the only member with write access now (`403
-forbidden`; `owner_only`, ADR-904 decision 13, E-72 point 1B): never to a workgroup of a team organization; a
-workgroup's item only to its workgroup and an organization's item only to the organization's workgroups
-(`request_invalid`); a named task must belong to a named workgroup (`request_invalid`).
+only to workgroups of a private organization in which its owner is the only member with write access now and that
+has no active write release to support (ADR-096) (`403 forbidden`; `owner_only`, ADR-904 decision 13, E-72 point
+1B): never to a workgroup of a team organization; a workgroup's item only to its workgroup and an organization's item
+only to the organization's workgroups (`request_invalid`); a named task must belong to a named workgroup
+(`request_invalid`).
 
 **Revocation** (`revoke`): a mark, never a delete (E-66); from then on no device gets the record and no write is taken.
 
@@ -407,10 +408,16 @@ def _insert(
 
 
 def owner_only(connection: Connection, wg: UUID | str, owner: UUID) -> bool:
-    """ADR-904 decision 13: the workgroup belongs to a private organization and its owner is the only member with write
-    access there now (an unknown workgroup never)."""
+    """ADR-904 decision 13: the workgroup belongs to a private organization and its owner is the only one with write
+    access there now (an unknown workgroup never): no other member writes, and no active write release to support
+    (ADR-096, `hub.support_release` with `write`, which gives the support people `wg:write`) exists."""
     org = rights.wg_org(connection, wg)
     if org is None or not is_private(connection, org):
+        return False
+    released = connection.execute(
+        "SELECT 1 FROM hub.support_release WHERE wg_id = %s AND access = 'write'", (wg,)
+    ).fetchone()
+    if released is not None:
         return False
     writers = connection.execute(
         "SELECT a.user_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"

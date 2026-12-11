@@ -495,6 +495,21 @@ def test_a_personal_item_serves_only_where_its_owner_is_the_only_writer(desk: De
     assert _policy(writer, personal, [own.wg, second]).status_code == 200
     session = _placed(desk, own.wg, writer, own.device)[1]
     assert _use(desk, own.device, personal, session).status_code == 200
+    # an active write release of the workgroup to support (ADR-096) makes the support people writers too: refused at
+    # the release and at each use while it lasts; a read release does not count
+    for access, allowed in (("write", False), ("read", True)):
+        desk.fleet.execute(
+            "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+            " VALUES (%s, %s, %s, 0, now())",
+            own.wg,
+            draft.id,
+            access,
+        )
+        released = _use(desk, own.device, personal, session)
+        assert (released.status_code == 200) is allowed, released.text
+        assert (_policy(writer, personal, [own.wg, second]).status_code == 200) is allowed
+        desk.fleet.execute("DELETE FROM hub.support_release WHERE wg_id = %s", own.wg)
+    assert _use(desk, own.device, personal, session).status_code == 200
     # another writer joins the default workgroup after the release: the hub refuses the next use there and a new
     # release to it, while the workgroup the owner still writes alone keeps serving
     desk.world.join(draft, reader)
@@ -504,4 +519,4 @@ def test_a_personal_item_serves_only_where_its_owner_is_the_only_writer(desk: De
     assert _use(desk, own.device, personal, _placed(desk, second, writer, own.device)[1]).status_code == 200
     assert _policy(writer, personal, [second]).status_code == 200
     denied = desk.world.rows("SELECT detail FROM hub.audit WHERE action = 'vault.use' AND result = 'denied'")
-    assert denied == [({"tool": "web_request", "reason": "owner"},)]
+    assert denied == [({"tool": "web_request", "reason": "owner"},)] * 2

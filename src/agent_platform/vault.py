@@ -24,7 +24,9 @@ plain value into its output, a log or an error (ADR-101 decision 5).
   decision 13, E-72 point 1B; the hub refuses others and checks it again at each use).
 
 After a rotation of the user's `CK` (`credentials rotate`, `credkey.FURTHER`) `reseal_personal` seals every personal
-item again under the new epoch (`vault_resealed`, `vault_rewrap_error`).
+item again under the new epoch (`vault_resealed`, `vault_rewrap_error`), and re-signs every personal item a replaced
+agent of the user wrote (`resign.Resigner`, ADR-082 section 9.14, "never orphan"); `vault list` names such an item
+`author_not_writer` with the repair in `next`.
 
 No command asks for a confirmation (E-11).
 """
@@ -46,6 +48,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import seal_epoch
+from agent_platform.resign import Resigner
 from agent_runner.crypto import vault as vault_format
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
@@ -184,10 +187,17 @@ def _opening_key(account: Account, found: Collection, epoch: int) -> bytes | Non
     return account.keys(found.org).get((found.scope, found.scope_id, epoch))
 
 
-def _author_key(account: Account, found: Collection, author: object) -> bytes:
-    """The key of a writer of the collection (module docstring), `author_not_writer` otherwise."""
+def _author_key(
+    account: Account, found: Collection, header: Mapping[str, Any], resigner: Resigner | None = None
+) -> bytes:
+    """The key of a writer of the collection (module docstring); for a personal item with `resigner` also of a
+    replaced agent of the user within its history (`agent_platform.resign`, ADR-082 section 9.14); `author_not_writer`
+    otherwise."""
+    author = header.get("author")
     if found.org is None:
         key = author_key(account, author)
+        if key is None and resigner is not None:
+            key = resigner.key(author, header.get("ts"), header.get("epoch"))
     else:
         state = account.org_log(found.org).state
         principal = state.principals.get(author) if isinstance(author, str) else None
@@ -207,8 +217,11 @@ def _from_meta(meta: Mapping[str, Any]) -> Collection:
     return Collection(str(meta.get("scope")), str(meta.get("scope_id")), None if org is None else str(org))
 
 
-def open_item(account: Account, meta: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The checked header and body of an item of the hub's answer (module docstring), `Unverifiable` otherwise."""
+def open_item(
+    account: Account, meta: Mapping[str, Any], resigner: Resigner | None = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The checked header and body of an item of the hub's answer (module docstring), `Unverifiable` otherwise. Only
+    the re-seal after a rotation (`reseal_personal`) passes `resigner`."""
     record = meta.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     found = _from_meta(meta)
@@ -220,7 +233,7 @@ def open_item(account: Account, meta: Mapping[str, Any]) -> tuple[dict[str, Any]
         or (found.scope == CRED and found.scope_id != account.user_id)
     ):
         raise Unverifiable("header_invalid")
-    key = _author_key(account, found, header.get("author"))
+    key = _author_key(account, found, header, resigner)
     try:
         checked = vault_format.verify_item(record, key)
         scope_key = _opening_key(account, found, int(str(checked["epoch"])))
@@ -313,7 +326,7 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return {**stored, "kind": args.kind, "name": args.name, "scope": found.scope, "scope_id": found.scope_id}
 
 
-def _entry(account: Account, meta: dict[str, Any]) -> dict[str, Any]:
+def _entry(account: Account, meta: dict[str, Any], resigner: Resigner) -> dict[str, Any]:
     entry = {
         key: meta.get(key)
         for key in ("id", "kind", "version", "scope", "scope_id", "expires_at", "revoked_at", "policy")
@@ -321,7 +334,9 @@ def _entry(account: Account, meta: dict[str, Any]) -> dict[str, Any]:
     try:
         _header, body = open_item(account, meta)
     except Unverifiable as error:
-        return {**entry, "status": "unverifiable", "code": error.code}
+        personal = meta.get("scope") == CRED and error.code == "author_not_writer"
+        hint = resigner.hint(meta.get("record")) if personal else {}
+        return {**entry, "status": "unverifiable", "code": error.code, **hint}
     shown = {"name": body["name"], "purpose": body.get("purpose"), "tags": body.get("tags", [])}
     body.clear()
     return {**entry, "status": "verified", **shown}
@@ -331,7 +346,9 @@ def list_items(account: Account, args: Any, _context: Context) -> dict[str, Any]
     found = collection(account, args)
     query = urlencode({"scope": found.scope, "scope_id": found.scope_id})
     items = [_meta(item) for item in rows_of(account.call("GET", f"/v1/vault/items?{query}"), "items")]
-    return {"scope": found.scope, "scope_id": found.scope_id, "items": [_entry(account, item) for item in items]}
+    resigner = Resigner(account)  # reads the logs only for a personal item a former author wrote
+    entries = [_entry(account, item, resigner) for item in items]
+    return {"scope": found.scope, "scope_id": found.scope_id, "items": entries}
 
 
 def rotate(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -357,12 +374,30 @@ def rotate(account: Account, args: Any, context: Context) -> dict[str, Any]:
     raise PlatformError("hub_refused", hub_error="version_conflict")
 
 
-def reseal_personal(account: Account, _resigner: object) -> int:
+def _resealable(
+    account: Account, meta: Mapping[str, Any], resigner: Resigner | None
+) -> tuple[dict[str, Any], dict[str, Any], bool] | None:
+    """The header and body of a personal item and whether it opens only through `resigner` (a replaced agent of the
+    user wrote it, ADR-082 section 9.14); None for one that does not open."""
+    try:
+        return (*open_item(account, meta), False)
+    except Unverifiable as error:
+        if resigner is None or error.code != "author_not_writer":
+            return None
+    try:
+        return (*open_item(account, meta, resigner), True)
+    except Unverifiable:
+        return None
+
+
+def reseal_personal(account: Account, resigner: Resigner | None) -> int:
     """After a rotation of `CK` (`credkey.FURTHER`): every personal item that is not revoked and is sealed under an
-    older epoch than the user's newest `CK` is sealed again by the actor under it, as version + 1 with the same ID,
-    kind, body and expiry; the count. An item that does not open is left as it is (`vault list` names it), and so is
-    one a concurrent write changed (`version_conflict`/`epoch_stale`: the next run sees it again); another refusal of
-    the hub fails the step, which runs again - raised once every other item was tried."""
+    older epoch than the user's newest `CK` - or that opens only through `resigner` because a replaced agent of the
+    user wrote it, also under the newest epoch (ADR-082 section 9.14, "never orphan") - is sealed again by the actor
+    under the newest `CK`, as version + 1 with the same ID, kind, body and expiry; the count. An item that does not
+    open is left as it is (`vault list` names it), and so is one a concurrent write changed
+    (`version_conflict`/`epoch_stale`: the next run sees it again); another refusal of the hub fails the step, which
+    runs again - raised once every other item was tried."""
     epoch, _key = account.cred_key()
     query = urlencode({"scope": CRED, "scope_id": account.user_id})
     done = 0
@@ -370,11 +405,11 @@ def reseal_personal(account: Account, _resigner: object) -> int:
     for meta in [_meta(item) for item in rows_of(account.call("GET", f"/v1/vault/items?{query}"), "items")]:
         if meta.get("revoked_at") is not None:
             continue
-        try:
-            header, body = open_item(account, meta)
-        except Unverifiable:
+        found = _resealable(account, meta, resigner)
+        if found is None:
             continue
-        if header["epoch"] == epoch:
+        header, body, resigned = found
+        if header["epoch"] == epoch and not resigned:
             body.clear()
             continue
         item = (str(header["id"]), str(header["kind"]))

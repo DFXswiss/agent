@@ -14,6 +14,7 @@ import pytest
 from agent_platform import vault
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
+from agent_platform.resign import REPAIR, Resigner
 from agent_platform.state import Home
 from agent_runner.crypto import vault as vault_format
 from agent_runner.crypto.encoding import body_json, parse_json
@@ -355,6 +356,43 @@ def test_a_rotation_of_the_credential_key_seals_the_personal_items_again(
         account_now.close()
     code, again = tool.run("credentials", "rotate", "--force")
     assert (code, again["vault_rewrap_error"]) == (0, "forbidden")
+
+
+def test_a_rotation_re_signs_the_personal_items_of_a_replaced_agent(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-082 section 9.14 ("never orphan"): a personal item a replaced agent of the user wrote opens only through the
+    re-signer (`resign.Resigner`, the stub stands for the replaced agent's key); `vault list` names the repair, the
+    rotation re-seals it under the new epoch, and the re-seal re-signs one already under the newest epoch as well. An
+    item whose author the re-signer does not know is left."""
+    replaced, stranger = Identity.generate(), Identity.generate()
+    agent = uuid7()
+    monkeypatch.setattr(
+        Resigner, "key", lambda _self, author, _ts, _epoch: replaced.sig_public() if author == agent else None
+    )
+    body = {"name": "old agent", "fields": {"key": "k"}}
+    ck = account.cred_keys[1]
+    older = seeded(hub, account, "cred", account.id, body, key=ck, author=agent, signer=replaced)
+    unknown = seeded(hub, account, "cred", account.id, body, key=ck, author=uuid7(), signer=stranger)
+    listed = {entry["id"]: entry for entry in tool.run("vault", "list")[1]["items"]}
+    assert (listed[older]["code"], listed[older]["next"]) == ("author_not_writer", REPAIR)
+    assert (listed[unknown]["code"], "next" in listed[unknown]) == ("author_not_writer", False)
+    code, rotated = tool.run("credentials", "rotate", "--force")
+    assert (code, rotated["vault_resealed"]) == (0, 1), rotated
+    header = state_of(hub).items[older]["record"]["header"]
+    assert (header["author"], header["epoch"], header["version"]) == (account.id, 2, 2)
+    assert opened(hub, account, older) == body
+    assert state_of(hub).items[unknown]["version"] == 1
+    # an item the replaced agent wrote under the newest epoch is re-signed too
+    ck2 = _self_wrapped(hub, account, 2)
+    newest = seeded(hub, account, "cred", account.id, body, key=ck2, author=agent, signer=replaced, epoch=2)
+    account_now = Account.open(Home.from_env(tool.env))
+    try:
+        assert vault.reseal_personal(account_now, Resigner(account_now)) == 1
+        assert vault.reseal_personal(account_now, None) == 0
+    finally:
+        account_now.close()
+    assert state_of(hub).items[newest]["record"]["header"]["author"] == account.id
 
 
 @pytest.mark.parametrize("kind", vault.KINDS)
