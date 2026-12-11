@@ -324,6 +324,11 @@
     "body": "This kind of entry is not allowed for this author or place.",
     "action": "If it happens again, contact support with the error code."
   },
+  "label_forbidden": {
+    "title": "The label ci is set only after Review 1",
+    "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 comment names its current head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
+    "action": "Leave ci out of the labels; a person sets it on GitHub when needed."
+  },
   "last_admin": {
     "title": "Last administrator",
     "body": "The organization needs at least one administrator.",

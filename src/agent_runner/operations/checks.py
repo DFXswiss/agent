@@ -15,7 +15,10 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    names at least one of `state`, `title`, `body`, `labels`, and `state_reason` only together with a fitting
    `state` (`reopened` with `open`, `completed`/`not_planned` with `closed`; `params_invalid`; the contract leaves
    this to the runner, KOR-25); `github.update_pull_request` names at least one of `title`, `body`, `draft`,
-   `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.get_job_logs` names
+   `labels` (`params_invalid`, HOT-30; it has no field that merges, closes or approves); `github.create_issue` names no
+   label `ci` in any case or with surrounding whitespace (`label_forbidden`, ADR-983: a new issue has no Review 1; the
+   other types that set labels are judged by their pre-check, which reads the target and its Review 1 at GitHub,
+   `text_gate.labelled`); `github.get_job_logs` names
    exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); `loki.query`: the rules between the
    fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-775 section 4); `web.request`:
    the address and the rules between its fields (`vaultuse.web.check`, `params_invalid` with pointers, ADR-904 S1b);
@@ -52,6 +55,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.dfxdebug import dto
+from agent_runner.github import label_ci, label_guard
 from agent_runner.loki import window
 from agent_runner.model.catalog import ACCESS_KINDS
 from agent_runner.model.selection import Catalog
@@ -743,7 +747,13 @@ def _job_logs_check(params: Mapping[str, Any]) -> None:
         )
 
 
+def _create_issue_check(params: Mapping[str, Any]) -> None:
+    """`github.create_issue` never carries the label `ci` (`label_forbidden`, ADR-983): a new issue has no Review 1."""
+    label_ci.check(label_ci.Facts(requested=label_guard.has_ci(params.get("labels")), present=False, review1=False))
+
+
 BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
+    "github.create_issue": _create_issue_check,
     "github.update_issue": _update_check,
     "github.update_pull_request": _pull_update_check,
     "github.get_job_logs": _job_logs_check,

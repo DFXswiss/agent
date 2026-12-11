@@ -2116,8 +2116,8 @@
           "type": "array",
           "items": {
             "type": "string",
-            "description": "label name: no comma (GitHub joins the filter with commas), no control character",
-            "pattern": "^[^,\u0000-\u001f]{1,100}$"
+            "description": "label name: no comma (GitHub joins the filter with commas), no control character, and never the label ci in any case or with surrounding whitespace (ADR-983: a new issue has no Review 1, so no agent puts ci on it; the runner's checks and the hub refuse it with label_forbidden)",
+            "pattern": "^(?!\\s*[cC][iI]\\s*$)[^,\u0000-\u001f]{1,100}$"
           },
           "minItems": 0,
           "maxItems": 20
@@ -2177,7 +2177,7 @@
           },
           "minItems": 0,
           "maxItems": 20,
-          "description": "replaces every label of the issue"
+          "description": "replaces every label of the issue; the label ci (any case, trimmed) only while the issue carries it already, since an issue has no Review 1 (ADR-983: the runner's pre-check and the hub refuse it otherwise with label_forbidden; a schema cannot see the issue, so it allows the name)"
         },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
@@ -2222,7 +2222,7 @@
           },
           "minItems": 0,
           "maxItems": 20,
-          "description": "replaces every label of the pull request"
+          "description": "replaces every label of the pull request; the label ci (any case, trimmed) only while the pull request carries it already or a defect-free Review 1 comment names its current head (ADR-983: the runner's pre-check and the hub refuse it otherwise with label_forbidden; a schema cannot see the pull request, so it allows the name)"
         },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",

@@ -6,7 +6,10 @@ pointers): `item` (the item's ID), `url` (`https`, a host name or IPv4 address, 
 (`GET` by default, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`; no `body` with `GET` or `HEAD`), `place` (`header`,
 `query` or `basic`: a choice among the places the item's owner named), `headers` (at most `MAX_HEADERS` further
 headers; no hop-by-hop, framing or `Accept-Encoding` header, each name once), `body` (text, at most `MAX_REQUEST_BODY`
-characters) and `timeout_seconds` (1 to `MAX_TIMEOUT`, default `DEFAULT_TIMEOUT`).
+characters) and `timeout_seconds` (1 to `MAX_TIMEOUT`, default `DEFAULT_TIMEOUT`). A request that would put the
+label `ci` on an issue or pull request - GitHub's label requests and GraphQL mutations, on any host
+(`label_guard.outgoing_text`) - is `label_forbidden` (ADR-983): a web request never carries the check of a
+defect-free Review 1, so it never adds `ci`.
 
 **Placement** (`prepare`, with the opened item): the owner of the item fixes where its secret goes; the session never
 names a header or parameter for it and may at most choose among the places the owner named (`PLACE_ITEM` otherwise).
@@ -68,6 +71,7 @@ from urllib.parse import parse_qsl, quote, quote_plus, urlsplit
 
 import httpx
 
+from agent_runner.github import label_guard
 from agent_runner.httpshare import tls_context
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse.item import Opened
@@ -225,6 +229,12 @@ def check(params: Mapping[str, Any]) -> None:
         bad.append(_pointer("headers"))
     if bad:
         raise CheckFailed("params_invalid", pointers=bad, message="The parameters of the web request do not fit.")
+    found = target(params["url"])
+    assert found is not None  # refused above otherwise
+    method, path = str(params.get("method", "GET")), found.path.partition("?")[0]
+    refused = label_guard.outgoing_text(method, path, str(params.get("body", "")))
+    if refused is not None:  # ADR-983: no label `ci` through a web request, to any host (GitHub and the like)
+        raise CheckFailed("label_forbidden", pointers=[_pointer("body")], message=refused)
 
 
 def headers_valid(value: object) -> bool:

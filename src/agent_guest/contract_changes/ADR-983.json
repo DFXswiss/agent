@@ -1,0 +1,6 @@
+{
+  "summary": "The operation error code label_forbidden, with which the runner and the hub refuse an operation that would add the label ci to a pull request or issue without a defect-free Review 1 of the pull request's current head (ADR-983); the guest itself never writes it.",
+  "parts": [
+    "contracts/common.json#/$defs/operation_error_code"
+  ]
+}

@@ -8,7 +8,10 @@ rights profile, approving is no operation at all.
    id and its draft state.
 2. `title` or `body` given: `PATCH /repos/{r}/pulls/{n}` with exactly those fields.
 3. `labels` given: `PATCH /repos/{r}/issues/{n} {labels}` (GitHub keeps a pull request's labels on its issue; the list
-   replaces every label, `[]` removes them all).
+   replaces every label, `[]` removes them all). A list that names `ci` is sent only when the pull request read in
+   step 1 carries `ci` already or the pre-check found a defect-free Review 1 of exactly the head it carries now
+   (`label_ci.executed`, ADR-983, judged right after step 1); otherwise `label_forbidden` before anything is written,
+   and the client refuses such a write without that check (`label_guard`).
 4. `draft` given and different from the current state: GraphQL `convertPullRequestToDraft` (`true`) or
    `markPullRequestReadyForReview` (`false`) with the node id (`client.graphql`; the REST API cannot change it). The
    same state sends nothing. A GraphQL refusal is `upstream_error`, one of type `NOT_FOUND` `not_found`.
@@ -21,9 +24,10 @@ An answer that does not fit the result contract is `upstream_error` (`ops.execut
 from __future__ import annotations
 
 import re
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
-from agent_runner.github import ops
+from agent_runner.github import label_ci, label_guard, ops
 from agent_runner.github.client import GitHubClient
 from agent_runner.github.issues import label_names
 from agent_runner.github.pulls import MAX_TITLE, cut
@@ -59,11 +63,14 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     repo, number = str(params["repo"]), int(params["number"])
     path = f"/repos/{repo}/pulls/{number}"
     current = ops.obj((await client.request("GET", path)).data)
+    allow = label_ci.executed(params, ctx.data, current, pull=True)  # ADR-983, on the pull request as read just now
     texts = {name: params[name] for name in TEXT_FIELDS if name in params}
     if texts:
         await client.request("PATCH", path, body=texts)
     if "labels" in params:
-        await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": list(params["labels"])})
+        guard: AbstractContextManager[None] = label_guard.allowed(repo, number) if allow else nullcontext()
+        with guard:
+            await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": list(params["labels"])})
     if "draft" in params and bool(params["draft"]) != ops.flag(current.get("draft")):
         node = ops.text(current.get("node_id"), NODE_ID_RE)
         await client.graphql(TO_DRAFT if params["draft"] else TO_READY, {"id": node})

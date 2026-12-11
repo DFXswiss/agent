@@ -27,6 +27,11 @@ Before all of this, and for every type of `TEXT_FIELDS` (also issues and commit 
 text that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI (ADR-657), with
 the pointer of the parameter and the place in the text; the GitHub client refuses such a text once more for every
 write request (`client.TextRefused`).
+
+After all of this, for every type that sets labels (`label_ci.LABEL_TYPES`: `github.update_pull_request`,
+`github.create_issue`, `github.update_issue`), `labelled` refuses labels that would add `ci` without a defect-free
+Review 1 of the pull request's current head (`label_forbidden`, ADR-983) and puts the facts it read into the pre-check
+data.
 """
 
 from __future__ import annotations
@@ -34,7 +39,7 @@ from __future__ import annotations
 import base64
 import binascii
 
-from agent_runner.github import identity, ops, precheck, text_rules, vendor_names
+from agent_runner.github import identity, label_ci, label_guard, ops, precheck, text_rules, vendor_names
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 
@@ -76,10 +81,37 @@ def vendor_free(request: PrecheckRequest) -> None:
 
 
 async def issue_checked(request: PrecheckRequest) -> PrecheckResult:
-    """`github.create_issue` and `github.update_issue`: no vendor or model name of AI (`vendor_free`), then
-    `precheck.repo_access`."""
+    """`github.create_issue` and `github.update_issue`: no vendor or model name of AI (`vendor_free`),
+    `precheck.repo_access`, then the label `ci` (`labelled`)."""
     vendor_free(request)
-    return await precheck.repo_access(request)
+    return await labelled(request, await precheck.repo_access(request))
+
+
+async def labelled(request: PrecheckRequest, result: PrecheckResult) -> PrecheckResult:
+    """The label `ci` of the types that set labels (`label_ci`, ADR-983): the facts read at GitHub with the resolved
+    identity - nothing is read when the labels leave out `ci` - and the refusal `label_forbidden` when they would add
+    it without a defect-free Review 1 of the current head, or when a fact could not be read (fail closed). The facts
+    go into the pre-check data: the registration carries them to the hub (`label_ci`), the executor checks them again
+    on the target it reads just before its write."""
+    if request.operation.type not in label_ci.LABEL_TYPES:
+        return result
+    params = request.params
+    labels = params.get("labels")
+    number = params.get("number")
+    if not label_guard.has_ci(labels):
+        facts = label_ci.Facts(requested=False)
+    elif request.operation.type == "github.create_issue":
+        facts = label_ci.Facts(requested=True, present=False, review1=False)
+    else:
+        try:
+            async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
+                facts = await label_ci.read_facts(
+                    client, str(params["repo"]), int(str(number)), labels, request.operation.type
+                )
+        except (label_ci.Unread, ops.NotConnected, GitHubError):
+            raise label_ci.unread() from None
+    label_ci.check(facts)
+    return PrecheckResult(dedupe=result.dedupe, data={**result.data, **facts.data()})
 
 
 async def base_ref(client: GitHubClient, request: PrecheckRequest) -> str | None:
@@ -170,4 +202,4 @@ async def checked(request: PrecheckRequest) -> PrecheckResult:
     vendor_free(request)
     result = await precheck.repo_access(request)
     await judge(request)
-    return result
+    return await labelled(request, result)
