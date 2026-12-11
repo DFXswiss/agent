@@ -46,6 +46,11 @@ PULL = f"/repos/{REPO}/pulls/1"
 ISSUE = f"/repos/{REPO}/issues/2"
 ISSUE_URL = f"https://api.github.com/repos/{REPO}/issues/5"
 GRAPHQL_URL = "https://api.github.com/graphql"
+VARIABLES_MUTATION = {
+    "query": "mutation M($i:UpdatePullRequestInput!){updatePullRequest(input:$i){clientMutationId}}",
+    "variables": {"i": {"pullRequestId": "P", "labelIds": ["L"]}},
+}
+"""A GraphQL label write with its label IDs in the variables (Review 2 of #983)."""
 BY_ID = "https://api.github.com/repositories/1/issues/5"
 """An issue of a repository named by its ID, as GitHub's redirects of a renamed repository name it."""
 SPELLINGS = ("ci", "CI", " Ci ", "\tcI\n")
@@ -248,6 +253,16 @@ def test_every_graphql_mutation_that_names_a_label_is_named() -> None:
         for path in ("/graphql", "/api/graphql"):
             assert label_names.adds_ci("POST", path, {"query": query, "variables": {}})
     assert label_names.adds_ci("POST", "/graphql", ["mutation", "addLabelsToLabelable"])
+    # the label IDs in the variables, as such a mutation is usually written, and a batch of operations
+    for name, kind in (("updateIssue", "UpdateIssueInput"), ("updatePullRequest", "UpdatePullRequestInput")):
+        query = f"mutation M($i:{kind}!){{{name}(input:$i){{clientMutationId}}}}"
+        body = {"query": query, "variables": {"i": {"id": "x", "labelIds": ["L"]}}}
+        assert label_names.adds_ci("POST", "/graphql", body), name
+        assert label_names.adds_ci("POST", "/graphql", [body]), name
+    created = {"query": "mutation C($i:CreateIssueInput!){createIssue(input:$i){issue{id}}}", "variables": {"i": {}}}
+    assert not label_names.adds_ci("POST", "/graphql", created)
+    created["variables"] = {"i": {"repositoryId": "R", "title": "T", "labelIds": ["L"]}}
+    assert label_names.adds_ci("POST", "/graphql", created)
 
 
 def test_a_text_body_is_judged_as_json_or_by_the_word_ci() -> None:
@@ -693,6 +708,7 @@ def test_the_double_answers_the_permission_of_an_account(github: Double) -> None
         ({"url": f"{BY_ID}/labels", "method": "POST", "body": '["ci"]'}, True),
         ({"url": BY_ID, "method": "PATCH", "body": '{"labels":["ci"]}'}, True),
         ({"url": f"{ISSUE_URL}/x/../labels", "method": "POST", "body": '["ci"]'}, True),
+        ({"url": GRAPHQL_URL, "method": "POST", "body": json.dumps(VARIABLES_MUTATION)}, True),
         ({"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '["CI"]'}, False),
         (
             {"url": "https://api.github.com/repos/o/r/%69ssues/5?x=1", "method": "PATCH", "body": '{"labels":["CI"]}'},

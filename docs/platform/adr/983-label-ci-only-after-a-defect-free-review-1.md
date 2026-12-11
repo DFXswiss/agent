@@ -73,14 +73,15 @@ seen.
 | `github.update_issue` with `labels` (`PATCH /repos/{r}/issues/{n}`) | the hub, on the facts of the pre-check (the issue's labels): only a `ci` the issue carries already passes |
 | `github.create_issue` with `labels` (`POST /repos/{r}/issues`) | the contract (`params_github_create_issue` refuses `ci` in its pattern, as the guest checks it) and the hub (`requested` without a target to carry it) |
 | `web.request` with a vault item to a GitHub (or GitHub-shaped) API | the hub, on `requested` (method, path and body would put `ci` on an issue or pull request, `label_names.adds_ci_text`, every host, the repository named as `/repos/{owner}/{repo}` or `/repositories/{id}`, the path read as a server reads it - escapes decoded, slashes merged, without case - and also a body that is no JSON); a web request never carries a Review 1, so it never adds `ci`, also after a clean Review 1 (stricter than the rule; `github.update_pull_request` is the way then) |
-| `POST`/`PUT /repos/{r}/issues/{n}/labels`, `PATCH /repos/{r}/labels/{name}` with `new_name` `ci`, GraphQL mutations that name a label | no operation of the platform sends them; through `web.request` they count as `requested` |
+| `POST`/`PUT /repos/{r}/issues/{n}/labels`, `PATCH /repos/{r}/labels/{name}` with `new_name` `ci`, GraphQL mutations that name a label in their query or their variables (also in a batch) | no operation of the platform sends them; through `web.request` they count as `requested` |
 | `github.create_pull_request`, `github.comment` and every other type | they carry no labels |
 
 The platform has no generic GitHub pass-through for a session. What stays outside the platform's reach is code a
 session runs in its own work VM with a credential of its own or a vault item released into the VM as a variable or
 file (13-work-vm.md: "Credentials you choose to use there are your own responsibility"): the platform cannot judge what
-an arbitrary program sends. Closing that path needs a decision of the owner (for example no GitHub token as a vault item
-of a work VM); this ADR does not take it.
+an arbitrary program sends. The same holds for a session that sets a label in GitHub's web interface through the
+platform browser signed in to GitHub. Closing these paths needs a decision of the owner (for example no GitHub token as
+a vault item of a work VM, no GitHub sign-in in the platform browser); this ADR does not take it.
 
 ### 4. The contract
 

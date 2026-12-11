@@ -9,7 +9,8 @@ module only tells what a request is, so the runner can name it to the hub (`labe
 - `adds_ci(method, path, body)`: a write request that would put `ci` on an issue or pull request - `POST
   /repos/{r}/issues` or `PATCH /repos/{r}/issues/{n}` with `labels` naming `ci`, `POST`/`PUT
   /repos/{r}/issues/{n}/labels` naming `ci`, `PATCH /repos/{r}/labels/{name}` with `new_name` `ci` (a rename puts `ci`
-  on every issue that carries the label), and every GraphQL mutation that names a label (label IDs are opaque); a
+  on every issue that carries the label), and every GraphQL mutation whose body - query or variables - names a label
+  (label IDs are opaque); a
   repository may be named `/repos/{owner}/{repo}` or `/repositories/{id}` (GitHub serves both), the paths may carry the
   prefix of a GitHub Enterprise or Gitea API (`/api/v3`, `/api/v1`), and they are compared without case, with percent
   escapes decoded, runs of slashes as one and dot segments removed, as the request reaches the server
@@ -83,8 +84,8 @@ def adds_ci(method: str, path: str, body: object) -> bool:
     host, without a query; it is read as a server reads it (`normal_path`)."""
     verb, path = method.upper(), normal_path(path)
     if verb == "POST" and _GRAPHQL.fullmatch(path):
-        query = body.get("query") if isinstance(body, Mapping) else None
-        text = query if isinstance(query, str) else json.dumps(body, default=str)
+        # the whole body - query, variables and every operation of a batch - since label IDs may come as variables
+        text = json.dumps(body, default=str, ensure_ascii=False)
         return bool(_MUTATION.search(text) and _LABEL.search(text))
     if (verb == "POST" and _CREATE.fullmatch(path)) or (verb == "PATCH" and _EDIT.fullmatch(path)):
         return isinstance(body, Mapping) and has_ci(body.get("labels"))
