@@ -46,18 +46,25 @@ operation it is opened for (`scope_of`: the operation's type and the `repo` of i
 operation is opened with it (`ops.identity_client`, `ops.actor_client`, `ops.client_of(..., operation=...)`), in the
 pre-check and in the executor alike, and the token is minted when the client is opened. A request of such a client to
 another repository than the scope's is refused by GitHub like any request the token does not reach. Each type asks
-for exactly the permissions of the endpoints its path calls (`WANTED`). Every ref move of the App that brings a change
+for exactly the permissions of the endpoints its path calls (`WANTED`). Every write of the App that brings a change
 below `.github/workflows/` widens the scope by `workflows: write` (`widened`, `EXTRA`, `ops.widened_client`): a push,
 a new branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, each decided from the commits
-between the ref's old and new tip (`push.workflows_between`). It is never asked for a commit (GitHub gates the move of
-a ref with it, not the writing of git objects) nor for anything else.
+between the ref's old and new tip (`push.workflows_between`), and a `github.commit` whose tree entries reach there
+(`touches_workflows`, decided by its pre-check): GitHub gates both the move of such a ref and `POST /git/trees` with
+such an entry (`403 Resource not accessible by integration` without it). A commit whose entries stay outside, and every
+other type, never asks for it.
+
+What a token lacks of what its operation asked for (`lacking`: a permission the installation does not grant, or grants
+at a lower level) is kept on its grant and its client (`Grant.lacking`, `GitHubClient.app_lacking`), so a `403
+Resource not accessible by integration` names the missing permission (`reach.permission_refusal`) instead of the
+installation.
 """
 
 from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -104,6 +111,12 @@ REPO_RE = re.compile(r"^([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})$")
 LEVELS = {"read": 1, "write": 2, "admin": 3}
 WORKFLOWS = ".github/workflows/"
 """A change below this directory needs `workflows: write` (`widened`)."""
+
+
+def touches_workflows(paths: Iterable[str]) -> bool:
+    """Whether one of `paths` lies below `.github/workflows/` (`WORKFLOWS`): writing it needs `workflows: write`."""
+    return any(path.startswith(WORKFLOWS) for path in paths)
+
 
 META: Mapping[str, str] = {"metadata": "read"}
 """Every token: `GET /repos/{r}` of each pre-check; alone for a token without repository (`GET /installation/...`)."""
@@ -253,6 +266,14 @@ def narrowed(wants: Mapping[str, str], granted: Mapping[str, Any]) -> dict[str, 
     return found
 
 
+def lacking(wants: Mapping[str, str], held: Mapping[str, str]) -> tuple[str, ...]:
+    """What a token holding `held` lacks of `wants`, as `name: level` sorted by name: every permission it does not
+    hold, or holds at a lower level (`narrowed` left it out or lowered it)."""
+    return tuple(
+        f"{name}: {level}" for name, level in sorted(wants.items()) if LEVELS.get(held.get(name, ""), 0) < LEVELS[level]
+    )
+
+
 def may_write(granted: Mapping[str, Any]) -> bool:
     """The installation's permissions include `contents: write` (FIX-03: the App may write the repository)."""
     return granted.get("contents") in ("write", "admin")
@@ -342,6 +363,8 @@ class Grant:
     cache_key: str | None = None
     """The key of the token's kept answers (`quota.installation_key`: the App, the installation, the repository the
     token is narrowed to and its permissions, ADR-809 section 1), shared by every token minted for the same key."""
+    lacking: tuple[str, ...] = ()
+    """What the token lacks of what the scope asked for (`lacking`): the installation does not grant it."""
 
 
 TokenKey = tuple[int, int, str | None, tuple[tuple[str, str], ...]]
@@ -443,9 +466,12 @@ class AppTokens:
             if scope.repo is None:
                 number = installation if installation is not None else await self.first(jwt, app)
                 permissions, repositories = dict(META), None  # `GET /installation/repositories` needs no more
+                missing: tuple[str, ...] = ()
             else:
                 number, granted = await self.installation(jwt, app, scope.repo, now)
-                permissions = narrowed(wanted(scope.type, scope.extra, scope.reads), granted)
+                wants = wanted(scope.type, scope.extra, scope.reads)
+                permissions = narrowed(wants, granted)
+                missing = lacking(wants, permissions)
                 repositories = [scope.repo.split("/", 1)[1]]
             name = None if repositories is None else repositories[0].lower()
             key = (app.app_id, number, name, tuple(sorted(permissions.items())))
@@ -453,7 +479,7 @@ class AppTokens:
             async with self.locks.setdefault(key, asyncio.Lock()):
                 cached = self.tokens.get(key)
                 if cached is not None and cached[1] - TOKEN_MARGIN_S > now:
-                    return Grant(number, cached[0], cached[1], permissions, shared)
+                    return Grant(number, cached[0], cached[1], permissions, shared, missing)
                 try:
                     token, until = await mint(jwt, number, repositories=repositories, permissions=permissions)
                 except GitHubError as error:
@@ -468,7 +494,7 @@ class AppTokens:
                         raise
                     raise NotInstalled(scope.repo, app.slug) from None
                 self.tokens[key] = (token, until)
-                return Grant(number, token, until, permissions, shared)
+                return Grant(number, token, until, permissions, shared, missing)
 
     def forget(self, app: App, number: int, repo: str) -> None:
         """Drop the kept installation of `repo` and the kept permissions of installation `number`."""
