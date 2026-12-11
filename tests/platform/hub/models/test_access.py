@@ -1024,6 +1024,11 @@ def test_the_hosted_orchestrator_runs_on_the_subscriptions_of_an_organization_of
     assert _decide(keys, session, T0) == Order("subscription", "own")
     keys.execute("UPDATE hub.org SET private = true WHERE id = %s", private)
     assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    # the name decides, with or without the read-only lookups of ADR-912 (the snapshot before its migration)
+    assert BUILTIN[ORCHESTRATOR].operations
+    _task(keys, session, agent_profile=json.dumps({**BUILTIN[ORCHESTRATOR].as_json(), "operations": []}))
+    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    _task(keys, session, agent_profile=profile)
     # an organization that is gone from the hub is nobody's private organization
     keys.execute("UPDATE hub.session SET org_id = %s WHERE id = %s", new_id(), session)
     assert _decide(keys, session, T0) == Order("subscription", "own")

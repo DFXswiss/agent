@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-pr-involvement.request.json",
+  "title": "GET /v1/me/pr-involvement request",
+  "description": "query parameters (ADR-930): the opaque tags of one pull request under every workgroup epoch the client holds, each as <wg>.<epoch>.<tag>; the hub cannot read which pull request a tag names (04-crypto.md section 4.11)",
+  "type": "object",
+  "properties": {
+    "at": {
+      "type": "array",
+      "description": "repeated, 1 to 200: <wg>.<epoch>.<tag> - a workgroup ID, an epoch from 1 to 2147483647 and the 43 b64u characters of the tag (400 request_invalid /at otherwise); a workgroup the caller does not read is answered in unread and its tags are not looked at",
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.[1-9][0-9]{0,9}\\.[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+      },
+      "minItems": 1,
+      "maxItems": 200
+    }
+  },
+  "required": [
+    "at"
+  ],
+  "additionalProperties": false
+}

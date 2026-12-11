@@ -9,8 +9,9 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.device.features import ORCHESTRATOR_LOOKUPS
 from agent_hub.operations.types import OPERATION_TYPES
-from agent_hub.profiles.model import BUILTIN
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS
 from tests.platform.hub.operations.support import Ops
 
 SUBAGENT = "subagent.request"
@@ -91,6 +92,20 @@ def test_narrowing_the_task_reaches_a_child_started_before(ops: Ops) -> None:
     assert ops.decide(session, SUBAGENT)[1]["state"] == "accepted"
 
 
+def test_the_orchestrator_registers_only_its_read_only_lookups(ops: Ops) -> None:
+    """ADR-912 sections 1 and 2 at H2b: a session of a task with the built-in `orchestrator` gets every lookup accepted
+    and every other type denied (`rights_denied`, audited) - GitHub writes, merges, verdicts, work VMs, tests, mail,
+    `dfx.debug`, subagents, questions and the task's own writes alike."""
+    task, session = ops.session()
+    _task_profile(ops, task, ORCHESTRATOR)
+    for op_type in sorted(ORCHESTRATOR_OPERATIONS):
+        assert ops.decide(session, op_type)[1] == {"state": "accepted"}, op_type
+    for op_type in sorted(OPERATION_TYPES - ORCHESTRATOR_OPERATIONS):
+        operation, answer = ops.decide(session, op_type)
+        assert answer == {"state": "denied", "error_code": "rights_denied"}, op_type
+        assert ops.audit(operation)[0][:2] == ("operation.denied", "denied"), op_type
+
+
 def test_the_builtin_orchestrator_is_never_a_child_profile(ops: Ops) -> None:
     """ADR-320 section 3: only the creation of a hosted orchestrator gives the built-in `orchestrator`, to its task; a
     session with every right cannot give it to a child."""
@@ -123,6 +138,82 @@ def test_the_device_state_names_the_effective_profiles(ops: Ops) -> None:
     assert section["sessions"][other] is None
     assert sorted(section["workgroups"][ops.desk.wg]) == sorted(BUILTIN)
     assert other_task != task
+
+
+def test_the_orchestrator_lookups_reach_only_a_device_that_announced_them(ops: Ops) -> None:
+    """ADR-912 section 4 (`orchestrator.lookups`): a device that has not announced the feature gets the built-in
+    `orchestrator` without its lookups - the profile by which its older runner still finds the hosted orchestrator -
+    in the sessions and in the workgroup's names, and a profile with `browser.open` but without `browser.input` without
+    the browser; a device that announced it gets every profile as it is."""
+    task, session = ops.session()
+    _task_profile(ops, task, ORCHESTRATOR)
+    client = ops.fleet.client(ops.device)
+
+    def announce(*features: str) -> None:
+        for device in (ops.scene.device, ops.scene.other_device):
+            ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", list(features), device.id)
+
+    # a profile saved with the browser but without the right: an older runner could not keep it from acting in a page
+    ops.desk.execute(
+        "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by, updated_at)"
+        " VALUES ('wg', %s, %s, 'looking', %s, 'all', %s, now())",
+        ops.desk.wg,
+        ops.desk.org,
+        ["browser.close", "browser.open", "github.get_issue"],
+        ops.scene.writer.id,
+    )
+    announce("agent.profiles")
+    older = client.get("/v1/device/state").json()["agent_profiles"]
+    bare = {"name": ORCHESTRATOR, "operations": [], "reads": "all"}
+    assert older["sessions"][session] == bare
+    assert older["workgroups"][ops.desk.wg][ORCHESTRATOR] == bare
+    assert older["workgroups"][ops.desk.wg]["review"] == BUILTIN["review"].as_json()  # it has both: unchanged
+    looking = {"name": "looking", "operations": ["browser.close", "github.get_issue"], "reads": "all"}
+    assert older["workgroups"][ops.desk.wg]["looking"] == looking  # no browser on such a device (fail closed)
+    announce("agent.profiles", ORCHESTRATOR_LOOKUPS)
+    newer = client.get("/v1/device/state").json()["agent_profiles"]
+    assert newer["sessions"][session] == BUILTIN[ORCHESTRATOR].as_json()
+    assert newer["workgroups"][ops.desk.wg][ORCHESTRATOR] == BUILTIN[ORCHESTRATOR].as_json()
+    assert newer["workgroups"][ops.desk.wg]["review"] == BUILTIN["review"].as_json()
+    assert newer["workgroups"][ops.desk.wg]["looking"]["operations"] == [
+        "browser.close",
+        "browser.open",
+        "github.get_issue",
+    ]
+
+
+def test_the_child_profile_of_the_answer_is_the_one_the_device_gets(ops: Ops) -> None:
+    """ADR-912 section 4: a runner stores `child_profile` of the registration's answer and starts the child with it, so
+    the answer applies `for_device` like the device state - without `browser.open` for a profile lacking `browser.input`
+    on a device that has not announced `orchestrator.lookups`, unchanged on one that has."""
+    _task, session = ops.session()
+    ops.desk.execute(
+        "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by, updated_at)"
+        " VALUES ('wg', %s, %s, 'looking', %s, 'all', %s, now())",
+        ops.desk.wg,
+        ops.desk.org,
+        ["browser.close", "browser.open", "github.get_issue"],
+        ops.scene.writer.id,
+    )
+
+    def announce(*features: str) -> None:
+        for device in (ops.scene.device, ops.scene.other_device):
+            ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", list(features), device.id)
+
+    announce("agent.profiles")
+    older = _child(ops, session, "looking")
+    assert older["child_profile"] == {
+        "name": "looking",
+        "operations": ["browser.close", "github.get_issue"],
+        "reads": "all",
+    }
+    announce("agent.profiles", ORCHESTRATOR_LOOKUPS)
+    newer = _child(ops, session, "looking")
+    assert newer["child_profile"] == {
+        "name": "looking",
+        "operations": ["browser.close", "browser.open", "github.get_issue"],
+        "reads": "all",
+    }
 
 
 def test_a_child_of_an_analysis_task_stays_marked_as_one(ops: Ops) -> None:

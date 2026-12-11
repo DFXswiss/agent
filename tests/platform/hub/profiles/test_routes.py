@@ -10,7 +10,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from agent_hub.device.features import AGENT_PROFILES
-from agent_hub.profiles.model import BUILTIN, CLASSES
+from agent_hub.profiles.model import BUILTIN, CLASSES, RIGHTS
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.kept import history
 from tests.platform.hub.operations.support import Ops
@@ -52,7 +52,8 @@ def test_the_listing_names_the_roles_and_the_classes(ops: Ops) -> None:
     response = _listing(ops, ops.scene.reader)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["classes"] == dict(CLASSES)
+    assert body["classes"] == {**CLASSES, **RIGHTS}  # the right browser.input is chosen like a type (ADR-912)
+    assert body["classes"]["browser.input"] == "run"
     assert [item["name"] for item in body["profiles"]] == sorted(BUILTIN)
     assert all(item["scope"] == "builtin" and item["updated_at"] is None for item in body["profiles"])
     assert _listing(ops, ops.scene.stranger).status_code == 404
@@ -91,6 +92,9 @@ def test_definitions_are_checked(ops: Ops) -> None:
     bad = {"operations": ["github.get_issue", "nope.thing"], "reads": "all"}
     response = _wg(ops, writer, "x", bad)
     assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/operations/1"]})
+    # the right browser.input needs browser.open in the same definition (ADR-912)
+    response = _wg(ops, writer, "x", {"operations": ["browser.input"], "reads": "all"})
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/operations/0"]})
     response = _wg(ops, writer, "review")
     assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/name"]})
     assert _wg(ops, writer, "Bad-Name").status_code == 404

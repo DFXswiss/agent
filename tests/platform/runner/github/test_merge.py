@@ -218,7 +218,7 @@ def test_the_merge_gate_of_agent_ci_needs_the_checks_of_the_base_green_per_repos
 ) -> None:
     """Spec 16 section 18.1 step 7: off by default (one review is enough, green checks are not required); switched on
     per repository in `<HOME>/ci/area.json`, `github.merge` then needs the checks of the head `success` and, for every
-    check `.agent/ci.json` on the base branch defines, the newest status of the app "agent CI" on `agent/<name>`
+    check `.agent/ci.json` on the base branch defines, the newest status of the app "DFX Agent" on `agent/<name>`
     `success` under the digest of that file. Other contexts, statuses another account posts on a required context and a
     `success` of an earlier definition do not count."""
     github = start_github(world=with_base_checks(BASE_CHECKS))

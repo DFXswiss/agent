@@ -341,6 +341,14 @@ search_tree() { # label root: every small text file below root with a match
   done <"$scratch/hits"
 }
 
+vault_job() { # a process of a running job whose vault items the owner released (ADR-904 decision 3): its unit
+  # workvm-job-<job>.service and the job's tmpfs directory /run/workvm-vault/<job> of the job helper
+  v_job=$(grep -oE 'workvm-job-j-[0-9a-f]{12}[.]service' "$1/cgroup" 2>/dev/null | head -n 1)
+  v_job=${v_job#workvm-job-}
+  v_job=${v_job%.service}
+  [ -n "$v_job" ] && [ -d "$ROOT/run/workvm-vault/$v_job" ]
+}
+
 search_environ() { # every process environment, PID 1 first
   for e_file in "$ROOT"/proc/1/environ "$ROOT"/proc/[0-9]*/environ; do
     [ -r "$e_file" ] || continue
@@ -348,6 +356,10 @@ search_environ() { # every process environment, PID 1 first
     [ "${e_count:-0}" -gt 0 ] || continue
     case " $seen_environ " in *" $e_file "*) continue ;; esac
     seen_environ="$seen_environ $e_file"
+    if vault_job "${e_file%/environ}"; then
+      item vault-env expected "${e_file#"$ROOT"}" "$e_count"
+      continue
+    fi
     found_item environ "${e_file#"$ROOT"}" "$e_count"
   done
 }

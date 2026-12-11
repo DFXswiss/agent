@@ -1,7 +1,8 @@
 """U-GST-policy rule 1b (13-work-vm.md section 13.7, decision KOR-44 point 11): Claude Code's own ``WebSearch`` is
 allowed for a session whose model access is ``api_key`` or ``subscription`` and denied by rule 2 for the platform
 access (and for an unknown access); ``WebFetch`` stays denied for every access. A session with the rights profile
-``analysis`` (ADR-097 section 2) is denied it by rule 2 whatever its access."""
+``analysis`` (ADR-097 section 2) is denied it by rule 2 whatever its access; the hosted orchestrator keeps it
+(ADR-912)."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from agent_guest.policy import REASONS, TOOL_FORBIDDEN, WEB_SEARCH_ACCESS, Decis
 from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID
 from tests.platform.guest.hooks.conftest import HookClient, bodies, tool_body
+from tests.platform.guest.test_profiles import LOOKUPS
 
 SEARCH = {"query": "agent platform browser"}
 
@@ -99,17 +101,21 @@ def test_the_analysis_profile_withholds_web_search(
         assert answer["hookSpecificOutput"]["permissionDecisionReason"] == record["reason"]
 
 
-ORCHESTRATOR = {"name": "orchestrator", "operations": [], "reads": "all"}
+ORCHESTRATOR = {"name": "orchestrator", "operations": LOOKUPS, "reads": "all"}
+"""The built-in snapshot since ADR-912: its read-only lookups, the browser without the right `browser.input`."""
 
 
 @pytest.mark.parametrize(
     ("tool", "arguments", "expected"),
     [
-        # one tool of every forbidden group of the owner's decision of 2026-12-01 (ADR-320 section 3)
-        ("WebSearch", SEARCH, ("deny", 2)),
+        # one tool of every forbidden group of the owner's decisions of 2026-12-01 and 2026-12-10 (ADR-320, ADR-912)
         ("mcp__platform__workvm_exec", {"command": "ls"}, ("deny", 2)),
-        ("mcp__platform__browser_navigate", {"url": "https://example.com/"}, ("deny", 2)),
-        ("mcp__platform__request_operation", {}, ("deny", 2)),
+        ("mcp__platform__browser_click", {"target": "e1"}, ("deny", 2)),
+        ("mcp__platform__browser_type", {"target": "e1", "text": "x"}, ("deny", 2)),
+        ("mcp__platform__browser_press", {"key": "Enter"}, ("deny", 2)),
+        ("mcp__platform__browser_evaluate", {"expression": "1"}, ("deny", 2)),
+        ("mcp__platform__browser_upload", {"target": "e1", "paths": ["a"]}, ("deny", 2)),
+        ("mcp__platform__browser_download", {"url": "https://example.com/"}, ("deny", 2)),
         ("mcp__platform__dfx_debug", {}, ("deny", 2)),
         ("mcp__platform__get_whiteboard", {}, ("deny", 2)),
         ("mcp__platform__list_members", {}, ("deny", 2)),
@@ -117,14 +123,21 @@ ORCHESTRATOR = {"name": "orchestrator", "operations": [], "reads": "all"}
         ("mcp__platform__get_usage", {}, ("deny", 2)),
         ("mcp__platform__get_subagent_result", {}, ("deny", 2)),
         ("NotebookEdit", {}, ("deny", 2)),
-        ("Read", {"file_path": "notes.txt"}, ("deny", 2)),
-        ("Grep", {"pattern": "x"}, ("deny", 2)),
-        ("Glob", {"pattern": "*"}, ("deny", 2)),
-        # what it keeps: the reads of tasks and its own MCP server
+        # what it keeps: the reads of tasks, its own MCP server and its read-only lookups (ADR-912)
         ("mcp__platform__get_task", {}, ("allow", 1)),
         ("mcp__platform__get_task_messages", {}, ("allow", 1)),
         ("mcp__platform__list_tasks", {}, ("allow", 1)),
         ("mcp__orchestrator__run", {"args": ["task", "create"]}, ("allow", 1)),
+        ("WebSearch", SEARCH, ("allow", 1)),
+        ("mcp__platform__request_operation", {}, ("allow", 1)),
+        ("mcp__platform__get_operation", {}, ("allow", 1)),
+        ("mcp__platform__browser_navigate", {"url": "https://example.com/"}, ("allow", 1)),
+        ("mcp__platform__browser_snapshot", {}, ("allow", 1)),
+        ("Read", {"file_path": "notes.txt"}, ("allow", 7)),
+        ("Grep", {"pattern": "x"}, ("allow", 7)),
+        ("Glob", {"pattern": "*"}, ("allow", 7)),
+        # reading stays inside the workspace like for every session
+        ("Read", {"file_path": "/etc/passwd"}, ("deny", 6)),
     ],
 )
 def test_the_hook_denies_every_tool_the_orchestrator_profile_withholds(
@@ -137,9 +150,10 @@ def test_the_hook_denies_every_tool_the_orchestrator_profile_withholds(
     arguments: dict[str, object],
     expected: tuple[str, int],
 ) -> None:
-    """ADR-320 section 3: a withheld tool is denied by the PreToolUse hook (rule 2, before every other rule), not only
-    left out of the offer - also `WebSearch` of a subscription session; the reads of tasks and the MCP server
-    `orchestrator` stay."""
+    """ADR-320 section 3, ADR-912: a withheld tool is denied by the PreToolUse hook (rule 2, before every other rule),
+    not only left out of the offer - also every browser input tool although the profile allows `browser.open`; the
+    reads of tasks, the MCP server `orchestrator`, `WebSearch` of a subscription session, the operation tools, the
+    browser tools that read a page and the file reads inside the workspace stay."""
     decision, rule = expected
     monkeypatch.setattr(control_hooks, "session_access", lambda ctx, session_id: "subscription")
     monkeypatch.setattr(control_hooks, "session_profile", lambda ctx, session_id: ORCHESTRATOR)
@@ -147,8 +161,33 @@ def test_the_hook_denies_every_tool_the_orchestrator_profile_withholds(
     assert answer["hookSpecificOutput"]["permissionDecision"] == decision
     (record,) = bodies(context, "session.hook")
     assert (record["tool"], record["decision"], record["rule"]) == (tool, decision, rule)
-    if decision == "deny":
+    if decision == "deny" and rule == 2:
         assert record["reason"] == TOOL_FORBIDDEN.format(name=tool)
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("mcp__platform__browser_navigate", {"url": "https://example.com/"}),
+        ("mcp__platform__workvm_exec", {"command": "ls"}),
+    ],
+)
+def test_an_orchestrator_snapshot_without_browser_open_keeps_the_browser_withheld(
+    *,
+    hook_client: HookClient,
+    context: ControlContext,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    arguments: dict[str, object],
+) -> None:
+    """A session that still runs with the old snapshot (no operation type) is not offered the browser: the browser
+    tools follow `browser.open` like for every profile (ADR-912 section 4)."""
+    monkeypatch.setattr(control_hooks, "session_profile", lambda ctx, session_id: {**ORCHESTRATOR, "operations": []})
+    answer = hook_client.post("PreToolUse", tool_body("PreToolUse", tool, arguments)).json()
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+    (record,) = bodies(context, "session.hook")
+    assert (record["decision"], record["rule"]) == ("deny", 2)
 
 
 def test_the_orchestrator_keeps_its_own_sentence_for_writing(

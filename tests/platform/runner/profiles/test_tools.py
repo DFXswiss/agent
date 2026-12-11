@@ -4,6 +4,7 @@ within the profile's reach, and every session start carries the profile (guest 0
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -15,7 +16,8 @@ from psycopg_pool import AsyncConnectionPool
 from agent_runner.profiles import check, model, session_request
 from agent_runner.queries.rights import ReadRefused, ReadScope
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm.journal import Calls
+from agent_runner.workvm.journal import BROWSER_RULES, Calls
+from tests.platform.contracts.harness import CONTRACTS
 
 from .test_state import MAIN, NARROW, READ_ONLY, WG, _session, section
 
@@ -82,6 +84,92 @@ def test_work_vm_and_browser_tools(store_dsn: str) -> None:
         assert await check.reach(pool, MAIN, None) == "workgroup"
 
     with_pool(store_dsn, body)
+
+
+ORCHESTRATOR = {
+    "name": "orchestrator",
+    "operations": [
+        "browser.close",
+        "browser.open",
+        "github.checkout",
+        "github.get_checks",
+        "github.get_issue",
+        "github.get_job_logs",
+        "github.get_pull_request",
+        "github.list_commits",
+        "github.list_issues",
+        "github.list_pull_requests",
+        "github.list_repositories",
+        "github.list_reviews",
+    ],
+    "reads": "all",
+}
+"""The built-in snapshot since ADR-912: the browser without the right `browser.input`."""
+BROWSER_READS = (
+    "browser_navigate",
+    "browser_screenshot",
+    "browser_scroll",
+    "browser_snapshot",
+    "browser_tabs",
+    "browser_wait",
+)
+BROWSER_INPUT = (
+    "browser_click",
+    "browser_dialog",
+    "browser_download",
+    "browser_evaluate",
+    "browser_hover",
+    "browser_press",
+    "browser_select",
+    "browser_type",
+    "browser_upload",
+)
+
+
+def test_the_browser_tools_that_act_in_a_page_need_the_right_browser_input(store_dsn: str) -> None:
+    """ADR-912 section 2: the runner applies the hub's profile with the contract's `tools` map and holds no rule of its
+    own (E-76). The built-in `orchestrator` allows `browser.open` but not `browser.input`: the tools that open and read
+    a page pass, those that act in a page are refused; a profile with the right passes them, whatever its name; the
+    work VM tools stay refused; the old snapshot without `browser.open` gets no browser tool."""
+
+    async def body(pool: Any) -> None:
+        await _store(pool, ORCHESTRATOR)
+        async with pool.connection() as conn:
+            for tool in BROWSER_READS:
+                assert await check.tool(conn, local(), tool) is None, tool
+            for tool in BROWSER_INPUT:
+                refused = await check.tool(conn, local(), tool)
+                assert refused == (
+                    f"This session works with the profile orchestrator, which does not allow {tool} (it needs"
+                    " browser.input). A person can change the task's profile."
+                ), tool
+            refused = await check.tool(conn, local(), "workvm_exec")
+            assert refused is not None
+            assert "workvm_exec (it needs workvm.request)" in refused
+            assert await check.tool(conn, local(), "get_task") is None
+        await _store(pool, {**ORCHESTRATOR, "operations": [*ORCHESTRATOR["operations"], "browser.input"]})
+        async with pool.connection() as conn:
+            for tool in BROWSER_INPUT:
+                assert await check.tool(conn, local(), tool) is None, tool
+        await _store(pool, {**ORCHESTRATOR, "operations": []})
+        async with pool.connection() as conn:
+            refused = await check.tool(conn, local(), "browser_navigate")
+            assert refused is not None
+            assert "browser_navigate (it needs browser.open)" in refused
+
+    with_pool(store_dsn, body)
+
+
+def test_the_tool_map_is_the_contracts() -> None:
+    """`model.tool_type` is the contract's `tools` map (`contracts/ops/classes.json`), and every browser tool the runner
+    knows either opens and reads a page or acts in it."""
+    tools = json.loads((CONTRACTS / "ops" / "classes.json").read_text(encoding="utf-8"))["tools"]
+    for tool, needs in tools.items():
+        assert model.tool_type(tool) == (needs if needs not in ("read", "operation") else None), tool
+    assert {tool for tool, needs in tools.items() if needs == model.BROWSER_INPUT} == set(model.TOOL_NAMES)
+    rights = json.loads((CONTRACTS / "ops" / "classes.json").read_text(encoding="utf-8"))["rights"]
+    assert set(rights) == model.RIGHTS == {model.BROWSER_INPUT}
+    assert set(BROWSER_RULES) == set(BROWSER_READS) | set(BROWSER_INPUT)
 
 
 def test_a_refused_tool_is_answered_forbidden() -> None:
@@ -190,3 +278,15 @@ def test_guest_versions() -> None:
     assert not session_request.knows_profiles("0.4")
     assert not session_request.knows_profiles(None)
     assert session_request.harness_line(model.Profile("none", frozenset(), "task"), 0).count("none") == 2
+
+
+def test_the_harness_line_names_a_right_apart_from_the_types() -> None:
+    """ADR-912: `browser.input` is never requested, so the line does not offer it as a type."""
+    profile = model.Profile("development", frozenset({"browser.open", "browser.input", "github.commit"}), "all")
+    line = session_request.harness_line(profile, 0)
+    assert "Operation types this session may request: browser.open, github.commit." in line
+    assert "Rights (used by tools, never requested): browser.input." in line
+    only = session_request.harness_line(model.Profile("x", frozenset({"browser.input"}), "all"), 1)
+    assert "may request: none. Rights (used by tools, never requested): browser.input. Reads: all." in only
+    plain = session_request.harness_line(model.Profile("y", frozenset({"github.get_issue"}), "all"), 0)
+    assert "Rights (used by tools" not in plain

@@ -3,7 +3,9 @@ with data. A task created as a hosted orchestrator (its `task.create` audit row 
 that `hub.hosted_orchestrator` or `hub.hosted_orchestrator_task` names) keeps its snapshot of the built-in profile
 `orchestrator`, or gets it when its snapshot differs, and its child sessions with another snapshot name get the name
 `orchestrator`; any other task with that snapshot, and a child session of such a task with it, keeps its operation
-types and read reach under the name `orchestrator_assigned`, which is not locked; other profiles stay."""
+types and read reach under the name `orchestrator_assigned`, which is not locked; other profiles stay. Every later
+migration runs as well: `20261210170003_orchestrator_read_only_lookups` then gives the built-in snapshots their
+read-only lookups (ADR-912)."""
 
 from __future__ import annotations
 
@@ -30,6 +32,10 @@ NAME = "orchestrator_profile_hosted_only"
 AT = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
 ORG, WG, OWNER = uuid7(), uuid7(), uuid7()
 SNAPSHOT = BUILTIN[ORCHESTRATOR].as_json()
+"""The built-in snapshot after every migration (since `20261210170003_orchestrator_read_only_lookups` with the
+read-only lookups of ADR-912)."""
+BEFORE = {"name": ORCHESTRATOR, "operations": [], "reads": "all"}
+"""The built-in snapshot as the data held it when `0092` ran (no operation type)."""
 REVIEW = BUILTIN["review"].as_json()
 RENAMED = "orchestrator_assigned"
 
@@ -70,13 +76,13 @@ def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_d
         shutil.copy(path, previous / path.name)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
-        replaced = _task(writer, SNAPSHOT, hosted=True)  # an earlier hosted task: its user's row names a newer one
-        current = _task(writer, SNAPSHOT, hosted=True)
+        replaced = _task(writer, BEFORE, hosted=True)  # an earlier hosted task: its user's row names a newer one
+        current = _task(writer, BEFORE, hosted=True)
         writer.execute(
             "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
             (OWNER, current, AT),
         )
-        named = _task(writer, SNAPSHOT, hosted=None)  # named by the row alone
+        named = _task(writer, BEFORE, hosted=None)  # named by the row alone
         writer.execute(
             "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
             (uuid7(), named, AT),
@@ -88,13 +94,13 @@ def test_the_migration_keeps_the_orchestrator_profile_only_on_hosted_tasks(hub_d
         )
         changed = _task(writer, REVIEW, hosted=True)  # a hosted task with another snapshot
         cleared = _task(writer, None, hosted=True)  # a hosted task without a snapshot
-        assigned = _task(writer, SNAPSHOT, hosted=False)  # an ordinary task with the built-in profile
-        unaudited = _task(writer, SNAPSHOT, hosted=None)
-        narrow = _task(writer, {**SNAPSHOT, "reads": "task"}, hosted=False)
+        assigned = _task(writer, BEFORE, hosted=False)  # an ordinary task with the built-in profile
+        unaudited = _task(writer, BEFORE, hosted=None)
+        narrow = _task(writer, {**BEFORE, "reads": "task"}, hosted=False)
         review = _task(writer, REVIEW, hosted=False)
         plain = _task(writer, None, hosted=False)
-        assigned_child = _child_session(writer, review, SNAPSHOT)  # a child of an ordinary task with the profile
-        hosted_child = _child_session(writer, current, SNAPSHOT)
+        assigned_child = _child_session(writer, review, BEFORE)  # a child of an ordinary task with the profile
+        hosted_child = _child_session(writer, current, BEFORE)
         changed_child = _child_session(writer, changed, REVIEW)  # a child of a hosted task with another snapshot
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
