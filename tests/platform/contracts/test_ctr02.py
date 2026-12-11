@@ -309,9 +309,9 @@ SPEC_TOOLS = {
     # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
     # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md);
     # workvm_exec names the size its script declared (contracts/changes/ADR-390.md); vault items of the job (ADR-904
-    # stage S1c, contracts/changes/ADR-904.md)
+    # stage S1c, contracts/changes/ADR-904.md) and its SSH keys (stage S1d)
     "workvm_exec": (
-        "target command cwd env stdin timeout_seconds wait_seconds sync vault",
+        "target command cwd env stdin timeout_seconds wait_seconds sync vault ssh_keys",
         "job_id command state exit_code output output_start output_bytes duration_ms synced resources"
         " workvm_id started_at queue_position message",
     ),

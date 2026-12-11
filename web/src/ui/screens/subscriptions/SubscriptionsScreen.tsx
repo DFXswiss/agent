@@ -5,12 +5,13 @@
 // - `/subscriptions` (`SubscriptionsScreen`), the landing page: the figures first – how many subscriptions, how many
 //   of "DFX Workspace" are usable now, its "net x % free", how many ask their owner to act, the next release and how
 //   many are only to look at –, then, open at the top (owner, 2026-12-11: "Die Diagramme sind ja das Spannende. Die
-//   müssen nach oben."), the course of "net x% free" over time (`FreeChart`, ADR-091 section 3c: one line per
-//   category and provider, with the preview, ADR-091 section 3d) and the token use per hour as bars over the range of
-//   its switch (`HoursChart`, SUB-HOURS). Below them only the subscriptions that offer a login or a check (at most
-//   three), and the list itself closed behind one line "Show subscriptions (n)" (`?list=1` opens it: at most ten
-//   subscriptions, the least free first – the hub's order –, one line each, `OverviewRow`: name, usable or not, the
-//   share left as a bar, the time to its reset – and the way to the full list). `?charts=1` of older links is ignored.
+//   müssen nach oben."; side by side on a wide screen), the course of "net x% free" over time (`FreeChart`, ADR-091
+//   section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use per hour
+//   as bars over the range of its switch (`HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
+//   owner for a login or a check (as "Action needed" counts them, at most three), and the list itself closed behind
+//   one line "Show subscriptions (n)" (`?list=1` opens it: at most ten subscriptions, the least free first – the hub's
+//   order –, one line each, `OverviewRow`: name, usable or not, the share left as a bar, the time to its reset) with
+//   the way to the full list beside it. `?charts=1` of older links is ignored.
 // - `/subscriptions/all` (`SubscriptionsAllScreen`), the full list in the shell of every full list (`FullListPage`
 //   with a body of its own: way back, heading, search over the names of the subscriptions and "Sort by" in the
 //   address): every subscription once (06-web.md section 12.3b, 2026-12-02), in two categories by its use ("DFX Workspace" – the ones sessions may use – and "View only" –
@@ -42,8 +43,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { formatPercent } from '../../../core/monitoring/units';
-import { leastFreeFirst, overviewCounts, rowAction } from '../../../core/subscriptions/overview-view';
-import { LOGIN_PARAM, loginPath } from '../../../core/subscriptions/subscriptions';
+import { leastFreeFirst, overviewCounts } from '../../../core/subscriptions/overview-view';
+import { asksOwner, LOGIN_PARAM, loginPath } from '../../../core/subscriptions/subscriptions';
 import {
   DEFAULT_HISTORY_RANGE,
   entries,
@@ -272,10 +273,10 @@ function Figures({
 }
 
 /** The subscriptions of the landing page below the charts (owner, 2026-12-11: "irgendwelche Listen, die kannst du
- *  verstecken"): only those that offer their owner a login or a check, at most three, in the open – so the action is
- *  not hunted for; the figure "Action needed" counts them all –, then the ten least free of the others behind one
+ *  verstecken"): only those that ask their owner for a login or a check – the ones the figure "Action needed" counts
+ *  –, at most three, in the open, so the action is not hunted for; then the ten least free of the others behind one
  *  closed line "Show subscriptions (n)" ("Show the other subscriptions (n)" below the ones that need an action;
- *  `?list=1` opens it), and the way to the full list in sight. */
+ *  `?list=1` opens it), with the way to the full list beside it. */
 function Rows({
   state,
   variant,
@@ -292,16 +293,33 @@ function Rows({
     () => leastFreeFirst(found, variant).map((entry): OverviewEntry => ({ entry, now, onLogin })),
     [found, variant, now, onLogin],
   );
-  // the rows with a button "Log in now" or "Check now" (`rowAction`) and the others, each in the hub's order: a row is
-  // shown once on the page (ADR-796 section 1)
-  // at most `ACTING_LIMIT` in the open below the two charts (ADR-796 C2), the rest of them with the others
+  // the rows that ask their owner for a login or a check – the ones the figure "Action needed" counts (`asksOwner`) –
+  // and the others, each in the hub's order: a row is shown once on the page (ADR-796 section 1). At most
+  // `ACTING_LIMIT` in the open below the two charts (ADR-796 C2), the rest of them with the others
   const acting = useMemo(
-    () => items.filter((item) => rowAction(item.entry.row) !== null).slice(0, ACTING_LIMIT),
+    () => items.filter((item) => asksOwner(item.entry.row.status)).slice(0, ACTING_LIMIT),
     [items],
   );
   const others = useMemo(() => items.filter((item) => !acting.includes(item)), [items, acting]);
   const all = `/subscriptions/all${fable ? `?${FABLE_KEY}=1` : ''}`;
   const shown = formatNumber(others.length, locale);
+  // the way to the full list stays in sight, the list closed or open: "Show all {n}" (ADR-796 C3) or, for ten and
+  // fewer, to the categories, their totals and the windows, facts and formulas of every subscription
+  const way =
+    items.length > OVERVIEW_LIMIT ? (
+      <Link
+        className={`${LINK} text-sm`}
+        to={all}
+        data-testid="subscriptions.overview.show-all"
+        data-total={items.length}
+      >
+        {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
+      </Link>
+    ) : (
+      <Link className={`${LINK} text-sm`} to={all} data-testid="subscriptions.details">
+        {t('subscriptions.details')}
+      </Link>
+    );
   return (
     <OwnerNames.Provider value={owners}>
       {acting.length > 0 && (
@@ -317,45 +335,34 @@ function Rows({
           />
         </section>
       )}
-      {others.length > 0 && (
-        <Disclosure
-          summary={t(acting.length > 0 ? 'subscriptions.list.others' : 'subscriptions.list.show', { n: shown })}
-          urlKey="list"
-          testId="subscriptions.rows"
-        >
-          <OverviewList
-            items={others}
-            getKey={overviewKey}
-            Row={OverviewRow}
-            label={t('subscriptions.list')}
-            rowAttributes={overviewAttributes}
-            testId="subscriptions.list"
-          />
-        </Disclosure>
-      )}
-      {/* the way to the full list stays in sight, the list closed or open: "Show all {n}" (ADR-796 C3) or, for ten
-          and fewer, to the categories, their totals and the windows, facts and formulas of every subscription */}
-      {items.length > OVERVIEW_LIMIT ? (
-        <Link
-          className={`${LINK} text-sm`}
-          to={all}
-          data-testid="subscriptions.overview.show-all"
-          data-total={items.length}
-        >
-          {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
-        </Link>
-      ) : (
-        <Link className={`${LINK} text-sm`} to={all} data-testid="subscriptions.details">
-          {t('subscriptions.details')}
-        </Link>
-      )}
+      {/* the closed line and the way to the full list on one row; the opened list takes a line of its own below */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="subscriptions.more">
+        {others.length > 0 && (
+          <Disclosure
+            summary={t(acting.length > 0 ? 'subscriptions.list.others' : 'subscriptions.list.show', { n: shown })}
+            urlKey="list"
+            inline
+            testId="subscriptions.rows"
+          >
+            <OverviewList
+              items={others}
+              getKey={overviewKey}
+              Row={OverviewRow}
+              label={t('subscriptions.list')}
+              rowAttributes={overviewAttributes}
+              testId="subscriptions.list"
+            />
+          </Disclosure>
+        )}
+        {way}
+      </div>
     </OwnerNames.Provider>
   );
 }
 
 /** The two charts, open at the top of the landing page (owner, 2026-12-11: "Die Diagramme sind ja das Spannende. Die
- *  müssen nach oben."): "net free" per category and provider over time (ADR-091 section 3c) and, below it, the token
- *  use per hour over the same range (SUB-HOURS). */
+ *  müssen nach oben."): "net free" per category and provider over time (ADR-091 section 3c) and, beside it on a wide
+ *  screen and below it on a phone, the token use per hour over the same range (SUB-HOURS). */
 function Charts({
   state,
   variant,
@@ -369,22 +376,28 @@ function Charts({
 }) {
   const { t } = useTexts();
   return (
-    // each chart carries its own title (`Chart`): the section is named, not headed twice
+    // each chart carries its own title (`Chart`): the section is named, not headed twice. Side by side on a wide
+    // screen, so both stand in the first screen and the page keeps the height of ADR-796 C2 (measured stacked: 1817
+    // px at 1470 × 923); one below the other on a phone, as before
     <section
-      className="flex min-w-0 flex-col gap-4"
+      className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start"
       aria-label={t('subscriptions.charts')}
       data-testid="subscriptions.charts"
     >
-      <FreeChart
-        variant={variant}
-        range={historyRange(rangeId)}
-        onRange={onRange}
-        ready={state.read.range === rangeId}
-        fable={state.fable}
-        now={state.now}
-      />
-      {/* the bars in the positions and colours of the course's lines (ADR-896) */}
-      <HoursChart range={historyRange(rangeId)} course={variant.history?.series.map((series) => series.metric)} />
+      <div className="min-w-0">
+        <FreeChart
+          variant={variant}
+          range={historyRange(rangeId)}
+          onRange={onRange}
+          ready={state.read.range === rangeId}
+          fable={state.fable}
+          now={state.now}
+        />
+      </div>
+      {/* the bars in the positions and colours of the course's lines (ADR-896), over the range of the switch beside */}
+      <div className="min-w-0">
+        <HoursChart range={historyRange(rangeId)} course={variant.history?.series.map((series) => series.metric)} />
+      </div>
     </section>
   );
 }

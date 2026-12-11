@@ -9,8 +9,9 @@ differently on the same tip was never told.
 **One round** (`run_once`, in the branch keeper's tick, before the keeper's own round):
 
 1. **Assignment**: `GET /v1/device/pr-watch` names every link of an open task whose newest main session is on this
-   device - whatever made the link (this task's `github.create_pull_request`, another task's, a person's `pr link`) -
-   with that session and its state. Each link is opened with the workgroup key of its epoch (`crypto.context.
+   device (and, ADR-695 section 10 point 2, a link with an open auto-merge attempt also after its task closed) -
+   whatever made the link (this task's `github.create_pull_request`, another task's, a person's `pr link`) - with that
+   session and its state. Each link is opened with the workgroup key of its epoch (`crypto.context.
    open_pr_link`); a link this device cannot open (no key, a body that does not open) or whose session it does not
    hold is left out of the round (and reported `checking`, step 5). The links become the keeper's candidates too
    (`extra`), so an idle or suspended session gets its notice from the keeper with the conflicting files, as before -
@@ -106,9 +107,10 @@ differently on the same tip was never told.
    reported as told in the link's own item once the session's agent took it (the hub keeps it until then).
 
 7. **Auto-merge** (ADR-695 section 10, `automerge`): an assignment item that carries `auto_merge` is a link the hub
-   made an auto-merge candidate. Its report item carries `auto_merge {facts, attempt}`: an attempt the assignment
-   orders is carried out first (the facts read again right before the merge call; merged only on the same head key and
-   facts key, with the merge account the hub names, and an attempt ID at most once), then the facts of the head as it
+   made an auto-merge candidate, or one with an open attempt whose outcome the hub has not taken yet. Its report item
+   carries `auto_merge {facts, attempt}`: an attempt the assignment orders is carried out first (the facts read again
+   right before the merge call; merged only on the same head key and facts key, with the merge account the hub names,
+   and an attempt ID at most once), then the facts of the head as it
    is now are read with the merge account (null when they cannot be read, or when the order misses a field), and the
    oldest outcome the hub has not taken is added. An outcome is reported until the hub's answer names its item
    (`answered`); an attempt the hub orders in its answer is carried out right after the report, and its outcome goes

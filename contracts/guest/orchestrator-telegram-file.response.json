@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/orchestrator-telegram-file.response.json",
+  "title": "guest POST /v1/sessions/{id}/orchestrator/telegram/file response",
+  "description": "Response of POST /v1/sessions/{id}/orchestrator/telegram/file (ADR-908): the same answer as POST .../orchestrator/telegram (orchestrator-telegram.response.json, the same fields; a schema here references only $defs, never a whole message schema) - the prompt event the orchestrator's agent tool sealed with the file attached, its position and the session the hub routed it to. Never the file or its caption.",
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "scope_seq": {
+      "$ref": "../common.json#/$defs/positive"
+    },
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "event_id",
+    "scope_seq",
+    "session_id"
+  ],
+  "additionalProperties": false
+}

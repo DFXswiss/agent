@@ -64,6 +64,10 @@
 // same ID, version + 1; the identity module comes with `credentials/rotation.ts`, so it stays out of the first load,
 // 06-web.md section 12.2). Should that fail, the job `github-rewrap` does it on its next run.
 //
+// Personal vault items (ADR-904 S1e, ADR-101): they are sealed under `CK` too, but live in the vault, not in the
+// rotation body; right after the rotation they are re-sealed under the new epoch (`resealPersonalVault`, the twin of
+// the agent tool's `vault.reseal_personal`), and the job `vault-reseal` repeats it for what that step left.
+//
 // The losses, the rotation and the run are in `credentials/rotation.ts`, imported when a run needs it (not part of the
 // first load, 06-web.md section 12.2).
 import type { VerifiedLog } from '../log/verify';

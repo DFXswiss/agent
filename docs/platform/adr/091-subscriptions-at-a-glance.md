@@ -15,8 +15,8 @@ subscriptions, the three levels with every (i) are its full list `/subscriptions
 [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §5 - every member of a workspace sees
 the whole use of its subscriptions, and the bar chart "Token use per hour" counts everybody's use per category;
 amended by the owner's decision of 2026-12-11 ([ADR-796](796-calm-pages.md) section 8): §3 and §3c - on
-`/subscriptions` the two charts stand open directly below the figures, up to three subscriptions that offer a login or
-a check below them, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
+`/subscriptions` the two charts stand open directly below the figures (side by side on a wide screen), up to three
+of the subscriptions the figure "Action needed" counts below them, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

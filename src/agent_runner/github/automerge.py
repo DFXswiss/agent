@@ -1146,11 +1146,14 @@ async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None
 
 
 async def merge_call(env: SessionEnv, target: Target, order: Order, head: str) -> tuple[str, str | None]:
-    """`PUT …/pulls/{n}/merge` at exactly `head` with method `merge`, with the merge account (module docstring)."""
+    """`PUT …/pulls/{n}/merge` at exactly `head` with method `merge`, with the merge account (module docstring). Its
+    client is opened with the reading scope reset (`merge._own_permissions`): the call runs inside the facts' client's
+    `app.reading` scope, and its token holds only the merge type's permissions."""
     path = f"/repos/{target.repo}/pulls/{target.number}/merge"
     try:
-        async with merger_client(env, target, order, MERGE_TYPE) as (client, _settings):
-            answer = await client.request("PUT", path, body={"sha": head, "merge_method": "merge"})
+        with merge._own_permissions():
+            async with merger_client(env, target, order, MERGE_TYPE) as (client, _settings):
+                answer = await client.request("PUT", path, body={"sha": head, "merge_method": "merge"})
     except ops.NotConnected:
         return REFUSED, "github_not_connected"
     except GitHubError as error:

@@ -24,6 +24,8 @@ export const INVITE_SIGN = 'invite-sign';
 export const EVENT = 'event';
 export const DEDUPE = 'dedupe';
 export const CREDENTIAL = 'credential';
+/** `k_vault` of a vault item record (04-crypto.md section 4.4a, ADR-904 S1a). */
+export const VAULT_ITEM = 'vault-item';
 export const RUNNER_STORAGE = 'runner-storage';
 // The one account model (ADR-563): the keys of the password and passphrase slots and the session binding.
 export const PASSWORD_KEK = 'password-kek\0';
@@ -38,6 +40,7 @@ export const LABEL_LOG = 'log\0';
 export const LABEL_PLATFORM_LOG = 'platform-log\0';
 export const LABEL_INVITE_PACKAGE = 'invite-package\0';
 export const LABEL_CREDENTIAL_SIG = 'credential-sig\0';
+export const LABEL_VAULT_SIG = 'vault-sig\0';
 export const LABEL_REQUEST_WRAP = 'request-wrap\0';
 export const LABEL_REQUEST_SIG = 'request-sig\0';
 export const LABEL_DEDUPE = 'dedupe\0';
