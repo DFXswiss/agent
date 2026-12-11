@@ -29,6 +29,11 @@
 - **full suite before Review 1** (ADR-655, `full_suite`): a `workvm_exec` of `agent a38 run` or `agent a38 job` is the
   tool error `params_invalid` with `full_suite.HELD` (or `NO_HEAD`) before any VM is used or started, while no
   defect-free Review 1 comment of the head the task fetched with `github.bundle` was posted through the platform.
+- **vault items** (ADR-904 decision 3, stage S1c, `agent_runner.vaultuse.vm`): a `workvm_exec` with `vault` is checked
+  formally before any VM is used (`vm.check`); right before its job starts, the VM's helper must place items
+  (`jobs.VAULT_HELPER`, else `unavailable` with `OLD_HELPER`), and each item is asked from the hub and opened
+  (`vm.place`); a refusal is the tool error of its code (`VAULT_ERRORS`) with the reason and nothing starts. The values
+  go to the VM only in the job spec on the helper's stdin; the log names the count (`vault_placed`), never a value.
 - **slots** (ADR-059 addendum 4, 05-runner.md section 3.7): a slot is held only by a VM that is not stopped (and by a
   pool entry). A stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
   free; a new VM prefers the free slot with the fewest stopped VMs. The queue (`queue`, mirrored in
@@ -132,13 +137,14 @@ from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import PassAlarm, describe, note
 from agent_runner.operations import records as operation_records
-from agent_runner.operations.extensions import OperationFailed
+from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.registry import TEARDOWN
 from agent_runner.sessions import moving
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, current_guest
 from agent_runner.taskwipe import folders
+from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError
 from agent_runner.workvm import firewall, full_suite, image, jobmemory, jobs, public_ci, records, resources, sync
@@ -217,6 +223,17 @@ VOLUME_POLL = 10.0
 """While the volume is away: how often a waiting start looks again and how often the volume check looks and tries the
 mount (`service.VolumeCheck.retry`) - the same 10 s as the boundary's `service.WATCHER_RECHECK`."""
 NO_VM = "No work VM: request one with request_operation type workvm.request."
+OLD_HELPER = (
+    "This work VM runs a work image from before vault items (ADR-904 stage S1c); nothing was placed. Release it"
+    " (request_operation type workvm.release) and call again once the device has built the current work image."
+)
+VAULT_ERRORS: Mapping[str, str] = {
+    "params_invalid": "params_invalid",
+    "rights_denied": "forbidden",
+    "not_found": "not_found",
+}
+"""The tool error of a refusal of a vault item (`vm.place`); any other code (the hub not reached, a refusal of the hub
+for the device) is `unavailable`."""
 ENDED_JOBS_KEPT = 1000
 """How many jobs that ended with their VM `WorkVms.lost_jobs` keeps (oldest first out)."""
 JOB_ENDED = (
@@ -3617,6 +3634,11 @@ class WorkVms:
         choice: Choice | None = None
         if tool == "workvm_exec":  # the size comes from the script the command runs (ADR-390)
             await self._public_a38(session, str(arguments["command"]), str(arguments.get("cwd", WORKSPACE)))
+            if arguments.get("vault"):  # vault items (ADR-904 stage S1c): the formal checks before any VM is used
+                try:
+                    vault_vm.check(arguments["vault"], arguments.get("env", []))
+                except CheckFailed as refused:
+                    raise CallFailed("params_invalid", str(refused.message)) from None
             need = await self._declared(env, session, str(arguments["command"]), str(arguments.get("cwd", WORKSPACE)))
             try:
                 choice = self.size_for(need)
@@ -4051,16 +4073,22 @@ class WorkVms:
             f"runner.workvm sized workvm_id={vm.id} size={choice.size} reason={choice.reason}"
             f" declared={json.dumps(None if choice.need is None else choice.need.text())}"
         )
+        placed = await self._vault(env, vm, session, arguments["vault"]) if arguments.get("vault") else []
         job_id = await self._start_job(
             vm,
             session,
             kind="exec",
             command=command,
-            spec=jobs.start_input(command, arguments.get("env", []), arguments.get("stdin")),
+            spec=jobs.start_input(
+                command, arguments.get("env", []), arguments.get("stdin"), [item.spec() for item in placed]
+            ),
             cwd=str(arguments.get("cwd", WORKSPACE)),
             timeout=arguments.get("timeout_seconds"),
             resources=body,
         )
+        if placed:
+            self.deps.log(f"runner.workvm vault_placed workvm_id={vm.id} job_id={job_id} items={len(placed)}")
+        placed.clear()
         if choice.reason == resources.ENLARGED:
             self.enlarged.pop(vm.id, None)  # the first job on the replacement VM started: the mark is used
         wait = _remaining(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
@@ -4071,6 +4099,27 @@ class WorkVms:
             result["synced"] = synced
         result["resources"] = body
         return result
+
+    async def vault_items(
+        self, context: Any, vm: WorkVm, session: LocalSession, entries: Sequence[Mapping[str, Any]], env_tool: str
+    ) -> list[vault_vm.Placed]:
+        """The vault items of a job in `vm` (ADR-904 stage S1c): the VM's helper must place them (`OLD_HELPER`), then
+        each is asked from the hub for the session and opened (`vault_vm.place`); `CheckFailed` with the reason."""
+        answer = await self.deps.shell_for(vm)(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        found = jobs.helper_version(answer)
+        if found is None or found < jobs.VAULT_HELPER:
+            raise CheckFailed("unavailable", message=OLD_HELPER)
+        return await vault_vm.place(context, session.id, entries, env_tool)
+
+    async def _vault(
+        self, env: Any, vm: WorkVm, session: LocalSession, entries: Sequence[Mapping[str, Any]]
+    ) -> list[vault_vm.Placed]:
+        """The items of a `workvm_exec` job (`vault_items`), a refusal as its tool error (`VAULT_ERRORS`)."""
+        try:
+            return await self.vault_items(env.context, vm, session, entries, vault_vm.WORK_ENV)
+        except CheckFailed as refused:
+            self.deps.log(f"runner.workvm vault_refused session_id={session.id} error={refused.code}")
+            raise CallFailed(VAULT_ERRORS.get(refused.code, "unavailable"), str(refused.message)) from None
 
     async def _push_within(
         self, env: Any, vm: WorkVm, session: LocalSession, requested: float, begun: float, *, command: str

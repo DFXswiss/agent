@@ -1,0 +1,85 @@
+{
+  "places": [
+    {
+      "wg_id": "01930033-0000-7000-8000-000000000002",
+      "org_id": "01930033-0000-7000-8000-000000000001",
+      "epoch": 1,
+      "tag": "AbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbA",
+      "answer": {
+        "link": {
+          "task_id": "01930033-0000-7000-8000-000000000004",
+          "session_id": "01930033-0000-7000-8000-000000000005",
+          "linked_by": null,
+          "sealed": "cviLqf_amR_rmM7OuR5n-JbHHhbWzpi5HKjKZNfgNQFwRWyuYN2I9vSdilb9DCGFK93GChSdqVXPhrUvuiEVUnt-qYJK-yGe5wR143Dz5_91uOURY6mTK4rPFMcnBFjxMxBrWy4oYMBbyU0WGiBx2NehoyrGqFcRM2uZ5vYCLGrWxGAn07BAXikQpsiuqSqt62AgMtxHNlqESIfZPUEPyhaKFUhcAqaOiYF-08BkqpOwGGVbLpXTgFvUPmG7lmNk2t2lGZ5oWtvgid5r_Fw9_mnxc8nCKSaNGCZ-aeJ3baDfXYJoqbfdbq8E1A5BpBm74baUP1_P6HBVlPDb2Ge3Sea7zC_TymqEvBFxbFrkstdfnpGj-C0Y9fjrcGM",
+          "created_at": "2026-12-04T10:00:00.000Z",
+          "outcome": null,
+          "outcome_at": null
+        },
+        "involved": [
+          {
+            "id": "01930033-0000-7000-8000-000000000007",
+            "task_id": "01930033-0000-7000-8000-000000000004",
+            "session_id": "01930033-0000-7000-8000-000000000006",
+            "user_id": null,
+            "role": "reviewed",
+            "sealed": "cviLqf_amR_rmM7OuR5n-JbHHhbWzpi5HKjKZNfgNQFwRWyuYN2I9vSdilb9DCGFK93GChSdqVXPhrUvuiEVUnt-qYJK-yGe5wR143Dz5_91uOURY6mTK4rPFMcnBFjxMxBrWy4oYMBbyU0WGiBx2NehoyrGqFcRM2uZ5vYCLGrWxGAn07BAXikQpsiuqSqt62AgMtxHNlqESIfZPUEPyhaKFUhcAqaOiYF-08BkqpOwGGVbLpXTgFvUPmG7lmNk2t2lGZ5oWtvgid5r_Fw9_mnxc8nCKSaNGCZ-aeJ3baDfXYJoqbfdbq8E1A5BpBm74baUP1_P6HBVlPDb2Ge3Sea7zC_TymqEvBFxbFrkstdfnpGj-C0Y9fjrcGM",
+            "at": "2026-12-04T10:00:00.000Z"
+          },
+          {
+            "id": "01930033-0000-7000-8000-000000000009",
+            "task_id": "01930033-0000-7000-8000-000000000004",
+            "session_id": null,
+            "user_id": "01930033-0000-7000-8000-000000000008",
+            "role": "asked",
+            "sealed": "cviLqf_amR_rmM7OuR5n-JbHHhbWzpi5HKjKZNfgNQFwRWyuYN2I9vSdilb9DCGFK93GChSdqVXPhrUvuiEVUnt-qYJK-yGe5wR143Dz5_91uOURY6mTK4rPFMcnBFjxMxBrWy4oYMBbyU0WGiBx2NehoyrGqFcRM2uZ5vYCLGrWxGAn07BAXikQpsiuqSqt62AgMtxHNlqESIfZPUEPyhaKFUhcAqaOiYF-08BkqpOwGGVbLpXTgFvUPmG7lmNk2t2lGZ5oWtvgid5r_Fw9_mnxc8nCKSaNGCZ-aeJ3baDfXYJoqbfdbq8E1A5BpBm74baUP1_P6HBVlPDb2Ge3Sea7zC_TymqEvBFxbFrkstdfnpGj-C0Y9fjrcGM",
+            "at": "2026-12-04T10:00:00.000Z"
+          }
+        ],
+        "truncated": false,
+        "tasks": [
+          {
+            "task_id": "01930033-0000-7000-8000-000000000004",
+            "state": "working",
+            "created_at": "2026-12-04T10:00:00.000Z",
+            "sessions": [
+              {
+                "session_id": "01930033-0000-7000-8000-000000000005",
+                "parent_session_id": null,
+                "depth": 0,
+                "state": "idle",
+                "model_id": "claude-opus-5-5",
+                "created_at": "2026-12-04T10:00:00.000Z",
+                "ended_at": null
+              },
+              {
+                "session_id": "01930033-0000-7000-8000-000000000006",
+                "parent_session_id": "01930033-0000-7000-8000-000000000005",
+                "depth": 1,
+                "state": "stopped",
+                "model_id": "claude-opus-5-5",
+                "created_at": "2026-12-04T10:00:00.000Z",
+                "ended_at": "2026-12-04T10:00:00.000Z"
+              }
+            ],
+            "sessions_truncated": false
+          }
+        ],
+        "tasks_truncated": false
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "task_id": "01930033-0000-7000-8000-000000000004",
+      "org_id": "01930033-0000-7000-8000-000000000001",
+      "wg_id": "01930033-0000-7000-8000-000000000002",
+      "number": 42,
+      "state": "working",
+      "owner_id": "01930033-0000-7000-8000-00000000000a",
+      "owner_kind": "agent",
+      "person_id": "01930033-0000-7000-8000-000000000008",
+      "title": "Fix the login"
+    }
+  ],
+  "unread": []
+}

@@ -651,7 +651,7 @@
 - where: `src/agent_runner/github/merge.py` `gate_of` (373), `required_checks` (267), `green_of` (313), `earlier_of` (330), `_decide` (229-263), `AGGREGATE` (347)
 - names: `agent_runner.github.merge:gate_of`, `agent_runner.github.merge:Gate`, `agent_runner.github.merge:required_checks`, `agent_runner.github.merge:green_of`, `agent_runner.github.merge:earlier_of`, `agent_runner.github.merge:AGGREGATE`, `agent_runner.ci.tasks:gated`, `agent_runner.ci.tasks:checks_login`
 - kind: admit, policy-check, local-state
-- decides: whether a repository's merge additionally needs green `agent/<name>` statuses of the app "agent CI": only when this device's home names the repository as gated, with the app login this device's CI controller named.
+- decides: whether a repository's merge additionally needs green `agent/<name>` statuses of the app "DFX Agent": only when this device's home names the repository as gated, with the app login this device's CI controller named.
 - inputs: files in the device's home (`ci.tasks.gated`), `.agent/ci.json` on the base, commit statuses with their creators.
 - hub knows today: nothing of the gate.
 - two devices differ: the gate is "off by default" per device: a merge refused on the pool device with the CI controller passes on any other device.

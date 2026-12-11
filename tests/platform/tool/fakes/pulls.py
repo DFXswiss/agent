@@ -18,7 +18,13 @@
 - `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}` (`wg:write`; the task in that
   workgroup, `400` at `/task_id`; the current epoch, `400 epoch_stale`): `201 {created: true, involvement}`.
 
-With `Index.older` both involvement routes answer `404` like a hub before ADR-650.
+- `GET /v1/me/pr-involvement?at=<wg>.<epoch>.<tag>` (ADR-930, repeated `at`, 1-200, `400` at `/at` otherwise):
+  `{places, tasks, unread}` - the answer of the workgroup route for every named tag a link or row names in a workgroup
+  the caller reads, each named task with its number, state, owner, person (`Index.agent_owners` makes an owner an
+  agent of a person) and its newest stored `task.meta` event, and the named workgroups the caller does not read.
+
+With `Index.older` all three involvement routes answer `404` like a hub before ADR-650, with `Index.older_who` only the
+last one (a hub before ADR-930).
 
 `device_link` seeds what a runner registers after `github.create_pull_request` (sealed under the workgroup's key with
 `origin = device:<session>`, or without `sealed` like an older runner).
@@ -52,6 +58,17 @@ class Index:
     """The sessions the hub names for a task in an involvement answer."""
     older: bool = False
     """A hub before ADR-650: the involvement routes answer `404 not_found`."""
+    releases: dict[str, Json] = field(default_factory=dict)
+    """The auto-merge switch of a workgroup (ADR-695, `hub.auto_merge_release`): `{enabled, identity_id, set_by,
+    set_at}`; absent: no row."""
+    older_who: bool = False
+    """A hub before ADR-930: `GET /v1/me/pr-involvement` answers `404 not_found`."""
+    agent_owners: dict[str, str] = field(default_factory=dict)
+    """Owners that are agents of a person (`hub.agent`): agent ID -> the person's user ID."""
+    who_calls: int = 0
+    """How often `GET /v1/me/pr-involvement` was asked."""
+    who_edit: Callable[[Json], Json] | None = None
+    """Changes the answer of `GET /v1/me/pr-involvement` (a hub that answers other forms)."""
 
 
 def index(hub: HubFake) -> Index:
@@ -153,8 +170,10 @@ def public(row: Json) -> Json:
 
 def listed(row: Json) -> Json:
     """A row of the list and of the single read: with `watch`, the merge state the platform keeps (ADR-608; null
-    before a device reported one)."""
-    return {**public(row), "watch": row.get("watch")}
+    before a device reported one), and `auto_merge` once a test or the route below set one (ADR-695; absent like
+    from a hub before it)."""
+    merge = {"auto_merge": row["auto_merge"]} if "auto_merge" in row else {}
+    return {**public(row), "watch": row.get("watch"), **merge}
 
 
 def install(hub: HubFake) -> None:
@@ -232,6 +251,69 @@ def install(hub: HubFake) -> None:
     hub.add_route("DELETE", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", delete)
     hub.add_route("GET", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", single)
     install_involvement(hub, place, find)
+    install_auto_merge(hub, place, find)
+
+
+NO_RELEASE: Json = {"enabled": False, "identity_id": None, "set_by": None, "set_at": None}
+
+
+def install_auto_merge(
+    hub: HubFake,
+    place: Callable[[Request, str, bool], tuple[int, Json] | None],
+    find: Callable[[str, str, str], Json | None],
+) -> None:
+    """The routes of ADR-695 (contracts/changes/ADR-695.md): `PUT .../pr-links/{epoch}/{tag}/auto-merge` (`wg:write`;
+    `{setting, conditions?}`, answer the link's `auto_merge`: in effect for `on` while the workgroup's switch is on with
+    a merge account, else waiting for `workgroup_off`/`no_merge_account`), `GET`/`PUT /v1/workgroups/{wg}/auto-merge`
+    (`wg:read`; the `PUT` an admin of the organization, `403 forbidden` otherwise)."""
+    found = index(hub)
+
+    def setting(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
+        refused = place(request, wg, True)
+        if refused is not None:
+            return refused
+        known = find(wg, epoch, tag)
+        if known is None:
+            return 404, {"error": "not_found"}
+        if not set(body) <= {"setting", "conditions"} or body.get("setting") not in ("on", "off", "inherit"):
+            return 400, {"error": "request_invalid"}
+        release = found.releases.get(wg, NO_RELEASE)
+        reason = "workgroup_off" if not release["enabled"] else None if release["identity_id"] else "no_merge_account"
+        effective = body["setting"] == "on" and reason is None
+        known["auto_merge"] = {
+            "setting": body["setting"],
+            "conditions": body.get("conditions"),
+            "effective": effective,
+            "state": "waiting" if effective else None,
+            "reason": "guard" if effective else reason,
+            "refusals": 0,
+            "updated_at": now_ms_text(),
+        }
+        return 200, known["auto_merge"]
+
+    def release_get(request: Request, body: Any, wg: str) -> tuple[int, Any]:
+        refused = place(request, wg, False)
+        return refused or (200, found.releases.get(wg, NO_RELEASE))
+
+    def release_put(request: Request, body: Json, wg: str) -> tuple[int, Any]:
+        refused = place(request, wg, False)
+        if refused is not None:
+            return refused
+        org = cast(str, hub.org_of_wg(wg))
+        if not hub.orgs[org].log.state.is_admin(cast(str, request.user)):
+            return 403, {"error": "forbidden"}
+        if set(body) != {"enabled", "identity_id"} or not isinstance(body["enabled"], bool):
+            return 400, {"error": "request_invalid"}
+        found.releases[wg] = {**body, "set_by": request.user, "set_at": now_ms_text()}
+        return 200, found.releases[wg]
+
+    hub.add_route(
+        "PUT",
+        r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)/auto-merge",
+        setting,
+    )
+    hub.add_route("GET", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/auto-merge", release_get)
+    hub.add_route("PUT", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/auto-merge", release_put)
 
 
 def install_involvement(
@@ -266,7 +348,7 @@ def install_involvement(
         return 200, {
             "link": None
             if link is None
-            else {**{key: link[key] for key in ROW_KEYS if key not in ("epoch", "tag")}, "watch": link.get("watch")},
+            else {key: value for key, value in listed(link).items() if key not in ("epoch", "tag")},
             "involved": [{key: r[key] for key in INVOLVED_KEYS} for r in rows],
             "truncated": False,
             "tasks": tasks,
@@ -292,3 +374,68 @@ def install_involvement(
     involved = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-involvement"
     hub.add_route("GET", involved + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", involvement)
     hub.add_route("POST", involved, ask)
+    install_who(hub, place, involvement)
+
+
+Handler = Callable[..., tuple[int, Any]]
+
+
+def install_who(hub: HubFake, place: Callable[[Request, str, bool], tuple[int, Json] | None], read: Handler) -> None:
+    """`GET /v1/me/pr-involvement` of ADR-930 (module docstring) over the workgroup route `read`."""
+    found = index(hub)
+
+    def titled(task: Json) -> Json | None:
+        """The task's newest `task.meta` event as stored."""
+        stored = [
+            item
+            for item in hub.events.get(task["wg_id"], [])
+            if item["event"]["header"]["kind"] == "task.meta" and item["event"]["header"]["task"] == task["task_id"]
+        ]
+        return stored[-1] if stored else None
+
+    def task_row(task: Json) -> Json:
+        owner = task["owner_id"]
+        agent = found.agent_owners.get(owner)
+        return {
+            "task_id": task["task_id"],
+            "org_id": task["org_id"],
+            "wg_id": task["wg_id"],
+            "number": task.get("number"),
+            "state": task["state"],
+            "owner_id": owner,
+            "owner_kind": "user" if agent is None else "agent",
+            "person_id": owner if agent is None else agent,
+            "title": titled(task),
+        }
+
+    def who(request: Request, body: Any) -> tuple[int, Any]:
+        found.who_calls += 1
+        if found.older or found.older_who:
+            return 404, {"error": "not_found"}
+        named = request.lists.get("at", [])
+        if not 1 <= len(named) <= 200 or set(request.query) != {"at"}:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/at"]}}
+        places: list[Json] = []
+        tasks: list[Json] = []
+        unread: list[str] = []
+        for value in dict.fromkeys(named):
+            wg, epoch, tag = value.split(".")
+            if place(request, wg, False) is not None:
+                unread.append(wg)
+                continue
+            # a test's hook of the workgroup route answers for its place here as well (always as a place)
+            hook = hub.hooks.get(("GET", f"/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}"))
+            reply = read(request, None, wg, epoch, tag) if hook is None else hook(None, request)
+            status, answer = cast(tuple[int, Any], reply)
+            if status != 200:
+                return status, answer
+            if hook is None and answer["link"] is None and not answer["involved"]:
+                continue
+            org = cast(str, hub.org_of_wg(wg))
+            places.append({"wg_id": wg, "org_id": org, "epoch": int(epoch), "tag": tag, "answer": answer})
+            listed = [str(t.get("task_id")) for t in answer.get("tasks", []) if isinstance(t, dict)]
+            tasks += [task_row(hub.tasks[t]["task"]) for t in listed if t in hub.tasks]
+        result: Json = {"places": places, "tasks": tasks, "unread": sorted(set(unread))}
+        return 200, result if found.who_edit is None else found.who_edit(result)
+
+    hub.add_route("GET", r"/v1/me/pr-involvement", who)

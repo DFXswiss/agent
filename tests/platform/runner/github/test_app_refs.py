@@ -296,6 +296,39 @@ def test_an_apps_rebase_reads_the_upstream_moves_with_workflows_and_a_retry_take
     assert ["hello-fork"] in narrowed
 
 
+def test_an_apps_rebase_of_a_branch_that_changes_a_workflow_writes_its_trees_with_workflows(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The branch's own commit writes a workflow file (its commit and push ask for `workflows: write`); the upstream
+    moved elsewhere. Replaying it writes a tree with that entry, which GitHub refuses an App token without `workflows`:
+    the rebase writes it with the widened token and succeeds, the workflow file on the new line."""
+    github = start_github(world=fork_world())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        named = {"github_identity": company}
+        ok(await r.run(sid, "github.create_branch", {"repo": FORK, "branch": "work", "from": "main", **named}))
+        assert ok(await r.run(sid, "github.checkout", {"repo": FORK, **named}))
+        root = r.guest.work(sid) / "repos" / "octo-org" / "hello-fork"
+        (root / ".github" / "workflows").mkdir(parents=True)
+        (root / WORKFLOW).write_text("on: pull_request\n")
+        made = ok(await r.run(sid, "github.commit", {"repo": FORK, "branch": "work", "message": "CI.", **named}))
+        mine = made["commit_sha"]
+        ok(await r.run(sid, "github.push", {"repo": FORK, "branch": "work", "commit_sha": mine, **named}))
+        tip = advance(github, "main", {"NEWS.md": "upstream\n"})  # the upstream moved, not in a workflow
+        result = ok(await r.run(sid, "github.rebase", {"repo": FORK, "branch": "work", "onto": "main", **named}))
+        assert (result["old_sha"], result["base_sha"], result["commits"]) == (mine, tip, 1)
+        fork_repo: Any = github.double.world.repo("octo-org", "hello-fork")
+        new = fork_repo.refs["refs/heads/work"]
+        assert fork_repo.objects.commit(new).parents == (tip,)
+        assert fork_repo.objects.files(fork_repo.objects.commit(new).tree)[WORKFLOW] is not None
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK))
+    assert {"repositories": ["hello-fork"], "permissions": {**app.BRANCH, "workflows": "write"}} in minted(github)
+
+
 def test_an_apps_rebase_reads_an_upstream_it_is_not_installed_on_with_the_operations_token(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
@@ -348,7 +381,7 @@ def with_base_checks(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def agent_ci_green(github: GitHub, head: str) -> None:
-    """The app "agent CI" posted every check the base defines green on `head`, under the digest of that definition."""
+    """The app "DFX Agent" posted every check the base defines green on `head`, under the digest of that definition."""
     statuses = repo(github).statuses
     for name in ("unit", "lint"):
         statuses.append(

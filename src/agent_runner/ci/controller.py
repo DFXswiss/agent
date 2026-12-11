@@ -173,9 +173,13 @@ Which of these statuses reach GitHub is the repository's setting `statuses` (`re
 statuses per check above on `agent/<name>` (`checks`), the aggregate of all checks of the head on `agent/ci` alone
 (`aggregate`; a heavy check gets its `agent/<name>` here as well, step 2a), or both (`both`, the default of the
 transition). The aggregate is `pending` while a check waits for
-Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than `passed` (naming it), `success`
-only when every check passed, and `error` "superseded by a newer head" when its head is superseded while a check was
-open (a superseded head whose checks had ended gets its final aggregate if GitHub had not taken it). That last word of
+Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than `passed` (naming it), `pending`
+"N light not started" while a light check of the definition has no run (`Head.unstarted`: a draft without the label
+`ci` on which a command ran only a heavy check, until the next poll after it becomes ready), `success` only once every
+check that ran passed and every light check of the definition has a run that passed (`Head.summary`), and `error`
+"superseded by a newer head" when its head is superseded while a check was open or while its checks had ended but a
+light check never ran (`_end_head`); any other superseded head whose checks had ended gets its final aggregate if
+GitHub had not taken it, so a `failure` or `error` of its ended checks stays its last word. That last word of
 a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not stay `pending`: at
 most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for good (`PERMANENT`: the
 commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
@@ -210,7 +214,12 @@ whose Review 1 comment was found, ADR-817), `agent_ci_poll_age_seconds`,
 `agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`; of the builds
 `agent_ci_builds_total{outcome}` (`BUILD_OUTCOMES`), `agent_ci_build_seconds_sum` (from the start of a build's VM to
 its end), `agent_ci_builds_waiting` (heads of build rules that wait) and `agent_ci_publish_errors_total{call}`
-(`publish.CALLS`).
+(`publish.CALLS`); and `agent_ci_build_info{commit}` (always 1), the commit the controller runs (`running_commit`: the
+commit `install --source <commit>` built its program environment from; `unknown` when pip did not build the program
+environment from a git commit: a checkout, an editable install, or a `--program` whose environment was built another
+way). The first
+log line of every start names the same commit, `ci.started commit=<sha>`, so a controller that an update left behind
+on a device is seen in its log and in its metrics.
 
 The controller never stores a token or the app key; its log lines carry IDs and codes only. The target of an audit row
 is an opaque keyed ID of the head or check (`target_of`); only the controller's own log lines `ci.audit` and
@@ -222,6 +231,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import importlib.metadata
 import json
 import os
 import re
@@ -270,6 +280,7 @@ from agent_runner.ci.publish import (
 from agent_runner.ci.repos import Build, CiConfig, Registry, Repository
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
+from agent_runner.install.release import COMMIT_RE
 from agent_runner.metrics.textfile import Metric, render
 
 TICK_S = 10.0
@@ -277,6 +288,8 @@ ARCHIVE_KEEP_S = 6 * 3600.0
 ENDING_KEEP_S = 900.0
 """How long the last reports of a head that ended are asked again (the runner keeps a check's log for up to 300 s)."""
 METRICS_FILE = "agent_ci.prom"
+UNKNOWN_COMMIT = "unknown"
+"""The commit of `ci.started` and `agent_ci_build_info` when the program environment named none (`running_commit`)."""
 DEFINITION_CONTEXT = aggregate.CONTEXT
 NEWER_HEAD = aggregate.SUPERSEDED
 NEW_DEFINITION = f"superseded by a changed {PATH} on the base"
@@ -496,10 +509,23 @@ class Head:
         never joins a check of the earlier one in the runner, and in front of each status description of the head."""
         return version_of(self.definition)
 
+    def unstarted(self) -> tuple[str, ...]:
+        """The light checks of the definition that have no run for the head: a draft without the label `ci` queues
+        none (ADR-889 rule 1), also while a manual command runs a heavy check on it."""
+        known = {run.check.name for run in self.runs}
+        return tuple(check.name for check in self.checks if not check.heavy and check.name not in known)
+
     def summary(self) -> tuple[str, str]:
-        """The aggregate status of the head's checks (`aggregate.aggregate`)."""
+        """The aggregate status of the head's checks (`aggregate.aggregate`). It stands for every light check of the
+        definition: while one has no run (`unstarted`), checks that all passed leave it `pending`, so `agent/ci`
+        `success` never covers a light check that did not run - the merge gate takes that `success` for every required
+        check (`merge.AGGREGATE`; post-merge Review 2 of #889)."""
         held = any(self.held(run) for run in self.runs)
-        return aggregate.aggregate([(run.check.name, run.state) for run in self.runs], held=held)
+        state, description = aggregate.aggregate([(run.check.name, run.state) for run in self.runs], held=held)
+        unstarted = self.unstarted()
+        if state == "success" and unstarted:
+            return "pending", aggregate.shorten(f"{description}; {len(unstarted)} light not started: {PAUSED}")
+        return state, description
 
 
 LEFTOVER_KEEP_S = 3600.0
@@ -711,6 +737,34 @@ def command_of(value: object) -> Command | None:
     return repo.lower(), number, sha, tuple(names)
 
 
+def _direct_url() -> str | None:
+    """`direct_url.json` of the installed distribution (PEP 610), None without the distribution or the file."""
+    from agent_runner.ci.install import DISTRIBUTION  # noqa: PLC0415 - install's constants, not its code at import
+
+    try:
+        return importlib.metadata.distribution(DISTRIBUTION).read_text("direct_url.json")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def running_commit(read: Callable[[], str | None] = _direct_url) -> str:
+    """The commit the controller runs, for `ci.started` and `agent_ci_build_info` (module docstring, "Metrics").
+
+    `install --source <commit>` builds the program environment with `pip install 'dfx-agent[platform] @
+    git+<url>@<commit>'`, and pip records that commit in the distribution's `direct_url.json` (`vcs_info.commit_id`,
+    PEP 610). The record of install (`/var/db/agent-ci/install.json`) is root's alone, so the controller's account
+    reads the environment's own note instead. `UNKNOWN_COMMIT` when pip did not build the program environment from a
+    git commit: a checkout, an editable install, or a `--program` whose environment was built another way."""
+    try:
+        data = json.loads(read() or "null")
+    except ValueError:
+        return UNKNOWN_COMMIT
+    vcs = data.get("vcs_info") if isinstance(data, dict) else None
+    commit = vcs.get("commit_id") if isinstance(vcs, dict) and vcs.get("vcs") == "git" else None
+    text = commit.lower() if isinstance(commit, str) else ""
+    return text if COMMIT_RE.fullmatch(text) else UNKNOWN_COMMIT
+
+
 @dataclass
 class Metrics:
     accepted: int = 0
@@ -729,6 +783,8 @@ class Metrics:
     build_seconds: float = 0.0
     publish_errors: Counter[str] = field(default_factory=Counter)
     """Failed calls at a registry, by call (`publish.CALLS`)."""
+    commit: str = UNKNOWN_COMMIT
+    """The commit the controller runs (`running_commit`), the label of `agent_ci_build_info`."""
     polled_at: float | None = None
     started_at: float | None = None
     """When the controller started (its clock): before its first complete poll the poll age counts from here, so a
@@ -775,7 +831,10 @@ class Metrics:
         )
         since = self.polled_at if self.polled_at is not None else self.started_at
         age = 0.0 if since is None else now - since
+        build_info = Metric("agent_ci_build_info", "gauge", "The commit the controller runs (unknown: not recorded).")
+        build_info.add((("commit", self.commit),), 1)
         metrics = [
+            build_info,
             counter("agent_ci_heads_accepted_total", "Pull request heads whose checks run.", None, self.accepted),
             counter("agent_ci_heads_refused_total", "Heads not checked, by reason.", "reason", self.refused),
             counter("agent_ci_definitions_invalid_total", f"Heads with an invalid {PATH}.", None, self.invalid),
@@ -1485,10 +1544,12 @@ class Controller:
         """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
         definition; a superseded head's open checks, and its aggregate while one was open, become `error` with `note`
         ("superseded by a newer head" or by a changed definition of the base). A superseded head whose checks had all
-        ended gets its final aggregate when GitHub had not taken it yet. Each of these statuses carries the head's
-        digest (`definition.stamped`)."""
+        ended gets its final aggregate when GitHub had not taken it yet; one whose checks all passed but whose light
+        checks never ran (`unstarted`) had no final aggregate - it is `pending` - so it gets `error` with `note` as
+        well, while a `failure` or `error` of its ended checks stays its final word. Each of these statuses carries the
+        head's digest (`definition.stamped`)."""
         repository = head.repository
-        superseded = reason == "superseded" and not head.done
+        superseded = reason == "superseded" and (not head.done or head.summary()[0] == "pending")
         last = ("error", note) if superseded else head.summary()
         for run in head.runs:
             if run.state in FINAL:
@@ -2481,7 +2542,8 @@ async def serve(
     tick_s: float = TICK_S,
 ) -> None:
     """Poll every `poll_seconds` and advance every `tick_s` until `stopping`; a tick that fails is a log line and the
-    next tick tries again."""
+    next tick tries again. The first line of each start names the commit the controller runs (`ci.started`)."""
+    controller.log(f"ci.started commit={controller.metrics.commit}")
     polled: float | None = None
     while not stopping.is_set():
         try:
@@ -2574,6 +2636,7 @@ async def operator_setup(
 
 def _parser() -> argparse.ArgumentParser:
     from agent_runner.ci.install import ACCOUNT, BASE, PROGRAM_DIR, RUNNER_ACCOUNT  # noqa: PLC0415
+    from agent_runner.ci.setup import APP_NAME  # noqa: PLC0415
 
     parser = argparse.ArgumentParser(prog="agent-ci")
     parser.add_argument("--config", type=Path, required=True)
@@ -2584,7 +2647,7 @@ def _parser() -> argparse.ArgumentParser:
     setup_parser.add_argument("step", nargs="?", choices=("manifest", "convert", "finish"), default=None)
     setup_parser.add_argument("--org", default=None)
     setup_parser.add_argument("--form", type=Path, default=None)
-    setup_parser.add_argument("--name", default=None, help='the app\'s name (default "agent CI")')
+    setup_parser.add_argument("--name", default=None, help=f'the app\'s name (default "{APP_NAME}")')
     install_parser = commands.add_parser("install", help="install the controller on this pool device (root)")
     install_parser.add_argument("--repository", action="append", default=[])
     install_parser.add_argument("--task-url", default=None)
@@ -2685,7 +2748,13 @@ def main(  # noqa: PLR0911 - one return per command
 
     github = AppGitHub(config, config.key_file.read_bytes)
     controller = Controller(
-        config, RunnerLink(config.socket), github, line, app=github.app_slug, commands=github.orders
+        config,
+        RunnerLink(config.socket),
+        github,
+        line,
+        metrics=Metrics(commit=running_commit()),
+        app=github.app_slug,
+        commands=github.orders,
     )
     controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
 

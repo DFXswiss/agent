@@ -1,0 +1,639 @@
+"""The records and the decisions of auto-merge (ADR-695 section 10; 02-data-model.md section 2.4, 03-api.md sections
+4.5, 4.6 and 6.1).
+
+The hub decides, the watching device carries out (ADR-820): nothing here reads GitHub.
+
+- **Records.** `hub.auto_merge_release` is the workgroup switch with the merge account (`set_release`, an admin of the
+  organization; `enabled` is false without a row). `hub.pr_link_auto_merge` is the setting of one link - `on`, `off`
+  or `inherit` (the default without a row) - with its extra conditions (`set_link`, a person with `wg:write`).
+  `hub.auto_merge_state` is the hub's decision (`decide`). No row is ever deleted by this module (rule E-66); the rows
+  of a link go with the link.
+- **Candidate** (`Link.candidate`): the link's setting is `on`, or `inherit` while the working mode `auto_merge` is on
+  for its task; the workgroup switch is on and names a merge account that is still a company GitHub record of the
+  organization enabled for the workgroup (ADR-681); the task is open; the pull request has no outcome; and the hub has
+  not ended auto-merge of the link (`merged`, `stopped`). Only a candidate's assignment item carries `auto_merge`
+  (`assignments`).
+- **Decision** on a report (`decide`, inside `POST /v1/device/pr-watch`): the outcome of the open attempt first -
+  `merged` ends auto-merge of the link; `refused` counts against the head (`refusals`; after `MAX_REFUSALS` refusals of
+  one head the state is `stopped`), and the hub orders again only on new facts; `outdated` drops the attempt and the
+  hub decides again on the facts of the same report. Then, for a candidate without an open attempt: no facts ->
+  `waiting`/`unread`; the first missing condition (`conditions.first_missing`) -> `waiting` with it; none missing and
+  the facts differ from those of the last ordered attempt -> a new attempt (`merging`), which the answer hands to the
+  device at once. A new head resets the refusals. While an attempt is open, a report without its outcome changes
+  nothing: the assignment carries the attempt until the device reports it.
+- **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
+  candidate (`effective`), and the state with its reason: a link the setting or the mode wants that the workgroup
+  switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`; a link nothing
+  wants any more (setting `off`, `inherit` with the mode off, or its task closed) shows state and reason null - only
+  `merged` stays shown.
+- **Audit and metric.** `workgroup.auto_merge` and `pr.auto_merge_setting` for the person's changes (the same values
+  again change nothing and audit nothing); `pr.auto_merge` for every order and outcome with the flags the hub decided on
+  (never a key). The caller counts the events after the commit (`metrics.count`, `agent_auto_merge_total{result}`).
+- **Locks.** `set_link` takes a key share of the link row, then the audit lock, then its rows - the order of the
+  report (`agent_hub.contexts.watch._lock`), which takes the audit lock before any row of this module whenever an item
+  carries `auto_merge`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.automerge.conditions import Conditions, Facts, first_missing
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from agent_hub.orgs import rights
+
+Connection = psycopg.Connection[Any]
+Key = tuple[str, int, str]
+"""A link: `(wg_id, epoch, tag)`."""
+MODE = "auto_merge"
+ON, OFF, INHERIT = "on", "off", "inherit"
+WAITING, MERGING, MERGED, STOPPED = "waiting", "merging", "merged", "stopped"
+ENDED = (MERGED, STOPPED)
+MAX_REFUSALS = 3
+PROTECTED_PATHS = (
+    ".github/workflows/**",
+    ".github/pr-guard.json",
+    ".github/a38.json",
+    ".agent/ci.json",
+    "src/agent_cli/a38_guard.py",
+    "src/agent_cli/a38_review.py",
+    "src/agent_cli/pr_guard_config.py",
+    "src/agent_cli/pr_lifecycle.py",
+    "src/agent_cli/readme_only.py",
+    "src/agent_hub/automerge/**",
+    "src/agent_hub/contexts/watch.py",
+    "src/agent_hub/db/migrations/*_auto_merge*.sql",
+    "src/agent_runner/github/automerge*.py",
+    "src/agent_runner/github/watch.py",
+    "src/agent_runner/github/approval_policy.py",
+    "src/agent_runner/github/approval-policy.json",
+    "src/agent_runner/github/approval_gate.py",
+    "src/agent_runner/github/merge.py",
+    "src/agent_runner/crypto/prnotice.py",
+    "src/agent_runner/reviews/criteria.py",
+    "src/agent_runner/store/migrations/*_auto_merge*.sql",
+    "src/agent_platform/automerge.py",
+    "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
+    "docs/pull-request-lifecycle.md",
+    "contracts/changes/ADR-695.md",
+    "contracts/modes/auto_merge.json",
+    "contracts/api/workgroup-*auto-merge*.json",
+    "contracts/audit/*auto_merge*.json",
+    "contracts/enums/auto-merge-reasons.json",
+)
+"""The built-in protected paths of ADR-695 section 4: the gate itself always stays with a person - the guard and its
+trusted configuration, the hub's decision and the device's facts and merge with what they read (the watch, the keys,
+the approval policy, the merge's checks, the merge criteria), their records, contracts, documents and the agent's
+command. Globs as the device matches them (`agent_runner.github.automerge.matches`; at most 64, the contract's
+`protected_paths`)."""
+RELEASE_BASES = ("staging", "main")
+"""The branches that are never an auto-merge base (ADR-695 section 2)."""
+AUDIT_RELEASE, AUDIT_SETTING, AUDIT = "workgroup.auto_merge", "pr.auto_merge_setting", "pr.auto_merge"
+FACT_FLAGS = (
+    "open",
+    "draft",
+    "fork",
+    "draft_hold",
+    "base_listed",
+    "base_release",
+    "base_default",
+    "base_excluded",
+    "base_release_rule",
+    "guard",
+    "review2",
+    "checks",
+    "migrations",
+    "mergeable",
+    "changes_requested",
+    "criteria",
+    "protected",
+    "approvals",
+    "named_checks",
+)
+"""The facts an audit row of `pr.auto_merge` carries: flags, states and the count of approvals, never a key or time."""
+
+
+@dataclass(frozen=True)
+class State:
+    """A row of `hub.auto_merge_state`."""
+
+    state: str
+    reason: str | None = None
+    head_key: str | None = None
+    facts_key: str | None = None
+    attempt: UUID | None = None
+    refusals: int = 0
+    updated_at: datetime | None = None
+
+    def values(self) -> tuple[Any, ...]:
+        return (self.state, self.reason, self.head_key, self.facts_key, self.attempt, self.refusals)
+
+
+@dataclass(frozen=True)
+class Link:
+    """What the hub decides auto-merge of one link on (module docstring, "Candidate")."""
+
+    wg_id: UUID
+    epoch: int
+    tag: str
+    task_id: UUID
+    org_id: UUID
+    task_open: bool
+    ended: bool
+    setting: str
+    conditions: Conditions
+    mode_on: bool
+    enabled: bool
+    identity_id: UUID | None
+    account: bool
+    state: State | None
+
+    @property
+    def wanted(self) -> bool:
+        """The setting (`on`), or the task's mode under `inherit`, wants auto-merge of the link."""
+        return self.setting == ON or (self.setting == INHERIT and self.mode_on)
+
+    @property
+    def blocker(self) -> str | None:
+        """What of the workgroup holds a wanted link: its switch, then its merge account."""
+        if not self.enabled:
+            return "workgroup_off"
+        return None if self.account else "no_merge_account"
+
+    @property
+    def done(self) -> bool:
+        """The hub ended auto-merge of the link (`merged`, `stopped`)."""
+        return self.state is not None and self.state.state in ENDED
+
+    @property
+    def candidate(self) -> bool:
+        return self.wanted and self.blocker is None and self.task_open and not self.ended and not self.done
+
+
+_LINKS = (
+    "SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
+    " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
+    " EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = l.task_id AND m.mode = %(mode)s AND m.state = 'on'),"
+    " COALESCE(r.enabled, false), r.identity_id,"
+    " EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = l.wg_id"
+    " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
+    " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at"
+    " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
+    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+    " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
+    " LEFT JOIN hub.auto_merge_release r ON r.wg_id = l.wg_id"
+    " LEFT JOIN hub.auto_merge_state a ON a.wg_id = l.wg_id AND a.epoch = l.epoch AND a.tag = l.tag"
+    " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]))"
+)
+
+
+def conditions_of(stored: dict[str, Any] | None) -> Conditions:
+    """The conditions of a stored (or requested) object; an absent field adds nothing."""
+    found = stored or {}
+    return Conditions(
+        github_approvals=int(found.get("github_approvals", 0)),
+        checks=tuple(str(name) for name in found.get("checks", ())),
+        quiet_minutes=int(found.get("quiet_minutes", 0)),
+    )
+
+
+def conditions_json(conditions: Conditions) -> dict[str, Any]:
+    return {
+        "github_approvals": conditions.github_approvals,
+        "checks": list(conditions.checks),
+        "quiet_minutes": conditions.quiet_minutes,
+    }
+
+
+def _link(row: tuple[Any, ...]) -> Link:
+    (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
+     state, reason, head_key, facts_key, attempt, refusals, updated_at) = row  # fmt: skip
+    return Link(
+        wg_id=cast(UUID, wg_id),
+        epoch=cast(int, epoch),
+        tag=cast(str, tag),
+        task_id=cast(UUID, task_id),
+        org_id=cast(UUID, org_id),
+        task_open=bool(task_open),
+        ended=bool(ended),
+        setting=INHERIT if setting is None else cast(str, setting),
+        conditions=conditions_of(stored),
+        mode_on=bool(mode_on),
+        enabled=bool(enabled),
+        identity_id=cast(UUID | None, identity_id),
+        account=bool(account),
+        state=None if state is None else State(state, reason, head_key, facts_key, attempt, refusals, updated_at),
+    )
+
+
+def links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Link]:
+    """The links of `keys` that exist, by `(wg_id as text, epoch, tag)`."""
+    wanted = list(dict.fromkeys(keys))
+    if not wanted:
+        return {}
+    rows = connection.execute(
+        _LINKS,
+        {
+            "mode": MODE,
+            "wgs": [wg for wg, _epoch, _tag in wanted],
+            "epochs": [epoch for _wg, epoch, _tag in wanted],
+            "tags": [tag for _wg, _epoch, tag in wanted],
+        },
+    ).fetchall()
+    found = {(str(row[0]), int(row[1]), str(row[2])): _link(row) for row in rows}
+    return found
+
+
+def _order(state: State) -> dict[str, Any]:
+    return {"id": str(state.attempt), "head_key": state.head_key, "facts_key": state.facts_key}
+
+
+def view(link: Link) -> dict[str, Any]:
+    """The `auto_merge` of a link answer (`api/objects.json#/$defs/pr_link_auto_merge`, module docstring)."""
+    state = link.state
+    shown: dict[str, Any] = {
+        "state": None if state is None else state.state,
+        "reason": None if state is None else state.reason,
+    }
+    if not (link.wanted and link.task_open) and (state is None or state.state != MERGED):
+        shown = {"state": None, "reason": None}  # nothing wants it any more: no old state, only a merge stays shown
+    elif link.candidate:
+        shown = {"state": WAITING, "reason": "unread"} if state is None else shown
+    elif link.wanted and link.blocker is not None and link.task_open and not link.ended and not link.done:
+        shown = {"state": WAITING, "reason": link.blocker}
+    return {
+        "setting": link.setting,
+        "conditions": conditions_json(link.conditions),
+        "effective": link.candidate,
+        **shown,
+        "refusals": 0 if state is None else state.refusals,
+        "updated_at": None if state is None or state.updated_at is None else format_time(state.updated_at),
+    }
+
+
+def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, str]]) -> dict[tuple[int, str], Any]:
+    """The `auto_merge` of each link `(epoch, tag)` of the workgroup that exists."""
+    found = links(connection, ((str(wg_id), epoch, tag) for epoch, tag in keys))
+    return {(epoch, tag): view(link) for (_wg, epoch, tag), link in found.items()}
+
+
+def assignment(link: Link) -> dict[str, Any] | None:
+    """The `auto_merge` of an assignment item, None for a link that is no candidate (module docstring)."""
+    if not link.candidate:
+        return None
+    state = link.state
+    return {
+        "identity_id": str(link.identity_id),
+        "protected_paths": list(PROTECTED_PATHS),
+        "release_bases": list(RELEASE_BASES),
+        "checks": list(link.conditions.checks),
+        "attempt": _order(state) if state is not None and state.state == MERGING else None,
+    }
+
+
+def assignments(connection: Connection, keys: Iterable[Key]) -> dict[Key, dict[str, Any]]:
+    """The `auto_merge` of the candidates among `keys` (`GET /v1/device/pr-watch`)."""
+    found = {key: assignment(link) for key, link in links(connection, keys).items()}
+    return {key: value for key, value in found.items() if value is not None}
+
+
+# ---------------------------------------------------------------------------------------------- the decision
+
+
+Event = tuple[str, UUID, str | None, str | None]
+"""An event of a decision: its name, the attempt, the reason and the refusal code."""
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """The outcome of an attempt the device reports."""
+
+    id: UUID
+    outcome: str
+    code: str | None
+
+
+@dataclass(frozen=True)
+class Report:
+    """The `auto_merge` of a report item."""
+
+    facts: Facts | None
+    attempt: Outcome | None
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Who reports, for the audit: the device and the task's newest main session."""
+
+    device: UUID
+    session_id: UUID
+
+
+@dataclass
+class Decision:
+    """The state as the decision goes on, the events to audit and count, and the attempt ordered now."""
+
+    state: State | None
+    events: list[Event]
+    ordered: State | None = None
+
+
+def _locked(connection: Connection, key: Key) -> State | None:
+    row = connection.execute(
+        "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at FROM hub.auto_merge_state"
+        " WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
+        key,
+    ).fetchone()
+    return None if row is None else State(*row)
+
+
+def _outcome(decision: Decision, outcome: Outcome) -> bool:
+    """Take the outcome of the open attempt (an outcome of another attempt changes nothing); True when the decision
+    ends here (`merged`, `stopped`)."""
+    state = decision.state
+    if state is None or state.attempt != outcome.id:
+        return False
+    if outcome.outcome == MERGED:
+        decision.state = replace(state, state=MERGED, reason=None, attempt=None)
+        decision.events.append((MERGED, outcome.id, None, None))
+        return True
+    if outcome.outcome == "refused":
+        refusals = state.refusals + 1
+        decision.events.append(("refused", outcome.id, "refused", outcome.code))
+        if refusals >= MAX_REFUSALS:
+            decision.state = replace(state, state=STOPPED, reason=STOPPED, attempt=None, refusals=MAX_REFUSALS)
+            decision.events.append((STOPPED, outcome.id, STOPPED, outcome.code))
+            return True
+        # the facts of the refused attempt stay: the hub orders again only on new facts (ADR-695 section 7)
+        decision.state = replace(state, state=WAITING, reason="refused", attempt=None, refusals=refusals)
+        return False
+    # outdated: the same facts may be ordered again
+    decision.state = replace(state, state=WAITING, reason="outdated", attempt=None, facts_key=None)
+    decision.events.append(("outdated", outcome.id, "outdated", None))
+    return False
+
+
+def _facts(decision: Decision, link: Link, facts: Facts | None, now: datetime) -> None:
+    """The decision of a candidate without an open attempt on the facts of the report (module docstring)."""
+    state = decision.state or State(WAITING)
+    if facts is None:
+        decision.state = replace(state, state=WAITING, reason="unread")
+        return
+    if facts.head_key != state.head_key:
+        state = replace(state, head_key=facts.head_key, refusals=0)
+    missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
+    if missing is not None:
+        decision.state = replace(state, state=WAITING, reason=missing)
+        return
+    if state.facts_key == facts.facts_key:
+        # refused on these facts: wait for new ones, and say so - also after a report in between that was unread or
+        # missed a condition (its reason would stay shown although every condition holds now)
+        decision.state = replace(state, state=WAITING, reason="refused")
+        return
+    attempt = UUID(uuid7(int(now.timestamp() * 1000)))
+    decision.state = replace(state, state=MERGING, reason=None, facts_key=facts.facts_key, attempt=attempt)
+    decision.ordered = decision.state
+    decision.events.append(("ordered", attempt, None, None))
+
+
+def _write(connection: Connection, key: Key, before: State | None, after: State | None, now: datetime) -> None:
+    if after is None or (before is not None and before.values() == after.values()):
+        return
+    connection.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
+        " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET"
+        " state = EXCLUDED.state, reason = EXCLUDED.reason, head_key = EXCLUDED.head_key,"
+        " facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt, refusals = EXCLUDED.refusals,"
+        " updated_at = EXCLUDED.updated_at",
+        (*key, *after.values(), now),
+    )
+
+
+def _audit(
+    connection: Connection, link: Link, scope: Scope, event: Event, *, facts: Facts | None, now: datetime
+) -> None:
+    name, attempt, reason, code = event
+    detail: dict[str, Any] = {"epoch": link.epoch, "event": name, "attempt": str(attempt), "reason": reason}
+    detail["code"] = code
+    if facts is not None:
+        detail.update({flag: getattr(facts, flag) for flag in FACT_FLAGS})
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="device",
+            actor_id=scope.device,
+            action=AUDIT,
+            result="ok",
+            org_id=link.org_id,
+            wg_id=link.wg_id,
+            task_id=link.task_id,
+            session_id=scope.session_id,
+            device_id=scope.device,
+            target_kind="pr_link",
+            target_id=link.tag,
+            detail=detail,
+        ),
+    )
+
+
+def decide(
+    connection: Connection, key: Key, report: Report, scope: Scope, *, now: datetime
+) -> tuple[dict[str, Any], list[str]]:
+    """The decision on the `auto_merge` of one report item (module docstring) inside the report's transaction, which
+    holds the audit lock already: `(answer, events)` - the answer's `auto_merge` and the events to count."""
+    before = _locked(connection, key)
+    link = links(connection, [key])[key]
+    decision = Decision(before, [])
+    ended = report.attempt is not None and _outcome(decision, report.attempt)
+    link = replace(link, state=decision.state)
+    if not ended and link.candidate:
+        current = decision.state
+        if current is None or current.state != MERGING:
+            _facts(decision, link, report.facts, now)
+            link = replace(link, state=decision.state)
+    _write(connection, key, before, decision.state, now)
+    for event in decision.events:
+        _audit(connection, link, scope, event, facts=report.facts, now=now)
+    shown = view(link)
+    answer = {
+        "state": shown["state"] or WAITING,
+        "reason": shown["reason"] if link.wanted else None,
+        "attempt": None if decision.ordered is None else _order(decision.ordered),
+    }
+    return answer, [event[0] for event in decision.events]
+
+
+# ---------------------------------------------------------------------------------------------- the person's records
+
+
+def _release(connection: Connection, wg: UUID) -> dict[str, Any]:
+    row = connection.execute(
+        "SELECT enabled, identity_id, set_by, set_at FROM hub.auto_merge_release WHERE wg_id = %s", (wg,)
+    ).fetchone()
+    if row is None:
+        return {"enabled": False, "identity_id": None, "set_by": None, "set_at": None}
+    return {
+        "enabled": bool(row[0]),
+        "identity_id": None if row[1] is None else str(row[1]),
+        "set_by": str(row[2]),
+        "set_at": format_time(row[3]),
+    }
+
+
+def release(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
+    """`GET /v1/workgroups/{wg}/auto-merge`."""
+    rights.require(connection, user, rights.WG_READ, wg_id=wg)
+    return _release(connection, wg)
+
+
+def _merge_account(connection: Connection, identity_id: UUID, org: UUID, wg: UUID) -> bool:
+    """A company GitHub record of the organization enabled for the workgroup (ADR-681, ADR-113)."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = %s"
+        " WHERE c.id = %s AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = %s",
+        (wg, identity_id, org),
+    ).fetchone()
+    return row is not None
+
+
+def set_release(
+    connection: Connection, user: UUID, wg: UUID, *, enabled: bool, identity_id: UUID | None, now: datetime
+) -> dict[str, Any]:
+    """`PUT /v1/workgroups/{wg}/auto-merge` (an admin of the organization, not on an archived workgroup)."""
+    org = rights.wg_org(connection, wg)
+    if org is None:
+        raise HubError("not_found")
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+    if rights.wg_archived(connection, wg):
+        raise HubError("forbidden")
+    if identity_id is not None and not _merge_account(connection, identity_id, org, wg):
+        raise HubError("request_invalid", detail={"pointers": ["/identity_id"]})
+    current = connection.execute(
+        "SELECT enabled, identity_id FROM hub.auto_merge_release WHERE wg_id = %s FOR UPDATE", (wg,)
+    ).fetchone()
+    if current is not None and (bool(current[0]), current[1]) == (enabled, identity_id):
+        unchanged()
+        return _release(connection, wg)
+    connection.execute(
+        "INSERT INTO hub.auto_merge_release (wg_id, org_id, enabled, identity_id, set_by, set_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id) DO UPDATE SET enabled = EXCLUDED.enabled,"
+        " identity_id = EXCLUDED.identity_id, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
+        (wg, org, enabled, identity_id, user, now),
+    )
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action=AUDIT_RELEASE,
+            result="ok",
+            org_id=org,
+            wg_id=wg,
+            target_kind="workgroup",
+            target_id=str(wg),
+            detail={"enabled": enabled, "identity_id": None if identity_id is None else str(identity_id)},
+        ),
+    )
+    return _release(connection, wg)
+
+
+def restarts(state: State | None) -> bool:
+    """A person's setting starts the link afresh (`set_link`): stopped, an open attempt, or a refusal of the current
+    head (refusals counted, or the facts of a refused attempt kept: a waiting link keeps `facts_key` only after a
+    refusal, `_outcome`); a merged link stays merged."""
+    if state is None or state.state == MERGED:
+        return False
+    return state.state != WAITING or state.refusals > 0 or state.facts_key is not None
+
+
+def set_link(
+    connection: Connection,
+    user: UUID,
+    wg: UUID,
+    epoch: int,
+    tag: str,
+    *,
+    setting: str,
+    conditions: Conditions | None,
+    now: datetime,
+    session: bool = False,
+) -> dict[str, Any]:
+    """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (a person with `wg:write`). The setting replaces the
+    previous one; `conditions` replace the stored ones, None keeps them (the agent tool sends none without a condition
+    option, the web always sends them, `{}` clears them). A person's setting starts the link afresh (`waiting`, no
+    attempt, no refusals, no facts of a refused attempt) when the hub stopped it (three refusals), when it waits for the
+    outcome of an attempt, or when it holds a refusal of the current head (`restarts`): the person decided again, and
+    the hub decides on the next facts. The same setting and conditions of a link that holds none of these change
+    nothing. A `session` (an agent whose pairing belongs to a session, ADR-695 section 1) may only set `off` without
+    conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing."""
+    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    found = connection.execute(
+        "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
+    ).fetchone()
+    if found is None:
+        raise HubError("not_found")
+    if session and (setting != OFF or conditions is not None):
+        raise HubError("mode_needs_instruction")
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # the report's order (module)
+    key: Key = (str(wg), epoch, tag)
+    stored = connection.execute(
+        "SELECT setting, conditions FROM hub.pr_link_auto_merge WHERE wg_id = %s AND epoch = %s AND tag = %s"
+        " FOR UPDATE",
+        key,
+    ).fetchone()
+    state = _locked(connection, key)
+    if conditions is None:  # none sent: the stored conditions stay (none without a row)
+        conditions = conditions_of(None if stored is None else stored[1])
+    wanted = conditions_json(conditions)
+    changed = stored is None or (stored[0], stored[1]) != (setting, wanted)
+    restart = not session and restarts(state)
+    if changed:
+        connection.execute(
+            "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET"
+            " setting = EXCLUDED.setting, conditions = EXCLUDED.conditions, set_by = EXCLUDED.set_by,"
+            " set_at = EXCLUDED.set_at",
+            (*key, setting, Jsonb(wanted), user, now),
+        )
+    if restart:
+        _write(connection, key, state, State(WAITING, head_key=cast(State, state).head_key), now)
+    link = links(connection, [key])[key]
+    if not changed and not restart:
+        unchanged()
+        return view(link)
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action=AUDIT_SETTING,
+            result="ok",
+            org_id=link.org_id,
+            wg_id=wg,
+            task_id=link.task_id,
+            target_kind="pr_link",
+            target_id=tag,
+            detail={
+                "epoch": epoch,
+                "setting": setting,
+                "github_approvals": conditions.github_approvals,
+                "checks": len(conditions.checks),
+                "quiet_minutes": conditions.quiet_minutes,
+            },
+        ),
+    )
+    return view(link)

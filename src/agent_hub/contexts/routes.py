@@ -14,6 +14,7 @@
 | `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
+| `GET /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
 
 The rules live in `agent_hub.contexts.store`; a chunk refused for a quota is audited (`session.context_refused`) in a
 transaction of its own after the refused one was rolled back. A malformed path ID, index, epoch or tag names nothing
@@ -35,10 +36,13 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
-from fastapi import Response
+from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agent_hub.contexts import involvement, store, watch
+from agent_hub.automerge import metrics
+from agent_hub.automerge import store as automerge
+from agent_hub.automerge.models import ReportModel
+from agent_hub.contexts import involvement, store, watch, who
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
@@ -110,6 +114,7 @@ class WatchItem(BaseModel):
     conflict_key: Tag | None = None
     told_session_id: Uuid7 | None = None
     notice: Notice | None = None
+    auto_merge: ReportModel | None = None
 
 
 class WatchRequest(BaseModel):
@@ -336,9 +341,19 @@ async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, A
 async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRequest) -> dict[str, Any]:
     now, effects, online = context.clock(), Effects(), context.config.device_online_seconds
     items = [
-        watch.Item(item.wg_id, item.epoch, item.tag, item.state, item.conflict_key, item.told_session_id, item.notice)
+        watch.Item(
+            item.wg_id,
+            item.epoch,
+            item.tag,
+            item.state,
+            item.conflict_key,
+            item.told_session_id,
+            item.notice,
+            None if item.auto_merge is None else item.auto_merge.report(),
+        )
         for item in body.items
     ]
+    counted: list[str] = []
     for index, item in enumerate(items):
         if (item.state == "conflict") != (item.conflict_key is not None):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
@@ -348,10 +363,12 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         context,
         principal,
         lambda connection, view, device: watch.report(
-            connection, view, device, items, now=now, online_seconds=online, effects=effects
+            connection, view, device, items, now=now, online_seconds=online, effects=effects, counted=counted
         ),
     )
     effects.flush()
+    for result in counted:
+        metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
     return answer
 
 
@@ -411,6 +428,7 @@ def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) ->
         found = store.pr_link(connection, wg, epoch, tag)
         # the merge state the platform keeps (ADR-608); the device route of CI-02 answers the row without it
         found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=context.clock()).get((epoch, tag))
+        found["auto_merge"] = automerge.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
         return found
 
 
@@ -579,3 +597,36 @@ async def post_workgroup_pr_involvement(
     if created:
         response.status_code = 201
     return {"created": created, "involvement": row}
+
+
+# --- who made a pull request, in every readable workgroup at once (ADR-930, `agent_hub.contexts.who`) -------------
+
+AT_RE = re.compile(rf"({UUID7_RE.pattern})\.({EPOCH_RE.pattern})\.({TAG_RE.pattern})")
+"""One `at`: `<wg>.<epoch>.<tag>` (no part contains a dot)."""
+
+
+def _places(at: list[str] | None) -> list[who.Place]:
+    """The places of the repeated `at` (`400 request_invalid` at `/at` when absent, more than `PLACES_MAX` or one is
+    malformed)."""
+    if not at or len(at) > who.PLACES_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/at"]})
+    found: list[who.Place] = []
+    for value in at:
+        parts = AT_RE.fullmatch(value)
+        if parts is None or int(parts.group(2)) > MAX_EPOCH:
+            raise HubError("request_invalid", detail={"pointers": ["/at"]})
+        found.append((UUID(parts.group(1)), int(parts.group(2)), parts.group(3)))
+    return found
+
+
+def _who(context: HubContext, user: UUID, places: list[who.Place]) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return who.lookup(connection, user, places, now=context.clock())
+
+
+@router.get("/v1/me/pr-involvement", auth="browser", right="user", read_resource="me.pr_involvement")
+async def get_my_pr_involvement(
+    context: Context, principal: CurrentPrincipal, *, at: Annotated[list[str] | None, Query()] = None
+) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_who, context, user, _places(at))

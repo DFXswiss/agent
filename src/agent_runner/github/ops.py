@@ -135,7 +135,7 @@ async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIte
     # its kept answers are the installation's, repository's and permission set's, not the hourly token's (ADR-809)
     client = settings.client(grant.token, f"installation:{grant.installation_id}", cache_key=grant.cache_key)
     client.source, client.company_app, client.bot_id = app.SOURCE, found.slug, found.user_id
-    client.app_permissions = dict(grant.permissions)
+    client.app_permissions, client.app_lacking = dict(grant.permissions), grant.lacking
     async with client:
         try:
             yield client
@@ -321,12 +321,14 @@ def not_installed(context: Any, missing: app.NotInstalled) -> CheckFailed:
 
 
 def _refused(client: GitHubClient | None, ctx: OperationContext, error: GitHubError) -> OperationFailed | None:
-    """`repo_not_accessible` with the one next step for a `403` access refusal at execution time (`reach`, KOR-65)."""
+    """`repo_not_accessible` with the one next step for a `403` access refusal at execution time (`reach`, KOR-65);
+    a permission a company account's App token lacks is `upstream_error` with its own sentence
+    (`reach.permission_refusal`)."""
     repo = ctx.params.get("repo")
     if client is None or error.kind != "forbidden" or not isinstance(repo, str):
         return None
-    step = reach.next_step(client, repo, error)
-    return None if step is None else OperationFailed("repo_not_accessible", message=reach.message(step, repo))
+    refused = reach.refusal(client, repo, error)
+    return None if refused is None else OperationFailed(refused.code, message=refused.message)
 
 
 def invalid() -> GitHubError:

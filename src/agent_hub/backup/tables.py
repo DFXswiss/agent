@@ -281,6 +281,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("github_enablement", "wg_id = ANY(%(wgs)s)"),
     # production logs (ADR-775): the release of a workgroup and the record of its log queries
     TableRule("logs_release", "wg_id = ANY(%(wgs)s)"),
+    # the auto-merge switch of a workgroup and its merge account (ADR-695 section 10)
+    TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
     # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
     TableRule("github_app", GITHUB_APP_ROWS),
@@ -377,6 +379,9 @@ RULES: tuple[TableRule, ...] = (
     # the merge state of a link and the conflict notice that waits for a session (ADR-608): after their link
     TableRule("pr_link_watch", WG_ROWS),
     TableRule("pr_link_notice", WG_ROWS),
+    # auto-merge (ADR-695 section 10): the setting of a link and the hub's decision state, after their link
+    TableRule("pr_link_auto_merge", WG_ROWS),
+    TableRule("auto_merge_state", WG_ROWS),
     # who took part in a pull request (ADR-650): rows of a workgroup, by their task
     TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object

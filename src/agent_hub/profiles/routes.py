@@ -47,7 +47,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.orgs.routes import user_id
 from agent_hub.profiles import model, store
-from agent_hub.profiles.model import CLASSES, SCOPE_ORG, SCOPE_WG, Profile, invalid_operations
+from agent_hub.profiles.model import CLASSES, RIGHTS, SCOPE_ORG, SCOPE_WG, Profile, invalid_operations
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, audit
@@ -176,7 +176,8 @@ async def list_profiles(context: Context, principal: CurrentPrincipal, wg: str) 
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg_id)
-        return {"profiles": store.listing(connection, _wg_org(connection, wg_id), wg_id), "classes": dict(CLASSES)}
+        listing = store.listing(connection, _wg_org(connection, wg_id), wg_id)
+        return {"profiles": listing, "classes": {**CLASSES, **RIGHTS}}  # the rights are chosen like types (ADR-912)
 
     return await _in_transaction(context, work)
 

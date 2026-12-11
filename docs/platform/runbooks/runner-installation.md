@@ -4,14 +4,20 @@ Scope: installing `agent-runner` on a runner device (macOS arm64, Apple virtuali
 LaunchDaemon, checking it with `doctor`, and the faults that need an operator
 ([05 §1](../spec/05-runner.md#1-host-daemon-agent-runner), [§2.3](../spec/05-runner.md#23-outbox-pull-websocket),
 [00 §7](../spec/00-overview.md#7-coexistence-with-the-legacy-code), ADR-022, ADR-039). The legacy runner
-(`swiss.dfx.agent`, `~/.local/share/agent`) is independent and stays untouched.
+(`swiss.dfx.agent`, `~/.local/share/agent`) is independent; a runner device of the platform carries none
+(E-78), and one that is left over there is removed.
+
+**Runner devices are plain, interchangeable VM hosts, without exception** ([KONZEPT E-78](../KONZEPT.md#e-78)). Every
+runner device gets exactly the same installation. Put nothing further on one: no service, token, key or configuration
+of its own. A device must be replaceable at any time by an empty one with the same installation.
 
 **A runner device is only hardware** ([KONZEPT E-62](../KONZEPT.md#e-62),
 [ADR-538](../adr/538-a-runner-is-only-hardware.md)). It provides Lima VMs to the platform and nothing else; every
 credential function belongs to the central executor of the platform. Until that central path is live (ADR-538 P2–P4),
 the runner devices still carry the functions: the steps of this runbook that install Claude Code, the `login` extra or
-credential settings are marked as **legacy path**. A device installed before the strip follows them like the existing
-ones, so its sessions keep their model access; nothing beyond them is put on a device. They end with the strip (§7),
+credential settings are marked as **legacy path**. They keep the devices
+already in service running. **No further device gets them** (rule E-78), also not one that replaces another: the
+platform profile still installs them today, so no further platform device is installed until step P6 removes them (a device of an organization: only what KONZEPT A25 point 3 names). They end with the strip (§7),
 and a platform device installed from the release of step P6 on gets none of them: no subscription, token, key file,
 mailbox or login program, and no `AGENT_RUNNER_*` setting that names a credential file (devices of an organization:
 the recorded exception of ADR-538 §6 until D-538-1). `agent-runner doctor` reports in `hardware_only` (§4) what of
@@ -59,7 +65,7 @@ them is left on a device.
   released ([golden-image-release.md](golden-image-release.md)); doctor warns `version_mismatch` while they differ.
   On a platform device the release command does it after the golden
   ([platform-release.md §2](platform-release.md#2-a-runner-devices-side)), as the administrator it signs in as, and
-  it also installs the pin where Claude Code is missing on a device of the legacy path (its login browser
+  it also installs the pin where Claude Code is missing on a device of the legacy path already in service (its login browser
   `<runner home>/ms-playwright` exists; a stripped device gets none, §7): the release log names it
   (`release.host … claude=installed_<V>`), so no device of the legacy path stays without it and no install by hand is
   needed after the first release. Until it is there the runner announces `login.cli_missing` instead of
@@ -103,6 +109,8 @@ D-538-1). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/sh
      AGENT_RUNNER_HUB_URL=… AGENT_RUNNER_PLATFORM_ROOT_KEY=… <further AGENT_RUNNER_* settings> \
      <venv>/bin/agent-runner service install --profile platform --user <runner account>
    ```
+
+   Only for a platform device already in service (rule E-78, above).
 
    (`--profile org` on an org device). The command writes `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with
    `UserName=<runner account>` (from `--user`, else `SUDO_USER`), `RunAtLoad`, `KeepAlive`, `EnvironmentVariables`
@@ -348,7 +356,7 @@ lose model access.
    next one.
 7. After the last device, re-issue every operator secret the runner devices held at its provider and revoke the old
    one (ADR-538 §5): a new OpenRouter key and management key, a new operator GitHub token, a new password of every operator
-   subscription's mailbox and then a new login of the subscription (old token revoked), a new MDM credential and a new private key of the GitHub App "agent CI"
+   subscription's mailbox and then a new login of the subscription (old token revoked), a new MDM credential and a new private key of the GitHub App "DFX Agent"
    (old key deleted at GitHub); store the new values only as records of the central family with the operator CLI.
 8. Then follow the open rotations (ADR-538 §5): every person's `CK` (the P6 release of the browser
    and of the agent tool rotates it once, at the next unlock or start, without any list of the hub) and the `cred`

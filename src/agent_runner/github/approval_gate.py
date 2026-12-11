@@ -6,7 +6,8 @@ run `agent/approval` (the policy's `check_name`) on the pull request's head comm
 GitHub App. The repositories' rulesets require that check from that App alone (`integration_id`), so it is the merge
 gate next to the review rules a person's approval keeps; the agent never submits an approving review (ADR-871
 section 2). With `a38.inline` the gate also makes the A38 guard's own assessment (`assess_sync`), so the guard
-workflows can go (ADR-871 section 7).
+workflows can go (ADR-871 section 7) - against the current tip of the base branch (`current_pull`), where the guard
+workflow takes the base GitHub recorded when the head was pushed, which stays behind when the base branch moves.
 
 **Where it runs** (`run`): only on a platform device whose operator switched it on (`APPROVAL_GATE=on`, the one
 central executor of an environment; refused on an organization's device), and only while the policy's switch is on
@@ -69,6 +70,7 @@ import json
 import os
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -199,7 +201,10 @@ def evaluate(rule: approval_policy.Rule, facts: Facts) -> Decision:
     elif facts.mergeable is None:
         reasons.append(UNSETTLED)
     reasons.extend(_checks_reasons(facts))
-    reasons.extend(f"A38: {reason}" for reason in facts.a38_reasons)
+    # the owner's waiver lifts Review 2 in the gate's own A38 assessment as well, which names the same reason
+    reasons.extend(
+        f"A38: {reason}" for reason in facts.a38_reasons if not (facts.waiver and reason == SECOND_REVIEW_MISSING)
+    )
     reviewed = True
     if base is not None and base.reviews == "a38":
         left = [reason for reason in facts.review_reasons if not (facts.waiver and reason == SECOND_REVIEW_MISSING)]
@@ -308,11 +313,41 @@ def waived(rule: approval_policy.Rule, comments: Iterable[Mapping[str, Any]], he
     return False
 
 
+BASE_TIP_UNREADABLE = "the tip of the base branch could not be read"
+NO_MERGE_BASE = "the head and the tip of the base branch have no merge base"
+REPORT_GATE_UNNAMED = "the report gate did not pass"
+
+
+def current_pull(api: GateApi, repo: str, number: int) -> Any:
+    """The pull request as the guard reads it (`agent_cli.a38_guard.fetch_pull`), set to be judged against the current
+    base (ADR-871 section 7): `base_sha` the tip of the base branch now (`GET /git/ref/heads/{base}`), not the base
+    GitHub recorded when the head was pushed, which it does not move when the base branch moves - so the A38 policy,
+    the workflow and configuration migrations and the review rules are the base's of today; `report_bases` that
+    recorded base, so a local CI report made on it still counts; `review_base_sha` the merge base of the head and the
+    tip, which every commit of the pull request is after. Raises `GuardError` when the tip or the merge base cannot be
+    read (the callers fail closed), `Transient` on a transient GitHub failure."""
+    from agent_cli.a38_guard import fetch_merge_base, fetch_pull  # noqa: PLC0415
+
+    guard: Any = api
+    snap = fetch_pull(guard, repo, number)
+    ref = api.get_json(f"/repos/{repo}/git/ref/heads/{urllib.parse.quote(snap.base_ref, safe='/')}")
+    target = ref.get("object") if isinstance(ref, Mapping) else None
+    tip = target.get("sha") if isinstance(target, Mapping) else None
+    if not isinstance(tip, str) or not ops.SHA_RE.fullmatch(tip):
+        raise GuardError(BASE_TIP_UNREADABLE)
+    merge_base = fetch_merge_base(guard, repo, tip, snap.head_sha)
+    if merge_base is None:
+        raise GuardError(NO_MERGE_BASE)
+    recorded = () if snap.base_sha == tip else (snap.base_sha,)
+    return replace(snap, base_sha=tip, report_bases=recorded, review_base_sha=merge_base)
+
+
 def reviews_sync(
-    api: GateApi, rule: approval_policy.Rule, repo: str, number: int
+    api: GateApi, rule: approval_policy.Rule, repo: str, number: int, current: bool = False
 ) -> tuple[tuple[str, ...], bool, str | None]:
     """The A38 guard's review rule on the pull request's head and the owner's waiver, as the guard reads them
-    (synchronous: in a worker thread), and the head the guard judged (None when it could not read one). Any failure of
+    (synchronous: in a worker thread), and the head the guard judged (None when it could not read one). With `current`
+    (`a38.inline`) against the current base (`current_pull`), as the gate's own assessment reads it. Any failure of
     the guard's code is a reason, never a pass; only a transient GitHub failure is raised, so the round tries again."""
     from agent_cli.a38_guard import collect_comments, fetch_pull, resolve_trusted_guard_config  # noqa: PLC0415
     from agent_cli.a38_review import evaluate_review_gate  # noqa: PLC0415
@@ -321,7 +356,7 @@ def reviews_sync(
 
     guard: Any = api  # the guard's helpers name their own client class; `GateApi` answers the same calls
     try:
-        snap = fetch_pull(guard, repo, number)
+        snap = current_pull(api, repo, number) if current else fetch_pull(guard, repo, number)
         trusted = resolve_trusted_guard_config(guard, snap)
         comments = collect_comments(guard, repo, number)
         markdown_only = pull_markdown_and_guard_docs(api, repo, number)[0]
@@ -330,11 +365,12 @@ def reviews_sync(
             repo=repo,
             number=number,
             head=snap.head_sha,
-            base_sha=snap.base_sha,
+            base_sha=snap.review_base_sha or snap.base_sha,
             author_id=snap.author_id,
             comments=comments,
             markdown_only=markdown_only,
             one_review_author=one_review_for(trusted.config, snap.author_login),
+            rules_base_sha=snap.base_sha,  # REVIEW.md binds as the judged base holds it, never the older merge base
         )
     except Transient:
         raise
@@ -374,9 +410,11 @@ async def patterns_of(client: GitHubClient, repo: str) -> str | None:
 def assess_sync(api: GateApi, repo: str, number: int, patterns: str | None) -> tuple[tuple[str, ...], str | None]:
     """The A38 guard's own assessment of the pull request (`agent_cli.a38_guard.assess_pull`, read only: `dry_run`,
     nothing written) as the guard would publish it - the author's report, the workflows and policy migrations, the
-    attribution scan with `patterns`, the reviews - and the head it judged (ADR-871 section 7: the gate takes over the
-    guard's judgment before the guard workflows go). Its reasons, none when it passes; any failure of the guard's code
-    is a reason, never a pass; only a transient GitHub failure is raised."""
+    attribution scan with `patterns`, the reviews - against the current base (`current_pull`: the guard workflow
+    judges against the base GitHub recorded for the head, which stays behind when the base branch moves), and the head
+    it judged (ADR-871 section 7: the gate takes over the guard's judgment before the guard workflows go). Its
+    reasons, none when it passes; any failure of the guard's code is a reason, never a pass; only a transient GitHub
+    failure is raised."""
     from agent_cli.a38_guard import ATTRIBUTION_PATTERNS_ENV, assess_pull  # noqa: PLC0415
 
     guard: Any = api
@@ -384,7 +422,10 @@ def assess_sync(api: GateApi, repo: str, number: int, patterns: str | None) -> t
         before = os.environ.get(ATTRIBUTION_PATTERNS_ENV)
         os.environ[ATTRIBUTION_PATTERNS_ENV] = patterns or ""
         try:
-            found = assess_pull(guard, repo, number, dry_run=True)
+            current = current_pull(api, repo, number)
+            # the runtime revision only fills the links of the guard's comment, which the gate never posts; without
+            # one the guard refuses every assessment outside its own Git worktree (`resolve_runtime_revision`)
+            found = assess_pull(guard, repo, number, dry_run=True, pull=current, runtime_revision=current.base_sha)
         except Transient:
             raise
         except Exception as error:  # fail closed, as `reviews_sync`
@@ -398,6 +439,10 @@ def assess_sync(api: GateApi, repo: str, number: int, patterns: str | None) -> t
     if found.ok:
         return (), head
     reasons = tuple(str(reason)[:300] for reason in found.reasons) or (f"status {found.status}",)
+    if set(reasons) == {SECOND_REVIEW_MISSING} and getattr(found, "report_gate_ok", False) is not True:
+        # the owner's waiver lifts exactly that reason (`evaluate`): a report gate that failed without naming why must
+        # keep a reason of its own, so the waiver never lifts it as well
+        reasons = (*reasons, f"{REPORT_GATE_UNNAMED}: status {found.status}")
     return reasons, head
 
 
@@ -513,7 +558,7 @@ async def read_facts(
         ci_changed = await changes_ci(client, repo, number)
         api = GateApi(client, asyncio.get_running_loop())
         try:
-            reasons, waiver, judged = await asyncio.to_thread(reviews_sync, api, rule, repo, number)
+            reasons, waiver, judged = await asyncio.to_thread(reviews_sync, api, rule, repo, number, inline)
         except Transient as transient:
             raise transient.error from None
         if judged is not None and judged != head_sha:

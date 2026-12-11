@@ -134,3 +134,31 @@ def test_credential_search_passes_with_only_the_expected_pieces(tmp_path: Path) 
         "case=WVM-06 name=credentials result=pass detail=files=0 matches=0 cidata-iso=not-mounted",
         "case=WVM-08 name=request-abuse result=skip detail=host-side, see runner tests",
     ]
+
+
+def test_released_vault_items_of_a_running_job_are_expected_and_nothing_else(tmp_path: Path) -> None:
+    """ADR-904 decision 3 (stage S1c): the environment of a process of a running job whose vault items the owner
+    released (its unit and its tmpfs directory of the job helper) is `expected`; the same environment in a job without
+    that directory, or in any other process, still fails WVM-06."""
+    released, other, stray = "j-0123456789ab", "j-ba9876543210", "40"
+    (tmp_path / "run" / "workvm-vault" / released).mkdir(parents=True)
+    for pid, cgroup in (("31", released), ("32", other), (stray, None)):
+        (tmp_path / "proc" / pid).mkdir(parents=True)
+        (tmp_path / "proc" / pid / "environ").write_bytes(f"HOME=/root\0API_KEY={FAKE_ENV_TOKEN}\0".encode())
+        unit = "/system.slice/ssh.service" if cgroup is None else f"/workvm-jobs.slice/workvm-job-{cgroup}.service"
+        (tmp_path / "proc" / pid / "cgroup").write_text(f"0::{unit}\n")
+    done = run("--slot-ports", "47200", "--cases", "WVM-06", root=tmp_path)
+    assert FAKE_ENV_TOKEN not in done.stdout + done.stderr
+    lines = done.stdout.splitlines()
+    assert "case=WVM-06 item=vault-env status=expected path=/proc/31/environ matches=1" in lines
+    assert "case=WVM-06 item=environ status=found path=/proc/32/environ matches=1" in lines
+    assert f"case=WVM-06 item=environ status=found path=/proc/{stray}/environ matches=1" in lines
+    assert lines[-1] == "case=WVM-06 name=credentials result=fail detail=files=2 matches=2 cidata-iso=not-mounted"
+    assert done.returncode == 1
+    # only the released job's process left: the case passes
+    for pid in ("32", stray):
+        for name in ("environ", "cgroup"):
+            (tmp_path / "proc" / pid / name).unlink()
+    done = run("--slot-ports", "47200", "--cases", "WVM-06", root=tmp_path)
+    assert done.returncode == 0
+    assert done.stdout.splitlines()[-1].endswith("result=pass detail=files=0 matches=0 cidata-iso=not-mounted")

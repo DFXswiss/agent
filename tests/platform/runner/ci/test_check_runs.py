@@ -247,28 +247,28 @@ def test_the_merge_gate_counts_the_apps_check_runs_by_their_digest() -> None:
                     "status": "completed",
                     "conclusion": "success",
                     "external_id": VERSION,
-                    "app": {"slug": "dfx-agent-ci"},
+                    "app": {"slug": "dfx-agent"},
                 },
                 {
                     "name": "agent/format",
                     "status": "in_progress",
                     "conclusion": None,
                     "external_id": VERSION,
-                    "app": {"slug": "dfx-agent-ci"},
+                    "app": {"slug": "dfx-agent"},
                 },
                 {
                     "name": "agent/checks",
                     "status": "completed",
                     "conclusion": "failure",
                     "external_id": VERSION,
-                    "app": {"slug": "dfx-agent-ci"},
+                    "app": {"slug": "dfx-agent"},
                 },
                 {
                     "name": "agent/old",
                     "status": "completed",
                     "conclusion": "success",
                     "external_id": "ffffffffffff",
-                    "app": {"slug": "dfx-agent-ci"},
+                    "app": {"slug": "dfx-agent"},
                 },
                 {
                     "name": "agent/fake",
@@ -282,7 +282,7 @@ def test_the_merge_gate_counts_the_apps_check_runs_by_their_digest() -> None:
 
     client: Any = Client()
     found = asyncio.run(merge.app_runs_of(client, REPO, SHA))
-    login = "dfx-agent-ci[bot]"
+    login = "dfx-agent[bot]"  # the platform App 6080269 (ADR-871 section 1)
     assert merge.green_of(found, login, VERSION) == frozenset({"agent/test"})
     assert merge.earlier_of(found, login, VERSION) == frozenset({"agent/old"})
     assert found[-1] == merge.Status("lint", "success", "", None)
