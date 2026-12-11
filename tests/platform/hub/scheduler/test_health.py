@@ -457,6 +457,45 @@ def test_a_child_session_whose_start_failed_counts(two: Desk) -> None:
     assert counts(two) == {device: 1}
 
 
+RUNNER_START_CAUSES = (
+    "vm_start_failed",
+    "sandbox_failed",
+    "agent_start_failed",
+    "guest_unreachable",
+    "vm_set_aside",
+    "delivery_failed",
+)
+"""The start causes the runner reports, written out (not read from `health.START_CAUSES`), so a cause dropped there
+fails its case here."""
+
+
+def test_the_start_causes_are_the_runners_and_the_watchdogs() -> None:
+    assert set(health.START_CAUSES) == {*RUNNER_START_CAUSES, "stalled"}
+
+
+@pytest.mark.parametrize("cause", RUNNER_START_CAUSES)
+def test_every_start_cause_the_runner_reports_is_avoided_and_counted(two: Desk, cause: str) -> None:
+    """Each start cause end to end: the session fails with it before it ever worked (`delivery_failed` in
+    `prompt_delivering`, the last stage of the start chain, where the runner reports it), its attempt avoids the device
+    and goes to the other one, and the device counts once. `stalled` comes from the watchdog (next test)."""
+    _task, first = two.started()
+    device = str(two.session(first)["device_id"])
+    actor = device_actor(two, device)
+    chain = ("vm_assigning", "vm_ready", "sandbox_ready", "agent_starting")
+    two.walk(first, *chain, *(("prompt_delivering",) if cause == "delivery_failed" else ()), device=actor)
+    two.transition(first, "failed", cause, device=actor)
+    assert two.session(first)["state"] == "failed"
+    attempt = attempt_of(two, first)
+    with two.hub.pool.connection() as connection:
+        assert health.avoided(connection, attempt) == device
+    assert counts(two) == {device: 1}
+    two.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    two.online(two.scene.device)
+    two.online(two.scene.other_device)
+    assert place(two) == 1
+    assert str(two.session(attempt)["device_id"]) == other(two, device).id
+
+
 def test_a_start_that_hangs_is_avoided_and_counted(two: Desk) -> None:
     """The hub's watchdog ends a start that does not end on an online device `failed` `stalled`: before the session
     ever worked that is a start failure - its attempt goes to the other device, and the device counts once."""

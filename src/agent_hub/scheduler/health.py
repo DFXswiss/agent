@@ -3,7 +3,8 @@
 The hub counts what failed to *start* on a device - not what a session or a job did once it ran:
 
 - **sessions** that ended `failed` with a start cause (`START_CAUSES`: the VM, the sandbox, the agent or the guest
-  did not come up, the runner set the VM aside, or the hub's watchdog ended a start that hung, `stalled`) before
+  did not come up, the runner set the VM aside, the first prompt could not be delivered, or the hub's watchdog
+  ended a start that hung, `stalled`) before
   they ever worked (`first_working_at` NULL);
 - **work VM starts**: sessions with a `workvm.request` operation on the device that ended `failed` with
   `upstream_error` - the runner's answer when the clone, boot or resume of the VM failed
@@ -52,12 +53,15 @@ START_CAUSES = (
     "agent_start_failed",
     "guest_unreachable",
     "vm_set_aside",
+    "delivery_failed",
     "stalled",
 )
 """Session failure reasons of a start that did not come up (`contracts/enums/session-failure-reasons.json`): the ones
-the runner reports, and `stalled`, with which the hub's watchdog ends a start that does not end on an online device
-(`agent_hub.failover.watchdog`). Each counts only before the session ever worked (`first_working_at` NULL), so a
-stalled resume of a session that worked is no start failure."""
+the runner reports - `delivery_failed` too, which it reports only while the session is still in its start chain, when
+the first prompt could not be handed to the agent (`agent_runner.prompts.session_state`) - and `stalled`, with
+which the hub's watchdog ends a start that does not end on an online device (`agent_hub.failover.watchdog`). Each
+counts only before the session ever worked (`first_working_at` NULL), so a stalled resume of a session that worked is
+no start failure."""
 WORKVM_START_FAILED = "upstream_error"
 """The error code of a `workvm.request` whose VM the runner tried and failed to start, or that went wrong
 unexpectedly - an executor exception or a code outside the closed list (module docstring)."""

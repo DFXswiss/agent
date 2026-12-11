@@ -262,7 +262,7 @@ smallest ID, so mostly on the device it had just failed on.
 
 ### Decision
 - The attempt of section 1 whose failed session ended with a start cause (`vm_start_failed`, `sandbox_failed`,
-  `agent_start_failed`, `guest_unreachable`, `vm_set_aside`, and `stalled`, with which the watchdog of section 2
+  `agent_start_failed`, `guest_unreachable`, `vm_set_aside`, `delivery_failed` in the start chain, and `stalled`, with which the watchdog of section 2
   ends a start that hung) before it ever worked avoids that session's device: it
   is left out of the devices the whole judgment found eligible while another of them remains, so avoiding never makes
   a strained or failing device eligible (`agent_hub.scheduler.health.avoided`, `core.choose(avoid=...)`, the log line

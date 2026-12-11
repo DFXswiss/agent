@@ -205,7 +205,8 @@ score:
 9. **Its starts do not keep failing while another device's do not** (added by the addendum of 2026-12-11 of
    [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md), rule E-78 point 6; for every placement, also the targets
    of ADR-631, `core.judge` with and without strain): a device with three or more sessions whose start failed in the
-   last 30 minutes - a start cause the runner reports or a start the hub's watchdog ended `stalled`, before the
+   last 30 minutes - a start cause the runner reports (also `delivery_failed` of the first prompt) or a start the
+   hub's watchdog ended `stalled`, before the
    session ever worked, or a work VM request that failed `upstream_error` (`agent_hub.scheduler.health`; `03-api.md` §4.6.2 point 8) - is not
    a candidate while a device that
    passed the points before has fewer than three; when every such device has three or more, all stay candidates. The
