@@ -8,7 +8,10 @@ The hub counts what failed to *start* on a device - not what a session or a job 
   `upstream_error` - the runner's answer when the clone, boot or resume of the VM failed
   (`agent_runner.workvm.manager`, where it also counts the start failure). `workvm_unavailable` does not count: the
   runner answers it when it started nothing (work VMs not switched on, image or boundary not ready, the volume
-  away), a state of the device's setup the operator sees elsewhere, not a start that failed.
+  away), and also to a resume whose start failed while the volume of the slot homes was away or its instance could
+  not be confirmed gone - then it keeps the VM stopped with its disk (`_start_stopped`, `_resume_held`). Both are a
+  state of the device's setup the hub does not count; the runner's own alert `agent-runner-vm-start-failed` still
+  fires on the latter.
 
 `START_WINDOW_SECONDS` back from the hub's clock, each session at most once. Two consequences:
 

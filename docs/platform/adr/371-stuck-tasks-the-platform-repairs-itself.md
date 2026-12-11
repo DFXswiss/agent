@@ -268,7 +268,8 @@ smallest ID, so mostly on the device it had just failed on.
   ends with `avoided=<device>`); with no other eligible device it takes the same device again rather than waiting.
 - A device with three or more sessions whose start failed (a start cause before they worked, or a work VM request
   that failed `upstream_error`, the runner's answer to a failed clone, boot or resume - not `workvm_unavailable`,
-  its answer when it started nothing; each session once) in the last 30 minutes takes no new session while another
+  its answer when it started nothing or kept a VM whose resume failed stopped because its volume was away or its
+  instance could not be confirmed gone; each session once) in the last 30 minutes takes no new session while another
   eligible device has fewer than three (`03-api.md` §4.6.2 point 8); the hub's textfile reports the count per device and the
   alert `agent-hub-device-start-failing` names the device. It complements the runner's own
   `agent-runner-vm-start-failed`, which fires on any failed VM start of a device; the new count is what the scheduler

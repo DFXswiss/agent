@@ -4,6 +4,7 @@ to another device, and a device whose starts keep failing takes no new work whil
 
 from __future__ import annotations
 
+import ast
 import logging
 from uuid import UUID
 
@@ -249,26 +250,46 @@ RUNNER_WORKVM = ROOT / "src" / "agent_runner" / "workvm" / "manager.py"
 
 
 def test_the_counted_code_is_what_the_runner_answers_for_a_failed_work_vm_start() -> None:
-    """Tied to the runner's code: every place where the work VM manager counts a failed start
-    (`self.start_times.failures += 1`) and answers an operation answers it with `health.WORKVM_START_FAILED` (the
-    warm pool counts its own failed starts too, but answers no operation: `return`), and nothing it raises as
-    `workvm_unavailable` counts a start failure (it started nothing)."""
-    lines = RUNNER_WORKVM.read_text(encoding="utf-8").splitlines()
-    counted = [index for index, line in enumerate(lines) if "self.start_times.failures += 1" in line]
-    answered = 0
-    for index in counted:
-        ends = [
-            line.strip() for line in lines[index : index + 10] if "raise OperationFailed(" in line or "return" in line
+    """Tied to the runner's code (`agent_runner.workvm.manager`, read as a syntax tree): in every function that counts
+    a failed start (`self.start_times.failures += 1`), the operation answers raised after the count are
+    `health.WORKVM_START_FAILED` - in the clone and boot of a new VM and in the resume of a stopped one - and the
+    warm pool, which counts its own failed starts, answers no operation. The one exception is the resume
+    (`_start_stopped`): when its failed start is followed by the volume of the slot homes being away, or by an instance
+    that cannot be confirmed gone, it keeps the VM stopped with its disk and answers `workvm_unavailable`, a state of
+    the device's setup the hub does not count (module docstring of `agent_hub.scheduler.health`). Any other path that
+    answers `workvm_unavailable` after a counted failure fails this test."""
+    tree = ast.parse(RUNNER_WORKVM.read_text(encoding="utf-8"))
+    found: dict[str, set[str]] = {}
+    for function in ast.walk(tree):
+        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        counts_at = [
+            node.lineno
+            for node in ast.walk(function)
+            if isinstance(node, ast.AugAssign)
+            and isinstance(node.target, ast.Attribute)
+            and node.target.attr == "failures"
+            and ast.unparse(node.target) == "self.start_times.failures"
         ]
-        assert ends, lines[index]
-        if ends[0].startswith("raise"):
-            assert f'OperationFailed("{health.WORKVM_START_FAILED}"' in ends[0]
-            answered += 1
-    assert answered >= 2
-    unavailable = [index for index, line in enumerate(lines) if 'OperationFailed("workvm_unavailable"' in line]
-    assert unavailable
-    for index in unavailable:
-        assert not any("start_times.failures" in line for line in lines[max(0, index - 10) : index])
+        if not counts_at:
+            continue
+        found[function.name] = {
+            str(node.exc.args[0].value)
+            for node in ast.walk(function)
+            if isinstance(node, ast.Raise)
+            and isinstance(node.exc, ast.Call)
+            and ast.unparse(node.exc.func) == "OperationFailed"
+            and node.exc.args
+            and isinstance(node.exc.args[0], ast.Constant)
+            and node.lineno > min(counts_at)
+        }
+    answering = {name: codes for name, codes in found.items() if codes}
+    assert len(answering) >= 2, found
+    assert len(found) > len(answering), found  # the warm pool counts and answers nothing
+    for name, codes in answering.items():
+        allowed = {health.WORKVM_START_FAILED} | ({"workvm_unavailable"} if name == "_start_stopped" else set())
+        assert health.WORKVM_START_FAILED in codes, (name, codes)
+        assert codes <= allowed, (name, codes)
     assert health.WORKVM_START_FAILED != "workvm_unavailable"
 
 
