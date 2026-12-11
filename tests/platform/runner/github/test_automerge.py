@@ -581,7 +581,7 @@ APPROVAL_RUNS = f"/repos/{REPO}/commits/{HEAD}/check-runs?check_name=agent/appro
 APPROVAL_APP = 6080269
 
 
-def approval(conclusion: str | None = "success", *, ident: int = 1, app_id: Any = APPROVAL_APP, **changes: Any) -> Any:
+def approval(conclusion: str | None = "success", *, ident: Any = 1, app_id: Any = APPROVAL_APP, **changes: Any) -> Any:
     """A check run `agent/approval` on the head as GitHub lists it (`app.id` the App that created it)."""
     found: dict[str, Any] = {
         "id": ident,

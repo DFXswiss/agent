@@ -1008,6 +1008,8 @@ def violations(workflows: dict[str, dict[Any, Any]], read: Any = read_script) ->
             found.append(f"{target}: has no canceller {CANCEL_PREFIX}{target}")
     if GATE_FILE not in workflows:
         found.append(f"{GATE_FILE}: the gate is missing")
+    for name in sorted(set(GUARD_REMOVED) & set(workflows)):
+        found.append(f"{name}: the A38 guard workflows are removed (ADR-871 phase 3); the approval gate judges A38")
     for name, data in sorted(workflows.items()):
         found += _workflow_breaches(name, data)
         if name in CONTROL:
@@ -1063,15 +1065,33 @@ def test_the_light_workflows_are_not_pinned_whole() -> None:
 
 
 FILE_PIN_RULE = (
-    "The stable control workflow files - the gate, the six cancellers, the guard, `a38 pr event`, `release source "
-    "branch` and the two consumer examples - are pinned whole by the SHA-256 of their normalised text "
-    "(`CONTROL_FILE_PINS`), so every change of them shows as a visible pin update; the light workflows keep their "
-    "structural checks."
+    "Since phase 3 of ADR-871 this repository has no guard workflow and no `a38 pr event`: the stable control workflow "
+    "files pinned whole are the gate, the six cancellers, `release source branch` and the two consumer examples of the "
+    "guard (`CONTROL_FILE_PINS`)."
 )
+"""ADR-902's addendum for ADR-871 phase 3 (taken over from #978); the decision's own sentence of the pins stays its
+record of the state before."""
 
 
 def test_the_adr_states_the_file_pins() -> None:
     assert normal(FILE_PIN_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
+
+
+GUARD_SCOPE_RULE = (
+    "Since phase 3 of [ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) this repository "
+    "has no guard workflow and no `a38 pr event`: the platform's approval gate judges A38, and every statement of this "
+    "rule about the guard's job and the signal applies to the repositories of the rule that still install them."
+)
+"""CONTRIBUTING's CI start rule scopes its guard statements to the repositories that still run the guard (ADR-871
+phase 3; the sentence taken over from #978)."""
+
+
+def test_contributing_scopes_the_guard_statements_and_names_no_guard_ready_hold() -> None:
+    text = _doc("CONTRIBUTING.md")
+    rule = text[text.index("**CI start rule: no CI before Review 1**") :]
+    assert rule.index(normal(GUARD_SCOPE_RULE)) < rule.index("(1) on a pull request no run that takes a runner")
+    assert "the guard holds Ready" not in text
+    assert "the guard workflow owns leaving draft" not in text
 
 
 def test_exactly_the_stable_control_files_are_pinned_whole() -> None:
@@ -1095,6 +1115,7 @@ def test_the_guard_workflows_are_removed_and_a_guard_added_again_is_a_breach() -
         workflows = committed()
         workflows[name] = load(EXAMPLES / name)
         found = violations(workflows)
+        assert f"{name}: the A38 guard workflows are removed (ADR-871 phase 3); the approval gate judges A38" in found
         assert any(line.startswith(f"{name}/") and "is not LIGHT, CONTROL, GATE or DEPLOY" in line for line in found)
         assert any(line == f"{name}: trigger set not allowlisted ({trigger_set(workflows[name])})" for line in found)
 
@@ -1137,6 +1158,8 @@ def test_the_consumer_example_keeps_the_guard_condition() -> None:
     own copy, ADR-871 section 7 phase 3)."""
     job = load(EXAMPLES / "a38-guard.yml")["jobs"]["guard"]
     assert normal(str(job["if"])) == normal(GUARD_CONDITION)
+    # and the release signal's exact condition (taken over from #978)
+    assert normal(str(load(EXAMPLES / "a38-pr-event.yml")["jobs"]["event"]["if"])) == normal(RELEASE_GATE)
 
 
 def test_the_consumer_examples_have_raw_conditions() -> None:

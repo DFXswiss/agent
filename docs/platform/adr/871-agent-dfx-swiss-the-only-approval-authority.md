@@ -503,6 +503,8 @@ hardware.
    request cost no request.
 7. The rest of section 8 step 2 (open since 2026-12-10): the App's permission Variables read (repository and
    organization) and its active webhook with the events of section 10.
+8. The issue coordinator's `await_ready` for a repository in `a38.guard_removed`: take the gate's `agent/approval`
+   (from the App `check_app_id`) instead of the guard's status and Ready (second addendum of 2026-12-11).
 
 ## Alternatives considered
 
@@ -583,7 +585,14 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
 - **Kept for the adopters.** The composite action `.github/actions/a38-guard`, `examples/a38-guard.yml`,
   `examples/a38-pr-event.yml`, `docs/a38-guard.md` and the guard's code (`agent_cli.a38_guard`), which the gate runs
   in-process. The adopters pin the action to a commit of this repository, so nothing they run changes with this
-  pull request.
+  pull request. `.github/pr-guard.json` stays as well: the gate reads `one_review_authors` from it, while its
+  `lifecycle` and `workflow_approval` keys have no reader in this repository any more (noted by #978, the parallel
+  pull request of task 01a264a6 for the same phase, closed in favour of this one).
+- **The issue coordinator** (`agent_cli.coordinator_a38`, `phase_await_ready`, `docs/issue-coordinator.md`) waits
+  for `A38 / report (<base>)` and for the guard to set Ready. Neither comes any more for this repository, so a
+  coordinator task of `DFXswiss/agent` cannot reach Ready by itself after this change; it stops in `await_ready`
+  until a person marks the pull request ready. Teaching it `agent/approval` is a change of the legacy coordinator of
+  its own (follow-up 8).
 - **Auto-merge.** ADR-695's hub condition `guard` demanded the guard's status; for a repository in
   `a38.guard_removed` the watching device now reports the gate's verdict in that fact instead
   (`automerge.approval_state`): the newest check run `agent/approval` on the head from the App the policy names in the

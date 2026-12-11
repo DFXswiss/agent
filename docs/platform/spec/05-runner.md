@@ -3153,7 +3153,9 @@ an organization's company record, ADR-681; no other identity), scoped to the rep
 the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
 (`none`, `held`, `pending`, `unavailable`); the base against `auto_merge.bases` of the trusted `.github/pr-guard.json`
 on the default branch (default `develop`), the hub's `release_bases`, the default branch, `a38.exclude` and the bases of
-the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts;
+the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts - for a repository in `a38.guard_removed` of the
+shipped approval policy instead the gate's verdict, the newest check run `agent/approval` on the head from the App
+`check_app_id` (ADR-871, second addendum of 2026-12-11);
 the newest second-run review comment the guard counts on the head (`clean` only with defects 0, `waived` for an opener
 in `one_review_authors` without a second run); the checks of the head and of GitHub's merge commit as Ready reads them;
 `agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
