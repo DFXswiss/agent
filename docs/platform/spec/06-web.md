@@ -435,14 +435,17 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   the total of "DFX Workspace"), its "net free", action needed (the subscriptions that ask their owner for a login or
   a check, as the line of a category counts them), the next release, and how many are only to look at. Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
-  (the visible label "Time range"; on a phone a sparkline per line, as before). The owner, 2026-12-11, on the page as
+  (the visible label "Time range"), side by side on a wide screen (from `lg`; stacked, the page measured 1817 px at
+  1470 × 923, over C2) and one below the other on a phone, there with a sparkline per line, as before. The owner, 2026-12-11, on the page as
   it was (charts closed below the list): „Die Diagramme sind ja das Spannende. Die müssen nach oben. Die will ich
   sehen. Und irgendwelche Listen, die kannst du verstecken." Below the charts, only when there are some, the
-  subscriptions that offer their owner a login or a check (the rows with a button "Log in now" or "Check now",
-  `rowAction`; the first three in the hub's order, under "Waiting for your login or check", so the page keeps the
-  height of C2 below its two open charts; further ones are in the closed list), so the action is not hunted for.
-  Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other subscriptions (n)" below
-  the ones that need an action; each row is shown once), its open state in the address (`?list=1`); opened, at
+  subscriptions that ask their owner for a login or a check – the ones the figure "Action needed" counts
+  (`asksOwner`), with their button "Log in now" or "Check now" – the first three in the hub's order, under "Waiting
+  for your login or check", so the action is not hunted for; further ones are in the closed list, and so is a further
+  subscription that holds no token yet, with its "Log in now". Each such row adds its line to the height the guard
+  measures without one (C2). Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other
+  subscriptions (n)" below the ones that need an action; each row is shown once), the way to the full list beside
+  it, its open state in the address (`?list=1`); opened, at
   most ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
   subscription by its owner or "Shared subscription", its ID behind the copy control), one word about its use
   ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
