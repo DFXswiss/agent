@@ -295,6 +295,13 @@ def test_a_crlf_split_between_two_chunks_is_one_line_end() -> None:
     )
 
 
+def test_an_event_of_several_crlf_data_lines_is_one_event() -> None:
+    """A `\\r\\n` is one line end: the data lines of one event stay together and are joined with `\\n`."""
+    first, second = b'{"type":"content_block_start",', TOOL_START[len(b'{"type":"content_block_start",') :]
+    found = window_meter(b"data: " + first + b"\r\ndata: " + second + b"\r\n\r\n")
+    assert (found.tool_use, found.unread) == (True, False)
+
+
 def test_a_cr_at_the_end_of_a_chunk_waits_for_its_lf() -> None:
     """One event whose JSON spans two data lines (the SDK joins them with `\\n`), cut between the `\\r` and the `\\n`
     of the first line's end: read as one event, not as an event ended early by an empty line."""
