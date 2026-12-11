@@ -471,6 +471,18 @@ their routes, commands and options, tests.
   an end is the first instant after the day or week) -; a list - `linkedTasks(task[, kind])`, whose rows the task rows
   do not carry: the first predicate only the hub evaluates. The functions of sprints, of the children of a task and of
   what the reader watches come with the packages of their data.
+- **Where a later package enters a query field or function** - three places, in one pull request. (1) The hub's
+  registry: a file `agent_hub/<area>/query_fields.py` with `FIELDS` and `FUNCTIONS`, which the hub discovers; no
+  module of the query core is edited. (2) The shared list `contracts/query/fields.json`, which the web parser of
+  WM-11 reads. (3) The agent tool's tables `HUB_FIELDS` and `FUNCTIONS` of `agent_platform.queryplan`, which that
+  package edits by hand: the tool cannot import the hub and has no discovery of its own. A function of the reader's
+  day is named in `_moment_of` of the same module as well, which computes it where the client evaluates. Two tests
+  keep the hub's registry and the tool's tables equal to the shared list, so a field entered in one place only fails
+  them.
+- **The form of a hub field** is one SQL expression over the task row (`hub.task t`): one value per task. A relation
+  with many values per task - the watchers of a task, its sprints, its children - is no field; the package of its
+  data offers it as a list function that answers the tasks of the relation and stands after `IN` and `NOT IN` of
+  `task`, as `linkedTasks` does. Such a function answers nothing of a task the caller cannot read (invariant 2).
 - **Two-valued.** A clause over a field without a value is false, also `!=` and `NOT IN`; `NOT` is the plain negation;
   `IS EMPTY` asks for the missing value. The hub over its tables and a client over the rows therefore agree without a
   third truth value, and the shared vectors hold the cases.
@@ -525,7 +537,10 @@ their routes, commands and options, tests.
 - **Switched off**, the three parameters are no parameters of the routes: the routes declare them for the feature
   (section 11), and the request pipeline refuses them before the route runs, byte for byte like a name the route
   never had - the same status and body, no audit row, whatever else the request holds. The kind `filter.profile` is
-  refused like a kind the hub does not have, and the commands end with the refusal of section 11.
+  refused like a kind the hub does not have - a new event of it, and a read that names it in `kinds` -, so the web
+  client leaves it out of the kinds it names in a read while the hub publishes the feature as off (section 11), and
+  every read a client sent before this package is answered as before. The commands end with the refusal of section
+  11.
 
 ### 7. Reports and dashboards
 
@@ -803,7 +818,23 @@ pull request #914. The names below are that pull request's; they are on `develop
 - **A sealed event kind** is listed with its feature (`KIND_FEATURES` of `agent_hub.features`; added by the package
   WM-10 with the first such kind). While the feature is off the hub takes no new event of the kind - it is refused
   like a kind the hub does not have, on every way into the event store - and no read can name the kind; events of the
-  kind that were stored while the feature was on stay stored and valid (invariant 10).
+  kind that were stored while the feature was on stay stored and valid (invariant 10). A read that names the kind in
+  `kinds` is answered byte for byte like a read that names a kind the hub never had, and that is a refusal: the hub
+  refuses an unknown kind in `kinds` with `400 request_invalid` on the base (`parse_kinds` of
+  `agent_hub.events.routes`), it does not ignore it. So a client must not name such a kind to a hub that has the
+  feature off, or the whole read fails:
+  - The web client gives a kind its feature in one table (`KIND_FEATURES` of `web/src/core/work/kinds.ts`). It and
+    the hub's table are tested against `contracts/vectors/features/kinds.json`; the package that adds a sealed kind
+    of a feature adds its row in both and in the vectors. The list of kinds of a read that can hold such a kind is
+    built from the features the hub publishes (`servedKinds`): a kind of a feature that is off, of a hub that
+    publishes no features, or before the configuration is read, is left out. Today that is the pull after a
+    `resync` frame, which names every kind that does not arrive in masses; every other read of the web client names
+    fixed kinds, none of a feature, and a test keeps every other module from naming one.
+  - The agent tool names a kind of a feature only in a command of that feature, which asks the switch first
+    (`agent_platform.work`); the runner names only the kinds of its own consumers, none of a feature.
+  - The gate is one per hub process (`configure` of `agent_hub.events.store`), set when the app is built, like the
+    registry of the task fields (`agent_hub.tasks.fields`): a second app built in the same process replaces it. A
+    hub process runs one app; the tests set the gate per test.
 - **A query parameter of an existing route** that belongs to a feature is declared with the route
   (`query_features` of `HubRouter`, parameter name -> feature; added by the package WM-10). While the feature is off
   the parameter is none of the route's (`off_parameters` of `agent_hub.http.routing`): the request pipeline, which
@@ -1041,7 +1072,10 @@ Each has a recommendation; the packages build by it until the owner decides othe
 - **D-906-12 – When the `assignee=me` default of the addendum of ADR-107 (its point 3) is built, does it apply to a
   request that carries a query?** The addendum (decisions of the owner of 2026-12-02) gives a list or count request
   of an agent or a session that names no `assignee` the hub's default `me`; that default is not built on the base
-  (section 6). A query can state its own assignee clause, and the agent tool and the web client send the same
+  (section 6). Its words, of the filter `assignee`: "When it is absent, the hub applies the default of the caller's
+  kind: **an agent** (the CLI, the hosted orchestrator, the MCP server; a principal of kind `agent`) and a
+  **session** (point 5): `me`, the acting person of point 1. This keeps orchestrators off the work of others. **a
+  browser session** (the web app): the person's stored view (point 8), `all` while there is none." A query can state its own assignee clause, and the agent tool and the web client send the same
   query. (a) A request that carries a query gets no default: the same query selects the same rows in every client,
   and an agent's list default does not apply to its queries - an agent that wants only its person's tasks writes
   `assignee = currentUser()`. (b) The default applies to a query request as to every other: an agent keeps off the

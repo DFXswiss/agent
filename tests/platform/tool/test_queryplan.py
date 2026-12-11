@@ -13,6 +13,7 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
+from random import Random
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -132,6 +133,68 @@ def test_a_query_resolves_and_splits_as_the_shared_vectors_say(case: dict[str, A
     assert resolved == case["resolved"]
     assert (plan.hub, plan.client, plan.client_order) == (case["hub"], case["client"], case["client_order"])
     assert plan.scans is (case["client"] is not None or bool(case["client_order"]))
+
+
+FUZZ_FIELDS = (
+    *("status", "priority", "assignee", "reporter", "topic", "project", "workgroup", "task", "number", "created"),
+    *("updated", "closed", "state", "overview", "situation", "title", "description", "text", "label", "repository"),
+    *("github_org", "summary", "nosuch", 'cf["Phase"]', 'cf["Score"]', 'cf["Due"]', 'cf["Nope"]'),
+)
+FUZZ_OPS = ("=", "!=", "<", "<=", ">", ">=", "~", "!~", "IN", "NOT IN", "IS EMPTY", "IS NOT EMPTY")
+FUZZ_VALUES = (
+    "todo", "TODO", "high", "ada", "nobody", "Security", "research", "#12", "#999", "5", "-5", "1.5", "2026-12-11",
+    "-7d", "+1w", '"2026-12-11T10:00:00.000Z"', "currentUser()", "now()", "now(-2h)", "startOfDay()", "endOfWeek(+1w)",
+    "startOfDay(x)", "linkedTasks(#12)", "linkedTasks(#12, blocks)", "linkedTasks()", "nope()", "currentUser(1)",
+    "yes", "red", "Fix", '"x y"', "0193a000-0000-7000-8000-000000000101", "ABC-12",
+)  # fmt: skip
+
+
+def _fuzz_clause(random: Random) -> str:
+    field, op = random.choice(FUZZ_FIELDS), random.choice(FUZZ_OPS)
+    if op.endswith("EMPTY"):
+        return f"{field} {op}"
+    if op.endswith("IN"):
+        if random.random() < 0.3:
+            return f"{field} {op} {random.choice(FUZZ_VALUES)}"
+        return f"{field} {op} ({', '.join(random.choice(FUZZ_VALUES) for _value in range(random.randint(1, 3)))})"
+    return f"{field} {op} {random.choice(FUZZ_VALUES)}"
+
+
+def _planned(text: str) -> tuple[queryplan.Plan | None, str]:
+    """The plan of a text, or the code of the parser's or the resolver's own refusal. Any other exception is not
+    caught here and fails the test that asked."""
+    try:
+        return queryplan.split(queryplan.resolve(taskquery.parse(text), NAMES)), ""
+    except (taskquery.QueryError, queryplan.PlanError) as refused:
+        return None, refused.code
+
+
+def test_the_resolver_and_the_splitter_answer_a_plan_or_their_own_refusal() -> None:
+    """A deterministic fuzz: 4000 queries of known and unknown fields, every operator and values of every form.
+    Each is parsed, resolved, split and - when it is a plan - evaluated over the shared rows; the only failures are
+    the parser's and the resolver's own refusals, never another exception."""
+    random = Random(906)
+    reader = _reader("Europe/Zurich")
+    plans = refusals = 0
+    seen: set[str] = set()
+    for _round in range(4000):
+        clauses = [_fuzz_clause(random) for _clause in range(random.randint(1, 4))]
+        text = clauses[0]
+        for clause in clauses[1:]:
+            text = f"{random.choice(('NOT ', ''))}({text}) {random.choice(('AND', 'OR'))} {clause}"
+        if random.random() < 0.3:
+            text += f" ORDER BY {random.choice(FUZZ_FIELDS)} {random.choice(('ASC', 'DESC', ''))}"
+        plan, code = _planned(text)
+        if plan is None:
+            seen.add(code)
+            refusals += 1
+            continue
+        plans += 1
+        kept = [row for row in ROWS if queryplan.matches(plan.client, row, reader)]
+        assert len(queryplan.sort_rows(kept, plan.client_order)) == len(kept), text
+    assert plans > 150
+    assert refusals > 1500
+    assert {"field_unknown", "operator", "value", "order"} <= seen <= {*queryplan.CODES, *taskquery.CODES}
 
 
 def test_the_hub_part_holds_ids_and_codes_only() -> None:

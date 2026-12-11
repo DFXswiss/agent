@@ -1623,6 +1623,1070 @@
         "code": "too_deep",
         "position": 0
       }
+    },
+    {
+      "text": "status IN",
+      "error": {
+        "code": "end",
+        "position": 9
+      }
+    },
+    {
+      "text": "status NOT IN",
+      "error": {
+        "code": "end",
+        "position": 13
+      }
+    },
+    {
+      "text": "a !=",
+      "error": {
+        "code": "end",
+        "position": 4
+      }
+    },
+    {
+      "text": "a <",
+      "error": {
+        "code": "end",
+        "position": 3
+      }
+    },
+    {
+      "text": "a <=",
+      "error": {
+        "code": "end",
+        "position": 4
+      }
+    },
+    {
+      "text": "a >",
+      "error": {
+        "code": "end",
+        "position": 3
+      }
+    },
+    {
+      "text": "a >=",
+      "error": {
+        "code": "end",
+        "position": 4
+      }
+    },
+    {
+      "text": "a ~",
+      "error": {
+        "code": "end",
+        "position": 3
+      }
+    },
+    {
+      "text": "a !~",
+      "error": {
+        "code": "end",
+        "position": 4
+      }
+    },
+    {
+      "text": "a IS",
+      "error": {
+        "code": "end",
+        "position": 4
+      }
+    },
+    {
+      "text": "a IS NOT",
+      "error": {
+        "code": "end",
+        "position": 8
+      }
+    },
+    {
+      "text": "a NOT",
+      "error": {
+        "code": "end",
+        "position": 5
+      }
+    },
+    {
+      "text": "a IN (",
+      "error": {
+        "code": "end",
+        "position": 6
+      }
+    },
+    {
+      "text": "a IN (1",
+      "error": {
+        "code": "end",
+        "position": 7
+      }
+    },
+    {
+      "text": "a IN (1,",
+      "error": {
+        "code": "end",
+        "position": 8
+      }
+    },
+    {
+      "text": "a NOT IN (",
+      "error": {
+        "code": "end",
+        "position": 10
+      }
+    },
+    {
+      "text": "a IN f",
+      "error": {
+        "code": "value",
+        "position": 5
+      }
+    },
+    {
+      "text": "a IN f(",
+      "error": {
+        "code": "end",
+        "position": 7
+      }
+    },
+    {
+      "text": "a IN f(1",
+      "error": {
+        "code": "end",
+        "position": 8
+      }
+    },
+    {
+      "text": "a IN f(1,",
+      "error": {
+        "code": "end",
+        "position": 9
+      }
+    },
+    {
+      "text": "a = f(",
+      "error": {
+        "code": "end",
+        "position": 6
+      }
+    },
+    {
+      "text": "a = f(1",
+      "error": {
+        "code": "end",
+        "position": 7
+      }
+    },
+    {
+      "text": "a = f(1,",
+      "error": {
+        "code": "end",
+        "position": 8
+      }
+    },
+    {
+      "text": "NOT",
+      "error": {
+        "code": "end",
+        "position": 3
+      }
+    },
+    {
+      "text": "NOT (",
+      "error": {
+        "code": "end",
+        "position": 5
+      }
+    },
+    {
+      "text": "(",
+      "error": {
+        "code": "end",
+        "position": 1
+      }
+    },
+    {
+      "text": "a = 1 OR",
+      "error": {
+        "code": "end",
+        "position": 8
+      }
+    },
+    {
+      "text": "a = 1 AND NOT",
+      "error": {
+        "code": "end",
+        "position": 13
+      }
+    },
+    {
+      "text": "ORDER",
+      "error": {
+        "code": "end",
+        "position": 5
+      }
+    },
+    {
+      "text": "ORDER BY",
+      "error": {
+        "code": "end",
+        "position": 8
+      }
+    },
+    {
+      "text": "ORDER BY a,",
+      "error": {
+        "code": "end",
+        "position": 11
+      }
+    },
+    {
+      "text": "ORDER BY a DESC,",
+      "error": {
+        "code": "end",
+        "position": 16
+      }
+    },
+    {
+      "text": "cf",
+      "error": {
+        "code": "end",
+        "position": 2
+      }
+    },
+    {
+      "text": "cf[",
+      "error": {
+        "code": "end",
+        "position": 3
+      }
+    },
+    {
+      "text": "cf[\"x\"",
+      "error": {
+        "code": "end",
+        "position": 6
+      }
+    },
+    {
+      "text": "cf[\"x\"]",
+      "error": {
+        "code": "end",
+        "position": 7
+      }
+    },
+    {
+      "text": "cf[\"x\"] IN",
+      "error": {
+        "code": "end",
+        "position": 10
+      }
+    },
+    {
+      "text": "ORDER BY cf[",
+      "error": {
+        "code": "end",
+        "position": 12
+      }
+    },
+    {
+      "text": "ORDER BY cf[\"x\"",
+      "error": {
+        "code": "end",
+        "position": 15
+      }
+    },
+    {
+      "text": "status",
+      "error": {
+        "code": "end",
+        "position": 6
+      }
+    },
+    {
+      "text": "status IN (",
+      "error": {
+        "code": "end",
+        "position": 11
+      }
+    },
+    {
+      "text": "status IN (todo",
+      "error": {
+        "code": "end",
+        "position": 15
+      }
+    },
+    {
+      "text": "status IN (todo,",
+      "error": {
+        "code": "end",
+        "position": 16
+      }
+    },
+    {
+      "text": "status IN (todo, done",
+      "error": {
+        "code": "end",
+        "position": 21
+      }
+    },
+    {
+      "text": "status IN (todo, done)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "status"
+          },
+          "op": "in",
+          "values": [
+            {
+              "string": "todo"
+            },
+            {
+              "string": "done"
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND",
+      "error": {
+        "code": "end",
+        "position": 26
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT",
+      "error": {
+        "code": "end",
+        "position": 30
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (",
+      "error": {
+        "code": "end",
+        "position": 32
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a",
+      "error": {
+        "code": "end",
+        "position": 33
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a =",
+      "error": {
+        "code": "end",
+        "position": 35
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1",
+      "error": {
+        "code": "end",
+        "position": 37
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1 OR",
+      "error": {
+        "code": "end",
+        "position": 40
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1 OR b",
+      "error": {
+        "code": "end",
+        "position": 42
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1 OR b !=",
+      "error": {
+        "code": "end",
+        "position": 45
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1 OR b != 2",
+      "error": {
+        "code": "end",
+        "position": 47
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1 OR b != 2)",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "name": "status"
+              },
+              "op": "in",
+              "values": [
+                {
+                  "string": "todo"
+                },
+                {
+                  "string": "done"
+                }
+              ]
+            },
+            {
+              "not": {
+                "or": [
+                  {
+                    "field": {
+                      "name": "a"
+                    },
+                    "op": "=",
+                    "value": {
+                      "number": "1"
+                    }
+                  },
+                  {
+                    "field": {
+                      "name": "b"
+                    },
+                    "op": "!=",
+                    "value": {
+                      "number": "2"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1 OR b != 2) ORDER",
+      "error": {
+        "code": "end",
+        "position": 54
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1 OR b != 2) ORDER BY",
+      "error": {
+        "code": "end",
+        "position": 57
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1 OR b != 2) ORDER BY created",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "name": "status"
+              },
+              "op": "in",
+              "values": [
+                {
+                  "string": "todo"
+                },
+                {
+                  "string": "done"
+                }
+              ]
+            },
+            {
+              "not": {
+                "or": [
+                  {
+                    "field": {
+                      "name": "a"
+                    },
+                    "op": "=",
+                    "value": {
+                      "number": "1"
+                    }
+                  },
+                  {
+                    "field": {
+                      "name": "b"
+                    },
+                    "op": "!=",
+                    "value": {
+                      "number": "2"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "order": [
+          {
+            "field": {
+              "name": "created"
+            },
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1 OR b != 2) ORDER BY created DESC",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "name": "status"
+              },
+              "op": "in",
+              "values": [
+                {
+                  "string": "todo"
+                },
+                {
+                  "string": "done"
+                }
+              ]
+            },
+            {
+              "not": {
+                "or": [
+                  {
+                    "field": {
+                      "name": "a"
+                    },
+                    "op": "=",
+                    "value": {
+                      "number": "1"
+                    }
+                  },
+                  {
+                    "field": {
+                      "name": "b"
+                    },
+                    "op": "!=",
+                    "value": {
+                      "number": "2"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "order": [
+          {
+            "field": {
+              "name": "created"
+            },
+            "dir": "desc"
+          }
+        ]
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1 OR b != 2) ORDER BY created DESC,",
+      "error": {
+        "code": "end",
+        "position": 71
+      }
+    },
+    {
+      "text": "status IN (todo, done) AND NOT (a = 1 OR b != 2) ORDER BY created DESC, number",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "name": "status"
+              },
+              "op": "in",
+              "values": [
+                {
+                  "string": "todo"
+                },
+                {
+                  "string": "done"
+                }
+              ]
+            },
+            {
+              "not": {
+                "or": [
+                  {
+                    "field": {
+                      "name": "a"
+                    },
+                    "op": "=",
+                    "value": {
+                      "number": "1"
+                    }
+                  },
+                  {
+                    "field": {
+                      "name": "b"
+                    },
+                    "op": "!=",
+                    "value": {
+                      "number": "2"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "order": [
+          {
+            "field": {
+              "name": "created"
+            },
+            "dir": "desc"
+          },
+          {
+            "field": {
+              "name": "number"
+            },
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "text": "task",
+      "error": {
+        "code": "end",
+        "position": 4
+      }
+    },
+    {
+      "text": "task NOT",
+      "error": {
+        "code": "end",
+        "position": 8
+      }
+    },
+    {
+      "text": "task NOT IN",
+      "error": {
+        "code": "end",
+        "position": 11
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks",
+      "error": {
+        "code": "value",
+        "position": 12
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(",
+      "error": {
+        "code": "end",
+        "position": 24
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12",
+      "error": {
+        "code": "end",
+        "position": 27
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12,",
+      "error": {
+        "code": "end",
+        "position": 28
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12, blocks",
+      "error": {
+        "code": "end",
+        "position": 35
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12, blocks)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "task"
+          },
+          "op": "not_in",
+          "list": {
+            "fn": "linkedtasks",
+            "args": [
+              {
+                "handle": 12
+              },
+              {
+                "string": "blocks"
+              }
+            ]
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12, blocks) OR",
+      "error": {
+        "code": "end",
+        "position": 39
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12, blocks) OR cf",
+      "error": {
+        "code": "end",
+        "position": 42
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12, blocks) OR cf[",
+      "error": {
+        "code": "end",
+        "position": 43
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12, blocks) OR cf[\"Phase\"",
+      "error": {
+        "code": "end",
+        "position": 50
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12, blocks) OR cf[\"Phase\"]",
+      "error": {
+        "code": "end",
+        "position": 51
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12, blocks) OR cf[\"Phase\"] IS",
+      "error": {
+        "code": "end",
+        "position": 54
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12, blocks) OR cf[\"Phase\"] IS NOT",
+      "error": {
+        "code": "end",
+        "position": 58
+      }
+    },
+    {
+      "text": "task NOT IN linkedTasks(#12, blocks) OR cf[\"Phase\"] IS NOT EMPTY",
+      "tree": {
+        "where": {
+          "or": [
+            {
+              "field": {
+                "name": "task"
+              },
+              "op": "not_in",
+              "list": {
+                "fn": "linkedtasks",
+                "args": [
+                  {
+                    "handle": 12
+                  },
+                  {
+                    "string": "blocks"
+                  }
+                ]
+              }
+            },
+            {
+              "field": {
+                "cf": "Phase"
+              },
+              "op": "not_empty"
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "created",
+      "error": {
+        "code": "end",
+        "position": 7
+      }
+    },
+    {
+      "text": "created >=",
+      "error": {
+        "code": "end",
+        "position": 10
+      }
+    },
+    {
+      "text": "created >= startOfDay",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "created"
+          },
+          "op": ">=",
+          "value": {
+            "string": "startOfDay"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "created >= startOfDay(",
+      "error": {
+        "code": "end",
+        "position": 22
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d",
+      "error": {
+        "code": "end",
+        "position": 25
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d)",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "created"
+          },
+          "op": ">=",
+          "value": {
+            "fn": "startofday",
+            "args": [
+              {
+                "duration": "-7d"
+              }
+            ]
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d) AND",
+      "error": {
+        "code": "end",
+        "position": 30
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d) AND a",
+      "error": {
+        "code": "end",
+        "position": 32
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d) AND a ~",
+      "error": {
+        "code": "end",
+        "position": 34
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d) AND a ~ \"x y\"",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "name": "created"
+              },
+              "op": ">=",
+              "value": {
+                "fn": "startofday",
+                "args": [
+                  {
+                    "duration": "-7d"
+                  }
+                ]
+              }
+            },
+            {
+              "field": {
+                "name": "a"
+              },
+              "op": "~",
+              "value": {
+                "string": "x y"
+              }
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d) AND a ~ \"x y\" ORDER",
+      "error": {
+        "code": "end",
+        "position": 46
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d) AND a ~ \"x y\" ORDER BY",
+      "error": {
+        "code": "end",
+        "position": 49
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d) AND a ~ \"x y\" ORDER BY cf",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "name": "created"
+              },
+              "op": ">=",
+              "value": {
+                "fn": "startofday",
+                "args": [
+                  {
+                    "duration": "-7d"
+                  }
+                ]
+              }
+            },
+            {
+              "field": {
+                "name": "a"
+              },
+              "op": "~",
+              "value": {
+                "string": "x y"
+              }
+            }
+          ]
+        },
+        "order": [
+          {
+            "field": {
+              "name": "cf"
+            },
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d) AND a ~ \"x y\" ORDER BY cf[",
+      "error": {
+        "code": "end",
+        "position": 53
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d) AND a ~ \"x y\" ORDER BY cf[\"Score\"",
+      "error": {
+        "code": "end",
+        "position": 60
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d) AND a ~ \"x y\" ORDER BY cf[\"Score\"]",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "name": "created"
+              },
+              "op": ">=",
+              "value": {
+                "fn": "startofday",
+                "args": [
+                  {
+                    "duration": "-7d"
+                  }
+                ]
+              }
+            },
+            {
+              "field": {
+                "name": "a"
+              },
+              "op": "~",
+              "value": {
+                "string": "x y"
+              }
+            }
+          ]
+        },
+        "order": [
+          {
+            "field": {
+              "cf": "Score"
+            },
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "text": "created >= startOfDay(-7d) AND a ~ \"x y\" ORDER BY cf[\"Score\"] ASC",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "name": "created"
+              },
+              "op": ">=",
+              "value": {
+                "fn": "startofday",
+                "args": [
+                  {
+                    "duration": "-7d"
+                  }
+                ]
+              }
+            },
+            {
+              "field": {
+                "name": "a"
+              },
+              "op": "~",
+              "value": {
+                "string": "x y"
+              }
+            }
+          ]
+        },
+        "order": [
+          {
+            "field": {
+              "cf": "Score"
+            },
+            "dir": "asc"
+          }
+        ]
+      }
     }
   ]
 }

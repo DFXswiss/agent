@@ -155,8 +155,11 @@ export interface LiveOptions {
   readonly browsers?: readonly string[];
   readonly browserKbps?: number;
   readonly monitoring?: boolean;
-  /** The kinds pulled after `resync` (default: every kind, as after `hello`). */
-  readonly resyncKinds?: readonly string[];
+  /**
+   * The kinds pulled after `resync` (default: every kind, as after `hello`): a list, or a function asked at every
+   * `resync` when the list depends on what the hub serves (`core/work/kinds.ts`).
+   */
+  readonly resyncKinds?: readonly string[] | (() => readonly string[]);
   readonly timers?: Timers;
   readonly random?: () => number;
   readonly now?: () => number;
@@ -472,7 +475,8 @@ export class LiveChannel {
 
   async #resync(data: unknown, generation: number, signal: AbortSignal): Promise<void> {
     this.#set({ status: 'syncing' });
-    const kinds = this.#options.resyncKinds;
+    const named = this.#options.resyncKinds;
+    const kinds = typeof named === 'function' ? named() : named;
     for (const scope of this.#options.cursors.scopes()) await this.#pull(scope, generation, signal, kinds);
     this.#live();
     // the hub may have dropped row frames (`task`, `operation`, …) as well: the slices reload like after `hello`

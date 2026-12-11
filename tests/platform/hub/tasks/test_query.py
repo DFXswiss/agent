@@ -12,18 +12,21 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from random import Random
 from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
+from agent_hub.attention.read import readable_workgroups
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.errors import HubError
 from agent_hub.events import store as event_store
 from agent_hub.features import KIND_FEATURES, WORK_MANAGEMENT, Switches
 from agent_hub.registry import RegistryError
-from agent_hub.tasks import days, query, read
+from agent_hub.tasks import days, query, read, routes
 from agent_hub.tasks.query import CODE, DURATION, ID, NUMBER, TASK, TIME, USER, QueryField, QueryFunction, Reader
+from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.conftest import SWITCHED_OFF, switched_off
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -184,6 +187,123 @@ def test_a_tree_out_of_form_is_refused_with_its_pointer(tree: Any, pointer: str)
     with pytest.raises(HubError) as refused:
         query.parse(text)
     assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": [pointer]})
+
+
+FUZZ_ATOMS: tuple[Any, ...] = (
+    None, True, False, 0, -5, 1.5, 10**30, "", "todo", "status", "created", "task", "=", "in", "empty", A_USER,
+    "2026-11-21", "2026-11-21T12:00:00.123Z", "-7d", "\x00", "\U0001f600", [], {}, {"fn": "now"}, {"fn": "linkedTasks"},
+    {"fn": "currentUser", "args": []}, {"duration": "-1d"}, {"number": 3}, {"number": "x"}, {"fn": 5, "args": 7},
+)  # fmt: skip
+FUZZ_KEYS = ("where", "order", "and", "or", "not", "field", "op", "value", "values", "list", "fn", "args", "dir", "x")
+FUZZ_SEEDS: tuple[Any, ...] = (
+    {
+        "where": {
+            "and": [
+                {"not": _leaf("assignee", "in", values=[A_USER, {"fn": "currentUser"}])},
+                {"or": [_leaf("created", ">=", value={"fn": "startOfDay", "args": [{"duration": "-1d"}]})]},
+                _leaf("task", "not_in", list={"fn": "linkedTasks", "args": [{"number": 3}, "blocks"]}),
+                _leaf("number", "<=", value=-5),
+            ]
+        },
+        "order": [{"field": "priority", "dir": "desc"}, {"field": "closed", "dir": "asc"}],
+    },
+    {"where": _leaf("status", "=", value="todo")},
+    {"where": _leaf("closed", "empty"), "order": [{"field": "number", "dir": "asc"}]},
+)
+
+
+def _fuzzed(random: Random, depth: int = 0) -> Any:
+    """A random JSON value: atoms, and lists and objects of the tree's keys down to a few levels."""
+    choice = random.random()
+    if depth > 4 or choice < 0.4:
+        return random.choice(FUZZ_ATOMS)
+    if choice < 0.6:
+        return [_fuzzed(random, depth + 1) for _item in range(random.randint(0, 3))]
+    return {random.choice(FUZZ_KEYS): _fuzzed(random, depth + 1) for _key in range(random.randint(0, 4))}
+
+
+def _places(node: Any, path: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+    found = [path]
+    children = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
+    for key, child in children:
+        found += _places(child, (*path, key))
+    return found
+
+
+def _replaced(node: Any, path: tuple[Any, ...], value: Any, *, drop: bool) -> Any:
+    if not path:
+        return value
+    copy = dict(node) if isinstance(node, dict) else list(node)
+    if len(path) == 1 and drop:
+        del copy[path[0]]
+    else:
+        copy[path[0]] = _replaced(node[path[0]], path[1:], value, drop=drop)
+    return copy
+
+
+def _checked(text: str) -> tuple[query.Query | None, HubError | None]:
+    """What the hub's check answers: the query, or its own refusal. Any other exception is not caught here and
+    fails the test that asked."""
+    try:
+        return query.parse(text), None
+    except HubError as refused:
+        return None, refused
+
+
+def test_the_hub_answers_a_tree_or_its_own_refusal_whatever_the_json() -> None:
+    """A deterministic fuzz of the hub's check of a tree: random JSON values, valid trees with one place replaced or
+    removed, and texts that are no JSON. The check only ever returns a query - whose condition is then written
+    without a failure - or raises `request_invalid` with one pointer below `/query`; never another exception (the
+    route would answer `500`)."""
+    random = Random(906)
+    reader = Reader(UUID(A_USER), NOW)
+    texts: list[str] = []
+    for _round in range(2500):
+        texts.append(json.dumps(_fuzzed(random)))
+    for _round in range(2500):
+        seed = random.choice(FUZZ_SEEDS)
+        path = random.choice(_places(seed))
+        texts.append(json.dumps(_replaced(seed, path, _fuzzed(random), drop=bool(path) and random.random() < 0.3)))
+    for _round in range(500):
+        text = json.dumps(random.choice(FUZZ_SEEDS))
+        cut = random.randint(0, len(text))
+        texts.append(text[:cut] + random.choice(("", "}", "]", '"', "\\", "\x00", "NaN", "1e999")))
+    parsed = refused = 0
+    for text in texts:
+        found, refusal = _checked(text)
+        if found is None:
+            assert refusal is not None
+            assert refusal.code == "request_invalid", text
+            pointers = cast(dict[str, list[str]], refusal.detail)["pointers"]
+            assert len(pointers) == 1, text
+            assert pointers[0].startswith("/query"), text
+            refused += 1
+        else:
+            assert isinstance(found, query.Query), text
+            clauses, params = query.condition(found, reader)
+            assert all(isinstance(clause, str) for clause in clauses), text
+            assert isinstance(params, list), text
+            parsed += 1
+    assert parsed > 200
+    assert refused > 3000
+
+
+def test_a_query_at_the_bound_passes_the_http_stack(desk: Desk) -> None:
+    """A `query` of exactly the bound of its text reaches the route through the HTTP stack of the tests - the
+    percent-encoded address is longer than the text - and one character more is refused by the route with its
+    pointer, not by something in front of it."""
+    task = _capture(desk)
+    leaves = [_leaf("status", "in", values=["todo"] * query.MAX_VALUES)] * 9
+    text = json.dumps({"where": {"or": [*leaves, _leaf("assignee", "not_in", values=[A_USER] * 5)]}})
+    assert query.MAX_TEXT - 800 < len(text) < query.MAX_TEXT
+    longest = text + " " * (query.MAX_TEXT - len(text))
+    response = _list(desk, longest)
+    # quotes, brackets and commas are three bytes each in the address: about 14 KB for the 8192 characters
+    assert len(str(response.request.url)) > query.MAX_TEXT + 5000
+    assert _ids(response) == [task]
+    counted = _get(desk.scene.writer, f"/v1/orgs/{desk.org}/tasks/counts", query=longest)
+    assert (counted.status_code, counted.json()["total"]) == (200, 1)
+    _refused(_list(desk, longest + " ", free=True), "/query")
 
 
 def test_the_route_answers_a_refusal_of_the_tree_and_of_the_zone(desk: Desk) -> None:
@@ -404,6 +524,26 @@ def test_linked_tasks_tell_nothing_of_a_task_the_caller_cannot_read(desk: Desk) 
     assert _ids(_list(desk, tree, actor=admin)) == []
 
 
+def test_what_the_caller_reads_is_asked_once_per_request(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """However many functions of a query name a task, the workgroups the caller reads are read once per request -
+    and not at all for a query without such a function."""
+    first, second = _capture(desk), _capture(desk)
+    body = {"link_id": new_id(), "to_task_id": second, "kind": "blocks"}
+    assert desk.scene.writer.browser.post(f"/v1/tasks/{first}/links", json=body).status_code == 200
+    asked: list[UUID] = []
+
+    def counted(connection: Any, org: UUID, user: UUID) -> list[UUID]:
+        asked.append(user)
+        return readable_workgroups(connection, org, user)
+
+    monkeypatch.setattr(routes, "readable_workgroups", counted)
+    linked = [_leaf("task", "in", list={"fn": "linkedTasks", "args": [ref]}) for ref in (first, second, first)]
+    assert _ids(_list(desk, {"where": {"or": linked}})) == [second, first]
+    assert len(asked) == 1
+    assert _ids(_list(desk, {"where": _leaf("status", "=", value="todo")})) == [second, first]
+    assert len(asked) == 1
+
+
 # --- the order and its cursor ---
 
 
@@ -620,6 +760,17 @@ def test_a_zone_name_out_of_form_never_reaches_the_zone_database(monkeypatch: py
     assert asked == ["Europe/Zurich"]
 
 
+def test_the_runtime_has_the_zone_database() -> None:
+    """The runtime holds the zone database the days of a query are read from (the system's zone files or the package
+    `tzdata`, whichever it has): a named zone loads and knows its daylight saving time. A runtime without it fails
+    here, not in every request that names `tz`."""
+    zone = days.zone_of("Europe/Zurich")
+    winter, summer = datetime(2026, 1, 15, 12, tzinfo=zone), datetime(2026, 7, 15, 12, tzinfo=zone)
+    assert (winter.utcoffset(), summer.utcoffset()) == (timedelta(hours=1), timedelta(hours=2))
+    for name in ("UTC", "America/New_York", "Asia/Kolkata", "Pacific/Auckland"):
+        assert str(days.zone_of(name)) == name
+
+
 def test_the_zone_and_the_day_of_a_text() -> None:
     assert days.zone_of(None) is UTC
     assert str(days.zone_of("Europe/Zurich")) == "Europe/Zurich"
@@ -725,15 +876,89 @@ def test_switched_off_the_kind_of_a_saved_filter_is_no_kind_of_the_hub(desk: Des
     # the replay of the stored one writes nothing either
     again = scene.post(scene.writer, kept)
     assert (again.status_code, again.json()) == (400, {"error": "kind_not_allowed"})
-    named = scene.writer.browser.get(f"/v1/scopes/{desk.org}/events?kinds=filter.profile")
-    unknown = scene.writer.browser.get(f"/v1/scopes/{desk.org}/events?kinds=nope.kind")
-    assert (
-        (named.status_code, named.json())
-        == (unknown.status_code, unknown.json())
-        == (400, {"error": "request_invalid"})
-    )
+    # a read that names it is answered byte for byte like a read that names a kind the hub never had - which the
+    # hub refuses on the base as well (`parse_kinds`: `kinds <= KINDS`), alone and among known kinds
+    for kinds in ("{}", "task.meta,{}", "{},view.profile"):
+        named = scene.writer.browser.get(f"/v1/scopes/{desk.org}/events?kinds={kinds.format('filter.profile')}")
+        unknown = scene.writer.browser.get(f"/v1/scopes/{desk.org}/events?kinds={kinds.format('nope.kind')}")
+        assert (named.status_code, named.content) == (unknown.status_code, unknown.content)
+        assert (named.status_code, named.json()) == (400, {"error": "request_invalid"})
     assert desk.rows("SELECT count(*) FROM hub.event WHERE kind = 'filter.profile'")[0][0] == 1
     # the other kinds of the organization are written and read as before
     view = scene.post(scene.writer, scene.org_event(scene.writer, "view.profile", ref=new_id()))
     assert view.status_code == 200, view.text
     assert scene.writer.browser.get(f"/v1/scopes/{desk.org}/events?kinds=view.profile").status_code == 200
+
+
+# --- the kinds a client names in a read (the web client's pull after `resync`) ---
+
+KIND_VECTORS = json.loads((CONTRACTS / "vectors" / "features" / "kinds.json").read_text(encoding="utf-8"))
+EVENT_KINDS = {
+    entry["kind"]
+    for entry in json.loads((CONTRACTS / "enums" / "event-kinds.json").read_text(encoding="utf-8"))["kinds"]
+}
+
+
+def _resync(actor: Actor, scope: str, kinds: list[str]) -> Any:
+    """The web client's pull after a `resync` frame (`web/src/core/net/sse.ts`), with the kinds it names."""
+    return actor.browser.get(f"/v1/scopes/{scope}/events?after=0&limit=1000&kinds={','.join(kinds)}")
+
+
+def _stored(response: Any) -> list[tuple[int, str]]:
+    assert response.status_code == 200, response.text
+    return [(item["scope_seq"], item["event"]["header"]["kind"]) for item in response.json()["events"]]
+
+
+def test_the_kinds_of_a_feature_are_the_shared_table() -> None:
+    """The hub's table of the kinds of a feature is the one of the shared vectors, which the web client's table is
+    tested against as well; the two lists of the web client's resync pull differ by exactly these kinds."""
+    assert dict(KIND_FEATURES) == KIND_VECTORS["kind_features"]
+    named, without = KIND_VECTORS["resync"]["on"], KIND_VECTORS["resync"]["off"]
+    assert without == [kind for kind in named if kind not in KIND_FEATURES]
+    assert set(KIND_FEATURES) <= set(named) <= EVENT_KINDS
+    assert set(without) & SWITCHED_OFF.off_kinds() == set()
+
+
+@switched_off
+def test_switched_off_the_web_clients_resync_pull_is_answered_as_before(desk: Desk) -> None:
+    """Off (invariants 10 and 11 of ADR-906 section 12): the pull of the web client after `resync`, with the list of
+    kinds the web client builds for a hub that has the feature off, is answered `200` with the events it was
+    answered with before the kind existed. The list that names the kind is refused, like one with an unknown kind:
+    that is why the client leaves the kind out."""
+    scene = desk.scene
+    event_store.configure()  # a filter saved while the feature was on stays stored
+    for kind in ("view.profile", "filter.profile", "view.profile"):
+        assert scene.post(scene.writer, scene.org_event(scene.writer, kind, ref=new_id())).status_code == 200
+    event_store.configure(SWITCHED_OFF.off_kinds())
+    everything = _stored(scene.writer.browser.get(f"/v1/scopes/{desk.org}/events?after=0&limit=1000"))
+    assert [kind for _seq, kind in everything].count("filter.profile") == 1
+    without = KIND_VECTORS["resync"]["off"]
+    pulled = _stored(_resync(scene.writer, desk.org, without))
+    # exactly the events of the kinds the client named before this kind existed, the stored filter not among them
+    assert pulled == [(seq, kind) for seq, kind in everything if kind in without]
+    assert [kind for _seq, kind in pulled].count("view.profile") == 2
+    assert "filter.profile" not in {kind for _seq, kind in pulled}
+    assert _stored(_resync(scene.writer, desk.wg, without)) == [
+        (seq, kind)
+        for seq, kind in _stored(scene.writer.browser.get(f"/v1/scopes/{desk.wg}/events?after=0&limit=1000"))
+        if kind in without
+    ]
+    # the list of a hub with the feature on is refused here, byte for byte like a list with an unknown kind
+    refused = _resync(scene.writer, desk.org, KIND_VECTORS["resync"]["on"])
+    unknown = _resync(scene.writer, desk.org, [*without, "nope.kind"])
+    assert (refused.status_code, refused.content) == (unknown.status_code, unknown.content)
+    assert (refused.status_code, refused.json()) == (400, {"error": "request_invalid"})
+
+
+def test_the_web_clients_resync_pull_names_the_kind_while_the_feature_is_on(desk: Desk) -> None:
+    """On: the list the web client builds for a hub that has the feature on is answered with the saved filter among
+    the events, and the shorter list of a client that reads the switch as off is answered as well."""
+    scene = desk.scene
+    for kind in ("view.profile", "filter.profile"):
+        assert scene.post(scene.writer, scene.org_event(scene.writer, kind, ref=new_id())).status_code == 200
+    everything = _stored(scene.writer.browser.get(f"/v1/scopes/{desk.org}/events?after=0&limit=1000"))
+    named, without = KIND_VECTORS["resync"]["on"], KIND_VECTORS["resync"]["off"]
+    pulled = _stored(_resync(scene.writer, desk.org, named))
+    assert pulled == [(seq, kind) for seq, kind in everything if kind in named]
+    assert [kind for _seq, kind in pulled].count("filter.profile") == 1
+    assert _stored(_resync(scene.writer, desk.org, without)) == [pair for pair in pulled if pair[1] != "filter.profile"]

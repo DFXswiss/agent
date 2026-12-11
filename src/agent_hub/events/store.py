@@ -497,7 +497,12 @@ def configure(off_kinds: frozenset[str] = frozenset()) -> None:
     (`agent_hub.features.Switches.off_kinds`; ADR-906 section 12, invariant 10). The app sets them when it is built
     (`agent_hub.app.create_app`), for every way into `hub.event` at once; code that runs without an app takes every
     kind of the matrix. An event of such a kind is refused like a kind the matrix does not have
-    (`kind_not_allowed`), before anything is stored or replayed; stored events of the kind stay as they are."""
+    (`kind_not_allowed`), before anything is stored or replayed; stored events of the kind stay as they are.
+
+    The gate is one per process, like the registry of the task fields (`agent_hub.tasks.fields.configure`): a second
+    app built in the same process replaces the first one's gate. A hub process runs one app; tests that build apps of
+    both switch states set the gate for the app they ask (the fixture of `tests/platform/hub/conftest.py` builds one
+    app per test)."""
     _state["off_kinds"] = off_kinds
 
 

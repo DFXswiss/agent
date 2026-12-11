@@ -107,7 +107,10 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   client and scope (only the first page reads it); when the windows below the head find nothing, a search by halves
   finds the newest older match, so a chat whose content lies far below the head never opens empty (the view shows
   its loading state meanwhile; an emulated page is empty only when nothing older exists).
-- **After `resync`** the channel pulls only the non-bulk kinds up to the head; every mounted view reads its newest
+- **After `resync`** the channel pulls only the non-bulk kinds up to the head - without the kinds of a feature the
+  hub has switched off, publishes no switch for or whose configuration is not read yet, because the hub refuses a
+  read that names such a kind like one that names an unknown kind (`core/work/kinds.ts`, ADR-906 §11) -; every
+  mounted view reads its newest
   page again. A `resync` that arrives while an earlier one still waits in the channel's queue is dropped (the waiting
   one covers both): a burst of oversized frames brings hundreds of them.
 - **Timeline.** A change of the events alone is merged into the sorted timeline (new and replaced items only); a

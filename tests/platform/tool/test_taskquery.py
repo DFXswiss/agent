@@ -5,6 +5,7 @@ bounds of a query text."""
 from __future__ import annotations
 
 import json
+from random import Random
 from typing import Any
 
 import pytest
@@ -35,6 +36,77 @@ def test_a_text_parses_as_the_shared_vectors_say(case: dict[str, Any]) -> None:
         assert _refusal(case["text"]) == (case["error"]["code"], case["error"]["position"])
     else:
         assert taskquery.parse(case["text"]) == case["tree"]
+
+
+def test_a_text_that_ends_after_in_is_refused_at_its_end() -> None:
+    """The parser reads no token after the end token: a text cut off after `IN` is the refusal `end`, never an
+    exception of another kind (the tool would answer `internal`)."""
+    assert _refusal("status IN") == ("end", 9)
+    assert _refusal("status NOT IN") == ("end", 13)
+    assert _refusal("status IN  ") == ("end", 11)
+    # every token that is no word has no function either
+    assert _refusal("status IN #12") == ("value", 10)
+    assert _refusal('status IN "x"') == ("value", 10)
+    assert _refusal("status IN ,") == ("value", 10)
+
+
+def test_every_cut_of_a_vector_is_a_tree_or_a_refusal() -> None:
+    """Every text of the vectors cut off after each of its characters parses or is refused by the parser itself, and
+    the refusal names a position inside the text or its end."""
+    cuts = 0
+    for case in CASES:
+        text = case["text"]
+        for end in range(len(text) + 1):
+            tree, refusal = _answer(text[:end])
+            if refusal is None:
+                assert set(tree) == {"where", "order"}
+            else:
+                assert refusal[0] in taskquery.CODES
+                assert 0 <= refusal[1] <= end
+            cuts += 1
+    assert cuts > 3000
+
+
+def _answer(text: str) -> tuple[Any, tuple[str, int] | None]:
+    """What the parser answers: the tree, or its own refusal by code and position. Any other exception is not caught
+    here and fails the test that asked."""
+    try:
+        return taskquery.parse(text), None
+    except taskquery.QueryError as refused:
+        return None, (refused.code, refused.position)
+
+
+FUZZ_TOKENS = (
+    *("a", "status", "cf", "AND", "and", "OR", "NOT", "not", "IN", "in", "IS", "EMPTY", "ORDER", "order", "BY", "by"),
+    *("ASC", "DESC", "f", "now", "linkedTasks", "1", "-7d", "2026-12-01", "2026-02-30", "ABC-12", "+5", "-x", "1.5"),
+    *("x.y", "=", "!=", "<", "<=", ">", ">=", "~", "!~", "(", ")", "[", "]", ","),
+    *('"x y"', '"', '"\\"', '"\\q"', "#12", "#", "#1x", "$", "\U0001f600", "!", "\t", ""),
+)
+
+
+def test_the_parser_answers_a_tree_or_its_own_refusal_whatever_the_text() -> None:
+    """A deterministic fuzz: 4000 random sequences of the language's tokens and of characters outside it. The parser
+    only ever returns a tree or raises `QueryError` with one of its codes - never another exception."""
+    random = Random(906)
+    trees = refusals = 0
+    seen: set[str] = set()
+    for _round in range(4000):
+        joiner = random.choice((" ", " ", " ", ""))
+        text = joiner.join(random.choice(FUZZ_TOKENS) for _token in range(random.randint(0, 14)))
+        tree, refusal = _answer(text)
+        if refusal is None:
+            assert set(tree) == {"where", "order"}, text
+            assert taskquery.depth(tree["where"]) <= taskquery.MAX_DEPTH
+            trees += 1
+        else:
+            assert refusal[0] in taskquery.CODES, text
+            assert 0 <= refusal[1] <= len(text), text
+            seen.add(refusal[0])
+            refusals += 1
+    assert trees > 100
+    assert refusals > 1000
+    # the fuzz reaches the refusals of a short text, the end among them
+    assert {"end", "token", "field", "operator", "value", "keyword", "character", "string_open"} <= seen
 
 
 def test_which_reading_of_a_word_wins() -> None:

@@ -279,10 +279,16 @@ class _Parser:
             self.at += 1
             return {"field": field, "op": op, "values": self.values(MAX_VALUES)}
         kind, text, _position = self.token
-        following = self.tokens[self.at + 1]
-        if kind != WORD or following[0] != SYMBOL or following[1] != "(":
+        # a word has a token after it (at least the end token); the end token and every other token have no function
+        if kind != WORD or not self.called():
             raise self.fail("value")
         return {"field": field, "op": op, "list": self.function(text)}
+
+    def called(self) -> bool:
+        """Whether the token after the current one opens the arguments of a function. Asked only at a word: the end
+        token is the last one, so nothing is read after it."""
+        following = self.tokens[self.at + 1]
+        return following[0] == SYMBOL and following[1] == "("
 
     def values(self, most: int) -> list[dict[str, Any]]:
         """The values of a bracketed list after its opening bracket, through the closing one."""
@@ -332,8 +338,7 @@ class _Parser:
             raise QueryError("value", position)
         if text.lower() in KEYWORDS:
             raise QueryError("keyword", position)
-        following = self.tokens[self.at + 1]
-        if following[0] == SYMBOL and following[1] == "(":
+        if self.called():
             return self.function(text)
         self.at += 1
         return {"string": text}

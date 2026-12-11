@@ -271,8 +271,16 @@ class Asked:
 
     def where(self, user: UUID, now: datetime, readable: Any) -> read.Condition:
         """The condition of the query for the caller `user` at `now`; `readable()` answers the workgroups the caller
-        reads among those a function may look into."""
-        return task_query.condition(self.query, task_query.Reader(user, now, self.zone, readable))
+        reads among those a function may look into. It is asked at most once per request, however many functions
+        of the query name a task: one request has one answer to what its caller reads."""
+        found: list[list[UUID]] = []
+
+        def once() -> list[UUID]:
+            if not found:
+                found.append(readable())
+            return found[0]
+
+        return task_query.condition(self.query, task_query.Reader(user, now, self.zone, once))
 
     @property
     def sort(self) -> tuple[tuple[str, bool], ...]:
