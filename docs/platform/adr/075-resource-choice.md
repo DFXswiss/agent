@@ -144,10 +144,8 @@ counts as "no limit" (the behaviour before this ADR).
 >   ties the session there). *Changed by addendum 9: subagents no longer run in the VM of their task by rule; a new
 >   subagent is placed like a new task.* Not chosen: a fixed number of subagents reserved per
 >   task, a second lower threshold for new tasks, refusing subagents above a hard bound.
-> - **One small size, more VMs** (05-runner.md §3.3.2): client, 2026-11-27: "die grösse der vm sollten wir zum start
->   immer gleich halten für claude sachen und eher klein, lieber mehrere vm". Every session VM keeps `VM_CPUS` /
->   `VM_MEMORY_MIB` at 4 vCPUs and 8 GiB; more need means more VMs through the room check. Not chosen: larger VMs
->   (16 vCPUs / 32 GiB) or a size per device. A size per workspace learned from experience is a separate concept.
+> - *(The point on the size of a VM is removed by order of the owner of 2026-12-11; rule [E-79](../KONZEPT.md#e-79)
+>   applies.)*
 > - **Never end a running session**: a size change applies to new VMs only. A VM of an older size keeps its sessions,
 >   takes no new one and stops when its last session ended; a stopped one is replaced when its sessions may move
 >   (ADR-093 rule), pool VMs of an older size are replaced as soon as the refill runs. A restart of the runner ends no

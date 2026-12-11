@@ -123,19 +123,8 @@ order (no samples, no history), so nothing needs converting. The device lists ke
 
 ### 4. The size of a session VM on small devices
 
-A session VM serves one workgroup. C (32 GB) holds three VMs of 8 GiB (budget 28 GiB above the 4 GiB reserve, 8.2 GiB
-per VM with its host share), so it serves three workgroups at once whatever its CPU: on 2026-12-04 it took 17-20
-sessions at 20-31 % of its cores with no slot free. Measured use: about 11 GB on the host for a VM of about 17
-sessions (0.65 GB per session with the guest's own share), 0.35-0.51 GB per session in the guest (2026-11-26,
-05-runner.md §3.3.1). A VM of 2 vCPUs takes 4-5 sessions at 85 % (0.39 cores per session, §3.3.2), about 3 GB - a VM
-of 4 GiB holds them. So the VM could be smaller on a small device: 2 vCPUs and 4 GiB on C give six VMs, six
-workgroups at once with the same sessions per core.
-
-This ADR does not derive the size from the device: the size is one runner setting per device (`VM_CPUS`,
-`VM_MEMORY_MIB`), a change applies to new VMs only (05-runner.md §3.3.2), and the client decided on one small size
-(2026-11-27). An operator may set 2 vCPUs and 4 GiB on a device whose RAM holds fewer than six VMs of the default size;
-05-runner.md §3.3.2 says so. A size the runner derives itself stays open until measurements of such a device show the
-sessions per VM.
+(Removed by order of the owner of 2026-12-11: the customer orders the CPU cores and RAM of every VM, rule
+[E-79](../KONZEPT.md#e-79).)
 
 ## Simulation
 

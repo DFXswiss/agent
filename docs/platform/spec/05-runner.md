@@ -155,7 +155,7 @@ CPU and disk.
 | `HOME` | `~/.local/share/agent-runner` | 0700 |
 | `HUB_URL` | required | `https://` (tests: `http://127.0.0.1…` allowed only with `AGENT_RUNNER_TEST_MODE=1`) |
 | `PLATFORM_ROOT_KEY` | required | b64u Ed25519 public key |
-| `VM_CPUS` / `VM_MEMORY_MIB` / `VM_DISK_GIB` | 4 / 8192 / 20 | the one size of every new workgroup VM: small and the same for all, more need means more VMs (§3.3.2, HOT-32); a change applies to new VMs only, a running VM keeps its size and its sessions. Superseded by E-78 and E-79 (note in §3.3.2; no size per device, no VM of 32 GiB), kept as a record, recommended before on the platform device (36 CPUs, 512 GiB; HOT-42: 13 working sessions in one VM of 4 vCPU / 8 GiB on 1 December): `VM_CPUS=8`, `VM_MEMORY_MIB=32768` - room for about seven sessions with their sandbox limit of 4 GiB each, 15 such VMs on the device. The disk is the golden's (a clone shares it): `VM_DISK_GIB` takes effect with the next golden build. 20 GiB stays right since the guest frees ended sessions an hour after the host holds their final state (§6.3, ADR-539 §5: about 4 GiB system, 0.2-0.5 GiB per live session, about 0.1 GiB per ended one; a busy VM uses about 8 GiB); the hub's scheduler (`NEW_VM_DISK_MIB`) and the billing of a VM's disk (`billing.meter`) assume this value |
+| `VM_CPUS` / `VM_MEMORY_MIB` / `VM_DISK_GIB` | 4 / 8192 / 20 | the size of a new workgroup VM until the customer orders it (rule E-79, §3.3.2: an open deviation); a change applies to new VMs only, a running VM keeps its size and its sessions. The disk is the golden's (a clone shares it): `VM_DISK_GIB` takes effect with the next golden build. 20 GiB stays right since the guest frees ended sessions an hour after the host holds their final state (§6.3, ADR-539 §5: about 4 GiB system, 0.2-0.5 GiB per live session, about 0.1 GiB per ended one; a busy VM uses about 8 GiB); the hub's scheduler (`NEW_VM_DISK_MIB`) and the billing of a VM's disk (`billing.meter`) assume this value |
 | `VM_DISK_FREE_MIN_MIB` | 5120 | a running workgroup VM takes a new session or a resume that may go elsewhere only while its guest's root file system has at least this free; below it the placement passes it over as `disk` and the alert `vm_disk_low` fires (§3.3.1, ADR-539; 256-1048576). Measured as the guest reports it: the free blocks including the 5 % ext4 keeps for root, so 5 GiB of 20 leave the sessions about 4 GiB. Keep it below 30 % of `VM_DISK_GIB` plus that 5 %: the guest frees space from there on (§6.3), so it frees before the placement closes the VM |
 | `POOL_SIZE` | retired | no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1 |
 | `MEMORY_RESERVE_MIB` | empty = the host's base need, 4 GiB | the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need |
@@ -772,26 +772,10 @@ measured resources allow.
 
 #### 3.3.2 Size of a workgroup VM and its change (HOT-32)
 
-> Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a person chooses the CPU
-> cores and RAM of a VM freely and no device has a size or setting of its own. What follows
-> is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
-
-Every session VM has the same small size: `VM_CPUS` / `VM_MEMORY_MIB` (§1.3), 4 vCPUs and 8 GiB by default, for
-every **new** VM - pool fill, clone, replacement. Decision of the client (2026-11-27): "die grösse der vm sollten
-wir zum start immer gleich halten für claude sachen und eher klein, lieber mehrere vm". More need means more VMs,
-through the room check (§3.3.1) and the device admission (§3.8), not larger VMs. At the 0.39 cores per session of
-the finding (4.3 / 11) a VM of 4 vCPUs at 85 % takes about 8-9 sessions, then the next one goes to a further VM;
-small VMs fit every device (a Mac mini of 32 GB holds 3), keep a guest crash or an unhealthy restart (§3.3) to few
-sessions, and reserve little of the device budget for a workgroup with few sessions (§3.4). A size per workspace
-learned from experience is a separate concept, not part of this rule.
-
-**Small devices** (ADR-626 §4): a VM serves one workgroup, so a device of 32 GB with VMs of 8 GiB serves at most
-three workgroups at once whatever its CPU (2026-12-04: 17-20 sessions at 20-31 % of 12 cores, three VMs, no slot
-free). The measured use - about 11 GB on the host for a VM of about 17 sessions, 0.35-0.51 GB per session in the guest
-(2026-11-26) - fits a VM of 4 GiB for the 4-5 sessions a VM of 2 vCPUs takes at 85 %. The size stays one setting per
-device (`VM_CPUS` / `VM_MEMORY_MIB`), not derived by the runner: an operator may set 2 vCPUs and 4 GiB on a device
-whose RAM holds fewer than six VMs of the default size, which doubles the workgroups it serves with the same sessions
-per core; the change follows the rules above (new VMs only).
+**The customer orders the CPU cores and the RAM of a VM** (rule [E-79](../KONZEPT.md#e-79)); there is no uniform size.
+Not built yet, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)) and no permission: today a new VM - pool
+fill, clone, replacement - takes the device's settings `VM_CPUS` / `VM_MEMORY_MIB` (§1.3). More need than one VM holds
+means more VMs, through the room check (§3.3.1) and the device admission (§3.8).
 
 A running VM never changes its size and no running session is ended for a new size (Lima fixes CPUs and RAM at the
 start, ADR-075 addendum 3). After a change of the setting by an operator - the settings are read at the start of the runner, so a change takes

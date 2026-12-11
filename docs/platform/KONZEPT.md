@@ -1137,26 +1137,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „Claude Code“ bleiben, wie oben festgelegt ([ADR-105](adr/105-claude-code-view-as-task-default.md), Nachtrag vom
   2026-12-02).
 
-<a id="e-44"></a>
-
-### E-44 – Sitzungs-VMs starten einheitlich und klein, lieber mehrere: Größe nach Erfahrung nur als Konzept
-
-- **Datum:** 2026-11-27
-- **Regel:** Sitzungs-VMs für Claude starten vorerst alle in derselben, kleinen Größe. Braucht es mehr, kommen weitere
-  VMs dazu statt einer größeren, nach der Platzprüfung des Geräts, die HOT-32 baut. Später soll ein Workspace, der in
-  früheren Läufen nachweislich viel Speicher brauchte, direkt eine große VM bekommen, etwa nach dem gemessenen
-  Spitzenspeicher seiner früheren Läufe. „Workspace“ meint dabei das Repository beziehungsweise den Arbeitsbereich einer
-  Aufgabe. Dieser zweite Teil ist **nur ein Konzept**; gebaut wird er erst, wenn der Auftraggeber es beauftragt.
-- **Wortlaut:** „die grösse der vm sollten wir zum start immer gleich halten für claude sachen und eher klein, lieber
-  mehrere vm.“ und „später sollten wir das optimieren, ein Workspace von dem wir aus der vergangenheit wissen er braucht
-  viel Speicher dem kann man dann direkt eine grosse geben, das aber nur als Konzept erfassen, noch nicht jetzt
-  umsetzen“
-- **Bezug:** präzisiert [Idee 38](#k-idee-38) (automatische Ressourcenwahl; eine Workgroup kann mehrere VMs verwenden)
-  und [E-08](#e-08) (Arbeits-VM auf Anforderung): Die automatische Wahl nimmt eine einheitliche kleine Größe, mehr
-  Bedarf heißt mehr VMs. Die Messung des Spitzenspeichers nutzt das Monitoring ([§7](#k-7)). **Geändert durch
-  [E-79](#e-79)** (2026-12-11): Der Kunde bestellt Kerne und RAM jeder VM selbst; „lieber mehrere VMs“ gilt weiter.
-- **Umsetzung:** nicht beauftragt – nur Konzept.
-
 <a id="e-45"></a>
 
 ### E-45 – Prompts tragen Dateien und Bilder
@@ -2625,8 +2605,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-11
 - **Regel:**
   1. **Frei wählbar sind genau zwei Dinge:** die Anzahl CPU-Kerne und der RAM, immer vollständig selbst und für jede
-     VM. Der Kunde bekommt eine VM mit genau diesen Werten. Das gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM
-     und bekommt genau das.
+     VM. Der Kunde bekommt eine VM mit genau diesen Werten. Das gilt auch für die VM einer Session; eine einheitliche
+     Grösse gibt es nicht. Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
   2. **Obergrenze.** Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt. Wer mehr
      Rechenleistung braucht, nimmt mehrere VMs.
   3. **Mindesthardware.** Dasselbe ist das Minimum, um mit einem Gerät mitzumachen: Jede angebotene VM passt damit auf
@@ -2646,10 +2626,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   bekommt eine Virtual Machine genau mit den Anforderungen. Und wenn man zum Beispiel eine CI laufen lassen muss, dann
   sagt der CI-Lauf, ich brauche eine Virtual Machine mit so viel CPU und so viel RAM und dann bekommt er genau das. Es
   kann sein, dass er mal einen M6 bekommt, es kann sein, dass er mal einen M5 bekommt oder einen M3, 4 kann auch sein.
-  Das ist alles möglich, das kann er nicht auswählen.“
+  Das ist alles möglich, das kann er nicht auswählen.“ – „alle Sitzungs-VMs gleich gross muss vollständig entfernt
+  werden“
 - **Bezug:** folgt aus [E-78](#e-78) (austauschbare Geräte). **Ändert** [Idee 38](#k-idee-38): Ein Kunde wählt keine
   Hardware; das Zuweisen einer einzelnen Arbeit von Hand bleibt den Betreibern der Plattform ([E-78](#e-78) Punkt 6).
-  **Ändert** [E-44](#e-44): keine einheitliche Grösse mehr; jede VM hat die bestellten Werte.
   Ergänzt [E-15](#e-15) (Preise) und [Idee 46](#k-idee-46).
   Was „passt“ und was das Minimum meint: Auslegung [A25](#a-25).
 - **Umsetzung:** offen – was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
@@ -2812,7 +2792,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 2. **Dann Spezifikation und Code.** [spec/01-requirements.md](spec/01-requirements.md) bekommt eine Zeile im Block
    R-E; neue ADRs und Entscheidungsnotizen verweisen mit einem Link auf den Anker (`KONZEPT.md#e-NN`), nicht mit
    einer bloßen Abschnittsnummer. Ändert eine Regel
-   eine frühere, wird die frühere nicht gelöscht, sondern unter „Bezug“ der neuen genannt.
+   eine frühere, wird die frühere nicht gelöscht, sondern unter „Bezug“ der neuen genannt; nur wenn der
+   Auftraggeber es ausdrücklich verlangt, wird sie ganz entfernt. Ihre Nummer bleibt vergeben.
 3. **Kein Widerspruch.** Nichts in Spezifikation, ADRs oder Code darf einer Regel hier widersprechen. Eine bekannte,
    noch nicht umgesetzte Abweichung steht in der Liste unten als „offen“, mit dem Paket, das sie schließt; ist sie
    geschlossen, wird die Zeile entfernt und die Regel auf „gebaut“ gesetzt.
