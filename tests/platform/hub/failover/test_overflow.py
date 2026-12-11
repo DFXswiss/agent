@@ -156,8 +156,9 @@ def test_an_answer_after_the_overflow_ends_nothing_later(desk: Desk) -> None:
 
 
 def test_a_turn_that_finished_after_the_overflow_keeps_a_soon_failure_from_ending_it(desk: Desk) -> None:
-    """The agent program got past the overflow and finished a turn (`turn_finished`), and the next turn failed soon after
-    for another reason - within `TURN_SPAN_SECONDS` of the overflow and without an `answered`: nothing is ended."""
+    """The agent program got past the overflow and finished a turn (`turn_finished`), and the next turn failed soon
+    after for another reason - within `TURN_SPAN_SECONDS` of the overflow and without an `answered`: nothing is
+    ended."""
     _task, first, at = too_long(desk)
     facts(desk, first, turn_finished_at=at + timedelta(seconds=30), turn_failed_at=at + timedelta(seconds=60))
     desk.hub.clock.advance(GRACE * 3)
