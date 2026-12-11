@@ -381,7 +381,8 @@ tiles of HOT-53) of an open task (both null for a closed one), `next_action` the
 `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`; null: none but opening the task; a
 `blocked/device_failed` task moves by itself, also with a device chosen by hand, rule E-78) and `waits_for` the person
 it waits for (the person of `needs_decision/assigned`, else the task's owner; the filter `mine`). A change of the
-task's chosen device (`PUT /v1/tasks/{task}/placement`) sends the record again. Task rows of a `scheduling` task carry
+task's chosen device (`PUT /v1/tasks/{task}/placement`) sends the record again with a later `updated_at` (nothing of
+the record depends on the chosen device since rule E-78). Task rows of a `scheduling` task carry
 `waiting_action` (`assign` for `no_device`, `automatic` for `placement_full` and `placement_offline` - no longer
 given, kept for tasks stored with them; absent otherwise): the step of the countdown panel (06-web.md §4.4). `wait_until` (time or null) only on the records `working/github_wait` (HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself at that time), `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by

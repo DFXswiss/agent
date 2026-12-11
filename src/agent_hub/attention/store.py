@@ -2,7 +2,8 @@
 
 `refresh(connection, task_id, now, effects)` is the writer of the record in `hub.task_attention`; the only other writer
 is `announce`, which raises only `updated_at` and sends the record again after a change of the task's chosen device
-(`PUT /v1/tasks/{task}/placement`: the served `next_action` depends on it). Every writer that changes an input of the
+(`PUT /v1/tasks/{task}/placement`), so a client that shows the task beside its record refreshes both; since rule E-78
+nothing of the served record depends on the chosen device. Every writer that changes an input of the
 derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.taskstate.refresh_task` and
 `close_task`, the writers of operation states). It
 
@@ -322,9 +323,9 @@ def attention_json(row: tuple[Any, ...]) -> dict[str, Any]:
 
 
 def announce(connection: Connection, task_id: UUID | str, now: datetime, effects: Effects) -> None:
-    """Send the task's record again after a change of an input `attention_json` reads that `refresh` does not compare
-    (the task's chosen device): `updated_at` grows, so a client that keeps the newest record takes it. The audit lock
-    comes first, as in `refresh` (module docstring, step 1)."""
+    """Send the task's record again after a change of the task that `refresh` does not compare (its chosen device, which
+    the served record no longer depends on, rule E-78): `updated_at` grows, so a client that keeps the newest record
+    takes it with the task. The audit lock comes first, as in `refresh` (module docstring, step 1)."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     found = connection.execute(
         "UPDATE hub.task_attention SET updated_at = GREATEST(%s, updated_at + interval '1 microsecond')"
