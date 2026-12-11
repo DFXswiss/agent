@@ -131,6 +131,12 @@ getent group agent-orch >/dev/null || groupadd --system agent-orch
 if ! id -u agent-orch >/dev/null 2>&1; then
   useradd --system --gid agent-orch --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin agent-orch
 fi
+# The account of a monitor's check (ADR-940 section 3, agent_guest/monitor.py): no login, no home; its unit has no
+# network, no workspace and only its own run directory below /run/agent-monitor.
+getent group agent-monitor >/dev/null || groupadd --system agent-monitor
+if ! id -u agent-monitor >/dev/null 2>&1; then
+  useradd --system --gid agent-monitor --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin agent-monitor
+fi
 
 log "guest agent"
 install -d -m 0755 -o root -g root /opt/agent-guest /opt/agent-guest/harness

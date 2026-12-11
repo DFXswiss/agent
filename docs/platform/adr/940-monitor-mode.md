@@ -1,6 +1,7 @@
 # ADR-940: The working mode `monitor` – a check script of the task runs on the hub's schedule without a model, only a new hit wakes the session, and the hosted orchestrator carries hits and questions over Telegram
 
-Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the hub) with this ADR
+Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the hub) with this ADR, the second (P2,
+the operations, the runs and the wakes) in pull request #949
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-69](../KONZEPT.md#e-69), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§10 Punkt 3](../KONZEPT.md#k-10-b3)
 - Deviates from DESIGN.md: no
@@ -62,10 +63,13 @@ Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the
 
 - The session writes the check once in its workspace, for example `monitor/check.py`. It publishes the check with
   `monitor.set_check {path, interpreter?}`. The interpreter is `python3` (the default), `node` or `bash`, whichever the
-  golden carries. The guest reads the file, at most 256 KiB, and seals it under the task's workgroup key together with
-  the monitor's **key salt** (32 random bytes drawn at the first `set_check` and carried into every later version,
-  §5). The hub stores it as the next version of `hub.monitor_check` (§9) and audits `monitor.check_set` with the
-  version, the size and the SHA-256 of the sealed body. The hub never sees the script. Every version stays readable,
+  golden carries. The guest reads the file, at most 256 KiB, and the device seals it under the task's workgroup key
+  (the key it already holds for the task's events; the guest holds none) together with the monitor's **key salt** (32
+  random bytes drawn at the first `set_check` and carried into every later version, §5: the device reads version 1
+  and keeps its salt; a device that drew a new salt says so, and the hub refuses it with `409 conflict` reason
+  `check_exists` once a version exists). The hub stores it as the next version of `hub.monitor_check` (§9) and audits
+  `monitor.check_set` with the version, the size and the SHA-256 of the sealed body. The sealed form is in
+  [04-crypto.md](../spec/04-crypto.md) §4.11c. The hub never sees the script. Every version stays readable,
   and the chat shows a notice line "check version N published". Changing the check is recorded in the task's history.
 - **Contract of a run** (`contracts/monitor/run.json`):
   - **Input**, as a JSON object on stdin: `{run_id, task_id, started_at, last_ok_at|null, state}`, where `state` is the
@@ -91,7 +95,9 @@ Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the
 - **The hub decides when a run is due**: a monitor that is `running`, `degraded` or `stale`, whose mode is on and
   whose check has a version is due at `last_started_at + interval`. A run is ordered while its task's main session is
   live on a device; the job `monitor.sweep` decides every 15 s. The section `monitor` of `GET /v1/device/state` lists
-  for the device the runs it is to execute: `{task_id, run_id, session_id, check_version, timeout_s, ordered_at}`. The run is a row of `hub.monitor_run` in the state `ordered`,
+  for the device the runs it is to execute: `{task_id, run_id, session_id, check_version, timeout_s, ordered_at,
+  last_ok_run_id, last_ok_at}` (P2: the task's newest successful run, whose sealed state the run reads, and the hub's
+  time of its report, the run's input `last_ok_at`). The run is a row of `hub.monitor_run` in the state `ordered`,
   with its ID drawn by the hub. While the task has no live main session (it ended, for example because its runtime was
   used up), the hub places the task's main session again through the ordinary path of a resumed task (Idee 40,
   [ADR-072](072-session-context-resume.md)), with the start reason `monitor` and no prompt. A run waits until the
@@ -218,7 +224,7 @@ run:
 |---|---|---|---|
 | operation (`write`) | `monitor.set_check {path, interpreter?}` | the session | publishes the next check version (§2) |
 | operation (`read`) | `monitor.result {run_id}` | the session | the sealed result of a run of its task, opened: hits with data and note, outcome, error |
-| operation (`write`) | `monitor.mute {key, hours?, ack?}` | the session | mutes a hit's digest for `hours` (default: until it clears), or acknowledges it (`ack: true`: no wake for a change) |
+| operation (`write`) | `monitor.mute {key, hours?, ack?}` | the session | mutes a hit's digest for `hours` (default: until it clears; the clear ends such a mute, so a new opening does not carry it), or acknowledges it (`ack: true` without `hours`: no wake for a change, no mute) |
 | operation (`write`) | `monitor.configure {interval_s}` | the session | sets the interval (§3), never a brake |
 | route | `GET /v1/tasks/{task}/monitor` | `task:read` | state, reason, interval, bounds, last run, last success, last hit, open hits (digest, severity, opened_at), wakes in the last hour, cost of the day, check version |
 | route | `PUT /v1/tasks/{task}/monitor` | `wg:write` | `{paused?, interval_s?, wakes_per_hour?, daily_cost_cap_micro_usd?}`; audited `monitor.update` |
@@ -228,6 +234,8 @@ run:
 | device route (P2) | `PUT /v1/device/tasks/{task}/monitor/check` | `device:wg` | the outcome of an executing `monitor.set_check` with the sealed version |
 | device route (P2) | `GET /v1/device/tasks/{task}/monitor/check/{version}` | `device:wg` | a sealed check version for a run |
 | device route (P2) | `GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed` | `device:wg` | a run's sealed result and state |
+| device route (P2) | `PUT /v1/device/tasks/{task}/monitor/mutes/{digest}` | `device:wg` | the outcome of an executing `monitor.mute` (the device turned the key into its digest); audited `monitor.mute` |
+| device route (P2) | `PUT /v1/device/tasks/{task}/monitor/interval` | `device:wg` | the outcome of an executing `monitor.configure`; audited `monitor.update` |
 | device state | section `monitor` | – | runs to execute and wake orders (P1); orchestrator notices to deliver (P3) |
 
 The agent tool adds `task create --monitor [INTERVAL]`, `task pause|resume --task ID` and `monitor list|show --task ID`,
@@ -251,7 +259,9 @@ with rows in `agent-parity.md`. The web shows the monitor's state, last run, las
   delivered_at, delivered_by, cancelled_at)`; P3 adds `hub.monitor_notice (id, task_id, owner_id, event, ordered_at,
   delivered_at)`.
 - Audit: `monitor.update`, `monitor.state` (each change of the state with its reason and the state it replaced),
-  `monitor.wake`, `monitor.run` and `monitor.delivered`; P2 adds `monitor.check_set`.
+  `monitor.wake`, `monitor.run` and `monitor.delivered`; P2 adds `monitor.check_set` and `monitor.mute` (the
+  session's interval is a `monitor.update` by the device). P2 needs no migration: a mute until the clear is the
+  `muted_until` 9999-12-31, which the clear sets back to null.
 
 ### 10. The brief (harness section "Working mode: monitor")
 

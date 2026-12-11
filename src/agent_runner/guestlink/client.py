@@ -20,6 +20,8 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `journal(after, limit=, wait=)` | `GET /v1/journal` (long poll) -> `JournalPage` |
 | `ack(through)` | `POST /v1/journal/ack` |
 | `answer_pending(pending_id, answer)` | `POST /v1/pending/{id}/answer` |
+| `monitor_check(session_id, path)` | `POST /v1/sessions/{id}/monitor/check` (a check's file, ADR-940) |
+| `monitor_run(session_id, request, timeout_s)` | `POST /v1/sessions/{id}/monitor/run` (a monitor's run, ADR-940) |
 | `orchestrator_keys(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/keys` (05-runner.md section 17.3) |
 | `orchestrator_handover(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/handover` |
 | `orchestrator_export(session_id)` | `POST /v1/sessions/{id}/orchestrator/export` (ADR-320 section 4) |
@@ -102,6 +104,9 @@ of the guest's answer, as `TELEGRAM_TIMEOUT_S` for a text."""
 PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 """Read limit of a profile beyond its duration: py-spy's grace (`profiler.GRACE_SECONDS`) and 30 s for packing and
 sending up to 64 MiB compressed."""
+MONITOR_MARGIN_S = 20.0
+"""What the read limit of a monitor's run adds to its time limit: the guest's start of the run's unit, its stop of a
+run past the limit and its answer (ADR-940 section 3)."""
 BASE_URL = "http://agent-guest"
 HEALTH_STATES = frozenset({"unassigned", "assigned", "broken"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend", "end_turn", "purge"})
@@ -448,6 +453,19 @@ class GuestClient:
         seconds = request.get("seconds", profiler.DEFAULT_SECONDS) if request.get("mode") == "record" else 0
         timeout = float(seconds) + PROFILE_MARGIN_S
         return await self._json("profile", "POST", "/v1/profile", json=dict(request), timeout=timeout)
+
+    async def monitor_check(self, session_id: str, path: str) -> dict[str, Any]:
+        """The file of a check in the session's workspace, at most 256 KiB: `{script (b64u), size}` (ADR-940
+        section 2)."""
+        target = f"/v1/sessions/{_segment(session_id, 'monitor')}/monitor/check"
+        return await self._json("monitor", "POST", target, json={"path": path})
+
+    async def monitor_run(self, session_id: str, request: Mapping[str, Any], timeout_s: int) -> dict[str, Any]:
+        """Run a monitor's check in the session's VM (ADR-940 section 3): the guest's report of the run; the read
+        limit is the run's time limit plus `MONITOR_MARGIN_S`."""
+        target = f"/v1/sessions/{_segment(session_id, 'monitor')}/monitor/run"
+        timeout = float(timeout_s) + MONITOR_MARGIN_S
+        return await self._json("monitor", "POST", target, json=dict(request), timeout=timeout)
 
     async def orchestrator_keys(self, session_id: str, request: Mapping[str, Any]) -> dict[str, Any]:
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/keys"

@@ -1,0 +1,486 @@
+"""A monitor's check in the session's VM (ADR-940 sections 2, 3 and 5, P2); standard library only.
+
+The runner hands the guest what the hub ordered; the guest executes it and reports (rule E-76, ADR-820). The bounds
+are those of the contract ``contracts/monitor/run.json`` (ADR-820 section 3: a format check of a contract).
+
+* ``read_check(session, path)``: the file of a check in the session's workspace - a regular file reached without a
+  link, at most ``SCRIPT_MAX`` bytes (``FilesError``: ``path_invalid``, ``not_found``, ``size_exceeded``).
+* ``run(context, session_id, order, sandbox)``: one run of the check (``order``: the run, its task, the opened check,
+  its key salt, the state of the task's last successful run, the time limit):
+
+  1. A fresh directory below ``RUN_ROOT`` (``0700`` of the account ``ACCOUNT``, created by
+     ``images/provision/install.sh``: no login, no home, no network) holds the script and the door's socket; it is
+     removed after the run.
+  2. **The door** (``Door``): a Unix socket in that directory, its path in ``AGENT_MONITOR_SOCKET``, one JSON request
+     per line ``{"type", "params"}``. Only ``dfx.debug`` and ``loki.query`` pass; any other type is answered
+     ``rights_denied`` before it becomes an operation, a line that is no such object ``params_invalid``. A request that
+     passes becomes an ordinary operation of the session (``control_routes.pending.create``, as the session's own
+     ``request_operation``: the local contract check, the session's rights profile, then the runner's pipeline with the
+     hub's checks, releases, limits and audit) and is answered as the session would be:
+     ``{"ok": true, "result"}`` or ``{"ok": false, "code", "message"}``; no answer within the run's time is
+     ``timeout``. Every request that became an operation counts (``operations`` of the report).
+  3. **The check** runs as ``ACCOUNT`` in a transient unit (``Sandbox``): no network (``PrivateNetwork``), no workspace
+     (the sessions' directories and the guest's sockets are inaccessible), the empty run directory as its only
+     writable place, the cgroup bounds of a session command (``sandbox.unit.RESOURCES``) and the run's time limit
+     (``RuntimeMaxSec``). Its input on stdin is ``{run_id, task_id, started_at, last_ok_at, state}``.
+  4. **Its output** (``checked``): one JSON object ``{"hits": [{key, severity, text, data?}], "state"?, "note"?}``
+     within the bounds of the contract; anything else - a non-zero exit (``exit_nonzero``), output that is no such
+     object (``output_invalid``), a bound broken (``bounds``), a unit that could not start (``start_failed``) - is an
+     error of the run, and the time limit passed is ``timeout``.
+  5. **The report**: outcome, error code, times, the operations, and for ``ok`` the hits with their ``digest`` and
+     ``fingerprint`` (``digest``, ``fingerprint``: the HMACs of ADR-940 section 5 under the check's key salt), the new
+     state and the note. The runner seals the content and carries the digests to the hub.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import hmac
+import json
+import os
+import pwd
+import shutil
+import socket
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from agent_guest import files
+from agent_guest.clock import iso_ms, uuid7
+from agent_guest.sandbox import unit
+from agent_guest.state import Session
+
+ACCOUNT = "agent-monitor"
+RUN_ROOT = "/run/agent-monitor"
+SCRIPT_MAX = 262_144
+MAX_HITS = 50
+KEY_MAX = 200
+TEXT_MAX = 500
+NOTE_MAX = 500
+DATA_MAX = 8_192
+STATE_MAX = 262_144
+OUTPUT_MAX = 4 * 1024 * 1024
+LINE_MAX = 1024 * 1024
+SEVERITIES = ("info", "warn", "critical")
+DOOR_TYPES = frozenset({"dfx.debug", "loki.query"})
+WAIT_STEP_SECONDS = 25.0
+GRACE_SECONDS = 10.0
+"""How long past its time limit the guest waits for the unit to end before it stops it."""
+SYSTEM_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
+HELPER_DIR = str(Path(__file__).resolve().parent / "monitorkit")
+"""The directory of ``agent_monitor.py``, the helper a Python check imports (on its ``PYTHONPATH``)."""
+INTERPRETERS = {"python3": ("/usr/bin/python3", "check.py"), "node": ("/opt/node/bin/node", "check.js")}
+INTERPRETERS["bash"] = ("/usr/bin/bash", "check.sh")
+SOCKET_NAME = "door.sock"
+NOT_ALLOWED = "Only dfx.debug and loki.query are open to a monitor's check."
+NOT_A_REQUEST = 'A request is one JSON object per line: {"type": ..., "params": {...}}.'
+NO_ANSWER = "The platform did not answer within the run's time."
+
+
+class RunError(Exception):
+    """A run that is no success; ``code`` is its error code."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+# -- the check's file ----------------------------------------------------------------------------------------------
+
+
+def read_check(session: Session, path: str) -> bytes:
+    """The file of a check in the session's workspace (module docstring)."""
+    parts = files.segments(path)
+    root = files.open_workspace(session)
+    try:
+        parent = files.walk(root, parts[:-1])
+    finally:
+        os.close(root)
+    try:
+        try:
+            fd = os.open(parts[-1], files.READ_FLAGS, dir_fd=parent)
+        except FileNotFoundError:
+            raise files.FilesError("not_found") from None
+        except OSError:
+            raise files.FilesError("path_invalid") from None
+    finally:
+        os.close(parent)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise files.FilesError("path_invalid")
+    with os.fdopen(fd, "rb") as handle:
+        data = handle.read(SCRIPT_MAX + 1)
+    if not data:
+        raise files.FilesError("not_found")
+    if len(data) > SCRIPT_MAX:
+        raise files.FilesError("size_exceeded")
+    return data
+
+
+# -- digests and bounds ----------------------------------------------------------------------------------------------
+
+
+def _b64u(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def digest(salt: bytes, key: str) -> str:
+    """``b64u(HMAC-SHA-256(salt, "monitor-key\\0" || key))`` (ADR-940 section 5)."""
+    return _b64u(hmac.new(salt, b"monitor-key\x00" + key.encode("utf-8"), hashlib.sha256).digest())
+
+
+def fingerprint(salt: bytes, key: str, severity: str, text: str) -> str:
+    """``b64u(HMAC-SHA-256(salt, "monitor-hit\\0" || key || "\\0" || severity || "\\0" || text))``."""
+    message = b"monitor-hit\x00" + b"\x00".join(part.encode("utf-8") for part in (key, severity, text))
+    return _b64u(hmac.new(salt, message, hashlib.sha256).digest())
+
+
+def _size(value: Any) -> int:
+    return len(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+
+def _text(value: Any, low: int, high: int) -> bool:
+    return isinstance(value, str) and low <= len(value) <= high
+
+
+def _hit(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or not {"key", "severity", "text"} <= set(value) <= {
+        "key",
+        "severity",
+        "text",
+        "data",
+    }:
+        raise RunError("output_invalid")
+    if not _text(value["key"], 1, KEY_MAX) or not _text(value["text"], 1, TEXT_MAX):
+        raise RunError("bounds")
+    if value["severity"] not in SEVERITIES or ("data" in value and _size(value["data"]) > DATA_MAX):
+        raise RunError("bounds")
+    return dict(value)
+
+
+def checked(stdout: str) -> dict[str, Any]:
+    """The check's output within the contract's bounds (module docstring, step 4)."""
+    try:
+        value = json.loads(stdout)
+    except ValueError:
+        raise RunError("output_invalid") from None
+    if not isinstance(value, dict) or "hits" not in value or not set(value) <= {"hits", "state", "note"}:
+        raise RunError("output_invalid")
+    hits = value["hits"]
+    if not isinstance(hits, list):
+        raise RunError("output_invalid")
+    if len(hits) > MAX_HITS:
+        raise RunError("bounds")
+    found = [_hit(item) for item in hits]
+    if len({item["key"] for item in found}) != len(found):
+        raise RunError("output_invalid")
+    note = value.get("note")
+    if note is not None and not _text(note, 0, NOTE_MAX):
+        raise RunError("bounds")
+    if _size(value.get("state")) > STATE_MAX:
+        raise RunError("bounds")
+    return {"hits": found, "state": value.get("state"), "note": note}
+
+
+# -- the door --------------------------------------------------------------------------------------------------------
+
+Ask = Callable[[str, dict[str, Any], float], dict[str, Any]]
+"""``ask(type, params, seconds)``: the session's answer to one operation, as the door hands it to the check."""
+
+
+def asker(context: Any, session_id: str, clock: Callable[[], float] = time.time) -> Ask:
+    """The door's way into the session's operations (module docstring, step 2)."""
+    from agent_guest.control_routes import pending  # noqa: PLC0415 - the routes import this module
+    from agent_guest.mcp_tools.request_operation import local_check  # noqa: PLC0415 - as above
+
+    def ask(op_type: str, params: dict[str, Any], seconds: float) -> dict[str, Any]:
+        refused = local_check(context.schemas, op_type, params)
+        if refused is not None:
+            return {"ok": False, "code": refused["code"], "message": refused["message"]}
+        now = clock()
+        body = {"operation_id": uuid7(now), "type": op_type, "params": params, "requested_at": iso_ms(now)}
+        created = pending.create(
+            context, {"session_id": session_id, "kind": "operation", "body": {**body, "local_check": "passed"}}
+        )
+        deadline = time.monotonic() + seconds
+        while True:
+            step = min(max(deadline - time.monotonic(), 0.0), WAIT_STEP_SECONDS)
+            answer = context.pending.wait(created["pending_id"], step, session_id)
+            if answer is not None:
+                return outcome(answer)
+            if time.monotonic() >= deadline:
+                return {"ok": False, "code": "timeout", "message": NO_ANSWER}
+
+    return ask
+
+
+def outcome(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """The door's answer of the runner's answer to an operation (as the session's tool reads it)."""
+    if answer.get("status") == "error":
+        error = answer.get("error") or {}
+        return {"ok": False, "code": str(error.get("error", "unavailable")), "message": str(error.get("message", ""))}
+    result = answer.get("result") or {}
+    if result.get("status") in ("succeeded", "duplicate"):
+        return {"ok": True, "result": result.get("result")}
+    error = result.get("error") or {}
+    code = error.get("code") or ("pending" if result.get("status") == "pending" else "upstream_error")
+    return {"ok": False, "code": str(code), "message": str(error.get("message", ""))}
+
+
+@dataclass
+class Door:
+    """The run's socket (module docstring, step 2): serves until ``close``."""
+
+    path: str
+    ask: Ask
+    deadline: float
+    operations: int = 0
+    _server: socket.socket | None = None
+    _threads: list[threading.Thread] = field(default_factory=list)
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def answer(self, line: bytes) -> dict[str, Any]:
+        """The answer to one request line."""
+        try:
+            request = json.loads(line)
+        except ValueError:
+            request = None
+        if (
+            not isinstance(request, dict)
+            or set(request) != {"type", "params"}
+            or not isinstance(request["params"], dict)
+        ):
+            return {"ok": False, "code": "params_invalid", "message": NOT_A_REQUEST}
+        if request["type"] not in DOOR_TYPES:
+            return {"ok": False, "code": "rights_denied", "message": NOT_ALLOWED}
+        with self._lock:
+            self.operations += 1
+        return self.ask(str(request["type"]), request["params"], max(self.deadline - time.monotonic(), 0.0))
+
+    def serve(self, connection: socket.socket) -> None:
+        with connection, connection.makefile("rwb") as stream:
+            while True:
+                line = stream.readline(LINE_MAX + 1)
+                if not line or len(line) > LINE_MAX:
+                    return
+                stream.write(json.dumps(self.answer(line)).encode("utf-8") + b"\n")
+                stream.flush()
+
+    def start(self, owner: tuple[int, int]) -> None:
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(self.path)
+        os.chown(self.path, *owner)
+        os.chmod(self.path, 0o600)
+        server.listen(8)
+        server.settimeout(0.2)
+        self._server = server
+        thread = threading.Thread(target=self._accept, args=(server,), name="monitor-door", daemon=True)
+        self._threads.append(thread)
+        thread.start()
+
+    def _accept(self, server: socket.socket) -> None:
+        """Accept calls until the server is closed (`accept` then fails)."""
+        while True:
+            try:
+                connection, _address = server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            connection.settimeout(None)
+            worker = threading.Thread(target=self.serve, args=(connection,), name="monitor-door-call", daemon=True)
+            self._threads.append(worker)
+            worker.start()
+
+    def close(self) -> None:
+        if self._server is not None:
+            self._server.close()
+        for thread in self._threads:
+            thread.join(timeout=1.0)
+
+
+# -- the sandbox -------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Order:
+    """One run as the runner hands it over (``guest/session-monitor-run.request.json``)."""
+
+    run_id: str
+    task_id: str
+    interpreter: str
+    script: bytes
+    salt: bytes
+    last_ok_at: str | None
+    state: Any
+    timeout_s: int
+
+
+def account_ids(name: str = ACCOUNT) -> tuple[int, int]:
+    entry = pwd.getpwnam(name)
+    return entry.pw_uid, entry.pw_gid
+
+
+@dataclass
+class Sandbox:
+    """The transient unit of a run (module docstring, step 3) and the place of its files."""
+
+    root: str = RUN_ROOT
+    account: str = ACCOUNT
+    run_command: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+    owner: Callable[[str], tuple[int, int]] = account_ids
+
+    def command(self, run_id: str, directory: str, interpreter: str, script: str, timeout_s: int) -> list[str]:
+        program, _name = INTERPRETERS[interpreter]
+        properties = [
+            f"User={self.account}",
+            f"Group={self.account}",
+            f"WorkingDirectory={directory}",
+            "UMask=0077",
+            "NoNewPrivileges=yes",
+            "PrivateNetwork=yes",
+            "PrivateDevices=yes",
+            "PrivateTmp=yes",
+            "ProtectSystem=strict",
+            "ProtectHome=yes",
+            f"ReadWritePaths={directory}",
+            f"InaccessiblePaths={unit.SESSIONS_ROOT} -/etc/agent-guest -/var/lib/agent-guest -/run/agent-guest",
+            "ProtectProc=invisible",
+            "ProtectKernelTunables=yes",
+            "ProtectKernelModules=yes",
+            "ProtectControlGroups=yes",
+            "RestrictSUIDSGID=yes",
+            "CapabilityBoundingSet=",
+            "RestrictAddressFamilies=AF_UNIX",
+            *unit.RESOURCES,
+            f"RuntimeMaxSec={timeout_s}",
+        ]
+        env = {
+            **SYSTEM_ENV,
+            "HOME": directory,
+            "AGENT_MONITOR_SOCKET": f"{directory}/{SOCKET_NAME}",
+            "PYTHONPATH": HELPER_DIR,
+        }
+        argv = ["systemd-run", "--pipe", "--wait", "--collect", "--quiet", f"--unit=agent-monitor-{run_id}"]
+        for prop in properties:
+            argv += ["-p", prop]
+        argv += [f"--setenv={key}={value}" for key, value in sorted(env.items())]
+        return [*argv, "--", program, script]
+
+    def prepare(self, order: Order) -> tuple[str, str, tuple[int, int]]:
+        """The run's directory and script, owned by the account."""
+        owner = self.owner(self.account)
+        os.makedirs(self.root, mode=0o711, exist_ok=True)
+        directory = tempfile.mkdtemp(prefix=f"{order.run_id}-", dir=self.root)
+        script = f"{directory}/{INTERPRETERS[order.interpreter][1]}"
+        Path(script).write_bytes(order.script)
+        for path in (directory, script):
+            os.chown(path, *owner)
+        os.chmod(script, 0o500)
+        return directory, script, owner
+
+    def execute(self, order: Order, directory: str, script: str, stdin: str) -> subprocess.CompletedProcess[str]:
+        argv = self.command(order.run_id, directory, order.interpreter, script, order.timeout_s)
+        return self.run_command(
+            argv,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=order.timeout_s + GRACE_SECONDS,
+            env=SYSTEM_ENV,
+        )
+
+    def stop(self, run_id: str) -> None:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            self.run_command(["systemctl", "stop", f"agent-monitor-{run_id}.service"], capture_output=True, check=False)
+
+
+# -- one run -----------------------------------------------------------------------------------------------------------
+
+
+def _report(outcome_: str, code: str | None, started: float, ended: float, operations: int) -> dict[str, Any]:
+    return {
+        "outcome": outcome_,
+        "error_code": code,
+        "started_at": iso_ms(started),
+        "ended_at": iso_ms(ended),
+        "hits": [],
+        "state": None,
+        "note": None,
+        "operations": operations,
+    }
+
+
+TIMEOUT = "timeout"
+
+
+def _execute(
+    order: Order, sandbox: Sandbox, directory: str, script: str, stdin: str
+) -> subprocess.CompletedProcess[str]:
+    """The finished unit (`RunError` `timeout` when it outlasted its limit and the grace, `start_failed`)."""
+    try:
+        return sandbox.execute(order, directory, script, stdin)
+    except subprocess.TimeoutExpired:
+        sandbox.stop(order.run_id)
+        raise RunError(TIMEOUT) from None
+    except (OSError, subprocess.SubprocessError):
+        raise RunError("start_failed") from None
+
+
+def _evaluate(done: subprocess.CompletedProcess[str], took: float, timeout_s: int) -> dict[str, Any]:
+    """The checked output of a finished unit (module docstring, step 4)."""
+    if took > timeout_s:
+        raise RunError(TIMEOUT)
+    if done.returncode != 0:
+        raise RunError("exit_nonzero")
+    if len(done.stdout) > OUTPUT_MAX:
+        raise RunError("bounds")
+    return checked(done.stdout)
+
+
+def run(order: Order, ask: Ask, sandbox: Sandbox, clock: Callable[[], float] = time.time) -> dict[str, Any]:
+    """One run of the check (module docstring); the report."""
+    started = clock()
+    stdin = json.dumps(
+        {
+            "run_id": order.run_id,
+            "task_id": order.task_id,
+            "started_at": iso_ms(started),
+            "last_ok_at": order.last_ok_at,
+            "state": order.state,
+        }
+    )
+    directory, script, owner = sandbox.prepare(order)
+    door = Door(f"{directory}/{SOCKET_NAME}", ask, time.monotonic() + order.timeout_s)
+    try:
+        door.start(owner)
+        try:
+            done = _execute(order, sandbox, directory, script, stdin)
+            ended = clock()
+            output = _evaluate(done, ended - started, order.timeout_s)
+        except RunError as error:
+            failed = TIMEOUT if error.code == TIMEOUT else "error"
+            return _report(failed, error.code, started, clock(), door.operations)
+    finally:
+        door.close()
+        shutil.rmtree(directory, ignore_errors=True)
+    hits = [
+        {
+            **hit,
+            "digest": digest(order.salt, hit["key"]),
+            "fingerprint": fingerprint(order.salt, hit["key"], hit["severity"], hit["text"]),
+        }
+        for hit in output["hits"]
+    ]
+    report = _report("ok", None, started, ended, door.operations)
+    report.update(hits=hits, state=output["state"], note=output["note"])
+    return report

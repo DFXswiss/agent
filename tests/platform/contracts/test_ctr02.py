@@ -103,6 +103,17 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/telegram"): ("text prompt_id", "event_id scope_seq session_id"),
     # a voice message, transcribed by the guest (ADR-835)
     ("POST", "/v1/sessions/{id}/orchestrator/telegram/voice"): ("audio prompt_id", "event_id scope_seq session_id"),
+    # a picture or file for the hosted orchestrator (ADR-908)
+    ("POST", "/v1/sessions/{id}/orchestrator/telegram/file"): (
+        "data name type caption album prompt_id",
+        "event_id scope_seq session_id",
+    ),
+    # a monitor's check (ADR-940 P2)
+    ("POST", "/v1/sessions/{id}/monitor/check"): ("path", "script size"),
+    ("POST", "/v1/sessions/{id}/monitor/run"): (
+        "run_id task_id interpreter script salt last_ok_at state timeout_s",
+        "outcome error_code started_at ended_at hits state note operations",
+    ),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (

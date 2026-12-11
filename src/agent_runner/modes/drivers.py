@@ -216,13 +216,20 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
     stores the wake for nobody (`acting.continuation` clears the person of a wake an earlier pass stored but could not
     hand over, and stores the chooser again once they write again), leaves the session as it is and hands nothing
     over."""
+    return await deliver(context, session_id, wake_id(ref), WAKE.format(ref=ref), line=WAKE_LINE, actor=actor)
+
+
+async def deliver(
+    context: Any, session_id: str, prompt_id: str, text: str, *, line: str, actor: str | None = None
+) -> bool:
+    """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
+    hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4)."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return False
     env = deliverer.env
     if not await _instruction_first(deliverer, session_id):
         return False
-    prompt_id = wake_id(ref)
     async with deliverer.lock(session_id):
         async with env.transaction() as conn:
             acts = None if actor is None else await acting.still_acting(context, conn, session_id, actor)
@@ -240,8 +247,8 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
                     vm_id=row.id,
                     session_id=session_id,
                     prompt_id=prompt_id,
-                    text=WAKE.format(ref=ref),
-                    line=WAKE_LINE,
+                    text=text,
+                    line=line,
                 )
         except (GuestError, RunnerError):
             return False

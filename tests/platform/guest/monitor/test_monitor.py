@@ -1,0 +1,416 @@
+"""GST-monitor: a monitor's check in the session's VM (ADR-940 P2; `agent_guest.monitor`, its control routes and the
+helper `agent_monitor.py`)."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_guest import files, monitor
+from agent_guest.control import ControlContext
+from agent_guest.control_routes import monitor as routes
+from agent_guest.monitorkit import agent_monitor
+from agent_guest.state import Session
+from tests.platform.guest.conftest import ControlClient
+
+SID = "01a1ee56-5e00-7003-8f1b-340691d99f07"
+RUN = "01a1ee56-5e00-7003-8f1b-340691d99f08"
+TASK = "01a1ee56-5e00-7003-8f1b-340691d99f09"
+SALT = bytes(range(32))
+
+
+def _b64u(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+@pytest.fixture
+def ws(tmp_path: Path, context: ControlContext) -> Session:
+    base = tmp_path / "sessions" / SID
+    (base / "work" / "monitor").mkdir(parents=True)
+    session = Session(
+        id=SID,
+        uid=os.getuid(),
+        token_sha256="0" * 64,
+        state="working",
+        workspace=str(base / "work"),
+        claude_session_id=None,
+        created_at="2026-11-21T10:00:00.000Z",
+    )
+    context.state.save_session(session)
+    return session
+
+
+# -- the check's file ----------------------------------------------------------------------------------------------
+
+
+def test_the_check_is_read_from_the_workspace(ws: Session) -> None:
+    work = Path(ws.workspace)
+    (work / "monitor" / "check.py").write_bytes(b"print(1)\n")
+    assert monitor.read_check(ws, "monitor/check.py") == b"print(1)\n"
+    for path, code in (("../x", "path_invalid"), ("monitor/none.py", "not_found"), ("none/check.py", "not_found")):
+        with pytest.raises(files.FilesError) as refused:
+            monitor.read_check(ws, path)
+        assert refused.value.code == code
+    (work / "empty.py").write_bytes(b"")
+    (work / "big.py").write_bytes(b"x" * (monitor.SCRIPT_MAX + 1))
+    os.symlink("/etc/hostname", work / "link.py")
+    os.mkfifo(work / "fifo.py")
+    for path, code in (("empty.py", "not_found"), ("big.py", "size_exceeded"), ("link.py", "path_invalid")):
+        with pytest.raises(files.FilesError) as refused:
+            monitor.read_check(ws, path)
+        assert refused.value.code == code
+    with pytest.raises(files.FilesError) as refused:
+        monitor.read_check(ws, "fifo.py")
+    assert refused.value.code == "path_invalid"
+    (work / "dir.py").mkdir()
+    with pytest.raises(files.FilesError) as refused:
+        monitor.read_check(ws, "dir.py")
+    assert refused.value.code == "path_invalid"
+
+
+def test_the_check_route_answers_the_file(ws: Session, control_client: ControlClient, context: ControlContext) -> None:
+    (Path(ws.workspace) / "monitor" / "check.py").write_bytes(b"print(1)\n")
+    reply = control_client.request("POST", f"/v1/sessions/{SID}/monitor/check", {"path": "monitor/check.py"})
+    assert reply.status == 200, reply.body
+    assert reply.json() == {"script": _b64u(b"print(1)\n"), "size": 9}
+    missing = control_client.request("POST", f"/v1/sessions/{SID}/monitor/check", {"path": "monitor/none.py"})
+    assert (missing.status, missing.json()["error"]) == (404, "not_found")
+    other = "01a1ee56-5e00-7003-8f1b-340691d99f0a"
+    assert control_client.request("POST", f"/v1/sessions/{other}/monitor/check", {"path": "x"}).status == 404
+    context.state.save_session(Session(**{**ws.__dict__, "state": "stopped"}))
+    stopped = control_client.request("POST", f"/v1/sessions/{SID}/monitor/check", {"path": "monitor/check.py"})
+    assert stopped.status == 409
+
+
+# -- digests and bounds ----------------------------------------------------------------------------------------------
+
+
+def test_digests_are_the_hmacs_of_the_key_salt() -> None:
+    assert monitor.digest(SALT, "buy-1") != monitor.digest(SALT, "buy-2")
+    assert monitor.digest(SALT, "buy-1") != monitor.digest(bytes(32), "buy-1")
+    same = monitor.fingerprint(SALT, "buy-1", "warn", "hangs")
+    assert same == monitor.fingerprint(SALT, "buy-1", "warn", "hangs")
+    assert same != monitor.fingerprint(SALT, "buy-1", "critical", "hangs")
+    assert len(monitor.digest(SALT, "buy-1")) == 43
+
+
+@pytest.mark.parametrize(
+    ("stdout", "code"),
+    [
+        ("no json", "output_invalid"),
+        ("[]", "output_invalid"),
+        ('{"state": 1}', "output_invalid"),
+        ('{"hits": [], "other": 1}', "output_invalid"),
+        ('{"hits": {}}', "output_invalid"),
+        (json.dumps({"hits": [{"key": "a"}]}), "output_invalid"),
+        (json.dumps({"hits": [{"key": "a", "severity": "warn", "text": "t", "x": 1}]}), "output_invalid"),
+        (json.dumps({"hits": [{"key": "a", "severity": "warn", "text": "t"}] * 2}), "output_invalid"),
+        (json.dumps({"hits": [{"key": str(n), "severity": "warn", "text": "t"} for n in range(51)]}), "bounds"),
+        (json.dumps({"hits": [{"key": "", "severity": "warn", "text": "t"}]}), "bounds"),
+        (json.dumps({"hits": [{"key": "a", "severity": "warn", "text": "t" * 501}]}), "bounds"),
+        (json.dumps({"hits": [{"key": "a", "severity": "fatal", "text": "t"}]}), "bounds"),
+        (json.dumps({"hits": [{"key": "a", "severity": "warn", "text": "t", "data": "x" * 9000}]}), "bounds"),
+        (json.dumps({"hits": [], "note": "n" * 501}), "bounds"),
+        (json.dumps({"hits": [], "note": 7}), "bounds"),
+        (json.dumps({"hits": [], "state": "s" * 262_145}), "bounds"),
+    ],
+)
+def test_output_outside_the_contract_is_an_error(stdout: str, code: str) -> None:
+    with pytest.raises(monitor.RunError) as refused:
+        monitor.checked(stdout)
+    assert refused.value.code == code
+
+
+def test_output_within_the_contract() -> None:
+    hit = {"key": "a", "severity": "info", "text": "t", "data": {"n": 1}}
+    assert monitor.checked(json.dumps({"hits": [hit], "state": {"k": 1}, "note": "n"})) == {
+        "hits": [hit],
+        "state": {"k": 1},
+        "note": "n",
+    }
+    assert monitor.checked('{"hits": []}') == {"hits": [], "state": None, "note": None}
+
+
+# -- the door --------------------------------------------------------------------------------------------------------
+
+
+def test_the_door_lets_only_the_two_reads_through(short_tmp: Path) -> None:
+    asked: list[tuple[str, dict[str, Any]]] = []
+
+    def ask(op_type: str, params: dict[str, Any], seconds: float) -> dict[str, Any]:
+        asked.append((op_type, params))
+        assert 0 < seconds <= 30
+        return {"ok": True, "result": {"rows": [[1]]}}
+
+    door = monitor.Door(str(short_tmp / "door.sock"), ask, time.monotonic() + 30)
+    door.start((os.getuid(), os.getgid()))
+    try:
+        path = str(short_tmp / "door.sock")
+        time.sleep(0.3)  # an accept that waits in vain goes on waiting
+        assert agent_monitor.request("dfx.debug", {"table": "asset"}, path) == {"rows": [[1]]}
+        os.environ[agent_monitor.SOCKET_ENV] = path
+        try:
+            assert agent_monitor.loki_query(query='{app="api"}') == {"rows": [[1]]}
+            assert agent_monitor.dfx_debug(table="asset", limit=1) == {"rows": [[1]]}
+        finally:
+            del os.environ[agent_monitor.SOCKET_ENV]
+        with pytest.raises(agent_monitor.Refused) as refused:
+            agent_monitor.request("github.merge", {}, path)
+        assert refused.value.code == "rights_denied"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as raw, raw.makefile("rwb") as stream:
+            raw.connect(path)
+            for line in (b"nonsense\n", b'{"type": "dfx.debug"}\n', b'{"type": "dfx.debug", "params": []}\n'):
+                stream.write(line)
+                stream.flush()
+                assert json.loads(stream.readline())["code"] == "params_invalid"
+            stream.write(b"x" * (monitor.LINE_MAX + 1) + b"\n")
+            stream.flush()
+            assert stream.readline() == b""  # a line too long ends the connection
+    finally:
+        door.close()
+    assert [item[0] for item in asked] == ["dfx.debug", "loki.query", "dfx.debug"]
+    assert door.operations == 3
+    door.close()  # closing twice changes nothing
+
+
+def test_a_door_that_never_started_closes() -> None:
+    monitor.Door("/nonexistent/door.sock", lambda *_: {}, 0.0).close()
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ({"status": "error", "error": {"error": "unavailable", "message": "down"}}, (False, "unavailable")),
+        ({"status": "error"}, (False, "unavailable")),
+        ({"status": "ok", "result": {"status": "succeeded", "result": {"a": 1}}}, (True, None)),
+        ({"status": "ok", "result": {"status": "duplicate", "result": {"a": 1}}}, (True, None)),
+        (
+            {"status": "ok", "result": {"status": "failed", "error": {"code": "limit_exceeded", "message": "m"}}},
+            (False, "limit_exceeded"),
+        ),
+        ({"status": "ok", "result": {"status": "pending"}}, (False, "pending")),
+        ({"status": "ok", "result": {"status": "rejected"}}, (False, "upstream_error")),
+        ({"status": "ok"}, (False, "upstream_error")),
+    ],
+)
+def test_the_door_answers_as_the_session_would_be(answer: dict[str, Any], expected: tuple[bool, str | None]) -> None:
+    found = monitor.outcome(answer)
+    assert (found["ok"], found.get("code")) == expected
+
+
+def test_the_door_asks_through_the_session_operations(
+    ws: Session, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor, "WAIT_STEP_SECONDS", 0.2)  # several waits before the answer comes
+    ask = monitor.asker(context, SID)
+    refused = ask("dfx.debug", {"nonsense": True}, 1.0)
+    assert (refused["ok"], refused["code"]) == (False, "params_invalid")
+    assert ask("loki.query", {"query": '{app="api"}'}, 0.0)["code"] == "timeout"
+    answered = threading.Event()
+
+    def answer() -> None:
+        for _ in range(200):
+            with context.journal.transaction() as db:
+                rows = db.execute("SELECT id FROM pending WHERE session_id = ? AND answer IS NULL", (SID,)).fetchall()
+            if len(rows) == 2:  # the loki.query that timed out and the dfx.debug
+                for (pending_id,) in rows:
+                    result = {"operation_id": pending_id, "status": "succeeded", "result": {"rows": []}}
+                    context.pending.answer(pending_id, {"status": "ok", "result": result})
+                answered.set()
+                return
+            time.sleep(0.3)
+
+    worker = threading.Thread(target=answer)
+    worker.start()
+    got = ask("dfx.debug", {"table": "asset", "select": [{"kind": "column", "column": "id"}], "limit": 1}, 5.0)
+    worker.join()
+    assert answered.is_set()
+    assert got == {"ok": True, "result": {"rows": []}}
+
+
+# -- the sandbox and the run -----------------------------------------------------------------------------------------
+
+
+def _order(script: str, interpreter: str = "python3", state: Any = None, timeout_s: int = 30) -> monitor.Order:
+    return monitor.Order(
+        run_id=RUN,
+        task_id=TASK,
+        interpreter=interpreter,
+        script=script.encode(),
+        salt=SALT,
+        last_ok_at=None,
+        state=state,
+        timeout_s=timeout_s,
+    )
+
+
+class Local(monitor.Sandbox):
+    """The sandbox without systemd: the check runs as this test's user, with the door and the helper."""
+
+    def execute(
+        self, order: monitor.Order, directory: str, script: str, stdin: str
+    ) -> subprocess.CompletedProcess[str]:
+        env = {"AGENT_MONITOR_SOCKET": f"{directory}/{monitor.SOCKET_NAME}", "PYTHONPATH": monitor.HELPER_DIR}
+        return subprocess.run(
+            [sys.executable, script], input=stdin, capture_output=True, text=True, check=False, timeout=20, env=env
+        )
+
+
+def _local(short_tmp: Path) -> Local:
+    return Local(root=str(short_tmp / "runs"), owner=lambda _name: (os.getuid(), os.getgid()))
+
+
+CHECK = """
+import agent_monitor
+run = agent_monitor.read_input()
+rows = agent_monitor.dfx_debug(table="asset", limit=1)
+seen = (run["state"] or {}).get("seen", 0) + 1
+hit = {"key": "buy-1", "severity": "warn", "text": "hangs", "data": rows}
+agent_monitor.emit([hit], state={"seen": seen}, note="ok")
+"""
+
+
+def test_a_run_reports_its_hits_with_digests(short_tmp: Path) -> None:
+    def ask(op_type: str, params: dict[str, Any], seconds: float) -> dict[str, Any]:
+        return {"ok": True, "result": {"rows": [[op_type]]}}
+
+    report = monitor.run(_order(CHECK, state={"seen": 2}), ask, _local(short_tmp))
+    assert (report["outcome"], report["error_code"], report["operations"]) == ("ok", None, 1)
+    [hit] = report["hits"]
+    assert hit == {
+        "key": "buy-1",
+        "severity": "warn",
+        "text": "hangs",
+        "data": {"rows": [["dfx.debug"]]},
+        "digest": monitor.digest(SALT, "buy-1"),
+        "fingerprint": monitor.fingerprint(SALT, "buy-1", "warn", "hangs"),
+    }
+    assert (report["state"], report["note"]) == ({"seen": 3}, "ok")
+    assert list((short_tmp / "runs").iterdir()) == []  # the run's directory is removed
+
+
+@pytest.mark.parametrize(
+    ("script", "code"),
+    [
+        ("import sys; sys.exit(3)", "exit_nonzero"),
+        ("print('nothing')", "output_invalid"),
+        ("print('x' * (4 * 1024 * 1024 + 1))", "bounds"),
+    ],
+)
+def test_a_failed_run_is_reported_with_its_code(short_tmp: Path, script: str, code: str) -> None:
+    report = monitor.run(_order(script), lambda *_: {}, _local(short_tmp))
+    assert (report["outcome"], report["error_code"], report["hits"], report["state"]) == ("error", code, [], None)
+
+
+def test_a_run_past_its_time_is_a_timeout(short_tmp: Path) -> None:
+    times = iter([100.0, 200.0, 200.0])
+    report = monitor.run(_order("print('{\"hits\": []}')"), lambda *_: {}, _local(short_tmp), clock=lambda: next(times))
+    assert (report["outcome"], report["error_code"]) == ("timeout", "timeout")
+
+
+def _completed(code: int = 0, stdout: str = '{"hits": []}') -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess([], code, stdout, "")
+
+
+def test_the_unit_runs_as_the_account_without_network(short_tmp: Path) -> None:
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def run_command(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        calls.append((argv, options))
+        return _completed()
+
+    sandbox = monitor.Sandbox(
+        root=str(short_tmp / "runs"), run_command=run_command, owner=lambda _n: (os.getuid(), os.getgid())
+    )
+    report = monitor.run(_order("echo", interpreter="bash", timeout_s=45), lambda *_: {}, sandbox)
+    assert report["outcome"] == "ok"
+    [(argv, options)] = calls
+    assert argv[:6] == ["systemd-run", "--pipe", "--wait", "--collect", "--quiet", f"--unit=agent-monitor-{RUN}"]
+    properties = [argv[i + 1] for i, item in enumerate(argv) if item == "-p"]
+    for needed in ("User=agent-monitor", "PrivateNetwork=yes", "RuntimeMaxSec=45", "MemoryMax=4G", "ProtectHome=yes"):
+        assert needed in properties
+    assert any(item.startswith("InaccessiblePaths=/srv/sessions") for item in properties)
+    assert argv[-2].endswith("/usr/bin/bash") or argv[-2] == "/usr/bin/bash"
+    assert argv[-1].endswith("/check.sh")
+    assert json.loads(options["input"])["run_id"] == RUN
+    assert options["timeout"] == 45 + monitor.GRACE_SECONDS
+    assert any(item.startswith("--setenv=AGENT_MONITOR_SOCKET=") for item in argv)
+
+
+def test_a_unit_that_hangs_or_does_not_start(short_tmp: Path) -> None:
+    stopped: list[list[str]] = []
+
+    def hangs(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "systemctl":
+            stopped.append(argv)
+            raise OSError("no systemctl")
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    def owner(_name: str) -> tuple[int, int]:
+        return os.getuid(), os.getgid()
+
+    sandbox = monitor.Sandbox(root=str(short_tmp / "runs"), run_command=hangs, owner=owner)
+    assert monitor.run(_order("x"), lambda *_: {}, sandbox)["error_code"] == "timeout"
+    assert stopped == [["systemctl", "stop", f"agent-monitor-{RUN}.service"]]
+
+    def missing(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
+        raise FileNotFoundError(argv[0])
+
+    sandbox = monitor.Sandbox(root=str(short_tmp / "runs"), run_command=missing, owner=owner)
+    report = monitor.run(_order("x"), lambda *_: {}, sandbox)
+    assert (report["outcome"], report["error_code"]) == ("error", "start_failed")
+
+
+def test_the_account_is_looked_up_by_name() -> None:
+    assert monitor.account_ids("root") == (0, 0)
+
+
+# -- the run route ---------------------------------------------------------------------------------------------------
+
+
+def test_the_run_route_runs_the_order(
+    ws: Session, short_tmp: Path, control_client: ControlClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(routes, "sandbox", _local(short_tmp))
+    body = {
+        "run_id": RUN,
+        "task_id": TASK,
+        "interpreter": "python3",
+        "script": _b64u(b"import agent_monitor\nagent_monitor.emit([])\n"),
+        "salt": _b64u(SALT),
+        "last_ok_at": None,
+        "state": None,
+        "timeout_s": 30,
+    }
+    reply = control_client.request("POST", f"/v1/sessions/{SID}/monitor/run", body)
+    assert reply.status == 200, reply.body
+    assert (reply.json()["outcome"], reply.json()["hits"]) == ("ok", [])
+    short = control_client.request("POST", f"/v1/sessions/{SID}/monitor/run", {**body, "salt": _b64u(b"short")})
+    assert short.status == 400
+    empty = control_client.request("POST", f"/v1/sessions/{SID}/monitor/run", {**body, "script": ""})
+    assert empty.status == 400
+
+
+# -- the helper ------------------------------------------------------------------------------------------------------
+
+
+def test_the_helper_reads_the_input_and_writes_the_output() -> None:
+    assert agent_monitor.read_input(io.StringIO('{"run_id": "r"}')) == {"run_id": "r"}
+    out = io.StringIO()
+    agent_monitor.emit([], stream=out)
+    agent_monitor.emit([], state={"a": 1}, note="n", stream=out)
+    assert [json.loads(line) for line in out.getvalue().splitlines()] == [
+        {"hits": []},
+        {"hits": [], "state": {"a": 1}, "note": "n"},
+    ]

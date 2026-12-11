@@ -671,3 +671,20 @@ def test_context_export_failures() -> None:
     assert isinstance(refused, GuestRefused)
     assert refused.error == "size_exceeded"
     assert isinstance(run(body(httpx.ConnectError("refused"))), GuestUnreachable)
+
+
+def test_monitor_endpoints_send_the_documented_requests() -> None:
+    """ADR-940 P2: a check's file and a monitor's run, whose read limit is its time limit and the margin."""
+    seen, client = recorder()
+
+    async def body() -> None:
+        async with client:
+            assert await client.monitor_check(SESSION, "monitor/check.py") == {}
+            assert await client.monitor_run(SESSION, {"run_id": "r"}, 60) == {}
+
+    run(body())
+    assert [(r.method, r.url.path, json.loads(r.content)) for r in seen] == [
+        ("POST", f"/v1/sessions/{SESSION}/monitor/check", {"path": "monitor/check.py"}),
+        ("POST", f"/v1/sessions/{SESSION}/monitor/run", {"run_id": "r"}),
+    ]
+    assert seen[1].extensions["timeout"]["read"] == 60 + client_module.MONITOR_MARGIN_S

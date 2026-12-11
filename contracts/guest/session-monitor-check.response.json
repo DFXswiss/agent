@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-monitor-check.response.json",
+  "title": "guest POST /v1/sessions/{id}/monitor/check response",
+  "description": "The file's bytes (b64u) and size, at most 256 KiB.",
+  "type": "object",
+  "properties": {
+    "script": {
+      "$ref": "../common.json#/$defs/b64u"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 262144
+    }
+  },
+  "required": [
+    "script",
+    "size"
+  ],
+  "additionalProperties": false
+}
