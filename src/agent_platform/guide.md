@@ -726,7 +726,8 @@ to (`created: false`).
 and `person` - the person behind the task's owner with their name (`verified` when the organization's log confirms
 the owner; an agent owner names its person) -, `others` every other task that took part with its roles, and `answer`
 the same in one sentence. A pull request no platform session made gets `github_author`, the author GitHub names
-publicly (`error` `not_found` for a private repository). `pr show` carries the same `number`, `title` and `person` on
+publicly (`error` `not_found` for a private repository, `rate_limited` when GitHub's limit for requests without a
+sign-in is used up - ask again later). `pr show` carries the same `number`, `title` and `person` on
 each task of `involved`.
 
 `pr fix-conflicts` sends one fixed instruction as an ordinary prompt to the task the pull request belongs to (the

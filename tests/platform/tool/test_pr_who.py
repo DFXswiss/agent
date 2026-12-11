@@ -230,6 +230,15 @@ def test_a_person_sees_only_the_workgroups_they_read(
     ("answer", "error"),
     [
         (httpx.Response(404, json={"message": "Not Found"}), "not_found"),
+        (httpx.Response(429, json={"message": "Too Many Requests"}), "rate_limited"),
+        (
+            httpx.Response(403, json={"message": "API rate limit exceeded"}, headers={"x-ratelimit-remaining": "0"}),
+            "rate_limited",
+        ),
+        (
+            httpx.Response(403, json={"message": "Forbidden"}, headers={"x-ratelimit-remaining": "42"}),
+            "response_invalid",
+        ),
         (httpx.Response(500, text="boom"), "response_invalid"),
         (httpx.Response(200, text="not json"), "response_invalid"),
         (httpx.Response(200, json={"user": None}), "response_invalid"),
@@ -283,7 +292,7 @@ def test_many_tags_are_read_in_several_reads(
     monkeypatch.setattr(involvement, "PLACES_MAX", 1)
     found = tool.run("pr", "who", REF)[1]
     assert found["made_on_platform"] is True
-    assert index(hub).who_calls >= 2
+    assert index(hub).who_calls == 2  # two workgroups of one epoch each, one tag per read
     # no workgroup or epoch: nothing is asked
     assert involvement.answered(None, []) == ([], {}, [])  # type: ignore[arg-type]
 

@@ -59,6 +59,11 @@ compute the tags - is not part of that bound: a process of the agent tool that s
 
 - An older hub answers the new route `404`; the client then reads one workgroup and epoch at a time as before, without
   person and number.
-- A newest `task.meta` event that does not verify gives no title in the one read (the workgroup read used the newest
-  one that verifies).
+- A newest `task.meta` event that does not verify, or whose epoch's key the user does not hold (locked), gives no title
+  in the one read (the workgroup read used the newest one that verifies).
+- The newest `task.meta` event of a task is found through the partial index `event_task_meta (task_id, scope_seq DESC)
+  WHERE kind = 'task.meta'` (migration `20261211110549_task_meta_newest`), one probe per task however long the task
+  ran, like `event_task_agent_name` for the agent's name.
+- The person's name stays a sealed profile event of the organization: the tool reads the organization's profile events
+  once per command; the hub never learns names.
 - The web client keeps its reads; it may use the route later.

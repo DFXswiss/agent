@@ -17,7 +17,8 @@ The answer:
 - `others`: every other task that took part, newest first, with its roles and the sessions that had one;
 - `github_author`: only for a pull request no platform session created, the author GitHub names (`{login, error}`; the
   public `GET /repos/{owner}/{repo}/pulls/{number}` of `githubapp.API_URL` or `AGENT_PLATFORM_GITHUB_API_URL`, without
-  a credential; `error` `not_found` - also a private repository -, `response_invalid` or `unreachable`, with `login`
+  a credential; `error` `not_found` - also a private repository -, `rate_limited` - GitHub's limit for requests without
+  a credential, `429` or `403` with `x-ratelimit-remaining: 0` -, `response_invalid` or `unreachable`, with `login`
   null);
 - `answer`: the same in one plain sentence;
 - `unread`, `unverified`, `truncated` as `involvement.read` gives them.
@@ -59,6 +60,10 @@ def github_author(environ: Mapping[str, str], repo: str, number: int) -> dict[st
         return {"login": None, "error": "unreachable"}
     if response.status_code == 404:
         return {"login": None, "error": "not_found"}
+    if response.status_code == 429 or (
+        response.status_code == 403 and response.headers.get("x-ratelimit-remaining") == "0"
+    ):
+        return {"login": None, "error": "rate_limited"}
     try:
         body = response.json() if response.status_code == 200 else None
     except ValueError:
