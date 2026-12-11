@@ -1,0 +1,113 @@
+"""The request bodies of auto-merge (contracts/api/objects.json `auto_merge_report`, the PUT bodies of
+`agent_hub.automerge.routes`), strict like their contracts: an unknown field or value is `400 request_invalid`."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from agent_hub.auth.fields import B64u32, Uuid7
+from agent_hub.automerge.conditions import Conditions, Facts
+from agent_hub.automerge.store import Outcome, Report
+from agent_hub.crypto.encoding import parse_time
+
+Time = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$"
+    ),
+]
+CheckName = Annotated[str, StringConstraints(pattern=r"^[!-~]([ -~]{0,198}[!-~])?$")]
+"""1-200 characters of printable ASCII, no space at either end (`api/objects.json#/$defs/auto_merge_check_name`)."""
+
+
+class FactsModel(BaseModel):
+    """`auto_merge_facts`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    head_key: B64u32
+    facts_key: B64u32
+    open: bool
+    draft: bool
+    fork: bool
+    draft_hold: Literal["none", "held", "unavailable", "pending"]
+    base_listed: bool
+    base_release: bool
+    base_default: bool
+    base_excluded: bool
+    base_release_rule: bool
+    guard: Literal["success", "failure", "pending", "missing"]
+    review2: Literal["clean", "defects", "missing", "waived"]
+    checks: Literal["success", "failure", "pending", "none"]
+    migrations: Literal["success", "failure", "pending", "missing", "undeclared"]
+    mergeable: bool
+    changes_requested: bool
+    criteria: bool
+    protected: bool
+    approvals: int = Field(ge=0, le=100)
+    named_checks: Literal["success", "failure", "pending", "missing", "none"]
+    head_at: Time
+
+    def facts(self) -> Facts:
+        return Facts(**{**self.model_dump(), "head_at": parse_time(self.head_at)})
+
+
+class OutcomeModel(BaseModel):
+    """`auto_merge_outcome`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: Uuid7
+    outcome: Literal["merged", "refused", "outdated"]
+    code: Literal["rights_denied", "merge_outdated", "github_not_connected", "upstream_error", "timeout"] | None
+
+
+class ReportModel(BaseModel):
+    """`auto_merge_report`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    facts: FactsModel | None
+    attempt: OutcomeModel | None
+
+    def report(self) -> Report:
+        attempt = self.attempt
+        return Report(
+            facts=None if self.facts is None else self.facts.facts(),
+            attempt=None if attempt is None else Outcome(UUID(attempt.id), attempt.outcome, attempt.code),
+        )
+
+
+class ReleaseRequest(BaseModel):
+    """Body of `PUT /v1/workgroups/{wg}/auto-merge`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool
+    identity_id: Uuid7 | None
+
+
+class ConditionsModel(BaseModel):
+    """The extra conditions of a link (decision D1); an absent field adds nothing."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    github_approvals: int = Field(default=0, ge=0, le=10)
+    checks: list[CheckName] = Field(default_factory=list, max_length=20)
+    quiet_minutes: int = Field(default=0, ge=0, le=1440)
+
+    @field_validator("checks")
+    @classmethod
+    def _unique(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("a check is named twice")
+        return value
+
+    def conditions(self) -> Conditions:
+        return Conditions(self.github_approvals, tuple(self.checks), self.quiet_minutes)
+
+
+class LinkRequest(BaseModel):
+    """Body of `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    setting: Literal["on", "off", "inherit"]
+    conditions: ConditionsModel | None = None

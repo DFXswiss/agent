@@ -1,0 +1,184 @@
+// Auto-merge of a linked pull request (ADR-695 sections 1 and 10, contracts/changes/ADR-695.md; the twin of the agent
+// tool's `pr auto-merge`, `agent_platform/automerge.py`):
+//
+// - `parseAutoMerge`: the link's `auto_merge` as the hub serves it (`pr_link_auto_merge`): the setting (`on`, `off`,
+//   `inherit`), the extra conditions, the hub's decision `effective`, its `state`, the `reason` of the closed list
+//   `AUTO_MERGE_REASONS`, the `refusals` and the time; anything else is null. A link row whose field is present and
+//   malformed is refused as a whole (`isAutoMergeField`, used by `isLinkRow`). Nothing here computes whether the link
+//   is a candidate or what it waits for: the browser shows what the hub decided (KONZEPT E-58).
+// - `setAutoMerge`: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge {setting, conditions}` (`wg:write`; a
+//   session may only set `off`, which the hub enforces); the answer replaces the link's `autoMerge` in the store.
+// - `conditionsOf`: the form's text fields as conditions (approvals 0-10, at most 20 named checks, a quiet time of
+//   0-1440 minutes; an empty field sets nothing), or the field that is out of range.
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+import type { AutoMerge, AutoMergeConditions, AutoMergeSetting, PullLink } from '../store/slices/pulls';
+import type { TasksContext } from '../tasks/pull';
+import { setLinkAutoMerge } from './state';
+
+export type { AutoMerge, AutoMergeConditions, AutoMergeSetting } from '../store/slices/pulls';
+
+export const AUTO_MERGE_SETTINGS: readonly AutoMergeSetting[] = ['on', 'off', 'inherit'];
+export const AUTO_MERGE_STATES = ['waiting', 'merging', 'merged', 'stopped'] as const;
+/** `enums/auto-merge-reasons.json`, in the order the hub checks them; every one has a text in de and en. */
+export const AUTO_MERGE_REASONS = [
+  'workgroup_off',
+  'no_merge_account',
+  'unread',
+  'closed',
+  'draft',
+  'fork',
+  'release_base',
+  'base_not_allowed',
+  'draft_hold',
+  'guard',
+  'review2',
+  'checks',
+  'migrations',
+  'not_mergeable',
+  'changes_requested',
+  'merge_criteria',
+  'protected_path',
+  'approvals',
+  'named_checks',
+  'quiet_time',
+  'refused',
+  'outdated',
+  'stopped',
+] as const;
+
+export const APPROVALS_MAX = 10;
+export const CHECKS_MAX = 20;
+export const QUIET_MAX = 1440;
+const CHECK_NAME = /^\S(?:.{0,198}\S)?$/;
+
+const count = (value: unknown, max: number): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= max;
+const isCheck = (value: unknown): value is string => typeof value === 'string' && CHECK_NAME.test(value);
+
+function parseConditions(value: unknown): AutoMergeConditions | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value)) return undefined;
+  const { github_approvals: approvals, checks, quiet_minutes: quiet, ...rest } = value;
+  if (Object.keys(rest).length > 0) return undefined;
+  if (approvals !== undefined && !count(approvals, APPROVALS_MAX)) return undefined;
+  if (quiet !== undefined && !count(quiet, QUIET_MAX)) return undefined;
+  if (checks !== undefined && !(Array.isArray(checks) && checks.length <= CHECKS_MAX && checks.every(isCheck))) {
+    return undefined;
+  }
+  return {
+    ...(approvals === undefined ? {} : { githubApprovals: approvals }),
+    ...(checks === undefined ? {} : { checks: [...(checks as string[])] }),
+    ...(quiet === undefined ? {} : { quietMinutes: quiet }),
+  };
+}
+
+const KEYS = ['setting', 'conditions', 'effective', 'state', 'reason', 'refusals', 'updated_at'];
+
+/** The hub's `auto_merge` of a link, null when it is not of the contract's form (module comment). */
+export function parseAutoMerge(value: unknown): AutoMerge | null {
+  if (!isRecord(value) || Object.keys(value).length !== KEYS.length || !KEYS.every((key) => key in value)) return null;
+  const { setting, effective, state, reason, refusals, updated_at: updatedAt } = value;
+  const conditions = parseConditions(value.conditions);
+  if (
+    !AUTO_MERGE_SETTINGS.includes(setting as AutoMergeSetting) ||
+    conditions === undefined ||
+    typeof effective !== 'boolean' ||
+    !(state === null || (AUTO_MERGE_STATES as readonly unknown[]).includes(state)) ||
+    !(reason === null || (AUTO_MERGE_REASONS as readonly unknown[]).includes(reason)) ||
+    !count(refusals, Number.MAX_SAFE_INTEGER) ||
+    !(updatedAt === null || typeof updatedAt === 'string')
+  ) {
+    return null;
+  }
+  return {
+    setting: setting as AutoMergeSetting,
+    conditions,
+    effective,
+    state: state as AutoMerge['state'],
+    reason: reason as string | null,
+    refusals,
+    updatedAt,
+  };
+}
+
+/** A link row's `auto_merge`: absent or null (a hub before ADR-695, or no record), or of the contract's form. */
+export const isAutoMergeField = (value: unknown): boolean =>
+  value === undefined || value === null || parseAutoMerge(value) !== null;
+
+/** The conditions as the hub takes them (`github_approvals`, `checks`, `quiet_minutes`). */
+export function conditionsBody(conditions: AutoMergeConditions): Record<string, unknown> {
+  return {
+    ...(conditions.githubApprovals === undefined ? {} : { github_approvals: conditions.githubApprovals }),
+    ...(conditions.checks === undefined ? {} : { checks: conditions.checks }),
+    ...(conditions.quietMinutes === undefined ? {} : { quiet_minutes: conditions.quietMinutes }),
+  };
+}
+
+/** Sets the link's auto-merge (module comment); the hub's answer is stored and returned. */
+export async function setAutoMerge(
+  context: TasksContext,
+  link: PullLink,
+  setting: AutoMergeSetting,
+  conditions: AutoMergeConditions,
+): Promise<AutoMerge> {
+  const answer = await context.client.request(
+    'PUT',
+    `/v1/workgroups/${encodeURIComponent(link.wg)}/pr-links/${link.epoch}/${encodeURIComponent(link.tag)}/auto-merge`,
+    { body: { setting, conditions: conditionsBody(conditions) } },
+  );
+  const parsed = parseAutoMerge(answer);
+  if (parsed === null) throw new HubError('unavailable', 200);
+  setLinkAutoMerge(context.store, link, parsed);
+  return parsed;
+}
+
+/** The text fields of the form. */
+export interface ConditionsInput {
+  readonly approvals: string;
+  /** Check names, one per line or separated by commas. */
+  readonly checks: string;
+  readonly quietMinutes: string;
+}
+
+export type ConditionsResult =
+  | { readonly ok: true; readonly conditions: AutoMergeConditions }
+  | { readonly ok: false; readonly field: keyof ConditionsInput };
+
+const WHOLE = /^\d{1,4}$/;
+
+/** The form's fields as conditions, or the field that is out of range (module comment). */
+export function conditionsOf(input: ConditionsInput): ConditionsResult {
+  const approvals = input.approvals.trim();
+  const quiet = input.quietMinutes.trim();
+  const checks = [
+    ...new Set(
+      input.checks
+        .split(/[\n,]/)
+        .map((item) => item.trim())
+        .filter((item) => item !== ''),
+    ),
+  ];
+  if (approvals !== '' && !(WHOLE.test(approvals) && Number(approvals) <= APPROVALS_MAX)) {
+    return { ok: false, field: 'approvals' };
+  }
+  if (checks.length > CHECKS_MAX || !checks.every(isCheck)) return { ok: false, field: 'checks' };
+  if (quiet !== '' && !(WHOLE.test(quiet) && Number(quiet) <= QUIET_MAX)) return { ok: false, field: 'quietMinutes' };
+  return {
+    ok: true,
+    conditions: {
+      ...(approvals === '' ? {} : { githubApprovals: Number(approvals) }),
+      ...(checks.length === 0 ? {} : { checks }),
+      ...(quiet === '' ? {} : { quietMinutes: Number(quiet) }),
+    },
+  };
+}
+
+/** The form's fields of stored conditions (empty fields for none). */
+export function inputOf(conditions: AutoMergeConditions | null): ConditionsInput {
+  return {
+    approvals: conditions?.githubApprovals === undefined ? '' : String(conditions.githubApprovals),
+    checks: (conditions?.checks ?? []).join('\n'),
+    quietMinutes: conditions?.quietMinutes === undefined ? '' : String(conditions.quietMinutes),
+  };
+}

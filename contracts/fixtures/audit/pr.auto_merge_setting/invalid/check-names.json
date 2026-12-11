@@ -1,0 +1,7 @@
+{
+  "epoch": 1,
+  "setting": "on",
+  "github_approvals": 0,
+  "checks": "e2e",
+  "quiet_minutes": 0
+}

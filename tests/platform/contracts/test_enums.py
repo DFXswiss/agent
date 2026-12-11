@@ -267,6 +267,9 @@ workgroup for production logs."""
 LOKI02_AUDIT = "loki.claim"
 """ADR-775 section 3 (contracts/changes/LOKI-02.md): the hub decided a claim of a start outside the permitted model
 access."""
+ADR695_AUDIT = "workgroup.auto_merge pr.auto_merge_setting pr.auto_merge"
+"""ADR-695 section 10 (contracts/changes/ADR-695.md): an admin switched auto-merge of a workgroup, a person set it on a
+pull-request link, the hub ordered a merge or an attempt ended; the read comes from INDEX.json."""
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
@@ -650,6 +653,7 @@ def test_enum_files_are_described() -> None:
     assert names == [
         "attention.json",
         "audit-actions.json",
+        "auto-merge-reasons.json",
         "error-codes.json",
         "event-kinds.json",
         "operation-error-codes.json",
@@ -662,3 +666,21 @@ def test_enum_files_are_described() -> None:
     ]
     for name in names:
         assert enum_file(name)["description"]
+
+
+SPEC_AUTO_MERGE_REASONS = (
+    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review2"
+    " checks migrations not_mergeable changes_requested merge_criteria protected_path approvals named_checks quiet_time"
+    " refused outdated stopped"
+)
+"""contracts/changes/ADR-695.md "Reasons": the conditions in the order the hub checks them, then the outcomes."""
+
+
+def test_auto_merge_reasons(contracts: Contracts) -> None:
+    document = enum_file("auto-merge-reasons.json")
+    assert set(document) == {"description", "reasons"}
+    assert document["reasons"] == SPEC_AUTO_MERGE_REASONS.split()
+    defs = contracts.schemas["api/objects.json"]["$defs"]
+    assert defs["auto_merge_reason"]["enum"] == document["reasons"]
+    detail = contracts.schemas["audit/pr.auto_merge.json"]["properties"]["reason"]["anyOf"][0]
+    assert detail["enum"] == document["reasons"]

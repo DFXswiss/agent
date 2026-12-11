@@ -1,0 +1,37 @@
+{
+  "description": "Endpoints added by ADR-695 (contracts/changes/ADR-695.md): the auto-merge switch of a workgroup with its merge account (03-api.md section 4.5) and the auto-merge setting of a pull-request link (03-api.md section 4.6).",
+  "rights": [
+    "wg:read",
+    "wg:write",
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/auto-merge",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/auto-merge",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.6"
+    }
+  ]
+}
