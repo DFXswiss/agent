@@ -97,7 +97,8 @@ measure only). The token is created on the device and never printed here.
   `people` (the owner's decision of 2026-12-11): every person across the subscriptions, the most consumed first, as
   the hub sends it - `quota_percent` (in percent of one subscription's quota, `unit` says how), `quota_share`,
   `token_share`, the sums, `sessions` and the `subscriptions` the person used -, with `name` and `you` as above;
-  `people_total` their figures together.
+  `people_total` their figures together; with `--session` or `--task` they are built from the subscriptions and
+  people the filter keeps (a person counts only the subscriptions the person is kept on).
 - `session_served` (ADR-103 section 5, for `session show` and `task usage`): the subscriptions that served a session,
   each named as the user may read it (`OwnNames`: an own record as `list` names it; `foreign_label`: another owner's
   further one by its `label`, without `owner_id`, ADR-703, another person's primary one by `owner_id`),
@@ -1641,8 +1642,12 @@ def _register_usage(tree: Tree, group: Any) -> None:
     sub.add_argument("--period", default="five_hour", help="five_hour (default), week or range")
     sub.add_argument("--since", help="with --period range: start (2026-11-01T00:00:00.000Z)")
     sub.add_argument("--until", help="with --period range: end (default now)")
-    sub.add_argument("--session", help="only the use of this session")
-    sub.add_argument("--task", help="only the use of this task's sessions")
+    sub.add_argument(
+        "--session", help="only the use of this session (people: only the subscriptions each person is kept on)"
+    )
+    sub.add_argument(
+        "--task", help="only the use of this task's sessions (people: only the subscriptions each person is kept on)"
+    )
 
 
 def _register_mailbox(tree: Tree, group: Any) -> None:

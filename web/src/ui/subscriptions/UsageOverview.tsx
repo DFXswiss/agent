@@ -85,7 +85,7 @@ export function UnitNote({ range }: { readonly range: boolean }) {
 const NO_ITEMS: readonly PersonOverallItem[] = [];
 const SECONDARY = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
 
-export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRow[]; readonly now: number }) {
+export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
   const { app } = useAppEnv();
   const { t, locale } = useTexts();
   const org = useStore((state) => state.session.activeOrg, app.store);

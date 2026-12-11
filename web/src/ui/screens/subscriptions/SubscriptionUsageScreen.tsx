@@ -73,7 +73,7 @@ function useUsagePage(): { readonly locked: string | null; readonly subs: Subscr
 
 export function SubscriptionUsageScreen() {
   const { t } = useTexts();
-  const { locked, subs, now } = useUsagePage();
+  const { locked, subs } = useUsagePage();
   if (locked !== null) return <Navigate to={locked} replace />;
   return (
     <main className={MAIN} data-testid="subscriptions.usage.page">
@@ -83,7 +83,7 @@ export function SubscriptionUsageScreen() {
       </Link>
       <UsageHeader />
       <SubscriptionsLoadState rows={subs.rows} error={subs.error} reload={subs.reload} />
-      {subs.rows !== null && <UsageOverview rows={subs.rows} now={now} />}
+      {subs.rows !== null && <UsageOverview rows={subs.rows} />}
     </main>
   );
 }

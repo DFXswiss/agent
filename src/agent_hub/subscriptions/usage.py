@@ -56,8 +56,10 @@ the tokens of every listed person; 0 without any) and `subscriptions`: per subsc
 `tokens`, `token_share` and `estimated_percent` as in the entry, the largest estimated share first (null last), then
 the most tokens, then the ID. People by `quota_percent` (descending, null last), then tokens (descending), then user
 ID. `people_total`: `people` (how many), the sums of the counts, `sessions` (distinct over everybody) and
-`quota_percent` (the sum, null when nobody has one). The filter `session`/`task` leaves out the people it leaves out of
-the entries and changes no figure.
+`quota_percent` (the sum, null when nobody has one). Under the filter `session`/`task` the people are built from the
+entries as the filter leaves them: a person left out of one entry and kept in another has only the sums, sessions and
+`quota_percent` of the entries the person is kept in (each figure of an entry stays one of the whole span), and
+`quota_share`, `token_share` and `people_total` are over the people kept.
 
 `shared_rows(connection, caller, now, platform)` (ADR-703): `shared` of `GET /v1/me/subscriptions` - per subscription
 of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `via`, `owner_id`
