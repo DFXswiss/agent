@@ -961,7 +961,8 @@ async def _unconnected(item: _Item, text: str, reason: str, *, handed: bool = Fa
     text can become a prompt (only its tool signs one, ADR-706 section 4), so the chat gets `text` at once - what to do
     - instead of "not delivered" after `MAX_HOLDS` passes, and the session is not woken for it ("may not have arrived"
     after an unknown outcome, `_final`, which logs its own `uncertain` line; `handed`: after a hand-over,
-    `_final_handed`). Logged once settled with that text (`OUTCOMES`) and the reason."""
+    `_final_handed`). Logged once settled with that text (`OUTCOMES`) and the reason; a voice message's or a file's
+    text kept for the bot's pause goes at a later pass as its owed text (`_voice_text`), without this line."""
     settled = await (_final_handed(item, text) if handed else _final(item, text))
     if settled and not item.unknown:
         log_line(

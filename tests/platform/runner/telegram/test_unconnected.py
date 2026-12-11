@@ -26,7 +26,7 @@ from agent_runner.sync.backoff import Backoff
 from agent_runner.telegram import bridge, inbound, store, texts
 
 from ..credentials.kit import ALICE
-from .support import CHAT, EVENT, MAIN, Rig, connection, guest, message, pairing_of, run
+from .support import CHAT, EVENT, MAIN, Rig, connection, guest, message, pairing_of, refusal, run
 
 OTHER_PAIRING = "01a1ee56-5e00-7359-8ec3-2c90dd7ae999"
 """A pairing of the session at the hub that is not the one this device registered."""
@@ -181,7 +181,8 @@ def test_a_handed_over_orchestrator_that_is_not_claimed_asks_the_hub(
 def test_a_voice_message_whose_orchestrator_is_not_claimed_any_more_gets_its_text(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The same for a voice message after its download and hand-over (`_final_handed`)."""
+    """The same for a voice message after its download and hand-over (`_final_handed`): a text Telegram refuses for the
+    bot's pause (`429`) is owed, and the pass after the pause sends only it - one download and one hand-over in all."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, row="handed_over")
@@ -189,11 +190,36 @@ def test_a_voice_message_whose_orchestrator_is_not_claimed_any_more_gets_its_tex
         delivery.env.failures = [UNCLAIMED]
         rig.hub.orchestrator_views[MAIN] = connection()
         rig.bot.files["voice-file"] = b"OggS audio"
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
         voice = {"file_id": "voice-file", "file_unique_id": "v", "duration": 3, "file_size": 10}
         rig.bot.updates = [message(1, None, extra={"voice": voice})]
+        assert await poll(rig) > 0
+        assert await held(rig) == store.HELD
+        (owed,) = inbound._voice_waits(rig.context).values()
+        assert owed.owed == texts.NOT_CONNECTED
+        rig.env.clock.now += 3
         assert await poll(rig) == 0.0
         assert rig.bot.sent == [(CHAT, texts.NOT_CONNECTED)]
-        assert settled("not_connected", inbound.EXPIRED) in rig.env.log()
+        assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
+        assert await held(rig) == store.ANSWERED
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_refusal_with_a_cause_does_not_ask_the_hub(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `state_conflict` with a cause (`orchestrator_starting`: the hub's phase is still starting) is the tool's own
+    word, not an unclaimed orchestrator: the text is kept as before, even while the hub's device view names nothing."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, row="handed_over")
+        delivery = guest(rig, monkeypatch)
+        delivery.env.failures = [GuestRefused("orchestrator", 409, "state_conflict", cause="orchestrator_starting")]
+        rig.hub.orchestrator_views[MAIN] = connection()
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == []
+        assert await held(rig) == store.HELD
+        assert ("GET", f"/v1/device/sessions/{MAIN}/orchestrator") not in rig.hub.routed
 
     run(store_dsn, monkeypatch, body)
 
