@@ -83,6 +83,8 @@ outcome cannot be reached that way, section 2 says so.
   Note (2026-12-11, stage S1d): the owner's confirmation per session of SSH forwarding (decision 9) is a switch of
   the vault release that the hub decides at every use (rule E-76), not a `human.approval`, whose text the guest seals;
   the deviation and its reason are recorded in [ADR-101](101-agent-vault.md), stage S1d, "Decisions recorded here".
+  Note (2026-12-11, stage S2a): the owner's confirmation per message of `mail.send` (decision 8) is likewise not a
+  `human.approval` but a hold the hub decides at every use (section 8 below, "Deviations").
 
 ### 2. Capability map
 
@@ -97,7 +99,7 @@ that lists the row, or the question the row names); **no** – not possible, wit
 | 1d | Own hooks, own status line | no (as such) | Managed settings allow only the platform's hooks ([05-runner.md](../spec/05-runner.md) §4.2): an own hook would run code outside the sandbox. What a hook enforces becomes a personal rule or a platform gate; the status line is the platform's ([ADR-105](105-claude-code-view-as-task-default.md)). |
 | 1e | Permission mode "bypass" | no (in the session) / today (as outcome) | The bypass mode is disabled in the session (`disableBypassPermissionsMode`). The outcome - no question before an action - is the platform's default: the work VM allows everything, operations need no approval unless technically required ([E-11](../KONZEPT.md#e-11)). |
 | 2a | Two mailboxes, reading | today | Mailbox credentials released to the workgroup, read with `mail.find` ([ADR-099](099-mailboxes-read-by-the-platform.md)); the business mailbox in a DFX workgroup, the private one only in the private organization. Requires mailbox access by password (IMAP); a mailbox that allows only the provider's own sign-in needs stage S2. |
-| 2b | Mailboxes, drafting, sending, labels | change | New operations `mail.draft`, `mail.send`, `mail.label` on a released mailbox, executed by the central executor (stage S2, question 8). Today [ADR-098](098-working-modes.md) §5 keeps outside messages content-free and [ADR-640](640-business-agent.md) proposes only `report.mail`. |
+| 2b | Mailboxes, drafting, sending, labels | change (built: stage S2a, section 8) | New operations `mail.draft`, `mail.send`, `mail.label` on a released mailbox, executed by the central executor (stage S2, question 8). Before S2a [ADR-098](098-working-modes.md) §5 kept outside messages content-free (amended there for the owner's own mailboxes) and [ADR-640](640-business-agent.md) proposes only `report.mail`. |
 | 2c | Project-tracking service | change | Vault item of kind API key, used by the web-request tool of ADR-101 decision 2 (stage S1); a dedicated operation only if needed often. |
 | 2d | Telegram, sending | today (orchestrator channel) / change (as the owner) | The hosted orchestrator's conversation reaches the owner's linked chats ([ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md), [ADR-835](835-telegram-voice-messages-and-files.md)). Sending as the owner to other chats from any session: new operation `telegram.send` with the owner's credential from the vault (stage S2, question 8). |
 | 2e | Telegram, reading the owner's own chats | change | New read operation `telegram.find` with the owner's account credential from the vault, executed by the central executor like `mail.find` (stage S2). The orchestrator channel of ADR-706 reads only the chats linked to the owner's bot. |
@@ -276,6 +278,51 @@ Decided 2026-12-10: every recommendation below is accepted as written ("ja, star
 13. **Releases of personal capabilities** (E-72 point 1B applied to the bridge, personal vault items and messages as
     the owner). Recommendation: release them only to workgroups of the private organization where the owner is the only
     writer; in DFX workgroups only business items, never the bridge.
+
+### 8. Stage S2a: writing to a released mailbox (built 2026-12-11)
+
+Row 2b, decisions 8 and 13; Telegram is stage S2b, mailboxes with the provider's own sign-in stage S2c.
+
+- **Operations.** `mail.draft` (a plain-text draft in the drafts folder, IMAP `APPEND` with `\Draft`), `mail.send`
+  (SMTP over implicit TLS with the mailbox's sign-in, then a copy in the sent folder unless the record says the server
+  keeps one, `smtp_saves_sent`) and `mail.label` (flags and keywords of one mail of a `mail.find` answer, `UID STORE`,
+  and a move to inbox, spam, archive or trash, `UID MOVE`). Class `write`, no dedupe fields (a session gives `mail.send`
+  an `idempotency_key`, the harness rules say so), routed as credential types to the central executor (rule E-62) and
+  executed there by `agent_runner.mail.executors` like `mail.find`. Bounds: at most 50 addresses in `to`, `cc` and
+  `bcc` together, an address without display name, a subject of one line of at most 998 characters, a body of at most
+  65 536 characters, at most 10 flags per list (`tests/platform/fixed_limits.json`). **No attachments in S2a**:
+  `mail.find` answers no attachment, so there is no safe source of one, and the files of a session's workspace have no
+  path to the central executor; a later stage may add one.
+- **Credential record.** The `mailbox` body gains the optional `smtp_host`, `smtp_port` and `smtp_saves_sent`; without
+  an SMTP server a mailbox sends nothing (`upstream_error` with the remedy). The agent tool sets them (`mailbox add` /
+  `change`); the web client keeps them when it changes a mailbox.
+- **The hub decides each use (rule E-76, `agent_hub.mailboxes.writing`).** Before it acts the executing device asks
+  `POST /v1/device/mailboxes/{id}/use` with the session and the operation. The hub checks the session as for a vault
+  item (E-62), that the operation is a writing one of that session executed by the asking device, the release mirror
+  and the owner's access to the workgroup (`workgroup`), and decision 13 (`owner`): a mailbox is **personal** by
+  default - the owner's credential record, a personal connection under E-72 point 1B - and serves only the owner's own
+  tasks in a workgroup of the owner's private organization where the owner alone writes (the rule of a personal vault
+  item, `vault.store.owner_only`); the owner marks a **business** mailbox (`PUT /v1/mailboxes/{id}/write`,
+  `business`), which serves every task of a workgroup it is released to, as ADR-099 releases it. The device keeps its
+  zero-trust check of the sealed release (ADR-099 section 3).
+- **Confirmation per message (decision 8, E-11).** An optional setting per mailbox (`confirm`, off by default). With it
+  on, the hub holds every `mail.send` (`hub.mailbox_confirm`, `held_until` in its answer) for at most 15 minutes - the
+  hold of an operation that waits for the task owner's GitHub connection (KOR-25) -; the executor asks again every
+  5 seconds and sends nothing until the hub allows it. The owner lists the held sends with their recipients, subject
+  and body (`GET /v1/me/mailbox-confirmations`; the agent tool opens the message from the operation's sealed
+  parameters, `mailbox confirmations`) and confirms or declines one (`mailbox confirm`); declined is `declined`, not
+  decided in time `unconfirmed`. The session's call answers `pending` meanwhile, and the harness rules tell it to tell
+  the person and not to request it again.
+- **Audit without content.** `mail.write` (outbox: operation, owner, draft/send/label, number of recipients, outcome),
+  `mail.use` (the hub's decision, a held send once), `mail.settings` and `mail.confirm` - never an address, subject,
+  body, flag or folder.
+- **Deviations.** (1) Not `human.approval`: its question is sealed by the guest and answered into the session, so the
+  hub could neither tie the answer to the one operation nor hold the operation itself; the hold of the hub does that job
+  (the same reasoning as S1d's confirmation). (2) No in-app notification of a held send in S2a: the session tells the
+  person in its chat and the agent tool lists the held sends; a notification kind and the web's confirm control are the
+  next step of the web client. (3) The settings `business` and `confirm` are plaintext metadata the hub decides with (E-76),
+  like the release mirror; a hub that lies could mark a mailbox business, but only within the workgroups the sealed
+  release names, which the device checks.
 
 ## Consequences
 

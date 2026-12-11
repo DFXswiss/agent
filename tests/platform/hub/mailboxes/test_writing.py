@@ -1,0 +1,337 @@
+"""U-HUB-mailbox-writing (ADR-904 stage S2a, decisions 8 and 13; rule E-76; 03-api.md sections 4.8 and 6.1): the owner's
+settings of the writing operations on a mailbox, the hub's decision on each use by the device that executes a
+`mail.draft`, `mail.send` or `mail.label` (a personal mailbox only for the owner's own tasks where the owner alone
+writes, a business mailbox wherever it is released, a held send until the owner confirms it) and the owner's
+confirmation - audited without content."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_hub.central import store as central
+from agent_hub.crypto.ids import uuid7
+from agent_hub.mailboxes import writing
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.kept import history
+from tests.platform.hub.orgs.support import Actor
+
+KIND = "mailbox"
+
+
+def _mailbox(desk: Desk, owner: Actor, wgs: list[str]) -> str:
+    record = desk.record(owner, KIND, record_id=uuid7())
+    response = owner.browser.put(
+        f"/v1/mailboxes/{record['header']['id']}", json={"record": record, "expected_version": 0, "use": {"wgs": wgs}}
+    )
+    assert response.status_code == 200, response.text
+    return str(record["header"]["id"])
+
+
+def _write(actor: Actor, mailbox: str, *, business: bool = False, confirm: bool = False) -> httpx.Response:
+    return actor.browser.put(f"/v1/mailboxes/{mailbox}/write", json={"business": business, "confirm": confirm})
+
+
+def _task(desk: Desk, wg: str, owner: Actor) -> str:
+    task, now = uuid7(), desk.hub.clock()
+    desk.fleet.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT %s, org_id, id, %s, 'idle', %s, %s, %s FROM hub.wg WHERE id = %s",
+        task,
+        owner.id,
+        now,
+        now,
+        now,
+        wg,
+    )
+    return task
+
+
+def _session(desk: Desk, task: str, device: Actor, state: str = "working") -> str:
+    session, now = uuid7(), desk.hub.clock()
+    desk.fleet.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " SELECT %s, id, org_id, wg_id, owner_id, %s, 0, %s, %s FROM hub.task WHERE id = %s",
+        session,
+        device.id,
+        state,
+        now,
+        task,
+    )
+    return session
+
+
+def _operation(desk: Desk, session: str, kind: str, state: str = "executing", executor: Actor | None = None) -> str:
+    operation, now = uuid7(), desk.hub.clock()
+    desk.fleet.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at, decided_at, executor_id) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, %s, %s, %s,"
+        " %s, %s FROM hub.session WHERE id = %s",
+        operation,
+        kind,
+        state,
+        now,
+        now,
+        None if executor is None else executor.id,
+        session,
+    )
+    return operation
+
+
+def _use(desk: Desk, device: Actor, mailbox: str, session: str, operation: str) -> httpx.Response:
+    return desk.client(device).post(
+        f"/v1/device/mailboxes/{mailbox}/use", json={"session_id": session, "operation_id": operation}
+    )
+
+
+def _answer(response: httpx.Response) -> tuple[int, Any]:
+    return response.status_code, response.json()
+
+
+def _uses(desk: Desk) -> list[tuple[Any, ...]]:
+    return desk.world.rows(
+        "SELECT result, target_id, detail, task_id::text, session_id::text, device_id::text FROM hub.audit"
+        " WHERE action = 'mail.use' ORDER BY seq"
+    )
+
+
+def _refused(reason: str) -> tuple[int, Any]:
+    return 403, {"error": "forbidden", "detail": {"reason": reason}}
+
+
+NOW: tuple[int, Any] = (200, {"held_until": None})
+
+
+@dataclass(frozen=True)
+class _Own:
+    """The writer's private organization: its default workgroup, where the writer alone writes, and a device of it."""
+
+    wg: str
+    device: Actor
+
+
+def _own(desk: Desk) -> _Own:
+    draft = desk.world.private_org(desk.scene.writer)
+    return _Own(draft.default_wg, desk.fleet.org_device(draft))
+
+
+def test_the_owner_sets_the_writing_settings_of_an_own_mailbox(desk: Desk) -> None:
+    writer, reader, wg = desk.scene.writer, desk.scene.reader, desk.scene.wg
+    mailbox = _mailbox(desk, writer, [wg])
+    listed = writer.browser.get("/v1/me/mailboxes").json()["mailboxes"]
+    assert listed[0]["write"] == {"business": False, "confirm": False}  # no row: both off (E-11)
+    assert _answer(_write(writer, mailbox, business=True, confirm=True)) == (
+        200,
+        {"write": {"business": True, "confirm": True}},
+    )
+    assert _answer(_write(writer, mailbox, business=True, confirm=True))[0] == 200  # a repeat changes nothing
+    assert _answer(_write(writer, mailbox, confirm=True)) == (200, {"write": {"business": False, "confirm": True}})
+    assert writer.browser.get("/v1/me/mailboxes").json()["mailboxes"][0]["write"] == {
+        "business": False,
+        "confirm": True,
+    }
+    assert [row[5] for row in desk.audit("mail.settings")] == [
+        {"business": True, "confirm": True},
+        {"business": False, "confirm": True},
+    ]
+    assert desk.audit("mail.settings")[0][3:5] == ("credential", mailbox)
+    # another person's mailbox does not exist for them; a malformed ID neither
+    assert _answer(_write(reader, mailbox)) == (404, {"error": "not_found"})
+    assert _answer(_write(writer, "not-a-uuid")) == (404, {"error": "not_found"})
+    bad = writer.browser.put(
+        f"/v1/mailboxes/{mailbox}/write", json={"business": "yes", "confirm": False}, extensions={"contract": False}
+    )
+    assert bad.status_code == 400
+    # rule E-66: the replaced settings are kept in row_history, selected by the mailbox's owner
+    [(op, key, old, kind, sel)] = history(desk.hub.pool, "mailbox_write", "update")
+    assert (op, key, old["business"], kind, sel) == ("update", {"credential_id": mailbox}, True, "user", writer.id)
+
+
+def test_a_personal_mailbox_writes_only_for_its_owners_tasks_where_the_owner_alone_writes(desk: Desk) -> None:
+    """ADR-904 decision 13, E-72 point 1B: a personal mailbox (the default) serves only its owner's own tasks in a
+    workgroup of the owner's private organization in which the owner is the only writer."""
+    scene = desk.scene
+    writer, reader = scene.writer, scene.reader
+    own = _own(desk)
+    mailbox = _mailbox(desk, writer, [own.wg, scene.wg])
+    session = _session(desk, _task(desk, own.wg, writer), own.device)
+    for kind in ("mail.draft", "mail.send", "mail.label"):
+        assert _answer(_use(desk, own.device, mailbox, session, _operation(desk, session, kind))) == NOW
+    # a task of another person in the same workgroup: never with the owner's personal mailbox
+    theirs = _session(desk, _task(desk, own.wg, reader), own.device)
+    assert _answer(_use(desk, own.device, mailbox, theirs, _operation(desk, theirs, "mail.send"))) == _refused("owner")
+    # the owner's own task in a team organization's workgroup: refused as well
+    team = _session(desk, _task(desk, scene.wg, writer), scene.device)
+    send = _operation(desk, team, "mail.send")
+    assert _answer(_use(desk, scene.device, mailbox, team, send)) == _refused("owner")
+    # marked business, the mailbox serves every task of a workgroup it is released to (ADR-099 section 3)
+    assert _write(writer, mailbox, business=True).status_code == 200
+    assert _answer(_use(desk, scene.device, mailbox, team, send)) == NOW
+    assert _answer(_use(desk, own.device, mailbox, theirs, _operation(desk, theirs, "mail.label"))) == NOW
+    # a workgroup the mailbox is not released to is refused, business or not
+    other = desk.world.private_org(reader)
+    device = desk.fleet.org_device(other)
+    elsewhere = _session(desk, _task(desk, other.default_wg, reader), device)
+    refused = _use(desk, device, mailbox, elsewhere, _operation(desk, elsewhere, "mail.draft"))
+    assert _answer(refused) == _refused("workgroup")
+    rows = _uses(desk)
+    assert [(row[0], row[2].get("action"), row[2].get("reason")) for row in rows] == [
+        ("ok", "draft", None),
+        ("ok", "send", None),
+        ("ok", "label", None),
+        ("denied", "send", "owner"),
+        ("denied", "send", "owner"),
+        ("ok", "send", None),
+        ("ok", "label", None),
+        ("denied", "draft", "workgroup"),
+    ]
+    assert rows[0][1] == mailbox
+    assert rows[0][3:5] == (
+        desk.world.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0],
+        session,
+    )
+    assert rows[0][5] == own.device.id
+    assert all(set(row[2]) <= {"operation_id", "action", "reason", "held"} for row in rows)  # never content
+
+
+def test_a_use_names_a_writing_operation_of_the_session_the_device_executes(desk: Desk) -> None:
+    """`404 not_found` for anything else: another type, an operation that is not open, another session's, one another
+    device executes, an unknown mailbox; a device that may not ask for the session is `403`; none is audited."""
+    writer, other_device = desk.scene.writer, desk.scene.other_device
+    own = _own(desk)
+    mailbox = _mailbox(desk, writer, [own.wg])
+    task = _task(desk, own.wg, writer)
+    session, second = _session(desk, task, own.device), _session(desk, task, own.device)
+    not_found = (404, {"error": "not_found"})
+    assert _answer(_use(desk, own.device, mailbox, session, _operation(desk, session, "mail.find"))) == not_found
+    for state in ("received", "succeeded", "failed"):
+        operation = _operation(desk, session, "mail.send", state)
+        assert _answer(_use(desk, own.device, mailbox, session, operation)) == not_found
+    assert _answer(_use(desk, own.device, mailbox, session, _operation(desk, second, "mail.send"))) == not_found
+    assert _answer(_use(desk, own.device, mailbox, session, uuid7())) == not_found
+    routed = _operation(desk, session, "mail.send", executor=other_device)
+    assert _answer(_use(desk, own.device, mailbox, session, routed)) == not_found
+    assert _answer(_use(desk, own.device, uuid7(), session, _operation(desk, session, "mail.send"))) == not_found
+    ended = _session(desk, task, own.device, "stopped")
+    assert _answer(_use(desk, own.device, mailbox, ended, _operation(desk, ended, "mail.send"))) == not_found
+    foreign = _use(desk, desk.stranger_device(), mailbox, session, _operation(desk, session, "mail.send"))
+    assert _answer(foreign) == (403, {"error": "forbidden"})
+    assert _uses(desk) == []
+
+
+def test_a_session_on_a_platform_device_writes_only_through_the_central_executor(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule E-62: for a session on a platform device only the central executor the hub routed the operation to may
+    write, never the runner device the session runs on (`vault.store.session`)."""
+    scene = desk.scene
+    writer, device, other = scene.writer, scene.device, scene.other_device
+    mailbox = _mailbox(desk, writer, [scene.wg])
+    assert _write(writer, mailbox, business=True).status_code == 200
+    session = _session(desk, _task(desk, scene.wg, writer), other)
+    desk.fleet.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", other.id)
+    monkeypatch.setattr(central, "is_executor", lambda _connection, found, _root: str(found) == device.id)
+    routed = _operation(desk, session, "mail.send", executor=device)
+    assert _answer(_use(desk, other, mailbox, session, routed)) == (403, {"error": "forbidden"})
+    assert _answer(_use(desk, device, mailbox, session, routed)) == NOW
+    # an operation the hub did not route to the executor is not the executor's to run
+    assert _answer(_use(desk, device, mailbox, session, _operation(desk, session, "mail.send"))) == (
+        404,
+        {"error": "not_found"},
+    )
+
+
+def test_a_send_waits_for_the_owners_confirmation_when_the_owner_asks_for_it(desk: Desk) -> None:
+    """ADR-904 decision 8: with `confirm` on, the hub holds every `mail.send` until the owner confirms it (at most
+    `CONFIRM_SECONDS`); a declined or unconfirmed one is refused; drafts and labels are not held."""
+    writer, reader = desk.scene.writer, desk.scene.reader
+    own = _own(desk)
+    mailbox = _mailbox(desk, writer, [own.wg])
+    assert _write(writer, mailbox, confirm=True).status_code == 200
+    session = _session(desk, _task(desk, own.wg, writer), own.device)
+    assert _answer(_use(desk, own.device, mailbox, session, _operation(desk, session, "mail.draft"))) == NOW
+    first = _operation(desk, session, "mail.send")
+    held = _use(desk, own.device, mailbox, session, first)
+    until = held.json()["held_until"]
+    assert held.status_code == 200
+    assert until is not None
+    assert _answer(_use(desk, own.device, mailbox, session, first)) == (200, {"held_until": until})
+    listed = writer.browser.get("/v1/me/mailbox-confirmations").json()["confirmations"]
+    assert [(item["operation_id"], item["mailbox_id"], item["session_id"], item["allow"]) for item in listed] == [
+        (first, mailbox, session, None)
+    ]
+    assert listed[0]["until"] == until
+    assert listed[0]["wg_id"] == own.wg
+    assert listed[0]["decided_at"] is None
+    assert writing.CONFIRM_SECONDS == 900
+    assert reader.browser.get("/v1/me/mailbox-confirmations").json() == {"confirmations": []}
+    path = f"/v1/mailboxes/{mailbox}/confirmations/{first}"
+    assert _answer(reader.browser.put(path, json={"allow": True})) == (404, {"error": "not_found"})
+    assert (
+        _answer(writer.browser.put(f"/v1/mailboxes/{mailbox}/confirmations/{uuid7()}", json={"allow": True}))[0] == 404
+    )
+    confirmed = writer.browser.put(path, json={"allow": True})
+    assert confirmed.status_code == 200
+    assert confirmed.json()["confirmation"]["allow"] is True
+    assert writer.browser.put(path, json={"allow": True}).json() == confirmed.json()  # the same decision again
+    assert _answer(writer.browser.put(path, json={"allow": False})) == (
+        409,
+        {"error": "conflict", "detail": {"reason": "decided"}},
+    )
+    assert _answer(_use(desk, own.device, mailbox, session, first)) == NOW
+    assert writer.browser.get("/v1/me/mailbox-confirmations").json() == {"confirmations": []}
+    # declined: refused, nothing is sent
+    second = _operation(desk, session, "mail.send")
+    assert _use(desk, own.device, mailbox, session, second).json()["held_until"] is not None
+    assert (
+        writer.browser.put(f"/v1/mailboxes/{mailbox}/confirmations/{second}", json={"allow": False}).status_code == 200
+    )
+    assert _answer(_use(desk, own.device, mailbox, session, second)) == _refused("declined")
+    # not decided in time: refused, and too late to confirm
+    third = _operation(desk, session, "mail.send")
+    assert _use(desk, own.device, mailbox, session, third).json()["held_until"] is not None
+    desk.hub.clock.advance(writing.CONFIRM_SECONDS)
+    assert writer.browser.get("/v1/me/mailbox-confirmations").json() == {"confirmations": []}
+    assert _answer(writer.browser.put(f"/v1/mailboxes/{mailbox}/confirmations/{third}", json={"allow": True})) == (
+        409,
+        {"error": "conflict", "detail": {"reason": "expired"}},
+    )
+    assert _answer(_use(desk, own.device, mailbox, session, third)) == _refused("unconfirmed")
+    rows = [(row[0], row[2]) for row in _uses(desk)]
+    assert rows == [
+        ("ok", {"operation_id": rows[0][1]["operation_id"], "action": "draft"}),
+        ("ok", {"operation_id": first, "action": "send", "held": True}),
+        ("ok", {"operation_id": first, "action": "send"}),
+        ("ok", {"operation_id": second, "action": "send", "held": True}),
+        ("denied", {"operation_id": second, "action": "send", "reason": "declined"}),
+        ("ok", {"operation_id": third, "action": "send", "held": True}),
+        ("denied", {"operation_id": third, "action": "send", "reason": "unconfirmed"}),
+    ]
+    confirms = desk.audit("mail.confirm")
+    assert [row[5] for row in confirms] == [
+        {"operation_id": first, "allow": True},
+        {"operation_id": second, "allow": False},
+    ]
+    assert (confirms[0][0], str(confirms[0][1])) == ("user", writer.id)
+    # rule E-66: a decided confirmation keeps its waiting state in row_history
+    kept = history(desk.hub.pool, "mailbox_confirm", "update")
+    assert [row[1] for row in kept] == [{"operation_id": first}, {"operation_id": second}]
+
+
+def test_the_held_sends_are_listed_newest_first_and_bounded(desk: Desk) -> None:
+    writer = desk.scene.writer
+    own = _own(desk)
+    mailbox = _mailbox(desk, writer, [own.wg])
+    assert _write(writer, mailbox, confirm=True).status_code == 200
+    session = _session(desk, _task(desk, own.wg, writer), own.device)
+    sends = []
+    for _ in range(3):
+        sends.append(_operation(desk, session, "mail.send"))
+        assert _use(desk, own.device, mailbox, session, sends[-1]).status_code == 200
+        desk.hub.clock.advance(1)
+    listed = writer.browser.get("/v1/me/mailbox-confirmations").json()["confirmations"]
+    assert [item["operation_id"] for item in listed] == sends[::-1]
+    assert writing.MAX_CONFIRMATIONS == 100

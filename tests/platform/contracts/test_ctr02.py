@@ -925,6 +925,10 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-904 stage S2a: writing to a mailbox released to the workgroup, no dedupe (mail.send: an idempotency key)
+    "mail.draft": ("mailbox to cc bcc subject body", "mailbox message_id drafted", "", None),
+    "mail.send": ("mailbox to cc bcc subject body", "mailbox message_id recipients refused sent_copy", "", None),
+    "mail.label": ("mailbox id add remove move", "mailbox id moved_to", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

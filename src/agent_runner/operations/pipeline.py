@@ -82,8 +82,9 @@
    once; an executor that raises anything else is `upstream_error` (`github.app.NotInstalled`: `repo_not_accessible`
    with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
-   twice. A type of `INTERRUPTED_ACTIONS` (its request may have changed an outside service, ADR-524 section 6) ends
-   `timeout` without a retry and says to check that service first. A planned restart avoids that with a drain
+   twice. A type of `INTERRUPTED_ACTIONS` (its request may have changed an outside service, ADR-524 section 6) or of
+   `INTERRUPTED_TEXTS` (`mail.send`, ADR-904 stage S2a) ends `timeout` without a retry and says to check that service
+   first. A planned restart avoids that with a drain
    (`drain.py`): while its marker holds, no executor starts - checked in the transaction that would set `executing` -,
    an accepted operation stays `accepted` until the release ends the drain (`drain_held` in the log, once per
    operation).
@@ -181,9 +182,11 @@ from agent_runner.vm import records as vm_records
 def _interrupted(op_type: str) -> OperationFailed:
     """The failure of an operation found `executing` after the daemon stopped (module docstring, step 4)."""
     action = INTERRUPTED_ACTIONS.get(op_type)
-    if action is None:
-        return OperationFailed("timeout", retryable=True)
-    return OperationFailed("timeout", message=INTERRUPTED.format(action=action))
+    if action is not None:
+        return OperationFailed("timeout", message=INTERRUPTED.format(action=action))
+    if op_type in INTERRUPTED_TEXTS:
+        return OperationFailed("timeout", message=INTERRUPTED_TEXTS[op_type])
+    return OperationFailed("timeout", retryable=True)
 
 
 def _connection_of(op: Operation) -> dict[str, str]:
@@ -207,6 +210,12 @@ INTERRUPTED = (
     "The runner stopped while this operation ran; Cloudflare may have carried out the request to {action}. Check the"
     " project's deployments before you {action} again."
 )
+INTERRUPTED_TEXTS = {
+    "mail.send": "The runner stopped while this operation ran; the mail may have been sent. Check the mailbox's sent"
+    " folder (mail.find) before you send it again.",
+}
+"""Further types whose executor may have changed an outside service (ADR-904 stage S2a: a mail sent twice), each with
+its own sentence: found `executing`, they end `timeout` without a retry like `INTERRUPTED_ACTIONS`."""
 MCP_WAIT_S = 20.0
 PENDING_AFTER_S = 19.0
 EXPIRY_S = 600.0

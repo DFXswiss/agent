@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/mailbox-confirmation-put.request.json",
+  "title": "PUT /v1/mailboxes/{id}/confirmations/{operation} request",
+  "description": "The owner of the mailbox confirms (allow true) or declines (allow false) one held mail.send (ADR-904 decision 8); a repeat of the same decision changes nothing, another decision of a decided one or one that ran out is 409 conflict (reason decided or expired). Audited as mail.confirm.",
+  "type": "object",
+  "properties": {
+    "allow": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "allow"
+  ],
+  "additionalProperties": false
+}

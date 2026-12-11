@@ -1220,6 +1220,8 @@ covers that.
 | `src/agent_runner/mail/executors.py` | CR-42 |
 | `src/agent_runner/mail/mailboxes.py` | CR-40, CR-41 |
 | `src/agent_runner/mail/reader.py` | CR-42 |
+| `src/agent_runner/mail/rules.py` | none - the rules between the fields of the writing mail operations (format, bound: at most 50 recipients, the schema's own bound) |
+| `src/agent_runner/mail/writer.py` | none - carries out `mail.draft`, `mail.send` and `mail.label` of the central executor after the hub decided the use (`mail.use`, rule E-76: `mailboxes.use`); the folder by its special-use flag, else its usual name, reads the mailbox, which only the executing side may (content the hub must not read, E-76); `TIMEOUT_SECONDS` transport |
 | `src/agent_runner/metrics/__init__.py` | none - empty file |
 | `src/agent_runner/metrics/counters.py` | CT-37 |
 | `src/agent_runner/metrics/cpu.py` | none - measures the CPU of every VM and reports it (physics, format) |

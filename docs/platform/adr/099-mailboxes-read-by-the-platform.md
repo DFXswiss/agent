@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-26)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `mail.find` is executed by the central executor, not by the runner on a platform device (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
+Extended by [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) stage S2a (2026-12-11, decisions 8 and 13): a released mailbox is also written with `mail.draft`, `mail.send` and `mail.label` through the same path - operation catalogue, class `write`, central executor, credential record (with the optional `smtp_host`, `smtp_port`, `smtp_saves_sent`), release to the workgroup and audit (`mail.write`, `mail.use`) - and the hub decides each use (rule E-76): a personal mailbox only in the owner's own tasks where the owner alone writes, a business one wherever it is released, a send held for the owner's confirmation where the owner asks for it. §1's rule "read only" holds for `mail.find`.
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no

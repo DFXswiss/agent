@@ -72,7 +72,29 @@ function refuse(code: string): never {
 const PRINTABLE_RE = /^[!-~]{1,4096}$/;
 const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
 const IMAP_USER_RE = /^[ -~]{1,256}$/;
-const MAILBOX_KEYS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email', 'name', 'purpose', 'use'];
+const MAILBOX_KEYS = [
+  'imap_host',
+  'imap_port',
+  'imap_user',
+  'imap_password',
+  'email',
+  'name',
+  'purpose',
+  'use',
+  // ADR-904 stage S2a: the SMTP server of mail.send (set with the agent tool; a change in the web keeps them)
+  'smtp_host',
+  'smtp_port',
+  'smtp_saves_sent',
+];
+
+const isPort = (value: unknown): boolean =>
+  Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 65535;
+
+/** The optional SMTP fields of a mailbox body (ADR-904 stage S2a): each absent or of its form. */
+const smtpValid = (value: Record<string, unknown>): boolean =>
+  (value.smtp_host === undefined || (typeof value.smtp_host === 'string' && HOST_RE.test(value.smtp_host))) &&
+  (value.smtp_port === undefined || isPort(value.smtp_port)) &&
+  (value.smtp_saves_sent === undefined || typeof value.smtp_saves_sent === 'boolean');
 
 const keysAre = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
   Object.keys(value).sort().join(',') === [...keys].sort().join(',');
@@ -94,6 +116,10 @@ export interface MailboxBody {
   readonly name?: string;
   readonly purpose?: string;
   readonly use?: { readonly wgs: readonly string[] };
+  /** ADR-904 stage S2a: optional, the SMTP server of `mail.send`. */
+  readonly smtp_host?: string;
+  readonly smtp_port?: number;
+  readonly smtp_saves_sent?: boolean;
 }
 
 /** `setup_token`: a long-lived token of `claude setup-token`; `login_token`: the access token of the local Claude Code
@@ -136,9 +162,8 @@ export const isMailboxBody = (value: unknown): value is MailboxBody =>
   Object.keys(value).every((key) => MAILBOX_KEYS.includes(key)) &&
   typeof value.imap_host === 'string' &&
   HOST_RE.test(value.imap_host) &&
-  Number.isSafeInteger(value.imap_port) &&
-  (value.imap_port as number) >= 1 &&
-  (value.imap_port as number) <= 65535 &&
+  isPort(value.imap_port) &&
+  smtpValid(value) &&
   typeof value.imap_user === 'string' &&
   IMAP_USER_RE.test(value.imap_user) &&
   typeof value.imap_password === 'string' &&

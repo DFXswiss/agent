@@ -7,8 +7,13 @@ name. A delivered message lands in the spam folder when the caller names it, whe
 ``X-Spam-Flag: YES`` (as a spam filter would add) or when its envelope sender is listed in the store's junk senders;
 otherwise in ``INBOX``.
 
-Messages are only ever appended: sequence numbers and UIDs are stable for the life of a folder. Users are compared
-without case. All methods are thread-safe.
+With `special_folders` an account also has the RFC 6154 special-use folders `Drafts`, `Sent`, `Archive` and `Trash`
+(each with its flag), where the writing operations of ADR-904 stage S2a store and move mail; `special_names_only` keeps
+those folders but leaves their flags out (clients then find them by name).
+
+Messages are appended (SMTP, the control route, IMAP `APPEND`) and leave a folder only by IMAP `MOVE`
+(`Folder.take`): UIDs are never reused, and a client that has the folder selected gets `EXPUNGE` responses for its own
+moves. Users are compared without case. All methods are thread-safe.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ INBOX = "INBOX"
 DEFAULT_JUNK = "Junk"
 JUNK_ATTRIBUTE = "\\Junk"
 SEEN = "\\Seen"
+SPECIAL_FOLDERS = (("Drafts", "\\Drafts"), ("Sent", "\\Sent"), ("Archive", "\\Archive"), ("Trash", "\\Trash"))
 SPAM_HEADER = "X-Spam-Flag"
 
 
@@ -75,11 +81,19 @@ class Folder:
     messages: list[StoredMessage] = field(default_factory=list)
     uidnext: int = 1
 
-    def append(self, raw: bytes, when: float, sender: str, recipients: tuple[str, ...]) -> StoredMessage:
-        message = StoredMessage(self.uidnext, raw, when, sender, recipients)
+    def append(
+        self, raw: bytes, when: float, sender: str, recipients: tuple[str, ...], flags: set[str] | None = None
+    ) -> StoredMessage:
+        message = StoredMessage(self.uidnext, raw, when, sender, recipients, set(flags or ()))
         self.uidnext += 1
         self.messages.append(message)
         return message
+
+    def take(self, message: StoredMessage) -> int:
+        """Remove `message` (an IMAP `MOVE`); its sequence number before the removal."""
+        number = self.messages.index(message) + 1
+        del self.messages[number - 1]
+        return number
 
 
 @dataclass
@@ -105,12 +119,18 @@ def _clean(value: Any, what: str) -> str:
     return value
 
 
-ACCOUNT_OPTIONS = (("junk_name", str), ("junk_attribute", bool), ("delimiter", str))
+ACCOUNT_OPTIONS = (
+    ("junk_name", str),
+    ("junk_attribute", bool),
+    ("delimiter", str),
+    ("special_folders", bool),
+    ("special_names_only", bool),
+)
 
 
 def parse_account(data: Any) -> tuple[str, str, dict[str, Any]]:
     """User, password and options of an account given as JSON (``{"user", "password", "junk_name"?,
-    "junk_attribute"?, "delimiter"?}``); StoreError for anything else."""
+    "junk_attribute"?, "delimiter"?, "special_folders"?, "special_names_only"?}``); StoreError for anything else."""
     if not isinstance(data, dict):
         raise StoreError("an account must be an object")
     unknown = set(data) - {"user", "password"} - {key for key, _ in ACCOUNT_OPTIONS}
@@ -146,8 +166,11 @@ class MailStore:
         junk_name: str = DEFAULT_JUNK,
         junk_attribute: bool = True,
         delimiter: str = "/",
+        special_folders: bool = False,
+        special_names_only: bool = False,
     ) -> Account:
-        """Create (or replace) the account `user` with an empty INBOX and spam folder."""
+        """Create (or replace) the account `user` with an empty INBOX and spam folder, and with `special_folders` the
+        special-use folders (module docstring)."""
         _clean(user, "user")
         _clean(password, "password")
         _clean(junk_name, "spam folder name")
@@ -160,7 +183,11 @@ class MailStore:
             inbox = Folder(INBOX, ("\\HasNoChildren",), self._uidvalidity)
             attributes = ("\\HasNoChildren", JUNK_ATTRIBUTE) if junk_attribute else ("\\HasNoChildren",)
             junk = Folder(junk_name, attributes, self._uidvalidity)
-            account = Account(user, password, delimiter, {INBOX: inbox, junk_name: junk}, junk_name)
+            folders = {INBOX: inbox, junk_name: junk}
+            for name, flag in SPECIAL_FOLDERS if special_folders else ():
+                kept = ("\\HasNoChildren",) if special_names_only else ("\\HasNoChildren", flag)
+                folders[name] = Folder(name, kept, self._uidvalidity)
+            account = Account(user, password, delimiter, folders, junk_name)
             self._accounts[user.lower()] = account
             return account
 

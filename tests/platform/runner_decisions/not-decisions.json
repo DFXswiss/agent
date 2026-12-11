@@ -250,6 +250,9 @@
       "START_TIMEOUT": "transport",
       "STOP_TIMEOUT": "transport"
     },
+    "agent_runner.mail.executors": {
+      "CONFIRM_POLL_SECONDS": "transport"
+    },
     "agent_runner.mail.reader": {
       "TIMEOUT_SECONDS": "transport"
     },

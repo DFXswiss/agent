@@ -1767,6 +1767,12 @@
   },
   "src/agent_runner/telegram/receipts.py": {
    "MARKED_MAX": "answer"
+  },
+  "src/agent_hub/mailboxes/writing.py": {
+   "MAX_CONFIRMATIONS": "answer"
+  },
+  "src/agent_runner/mail/rules.py": {
+   "MAX_RECIPIENTS": "answer"
   }
  },
  "slices": {
@@ -2675,7 +2681,8 @@
   },
   "contracts/credentials/mailbox.json": {
    "/properties/imap_port/maximum": "integer",
-   "/properties/use/properties/wgs/maxItems": "answer"
+   "/properties/use/properties/wgs/maxItems": "answer",
+   "/properties/smtp_port/maximum": "integer"
   },
   "contracts/credentials/telegram_bot.json": {
    "/properties/accounts/maxItems": "open"
@@ -2966,7 +2973,12 @@
    "/$defs/workvm_need/properties/cpus/maximum": "integer",
    "/$defs/workvm_need/properties/disk_gib/anyOf/0/maximum": "integer",
    "/$defs/workvm_need/properties/memory_mib/maximum": "integer",
-   "/$defs/workvm_need/properties/sources/maxItems": "answer"
+   "/$defs/workvm_need/properties/sources/maxItems": "answer",
+   "/$defs/mail_flags/maxItems": "answer",
+   "/$defs/mail_recipients/maxItems": "answer",
+   "/$defs/params_mail_send/properties/to/maxItems": "answer",
+   "/$defs/result_mail_send/properties/recipients/maximum": "answer",
+   "/$defs/result_mail_send/properties/refused/maximum": "answer"
   },
   "contracts/outbox/objects.json": {
    "/$defs/body_access_observation/oneOf/1/properties/retry_after/maximum": "time",
@@ -3003,7 +3015,8 @@
    "/$defs/quota_window/properties/used_percent/maximum": "integer",
    "/$defs/vm_queue/properties/entries/maxItems": "answer",
    "/$defs/vm_queue_entry/properties/cpus/anyOf/0/maximum": "integer",
-   "/$defs/body_audit/oneOf/38/properties/detail/properties/hosts/maximum": "answer"
+   "/$defs/body_audit/oneOf/38/properties/detail/properties/hosts/maximum": "answer",
+   "/$defs/body_audit/oneOf/39/properties/detail/properties/recipients/maximum": "answer"
   },
   "contracts/requests/claude.login.request.json": {
    "/oneOf/0/properties/account/properties/consents/maxItems": "answer",
@@ -3027,7 +3040,8 @@
   },
   "contracts/requests/mailbox.check.request.json": {
    "/$defs/mailbox/properties/imap_port/maximum": "integer",
-   "/$defs/mailbox/properties/use/properties/wgs/maxItems": "answer"
+   "/$defs/mailbox/properties/use/properties/wgs/maxItems": "answer",
+   "/$defs/mailbox/properties/smtp_port/maximum": "integer"
   },
   "contracts/requests/objects.json": {
    "/$defs/github_body/properties/scopes/maxItems": "answer",
@@ -3152,6 +3166,12 @@
   },
   "contracts/api/device-loki-claim.request.json": {
    "/properties/position/maximum": "integer"
+  },
+  "contracts/api/mailbox-confirmations-list.response.json": {
+   "/properties/confirmations/maxItems": "answer"
+  },
+  "contracts/audit/mail.write.json": {
+   "/properties/recipients/maximum": "answer"
   }
  }
 }

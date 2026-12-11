@@ -652,6 +652,27 @@ class Estate:
                 "INSERT INTO hub.mailbox_use (credential_id, owner_id, wgs, set_at) VALUES (%s, %s, %s, %s)",
                 (self.mailbox, writer.id, Jsonb([org]), now),
             ),
+            # its writing settings and a send held for the writer's confirmation (ADR-904 stage S2a)
+            (
+                "INSERT INTO hub.mailbox_write (credential_id, owner_id, business, confirm, set_at)"
+                " VALUES (%s, %s, false, true, %s)",
+                (self.mailbox, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.mailbox_confirm (operation_id, credential_id, owner_id, org_id, wg_id, task_id,"
+                " session_id, asked_at, until) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    operation,
+                    self.mailbox,
+                    writer.id,
+                    org,
+                    wg,
+                    self.task,
+                    self.session,
+                    now,
+                    now + timedelta(minutes=15),
+                ),
+            ),
             # an item of the writer's personal vault collection, released to the default workgroup (ADR-904 S1a)
             (
                 "INSERT INTO hub.vault_item (id, scope, scope_id, org_id, kind, version, epoch, header_text, ct, sig,"

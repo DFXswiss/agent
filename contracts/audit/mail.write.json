@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/mail.write.json",
+  "title": "audit detail mail.write",
+  "description": "detail of audit rows with action mail.write: a session drafted, sent or labelled mail in a mailbox with the operation mail.draft, mail.send or mail.label (ADR-904 stage S2a); the mailbox is target_id (target_kind credential). The operation, the mailbox's owner, which of the three it was, the number of recipients (0 for mail.label) and the outcome - never an address, the subject, the body, a flag or a folder name. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "owner_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "send",
+        "label"
+      ]
+    },
+    "recipients": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "result": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "rights_denied",
+        "not_found",
+        "upstream_error",
+        "timeout",
+        "hub_unreachable"
+      ]
+    }
+  },
+  "required": [
+    "operation_id",
+    "owner_id",
+    "action",
+    "recipients",
+    "result"
+  ],
+  "additionalProperties": false
+}

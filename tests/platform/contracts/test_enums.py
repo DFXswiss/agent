@@ -151,6 +151,7 @@ SPEC_OUTBOX_AUDIT = (
     " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
+    " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -306,6 +307,9 @@ seeing, the web request."""
 ADR904_S1C_AUDIT = "vault.vm"
 """ADR-904 stage S1c (contracts/changes/ADR-904.md): the owner's release of a vault item into the VMs of a task."""
 ADR904_S1D_AUDIT = "vault.confirm vault.ssh"
+ADR904_S2A_AUDIT = "mail.write mail.settings mail.use mail.confirm"
+"""ADR-904 stage S2a (contracts/changes/ADR-904.md): drafting, sending and labelling mail in a released mailbox, the
+owner's settings of it, the hub's decision on each use and the owner's confirmation of a held send."""
 """ADR-904 stage S1d (contracts/changes/ADR-904.md): the owner's confirmation of a session for SSH forwarding and the
 forwarding of an SSH key into a work VM job."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"

@@ -3504,6 +3504,23 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - Many `mail.find` run at once, each in its own thread and connection (bounded by the runner's worker threads); no
   VM, slot or queue.
 
+`mail.draft`, `mail.send`, `mail.label` (ADR-904 stage S2a; `agent_runner.mail.executors`, `writer`):
+- **Which mailbox**: as `mail.find`. **The hub decides** (rule E-76): before anything is opened towards the mailbox
+  the device asks `POST /v1/device/mailboxes/{id}/use` with the session and the operation (`mailboxes.use`); a
+  refusal ends the operation `rights_denied` (with the reason's sentence), `not_found` or `hub_unreachable`
+  (retryable); an answer without a decision is `upstream_error` (never a default of the device); while the answer
+  names `held_until` the device asks again every `CONFIRM_POLL_SECONDS` (5 s) and does nothing else.
+- **Mechanics** (`writer`, in a thread): implicit TLS with the device's trust store, 30 s per command; the folder by its
+  RFC 6154 flag, else its usual name; `APPEND` of a draft with `\Draft \Seen`; SMTP sign-in with the IMAP user and
+  password, then the copy in the sent folder unless `smtp_saves_sent` (a lost copy is `sent_copy: false`, no failure);
+  `UID STORE` and `UID MOVE` (a server without `MOVE` is `upstream_error`, nothing is copied).
+- **Failures**: `not_found` (no such folder or mail), `upstream_error` (sign-in or command refused, the SMTP server
+  refused every recipient, no SMTP server in the record, TLS), `timeout` - retryable only for `mail.label`; a draft or
+  a send whose server stopped answering is not retried and says what to check, and a `mail.send` found `executing`
+  after a restart ends `timeout` without a retry (`pipeline.INTERRUPTED_TEXTS`).
+- **Audit**: the outbox item `audit` `mail.write` (target the mailbox) with `{operation_id, owner_id, action,
+  recipients, result}` for every outcome after the mailbox was chosen - never an address, subject, body, flag or folder.
+
 ### 12.3 `dfx.debug`: the DFX debug endpoint (DBG-01, ADR-110)
 
 `dfx.debug` (`agent_runner.dfxdebug`), read only:

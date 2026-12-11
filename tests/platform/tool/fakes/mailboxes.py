@@ -8,7 +8,9 @@ Installed by the tests of this area (`install`), not by `HubFake.start`:
 - `PUT /v1/mailboxes/{id}`: an own or a new record signed by the caller under the current `CK` epoch (`409
   epoch_stale`), at the stored version (`409 version_conflict`); `use` replaces the mirror, without it the mirror
   stays;
-- `DELETE /v1/mailboxes/{id}`: an own record, else `404`.
+- `DELETE /v1/mailboxes/{id}`: an own record, else `404`;
+- ADR-904 stage S2a: `PUT /v1/mailboxes/{id}/write`, `GET /v1/me/mailbox-confirmations` and `PUT
+  /v1/mailboxes/{id}/confirmations/{operation}` over `writes` and `held`; the list names `write` once it is set.
 """
 
 from __future__ import annotations
@@ -36,6 +38,11 @@ class Mailboxes:
     refuse_delete: bool = False
     refuse_put: bool = False
     """Every PUT is answered `403 forbidden`."""
+    writes: dict[str, Json] = field(default_factory=dict)
+    """ADR-904 stage S2a: the writing settings by mailbox (`PUT /v1/mailboxes/{id}/write`)."""
+    held: list[Json] = field(default_factory=list)
+    """ADR-904 decision 8: the held sends (`mailbox_confirmation` objects); `GET /v1/me/mailbox-confirmations` answers
+    the caller's undecided ones, `PUT /v1/mailboxes/{id}/confirmations/{operation}` decides one."""
 
 
 def state_of(hub: HubFake) -> Mailboxes:
@@ -56,7 +63,7 @@ def add(hub: HubFake, owner: str, record: Json, use: list[str] | None = None) ->
     return record_id
 
 
-def install(hub: HubFake) -> None:
+def install(hub: HubFake) -> None:  # noqa: PLR0915
     found = state_of(hub)
 
     def own(user: str, record_id: str) -> Json | None:
@@ -76,6 +83,7 @@ def install(hub: HubFake) -> None:
                 "created_at": now_ms_text(),
                 "updated_at": now_ms_text(),
                 "use": row["use"],
+                **({"write": found.writes[record_id]} if record_id in found.writes else {}),
             }
             for record_id, row in found.records.items()
             if row["owner_id"] == request.user
@@ -130,7 +138,29 @@ def install(hub: HubFake) -> None:
         del found.records[record_id]
         return 200, {}
 
+    def write(request: Request, body: Json, record_id: str) -> tuple[int, Any]:
+        if own(cast(str, request.user), record_id) is None:
+            return 404, {"error": "not_found"}
+        found.writes[record_id] = dict(body)
+        return 200, {"write": dict(body)}
+
+    def confirmations(request: Request, body: Any) -> tuple[int, Any]:
+        held = [item for item in found.held if own(cast(str, request.user), item["mailbox_id"]) is not None]
+        return 200, {"confirmations": [item for item in held if item["allow"] is None]}
+
+    def decide(request: Request, body: Json, record_id: str, operation: str) -> tuple[int, Any]:
+        item = next(
+            (item for item in found.held if (item["mailbox_id"], item["operation_id"]) == (record_id, operation)), None
+        )
+        if item is None or own(cast(str, request.user), record_id) is None:
+            return 404, {"error": "not_found"}
+        item.update(allow=body["allow"], decided_at=now_ms_text())
+        return 200, {"confirmation": dict(item)}
+
     path = r"/v1/mailboxes/(?P<record_id>[0-9a-f-]+)"
+    hub.add_route("PUT", path + r"/write", write)
+    hub.add_route("GET", r"/v1/me/mailbox-confirmations", confirmations)
+    hub.add_route("PUT", path + r"/confirmations/(?P<operation>[0-9a-f-]+)", decide)
     hub.add_route("GET", r"/v1/me/mailboxes", listing)
     hub.add_route("GET", path, get)
     hub.add_route("PUT", path, put)

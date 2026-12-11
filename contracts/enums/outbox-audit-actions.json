@@ -39,6 +39,7 @@
     "session.skills",
     "vault.web_request",
     "session.context_fact",
-    "vault.ssh"
+    "vault.ssh",
+    "mail.write"
   ]
 }

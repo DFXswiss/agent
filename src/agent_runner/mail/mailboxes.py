@@ -16,17 +16,27 @@ A record that fails any of these is left out silently (it is not this session's 
 fails the operation `hub_unreachable` (retryable). `choose(found, wanted)` picks the mailbox by its ID or its name
 (`not_found` naming the released ones, E-05; two released mailboxes of one name are `not_found` naming their IDs,
 so the hub's order never decides). The opened body lives only in the returned `Mailbox` for the operation and is
-never logged.
+never logged. A body with `smtp_host` and `smtp_port` gives the mailbox its SMTP server (`smtp`, ADR-904 stage S2a;
+with `smtp_saves_sent`), else it has none.
+
+`use(context, session, mailbox, operation_id)` asks the hub whether a writing operation (`mail.draft`, `mail.send`,
+`mail.label`, ADR-904 stage S2a) may act on the mailbox now (`POST /v1/device/mailboxes/{id}/use`, rule E-76; the hub's
+rules are `agent_hub.mailboxes.writing`): None - act now; a time - the hub holds this `mail.send` for the owner's
+confirmation until then. Its refusals reach the session in plain words (E-05): `403` with a reason (`REASONS`) or
+without one (`CENTRAL`) -> `rights_denied`; `404` -> `not_found`; a hub that cannot be reached, `429` or `5xx` ->
+`hub_unreachable` (retryable); any other refusal -> `upstream_error`.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.credentials import acting, cache
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.mail.reader import Server
+from agent_runner.mail.writer import Smtp
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as session_of
@@ -45,6 +55,7 @@ class Mailbox:
     name: str | None
     email: str
     server: Server = field(repr=False)
+    smtp: Smtp | None = field(default=None, repr=False)
 
 
 def _mailbox(record_id: str, owner: str, body: dict[str, Any], wg_id: str) -> Mailbox | None:
@@ -58,10 +69,18 @@ def _mailbox(record_id: str, owner: str, body: dict[str, Any], wg_id: str) -> Ma
             password=str(body["imap_password"]),
         )
         email = str(body["email"])
+        smtp = _smtp(body)
     except (KeyError, TypeError, ValueError):
         return None
     name = body.get("name")
-    return Mailbox(record_id, owner, name if isinstance(name, str) else None, email, server)
+    return Mailbox(record_id, owner, name if isinstance(name, str) else None, email, server, smtp)
+
+
+def _smtp(body: dict[str, Any]) -> Smtp | None:
+    """The SMTP server of a mailbox body (module docstring)."""
+    if "smtp_host" not in body or "smtp_port" not in body:
+        return None
+    return Smtp(str(body["smtp_host"]), int(body["smtp_port"]), body.get("smtp_saves_sent") is True)
 
 
 async def released(context: Any, session: LocalSession) -> list[Mailbox]:
@@ -124,3 +143,56 @@ def choose(found: list[Mailbox], wanted: str) -> Mailbox:
     raise OperationFailed(
         "not_found", message=f"No mailbox named {wanted} is released to this workgroup.{here} {REMEDY}"[:1024]
     )
+
+
+USE_TARGET = "/v1/device/mailboxes/{id}/use"
+REASONS = {
+    "workgroup": f"The mailbox is not released to this workgroup any more; nothing was done. {REMEDY}",
+    "owner": (
+        "This mailbox is personal: it writes only for its owner's own tasks in a workgroup of the owner's private"
+        " organization in which the owner alone writes (ADR-904 decision 13); nothing was done. Its owner marks a"
+        " business mailbox with agent-platform mailbox write --business."
+    ),
+    "declined": "The mailbox's owner declined this message; nothing was sent.",
+    "unconfirmed": "The mailbox's owner did not confirm this message in time; nothing was sent. Request it again.",
+}
+"""The hub's refusals of a writing use (`agent_hub.mailboxes.writing.REASONS`), each with its remedy (E-05)."""
+CENTRAL = (
+    "This device may not write to mailboxes for this session; nothing was done. For a session on a platform device"
+    " only the central executor of the platform does (rule E-62, ADR-538), and none serves this workgroup yet."
+)
+GONE = "The hub knows no such mailbox or operation for this session any more; nothing was done."
+UNREACHABLE = "The platform could not reach the hub for the mailbox; try again."
+HUB_REFUSED = "The hub refused the mailbox for this device ({code}); nothing was done."
+NO_DECISION = "The hub's answer named no decision on the mailbox (rule E-76); nothing was done."
+
+
+def _use_refusal(refused: HubRefusal) -> OperationFailed:
+    if refused.status == 429 or refused.status >= 500:
+        return OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE)
+    if refused.status == 404:
+        return OperationFailed("not_found", message=GONE)
+    if refused.status == 403:
+        reason = refused.detail.get("reason")
+        return OperationFailed(
+            "rights_denied", message=REASONS.get(reason, CENTRAL) if isinstance(reason, str) else CENTRAL
+        )
+    return OperationFailed("upstream_error", message=HUB_REFUSED.format(code=refused.code))
+
+
+async def use(context: Any, session: LocalSession, mailbox: Mailbox, operation_id: str) -> datetime | None:
+    """The hub's decision on one writing use of the mailbox (module docstring)."""
+    body = {"session_id": session.id, "operation_id": operation_id}
+    try:
+        answer = await cache._sync(context).client.request("POST", USE_TARGET.format(id=mailbox.id), body)
+    except HubTransportError:
+        raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
+    except HubRefusal as refused:
+        raise _use_refusal(refused) from None
+    if not isinstance(answer, dict) or "held_until" not in answer:
+        raise OperationFailed("upstream_error", message=NO_DECISION)
+    held = answer["held_until"]
+    try:
+        return None if held is None else datetime.strptime(str(held), "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+    except ValueError:
+        raise OperationFailed("upstream_error", message=NO_DECISION) from None

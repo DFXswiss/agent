@@ -1016,6 +1016,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
+    # the owner's settings of the writing mail operations and the mail.send operations held for the owner's
+    # confirmation (migration 20261211171931_mailbox_write, ADR-904 stage S2a)
+    "mailbox_write": [("credential_id", U), ("owner_id", U), ("business", BOOL), ("confirm", BOOL), ("set_at", TS)],
+    "mailbox_confirm": [
+        ("operation_id", U),
+        ("credential_id", U),
+        ("owner_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("asked_at", TS),
+        ("until", TS),
+        ("allow", BOOL),
+        ("decided_at", TS),
+    ],
     # the workgroup of a personal rules record as its owner's client tells it (migration
     # 0075_personal_rules_per_workgroup, ADR-478 section 3)
     "personal_rules_use": [("credential_id", U), ("owner_id", U), ("wg_id", U), ("set_at", TS)],
@@ -1713,6 +1729,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("operator_sample", "(bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
+        ("mailbox_confirm", "(owner_id, asked_at DESC, operation_id DESC)"),  # ADR-904 S2a
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
@@ -2052,10 +2069,12 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in ("task_pin", "session_access", "access_limit", "vault_item"):
+        elif table in ("task_pin", "session_access", "access_limit", "vault_item", "mailbox_write", "mailbox_confirm"):
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
-            # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items)
+            # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
+            # mailbox's writing settings are replaced and a held mail.send is decided once, never deleted (ADR-904
+            # S2a, migration 20261211171931_mailbox_write)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,

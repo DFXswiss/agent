@@ -26,7 +26,15 @@ OTHER_WG = pid("a/wg/one")
 PASSWORD = "double-mailbox-secret-7"
 
 
-def mailbox_body(double: MailDouble, user: str, *, name: str | None = None, wgs: list[str] | None = None) -> Json:
+def mailbox_body(
+    double: MailDouble,
+    user: str,
+    *,
+    name: str | None = None,
+    wgs: list[str] | None = None,
+    smtp: bool = False,
+    saves_sent: bool | None = None,
+) -> Json:
     assert double.imaps is not None
     body: Json = {
         "imap_host": "127.0.0.1",
@@ -39,6 +47,11 @@ def mailbox_body(double: MailDouble, user: str, *, name: str | None = None, wgs:
         body["name"] = name
     if wgs is not None:
         body["use"] = {"wgs": wgs}
+    if smtp:  # ADR-904 stage S2a: the double's implicit-TLS SMTP listener
+        assert double.smtps is not None
+        body.update(smtp_host="127.0.0.1", smtp_port=double.smtps.port)
+    if saves_sent is not None:
+        body["smtp_saves_sent"] = saves_sent
     return body
 
 
@@ -52,6 +65,9 @@ class MailboxHub:
     refusal: tuple[int, Json] | None = None
     raw: Json | None = None
     asked: list[str] = field(default_factory=list)
+    decisions: list[tuple[int, Json]] = field(default_factory=list)
+    """The hub's answers to `POST /v1/device/mailboxes/{id}/use` in order (ADR-904 stage S2a); none left: act now."""
+    uses: list[tuple[str, Json]] = field(default_factory=list)
 
     def install(self) -> MailboxHub:
         original = self.hub.route
@@ -60,6 +76,8 @@ class MailboxHub:
             split = urlsplit(target)
             if method == "GET" and split.path == "/v1/device/mailboxes":
                 return self.listing(parse_qs(split.query))
+            if method == "POST" and split.path.startswith("/v1/device/mailboxes/") and split.path.endswith("/use"):
+                return self.use(split.path.split("/")[4], body)
             answer: tuple[int, dict[str, Any]] = original(method, target, body)
             return answer
 
@@ -82,6 +100,14 @@ class MailboxHub:
         answer = {"mailboxes": items}
         self.hub.check("api/device-mailboxes-list.response.json", answer)
         return 200, answer
+
+    def use(self, record_id: str, body: Json) -> tuple[int, Json]:
+        self.hub.check("api/device-mailbox-use.request.json", body)
+        self.uses.append((record_id, body))
+        status, answer = self.decisions.pop(0) if self.decisions else (200, {"held_until": None})
+        if status == 200 and "held_until" in answer:
+            self.hub.check("api/device-mailbox-use.response.json", answer)
+        return status, answer
 
     def add(
         self,

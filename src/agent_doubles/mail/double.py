@@ -1,9 +1,9 @@
-"""The mail double: SMTP in, IMAP and IMAPS out, a runtime test CA and HTTP control routes.
+"""The mail double: SMTP and SMTPS in, IMAP and IMAPS out, a runtime test CA and HTTP control routes.
 
-One `MailDouble` runs four listeners on the same address: the control server (`url`, HTTP), SMTP, IMAP and, with TLS
-(the default), IMAPS. Without an explicit `ca` it creates a `DoubleCA` for ``localhost``, ``127.0.0.1``, ``::1``,
-the bound address and `ca_names`, in `ca_dir` (reusing a CA already there) or in a temporary directory removed by
-`stop`.
+One `MailDouble` runs its listeners on the same address: the control server (`url`, HTTP), SMTP, IMAP and, with TLS
+(the default), IMAPS and SMTPS (SMTP over implicit TLS, ADR-904 stage S2a). Without an explicit `ca` it creates a
+`DoubleCA` for ``localhost``, ``127.0.0.1``, ``::1``, the bound address and `ca_names`, in `ca_dir` (reusing a CA
+already there) or in a temporary directory removed by `stop`.
 
 Control routes (not journaled, not counted):
 
@@ -88,6 +88,7 @@ class MailDouble:
         smtp_port: int = 0,
         imap_port: int = 0,
         imaps_port: int = 0,
+        smtps_port: int = 0,
         tls: bool = True,
         ca: DoubleCA | None = None,
         ca_dir: Path | None = None,
@@ -116,9 +117,11 @@ class MailDouble:
             self.smtp = self._listen(LineServer(self._factory(SMTPConnection), host, smtp_port))
             self.imap = self._listen(LineServer(self._factory(IMAPConnection), host, imap_port))
             self.imaps: LineServer | None = None
+            self.smtps: LineServer | None = None
             if self.ca is not None:
                 tls_context = self.ca.server_context()
                 self.imaps = self._listen(LineServer(self._factory(IMAPConnection), host, imaps_port, tls=tls_context))
+                self.smtps = self._listen(LineServer(self._factory(SMTPConnection), host, smtps_port, tls=tls_context))
             self._http = self._listen(DoubleServer(_handler_for(self), host, port))
         except BaseException:
             self._close()
@@ -186,6 +189,7 @@ class MailDouble:
             "smtp": address(self.smtp),
             "imap": address(self.imap),
             "imaps": address(self.imaps),
+            "smtps": address(self.smtps),
             "ca_file": self._ca_file,
             "spki_sha256": self._spki,
         }

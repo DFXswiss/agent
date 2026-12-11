@@ -414,6 +414,17 @@ Operation types and parameter examples:
   SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
   `["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
   runs, and the key never enters the work VM. Reach production hosts only through the bastion and its rules.
+- `mail.draft` – store a plain-text draft (`to`, `cc`, `bcc`, `subject`, `body`; no attachments) in the drafts folder
+  of a mailbox released to this workgroup, for its owner to finish:
+  `{"type": "mail.draft", "params": {"mailbox": "office", "to": ["alice@example.com"], "subject": "Notes", "body": "Hello"}}`
+- `mail.send` – send a plain-text mail as the mailbox's owner (at most 50 addresses in `to`, `cc` and `bcc`; no
+  attachments). A personal mailbox writes only in its owner's own tasks; a mailbox whose owner asked to confirm every
+  message answers `pending` until the owner confirmed it (within 15 minutes): tell the person and do not request it
+  again. Give every send an `idempotency_key`, so a repetition never sends twice:
+  `{"type": "mail.send", "params": {"mailbox": "office", "to": ["alice@example.com"], "subject": "Notes", "body": "Hello"}}`
+- `mail.label` – set or clear flags of one mail of a `mail.find` answer (`add`, `remove`: `seen`, `flagged`,
+  `answered` or a keyword) and/or move it (`move`: `inbox`, `spam`, `archive`, `trash`):
+  `{"type": "mail.label", "params": {"mailbox": "office", "id": "inbox:12", "add": ["seen"], "move": "archive"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no

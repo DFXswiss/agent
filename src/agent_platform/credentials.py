@@ -54,7 +54,7 @@ SCOPE_RE = re.compile(r"[a-z0-9:_-]{1,64}")
 NAME_RE = re.compile(r"[ -;=?-~]{1,255}")
 MAILBOX_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 MAILBOX_FIELDS = frozenset({"imap_host", "imap_port", "imap_user", "imap_password", "email"})
-MAILBOX_OPTIONAL = frozenset({"name", "purpose", "use"})
+MAILBOX_OPTIONAL = frozenset({"name", "purpose", "use", "smtp_host", "smtp_port", "smtp_saves_sent"})
 MAX_PURPOSE = 500
 MAX_RELEASES = 50
 SEED_RE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
@@ -174,7 +174,8 @@ def valid_release(value: object) -> bool:
 
 
 def valid_mailbox(body: dict[str, Any]) -> bool:
-    """A body of `contracts/credentials/mailbox.json`; `name`, `purpose` and `use` are optional (ADR-099 section 2)."""
+    """A body of `contracts/credentials/mailbox.json`; `name`, `purpose` and `use` are optional (ADR-099 section 2), and
+    so are the SMTP server of `mail.send` (`smtp_host`, `smtp_port`) and `smtp_saves_sent` (ADR-904 stage S2a)."""
     password = body.get("imap_password")
     purpose = body.get("purpose", "-")
     return (
@@ -189,6 +190,9 @@ def valid_mailbox(body: dict[str, Any]) -> bool:
         and isinstance(purpose, str)
         and 1 <= len(purpose) <= MAX_PURPOSE
         and ("use" not in body or valid_release(body["use"]))
+        and ("smtp_host" not in body or _text(body["smtp_host"], HOST_RE))
+        and ("smtp_port" not in body or _count(body["smtp_port"], 1, 65535))
+        and isinstance(body.get("smtp_saves_sent", False), bool)
     )
 
 

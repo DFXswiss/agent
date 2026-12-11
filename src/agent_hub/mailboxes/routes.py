@@ -7,6 +7,13 @@
 | `PUT /v1/mailboxes/{id}` | `user`: an own mailbox record (also the primary one) |
 | `DELETE /v1/mailboxes/{id}` | `user`: an own mailbox record (also the primary one) |
 | `GET /v1/device/mailboxes?wg_id=` | `device_eligible`: the records released to the workgroup the device can open |
+| `PUT /v1/mailboxes/{id}/write` | `user`: the writing settings of an own mailbox (`writing.set_write`) |
+| `GET /v1/me/mailbox-confirmations` | `user`: the sends held for the caller (`writing.confirmations_for`) |
+| `PUT /v1/mailboxes/{id}/confirmations/{operation}` | `user`: confirm or decline a held send of an own mailbox |
+| `POST /v1/device/mailboxes/{id}/use` | `device:session`: the hub's decision on one writing use (`writing.use`) |
+
+The writing routes are those of ADR-904 stage S2a (`agent_hub.mailboxes.writing`): a refused use is `403 forbidden` with
+`detail.reason`, answered after its audit row was committed.
 
 A browser write is signed by the caller's identity or the caller's own-identity agent (ADR-082 section 9.5) and sealed
 under the caller's current `CK` epoch (`agent_hub.credentials.records.put_identity` with kind `mailbox`): a user's first
@@ -23,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -31,11 +39,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents.notify import account_change
 from agent_hub.credentials import notices, records
 from agent_hub.credentials.routes import user_author
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.mailboxes import store
+from agent_hub.mailboxes import store, writing
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.routes import parse_id, user_id
 
@@ -143,3 +153,85 @@ async def list_device_mailboxes(
 ) -> dict[str, Any]:
     device, wg = device_id(principal), _path(wg_id or "")
     return {"mailboxes": await _in_transaction(context, lambda c: store.released_to(c, device, wg))}
+
+
+# --- writing (ADR-904 stage S2a) ---
+
+
+class WriteBody(BaseModel):
+    """Body of `PUT /v1/mailboxes/{id}/write`."""
+
+    model_config = ConfigDict(extra="forbid")
+    business: bool = Field(strict=True)
+    confirm: bool = Field(strict=True)
+
+
+class ConfirmBody(BaseModel):
+    """Body of `PUT /v1/mailboxes/{id}/confirmations/{operation}`."""
+
+    model_config = ConfigDict(extra="forbid")
+    allow: bool = Field(strict=True)
+
+
+class UseRequest(BaseModel):
+    """Body of `POST /v1/device/mailboxes/{id}/use`."""
+
+    model_config = ConfigDict(extra="forbid")
+    session_id: Uuid
+    operation_id: Uuid
+
+
+@router.put("/v1/mailboxes/{id}/write", auth="browser", right="user")
+async def put_mailbox_write(context: Context, principal: CurrentPrincipal, id: str, body: WriteBody) -> dict[str, Any]:
+    user, record_id, now = user_id(principal), _path(id), context.clock()
+    wanted = writing.Write(body.business, body.confirm)
+
+    def work(connection: Any) -> tuple[writing.Write, list[Notification]]:
+        stored = writing.set_write(connection, store.own(connection, record_id, user), wanted, now=now)
+        return stored, account_change(connection, user, "credential_changed", now, target=KIND)
+
+    stored, account = await _in_transaction(context, work)
+    await publish_rows_async(context, account)
+    return {"write": stored.as_json()}
+
+
+@router.get("/v1/me/mailbox-confirmations", auth="browser", right="user", read_resource="me.mailbox_confirmations")
+async def get_mailbox_confirmations(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    user, now = user_id(principal), context.clock()
+    return {"confirmations": await _in_transaction(context, lambda c: writing.confirmations_for(c, user, now))}
+
+
+@router.put("/v1/mailboxes/{id}/confirmations/{operation}", auth="browser", right="user")
+async def put_mailbox_confirmation(
+    context: Context, principal: CurrentPrincipal, id: str, operation: str, body: ConfirmBody
+) -> dict[str, Any]:
+    user, record_id, operation_id, now = user_id(principal), _path(id), _path(operation), context.clock()
+
+    def work(connection: Any) -> dict[str, Any]:
+        identity = store.own(connection, record_id, user)
+        return writing.confirm(connection, identity, operation_id, allow=body.allow, now=now)
+
+    return {"confirmation": await _in_transaction(context, work)}
+
+
+@router.post("/v1/device/mailboxes/{id}/use", auth="device", right="device:session")
+async def post_mailbox_use(context: Context, principal: ActiveDevice, id: str, body: UseRequest) -> dict[str, Any]:
+    device, record_id, now = device_id(principal), _path(id), context.clock()
+    root_key = context.config.platform_root_key
+
+    def work(connection: Any) -> tuple[str | None, datetime | None]:
+        return writing.use(
+            connection,
+            record_id,
+            view=device_view(connection, device, root_key),
+            device=device,
+            session_id=body.session_id,
+            operation_id=body.operation_id,
+            now=now,
+            root_key=root_key,
+        )
+
+    reason, held = await _in_transaction(context, work)
+    if reason is not None:
+        raise HubError("forbidden", detail={"reason": reason})
+    return {"held_until": None if held is None else format_time(held)}

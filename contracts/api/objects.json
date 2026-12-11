@@ -5304,6 +5304,9 @@
               "type": "null"
             }
           ]
+        },
+        "write": {
+          "$ref": "#/$defs/mailbox_write"
         }
       },
       "required": [
@@ -5317,7 +5320,87 @@
         "use"
       ],
       "additionalProperties": false,
-      "description": "metadata of a mailbox (a mailbox credential record, ADR-099); never the address, host, user, password, name or purpose"
+      "description": "metadata of a mailbox (a mailbox credential record, ADR-099); never the address, host, user, password, name or purpose; write: the owner's settings of mail.draft, mail.send and mail.label (ADR-904 stage S2a; sent by the hub since that stage)"
+    },
+    "mailbox_write": {
+      "type": "object",
+      "description": "the owner's settings of the writing operations on a mailbox (ADR-904 stage S2a, decisions 8 and 13): business - a business mailbox serves every task of a workgroup it is released to (ADR-099 section 3); otherwise it is personal and serves only the owner's own tasks in a workgroup of the owner's private organization where the owner is the only writer; confirm - every mail.send waits for the owner's confirmation of the message (optional, off by default, E-11)",
+      "properties": {
+        "business": {
+          "type": "boolean"
+        },
+        "confirm": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "business",
+        "confirm"
+      ],
+      "additionalProperties": false
+    },
+    "mailbox_confirmation": {
+      "type": "object",
+      "description": "a mail.send the hub holds for the confirmation of the mailbox's owner (ADR-904 decision 8): the operation, the mailbox, the task, session, workgroup and organization, when it was asked and until when it waits; allow and decided_at once the owner decided (null before). The message itself is in the operation's sealed parameters, which the owner opens as a member of the workgroup.",
+      "properties": {
+        "operation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "mailbox_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "asked_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "allow": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decided_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "mailbox_id",
+        "task_id",
+        "session_id",
+        "org_id",
+        "wg_id",
+        "asked_at",
+        "until",
+        "allow",
+        "decided_at"
+      ],
+      "additionalProperties": false
     },
     "mailbox_record": {
       "type": "object",

@@ -280,6 +280,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "invite": (Kept((("=scope", "org_id"),), ("id",), excluded=("package_ct",)),),
         "mailbox_use": (Kept(_user("owner_id"), ("credential_id",)),),
+        # ADR-904 stage S2a: the owner's settings of the writing mail operations and the held mail.send operations
+        "mailbox_write": (Kept(_user("owner_id"), ("credential_id",)),),
+        "mailbox_confirm": (Kept(_user("owner_id"), ("operation_id",)),),
         "personal_rules_use": (Kept(_user("owner_id"), ("credential_id",)),),
         # an item of the agent vault belongs to its collection (`cred`: the owner), its sealed body is a secret
         "vault_item": (Kept((("=scope", "scope_id"),), ("id",), excluded=("ct",)),),

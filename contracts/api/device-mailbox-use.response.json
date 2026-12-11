@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-mailbox-use.response.json",
+  "title": "POST /v1/device/mailboxes/{id}/use response",
+  "description": "held_until null: the device may act now; a time: the hub holds this mail.send for the owner's confirmation until then - the device acts nothing and asks again (ADR-904 decision 8).",
+  "type": "object",
+  "properties": {
+    "held_until": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "held_until"
+  ],
+  "additionalProperties": false
+}

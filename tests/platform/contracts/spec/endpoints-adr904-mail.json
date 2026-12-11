@@ -1,0 +1,45 @@
+{
+  "description": "Endpoints of ADR-904 stage S2a (writing to a mailbox released to the workgroup, ADR-099): the owner's settings of the writing operations on an own mailbox, the sends held for the owner's confirmation and the owner's decision on one, and the executing device's question whether a mail.draft, mail.send or mail.label may act on the mailbox now.",
+  "rights": [
+    "user",
+    "device:session"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/mailboxes/{id}/write",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/mailbox-confirmations",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/mailboxes/{id}/confirmations/{operation}",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/mailboxes/{id}/use",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

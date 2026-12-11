@@ -39,6 +39,20 @@
           "minLength": 1,
           "maxLength": 1024
         },
+        "smtp_host": {
+          "type": "string",
+          "description": "the SMTP server mail.send uses (implicit TLS, the IMAP user and password; ADR-904 stage S2a); without it the mailbox sends nothing",
+          "pattern": "^[A-Za-z0-9.-]{1,253}$"
+        },
+        "smtp_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "smtp_saves_sent": {
+          "type": "boolean",
+          "description": "true: the SMTP server stores a copy of every sent mail in the sent folder itself, so mail.send does not store one (default false)"
+        },
         "email": {
           "type": "string",
           "pattern": "^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\\.[A-Za-z0-9-]{1,63}){0,8}$",
