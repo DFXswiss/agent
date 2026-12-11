@@ -30,9 +30,11 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    ``mcp_servers`` is forwarded with ``tool_choice`` ``none`` instead (``window_body``; for an OpenRouter upstream also
    ``provider.require_parameters``, so no provider drops that choice): Claude Code compacts a conversation that no
    longer fits also outside a turn, and its summary request carries the tools of the conversation. Its answer is read to
-   its end first and passed on only when it holds no tool call (``Gateway._window_answer``, fail closed: ``502`` and
-   ``turn_unconfirmed`` otherwise), so it cannot make the agent act. Suppressed only by the fault switch ``open`` of a
-   TEST_MODE golden.
+   its end first; a compressed one, one that holds a tool call and one with a part that cannot be read are refused
+   (``Gateway._window_answer``, fail closed: ``502`` and ``turn_unconfirmed``), and otherwise the client gets only the
+   gateway's re-serialization of exactly the events or the JSON it parsed and checked (``window_stream``,
+   ``window_json``), never the upstream's bytes, so the answer cannot make the agent act. Suppressed only by the fault
+   switch ``open`` of a TEST_MODE golden.
    **Model** - must be in the session's allow-list: else ``400 model_not_allowed`` in the Anthropic error shape.
 5. **Budget** - daily platform budget of the provisioning plus the cost observed since: else ``429 budget_exceeded``.
 6. **Forward** - to ``<upstream base><path>`` plus the query parameters of ``FORWARDED_QUERY`` (Claude Code's
@@ -96,6 +98,10 @@ CREDENTIAL_WAITERS = 4
 any further one is answered ``503`` at once."""
 MAX_USAGE_JSON = 16 * 1024 * 1024
 MAX_SSE_EVENT = 1024 * 1024
+BOM = b"\xef\xbb\xbf"
+"""U+FEFF in UTF-8: the client's SDK drops it from the start of every line of an event stream."""
+EVENT_TYPE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+"""The ``type`` of an event of a window answer that the gateway re-serializes (``window_stream``)."""
 MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 REQUEST_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 PROVIDER_RE = re.compile(r"[ -~]{1,64}")
@@ -279,6 +285,11 @@ class UsageMeter:
     _data: list[bytes] = field(default_factory=list)
     """The data lines of the window event being read (`_feed_window`)."""
     _data_size: int = 0
+    events: list[dict[str, Any]] = field(default_factory=list)
+    """The events of a window answer's stream as parsed and checked here, in order: all the client receives of it
+    (`window_stream`)."""
+    answer: dict[str, Any] | None = None
+    """The JSON object of a window answer that is no stream, as parsed and checked here (`window_json`)."""
 
     def feed(self, chunk: bytes) -> None:
         if self.streaming and self.window:
@@ -333,6 +344,8 @@ class UsageMeter:
             self._data.clear()
 
     def _window_line(self, line: bytes) -> None:
+        if line.startswith(BOM):
+            line = line[len(BOM) :]  # the SDK drops one leading U+FEFF of every line; a line of only that is empty
         if not line:
             if self._data:
                 self._window_event(b"\n".join(self._data))
@@ -369,6 +382,10 @@ class UsageMeter:
                 # a window answer that cannot be read is not passed on (fail closed, `Gateway._window_answer`)
                 self.unread = self.unread or self.window
             else:
+                if self.window:
+                    # forwarded only as re-dumped here (`window_json`): an object, or not at all
+                    self.answer = found if isinstance(found, dict) else None
+                    self.unread = self.unread or self.answer is None
                 self._message(found)
                 self.refusal = refusal_of(found)
                 self.overflow = overflow_of(found)
@@ -403,9 +420,11 @@ class UsageMeter:
         except ValueError:
             self.unread = True
             return
-        if not isinstance(event, dict):
-            self.unread = True
+        kind = event.get("type") if isinstance(event, dict) else None
+        if not isinstance(event, dict) or not isinstance(kind, str) or not EVENT_TYPE_RE.fullmatch(kind):
+            self.unread = True  # it could not be re-serialized as an event the client reads (`window_stream`)
             return
+        self.events.append(event)
         self._usage_event(event)
         if event.get("type") == "content_block_start" and _calls_a_tool(event.get("content_block")):
             self.tool_use = True
@@ -458,6 +477,34 @@ without it a provider that does not know ``tool_choice`` may drop it silently. T
 request (a session's own ``provider`` field stays refused, ``ROUTING_FIELDS``)."""
 WINDOW_ANSWER_BYTES = MAX_USAGE_JSON
 """The largest answer of a window request the gateway reads before it passes it on (``Gateway._window_answer``)."""
+IDENTITY_ENCODINGS = frozenset({"", "identity"})
+"""The only ``Content-Encoding`` of a window answer the gateway reads: it checks the bytes it sees, and a compressed
+answer would be read by the client in another form (``Gateway._window_answer``)."""
+WINDOW_DROPPED = frozenset({"content-encoding", "content-length", "transfer-encoding"})
+"""Upstream headers a window answer never carries on: its body is the gateway's own re-serialization."""
+WINDOW_STREAM_TYPE = "text/event-stream"
+WINDOW_JSON_TYPE = "application/json"
+
+
+def _canonical_json(value: object) -> bytes:
+    """Compact, ASCII-only JSON: no byte of it ends a line or starts with a byte-order mark."""
+    return json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode("ascii")
+
+
+def window_stream(events: list[dict[str, Any]]) -> bytes:
+    """The event stream the client receives of a window answer: exactly the events the gateway parsed and checked
+    (``UsageMeter.events``), each as ``event: <type>`` and one ``data:`` line of its compact JSON, ended by an empty
+    line, LF only - whatever framing the upstream used (ADR-064 section 1a)."""
+    return b"".join(
+        b"event: " + str(event["type"]).encode("ascii") + b"\ndata: " + _canonical_json(event) + b"\n\n"
+        for event in events
+    )
+
+
+def window_json(answer: dict[str, Any]) -> bytes:
+    """The JSON answer the client receives of a window answer that is no stream: the object the gateway parsed and
+    checked (``UsageMeter.answer``), dumped again."""
+    return _canonical_json(answer)
 
 
 def window_body(data: dict[str, Any], *, openrouter: bool) -> bytes:
@@ -566,8 +613,10 @@ class Gateway:
             # The answer keeps the slot until it ended (``Gateway._finish``), also while the rest is read on.
             relay = self._relay(connection, upstream, call, credential=credential, meter=meter, slot=slot)
             if call.window:
+                encoding = (upstream.getheader("Content-Encoding") or "").strip().lower()
+                headers = {name: value for name, value in headers.items() if name.lower() not in WINDOW_DROPPED}
                 return self._window_answer(
-                    call, relay, meter, status=upstream.status, content_type=content_type, headers=headers
+                    call, relay, meter, status=upstream.status, encoding=encoding, headers=headers
                 )
             return Response(status=upstream.status, body=relay, content_type=content_type, headers=headers)
         except _Refusal as refusal:
@@ -639,28 +688,40 @@ class Gateway:
         self._refuse(call, 403, "permission_error", "The platform did not confirm a prompt for this turn.")
 
     def _window_answer(
-        self, call: _Call, relay: Relay, meter: UsageMeter, *, status: int, content_type: str, headers: dict[str, str]
+        self, call: _Call, relay: Relay, meter: UsageMeter, *, status: int, encoding: str, headers: dict[str, str]
     ) -> Response:
         """The answer of a window request, read to its end before anything reaches Claude Code (fail closed, ADR-064
-        section 1a): passed on only when it holds no content block that calls a tool and every part of it could be
-        read (``UsageMeter.tool_use``, ``UsageMeter.unread``) - an upstream that ignored ``tool_choice`` ``none``
-        cannot make the agent act. An answer above ``WINDOW_ANSWER_BYTES`` is not read further. A refused answer is
-        ``502 api_error`` and ``guest.error turn_unconfirmed``; its ``usage`` is journaled as for every forwarded
-        request (``_finish``)."""
-        chunks: list[bytes] = []
+        section 1a). Refused - ``502 api_error`` and ``guest.error turn_unconfirmed`` - when it is compressed (any
+        ``Content-Encoding`` but ``identity``: the gateway would check other bytes than the client reads), holds a
+        content block that calls a tool, or any part of it could not be read (``UsageMeter.tool_use``,
+        ``UsageMeter.unread``; an answer above ``WINDOW_ANSWER_BYTES`` is not read further). Otherwise the upstream's
+        bytes are never forwarded: the client gets the gateway's own re-serialization of exactly what it parsed and
+        checked (``window_stream``, ``window_json``) without the upstream's encoding and length headers, so no framing
+        or encoding quirk of the upstream can show the client anything the check did not see. The ``usage`` of the
+        request is journaled as for every forwarded request (``_finish``)."""
+        if encoding not in IDENTITY_ENCODINGS:
+            relay.close()
+            meter.unread = True
         size = 0
-        for chunk in relay:
-            chunks.append(chunk)
+        for chunk in relay if not meter.unread else ():
             size += len(chunk)
             if size > WINDOW_ANSWER_BYTES:
                 relay.close()
                 meter.unread = True
                 break
-        if meter.tool_use or meter.unread:
+        body: bytes | None = None
+        if not meter.tool_use and not meter.unread:
+            with contextlib.suppress(ValueError):  # a value JSON cannot carry again (no NaN): not passed on
+                if meter.streaming:
+                    body = window_stream(meter.events)
+                elif meter.answer is not None:
+                    body = window_json(meter.answer)
+        if body is None:
             self._append("guest.error", {"code": "turn_unconfirmed"}, call.session_id)
             message = "The answer to a request outside a confirmed turn was not passed on: it may call a tool."
             return anthropic_error(502, "api_error", message)
-        return Response(status=status, body=b"".join(chunks), content_type=content_type, headers=headers)
+        content_type = WINDOW_STREAM_TYPE if meter.streaming else WINDOW_JSON_TYPE
+        return Response(status=status, body=body, content_type=content_type, headers=headers)
 
     def _admit(self, call: _Call, found: tuple[Credential, float] | None) -> Credential:
         """The session's credential if there is one, the model is allowed and the budget not used up; else

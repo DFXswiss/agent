@@ -5,9 +5,14 @@ that the prompt is too long is reported as ``context_overflow``."""
 
 from __future__ import annotations
 
+import gzip
 import json
+import re
+import socket
+import threading
 import time
-from collections.abc import Callable
+import zlib
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -20,7 +25,7 @@ from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.config import GuestConfig
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
-from agent_guest.gateway import Gateway, UsageMeter, can_act, overflow_of, window_body
+from agent_guest.gateway import Gateway, UsageMeter, can_act, overflow_of, window_body, window_json, window_stream
 from agent_guest.server import ApiContext
 from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_ID
@@ -505,3 +510,272 @@ def test_the_route_builds_its_gateway_with_the_switch(guest_config: GuestConfig,
     assert model_routes._gateway(context).fail_open is True
     other = ApiContext(config=guest_config, schemas=cast(Any, None), control=cast(ApiClient, Link()))
     assert model_routes._gateway(other).fail_open is False
+
+
+# ------------------------------------------------- the canonical re-serialization of a window answer (ADR-064 1a)
+
+BOM = b"\xef\xbb\xbf"
+
+
+def test_a_bom_in_front_of_a_line_is_dropped_as_the_sdk_drops_it() -> None:
+    """Review finding: `\\xef\\xbb\\xbfdata:` is a data line for the client, so it is one for the check."""
+    found = window_meter(BOM + b"data: " + TOOL_START + b"\n\n")
+    assert (found.tool_use, found.unread) == (True, False)
+
+
+def test_a_line_of_only_a_bom_ends_an_event() -> None:
+    found = window_meter(b"data: " + START + b"\n" + BOM + b"\n", b"data: " + TOOL_START + b"\n" + BOM + b"\r\n")
+    assert (found.tool_use, found.unread) == (True, False)
+    assert [event["type"] for event in found.events] == ["message_start", "content_block_start"]
+
+
+def test_an_event_without_a_type_cannot_be_re_serialized() -> None:
+    for data in (b'{"index":0}', b'{"type":7}', b'{"type":"Bad Type"}'):
+        assert window_meter(b"data: " + data + b"\n\n").unread
+
+
+def test_the_re_serialization_is_exactly_the_parsed_events() -> None:
+    events = [json.loads(START), {"type": "content_block_delta", "delta": {"text": "a\r\nb \u2028\ufeffc"}}]
+    body = window_stream(events)
+    assert body == (
+        b"event: message_start\n"
+        b'data: {"type":"message_start","message":{"usage":{"input_tokens":7,"output_tokens":1}}}\n\n'
+        b"event: content_block_delta\n"
+        b'data: {"type":"content_block_delta","delta":{"text":"a\\r\\nb \\u2028\\ufeffc"}}\n\n'
+    )
+    assert body.isascii()
+    assert b"\r" not in body
+    assert sdk_events(body) == events
+    assert window_json({"type": "message", "content": []}) == b'{"type":"message","content":[]}'
+    with pytest.raises(ValueError, match="Out of range float"):
+        window_json({"type": "message", "x": float("nan")})
+
+
+def sdk_events(raw: bytes) -> list[dict[str, Any]]:
+    """The events the client's SDK reads from `raw`: lines end at `\\r\\n`, `\\r` or `\\n`, one leading U+FEFF of a line
+    is dropped, a `data` value loses one leading space, an empty line ends an event, the data lines are joined by
+    `\\n` and parsed as JSON; comments and other fields are ignored."""
+    found: list[dict[str, Any]] = []
+    data: list[str] = []
+    for read in re.split(r"\r\n|\r|\n", raw.decode("utf-8")):
+        line = read.removeprefix("\ufeff")
+        if not line:
+            if data:
+                found.append(json.loads("\n".join(data)))
+            data = []
+            continue
+        name, _colon, value = line.partition(":")
+        if name == "data":
+            data.append(value[1:] if value.startswith(" ") else value)
+    return found
+
+
+class Scripted:
+    """An upstream that answers one request with the given head and body, then closes."""
+
+    def __init__(self, head: bytes, body: bytes) -> None:
+        self.head, self.body = head, body
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.listener.getsockname()[1]}"
+
+    def _serve(self) -> None:
+        try:
+            connection, _ = self.listener.accept()
+        except OSError:
+            return
+        with connection:
+            data = b""
+            while b"\r\n\r\n" not in data:
+                data += connection.recv(65536)
+            head, _, body = data.partition(b"\r\n\r\n")
+            length = next(
+                int(line.split(b":")[1]) for line in head.split(b"\r\n") if line.lower().startswith(b"content-length")
+            )
+            while len(body) < length:
+                body += connection.recv(65536)
+            connection.sendall(
+                b"HTTP/1.1 200 OK\r\n"
+                + self.head
+                + b"Content-Length: %d\r\nConnection: close\r\n\r\n" % len(self.body)
+                + self.body
+            )
+
+    def close(self) -> None:
+        self.listener.close()
+        self.thread.join(5)
+
+
+@pytest.fixture
+def scripted() -> Iterator[Callable[[bytes, bytes], Scripted]]:
+    started: list[Scripted] = []
+
+    def start(head: bytes, body: bytes) -> Scripted:
+        started.append(Scripted(head, body))
+        return started[-1]
+
+    yield start
+    for upstream in started:
+        upstream.close()
+
+
+SSE_HEAD = b"Content-Type: text/event-stream\r\n"
+OBFUSCATED = (
+    BOM + b": a comment\r" + b"event: message_start\r" + BOM + b"data:" + START + b"\r\r"
+    b"id: 4\nevent: content_block_delta\ndata: "
+    + b'{"type":"content_block_delta",\n'
+    + BOM
+    + b'data:  "delta":{"text":"hi"}}\n\r\n'
+    + b"data: "
+    + DELTA
+    + b"\n"
+    + BOM
+    + b"\n"
+)
+
+
+def window_request(
+    scripted: Callable[[bytes, bytes], Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    *,
+    head: bytes,
+    body: bytes,
+    stream: bool = True,
+) -> Any:
+    upstream = scripted(head, body)
+    provision("api_key", upstream.url, models={OPUS: 200_000})
+    idle(context, session)
+    compaction(context, True)
+    return api.request("POST", MESSAGES, {**messages(OPUS, stream=stream), "tools": TOOLS})
+
+
+@pytest.mark.parametrize(
+    "encoding",
+    ["deflate", "gzip", "br", "GZIP", "identity, gzip"],
+)
+def test_a_compressed_window_answer_is_refused(
+    *,
+    scripted: Callable[[bytes, bytes], Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    encoding: str,
+) -> None:
+    """Review finding: the gateway checked compressed bytes while the client decompressed and read a tool call. Any
+    encoding but `identity` is refused before anything is read."""
+    plain = framed(b"\n", b"\n\n", START, TOOL_START, DELTA)
+    packed = {"deflate": zlib.compress(plain), "gzip": gzip.compress(plain)}.get(encoding.lower(), plain)
+    head = SSE_HEAD + b"Content-Encoding: " + encoding.encode() + b"\r\n"
+    answer = window_request(scripted, provision, api, context, session, head=head, body=packed)
+    assert answer.status == 502
+    assert b"toolu" not in answer.body
+    assert b"tool_use" not in answer.body
+    assert errors(context) == [{"code": "turn_unconfirmed"}]
+
+
+def test_an_obfuscated_stream_reaches_the_client_only_as_the_checked_events(
+    *,
+    scripted: Callable[[bytes, bytes], Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+) -> None:
+    """BOMs, lone `\\r`, `\\r\\r` and `\\n\\r\\n` ends, comments, other fields and multi-line data: the client gets the
+    canonical stream of exactly the parsed events, and its own parse of it is those events."""
+    answer = window_request(
+        scripted, provision, api, context, session, head=SSE_HEAD + b"Content-Encoding: identity\r\n", body=OBFUSCATED
+    )
+    assert answer.status == 200, answer.body
+    parsed = sdk_events(answer.body)
+    assert [event["type"] for event in parsed] == ["message_start", "content_block_delta", "message_delta"]
+    assert answer.body == window_stream(parsed)
+    assert parsed == sdk_events(OBFUSCATED)  # the client reads what it would have read, nothing else
+    assert answer.headers.get("Content-Encoding") is None
+    assert answer.headers["Content-Type"].startswith("text/event-stream")
+    assert int(answer.headers["Content-Length"]) == len(answer.body)
+    usage = [body for session_id, body in journal_bodies(context, "usage") if session_id == SESSION_ID]
+    assert [(record["input_tokens"], record["output_tokens"]) for record in usage] == [(7, 9)]
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        BOM + b"data: " + TOOL_START + b"\r\r",
+        b"data: " + TOOL_START + b"\n\r\n",
+        b"data: " + TOOL_START + b"\r" + BOM + b"\r",
+    ],
+    ids=["bom-data", "lf-crlf", "bom-only-line"],
+)
+def test_a_tool_call_hidden_by_framing_is_refused(
+    *,
+    scripted: Callable[[bytes, bytes], Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    hidden: bytes,
+) -> None:
+    body = framed(b"\n", b"\n\n", START) + hidden + framed(b"\n", b"\n\n", DELTA)
+    assert any(event.get("type") == "content_block_start" for event in sdk_events(body))  # the client would see it
+    answer = window_request(scripted, provision, api, context, session, head=SSE_HEAD, body=body)
+    assert answer.status == 502
+    assert errors(context) == [{"code": "turn_unconfirmed"}]
+
+
+def test_a_json_window_answer_is_dumped_again(
+    *,
+    scripted: Callable[[bytes, bytes], Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+) -> None:
+    upstream_body = (
+        b'\xef\xbb\xbf  {"type": "message",\r\n "content": [{"type": "text", "text": "<summary>x</summary>"}]}  '
+    )
+    answer = window_request(
+        scripted,
+        provision,
+        api,
+        context,
+        session,
+        head=b"Content-Type: application/json\r\n",
+        body=upstream_body,
+        stream=False,
+    )
+    # a BOM in front of a JSON answer does not parse: refused (fail closed)
+    assert answer.status == 502
+    clean = b'{"type": "message",\r\n "content": [{"type": "text", "text": "<summary>x</summary>"}]}  '
+    errors_before = len(errors(context))
+    second = window_request(
+        scripted, provision, api, context, session, head=b"Content-Type: application/json\r\n", body=clean, stream=False
+    )
+    assert second.status == 200, second.body
+    assert second.body == b'{"type":"message","content":[{"type":"text","text":"<summary>x</summary>"}]}'
+    assert int(second.headers["Content-Length"]) == len(second.body)
+    assert len(errors(context)) == errors_before
+
+
+def test_an_ordinary_answer_is_forwarded_byte_for_byte(
+    *, scripted: Callable[[bytes, bytes], Scripted], provision: Provision, api: Api, context: ControlContext
+) -> None:
+    """Only a window answer is re-serialized: a confirmed turn's answer reaches the client as the upstream sent it,
+    framing and encoding header included, and its usage is metered as before."""
+    body = framed(b"\r\n", b"\r\n\r\n", START, DELTA)
+    upstream = scripted(SSE_HEAD + b"Content-Encoding: identity\r\n", body)
+    provision("api_key", upstream.url, models={OPUS: 200_000})
+    answer = api.request("POST", MESSAGES, {**messages(OPUS, stream=True), "tools": TOOLS})
+    assert answer.status == 200
+    assert answer.body == body
+    assert answer.headers["Content-Encoding"] == "identity"
+    usage = [record for session_id, record in journal_bodies(context, "usage") if session_id == SESSION_ID]
+    assert [(record["input_tokens"], record["output_tokens"]) for record in usage] == [(7, 9)]
