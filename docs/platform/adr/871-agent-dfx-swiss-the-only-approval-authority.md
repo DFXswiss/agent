@@ -292,8 +292,9 @@ no session can ask for an approval, and a person or session influences it only t
   the `graphql` budget), the guard's statuses with their creators (1), one check run when the verdict changed: about
   16 to 19 counted requests in the worst case; with `a38.inline` the guard's own assessment adds its reads (the pull
   request, its trusted configuration and policy at base and head, comments, files, commits, the workflow files,
-  collaborator permissions, the variable: about 10 to 15 more, many of them `304` while unchanged), so about 30 for
-  such a repository, fewer where conditional reads of unchanged things are
+  collaborator permissions, the variable: about 10 to 15 more, many of them `304` while unchanged; judged against the
+  current base, the review read and the assessment each add the base tip, a compare for the merge base and the pull
+  request once more, about 6, addendum of 2026-12-11), so about 35 for such a repository, fewer where conditional reads of unchanged things are
   free (ADR-370) and the App's kept answers survive the hourly token (ADR-809). A sweep costs one list per repository
   an event named and judges only new heads and heads not judged within the hour. With about 30 open pull requests,
   each pushed a few times and its CI finishing once per head, that is a few hundred to about 1 500 requests per hour on
@@ -368,7 +369,8 @@ The release pull requests stay `agent CI`'s and the release workflows' (opening 
    `APPROVAL_GATE=on` on that environment's central executor (the gate of DEV then goes off: one executor judges).
 6. **Switch-over, per repository** (section 7 phase 2): `a38.inline` names it and `release_held_runs.enabled` turns on
    in one pull request here; `workflow_approval.enabled` false in that repository's `pr-guard.json`. A week of both
-   judging without disagreement before the next step.
+   judging without disagreement before the next step. (For this repository the addendum of 2026-12-11 leaves
+   `release_held_runs` off and the held runs with the guard.)
 7. **Removal, per repository** (section 7 phase 3): `a38.guard_removed` names it here; then that repository's pull
    request deletes its guard workflows, merged by a person.
 
@@ -377,7 +379,7 @@ The release pull requests stay `agent CI`'s and the release workflows' (opening 
 Each step is undone alone, the last one first: reverting a repository's removal pull request brings its guard
 workflows back, and taking it out of `a38.guard_removed` makes the gate demand the guard's status again; taking it out
 of `a38.inline`, `release_held_runs.enabled` false and `workflow_approval.enabled` true give the held runs back to the
-guard; removing the required check `agent/approval` from a ruleset gives the merge back to the review rules, which
+guard (for this repository only the first: its held runs never left the guard, addendum of 2026-12-11); removing the required check `agent/approval` from a ruleset gives the merge back to the review rules, which
 never changed; `AGENT_RUNNER_APPROVAL_GATE=off` or `environments.<env>` false stops the gate at the next start of the
 daemon - while a ruleset still requires `agent/approval`, that blocks merges, so the ruleset goes first;
 `github default unset` gives the operations back to the person's account. No data is migrated, so nothing has to be
@@ -508,7 +510,15 @@ every A38 rule holds, so the separate A38 run in GitHub Actions is no longer nee
   (`PullSnapshot.review_base_sha`): a review of an earlier head covers later markdown-only commits when that head is
   after the merge base, which every commit of the pull request is - also for a head behind `develop`, where the
   recorded base would cover nothing. A tip or merge base that cannot be read is a reason, never a pass. The guard
-  workflow itself is unchanged (`fetch_pull` sets neither field).
+  workflow itself is unchanged (`fetch_pull` sets neither field). While the guard's status is required (phase 2), a
+  stale guard keeps `agent/approval` red in these cases; the stale base stops blocking with phase 3.
+- **Two named limits of the current base.** (1) The guard classifies the head's own workflow jobs against the policy
+  of the judged base: when `develop` adds or removes a classified workflow job after the branch point, the head fails
+  closed ("policy classifies workflow jobs absent from the current head", or an unclassified job) until it takes
+  `develop` - a named reason to merge the base in, like a migration number, and the report could not have run that
+  job anyway. (2) "Now" is the moment of judgment: a push to the base wakes the gate for no pull request, so a green
+  verdict stays until the next judgment of that pull request (an event of it, at the latest the sweep's re-judgment
+  after `REJUDGE_S`, an hour) after `develop` tightened its policy. The guard never re-judges for a moved base at all.
 - **Defect found on the way.** `assess_sync` passed no runtime revision, so on an installed runner (no Git worktree
   of this repository, no `A38_RUNTIME_REVISION` in its environment) the guard refused every assessment ("A38 runtime
   revision is unavailable"): phase 2 as shipped could not pass there. The revision only fills the links of the guard's comment, which the gate never posts; the gate now passes the

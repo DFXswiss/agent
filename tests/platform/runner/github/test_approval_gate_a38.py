@@ -348,27 +348,40 @@ def review_comment(
     return {"id": comment_id, "created_at": at, "updated_at": at, "user": AUTHOR, "body": body}
 
 
-def report_comment(world: World, *, base: str, head: str = HEAD, recorded_at: str = RECORDED_AT) -> dict[str, Any]:
-    """The author's local CI report of `head`, run on `base` (`agent a38 run --base-sha`), for the pull request's
-    files."""
+JOBS = {"pytest": ("Pytest", 600), "lint": ("Lint", 60)}
+"""The jobs a report can run: name and time limit, as the policies of these tests classify them."""
+
+
+def report_comment(
+    world: World,
+    *,
+    base: str,
+    head: str = HEAD,
+    recorded_at: str = RECORDED_AT,
+    jobs: tuple[str, ...] = ("pytest",),
+) -> dict[str, Any]:
+    """The author's local CI report of `head`, run on `base` (the report's base SHA), with `jobs`, for the pull
+    request's files."""
+    runs = [
+        {
+            "id": job,
+            "name": JOBS[job][0],
+            "command": job,
+            "result": "pass",
+            "exit_code": 0,
+            "duration_s": 1.0,
+            "timeout_s": JOBS[job][1],
+        }
+        for job in jobs
+    ]
     payload = {
         "schema": "dfx-local-ci/v1",
         "repo": REPO,
         "head": head,
         "private": False,
         "recorded_at": recorded_at,
-        "required": ["pytest"],
-        "runs": [
-            {
-                "id": "pytest",
-                "name": "Pytest",
-                "command": "pytest",
-                "result": "pass",
-                "exit_code": 0,
-                "duration_s": 1.0,
-                "timeout_s": 600,
-            }
-        ],
+        "required": list(jobs),
+        "runs": runs,
     }
     block = f"{LOCAL_CI_BEGIN}\n```json\n{json.dumps(payload)}\n```\n{LOCAL_CI_END}\n"
     report = parse_comment(block)
@@ -408,11 +421,11 @@ def meeting_a38(*, report_base: str = RECORDED) -> World:
     return world
 
 
-def judged(world: World) -> tuple[str, str]:
+def judged(world: World, policy: approval_policy.Policy = POLICY) -> tuple[str, str]:
     """The gate's whole judgment of the pull request (`judge`, as a round runs it) and the check run it published."""
     world.calls.clear()  # a new daemon state and a new count of requests for every judgment
     gate = approval_gate.Gate(clock=lambda: 100.0)
-    asyncio.run(approval_gate.judge(world, gate, POLICY, RULE, repo=REPO, number=NUMBER))  # type: ignore[arg-type]
+    asyncio.run(approval_gate.judge(world, gate, policy, RULE, repo=REPO, number=NUMBER))  # type: ignore[arg-type]
     return world.verdict()
 
 
@@ -448,7 +461,21 @@ def test_a_stale_policy_error_fixed_on_the_base_branch_does_not_block() -> None:
     world = meeting_a38()
     world.changes[RECORDED] = {**world.changes[RECORDED], ".github/a38.json": a38_policy(valid=False)}
     world.changes[TIP] = {**world.changes[TIP], ".github/a38.json": a38_policy()}
-    assert judged(world)[0] == "success"
+    stale_guard(world)
+    # phase 2: the gate's own assessment passes; only the guard's red status of the stale base is left
+    assert refused(world) == [f"- CI on the head is not green: {A38_STATUS} (failure)"]
+    # phase 3: without the guard's status nothing blocks
+    assert judged(world, PHASE_3)[0] == "success"
+
+
+LINT_ABSENT = "policy classifies workflow jobs absent from the current head"
+PHASE_3 = replace(POLICY, a38_guard_removed=(REPO,))
+"""The shipped policy with this repository's guard removed (ADR-871 section 7, phase 3)."""
+
+
+def stale_guard(world: World) -> None:
+    """The guard workflow judged the recorded base and refused: its status is red, and in phase 3 it is gone."""
+    world.statuses = [{"context": A38_STATUS, "state": "failure", "creator": {"login": GUARD_BOT}}]
 
 
 FOOTER = "A new head needs a new verdict; this one belongs to this commit only."
@@ -585,7 +612,10 @@ def test_a_head_behind_the_base_is_reviewed_after_its_merge_base() -> None:
         review_comment(run="first", head=EARLIER, at=REVIEW1_AT, comment_id=100),
         review_comment(run="second", head=EARLIER, at=REVIEW2_AT, comment_id=200),
     ]
-    assert judged(world)[0] == "success"
+    stale_guard(world)
+    # phase 2: the gate's own judgment passes; only the guard's red status (its own view, below) is left
+    assert refused(world) == [f"- CI on the head is not green: {A38_STATUS} (failure)"]
+    assert judged(world, PHASE_3)[0] == "success"
 
     # the guard workflow measures against the base GitHub recorded, which the head does not contain: there the
     # reviews of the earlier head cover nothing (`reviews_sync` without `current` reads as the guard does)
@@ -598,6 +628,30 @@ def test_a_head_behind_the_base_is_reviewed_after_its_merge_base() -> None:
     assert reasons == (
         f"review head does not match the pull request (review head {EARLIER[:12]}, current head {HEAD[:12]})",
     )
+
+
+def test_a_workflow_job_the_base_branch_added_after_the_branch_point_asks_to_take_develop() -> None:
+    """The guard classifies the head's own workflow jobs against the policy of the judged base: a job `develop` added
+    to its workflows and to `a38.json` after the branch point is absent from the head, so the head fails closed until
+    it takes `develop` (ADR-871 addendum, a named reason to take the base; the report could not have run that job)."""
+    world = meeting_a38()
+    lint = ".github/workflows/lint.yml"
+    policy = json.loads(a38_policy())
+    policy["jobs"].append(
+        {"id": "lint", "name": "Lint", "command": "lint", "timeout_s": 60, "workflow": lint, "job": "lint"}
+    )
+    world.changes[TIP] = {
+        **world.changes[TIP],
+        lint: WORKFLOW_YAML.replace(b"pytest:", b"lint:"),
+        ".github/a38.json": json.dumps(policy).encode(),
+    }
+    reasons = refused(world)
+    assert any(reason.startswith(f"- A38: {LINT_ABSENT}") for reason in reasons), reasons
+    # taken develop in: the head holds the job, and a report of the new head runs it - the gate approves again
+    world.parents[HEAD] = TIP
+    world.recorded_base = TIP  # the push of the merged head moves GitHub's recorded base as well
+    world.comments[1] = report_comment(world, base=TIP, jobs=("pytest", "lint"))
+    assert judged(world)[0] == "success"
 
 
 def test_an_unreadable_tip_or_merge_base_never_passes() -> None:

@@ -7496,5 +7496,63 @@ class A38CurrentBaseSnapshotTests(unittest.TestCase):
         self.assertEqual(seen, [(BASE2, BASE2), (MERGE_BASE, BASE2)])
 
 
+class A38ChangedFunctionFailClosedTests(unittest.TestCase):
+    """The fail-closed branches of the two guard functions the approval gate's current base changed
+    (``_report_body_outcome``, ``evaluate_review_gate``): every unexpected answer refuses, a rate limit is raised."""
+
+    def _report_outcome(self) -> tuple[bool, str, list[str]]:
+        pull = fetch_pull(FakeAPI().api(), REPO, 1)
+        return a38_guard._report_body_outcome(
+            _report_comment(), pull=pull, policy=_policy(), api=None, changed_paths=[]
+        )
+
+    def test_an_unexpected_verdict_of_the_report_check_refuses(self) -> None:
+        cases: list[tuple[Any, tuple[bool, str, list[str]]]] = [
+            (ValueError("boom"), (False, "fail", ["report verification error: boom"])),
+            ([], (False, "fail", ["verify_report returned a non-object"])),
+            ({"ok": True, "reasons": "x"}, (False, "fail", ["verify_report reasons missing"])),
+            ({"ok": False, "status": "", "reasons": ["bad"]}, (False, "fail", ["bad"])),
+        ]
+        for verdict, expected in cases:
+            with self.subTest(verdict=verdict):
+                effect = {"side_effect": verdict} if isinstance(verdict, Exception) else {"return_value": verdict}
+                with mock.patch.object(a38_guard, "verify_report", **effect):
+                    self.assertEqual(self._report_outcome(), expected)
+
+    def test_a_report_the_parser_refuses_after_a_passing_check_refuses(self) -> None:
+        refused = a38_guard.LocalCiError("block missing")
+        with mock.patch.object(a38_guard, "verify_report", return_value={"ok": True}), mock.patch.object(
+            a38_guard, "parse_comment", side_effect=refused
+        ):
+            self.assertEqual(self._report_outcome(), (False, "fail", ["report parse error: block missing"]))
+
+    def _gate(self, own: Any) -> tuple[bool, list[str]]:
+        api = mock.Mock()
+        if isinstance(own, BaseException):
+            api.resolve_own_user.side_effect = own
+        else:
+            api.resolve_own_user.return_value = own
+        return a38_review.evaluate_review_gate(
+            api,
+            repo=REPO,
+            number=1,
+            head=HEAD,
+            base_sha=BASE,
+            author_id=AUTHOR_ID,
+            comments=[],
+            markdown_only=False,
+            rules_base_sha=BASE2,
+        )
+
+    def test_the_review_rule_without_its_own_identity_refuses(self) -> None:
+        unavailable = (False, ["guard identity unavailable"])
+        self.assertEqual(self._gate(GuardError("no user")), unavailable)
+        self.assertEqual(self._gate(("not an id", "x")), unavailable)
+        with self.assertRaises(RateLimitError):
+            self._gate(RateLimitError("limited", retry_at=None))
+        with self.assertRaises(KeyError):  # not a guard error: the caller's fail-closed handler sees it
+            self._gate(KeyError("x"))
+
+
 if __name__ == "__main__":
     unittest.main()
