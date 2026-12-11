@@ -1,0 +1,82 @@
+"""Whether a request names the label `ci` or would put it on an issue or pull request (ADR-983): facts for the hub.
+
+The owner's decision of 2026-12-11: the label `ci` (any case, with surrounding whitespace: `is_ci`) is added to a pull
+request only once a defect-free Review 1 comment names its current head, and never to an issue by the platform. The
+hub decides (`agent_hub.operations.labels`); the runner refuses nothing by a rule of its own (KONZEPT E-76, E-78). This
+module only tells what a request is, so the runner can name it to the hub (`label_ci.web_facts`):
+
+- `is_ci(name)`, `has_ci(labels)`: a label name, a label list (plain names or label objects) that names `ci`;
+- `adds_ci(method, path, body)`: a write request that would put `ci` on an issue or pull request - `POST
+  /repos/{r}/issues` or `PATCH /repos/{r}/issues/{n}` with `labels` naming `ci`, `POST`/`PUT
+  /repos/{r}/issues/{n}/labels` naming `ci`, `PATCH /repos/{r}/labels/{name}` with `new_name` `ci` (a rename puts `ci`
+  on every issue that carries the label), and every GraphQL mutation that names a label (label IDs are opaque); the
+  paths may carry the prefix of a GitHub Enterprise or Gitea API (`/api/v3`, `/api/v1`). Removing a label is none.
+- `adds_ci_text(method, path, text)`: the same for a body given as text (`web.request`): JSON is judged as JSON; a
+  body that is no JSON counts as naming `ci` wherever the word `ci` stands in it, and as a GraphQL query by its text.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+
+CI = "ci"
+
+_PREFIX = r"(?:/api/v[0-9]+)?"
+_REPO = _PREFIX + r"/repos/[^/]+/[^/]+"
+_CREATE = re.compile(_REPO + r"/issues/?")
+_EDIT = re.compile(_REPO + r"/issues/[0-9]+/?")
+_ADD = re.compile(_REPO + r"/issues/[0-9]+/labels/?")
+_RENAME = re.compile(_REPO + r"/labels/[^/]+/?")
+_GRAPHQL = re.compile(r"(?:/api)?(?:/v[0-9]+)?/graphql/?")
+_MUTATION = re.compile(r"\bmutation\b")
+_LABEL = re.compile(r"label", re.IGNORECASE)
+_WORD = re.compile(r"(?<![A-Za-z0-9])ci(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def is_ci(name: object) -> bool:
+    """The label `ci` in any case, with surrounding whitespace."""
+    return isinstance(name, str) and name.strip().casefold() == CI
+
+
+def names(labels: object) -> list[object]:
+    """The names of a label list: plain names or label objects (`{"name": ...}`); anything else as it is."""
+    if not isinstance(labels, list | tuple):
+        return []
+    return [item.get("name") if isinstance(item, Mapping) else item for item in labels]
+
+
+def has_ci(labels: object) -> bool:
+    """The label list names `ci` (`is_ci`)."""
+    return any(is_ci(name) for name in names(labels))
+
+
+def _labels_of(body: object) -> object:
+    """The labels of an add or replace request: `{"labels": [...]}`, or the plain list GitHub also takes."""
+    return body.get("labels") if isinstance(body, Mapping) else body
+
+
+def adds_ci(method: str, path: str, body: object) -> bool:
+    """Whether a write request would put `ci` on an issue or pull request (module docstring); `path` is below the API
+    host, without a query."""
+    verb = method.upper()
+    if verb == "POST" and _GRAPHQL.fullmatch(path):
+        query = body.get("query") if isinstance(body, Mapping) else None
+        text = query if isinstance(query, str) else json.dumps(body, default=str)
+        return bool(_MUTATION.search(text) and _LABEL.search(text))
+    if (verb == "POST" and _CREATE.fullmatch(path)) or (verb == "PATCH" and _EDIT.fullmatch(path)):
+        return isinstance(body, Mapping) and has_ci(body.get("labels"))
+    if verb in ("POST", "PUT") and _ADD.fullmatch(path):
+        return has_ci(_labels_of(body))
+    renamed = isinstance(body, Mapping) and is_ci(body.get("new_name"))
+    return verb == "PATCH" and bool(_RENAME.fullmatch(path)) and renamed
+
+
+def adds_ci_text(method: str, path: str, text: str) -> bool:
+    """`adds_ci` for a body given as text (module docstring)."""
+    try:
+        body: object = json.loads(text) if text else None
+    except ValueError:
+        body = {"labels": [CI], "new_name": CI, "query": text} if _WORD.search(text) else {"query": text}
+    return adds_ci(method, path, body)

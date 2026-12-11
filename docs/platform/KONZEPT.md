@@ -1858,9 +1858,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **aktuellen** Head des Pull Requests ein mängelfreier Review-1-Kommentar vorliegt (Marker `<!-- A38-REVIEW:v1 -->`,
   Titel des ersten Reviews, `"defects":0`, der aktuelle Head - gelesen wie `a38_review.parse_review_block` und
   `ci-after-review-1.yml`). Vorher verweigert die Plattform jeder Agentin, jedem Agenten, jeder Aufgabe, jedem Subagent
-  und jedem Bot jede Operation, die `ci` hinzufügen würde (`label_forbidden`): der Hub vor jeder Weitergabe an ein
-  Gerät, der Runner in seinen eigenen Prüfungen, im Executor und in seinem GitHub-Client, und `web.request`; kann die
-  Plattform den Pull Request, seinen Head oder seine Kommentare nicht lesen, verweigert sie (fail closed). Auf ein Issue
+  und jedem Bot jede Operation, die `ci` hinzufügen würde (`label_forbidden`), auch `web.request`: der Hub, vor jeder
+  Weitergabe an ein Gerät, auf den Fakten, die der Runner in der Vorprüfung bei GitHub liest; der Runner selbst
+  verweigert nichts nach eigener Regel (E-76, E-78). Kann der Runner den Pull Request, seinen Head oder seine
+  Kommentare nicht lesen, oder nennt eine Registrierung keine Fakten, verweigert der Hub (fail closed). Auf ein Issue
   setzt die Plattform `ci` nie. `ci` entfernen ist immer erlaubt, ein schon gesetztes `ci` behalten ebenso. Davor setzt
   `ci` nur eine Person auf GitHub.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum

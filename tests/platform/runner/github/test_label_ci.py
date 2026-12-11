@@ -1,12 +1,13 @@
-"""U-RUN-github (ADR-983): the label `ci` only after a defect-free Review 1 of the pull request's current head.
+"""U-RUN-github (ADR-983): the facts of the label `ci` the runner reads for the hub, which decides.
 
-The runner's side of the owner's decision of 2026-12-11: the formal check of `github.create_issue`, the pre-check of
-every type that sets labels (the facts it reads at a mocked GitHub, the refusal `label_forbidden`, fail closed when a
-fact cannot be read), the executors' check on the target read just before the write, the guard of every write request
-of the GitHub client and of `web.request` (`label_guard`), the facts in the registration (`label_ci`, only towards a
-hub that takes them), the answer for an older guest, and the incident of DFXswiss/agent#980 (the label `CI` added
-while Review 1 of the head had found two defects). The reading of a Review 1 comment is held equal to the gate's
-script in `.github/workflows/ci-after-review-1.yml`."""
+The owner's decision of 2026-12-11: the label `ci` is added to a pull request only once a defect-free Review 1 of its
+current head exists, and the hub alone refuses (the runner gets no admission rule of its own, KONZEPT E-76 and E-78).
+Here: the reading of a Review 1 comment, held equal to the gate's script in `.github/workflows/ci-after-review-1.yml`;
+what a request is (`label_names`); the facts the pre-check of every type that sets labels reads at a mocked GitHub
+(unknown where a read fails); that the runner refuses nothing itself; the facts in the registration (`label_ci`, only
+towards a hub that takes them), also of `web.request`; the allowed path through the GitHub double; the answer for an
+older guest; and the incident of DFXswiss/agent#980 (the label `CI` added while Review 1 of the head had found two
+defects)."""
 
 from __future__ import annotations
 
@@ -15,23 +16,25 @@ import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import httpx
 import pytest
 import yaml
 
-from agent_runner.github import label_ci, label_guard, pull_update, text_gate
-from agent_runner.github.client import GitHubClient, LabelRefused, RateGate
+from agent_doubles.github.repos import User
+from agent_runner.github import label_ci, label_names, pull_update, text_gate
+from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
-from agent_runner.operations.extensions import CheckFailed
 from agent_runner.subagents import guest_features
 from agent_runner.vaultuse import web
 
 from ..credentials.kit import Env
 from ..operations.kit import OKit
+from .conftest import TOKEN
 from .conftest import GitHub as Double
-from .test_executors import execute, fails, precheck_request
+from .test_executors import execute, precheck_request
 from .test_issues import mocked_env
 from .test_pipeline import pipeline_run
 
@@ -146,41 +149,19 @@ def test_only_a_clean_review_1_of_a_trusted_poster_names_a_head() -> None:
     assert label_ci.review1_head({"body": None}) is None
 
 
-# --- the name, the facts and the guard ------------------------------------------------------------------------------
+# --- the name and what a request is ----------------------------------------------------------------------------
 
 
 def test_ci_in_any_case_and_with_surrounding_whitespace_is_the_label_ci() -> None:
-    assert all(label_guard.is_ci(name) for name in SPELLINGS)
-    assert not any(label_guard.is_ci(name) for name in (*OTHERS, "", None, 7))
-    assert label_guard.has_ci(["bug", {"name": " CI "}])
-    assert not label_guard.has_ci("ci")  # not a list
-    assert not label_guard.has_ci([{"title": "ci"}])
-
-
-@pytest.mark.parametrize(
-    ("facts", "blocked"),
-    [
-        (label_ci.Facts(requested=False), False),
-        (label_ci.Facts(requested=True, present=True), False),
-        (label_ci.Facts(requested=True, present=False, review1=True), False),
-        (label_ci.Facts(requested=True, present=False, review1=False), True),
-        (label_ci.Facts(requested=True), True),
-        (label_ci.Facts(requested=None, present=False, review1=False), True),  # type: ignore[arg-type]
-    ],
-)
-def test_the_rule_fails_closed(facts: label_ci.Facts, blocked: bool) -> None:
-    assert facts.blocked() is blocked
-
-
-def test_the_hub_takes_the_facts_only_from_limits_api_2() -> None:
-    assert label_ci.hub_takes_facts({"limits": {"api": 2}})
-    assert label_ci.hub_takes_facts({"limits": {"api": 3}})
-    for desired in (None, {}, {"limits": {"api": 1}}, {"limits": {"api": True}}, {"limits": 2}):
-        assert not label_ci.hub_takes_facts(desired)
+    assert all(label_names.is_ci(name) for name in SPELLINGS)
+    assert not any(label_names.is_ci(name) for name in (*OTHERS, "", None, 7))
+    assert label_names.has_ci(["bug", {"name": " CI "}])
+    assert not label_names.has_ci("ci")  # not a list
+    assert not label_names.has_ci([{"title": "ci"}])
 
 
 @pytest.mark.parametrize("name", SPELLINGS)
-def test_the_guard_refuses_every_write_that_puts_ci_on_an_issue(name: str) -> None:
+def test_every_write_that_puts_ci_on_an_issue_is_named(name: str) -> None:
     writes: list[tuple[str, str, object]] = [
         ("POST", f"/repos/{REPO}/issues", {"title": "T", "labels": ["bug", name]}),
         ("PATCH", f"/repos/{REPO}/issues/5", {"labels": [name]}),
@@ -192,20 +173,22 @@ def test_the_guard_refuses_every_write_that_puts_ci_on_an_issue(name: str) -> No
         ("POST", f"/api/v1/repos/{REPO}/issues/5/labels", {"labels": [name]}),
     ]
     for method, path, body in writes:
-        assert label_guard.outgoing(method, path, body) == label_guard.SENT, (method, path)
-        assert label_guard.outgoing(method.lower(), path, body) == label_guard.SENT
+        assert label_names.adds_ci(method, path, body), (method, path)
+        assert label_names.adds_ci(method.lower(), path, body)
 
 
-def test_the_guard_passes_other_labels_removals_and_reads() -> None:
+def test_other_labels_removals_and_reads_are_not_named() -> None:
     passing: list[tuple[str, str, object]] = [
         ("POST", f"/repos/{REPO}/issues", {"title": "T", "labels": list(OTHERS)}),
         ("POST", f"/repos/{REPO}/issues", {"title": "ci"}),
         ("PATCH", f"/repos/{REPO}/issues/5", {"labels": ["bug"], "title": "ci"}),
         ("PATCH", f"/repos/{REPO}/issues/5", {"labels": []}),
+        ("PATCH", f"/repos/{REPO}/issues/5", ["ci"]),
         ("DELETE", f"/repos/{REPO}/issues/5/labels/ci", None),
         ("POST", f"/repos/{REPO}/issues/5/comments", {"body": "labels: ci"}),
         ("POST", f"/repos/{REPO}/labels", {"name": "ci"}),  # a label of the repository puts it on nothing
         ("PATCH", f"/repos/{REPO}/labels/ci", {"new_name": "light"}),
+        ("PATCH", f"/repos/{REPO}/labels/light", ["ci"]),
         ("PATCH", f"/repos/{REPO}/pulls/5", {"title": "ci"}),
         ("GET", f"/repos/{REPO}/issues/5", None),
         ("POST", "/graphql", {"query": "query { repository { labels { nodes { name } } } }"}),
@@ -213,10 +196,10 @@ def test_the_guard_passes_other_labels_removals_and_reads() -> None:
         ("POST", "/graphql", {"query": pull_update.TO_DRAFT}),
     ]
     for method, path, body in passing:
-        assert label_guard.outgoing(method, path, body) is None, (method, path, body)
+        assert not label_names.adds_ci(method, path, body), (method, path, body)
 
 
-def test_the_guard_refuses_every_graphql_mutation_that_names_a_label() -> None:
+def test_every_graphql_mutation_that_names_a_label_is_named() -> None:
     for query in (
         "mutation($id: ID!, $l: [ID!]!) { addLabelsToLabelable(input: {labelableId: $id, labelIds: $l}) { x } }",
         'mutation { createIssue(input: {repositoryId: "R", title: "T", labelIds: ["L"]}) { issue { id } } }',
@@ -224,99 +207,21 @@ def test_the_guard_refuses_every_graphql_mutation_that_names_a_label() -> None:
         'mutation { createLabel(input: {repositoryId: "R", name: "ci", color: "fff"}) { label { id } } }',
     ):
         for path in ("/graphql", "/api/graphql"):
-            assert label_guard.outgoing("POST", path, {"query": query, "variables": {}}) == label_guard.SENT
-    assert label_guard.outgoing("POST", "/graphql", ["mutation", "addLabelsToLabelable"]) == label_guard.SENT
-
-
-def test_an_allowance_lets_exactly_that_issue_through_in_its_context() -> None:
-    write = ("PATCH", f"/repos/{REPO}/issues/5", {"labels": ["CI"]})
-    with label_guard.allowed("Octo-Org/Hello", 5):
-        assert label_guard.outgoing(*write) is None
-        assert label_guard.outgoing("POST", f"/repos/{REPO}/issues/5/labels", ["ci"]) is None
-        assert label_guard.outgoing("PATCH", f"/repos/{REPO}/issues/6", {"labels": ["ci"]}) == label_guard.SENT
-        assert label_guard.outgoing("POST", f"/repos/{REPO}/issues", {"labels": ["ci"]}) == label_guard.SENT
-    assert label_guard.outgoing(*write) == label_guard.SENT
+            assert label_names.adds_ci("POST", path, {"query": query, "variables": {}})
+    assert label_names.adds_ci("POST", "/graphql", ["mutation", "addLabelsToLabelable"])
 
 
 def test_a_text_body_is_judged_as_json_or_by_the_word_ci() -> None:
     path = f"/repos/{REPO}/issues/5"
-    assert label_guard.outgoing_text("PATCH", path, json.dumps({"labels": [" Ci "]})) == label_guard.SENT
-    assert label_guard.outgoing_text("PATCH", path, json.dumps({"labels": ["bug"]})) is None
-    assert label_guard.outgoing_text("PATCH", path, "labels=CI") == label_guard.SENT  # no JSON: fail closed
-    assert label_guard.outgoing_text("PATCH", path, "labels=cicd") is None
-    assert label_guard.outgoing_text("PATCH", path, "") is None
-    assert label_guard.outgoing_text("POST", "/graphql", "mutation { addLabelsToLabelable }") == label_guard.SENT
+    assert label_names.adds_ci_text("PATCH", path, json.dumps({"labels": [" Ci "]}))
+    assert not label_names.adds_ci_text("PATCH", path, json.dumps({"labels": ["bug"]}))
+    assert label_names.adds_ci_text("PATCH", path, "labels=CI")  # no JSON: counts as naming ci
+    assert not label_names.adds_ci_text("PATCH", path, "labels=cicd")
+    assert not label_names.adds_ci_text("PATCH", path, "")
+    assert label_names.adds_ci_text("POST", "/graphql", "mutation { addLabelsToLabelable }")
 
 
-def test_the_client_refuses_the_write_before_it_is_sent() -> None:
-    sent: list[str] = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        sent.append(f"{request.method} {request.url.path}")
-        return httpx.Response(200, json={})
-
-    async def main() -> None:
-        async with client_of(httpx.MockTransport(handle)) as client:
-            for name in SPELLINGS:
-                with pytest.raises(LabelRefused) as refused:
-                    await client.request("PATCH", f"/repos/{REPO}/issues/1", body={"labels": [name]})
-                assert (refused.value.kind, refused.value.retryable) == ("unprocessable", False)
-            with pytest.raises(LabelRefused):
-                await client.graphql("mutation { addLabelsToLabelable(input: {}) { clientMutationId } }", {})
-            assert sent == []
-            await client.request("PATCH", f"/repos/{REPO}/issues/1", body={"labels": ["bug"]})
-            with label_guard.allowed(REPO, 1):
-                await client.request("PATCH", f"/repos/{REPO}/issues/1", body={"labels": ["ci"]})
-            assert sent == [f"PATCH /repos/{REPO}/issues/1"] * 2
-
-    asyncio.run(main())
-
-
-# --- the formal checks and web.request ----------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("name", SPELLINGS)
-def test_a_new_issue_never_carries_ci(name: str) -> None:
-    with pytest.raises(CheckFailed) as failed:
-        checks._create_issue_check({"repo": REPO, "title": "T", "labels": ["bug", name]})
-    assert failed.value.error() == {
-        "code": "label_forbidden",
-        "message": label_ci.REFUSED,
-        "pointers": ["/params/labels"],
-    }
-    assert checks.BETWEEN["github.create_issue"] is checks._create_issue_check
-
-
-def test_a_new_issue_with_other_labels_passes_the_formal_check() -> None:
-    checks._create_issue_check({"repo": REPO, "title": "T", "labels": list(OTHERS)})
-    checks._create_issue_check({"repo": REPO, "title": "T"})
-
-
-@pytest.mark.parametrize(
-    ("url", "method", "body"),
-    [
-        (f"https://api.github.com/repos/{REPO}/issues/5", "PATCH", json.dumps({"labels": ["CI"]})),
-        (f"https://api.github.com/repos/{REPO}/issues/5/labels?x=1", "POST", json.dumps({"labels": [" ci "]})),
-        (f"https://api.github.com/repos/{REPO}/issues", "POST", json.dumps({"title": "T", "labels": ["Ci"]})),
-        ("https://api.github.com/graphql", "POST", json.dumps({"query": "mutation { addLabelsToLabelable }"})),
-        (f"https://git.example/api/v1/repos/{REPO}/issues/5/labels", "PUT", "ci"),
-    ],
-)
-def test_a_web_request_never_puts_ci_on_an_issue(url: str, method: str, body: str) -> None:
-    with pytest.raises(CheckFailed) as failed:
-        web.check({"item": "i", "url": url, "method": method, "body": body})
-    assert (failed.value.code, failed.value.pointers) == ("label_forbidden", ["/params/body"])
-
-
-def test_other_web_requests_pass_the_label_check() -> None:
-    web.check({"item": "i", "url": f"https://api.github.com/repos/{REPO}/issues/5", "method": "GET"})
-    web.check({"item": "i", "url": f"https://api.github.com/repos/{REPO}/issues/5", "method": "PATCH", "body": "{}"})
-    web.check(
-        {"item": "i", "url": "https://api.example/v1/ci", "method": "POST", "body": json.dumps({"labels": ["ci"]})}
-    )
-
-
-# --- the pre-checks against a mocked GitHub -----------------------------------------------------------------------
+# --- the pre-checks against a mocked GitHub -------------------------------------------------------------------------
 
 
 class GitHub:
@@ -411,13 +316,16 @@ async def checked(env: Env, op_type: str, params: dict[str, Any]) -> dict[str, A
     return dict(found.data)
 
 
-async def refusal(env: Env, op_type: str, params: dict[str, Any]) -> CheckFailed:
-    with pytest.raises(CheckFailed) as failed:
-        await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO, **params}))
-    return failed.value
+async def facts_of(env: Env, op_type: str, params: dict[str, Any]) -> dict[str, Any]:
+    found: dict[str, Any] = (await checked(env, op_type, params))["label_ci"]
+    return found
 
 
-def test_every_type_that_sets_labels_is_judged() -> None:
+def unknown(**changes: Any) -> dict[str, Any]:
+    return {"requested": True, "present": None, "review1": None, **changes}
+
+
+def test_every_type_that_sets_labels_names_its_facts() -> None:
     contracts = json.loads((ROOT / "contracts/ops/objects.json").read_text("utf-8"))["$defs"]
     setting = {
         f"github.{name[len('params_github_') :]}"
@@ -427,41 +335,37 @@ def test_every_type_that_sets_labels_is_judged() -> None:
         and name != "params_github_list_issues"
     }
     assert setting == set(LABEL_TYPES) == set(label_ci.LABEL_TYPES)
+    assert (*label_ci.LABEL_TYPES, "web.request") == label_ci.HUB_TYPES
     for op_type in label_ci.LABEL_TYPES:
         assert PRECHECKS[op_type].__wrapped__ in (text_gate.checked, text_gate.issue_checked)  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize("name", SPELLINGS)
-def test_ci_on_a_pull_request_without_a_review_1_is_refused(store_dsn: str, name: str) -> None:
+def test_ci_on_a_pull_request_without_a_review_1_is_named_for_the_hub(store_dsn: str, name: str) -> None:
+    """The pre-check refuses nothing (KONZEPT E-76): it names the facts, and the hub refuses on them."""
     github = GitHub()
 
     async def body(env: Env) -> None:
-        refused = await refusal(env, "github.update_pull_request", {"number": 1, "labels": ["bug", name]})
-        assert refused.error() == {
-            "code": "label_forbidden",
-            "message": label_ci.REFUSED,
-            "pointers": ["/params/labels"],
-        }
+        found = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["bug", name]})
+        assert found == {"requested": True, "present": False, "review1": False}
         assert f"GET /repos/{REPO}/issues/1/comments" in github.seen
         assert github.writes == []
 
     with_github(store_dsn, github, body)
 
 
-def test_the_incident_of_980_is_refused(store_dsn: str) -> None:
+def test_the_incident_of_980_is_named_for_the_hub(store_dsn: str) -> None:
     """DFXswiss/agent#980, 2026-12-11T17:57:53Z: `dfx-agent[bot]` added the label `CI` while Review 1 of the head had
-    found two defects. The pre-check refuses it, and so does the hub on the facts the registration would carry."""
+    found two defects. The facts say so, and the hub refuses on them (`hub/operations/test_labels.py`)."""
     github = GitHub()
     github.comments = [review(defects=2, kind="Bot", login="dfx-agent[bot]", association="CONTRIBUTOR")]
 
     async def body(env: Env) -> None:
-        refused = await refusal(env, "github.update_pull_request", {"number": 1, "labels": ["CI"]})
-        assert refused.code == "label_forbidden"
+        found = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["CI"]})
+        assert found == {"requested": True, "present": False, "review1": False}
         async with _client(env) as client:
-            found = await label_ci.read_facts(client, REPO, 1, "github.update_pull_request")
-        assert found == label_ci.Facts(requested=True, present=False, review1=False, head=HEAD)
-        assert found.blocked()
-        assert github.writes == []
+            read = await label_ci.read_facts(client, REPO, 1, "github.update_pull_request")
+        assert read == label_ci.Facts(requested=True, present=False, review1=False)
 
     with_github(store_dsn, github, body)
 
@@ -486,14 +390,13 @@ def client_of(transport: httpx.AsyncBaseTransport) -> GitHubClient:
 
 
 @pytest.mark.parametrize("name", SPELLINGS)
-def test_ci_after_a_clean_review_1_of_the_current_head_passes(store_dsn: str, name: str) -> None:
+def test_ci_after_a_clean_review_1_of_the_current_head_is_named(store_dsn: str, name: str) -> None:
     github = GitHub()
     github.comments = [{"id": 1, "body": "hi", "user": {"login": "x", "type": "User"}}, review()]
 
     async def body(env: Env) -> None:
-        data = await checked(env, "github.update_pull_request", {"number": 1, "labels": ["bug", name]})
-        assert data["label_ci"] == {"requested": True, "present": False, "review1": True}
-        assert data["label_ci_head"] == HEAD
+        found = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["bug", name]})
+        assert found == {"requested": True, "present": False, "review1": True}
         assert f"GET /repos/{REPO}/collaborators/octo-user/permission" in github.seen
 
     with_github(store_dsn, github, body)
@@ -511,17 +414,17 @@ def test_ci_after_a_clean_review_1_of_the_current_head_passes(store_dsn: str, na
         review(login="reader"),  # a person without write access
         review(login="stranger"),  # no collaborator (404)
         review(title="Second review with Review session x"),
+        {**review(), "user": {"type": "User"}},  # a poster without a login
     ],
 )
-def test_ci_without_a_clean_review_1_of_the_current_head_is_refused(store_dsn: str, comment: dict[str, Any]) -> None:
+def test_no_clean_review_1_of_the_current_head_is_named_as_none(store_dsn: str, comment: dict[str, Any]) -> None:
     github = GitHub()
     github.permissions["reader"] = "read"
     github.comments = [comment]
 
     async def body(env: Env) -> None:
-        assert (
-            await refusal(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]})
-        ).code == "label_forbidden"
+        found = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]})
+        assert found["review1"] is False
 
     with_github(store_dsn, github, body)
 
@@ -531,25 +434,24 @@ def test_the_platform_app_s_clean_review_1_counts_without_a_permission_read(stor
     github.comments = [review(kind="Bot", login="dfx-agent[bot]", association="CONTRIBUTOR")]
 
     async def body(env: Env) -> None:
-        data = await checked(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]})
-        assert data["label_ci"]["review1"] is True
+        assert (await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]}))["review1"] is True
         assert not any("/collaborators/" in line for line in github.seen)
 
     with_github(store_dsn, github, body)
 
 
-def test_keeping_a_ci_a_person_set_and_removing_ci_pass(store_dsn: str) -> None:
+def test_keeping_a_ci_a_person_set_and_removing_ci_are_named(store_dsn: str) -> None:
     github = GitHub()
     github.labels = ["bug", "CI"]
 
     async def body(env: Env) -> None:
-        kept = await checked(env, "github.update_pull_request", {"number": 1, "labels": ["bug", "ci"]})
-        assert kept["label_ci"] == {"requested": True, "present": True, "review1": None}
+        kept = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["bug", "ci"]})
+        assert kept == {"requested": True, "present": True, "review1": None}
         assert f"GET /repos/{REPO}/issues/1/comments" not in github.seen  # nothing more to read
-        removed = await checked(env, "github.update_pull_request", {"number": 1, "labels": ["bug"]})
-        assert removed["label_ci"] == {"requested": False, "present": None, "review1": None}
-        title = await checked(env, "github.update_pull_request", {"number": 1, "title": "T"})
-        assert title["label_ci"]["requested"] is False
+        removed = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["bug"]})
+        assert removed == {"requested": False, "present": None, "review1": None}
+        title = await facts_of(env, "github.update_pull_request", {"number": 1, "title": "T"})
+        assert title["requested"] is False
 
     with_github(store_dsn, github, body)
 
@@ -558,153 +460,101 @@ def test_other_labels_need_no_read(store_dsn: str) -> None:
     github = GitHub()
 
     async def body(env: Env) -> None:
-        data = await checked(env, "github.update_pull_request", {"number": 1, "labels": list(OTHERS)})
-        assert data["label_ci"]["requested"] is False
+        found = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": list(OTHERS)})
+        assert found["requested"] is False
         assert github.seen == ["GET /user", f"GET /repos/{REPO}"]
 
     with_github(store_dsn, github, body)
 
 
 @pytest.mark.parametrize(
-    ("failing", "message"),
+    ("failing", "expected"),
     [
-        (PULL, label_ci.UNREAD),
-        (f"/repos/{REPO}/issues/1/comments", label_ci.UNREAD),
-        # a permission that does not read counts as none (`automerge.may_write`): no Review 1, refused all the same
-        (f"/repos/{REPO}/collaborators/octo-user/permission", label_ci.REFUSED),
+        (PULL, unknown()),
+        (f"/repos/{REPO}/issues/1/comments", unknown(present=False)),
+        # a permission that does not read counts as none (`automerge.may_write`): no Review 1
+        (f"/repos/{REPO}/collaborators/octo-user/permission", unknown(present=False, review1=False)),
     ],
 )
-def test_a_fact_that_cannot_be_read_refuses_ci(store_dsn: str, failing: str, message: str) -> None:
+def test_a_fact_that_cannot_be_read_stays_unknown(store_dsn: str, failing: str, expected: dict[str, Any]) -> None:
     github = GitHub()
     github.comments = [review()]
     github.failing.add(failing)
 
     async def body(env: Env) -> None:
-        refused = await refusal(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]})
-        assert (refused.code, refused.message) == ("label_forbidden", message)
+        assert await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]}) == expected
+        assert github.writes == []
 
     with_github(store_dsn, github, body)
 
 
-def test_a_pull_request_without_a_head_refuses_ci(store_dsn: str) -> None:
+def test_a_pull_request_without_a_head_or_an_answer_without_an_object_is_unknown(store_dsn: str) -> None:
     github = GitHub()
     github.head = "not a sha"
 
     async def body(env: Env) -> None:
-        assert (
-            await refusal(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]})
-        ).message == label_ci.UNREAD
+        found = await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]})
+        assert found == unknown(present=False)
+
+    with_github(store_dsn, github, body)
+
+    class Listing(GitHub):
+        def read(self, path: str) -> httpx.Response | None:
+            return httpx.Response(200, json=[]) if path == PULL else super().read(path)
+
+    async def listing(env: Env) -> None:
+        assert await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]}) == unknown()
+
+    with_github(store_dsn, Listing(), listing)
+
+
+def test_an_identity_that_cannot_open_leaves_the_facts_unknown(store_dsn: str) -> None:
+    github = GitHub()
+
+    async def body(env: Env) -> None:
+        with patch.object(label_ci, "read_facts", side_effect=GitHubError("unreachable")):
+            assert await facts_of(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]}) == unknown()
 
     with_github(store_dsn, github, body)
 
 
-def test_an_issue_gets_ci_only_while_it_carries_it(store_dsn: str) -> None:
+def test_an_issue_and_a_new_issue_are_named(store_dsn: str) -> None:
     github = GitHub()
 
     async def body(env: Env) -> None:
         for name in SPELLINGS:
-            assert (
-                await refusal(env, "github.update_issue", {"number": 2, "labels": [name]})
-            ).code == "label_forbidden"
-            assert (
-                await refusal(env, "github.create_issue", {"title": "T", "labels": [name]})
-            ).code == "label_forbidden"
+            assert await facts_of(env, "github.update_issue", {"number": 2, "labels": [name]}) == {
+                "requested": True,
+                "present": False,
+                "review1": False,
+            }
+            assert await facts_of(env, "github.create_issue", {"title": "T", "labels": [name]}) == {
+                "requested": True,
+                "present": False,
+                "review1": False,
+            }
         github.issue_labels = ["ci"]
-        data = await checked(env, "github.update_issue", {"number": 2, "labels": ["CI", "bug"]})
-        assert data["label_ci"] == {"requested": True, "present": True, "review1": None}
-        removed = await checked(env, "github.update_issue", {"number": 2, "labels": []})
-        assert removed["label_ci"]["requested"] is False
-        created = await checked(env, "github.create_issue", {"title": "T", "labels": ["bug"]})
-        assert created["label_ci"]["requested"] is False
+        kept = await facts_of(env, "github.update_issue", {"number": 2, "labels": ["CI", "bug"]})
+        assert kept == {"requested": True, "present": True, "review1": None}
+        assert (await facts_of(env, "github.update_issue", {"number": 2, "labels": []}))["requested"] is False
+        assert (await facts_of(env, "github.create_issue", {"title": "T", "labels": ["bug"]}))["requested"] is False
 
     with_github(store_dsn, github, body)
 
 
-# --- the executors on fresh facts --------------------------------------------------------------------------------
-
-
-def facts(review1: bool | None, head: str | None = HEAD) -> dict[str, Any]:
-    return {"label_ci": {"requested": True, "present": False, "review1": review1}, "label_ci_head": head}
-
-
-def test_the_executor_adds_ci_after_a_clean_review_1_of_the_head_it_reads(store_dsn: str) -> None:
+def test_the_runner_refuses_nothing_itself(store_dsn: str) -> None:
+    """KONZEPT E-76, E-78: the executors carry out what the hub accepted - the label `ci` too - and the formal checks
+    and `web.request` have no rule of the label."""
     github = GitHub()
 
     async def body(env: Env) -> None:
-        result = await execute(
-            env, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": ["bug", "ci"]}, data=facts(True)
-        )
+        result = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": ["bug", "ci"]})
         assert result["labels"] == ["bug", "ci"]
         assert github.writes == [("PATCH", f"/repos/{REPO}/issues/1", {"labels": ["bug", "ci"]})]
 
     with_github(store_dsn, github, body)
-
-
-@pytest.mark.parametrize(
-    ("data", "message"),
-    [
-        (facts(True, OLDER), label_ci.MOVED),  # a commit after the pre-check voids its Review 1
-        (facts(False), label_ci.REFUSED),
-        (facts(None), label_ci.REFUSED),
-        ({}, label_ci.REFUSED),  # no facts: nothing is allowed
-    ],
-)
-def test_the_executor_refuses_ci_before_anything_is_written(store_dsn: str, data: dict[str, Any], message: str) -> None:
-    github = GitHub()
-
-    async def body(env: Env) -> None:
-        params = {"repo": REPO, "number": 1, "title": "New", "labels": ["CI"]}
-        failed = await fails(env, "github.update_pull_request", params, data=data)
-        assert (failed.code, failed.message, failed.retryable) == ("label_forbidden", message, False)
-        assert github.writes == []
-
-    with_github(store_dsn, github, body)
-
-
-def test_the_executor_refuses_ci_of_a_pull_request_without_a_head(store_dsn: str) -> None:
-    github = GitHub()
-    github.head = "x"
-
-    async def body(env: Env) -> None:
-        failed = await fails(
-            env, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": ["ci"]}, data=facts(True)
-        )
-        assert (failed.code, failed.message) == ("label_forbidden", label_ci.UNREAD)
-
-    with_github(store_dsn, github, body)
-
-
-def test_the_executor_keeps_a_ci_the_target_carries_and_removes_it(store_dsn: str) -> None:
-    github = GitHub()
-    github.labels = ["CI"]
-    github.issue_labels = ["ci"]
-
-    async def body(env: Env) -> None:
-        kept = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": ["ci", "bug"]})
-        assert kept["labels"] == ["ci", "bug"]
-        removed = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": []})
-        assert removed["labels"] == []
-        issue = await execute(env, "github.update_issue", {"repo": REPO, "number": 2, "labels": [" CI "]})
-        assert issue["labels"] == [" CI "]
-        assert [write[1] for write in github.writes] == [f"/repos/{REPO}/issues/1"] * 2 + [ISSUE]
-
-    with_github(store_dsn, github, body)
-
-
-def test_the_executors_of_issues_refuse_ci(store_dsn: str) -> None:
-    github = GitHub()
-
-    async def body(env: Env) -> None:
-        update = await fails(
-            env, "github.update_issue", {"repo": REPO, "number": 2, "labels": ["ci"]}, data=facts(True)
-        )
-        assert (update.code, update.message) == ("label_forbidden", label_ci.REFUSED)
-        # a new issue: the formal check refuses it first; the client's guard refuses it once more
-        create = await fails(env, "github.create_issue", {"repo": REPO, "title": "T", "labels": ["Ci"]})
-        assert (create.code, create.message) == ("label_forbidden", label_guard.SENT)
-        assert github.writes == []
-
-    with_github(store_dsn, github, body)
+    assert "github.create_issue" not in checks.BETWEEN
+    web.check({"item": "i", "url": ISSUE_URL, "method": "PATCH", "body": '{"labels":["CI"]}'})
 
 
 # --- the registration, the older guest and the pipeline ---------------------------------------------------------
@@ -717,9 +567,26 @@ def test_an_older_guest_reads_label_forbidden_as_params_invalid() -> None:
     assert guest_features.code_for("label_forbidden", forks=True, moves=True, labels=False) == "params_invalid"
     assert guest_features.code_for("label_forbidden", forks=True, moves=True) == "label_forbidden"
     assert guest_features.label_code(None) is None
+    assert guest_features.LABELS.name == "ADR-983"
 
 
-def test_through_the_pipeline_ci_without_review_1_is_rejected_locally(store_dsn: str, github: Double) -> None:
+def test_the_operation_answer_of_an_older_guest_names_params_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`answer_for`: a guest without the change `ADR-983` gets `params_invalid` for the hub's `label_forbidden`, one
+    with every change gets the code as it is."""
+    everything = [path.stem for path in (ROOT / "src/agent_guest/contract_changes").glob("*.json")]
+    changes: dict[str, list[str]] = {"vm-old": [name for name in everything if name != "ADR-983"], "vm-new": everything}
+
+    async def current_guest(_db: Any, vm_id: str | None, version: Any = guest_features.CURRENT) -> bool:
+        return vm_id is None or guest_features.supports(("0.32.0", changes[vm_id]), version)
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    refused = {"operation_id": "o", "status": "rejected", "error": {"code": "label_forbidden"}}
+    nothing: Any = None
+    assert asyncio.run(guest_features.answer_for(nothing, "vm-old", refused))["error"] == {"code": "params_invalid"}
+    assert asyncio.run(guest_features.answer_for(nothing, "vm-new", refused)) == refused
+
+
+def test_through_the_pipeline_the_hub_refuses_ci_without_review_1(store_dsn: str, github: Double) -> None:
     async def body(kit: OKit) -> None:
         kit.pipeline.env.desired = {"limits": {"api": 2}}
         sid = await kit.session()
@@ -727,8 +594,8 @@ def test_through_the_pipeline_ci_without_review_1_is_rejected_locally(store_dsn:
         op = await kit.run(sid, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": ["CI"]})
         assert (op.state, op.error_code) == ("rejected", "label_forbidden")
         (registration,) = kit.hub.requests
-        assert (registration["local_check"], registration["error_code"]) == ("rejected", "label_forbidden")
-        assert "label_ci" not in registration
+        assert registration["local_check"] == "passed"  # the runner refuses nothing itself
+        assert registration["label_ci"] == {"requested": True, "present": False, "review1": False}
         assert not any(line.startswith("PATCH") for line in github.paths())
 
     pipeline_run(store_dsn, github, body)
@@ -736,8 +603,7 @@ def test_through_the_pipeline_ci_without_review_1_is_rejected_locally(store_dsn:
 
 def test_through_the_pipeline_ci_after_a_clean_review_1_reaches_the_double(store_dsn: str, github: Double) -> None:
     """The allowed path against the GitHub double: a defect-free Review 1 of the pull request's head by a collaborator
-    with write access (`GET …/collaborators/{login}/permission` of the double) lets the label `ci` through, and the
-    registration names the facts."""
+    with write access (`GET …/collaborators/{login}/permission` of the double) is named, and the hub accepts."""
 
     async def body(kit: OKit) -> None:
         kit.pipeline.env.desired = {"limits": {"api": 2}}
@@ -759,21 +625,22 @@ def test_through_the_pipeline_ci_after_a_clean_review_1_reaches_the_double(store
     pipeline_run(store_dsn, github, body)
 
 
-def test_the_double_answers_the_permission_of_a_collaborator(store_dsn: str, github: Double) -> None:
-    async def body(kit: OKit) -> None:
-        world = github.double.world
-        with world.lock:
-            repo = world.repo("octo-org", "hello")
-            assert repo is not None
-            head = repo.head_of(repo.pulls[1])  # type: ignore[index]
-            assert head is not None
-            world.add_comment(repo, 1, review(head)["body"], "nobody-known")
-        sid = await kit.session()
-        kit.hub.decisions.append({"state": "rejected", "error_code": "label_forbidden"})
-        op = await kit.run(sid, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": ["ci"]})
-        assert (op.state, op.error_code) == ("rejected", "label_forbidden")
-
-    pipeline_run(store_dsn, github, body)
+def test_the_double_answers_the_permission_of_an_account(github: Double) -> None:
+    """`GET /repos/{r}/collaborators/{login}/permission` of the GitHub double: the owner `admin`, a user of the
+    installation with `contents: write` `write`, a read-only account `read`, any other account `none`, an unknown login
+    `404`."""
+    world = github.double.world
+    with world.lock:
+        world.users["octo-org"] = User("octo-org", 900, None, None)
+        world.users["reader"] = User("reader", 901, None, None, readonly=[REPO])
+        world.users["outsider"] = User("outsider", 902, None, None)
+    answers = {}
+    for login in ("octo-org", "octo-user", "reader", "outsider", "nobody"):
+        found = httpx.get(
+            f"{github.url}/repos/{REPO}/collaborators/{login}/permission", headers={"Authorization": f"Bearer {TOKEN}"}
+        )
+        answers[login] = found.json().get("permission") if found.status_code == 200 else found.status_code
+    assert answers == {"octo-org": "admin", "octo-user": "write", "reader": "read", "outsider": "none", "nobody": 404}
 
 
 @pytest.mark.parametrize(
@@ -787,54 +654,7 @@ def test_the_double_answers_the_permission_of_a_collaborator(store_dsn: str, git
     ],
 )
 def test_the_facts_of_a_web_request(params: dict[str, Any], requested: bool) -> None:
-    found = label_ci.web_facts(params)
-    assert found == label_ci.Facts(requested=requested, present=None, review1=False)
-    assert found.blocked() is requested
-
-
-def test_the_registration_of_a_web_request_names_its_facts(store_dsn: str, github: Double) -> None:
-    """`web.request` reaches a GitHub API with a vault item: the hub judges it on its facts as well (ADR-983)."""
-
-    async def body(kit: OKit) -> None:
-        kit.pipeline.env.desired = {"limits": {"api": 2}}
-        sid = await kit.session()
-        kit.hub.decisions.append({"state": "rejected", "error_code": "rights_denied"})
-        params = {"item": "0193002d-0000-7000-8000-0000000000c3", "url": "https://api.example/v1/x", "method": "GET"}
-        await kit.run(sid, "web.request", params)
-        (registration,) = kit.hub.requests
-        if registration["local_check"] == "passed":
-            assert registration["label_ci"] == {"requested": False, "present": None, "review1": False}
-        else:
-            assert "label_ci" not in registration
-
-    pipeline_run(store_dsn, github, body)
-
-
-def test_a_poster_without_a_login_or_an_answer_without_an_object_refuses(store_dsn: str) -> None:
-    github = GitHub()
-    nameless = review()
-    nameless["user"] = {"type": "User"}
-    github.comments = [nameless]
-
-    async def body(env: Env) -> None:
-        assert (await refusal(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]})).message == (
-            label_ci.REFUSED
-        )
-
-    with_github(store_dsn, github, body)
-
-    class Listing(GitHub):
-        def read(self, path: str) -> httpx.Response | None:
-            return httpx.Response(200, json=[]) if path == PULL else super().read(path)
-
-    listing = Listing()
-
-    async def unread(env: Env) -> None:
-        assert (await refusal(env, "github.update_pull_request", {"number": 1, "labels": ["ci"]})).message == (
-            label_ci.UNREAD
-        )
-
-    with_github(store_dsn, listing, unread)
+    assert label_ci.web_facts(params) == label_ci.Facts(requested=requested, present=None, review1=False)
 
 
 @pytest.mark.parametrize(("api", "sent"), [(2, True), (1, False)])
@@ -854,3 +674,10 @@ def test_the_registration_names_the_facts_to_a_hub_that_takes_them(
             assert "label_ci" not in registration
 
     pipeline_run(store_dsn, github, body)
+
+
+def test_the_hub_takes_the_facts_only_from_limits_api_2() -> None:
+    assert label_ci.hub_takes_facts({"limits": {"api": 2}})
+    assert label_ci.hub_takes_facts({"limits": {"api": 3}})
+    for desired in (None, {}, {"limits": {"api": 1}}, {"limits": {"api": True}}, {"limits": 2}):
+        assert not label_ci.hub_takes_facts(desired)

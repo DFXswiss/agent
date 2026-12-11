@@ -29,9 +29,8 @@ the pointer of the parameter and the place in the text; the GitHub client refuse
 write request (`client.TextRefused`).
 
 After all of this, for every type that sets labels (`label_ci.LABEL_TYPES`: `github.update_pull_request`,
-`github.create_issue`, `github.update_issue`), `labelled` refuses labels that would add `ci` without a defect-free
-Review 1 of the pull request's current head (`label_forbidden`, ADR-983) and puts the facts it read into the pre-check
-data.
+`github.create_issue`, `github.update_issue`), `labelled` reads the facts of the label `ci` into the pre-check data for
+the hub, which decides (ADR-983); it refuses nothing itself.
 """
 
 from __future__ import annotations
@@ -39,7 +38,7 @@ from __future__ import annotations
 import base64
 import binascii
 
-from agent_runner.github import identity, label_ci, label_guard, ops, precheck, text_rules, vendor_names
+from agent_runner.github import identity, label_ci, label_names, ops, precheck, text_rules, vendor_names
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 
@@ -88,15 +87,14 @@ async def issue_checked(request: PrecheckRequest) -> PrecheckResult:
 
 
 async def labelled(request: PrecheckRequest, result: PrecheckResult) -> PrecheckResult:
-    """The label `ci` of the types that set labels (`label_ci`, ADR-983): the facts read at GitHub with the resolved
-    identity - nothing is read when the labels leave out `ci` - and the refusal `label_forbidden` when they would add
-    it without a defect-free Review 1 of the current head, or when a fact could not be read (fail closed). The facts
-    go into the pre-check data: the registration carries them to the hub (`label_ci`), the executor checks them again
-    on the target it reads just before its write."""
+    """The facts of the label `ci` of the types that set labels (`label_ci`, ADR-983), read at GitHub with the resolved
+    identity - nothing is read when the labels leave out `ci`, or for a new issue - into the pre-check data: the
+    registration carries them to the hub, which decides (`agent_hub.operations.labels`). Nothing is refused here; a
+    fact that does not read stays unknown, and the hub refuses on it."""
     if request.operation.type not in label_ci.LABEL_TYPES:
         return result
     params, kind = request.params, request.operation.type
-    if not label_guard.has_ci(params.get("labels")):
+    if not label_names.has_ci(params.get("labels")):
         facts = label_ci.Facts(requested=False)
     elif kind == "github.create_issue":
         facts = label_ci.Facts(requested=True, present=False, review1=False)
@@ -104,10 +102,9 @@ async def labelled(request: PrecheckRequest, result: PrecheckResult) -> Precheck
         try:
             async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
                 facts = await label_ci.read_facts(client, str(params["repo"]), int(str(params["number"])), kind)
-        except (label_ci.Unread, ops.NotConnected, GitHubError):
-            raise label_ci.unread() from None
-    label_ci.check(facts)
-    return PrecheckResult(dedupe=result.dedupe, data={**result.data, **facts.data()})
+        except (ops.NotConnected, GitHubError):
+            facts = label_ci.Facts(requested=True)
+    return PrecheckResult(dedupe=result.dedupe, data={**result.data, label_ci.DATA: facts.registration()})
 
 
 async def base_ref(client: GitHubClient, request: PrecheckRequest) -> str | None:

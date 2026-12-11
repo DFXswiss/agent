@@ -24,10 +24,7 @@
   then `PATCH /repos/{r}/issues/{n}` with exactly the given fields among `state`, `state_reason`, `title`, `body`,
   `labels` (the formal checks require one of them and `state_reason` only with `state`) -> the issue's
   `{number, url, state, state_reason, title, labels}` after the change (the result has no `truncated`: a title beyond
-  1024 characters is cut silently). `labels` that name `ci` are sent only while the issue read first carries `ci`
-  already (`label_ci.executed`, ADR-983: an issue has no Review 1); otherwise `label_forbidden` before anything is
-  written. A new issue never carries `ci`: the formal checks refuse it, and the client's guard (`label_guard`) refuses
-  such a write of both types once more.
+  1024 characters is cut silently).
 
 Every entry is built from the fields the contract allows: titles beyond 1024 and texts beyond 262144 characters are
 cut, labels and assignees that do not fit are left out, an unknown `state_reason` becomes `null` - each sets
@@ -40,10 +37,9 @@ in the repository) `not_found` with "Issues are disabled in this repository." (`
 from __future__ import annotations
 
 import re
-from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
-from agent_runner.github import label_ci, label_guard, ops, pages
+from agent_runner.github import ops, pages
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.pulls import MAX_TEXT, MAX_TITLE, comment_entry, cut, fit
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -260,11 +256,8 @@ async def update_issue(ctx: OperationContext, client: GitHubClient) -> dict[str,
     current = ops.obj((await client.request("GET", f"/repos/{repo}/issues/{number}")).data)
     if "pull_request" in current:
         raise OperationFailed("not_found", message=PULL_REQUEST)
-    allow = label_ci.executed(params, ctx.data, current, pull=False)  # ADR-983: only a `ci` the issue carries
     body = {name: params[name] for name in UPDATE_FIELDS if name in params}
-    guard: AbstractContextManager[None] = label_guard.allowed(repo, number) if allow else nullcontext()
-    with guard:
-        data = ops.obj((await client.request("PATCH", f"/repos/{repo}/issues/{number}", body=body)).data)
+    data = ops.obj((await client.request("PATCH", f"/repos/{repo}/issues/{number}", body=body)).data)
     found, _cut = fields(data)  # the result contract has no `truncated`: a title beyond 1024 characters is only cut
     return {name: found[name] for name in ("number", "url", "state", "state_reason", "title", "labels")}
 

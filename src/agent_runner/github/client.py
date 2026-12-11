@@ -42,10 +42,6 @@ noted for the step. A daemon's clients (`GitHubSettings.client`) give a kept ans
 checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends that), and a
 `GET` that is already on its way for the same token and URL is joined instead of sent again (`quota.Flights`).
 
-Every write request is judged before it is sent: a text with a vendor or model name of AI is `TextRefused`
-(`vendor_names.outgoing`, ADR-657), a request that would put the label `ci` on an issue or pull request without the
-executor's allowance is `LabelRefused` (`label_guard.outgoing`, ADR-983).
-
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
 may set `github_options` (`GitHubOptions`) on the context.
@@ -66,7 +62,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
-from agent_runner.github import label_guard, quota, vendor_names
+from agent_runner.github import quota, vendor_names
 from agent_runner.httpshare import tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -186,29 +182,7 @@ class TextRefused(GitHubError):
         self.refusal = refusal
 
 
-class LabelRefused(GitHubError):
-    """A write request that would put the label `ci` on an issue or pull request without the executor's allowance
-    (`label_guard.outgoing`, ADR-983): refused before it is sent, kind `unprocessable`, never retryable; `ops.failure`
-    makes it `label_forbidden` with `refusal`."""
-
-    def __init__(self, refusal: str) -> None:
-        super().__init__("unprocessable", message=refusal)
-        self.refusal = refusal
-
-
 WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
-
-
-def judged(method: str, path: str, body: Mapping[str, object] | None) -> None:
-    """Refuse a write request before it is sent: a text with a vendor or model name of AI (`TextRefused`, ADR-657), a
-    request that would put the label `ci` on an issue or pull request without the executor's check (`LabelRefused`,
-    ADR-983). `path` is the path of the request's URL (an absolute `url` is GraphQL's endpoint)."""
-    refused = vendor_names.outgoing(method, path, body)
-    if refused is not None:
-        raise TextRefused(*refused)
-    labelled = label_guard.outgoing(method, path, body)
-    if labelled is not None:
-        raise LabelRefused(labelled)
 
 
 @dataclass(frozen=True)
@@ -629,12 +603,14 @@ class GitHubClient:
     ) -> GitHubResponse:
         """One API request (`path` below the API URL, or an absolute `url` of a `Link` header on the API host); a `GET`
         is answered from the response cache where it can be, and joins the same read on its way (module docstring). A
-        write request whose text breaks the rule of ADR-657 is refused before it is sent (`TextRefused`), one that would
-        put the label `ci` on an issue or pull request without the executor's check likewise (`LabelRefused`,
-        ADR-983). `reads`: a `POST` that changes nothing (a GraphQL query, `graphql_read`) - admitted as a read of its
-        type of work, and it neither ends fresh answers nor marks the step as writing."""
+        write request whose text breaks the rule of ADR-657 is refused before it is sent (`TextRefused`). `reads`: a
+        `POST` that changes nothing (a GraphQL query, `graphql_read`) - admitted as a read of its type of work, and it
+        neither ends fresh answers nor marks the step as writing."""
         if method.upper() in WRITE_METHODS:
-            judged(method, urlsplit(path if url is None else url).path, body)
+            # an absolute `url` is GraphQL's endpoint (`graphql`): judged by the path of that URL
+            refused = vendor_names.outgoing(method, urlsplit(path if url is None else url).path, body)
+            if refused is not None:
+                raise TextRefused(*refused)
         write = method.upper() in WRITE_METHODS and not reads
         target = url if url is not None else self.api_url + path
         resource, endpoint, relative = resource_of(target), self._endpoint(method, target), self._relative(target)

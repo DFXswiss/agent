@@ -16,9 +16,10 @@ task's operations and in the audit row `operation.rejected` like every refusal:
   cannot tell whether the labels add `ci`, so it refuses (fail closed) - whatever the operation changes;
 - `label_ci` with `requested` not `false`, `present` not `true` and `review1` not `true`.
 
-Facts are what a device reports: a device that lies about them is not caught here (the hub cannot see the parameters);
-the runner refuses the same requests in its own checks, in its executors on the target read just before the write and
-in its GitHub client (`agent_runner.github.label_ci`, `label_guard`).
+Facts are what a device reports (`agent_runner.github.label_ci`, which reads them and refuses nothing itself, KONZEPT
+E-76 and E-78): a device that names false facts is not caught here, since the hub cannot see the parameters; a device
+that names none is refused. The facts are read in the runner's pre-check, before the registration: a head pushed
+between that read and the executor's write is not seen.
 """
 
 from __future__ import annotations
