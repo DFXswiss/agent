@@ -12,10 +12,11 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.failover import jobs as failover_jobs
 from agent_hub.failover import watchdog
 from agent_hub.scheduler.reschedule import reschedule
-from agent_hub.sessions import prompts
+from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.orgs.support import new_id
@@ -205,7 +206,7 @@ def test_lost_prompt() -> None:
 
 
 def test_the_job_is_registered() -> None:
-    assert [job.name for job in failover_jobs.JOBS] == ["failover.sweep", "failover.watchdog"]
+    assert [job.name for job in failover_jobs.JOBS] == ["failover.sweep", "failover.watchdog", "sessions.overflow"]
     assert failover_jobs.JOBS[1].interval_seconds == failover_jobs.WATCHDOG_SECONDS
     assert set(watchdog.MAX_SECONDS) == {"requested", *START_CHAIN, "resuming", "stopping"}
 
@@ -249,6 +250,113 @@ def test_a_state_that_does_not_end_is_ended_and_started_again(
     assert [p.event_id for p in routed[found[1][0]].pending] == (ids[1:] if state == "resuming" else ids)
     # the device's late report of the ended session is refused, nothing changes
     assert run(desk) == 0
+
+
+def resumed_again_while_working(desk: Desk) -> tuple[str, str, str]:
+    """The task of 2026-12-11 (01a260ae, session 01a26459): the session waits `suspended`, a person's prompt resumes it
+    and its turn runs (`working`); its device resumes it again while the turn runs (`working` -> `resuming`, no
+    `idle` between) and that resume never ends. `(task, session, prompt)`."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", "suspended")
+    desk.hub.clock.advance(1)
+    follow = desk.prompt_event(desk.scene.writer, task)
+    assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == first
+    desk.walk(first, "resuming", "working", "resuming")
+    return task, first, str(follow["header"]["id"])
+
+
+def test_a_turn_its_device_resumed_again_continues_by_itself(desk: Desk, published: MemoryPublisher) -> None:
+    """2026-12-11: the watchdog ended the session `stalled` 20 minutes after the second `resuming`, and nothing
+    started again - the prompt had been delivered (no prompt pending) and the session had not failed `working`, so
+    the automatic attempt found nothing to take and the task stayed `failed` ("Retry") until a person wrote. The
+    interrupted instruction is unanswered: the attempt takes it again and continues by itself."""
+    task, first, follow = resumed_again_while_working(desk)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
+    keep_online(desk)
+    assert run(desk) == 1
+    found = mains(desk, task)
+    assert found[0][1:3] == ("failed", "stalled")
+    assert found[1][1:] == ("requested", None, "stalled")
+    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", "recovering")
+    attempt = found[1][0]
+    with desk.hub.pool.connection() as connection:
+        assert [p.event_id for p in prompts.routing(connection, [task])[attempt].pending] == [follow]
+    assert desk.rows("SELECT redeliver_event_id::text FROM hub.session WHERE id = %s", first) == [(follow,)]
+    assert desk.rows("SELECT failover_of::text, recovery_attempt FROM hub.session WHERE id = %s", attempt) == [
+        (first, 1)
+    ]
+    # the visible note: when the attempt continues by itself, while it waits for that time unplaced
+    with desk.hub.pool.connection() as connection:
+        row = rows.session_frame(connection, attempt)["session"]
+    [(not_before,)] = desk.rows("SELECT not_before FROM hub.session WHERE id = %s", attempt)
+    assert row["recovery_not_before"] == format_time(not_before)
+    desk.hub.clock.advance(max(recovery.BACKOFF_SECONDS) + 1)
+    keep_online(desk)
+    assert reschedule(context(desk), [UUID(desk.wg)]) == 1
+    with desk.hub.pool.connection() as connection:
+        assert rows.session_frame(connection, attempt)["session"]["recovery_not_before"] is None
+
+
+def test_only_a_waiting_attempt_names_when_it_continues(desk: Desk) -> None:
+    """`recovery_not_before` is the attempt's: a session that waits for a time of another reason (a capacity attempt,
+    a person's session) names none."""
+    _task, first = desk.started()
+    desk.execute("UPDATE hub.session SET device_id = NULL, not_before = created_at WHERE id = %s", first)
+    with desk.hub.pool.connection() as connection:
+        assert rows.session_frame(connection, first)["session"]["recovery_not_before"] is None
+
+
+def test_a_stalled_resume_after_a_finished_turn_takes_nothing_again(desk: Desk) -> None:
+    """A resume without a prompt (a wake) that stalls after the session's turn had ended: nothing is unanswered, so no
+    attempt - the next prompt starts a session as before."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", "suspended", "resuming")
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is None
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
+    keep_online(desk)
+    assert run(desk) == 1
+    assert [row[1:3] for row in mains(desk, task)] == [("failed", "stalled")]
+
+
+def test_a_prompt_during_the_hanging_resume_replaces_the_broken_off_instruction(desk: Desk) -> None:
+    """Review 1 pass 2: the person writes Y 60 s into the resume that hangs ("forget that, do Y"). The broken-off
+    turn's instruction is replaced, as after the platform's cut (addendum of 2026-12-04): the attempt takes only Y."""
+    task, first, _broken = resumed_again_while_working(desk)
+    desk.hub.clock.advance(60)
+    later = desk.prompt_event(desk.scene.writer, task)
+    assert desk.prompt(desk.scene.writer, task, later).json()["session_id"] == first
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
+    keep_online(desk)
+    assert run(desk) == 1
+    attempt = mains(desk, task)[1][0]
+    with desk.hub.pool.connection() as connection:
+        assert [p.event_id for p in prompts.routing(connection, [task])[attempt].pending] == [
+            str(later["header"]["id"])
+        ]
+    assert desk.rows("SELECT redeliver_event_id FROM hub.session WHERE id = %s", first) == [(None,)]
+
+
+def test_a_turn_left_without_idle_is_broken_off(desk: Desk) -> None:
+    """`cut_by_platform`: the transition right after the newest `working` is `resuming` or `suspended`, or `idle` with
+    a cut reason; a turn that runs, or that ended (`idle` without a cut reason), is not broken off."""
+    _task, first = desk.started()
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is None  # never worked
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is None  # it runs
+    for left in ("resuming", "suspended"):
+        desk.transition(first, left)
+        with desk.hub.pool.connection() as connection:
+            assert recovery.cut_by_platform(connection, UUID(first)) is not None
+        desk.walk(first, "working")
+    desk.transition(first, "idle", "device_restart")
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is not None
+    desk.walk(first, "working", "idle", "suspended", "resuming")
+    with desk.hub.pool.connection() as connection:
+        assert recovery.cut_by_platform(connection, UUID(first)) is None
 
 
 def test_a_stop_that_does_not_end_is_ended(desk: Desk, published: MemoryPublisher) -> None:

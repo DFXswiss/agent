@@ -94,6 +94,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "cloudflare.pages",
     "session.skills",
     "vault.web_request",
+    "session.context_fact",
     "vault.ssh",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
@@ -956,6 +957,7 @@ class ContextFallback(Strict):
         "version_incompatible",
         "restore_failed",
         "model_family_changed",
+        "context_overflow",
     ]
 
 
@@ -1081,6 +1083,16 @@ class PrMissing(Strict):
     since: Time
 
 
+class ContextFact(Strict):
+    """`session.context_fact` (ADR-064 section 1a): a fact of the session's conversation the runner carries from its
+    guest - the provider refused a request as too long, a compaction started or finished, a turn failed or finished,
+    or (answered) the provider accepted a request of the agent's own loop again (a usage with context_answered) - and
+    the time of the guest's record, by which the hub orders them; never the message or the conversation."""
+
+    fact: Literal["overflow", "compaction_started", "compaction_finished", "turn_failed", "turn_finished", "answered"]
+    at: Time
+
+
 class TaskWiped(Strict):
     """`runner.task_wiped` (ADR-776): the device removed what a closed task left on it (`ok`) or an attempt failed
     (`failed`, retried); counts and a closed code only - never a path, a name or content."""
@@ -1145,6 +1157,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
+    "session.context_fact": ContextFact,
     "runner.task_wiped": TaskWiped,
     "session.skills": SessionSkills,
 }
@@ -1196,6 +1209,7 @@ class AuditBody(Strict):
         "cloudflare.pages",
         "session.skills",
         "vault.web_request",
+        "session.context_fact",
         "vault.ssh",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]

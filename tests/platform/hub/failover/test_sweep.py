@@ -124,7 +124,7 @@ def working(desk: Desk, device: Actor | None = None) -> tuple[str, str]:
 
 
 def test_the_job_is_registered() -> None:
-    assert [job.name for job in failover_jobs.JOBS] == ["failover.sweep", "failover.watchdog"]
+    assert [job.name for job in failover_jobs.JOBS] == ["failover.sweep", "failover.watchdog", "sessions.overflow"]
     assert failover_jobs.JOBS[0].interval_seconds == failover_jobs.INTERVAL_SECONDS
 
 

@@ -380,7 +380,8 @@
    "MAX_SAFE": "integer"
   },
   "src/agent_hub/contexts/start_failures.py": {
-   "FAILURES_MAX": "retry"
+   "FAILURES_MAX": "retry",
+   "MAX_REFUSED_SESSIONS": "answer"
   },
   "src/agent_hub/contexts/store.py": {
    "LIST_MAX": "page",
@@ -1758,6 +1759,9 @@
   },
   "src/agent_runner/github/approval_policy.py": {
    "MAX_ITEMS": "answer"
+  },
+  "src/agent_runner/telegram/receipts.py": {
+   "MARKED_MAX": "answer"
   }
  },
  "slices": {
@@ -2036,6 +2040,7 @@
    "/oneOf/1/properties/requests/maxItems": "answer",
    "/oneOf/1/properties/rotation_pending/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/child_prompts/maxItems": "answer",
+   "/oneOf/1/properties/sessions/items/properties/overflowed_sessions/maxItems": "answer",
    "/oneOf/1/properties/sessions/maxItems": "answer",
    "/oneOf/1/properties/subscriptions/properties/duplicates/maxItems": "answer",
    "/oneOf/1/properties/subscriptions/properties/shared/maxItems": "answer",
