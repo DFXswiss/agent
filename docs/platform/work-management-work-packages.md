@@ -53,7 +53,7 @@ brackets, and no package carries anything its kind does not name.
 | WM-03 | hub | Issue types, built-in and own, and the types a topic offers; the hierarchy in three levels within one workgroup; children and their progress; keys per topic with their start and the adoption of an existing number list; the hub's resolution of a key to its task and the agent tool's acceptance of a key wherever a command names a task. | §2 |
 | WM-04 | web, hub (one setting of the person, with its command) | The theme: semantic colour tokens with a light and a dark set for the whole client, and the person's choice as a central setting. | §10 |
 | WM-05 | hub | The rank and its moves; boards with their configuration, the computed default board, the board the hub computes with columns, swimlanes and WIP marks. | §3 |
-| WM-06 | web | The shared parts of the work pages: lozenge, type and priority icons, avatar, key link, progress, drag and drop with its keyboard equivalent; the ticket parts of the existing row and card; the key link, applied where the web client renders sealed text – prompts (`LinkedText`), an agent's output and whiteboard entries (`Markdown`), a task's description; the shared read of the per-reader object. | §10, §2, §3 |
+| WM-06 | web | The shared parts of the work pages: lozenge, type and priority icons, avatar, key link, progress, drag and drop with its keyboard equivalent and its pending state until the hub answers; the ticket parts of the existing row and card; the key link, applied where the web client renders sealed text – prompts (`LinkedText`), an agent's output and whiteboard entries (`Markdown`), a task's description; the shared read of the per-reader object. | §10, §2, §3 |
 | WM-07 | hub | Sprints with their states, start and completion; a task's sprint with the unit of a parent and its sub-tasks; story points; the backlog the hub computes; the board's estimate unit and sprint health; the notification kind of a sprint's start and end. | §4, §9 |
 | WM-08 | web | The task page in two columns: status button with the hub's transitions, type, parent picker, children with progress, key, epic colour; the link form of the task page accepts a key. | §10, §1, §2 |
 | WM-09 | hub, web (the time zone in the shared read of the per-reader object) | Start and due date; the overdue state for the reader's day, for which it extends the time zone of a request to the per-reader object and puts it into the web's shared read; the timeline the hub computes with spans and dependencies; the one job that finds the tasks whose due day is reached, sends the notification kind of a due day and records the event for the rules. | §5, §9, §12 |
@@ -74,7 +74,7 @@ brackets, and no package carries anything its kind does not name.
 | WM-23 | web, hub (one setting of the person, with its command), agent tool (bulk edit) | Keyboard shortcuts with their central switch, the command palette, bulk edit in the web client and in the agent tool: the existing write of one task sent once per chosen task, the hub's result shown per task, no bulk route and no count of the client. | §10 |
 | WM-24 | web, contracts (one sealed kind), agent tool (dashboards) | Dashboards and gadgets in the web client and the agent tool, with the sealed kind that holds a dashboard; the label of the Home link to the task overview. | §7, §10 |
 | WM-25 | web, agent tool (list, history, import) | Tickets keep working: the existing table, its groups and filters, the history and the import know the new fields, in the web client and the agent tool. | Context (the statements it changes), §12 (invariant 7) |
-| WM-26 | acceptance | The end-to-end flows of section 6, the final screenshots, rule E-76 and its documents marked built. | all |
+| WM-26 | acceptance | The end-to-end flows of section 6, the check that every place of the web client that names a task shows its key, the final screenshots, rule E-76 and its documents marked built. | all |
 
 ## 3. Dependencies
 
@@ -144,16 +144,18 @@ A package depends on another when it cannot be built or tested without what the 
 | | WM-11 | a quick filter is edited as a query |
 | | WM-18 | the navigation |
 | WM-20 | WM-05 | the computed board |
-| | WM-06 | the card and its drag and drop |
+| | WM-06 | the card and drag and drop with its pending state |
 | | WM-08 | a card opens the task page and uses its status menu |
 | | WM-11 | quick filters are resolved and split by the web's query module |
 | | WM-18, WM-19 | the navigation; the board links to its configuration |
 | WM-21 | WM-07 | sprints and backlog |
-| | WM-20 | the board it adds the sprint choice to; shared rows and drag |
+| | WM-20 | the board it adds the sprint choice to; shared rows |
+| | WM-06 | drag and drop with its pending state, for ranking and planning |
 | | WM-08 | the detail column it adds sprint and points to |
 | | WM-17 | it adds its kind's sentence and its entry to the preferences page WM-17 builds |
 | | WM-18 | the navigation; the capture form it adds sprint and points to |
 | WM-22 | WM-09 | the timeline data |
+| | WM-06 | drag and drop with its pending state, for the bars |
 | | WM-08, WM-18 | the detail column; the navigation and the capture form it adds the dates to |
 | | WM-17 | it adds its kind's sentence and its entry to the preferences page WM-17 builds |
 | WM-23 | WM-08, WM-18 | shortcuts act on the task page and the lists |
@@ -201,6 +203,8 @@ Only functions that two packages could both claim; everything else belongs to th
 | A transition condition that needs another package's data (children done, points given, due date given) | the package of the data adds it to WM-02's catalog |
 | The query field of a task column | the hub package that adds the column, for the hub and the agent tool; the web parser reads the same field lists (WM-11) |
 | The hub's count per value of a hub field and its order of the task list by a hub field | WM-10 owns the mechanism; the package that adds a hub field registers it for grouping and ordering with the field's description; WM-24 (gadgets) and WM-25 (the table) use it |
+| Drag and drop with its pending state (ADR-906 §10) | WM-06 owns it; WM-20 (columns and rank), WM-21 (backlog ranking, sprint planning) and WM-22 (timeline bars) use it and build no second behaviour |
+| What names a status when that status goes (ADR-906 §1) | WM-02 owns the path of a status that goes; WM-05 extends it for boards and WM-14 for rules, each for its own object |
 | A board's quick filters | stored with the board by WM-05, edited by WM-19, applied by WM-20 |
 | The label of the existing situation board, so that "Board" names one thing | WM-20, when the status board exists |
 | Sprint health | computed by WM-07; shown on the board by WM-21, its one place; a gadget of WM-24 links there |

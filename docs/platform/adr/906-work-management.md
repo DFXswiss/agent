@@ -216,10 +216,11 @@ routes, commands and options, tests.
   task before or after another. The backlog, a sprint, a board column and the children of a task are all sorted by
   it, so they never disagree. The hub computes the rank; moving one task changes one task.
 - **The status board.** A board belongs to a topic; its columns are the statuses of the topic's workflow, one or
-  several per column. The hub computes the board: the columns with their cards, counts and limits. Dropping a card
-  on another column is one status change through the hub with the checks of section 1, together with its new rank;
-  a column no transition leads to takes no drop, and a refused drop returns the card. A card shows key, title, type
-  icon, priority, assignee, labels and the epic badge.
+  several per column. The hub computes the board: the columns with their cards, counts and limits. Dropping a card on
+  another column is one status change through the hub with the checks of section 1, together with its new rank; a
+  column no transition leads to takes no drop, and what a card shows between the drop and the hub's answer, and after
+  a refusal, is the rule of drag and drop in section 10. A card shows key, title, type icon, priority, assignee,
+  labels and the epic badge.
 - **A topic has a board without configuration:** a default board computed from its workflow. Configured boards are
   stored; a topic may have several.
 - **Swimlanes** group the cards by assignee, by epic, by priority, or not at all; the hub answers the lanes.
@@ -620,6 +621,13 @@ are not used.
 - **Accessibility.** Every drag has a keyboard equivalent; focus is visible, every icon control has a name, moves
   and refusals are announced, contrast holds in both themes, motion respects the system setting, and nothing works
   on hover only.
+- **Drag and drop shows nothing the hub has not answered.** While it is dragged, a card or a bar follows the
+  pointer. After the drop it holds its drop place with a pending mark – the person's own request, on its way – until
+  the hub answers, and then shows the hub's state: the new place when the hub accepted, its old place with the hub's
+  refusal said in words when it refused. Nothing the hub has not answered is shown as settled, and no figure of the
+  page – a column's count, a sprint's sum – changes before the hub's answer (`CONTRIBUTING.md`, "The frontend shows
+  what the database holds"). Motion follows the rule under "Accessibility". This is one behaviour for the board, the
+  backlog and the timeline.
 - **Keyboard shortcuts and command palette.** The shortcuts a Jira user knows – create, search, next and previous,
   open, the palette – come from one registry, can be switched off by the person and never fire while a field has
   the focus. The palette offers the actions of the focused task, the places of the tree and a jump to a key.
@@ -671,7 +679,8 @@ pull request #914. The names below are that pull request's; they are on `develop
 - **A task field** is an entry of a registry (`TaskField` of `agent_hub.tasks.fields`, one file per area) that
   names its feature; while the feature is off the hub refuses the field in a request and tells it apart from an
   unknown name.
-- **What an answer holds for the caller alone** stands in a per-reader object beside the task row
+- **What an answer computes for the caller at read time** (section 13 says what that is) stands in a per-reader
+  object beside the task row
   (`agent_hub.tasks.reader`, one file per area), never in the row, because the row is sent as one frame to every
   reader. It is answered only while the feature is on.
 - **The clients read the switch from the hub's public configuration** and hold none of their own. The web client
@@ -825,7 +834,7 @@ three; a package that adds another names it in its pull request.
 
 | New | Existing element | Its different job |
 |---|---|---|
-| the per-reader object | the task row | the row is one object for every reader and is sent as a frame; the per-reader object holds what differs per caller and is never sent as a frame |
+| the per-reader object | the task row | the row is one object for every reader and is sent as a frame; the per-reader object holds what an answer computes for the caller at read time – what differs per caller (the caller's own watching, the overdue state for the caller's day) and figures counted over what the caller reads (a parent's progress, its point and time sums) – and is never sent as a frame |
 | a watcher | the pin of a task ([ADR-715](715-who-started-whom.md)) | a pin orders the start tree for one person; a watcher is notified of changes |
 | the saved filter | the saved view (ADR-455 §6) | a view holds the simple filters, columns and mode in a closed form that older clients apply; a filter holds a query text, which a view must not |
 
