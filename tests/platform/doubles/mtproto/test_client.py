@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -212,7 +213,10 @@ def test_unserved_and_unreadable_requests_and_pings(world: World) -> None:
         with pytest.raises(errors.MethodInvalidError):
             await client(functions.ReqPqMultiRequest(nonce=1))
         with pytest.raises(errors.BadRequestError, match="INPUT_REQUEST_INVALID"):
-            await client.send_message("bob_example", "reply", reply_to=1, parse_mode=None)
+            # schedule_date is an argument the double does not serve
+            await client.send_message(
+                "bob_example", "later", schedule=datetime.now(UTC) + timedelta(hours=1), parse_mode=None
+            )
         assert (await client(functions.PingRequest(5))).ping_id == 5
         assert (await client(functions.PingDelayDisconnectRequest(6, 75))).ping_id == 6
         bob = await client.get_input_entity("bob_example")

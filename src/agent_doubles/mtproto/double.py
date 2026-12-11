@@ -146,16 +146,41 @@ class MtprotoDouble:
         date: int | None = None,
         out: bool = False,
         from_id: int | None = None,
+        reply_to: int | None = None,
+        media: bool = False,
+        service: bool = False,
     ) -> Message:
-        """A message in the chat with `peer` (``"me"``: Saved Messages); `date` in seconds, default now."""
+        """A message in the chat with `peer` (``"me"``: Saved Messages); `date` in seconds, default now.
+
+        `reply_to` answers that message ID (``messageReplyHeader``), `media` attaches ``messageMediaUnsupported``,
+        `service` stores a ``messageService`` that renames the chat to `text`. Without `from_id` a channel message is
+        a post of the channel itself.
+        """
         target = account.me if peer == "me" else peer
         assert isinstance(target, Peer)
         with self.store.lock:
             when = self.store.now() if date is None else date
-            return self.store.add_message(account, target, text, date=when, out=out, from_id=from_id)
+            return self.store.add_message(
+                account,
+                target,
+                text,
+                date=when,
+                out=out,
+                from_id=from_id,
+                reply_to=reply_to,
+                media=media,
+                service=service,
+            )
+
+    @staticmethod
+    def peer_id(peer: Peer) -> int:
+        """The marked ID Telethon's ``utils.get_peer_id`` gives: user ``id``, basic group ``-id``, channel and
+        supergroup ``-(10**12 + id)``."""
+        return peer.marked_id
 
     def sent(self, account: Account) -> list[dict[str, Any]]:
-        """The messages sent through ``messages.sendMessage``: ``{"peer": Peer, "text", "random_id"}``, oldest first."""
+        """The messages sent through ``messages.sendMessage``, oldest first:
+        ``{"peer": Peer, "text": str, "random_id": int, "reply_to": int | None}``."""
         with self.store.lock:
             return [dict(item) for item in account.sent]
 

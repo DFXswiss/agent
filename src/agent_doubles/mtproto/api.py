@@ -50,6 +50,12 @@ class Peer:
         """The TL peer type (``user``, ``chat`` or ``channel``) and the ID."""
         return ("channel" if self.kind in ("channel", "supergroup") else self.kind, self.id)
 
+    @property
+    def marked_id(self) -> int:
+        """The ID as Telethon's ``utils.get_peer_id`` marks it: users as is, chats negative, channels -100…"""
+        kind, ident = self.key
+        return {"user": ident, "chat": -ident}.get(kind, -(10**12 + ident))
+
     def tl(self) -> dict[str, Any]:
         """The ``Peer`` object (``peerUser``, ``peerChat`` or ``peerChannel``)."""
         kind, ident = self.key
@@ -58,7 +64,11 @@ class Peer:
 
 @dataclass(frozen=True)
 class Message:
-    """A stored message; `id` ascends as Telegram counts (see the module documentation)."""
+    """A stored message; `id` ascends as Telegram counts (see the module documentation).
+
+    `reply_to` is the ID of the message it answers, `media` gives it ``messageMediaUnsupported`` and `service` makes
+    it a ``messageService`` that renames the chat to `text` (``messageActionChatEditTitle``).
+    """
 
     id: int
     peer: Peer
@@ -66,6 +76,9 @@ class Message:
     date: int
     out: bool = False
     from_id: int | None = None
+    reply_to: int | None = None
+    media: bool = False
+    service: bool = False
 
 
 @dataclass(eq=False)
@@ -152,6 +165,8 @@ class Store:
             "messages.search": self._search,
             "contacts.resolveUsername": self._resolve_username,
             "messages.sendMessage": self._send_message,
+            "messages.getChats": self._get_chats,
+            "channels.getChannels": self._get_channels,
         }
 
     def now(self) -> int:
@@ -176,14 +191,24 @@ class Store:
                 key.auth.account = None
 
     def add_message(
-        self, account: Account, peer: Peer, text: str, *, date: int, out: bool, from_id: int | None
+        self,
+        account: Account,
+        peer: Peer,
+        text: str,
+        *,
+        date: int,
+        out: bool,
+        from_id: int | None,
+        reply_to: int | None = None,
+        media: bool = False,
+        service: bool = False,
     ) -> Message:
         kind, ident = peer.key
         if kind == "channel":
             number = account.channel_last_id[ident] = account.channel_last_id.get(ident, 0) + 1
         else:
             number = account.last_id = account.last_id + 1
-        message = Message(number, peer, text, date, out, from_id)
+        message = Message(number, peer, text, date, out, from_id, reply_to, media, service)
         account.messages.append(message)
         return message
 
@@ -246,15 +271,25 @@ class Store:
     @staticmethod
     def _message(message: Message) -> dict[str, Any]:
         sender = None if message.from_id is None else {"_": "peerUser", "user_id": message.from_id}
-        return {
-            "_": "message",
+        reply = None if message.reply_to is None else {"_": "messageReplyHeader", "reply_to_msg_id": message.reply_to}
+        common = {
             "out": message.out,
+            # Telegram marks the messages of a broadcast channel as posts; Telethon then takes the channel as sender.
+            "post": message.peer.kind == "channel",
             "id": message.id,
             "from_id": sender,
             "peer_id": message.peer.tl(),
+            "reply_to": reply,
             "date": message.date,
-            "message": message.text,
         }
+        if message.service:
+            return {
+                "_": "messageService",
+                **common,
+                "action": {"_": "messageActionChatEditTitle", "title": message.text},
+            }
+        media = {"_": "messageMediaUnsupported"} if message.media else None
+        return {"_": "message", **common, "message": message.text, "media": media}
 
     def _entities(self, account: Account, peers: Iterable[Peer], messages: Iterable[Message]) -> dict[str, Any]:
         """The ``chats`` and ``users`` fields for `peers` and the senders of `messages`."""
@@ -379,12 +414,30 @@ class Store:
     # --- methods of a signed-in account ---------------------------------------------------------------------
 
     def _get_users(self, args: dict[str, Any], account: Account) -> bytes:
+        # A user whose access hash does not match is left out, as Telegram does (Telethon asks with hash 0 for an
+        # ID it has not seen and then raises ValueError).
         users = []
         for item in args["id"]:
-            peer = account.me if item["_"] == "inputUserSelf" else account.peer(("user", item["user_id"]))
-            if peer is not None:
+            own = item["_"] == "inputUserSelf"
+            peer = account.me if own else account.peer(("user", item["user_id"]))
+            if peer is not None and (own or peer.access_hash == item["access_hash"]):
                 users.append(self._user(account, peer))
         return encode_value("Vector<User>", users)
+
+    def _get_chats(self, args: dict[str, Any], account: Account) -> bytes:
+        peers = [account.peer(("chat", ident)) for ident in args["id"]]
+        if None in peers:
+            raise RpcError(400, "PEER_ID_INVALID")
+        return encode({"_": "messages.chats", "chats": [self._chat(p) for p in peers if p is not None]})
+
+    def _get_channels(self, args: dict[str, Any], account: Account) -> bytes:
+        chats = []
+        for item in args["id"]:
+            peer = account.peer(("channel", item["channel_id"]))
+            if peer is None or peer.access_hash != item["access_hash"]:
+                raise RpcError(400, "CHANNEL_INVALID")
+            chats.append(self._chat(peer))
+        return encode({"_": "messages.chats", "chats": chats})
 
     def _get_state(self, args: dict[str, Any], account: Account) -> bytes:
         state = {"_": "updates.state", "pts": account.pts, "qts": 0, "date": self.now(), "seq": 0, "unread_count": 0}
@@ -448,7 +501,10 @@ class Store:
         matching = [
             m
             for m in reversed(account.messages)
-            if m.peer.key == peer.key and query.casefold() in m.text.casefold() and m.date >= since
+            if m.peer.key == peer.key
+            and query.casefold() in m.text.casefold()
+            and m.date >= since
+            and not (query and m.service)  # a text search finds no service message
         ]
         selected = [
             m
@@ -461,6 +517,10 @@ class Store:
         start = max(args["add_offset"], 0)
         page = selected[start : start + max(1, min(args["limit"], PAGE_LIMIT))]
         answer = {"messages": [self._message(m) for m in page], "topics": [], **self._entities(account, [peer], page)}
+        # As Telegram: a channel always answers channelMessages with its count; otherwise messages.messages when the
+        # page holds every match, else messagesSlice with the count (Telethon's `.total`).
+        if peer.key[0] == "channel":
+            return encode({"_": "messages.channelMessages", "pts": account.pts, "count": len(matching), **answer})
         if len(page) == len(matching):
             return encode({"_": "messages.messages", **answer})
         return encode({"_": "messages.messagesSlice", "count": len(matching), **answer})
@@ -485,11 +545,16 @@ class Store:
     def _send_message(self, args: dict[str, Any], account: Account) -> bytes:
         peer = self._input_peer(account, args["peer"])
         random_id = args["random_id"]
+        reply_to = None if args["reply_to"] is None else args["reply_to"]["reply_to_msg_id"]
+        if reply_to is not None and not any(m.peer.key == peer.key and m.id == reply_to for m in account.messages):
+            raise RpcError(400, "REPLY_MESSAGE_ID_INVALID")
         if random_id in account.random_ids:
             raise RpcError(500, "RANDOM_ID_DUPLICATE")
         account.random_ids.add(random_id)
-        message = self.add_message(account, peer, args["message"], date=self.now(), out=True, from_id=None)
-        account.sent.append({"peer": peer, "text": message.text, "random_id": random_id})
+        message = self.add_message(
+            account, peer, args["message"], date=self.now(), out=True, from_id=None, reply_to=reply_to
+        )
+        account.sent.append({"peer": peer, "text": message.text, "random_id": random_id, "reply_to": reply_to})
         account.pts += 1
         update = {
             "_": "updateShortSentMessage",

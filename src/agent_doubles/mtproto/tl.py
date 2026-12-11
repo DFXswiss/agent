@@ -52,6 +52,8 @@ SCHEMA = (
     "inputPeerChat#35a95cb9 chat_id:long = InputPeer;",
     "inputPeerUser#dde8a54c user_id:long access_hash:long = InputPeer;",
     "inputPeerChannel#27bcbbfc channel_id:long access_hash:long = InputPeer;",
+    "inputChannel#f35aec28 channel_id:long access_hash:long = InputChannel;",
+    "inputReplyToMessage#75c1ad70 flags:# reply_to_msg_id:int = InputReplyTo;",
     "inputUserSelf#f7c1b13f = InputUser;",
     "inputUser#f21158c6 user_id:long access_hash:long = InputUser;",
     "inputClientProxy#75588b3f address:string port:int = InputClientProxy;",
@@ -70,8 +72,14 @@ SCHEMA = (
     "chat#41cbf256 flags:# id:long title:string photo:ChatPhoto participants_count:int date:int version:int = Chat;",
     "channel#7ad15240 flags:# broadcast:flags.5?true megagroup:flags.8?true flags2:# id:long access_hash:flags.13?long"
     " title:string username:flags.6?string photo:ChatPhoto date:int = Chat;",
-    "message#7600b9d3 flags:# out:flags.1?true flags2:# id:int from_id:flags.8?Peer peer_id:Peer date:int"
-    " message:string = Message;",
+    "message#7600b9d3 flags:# out:flags.1?true post:flags.14?true flags2:# id:int from_id:flags.8?Peer peer_id:Peer"
+    " reply_to:flags.3?MessageReplyHeader date:int message:string media:flags.9?MessageMedia = Message;",
+    "messageService#7a800e0a flags:# out:flags.1?true post:flags.14?true id:int from_id:flags.8?Peer peer_id:Peer"
+    " reply_to:flags.3?MessageReplyHeader date:int action:MessageAction = Message;",
+    "messageReplyHeader#ddb5ab75 flags:# reply_to_msg_id:flags.4?int = MessageReplyHeader;",
+    "messageMediaUnsupported#9f84f49e = MessageMedia;",
+    "messageActionChatEditTitle#b5a1ce5a title:string = MessageAction;",
+    "messages.chats#64ff9fd5 chats:Vector<Chat> = messages.Chats;",
     "peerNotifySettings#99622c0c flags:# = PeerNotifySettings;",
     "dialog#fc89f7f3 flags:# peer:Peer top_message:int read_inbox_max_id:int read_outbox_max_id:int unread_count:int"
     " unread_mentions_count:int unread_reactions_count:int unread_poll_votes_count:int"
@@ -83,6 +91,8 @@ SCHEMA = (
     "messages.messages#1d73e7ea messages:Vector<Message> topics:Vector<ForumTopic> chats:Vector<Chat>"
     " users:Vector<User> = messages.Messages;",
     "messages.messagesSlice#5f206716 flags:# count:int messages:Vector<Message> topics:Vector<ForumTopic>"
+    " chats:Vector<Chat> users:Vector<User> = messages.Messages;",
+    "messages.channelMessages#c776ba4e flags:# pts:int count:int messages:Vector<Message> topics:Vector<ForumTopic>"
     " chats:Vector<Chat> users:Vector<User> = messages.Messages;",
     "contacts.resolvedPeer#7f077ad9 peer:Peer chats:Vector<Chat> users:Vector<User> = contacts.ResolvedPeer;",
     "updateShortSentMessage#9015e101 flags:# out:flags.1?true id:int pts:int pts_count:int date:int = Updates;",
@@ -132,8 +142,10 @@ SCHEMA = (
     "contacts.resolveUsername#725afbbc flags:# username:string referer:flags.0?string = contacts.ResolvedPeer;",
     "messages.sendMessage#fef48f62 flags:# no_webpage:flags.1?true silent:flags.5?true background:flags.6?true"
     " clear_draft:flags.7?true noforwards:flags.14?true update_stickersets_order:flags.15?true"
-    " invert_media:flags.16?true allow_paid_floodskip:flags.19?true peer:InputPeer message:string random_id:long"
-    " entities:flags.3?Vector<MessageEntity> = Updates;",
+    " invert_media:flags.16?true allow_paid_floodskip:flags.19?true peer:InputPeer reply_to:flags.0?InputReplyTo"
+    " message:string random_id:long entities:flags.3?Vector<MessageEntity> = Updates;",
+    "messages.getChats#49e9528f id:Vector<long> = messages.Chats;",
+    "channels.getChannels#0a7f6bbb id:Vector<InputChannel> = messages.Chats;",
 )
 
 
