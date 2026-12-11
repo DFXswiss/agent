@@ -9,12 +9,13 @@ erwarte von dir, dass du das nachguckst.").
 **The rows.** Every subscription record of the caller (`store.rows_for`: its newest reading, `state` and `fable_state`)
 and, for the holder of the platform role `operator`, the token files of the organizations the caller is an active member
 of and the verified platform log grants the operator's subscriptions (`operator_subscriptions` of
-`agent_hub.models.quotas`, once per label: the newest read wins, on a tie the first organization by ID). Only the
-owner can open a record, so the query brings what only the owner knows, as the client found it (`checked`):
+`agent_hub.models.quotas`, once per label: the newest read wins, on a tie the first organization by ID). Whether a
+record verifies is the hub's own verdict from the database (`agent_hub.subscriptions.verdict`, owner rule 2026-12-10:
+"Das Frontend zeigt an, was in der Datenbank steht."): one that does not is "not verifiable", never usable, in no
+figure. What a client could open or load changes no figure: the query parameters `skip` and `unloaded` of older clients
+are accepted and ignored. One input of the client stays (an open case of the rule, PR 898: it needs a change of what
+is stored sealed):
 
-- `skip`: the records that do not verify (ADR-082 section 9.14): "not verifiable", never usable, in no figure;
-- `unloaded`: the records the client could not load now (no verdict): the hub's state of them counts nowhere, they
-  keep their reading and count in "x of y";
 - `names`: `<id>:<key>` per record with a name, `key` the first 16 hex digits of the SHA-256 of the name in lower case
   (`name_key`). A token file whose label has the same key is that subscription: the record keeps its row, with the
   file's reading when it has none of its own, and the file is not listed again. The clients send keys only for the
@@ -27,8 +28,8 @@ every one, ADR-788): source `shared`, by its ID, category `workspace`, its newes
 rule of a further subscription - figures only, never its owner, its name or the measuring device.
 
 A record's category is that of its use (`workspace`: the primary record, a record whose mirrored use -
-`subscription_use`, ADR-090 section 3 - names the pool or an organization, a skipped or unloaded record; `view`: measure
-only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`).
+`subscription_use`, ADR-090 section 3 - names the pool or an organization, a record that does not verify; `view`:
+measure only); a token file is `workspace` (the pool uses it). Every subscription is one of Claude (`PROVIDER`).
 
 **One figure per subscription** (`account_free`): what is left is the product of the shares left of its counted
 windows (the 5 hours and the week; a token file its fullest window; with "Fable" also the week of Fable, of the week and
@@ -80,12 +81,14 @@ from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
-from agent_hub.models.quotas import is_fable, operator_subscriptions, subscription_usage
+from agent_hub.models import limits
+from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import history
+from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, usable_by
+from agent_hub.subscriptions.store import owner_records, rows_for
 from agent_hub.subscriptions.store import reading_of as stored_reading
-from agent_hub.subscriptions.store import rows_for
 
 Connection = psycopg.Connection[Any]
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -106,7 +109,7 @@ STALE_MS = 30 * 60 * 1000
 """How old the newest measurement of a line may be at the end of a step for the step to have a point."""
 KEY_RE = re.compile(r"^[0-9a-f]{16}$")
 ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-VERIFIED, UNVERIFIABLE, UNLOADED = "verified", "unverifiable", "unloaded"
+VERIFIED, UNVERIFIABLE = verdict_rule.VERIFIED, verdict_rule.UNVERIFIABLE
 
 
 def name_key(name: str) -> str:
@@ -139,10 +142,8 @@ def when(at: int | None) -> str | None:
 
 @dataclass(frozen=True)
 class Query:
-    """What only the owner knows (module docstring) and the span of the course (None: no course)."""
+    """The keys of the sealed names (module docstring) and the span of the course (None: no course)."""
 
-    skip: frozenset[str]
-    unloaded: frozenset[str]
     names: dict[str, str]
     span: history.Query | None
     ahead: int | None = None
@@ -171,12 +172,8 @@ def _ids(value: str | None, pointer: str) -> list[str]:
 
 
 def checked(params: Mapping[str, str | None], now: datetime) -> Query:
-    """The query of a read (module docstring); `400 request_invalid` with the pointer."""
-    found: dict[str, list[str]] = {}
-    for name in ("skip", "unloaded"):
-        found[name] = _ids(params.get(name), f"/{name}")
-        if not all(ID_RE.fullmatch(item) for item in found[name]):
-            raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    """The query of a read (module docstring); `400 request_invalid` with the pointer. `skip` and `unloaded` of older
+    clients are not read: what a client could open never changes a figure."""
     names: dict[str, str] = {}
     for item in _ids(params.get("names"), "/names"):
         record, _, key = item.partition(":")
@@ -185,7 +182,7 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
         names[record] = key
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
-    return Query(frozenset(found["skip"]), frozenset(found["unloaded"]), names, span, _ahead(params.get("ahead"), span))
+    return Query(names, span, _ahead(params.get("ahead"), span))
 
 
 # --- one subscription ---
@@ -839,24 +836,21 @@ def sources(course: Course, rows: Sequence[Row]) -> list[Source]:
 
 
 def measured(row: Row, sample: Sample | None, at: int) -> Row:
-    """A row as `sample` measured it, at `at` (None: not measured then); a record the client could not load keeps its
-    reading but no state."""
+    """A row as `sample` measured it, at `at` (None: not measured then)."""
     if sample is None:
-        made = replace(row, reading=None, usage=None, fable_usage=None, fable_windows=None)
-    elif isinstance(sample, FileSample):
+        return replace(row, reading=None, usage=None, fable_usage=None, fable_windows=None)
+    if isinstance(sample, FileSample):
         file = file_row(entry_at(sample, at))
-        made = replace(
+        return replace(
             row, reading=file.reading, usage=file.usage, fable_usage=file.fable_usage, fable_windows=file.fable_windows
         )
-    else:
-        made = replace(
-            row,
-            reading=sample.reading,
-            usage=state_at(sample.usage, at),
-            fable_usage=state_at(sample.fable_usage, at),
-            fable_windows=None,
-        )
-    return replace(made, usage=None, fable_usage=None, fable_windows=None) if row.verdict == UNLOADED else made
+    return replace(
+        row,
+        reading=sample.reading,
+        usage=state_at(sample.usage, at),
+        fable_usage=state_at(sample.fable_usage, at),
+        fable_windows=None,
+    )
 
 
 def _measurement(sample: Sample | None) -> Sample | None:
@@ -1022,15 +1016,20 @@ def _granted(connection: Connection, user: UUID, platform: PlatformState | None)
     return [org.id for org in member_orgs(connection, user) if platform.operator_subscribed(str(org.id))]
 
 
-def _records(connection: Connection, user: UUID, query: Query, now: datetime) -> list[Row]:
+def _records(
+    connection: Connection, user: UUID, query: Query, now: datetime, platform: PlatformState | None
+) -> list[Row]:
     shared = {
         str(row[0])
         for row in connection.execute("SELECT credential_id FROM hub.subscription_use WHERE owner_id = %s", (user,))
     }
+    # the hub's own verdict from the stored records and keys (`verdict_rule`), never what the client could open
+    stored = owner_records(connection, user)
+    verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored, platform).items()}
     rows = []
-    for item in rows_for(connection, user, now):
+    for item in rows_for(connection, user, now, stored):
         record = item["id"]
-        verdict = UNVERIFIABLE if record in query.skip else UNLOADED if record in query.unloaded else VERIFIED
+        verdict = verdicts.get(record, UNVERIFIABLE)
         known = verdict == VERIFIED
         workspace = item["primary"] or record in shared or not known
         rows.append(
@@ -1051,26 +1050,35 @@ def _records(connection: Connection, user: UUID, query: Query, now: datetime) ->
     return rows
 
 
-def _shared(connection: Connection, usable: Sequence[Shared], now: datetime) -> list[Row]:
+def shared_rows(
+    connection: Connection, usable: Sequence[Shared], now: datetime, platform: PlatformState | None
+) -> list[Row]:
     """The rows of the subscriptions of other owners the caller's sessions may use (ADR-703, `usable_by`): each by
     its ID, in "DFX Workspace" (its use is never "measure only"), with its newest reading and the hub's states by
     the rule of a further subscription, as `shared` of `GET /v1/me/subscriptions` names them; never a name (it
-    stays sealed for everybody but the owner)."""
+    stays sealed for everybody but the owner). Also the rows the hub ranks the further subscriptions of an
+    organization by when it decides the model access of a session (`agent_hub.models.access`, ADR-818 section 3):
+    one figure for the page and for the choice. The states hold the limits the hub keeps centrally
+    (`agent_hub.models.limits`, ADR-818 section 6), read once for all of them. Each row carries the hub's verdict of
+    the record (`verdict_rule.of_records`, the one the owner's own rows show; `platform` the verified platform
+    state): a record that does not verify is in no figure, here as there."""
+    held = limits.states(connection, [str(shared.id) for shared in usable], now)
+    verdicts = verdict_rule.of_records(connection, [(shared.id, shared.owner) for shared in usable], platform)
     rows = []
     for shared in usable:
         reading = stored_reading(connection, shared.id, shared.owner, False)
-        windows = None if reading is None else reading["windows"]
+        windows, limit = None if reading is None else reading["windows"], held.get(str(shared.id))
+        verdict = verdicts[shared.id]
+        known = verdict == VERIFIED
         rows.append(
             Row(
                 key=str(shared.id),
                 source="shared",
                 category=WORKSPACE,
-                verdict=VERIFIED,
+                verdict=verdict,
                 reading=reading_of(reading),
-                usage=None if windows is None else usage_of(subscription_usage(windows, now)),
-                fable_usage=None
-                if windows is None
-                else usage_of(subscription_usage(windows, now, fable=True), fable=True),
+                usage=usage_of(further_state(windows, now, limit)) if known else None,
+                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True) if known else None,
                 fable_windows=None,
                 name=None,
                 entry=None,
@@ -1233,7 +1241,9 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     orgs = _granted(connection, user, platform)
     usable = usable_by(connection, user, platform)
     rows = subscription_rows(
-        _records(connection, user, query, now), _files(connection, orgs, now), _shared(connection, usable, now)
+        _records(connection, user, query, now, platform),
+        _files(connection, orgs, now),
+        shared_rows(connection, usable, now, platform),
     )
     if query.span is None:
         return Inputs(rows)
@@ -1243,6 +1253,24 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     if usable:
         records += history.shared_rows(connection, [shared.id for shared in usable], span)
     return Inputs(rows, records, files)
+
+
+def owner_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
+    """How many of the caller's subscriptions ask their owner to act (`subscription_requests` of `GET
+    /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): every own record
+    the hub verifies (`verdict_rule`) whose need names a blocker (a login or the provider's check for humans; one the
+    platform logs in itself has none), and for the holder of the role `operator` every token file of a granted
+    organization that cannot be read (its operator logs it in)."""
+    stored = owner_records(connection, user)
+    verdicts = verdict_rule.verdicts(connection, user, stored, platform)
+    # the need as `GET /v1/me/subscriptions` names it (`store.need_of`), so the tile and the list agree
+    records = sum(
+        1
+        for row in rows_for(connection, user, now, stored)
+        if verdicts.get(UUID(row["id"])) == VERIFIED and row["need"] is not None and row["need"]["blocker"] is not None
+    )
+    files = sum(1 for entry in _files(connection, _granted(connection, user, platform), now) if not entry["readable"])
+    return records + files
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:

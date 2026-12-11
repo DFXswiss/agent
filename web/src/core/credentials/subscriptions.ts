@@ -56,6 +56,7 @@ import {
 import { logsIncomplete } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { meOrgs } from '../account/session';
+import { need as listedNeed } from '../subscriptions/subscriptions';
 import type { LoginMode } from './login';
 
 export const KIND = 'claude_subscription';
@@ -110,7 +111,7 @@ export const isMailbox = (value: unknown): value is Mailbox =>
   value.email.length <= 254 &&
   EMAIL_RE.test(value.email);
 
-/** `login_needed`: the provider no longer reads the token (never "not readable", 2026-12-01). `unchecked`: an author the
+/** `login_needed`: the hub's need of the record asks its owner (a blocker; never "not readable", 2026-12-01). `unchecked`: an author the
  *  logs do not name while a log of the user's orgs, or the platform log one of them needs, is missing - no verdict
  *  yet. */
 export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable' | 'unchecked';
@@ -196,6 +197,8 @@ interface Meta {
   readonly id: string;
   readonly primary: boolean;
   readonly reading: unknown;
+  /** The hub's `need` of the record (`GET /v1/me/subscriptions`), absent from an older hub. */
+  readonly need?: unknown;
 }
 
 const isMeta = (value: unknown): boolean =>
@@ -296,9 +299,12 @@ async function entryOf(
     return { ...base, ...blank, status, code };
   }
   const { body } = opened;
+  // whether a login is needed is the hub's `need` (a blocker asks the owner), never a guess from the reading (owner
+  // rule 2026-12-10; the hub names the need of an unreadable reading itself, `store.need_of`)
+  const found = listedNeed(meta.need);
   let status: SubscriptionStatus = 'logged_in';
   if (body.token === undefined) status = 'not_logged_in';
-  else if (reading?.unreadable === true) status = 'login_needed';
+  else if (found !== null && found.blocker !== null) status = 'login_needed';
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   return {
     ...base,

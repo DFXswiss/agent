@@ -228,7 +228,11 @@ async function fullWorld(): Promise<CredWorld> {
       item(1, { reading: measured({ fetched_at: iso(OLD) }) }),
       item(2, { primary: true, reading: measured() }),
       item(3),
-      item(4, { reading: measured({ unreadable: true }) }),
+      // an unreadable reading: the hub names the login it needs (`need_of`, owner rule 2026-12-10)
+      item(4, {
+        reading: measured({ unreadable: true }),
+        need: { cause: 'unreadable', blocker: 'manual', since: measured({ unreadable: true }).fetched_at },
+      }),
       item(5, { reading: measured() }),
       item(6),
       item(7, { updated_at: 'never' }),
@@ -563,8 +567,8 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
     );
     mount(t, ALL, '/subscriptions/all', 'de');
     await screen.findByTestId('subscriptions.section');
-    // the hub was told: it does not verify
-    expect(lastQuery(t).get('skip')).toBe(id(1));
+    // the hub decides itself that it does not verify: the browser tells it nothing (owner rule 2026-12-10)
+    expect(lastQuery(t).has('skip')).toBe(false);
     const workspace = category('workspace');
     expect(within(workspace).getByTestId('subscriptions.section.usable')).toHaveTextContent('jetzt nutzbar: 1 von 1');
     expect(within(workspace).getByTestId('subscriptions.section.unverifiable')).toHaveTextContent('1 nicht prüfbar');
@@ -760,7 +764,7 @@ describe('the page', () => {
     expect(searched.router.state.location.hash).toBe('#q=gamma');
   });
 
-  it('tells the hub what only the owner knows and reads the course of the chart with the figures', async () => {
+  it('never tells the hub what the browser could open and reads the course of the chart with the figures', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
@@ -768,7 +772,8 @@ describe('the page', () => {
     // the full list shows no chart: its figures are read without a course
     expect(query.get('since')).toBeNull();
     expect(query.get('ahead')).toBeNull();
-    expect(query.get('skip')).toBe(id(7));
+    // the figures depend only on the database (owner rule 2026-12-10): no verdict of the browser goes to the hub
+    expect(query.get('skip')).toBeNull();
     expect(query.get('unloaded')).toBeNull();
     // without the platform role `operator` the hub shows no token file: no keys of names
     expect(query.get('names')).toBeNull();

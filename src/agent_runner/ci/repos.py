@@ -46,8 +46,24 @@ only (it names the key file of the GitHub App, never the key itself).
   start and end, so GitHub shows the duration, and a details link to the head's page; needs the app's Checks write),
   `both` both of them - the transition, while a branch rule or the merge gate still reads the statuses.
 
-`load` refuses a file that does not fit (`ConfigError` with the JSON pointer of the first problem) and a repository
-named twice (GitHub names compare case-insensitively).
+- `builds` (optional, ADR-865, spec 16 section 18.8): build rules `{"branch", "image", "tag"}` of the repository: the
+  controller builds every new head of `branch` and publishes it as `<image>:<40-hex head SHA>` and `<image>:<tag>`.
+  `branch` as a release rule's (`branch_name`), each once per repository; `image` a Docker Hub repository (`IMAGE`, at
+  most 255 characters); `tag` (`TAG`) never 40 hexadecimal digits (the commit tags); one image and tag once per
+  repository, and an image named by the rules of one repository only. A rule on `main` or `master` (any case), or on a
+  name that is not the plain branch name and may resolve to another branch (first segment `refs`, `heads`, `tags` or
+  `remotes`, as in `refs/heads/main`; a symbolic ref such as `HEAD`; any case), is refused with the code
+  `build_branch_production`: production is never built by this feature. `build_size` (default `large`),
+  `build_max_bytes` (the bound of the image archive, default 8 GiB, `BUILD_MAX_BYTES_RANGE`) and
+  `build_timeout_seconds` (default 3600, the bounds of a check's `timeout_seconds`) apply to every rule of the entry.
+- `registries` (required when an entry has build rules): `{"<host>": {"credential_file": "<absolute path>",
+  "token_host": "<host>"}}`, the registry of the images (`REGISTRY`, Docker Hub's API host): the file of the registry
+  token (`agent-ci registry set`, never the token itself) and the host whose token service may answer the registry's
+  `Bearer` challenge (`token_host`, default the host itself; Docker Hub's is `auth.docker.io`).
+- `images` (optional, default `<spool>/../images`): the directory where the runner puts the image archive of a build.
+
+`load` refuses a file that does not fit (`ConfigError` with the JSON pointer of the first problem, and a code for the
+refusals that have one) and a repository named twice (GitHub names compare case-insensitively).
 """
 
 from __future__ import annotations
@@ -55,7 +71,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -72,12 +88,39 @@ BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]
 """A branch of a release rule: segments of letters, digits, `.`, `_` and `-` that start with a letter or digit."""
 DEFAULT_API = "https://api.github.com"
 POLL_DEFAULT, POLL_MIN, POLL_MAX = 60, 15, 3600
+IMAGE = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*")
+"""A Docker Hub repository `<namespace>/<name>` of a build rule (at most `IMAGE_MAX` characters)."""
+IMAGE_MAX = 255
+TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+COMMIT_TAG = re.compile(r"[0-9A-Fa-f]{40}")
+"""A tag of 40 hexadecimal digits: the commit tags the controller writes, never a channel tag."""
+PRODUCTION = frozenset({"main", "master"})
+"""The branches of production, never built by a build rule (compared case-insensitively)."""
+REF_FORMS = frozenset({"refs", "heads", "tags", "remotes"})
+"""First segments of a name that resolves as a ref rather than as the plain branch name (Git resolves `heads/main` and
+`refs/heads/main` to `main`, GitHub's branches endpoint `refs/heads/main`): never a build rule's branch (compared
+case-insensitively)."""
+SYMBOLIC = re.compile(r"(?:[a-z]+_)*head")
+"""Symbolic refs (`HEAD`, `FETCH_HEAD`, `ORIG_HEAD`, ...; `HEAD` names the default branch, which is production):
+never a build rule's branch (compared case-insensitively)."""
+PRODUCTION_CODE = "build_branch_production"
+REGISTRY = "registry-1.docker.io"
+"""The registry of every build rule's image: Docker Hub's API host (ADR-865, Docker Hub only)."""
+REGISTRY_TOKEN_HOST = "auth.docker.io"
+"""The host of Docker Hub's token service, the realm of its `Bearer` challenge."""
+HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+BUILD_SIZE_DEFAULT = "large"
+BUILD_MAX_BYTES_DEFAULT = 8 * 1024**3
+BUILD_MAX_BYTES_RANGE = (1024**2, 64 * 1024**3)
+BUILD_TIMEOUT_DEFAULT, BUILD_TIMEOUT_MIN, BUILD_TIMEOUT_MAX = 3600, 60, 21600
+"""The time limit of a build, within the bounds of a check's `timeout_seconds` (`definition.py`)."""
 
 
 class ConfigError(Exception):
-    def __init__(self, pointer: str) -> None:
-        super().__init__(f"ci configuration invalid at {pointer}")
+    def __init__(self, pointer: str, code: str | None = None) -> None:
+        super().__init__(f"ci configuration invalid at {pointer}" + ("" if code is None else f" ({code})"))
         self.pointer = pointer
+        self.code = code
 
 
 def repo_name(value: object) -> str | None:
@@ -101,6 +144,26 @@ def branch_name(value: object) -> str | None:
 
 
 @dataclass(frozen=True)
+class Build:
+    """A build rule (module docstring, `builds`): every new head of `branch` becomes `<image>:<sha>` and `<image>:<tag>`
+    at `registry`."""
+
+    branch: str
+    image: str
+    tag: str
+    registry: str = REGISTRY
+
+
+@dataclass(frozen=True)
+class Registry:
+    """A registry of the build rules' images (module docstring, `registries`)."""
+
+    host: str
+    credential_file: Path
+    token_host: str
+
+
+@dataclass(frozen=True)
 class Repository:
     repo: str
     installation_id: int | None
@@ -115,6 +178,11 @@ class Repository:
     """Which commit statuses the heads get (`STATUS_MODES`, module docstring)."""
     reports: str = REPORT_DEFAULT
     """How the results reach GitHub (`REPORT_MODES`, module docstring)."""
+    builds: tuple[Build, ...] = ()
+    """Build rules (module docstring, ADR-865)."""
+    build_size: str = BUILD_SIZE_DEFAULT
+    build_max_bytes: int = BUILD_MAX_BYTES_DEFAULT
+    build_timeout_seconds: int = BUILD_TIMEOUT_DEFAULT
 
     @property
     def as_statuses(self) -> bool:
@@ -158,6 +226,15 @@ class CiConfig:
     repositories: tuple[Repository, ...]
     poll_seconds: int = POLL_DEFAULT
     task_url: str | None = None
+    registries: Mapping[str, Registry] = field(default_factory=dict)
+    """The registries of the build rules' images by host (module docstring)."""
+    images: Path | None = None
+    """The directory of the image archives of builds (module docstring); None: `<spool>/../images`."""
+
+    @property
+    def image_dir(self) -> Path:
+        """Where the runner puts the image archives of builds (`images`, else next to the spool)."""
+        return self.images if self.images is not None else self.spool.parent / "images"
 
     @property
     def ready(self) -> bool:
@@ -216,6 +293,14 @@ def _repository(data: object, pointer: str) -> Repository:
     reports = data.get("reports", REPORT_DEFAULT)
     if reports not in REPORT_MODES:
         raise ConfigError(f"{pointer}/reports")
+    builds = builds_of(data.get("builds", []), f"{pointer}/builds")
+    build_size = data.get("build_size", BUILD_SIZE_DEFAULT)
+    if build_size not in SIZES:
+        raise ConfigError(f"{pointer}/build_size")
+    max_bytes = _bounded(data, "build_max_bytes", BUILD_MAX_BYTES_DEFAULT, BUILD_MAX_BYTES_RANGE, pointer)
+    timeout = _bounded(
+        data, "build_timeout_seconds", BUILD_TIMEOUT_DEFAULT, (BUILD_TIMEOUT_MIN, BUILD_TIMEOUT_MAX), pointer
+    )
     return Repository(
         repo=repo,
         installation_id=installation,
@@ -227,7 +312,75 @@ def _repository(data: object, pointer: str) -> Repository:
         releases=releases,
         statuses=str(statuses),
         reports=str(reports),
+        builds=builds,
+        build_size=str(build_size),
+        build_max_bytes=max_bytes,
+        build_timeout_seconds=timeout,
     )
+
+
+def _bounded(data: Mapping[str, Any], key: str, default: int, bounds: tuple[int, int], pointer: str) -> int:
+    value = data.get(key, default)
+    if not isinstance(value, int) or isinstance(value, bool) or not bounds[0] <= value <= bounds[1]:
+        raise ConfigError(f"{pointer}/{key}")
+    return value
+
+
+def build_of(rule: object, pointer: str) -> Build:
+    """One build rule (module docstring, `builds`); a rule on production, or on a name that is not the plain branch name
+    (`REF_FORMS`, `SYMBOLIC`), is refused with `PRODUCTION_CODE`."""
+    if not isinstance(rule, dict) or set(rule) != {"branch", "image", "tag"}:
+        raise ConfigError(pointer)
+    branch, image, tag = branch_name(rule["branch"]), rule["image"], rule["tag"]
+    if branch is None:
+        raise ConfigError(f"{pointer}/branch")
+    folded = branch.casefold()
+    if folded in PRODUCTION or folded.split("/")[0] in REF_FORMS or SYMBOLIC.fullmatch(folded) is not None:
+        raise ConfigError(f"{pointer}/branch", PRODUCTION_CODE)
+    if not isinstance(image, str) or len(image) > IMAGE_MAX or IMAGE.fullmatch(image) is None:
+        raise ConfigError(f"{pointer}/image")
+    if not isinstance(tag, str) or TAG.fullmatch(tag) is None or COMMIT_TAG.fullmatch(tag) is not None:
+        raise ConfigError(f"{pointer}/tag")
+    return Build(branch, image, tag)
+
+
+def builds_of(data: object, pointer: str) -> tuple[Build, ...]:
+    """The build rules of a repository (module docstring): each branch once, each image and tag once."""
+    if not isinstance(data, list):
+        raise ConfigError(pointer)
+    found: list[Build] = []
+    for index, rule in enumerate(data):
+        build = build_of(rule, f"{pointer}/{index}")
+        if any(other.branch == build.branch or (other.image, other.tag) == (build.image, build.tag) for other in found):
+            raise ConfigError(f"{pointer}/{index}")
+        found.append(build)
+    return tuple(found)
+
+
+def _registries(data: object) -> dict[str, Registry]:
+    """`registries` (module docstring)."""
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ConfigError("/registries")
+    found: dict[str, Registry] = {}
+    for host, entry in data.items():
+        pointer = f"/registries/{host}"
+        if (
+            HOST.fullmatch(host) is None
+            or not isinstance(entry, dict)
+            or not set(entry)
+            <= {
+                "credential_file",
+                "token_host",
+            }
+        ):
+            raise ConfigError(pointer)
+        token_host = entry.get("token_host", host)
+        if not isinstance(token_host, str) or HOST.fullmatch(token_host) is None:
+            raise ConfigError(f"{pointer}/token_host")
+        found[host] = Registry(host, _absolute(entry, "credential_file", pointer), token_host)
+    return found
 
 
 def releases_of(data: object, pointer: str) -> tuple[tuple[str, str], ...]:
@@ -245,11 +398,24 @@ def releases_of(data: object, pointer: str) -> tuple[tuple[str, str], ...]:
     return tuple(found)
 
 
-def _absolute(data: Mapping[str, Any], key: str) -> Path:
-    value = _text(data, key, "")
-    if not value.startswith("/"):
-        raise ConfigError(f"/{key}")
+def _absolute(data: Mapping[str, Any], key: str, pointer: str = "") -> Path:
+    value = _text(data, key, pointer)
+    if not value.startswith("/") or "\x00" in value:
+        raise ConfigError(f"{pointer}/{key}")
     return Path(value)
+
+
+def _build_checks(repositories: tuple[Repository, ...], registries: Mapping[str, Registry]) -> None:
+    """Across the repositories: an image is named by the rules of one repository only, and every rule's registry is
+    configured (module docstring)."""
+    owner: dict[str, str] = {}
+    for index, entry in enumerate(repositories):
+        for rule, build in enumerate(entry.builds):
+            pointer = f"/repositories/{index}/builds/{rule}"
+            if owner.setdefault(build.image, entry.key) != entry.key:
+                raise ConfigError(f"{pointer}/image")
+            if build.registry not in registries:
+                raise ConfigError("/registries")
 
 
 def parse(data: object) -> CiConfig:
@@ -275,6 +441,9 @@ def parse(data: object) -> CiConfig:
     for index, entry in enumerate(repositories):
         if any(other.key == entry.key for other in repositories[:index]):
             raise ConfigError(f"/repositories/{index}/repo")
+    registries = _registries(data.get("registries"))
+    _build_checks(repositories, registries)
+    images = None if data.get("images") is None else _absolute(data, "images")
     client_id = app.get("client_id")
     if client_id is not None:
         client_id = _text(app, "client_id", "/app", CLIENT_ID)
@@ -287,6 +456,8 @@ def parse(data: object) -> CiConfig:
         repositories=repositories,
         poll_seconds=poll,
         task_url=task_url,
+        registries=registries,
+        images=images,
     )
 
 

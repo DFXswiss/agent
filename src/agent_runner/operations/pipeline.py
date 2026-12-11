@@ -140,7 +140,7 @@ from agent_runner.github import identity, ops, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.handover import runs as handed_runs
-from agent_runner.model import policy
+from agent_runner.model import orders, policy
 from agent_runner.operations import checks, drain, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -558,7 +558,8 @@ class Pipeline:
         if any(name not in found.dedupe for name in NEEDS_PRECHECK.get(op.type, ())):
             raise CheckFailed("unknown_type", message="The operation type is not enabled on this device.")
         noted = await register.attribution(env.context, session, op, params)
-        return {"params": params, "dedupe": dict(found.dedupe), "data": {**profiled, **noted, **found.data}}
+        asked = self._child_model(op, params)
+        return {"params": params, "dedupe": dict(found.dedupe), "data": {**profiled, **noted, **asked, **found.data}}
 
     async def _checks(self, op: Operation) -> tuple[Operation, dict[str, Any] | None, dict[str, Any]] | None:
         """The (reloaded) operation, the local error and the checked parameters; None while the operation is held."""
@@ -1038,13 +1039,36 @@ class Pipeline:
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={state} error_code={error_code}")
+        await self._child_order_settled(op)
         return await self._reload(op.id)
+
+    async def _child_order_settled(self, op: Operation) -> None:
+        """The operation that asked for a child session ended (ADR-818 section 5): the order its registration answer
+        named for the child (`model.orders.remember`) is dropped unless a session of the child lives - then its start
+        took the order, and it is dropped once the device state lists the child or the child ended
+        (`model.orders.forget`). So an operation that ended without a session leaves no order behind whose record this
+        device would keep opening (`model.orders.records`, `model.operator.refresh_shared`)."""
+        child = op.child_session_id
+        if child is None:
+            return
+        async with store_session(self.env.db) as conn:
+            known = await session_records.get(conn, child)
+        if known is None or known.state in session_records.FINAL:
+            orders.drop(self.env.context, child)
 
     def _local_error(self, op: Operation) -> dict[str, Any] | None:
         if op.local_error is not None:
             return op.local_error
         error = (op.checked or {}).get("error")
         return error if isinstance(error, dict) else None
+
+    def _child_model(self, op: Operation, params: Mapping[str, Any]) -> dict[str, str]:
+        """`child_model` of the registration of a `subagent.request` that asks for a model, towards a hub that decides
+        the model access of the child for it (`register`, ADR-818 section 5); empty otherwise."""
+        model = params.get("model_id")
+        if op.type != "subagent.request" or not isinstance(model, str):
+            return {}
+        return {"child_model": model} if orders.obeys(self.env.desired) else {}
 
     async def _decide(self, op: Operation, decision: register.Decision) -> Operation:
         local = self._local_error(op)
@@ -1063,6 +1087,13 @@ class Pipeline:
                     # ADR-631 section 7: the child runs on another device, which the hub reaches for this device
                     known = datetime.fromtimestamp(self.env.wall(), UTC)
                     await subagent_remote.record(conn, op, decision.child_session_id, known)
+            if decision.child_session_id is not None and decision.child_access_named and not decision.child_elsewhere:
+                # the child starts here before a device state lists it: its order comes with this answer (ADR-818),
+                # and with it the model the hub decided that order for; a child placed on another device gets its
+                # order from that device's state
+                orders.remember(
+                    self.env.context, decision.child_session_id, decision.child_access, decision.child_model
+                )
             return await self._reload(op.id)
         if decision.state == "duplicate":
             async with self.env.transaction() as conn:
@@ -1279,6 +1310,7 @@ class Pipeline:
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={fields['state']} error_code={fields.get('error_code')}")
+        await self._child_order_settled(op)
         return await self._reload(op.id)
 
     # -- runs handed to another device (ADR-631 section 8) ---------------------------------------------------------

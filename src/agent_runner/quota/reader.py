@@ -1,8 +1,9 @@
 """One read of the Anthropic OAuth usage endpoint with a given subscription token (05-runner.md section 10.6; KOR-50,
 ADR-081 sections 2 and 6).
 
-`read(context, token, now)` is the read the exhaustion check (`model.limits`) and the operator quota poller
-(`quota.operator`) share with the owner quota polling (`quota.subscription`): `GET <ANTHROPIC_USAGE_URL>` with
+`read(context, token, now)` is the read the operator quota poller (`quota.operator`) shares with the owner quota
+polling (`quota.subscription`) - measurement only: a reading marks nothing on this device (ADR-818 section 10), also
+the one brought forward after a `429` of the provider (`quota.after_limit`) -: `GET <ANTHROPIC_USAGE_URL>` with
 `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`, `Accept: application/json`, 8 s timeout, no
 redirects. The answer is a `Reading`:
 

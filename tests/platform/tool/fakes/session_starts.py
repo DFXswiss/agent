@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -93,6 +94,17 @@ def install(hub: HubFake) -> None:
             "more": len(rows) - len(page),
             "sessions": [{name: session.get(name) for name in SESSION_FIELDS} for session in sessions],
             "sessions_cut": False,
+            # the head's figures as the hub counts them (most used model first, then by model)
+            "totals": {
+                "sessions": len(sessions),
+                "models": [
+                    {"model": model, "count": count}
+                    for model, count in sorted(
+                        Counter(session.get("model_id") for session in sessions).items(),
+                        key=lambda item: (-item[1], item[0] or ""),
+                    )
+                ],
+            },
         }
 
     def pin(request: Request, body: Any, task: str) -> tuple[int, Any]:

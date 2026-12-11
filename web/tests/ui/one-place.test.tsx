@@ -233,6 +233,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
     'src/ui/screens/notifications/useOpen.ts',
+    // why a session runs on its subscription: the line names the chosen one and counts the others, whose list is
+    // "My subscriptions" (ADR-818 section 8)
+    'src/ui/screens/session/SessionAccess.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',

@@ -3,6 +3,11 @@
 Status: Accepted (2026-12-08, the owner's decision: "no mixing of DeepSeek with Claude, every session gets a clear
 assignment"; the task: "a different model means a new session"). Amends ADR-081 §3 and §4 (moves only inside the
 session's provider family) and ADR-010 (selection); supersedes ADR-641 §3 (no switch of a running session's model).
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §11 (2026-12-09, rule E-73): §2 to §4 - the
+hub, not the runner, sets the binding, with its decision of the session's model access, and decides inside the bound
+family (also for a child session that takes its parent's binding); the runner's walk and its
+`subagents.controller.inherited` are gone. The runner reads a bound session with its bound model, keeps the hub's
+binding with the session and keeps the checks of §5.
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -57,6 +62,11 @@ every prompt. The chain in the code (develop at 861a62dd):
    parent's own, else that of the session the parent continues), as a local child takes its parent's binding on its
    parent's device; the child's device drops it for a child whose `subagent.request` named a `model_id`
    (`prompts.resume.requested`).*
+
+   *Amended 2026-12-09 by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §11: the hub binds a local
+   child with its first order (the runner path of a local child is gone), and it lists the parent's binding to a child
+   on another device only when neither the task nor the child's request named a model (`hub.session.requested_model`,
+   ADR-818 §5); the device's drop of a listed binding for a child with a requested model stays as its safeguard.*
 4. **No access of the family.** A bound session without an access of its family waits like any session on a used-up
    access (ADR-081 §3, a release time, `quota_wait`) or fails `model_access_unavailable`; it is never served from the
    other family. The DFX choice of a wait counts only accesses of the session's family.

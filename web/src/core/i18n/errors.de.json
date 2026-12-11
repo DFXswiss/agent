@@ -1,4 +1,9 @@
 {
+  "access_order_missing": {
+    "title": "Kein Modellzugang zugewiesen",
+    "body": "Die Plattform hat dem Gerät nicht mitgeteilt, auf welchem Modellzugang diese Session läuft.",
+    "action": "Sende den Prompt noch einmal. Wenn es wieder passiert, melde dich mit dem Fehlercode beim Support."
+  },
   "account_code_invalid": {
     "title": "Kennung ungültig",
     "body": "Eine Kontokennung hat 12 Zeichen (Buchstaben und die Ziffern 2–7).",

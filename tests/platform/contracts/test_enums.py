@@ -118,6 +118,8 @@ SPEC_SESSION_FAILURES = (
     " skills_unavailable"
     # ADR-791 section 5 (contracts/changes/ADR-791.md): the session was served across provider families
     " model_not_allowed"
+    # ADR-818 section 7 (contracts/changes/ADR-818.md): a runner that obeys the access orders got none for the session
+    " access_order_missing"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -126,6 +128,8 @@ SPEC_OUTBOX_KINDS = (
     " operator_quota dfx_key_state dfx_key_issued dfx_key_usage session_wait"  # ADR-081 (contracts/changes/KOR-50.md)
     " session_release"  # ADR-631 sections 3 and 6 (contracts/changes/ADR-631.md)
     " child_prompt"  # ADR-631 section 7 (contracts/changes/ADR-631.md)
+    " access_observation"  # ADR-818 section 6 (contracts/changes/ADR-818.md)
+    " access_refused"  # ADR-818 section 5 (contracts/changes/ADR-818.md)
     " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
 )
 SPEC_OUTBOX_AUDIT = (
@@ -270,7 +274,8 @@ ATT01_AUDIT = "attachment.stored"
 ADR106_AUDIT = "vnc.connect vnc.close"
 # ADR-113 section 2 (contracts/changes/ADR-113.md): an admin set the workgroups of a company GitHub account.
 ADR113_AUDIT = "github.enablement"
-# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
+# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head (or, ADR-865, of the
+# image build of a branch head)
 CI01_AUDIT = "ci.job"
 # 03-api.md section 4.9 (contracts/changes/PWA-PUSH.md): a user stored or removed a push subscription; the reads come
 # from INDEX.json.

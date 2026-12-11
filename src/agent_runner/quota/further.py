@@ -138,6 +138,17 @@ class FurtherPoller:
         self.context.log.write(f"runner.quota {text}\n")
         self.context.log.flush()
 
+    def hasten(self, record_id: str, now: float) -> bool:
+        """The record is read in the next round (`quota.after_limit`: the read after a `429` of the access); False
+        when this device does not measure it or a wait holds (`OwnerState.hasten`)."""
+        state = self.records.get(record_id)
+        return state is not None and state.hasten(now)
+
+    def settled(self, record_id: str) -> float:
+        """The time of the record's last read the usage endpoint answered, `-inf` without one."""
+        state = self.records.get(record_id)
+        return float("-inf") if state is None else state.settled_at
+
     def renewals(self) -> renewal.Renewer:
         if self.renewer is None:
             self.renewer = renewal.Renewer(context=self.context)
@@ -392,13 +403,14 @@ class FurtherPoller:
             self.early.pop(item.id, None)  # settled: the token is refused
             state.unavailable_version = item.version
             state.unavailable_until = now + UNAVAILABLE_S
+            state.settled_at = now
             self.line(f"quota_unavailable id={item.id} status={status}")
             await self.enqueue(await self.with_need(item, {**base, "unavailable": True}, now, refused=True))
             return
         if status == 429:
             self.early.pop(item.id, None)  # settled: the wait after a `429` decides the next reading
             state.next_at = now + max(retry_after(response.headers.get("retry-after"), now), RATE_LIMIT_MIN_S)
-            self.limited[item.id] = state.next_at
+            self.limited[item.id] = state.limited_until = state.next_at
             self.line(f"rate_limited id={item.id}")
             return
         if status != 200:
@@ -417,6 +429,7 @@ class FurtherPoller:
             self.again(item, state, now)
             return
         self.early.pop(item.id, None)  # settled: a reading
+        state.settled_at = now
         reading: dict[str, Any] = {**base, "windows": windows}
         known = self.refs.get(item.id)
         if known is not None and known[0] == item.version and account.api(self.desired):

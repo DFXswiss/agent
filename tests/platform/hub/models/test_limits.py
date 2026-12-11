@@ -1,0 +1,836 @@
+"""U-HUB-models (KONZEPT E-73, ADR-818 section 6): the runner reports what a session's gateway observed
+(`access_observation`), the hub keeps the limits centrally with the rules the runner had - a streak of three `429`
+within 300 s without a success uses an access up for 900 s, a `401`/`403` blocks a subscription of the organization, a
+`429` defers it for 300 s for new placements, 60 s of grace after an order, one act per session within 600 s, a refused
+model for 6 hours, the `402` of a DFX key for 120 s - and decides again for the sessions on a limited access. "My
+subscriptions", the model picker and the decision read one state. Nothing is deleted."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.models import access, limits, quotas
+from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.models.limits import Limit
+from agent_hub.scheduler import settings
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import (
+    DEEPSEEK,
+    FABLE,
+    LATER,
+    OPUS,
+    T0,
+    _candidates,
+    _current,
+    _decide,
+    _file,
+    _further,
+    _limit,
+    _log,
+    _session,
+    _settings,
+)
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
+from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.usage.support import window
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    """The configuration the decisions of the outbox handlers need, bound."""
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
+
+
+def _now(keys: Keys) -> datetime:
+    found: datetime = keys.hub.clock()
+    return found
+
+
+def _wait(keys: Keys, seconds: float) -> datetime:
+    keys.hub.clock.advance(seconds)
+    return _now(keys)
+
+
+def _placed(keys: Keys, device: Actor | None = None) -> tuple[str, Order]:
+    """A session on `device` whose order a runner carries out, decided now."""
+    session = _session(keys, device)
+    order = _decide(keys, session, _now(keys), applied=True)
+    assert order is not None
+    return session, order
+
+
+def _observe(keys: Keys, session: str, status: str, seq: int = 1, device: Actor | None = None, **fields: Any) -> Any:
+    """Push one observation a second later (the push itself takes the last 0.3 s, `Outbox.push`), observed at the
+    time the hub receives it; `(status, error)` of its receipt."""
+    at = _wait(keys, 0.7) + timedelta(seconds=0.3)
+    body = {"session_id": session, "seq": seq, "status": status, "at": format_time(at), **fields}
+    return keys.status("access_observation", body, device or keys.device)
+
+
+def _effects(keys: Keys, session: str) -> list[str]:
+    rows = keys.rows(
+        "SELECT effect FROM hub.access_observation WHERE session_id = %s ORDER BY received_at, at, id", session
+    )
+    return [row[0] for row in rows]
+
+
+def _held(keys: Keys, key: str) -> list[tuple[Any, ...]]:
+    """`(kind, until, ended_at)` of every limit ever made for an access, oldest first."""
+    return keys.rows(
+        "SELECT kind, until, ended_at FROM hub.access_limit WHERE access_key = %s ORDER BY created_at, at, id", key
+    )
+
+
+def _state(keys: Keys, key: str) -> Limit | None:
+    with keys.hub.pool.connection() as connection:
+        return limits.of(connection, key, _now(keys))
+
+
+def _mine(keys: Keys, record: str, actor: Actor | None = None) -> Json:
+    """The record's row of `GET /v1/me/subscriptions` of its owner (default: `writer`)."""
+    response = (actor or keys.bill.scene.writer).browser.get("/v1/me/subscriptions")
+    assert response.status_code == 200, response.text
+    [row] = [item for item in response.json()["subscriptions"] if item["id"] == record]
+    return dict(row)
+
+
+def _figure(keys: Keys, key: str) -> Json:
+    """The subscription's entry of `GET /v1/me/subscriptions/summary` of `writer` (the general variant)."""
+    response = keys.bill.scene.writer.browser.get("/v1/me/subscriptions/summary")
+    assert response.status_code == 200, response.text
+    [row] = [item for item in response.json()["general"]["subscriptions"] if item["key"] == key]
+    return dict(row)
+
+
+def _picker(keys: Keys, kind: str, model: str = OPUS) -> tuple[bool, str | None, str | None]:
+    """`(available, reason, until)` of one access of a model in `GET /v1/orgs/{org}/models` of `writer`."""
+    response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
+    assert response.status_code == 200, response.text
+    [entry] = [item for item in response.json()["models"] if item["model_id"] == model]
+    [found] = [item for item in entry["access"] if item["kind"] == kind]
+    return found["available"], found["reason"], found["until"]
+
+
+def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_session(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 25)  # 80 and 75 free
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    _wait(keys, 60)
+    # one `429` defers the subscription for new placements for 300 s; the session on it stays
+    assert _observe(keys, session, "429") == ("ok", None)
+    deferred = _now(keys) + timedelta(seconds=300)
+    assert _held(keys, first) == [("deferred", deferred, None)]
+    other, order = _placed(keys, keys.issuer)
+    assert order == Order("subscription", SHARED, second)
+    assert _candidates(keys, other)[first]["reason"] == "deferred"
+    assert len(_log(keys, session)) == 1
+    # "My subscriptions" and the picker show it as the decision sees it: not usable until the deferral ends
+    assert _mine(keys, first)["state"] == {"usable": False, "binding": "five_hour", "release": format_time(deferred)}
+    # the third `429` within 300 s without a success: used up for 900 s
+    assert _observe(keys, session, "429") == ("ok", None)
+    assert _observe(keys, session, "429") == ("ok", None)
+    until = _now(keys) + timedelta(seconds=900)
+    assert _effects(keys, session) == ["deferred", "counted", "counted"]
+    assert _held(keys, first) == [("deferred", deferred, None), ("exhausted", until, None)]
+    # the hub decides again for the session on it: a central decision moves it to the other subscription
+    assert _current(keys, session)[:7] == (
+        2,
+        "subscription",
+        SHARED,
+        second,
+        None,
+        # with what the session ran on and until when that is used up, for the runner's continuation sentence
+        {
+            "trigger": "observation",
+            "reason": None,
+            "former": {"access": "operator", "why": "exhausted", "until": format_time(until)},
+        },
+        True,  # the runner of the session's device obeys the orders: the new one is a placement as well
+    )
+    moved = _log(keys, session)[1]
+    assert moved[:5] == (2, "observation", "subscription", SHARED, second)
+    found = _candidates(keys, session)[first]
+    assert (found["reason"], found["until"], found["free"]) == ("used_up", format_time(until), 0.0)
+    # one state for the page, the summary, the picker and the decision
+    assert _mine(keys, first)["state"] == {"usable": False, "binding": "five_hour", "release": format_time(until)}
+    assert _mine(keys, first)["fable_state"]["usable"] is False
+    assert _mine(keys, second)["state"]["usable"] is True
+    figure = _figure(keys, first)
+    assert (figure["state"], figure["figure"]["free_percent"], figure["release"]) == (
+        "exhausted",
+        0.0,
+        format_time(until),
+    )
+    assert _picker(keys, "operator") == (True, None, None)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", second)
+    assert _picker(keys, "operator") == (False, "quota_used_up", format_time(until))
+    # an access that is marked is not marked again by a streak
+    for _ in range(3):
+        assert _observe(keys, session, "429") == ("ok", None)
+    assert [row[0] for row in _held(keys, first)] == ["deferred", "exhausted"]
+    # after 900 s the mark has ended by its time: nothing was deleted, the subscription is a choice again
+    _wait(keys, 900)
+    assert _state(keys, first) is None
+    assert _mine(keys, first)["state"]["usable"] is True
+    assert _placed(keys)[1] == Order("subscription", SHARED, first)
+    assert len(_held(keys, first)) == 2
+    assert keys.rows("SELECT count(*) FROM hub.access_observation WHERE session_id = %s", session) == [(6,)]
+
+
+def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    session, _order = _placed(keys)
+    # within 60 s after the order the request may still have carried the access before: it counts against nothing
+    _wait(keys, 58)
+    assert _observe(keys, session, "429") == ("ok", None)
+    assert _effects(keys, session) == ["grace"]
+    assert _held(keys, first) == []
+    assert _observe(keys, session, "429") == ("ok", None)  # exactly 60 s after the order
+    start = _now(keys)
+    # two more within 301 s of the first: the first has left the window of 300 s, no mark
+    _wait(keys, 199)
+    _observe(keys, session, "429")
+    _wait(keys, 100)
+    _observe(keys, session, "429")
+    assert _now(keys) - start == timedelta(seconds=301)
+    assert _effects(keys, session) == ["grace", "deferred", "counted", "counted"]
+    assert [row[0] for row in _held(keys, first)] == ["deferred"]
+    # the next one has three within its 300 s
+    _observe(keys, session, "429")
+    assert [row[0] for row in _held(keys, first)] == ["deferred", "exhausted"]
+    # a success ends a streak: an answered request (a usage item with output tokens) of a session on the access
+    other, order = _placed(keys, keys.issuer)
+    assert order == Order("subscription", SHARED, second)
+    meter = keys.bill.meter
+    assert meter.usage(other, keys.issuer, output_tokens=7) == ("ok", None)  # no streak is open: nothing is kept
+    _wait(keys, 61)
+    _observe(keys, other, "429", device=keys.issuer)
+    _observe(keys, other, "429", device=keys.issuer)
+    assert meter.usage(other, keys.issuer, output_tokens=0) == ("ok", None)  # a request without an answer
+    assert _effects(keys, other) == ["deferred", "counted"]
+    _wait(keys, 1)
+    assert meter.usage(other, keys.issuer, output_tokens=7) == ("ok", None)
+    assert _effects(keys, other) == ["deferred", "counted", "success"]
+    _observe(keys, other, "429", device=keys.issuer)
+    assert [row[0] for row in _held(keys, second)] == ["deferred"]
+    _observe(keys, other, "429", device=keys.issuer)
+    _observe(keys, other, "429", device=keys.issuer)
+    assert [row[0] for row in _held(keys, second)] == ["deferred", "exhausted"]
+    # a session without an order a runner carries out, and one on an access that cannot run out, end nothing
+    plain = _session(keys)
+    assert meter.usage(plain, keys.device, output_tokens=7) == ("ok", None)
+    _settings(keys, "api_key")
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    keys.execute("UPDATE hub.credential SET kind = 'anthropic_api_key' WHERE owner_id = %s AND is_primary", writer)
+    keyed, order = _placed(keys)
+    assert order == Order("api_key", "own")
+    assert meter.usage(keyed, keys.device, output_tokens=7) == ("ok", None)
+    assert keys.rows("SELECT count(*) FROM hub.access_observation WHERE status = 'success'") == [(1,)]
+
+
+def test_one_session_acts_against_one_subscription_within_600_seconds(keys: Keys) -> None:
+    """The guest that reports is untrusted (ADR-052 section 6): a forged refusal cannot take the whole pool away."""
+    writer = keys.bill.scene.writer.id
+    first, second, third = _further(keys, writer, 20), _further(keys, writer, 25), _further(keys, writer, 30)
+    session, _order = _placed(keys)
+    _wait(keys, 60)
+    _observe(keys, session, "429")
+    acted = _now(keys)
+    # the session moves to the second subscription and reports refusals of it
+    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, second)
+    _wait(keys, 60)
+    _observe(keys, session, "401", seq=2)
+    _observe(keys, session, "403", seq=2)
+    _observe(keys, session, "429", seq=2)
+    assert _effects(keys, session) == ["deferred", "limited", "limited", "limited"]
+    assert _held(keys, second) == []
+    # a further `429` of the subscription it deferred still counts towards that one's streak
+    _observe(keys, session, "429", seq=1)
+    assert _effects(keys, session)[-1] == "counted"
+    # 600 s after its act it may act again: the refused credential blocks the second
+    _wait(keys, (acted + timedelta(seconds=600) - _now(keys)).total_seconds() - 1)
+    _observe(keys, session, "401", seq=2)
+    assert _now(keys) - acted == timedelta(seconds=600)
+    assert _effects(keys, session)[-1] == "blocked"
+    assert _held(keys, second) == [("blocked", None, None)]
+    # ... and nothing else within the next 600 s
+    _observe(keys, session, "401", seq=1)
+    assert _effects(keys, session)[-1] == "limited"
+    # another session has its own act (the deferral of the first has ended by its time)
+    other = _session(keys, keys.issuer)
+    assert _decide(keys, other, _now(keys), applied=True) == Order("subscription", SHARED, first)
+    _wait(keys, 60)
+    _observe(keys, other, "403", device=keys.issuer)
+    assert [row[0] for row in _held(keys, first)] == ["deferred", "blocked"]
+    assert _held(keys, third) == []
+
+
+def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_reading(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 20)
+    session, order = _placed(keys, device)
+    assert order == Order("subscription", SHARED, record)
+    _wait(keys, 60)
+    assert _observe(keys, session, "403") == ("ok", None)
+    assert _held(keys, record) == [("blocked", None, None)]
+    assert keys.rows("SELECT identity FROM hub.access_limit WHERE access_key = %s", record) == [("1",)]
+    # the decision, the page and the picker: not usable, no known release
+    assert _current(keys, session)[1:6] == (
+        None,
+        None,
+        None,
+        None,
+        {
+            "trigger": "observation",
+            "reason": access.UNAVAILABLE,
+            "former": {"access": "operator", "why": "unusable", "until": None},
+        },
+    )
+    assert _candidates(keys, session)[record]["reason"] == "blocked"
+    assert _mine(keys, record)["state"] == {"usable": False, "binding": "five_hour", "release": None}
+    assert _picker(keys, "operator") == (False, "no_access", None)
+    # a new login is a new version of the record: the block has ended, without a write
+    keys.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", record)
+    assert _state(keys, record) is None
+    assert _mine(keys, record)["state"]["usable"] is True
+    assert _picker(keys, "operator") == (True, None, None)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
+    # a token file: blocked for every reader, also where its device still calls it usable
+    _grant_operator_subscriptions(keys)
+
+    def snapshot(*entries: Json) -> None:
+        body = {"at": format_time(_wait(keys, 1)), "subscriptions": list(entries)}
+        assert keys.status("operator_quota", body, device) == ("ok", None)
+
+    taken = format_time(_now(keys))
+    snapshot(_file("max-01", 10, fetched_at=taken), _file("max-02", 40, fetched_at=taken))
+    on_file, order = _placed(keys, device)
+    assert order == Order("subscription", FILE, "operator:max-01")
+    _wait(keys, 60)
+    assert _observe(keys, on_file, "401") == ("ok", None)
+    assert _held(keys, "operator:max-01") == [("blocked", None, None)]
+    assert _current(keys, on_file)[:4] == (2, "subscription", FILE, "operator:max-02")
+    assert _candidates(keys, on_file)["operator:max-01"]["reason"] == "blocked"
+    response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/quotas")
+    assert [(item["label"], item["state"]) for item in response.json()["operator"]["subscriptions"]] == [
+        ("max-01", "blocked"),
+        ("max-02", "usable"),
+    ]
+    # a snapshot in which the file is not read ends nothing; the sample holds the state every reader saw
+    snapshot(_file("max-01"), _file("max-02", 40))
+    assert _held(keys, "operator:max-01") == [("blocked", None, None)]
+    sample = keys.rows(
+        "SELECT entry->>'state' FROM hub.operator_sample WHERE label = 'max-01' ORDER BY at DESC LIMIT 1"
+    )
+    assert sample == [("blocked",)]
+    snapshot(_file("max-01", 10, readable=False, fetched_at=format_time(_now(keys))), _file("max-02", 40))
+    assert _state(keys, "operator:max-01") is not None
+    # a reading of the file taken after the block: only a working content is read
+    read = _now(keys)
+    snapshot(_file("max-01", 10, fetched_at=format_time(read)), _file("max-02", 40))
+    assert _held(keys, "operator:max-01") == [("blocked", None, read)]
+    assert _state(keys, "operator:max-01") is None
+    assert _placed(keys, device)[1] == Order("subscription", FILE, "operator:max-01")
+    # an older snapshot changes nothing
+    stale = {"at": format_time(_now(keys) - timedelta(hours=1)), "subscriptions": [_file("max-01", 100)]}
+    assert keys.status("operator_quota", stale, device) == ("ok", None)
+    assert len(_log(keys, on_file)) == 2
+
+
+def test_a_refused_model_excludes_the_access_for_that_model_for_six_hours(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    _settings(keys, "auto", FABLE)
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    _wait(keys, 60)
+    assert _observe(keys, session, "model_not_in_plan", model=FABLE) == ("ok", None)
+    until = _now(keys) + timedelta(hours=6)
+    assert _held(keys, first) == [("refused_model", until, None)]
+    assert keys.rows("SELECT model, identity FROM hub.access_limit WHERE access_key = %s", first) == [(FABLE, "1")]
+    # the session moves by a central decision; the subscription stays usable for everybody else
+    assert _current(keys, session)[:4] == (2, "subscription", SHARED, second)
+    assert _candidates(keys, session)[first]["reason"] == "refuses_model"
+    assert _mine(keys, first)["state"]["usable"] is True
+    _settings(keys, "auto", OPUS)
+    assert _placed(keys)[1] == Order("subscription", SHARED, first)
+    # a `402` of a subscription means nothing
+    assert _observe(keys, session, "402") == ("ok", None)
+    assert _effects(keys, session) == ["refused_model", "none"]
+    # it ends after six hours, or with a new version of the record
+    _settings(keys, "auto", FABLE)
+    probe = _session(keys)
+    assert _decide(keys, probe, _now(keys)) == Order("subscription", SHARED, second)
+    keys.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", first)
+    assert _decide(keys, probe, _now(keys)) == Order("subscription", SHARED, first)
+    keys.execute("UPDATE hub.credential SET version = 1 WHERE id = %s", first)
+    assert _decide(keys, probe, until - timedelta(seconds=1)) == Order("subscription", SHARED, second)
+    assert _decide(keys, probe, until) == Order("subscription", SHARED, first)
+
+
+def test_the_own_subscription_a_streak_a_refused_model_and_a_reading(keys: Keys) -> None:
+    meter, writer = keys.bill.meter, keys.bill.scene.writer
+    meter.subscribe(writer)
+    meter.desk.online(meter.low)
+    own = limits.own_key(writer.id)
+    later = format_time(LATER)
+    assert meter.quota(writer.id, window("five_hour", 20, later), fetched=format_time(_now(keys))) == ("ok", None)
+    pooled = _further(keys, keys.bill.scene.reader.id, 20)
+    session, order = _placed(keys)
+    assert order == Order("subscription", "own")
+    _wait(keys, 60)
+    # a `402` of a subscription means nothing; three `429` use the subscription up
+    assert _observe(keys, session, "402") == ("ok", None)
+    for _ in range(3):
+        assert _observe(keys, session, "429") == ("ok", None)
+    until = _now(keys) + timedelta(seconds=900)
+    assert _effects(keys, session) == ["none", "counted", "counted", "counted"]
+    assert _held(keys, own) == [("exhausted", until, None)]
+    # the session waits on it, by a central decision; the page and the picker show the same release
+    assert _current(keys, session)[:5] == (
+        2,
+        "subscription",
+        "own",
+        None,
+        {"until": format_time(until), "dfx_choice": True},
+    )
+    [primary] = [row for row in writer.browser.get("/v1/me/subscriptions").json()["subscriptions"] if row["primary"]]
+    assert primary["state"] == {"usable": False, "binding": "five_hour", "release": format_time(until)}
+    assert _picker(keys, "subscription") == (False, "quota_used_up", format_time(until))
+
+    # a reading that does not show it used up leaves the streak mark its probe time: the figures may lag
+    def reading(used: float) -> datetime:
+        meter.desk.online(meter.low)
+        fetched = _wait(keys, 1)
+        found = meter.quota(writer.id, window("five_hour", used, later), fetched=format_time(fetched))
+        assert found == ("ok", None)
+        return fetched
+
+    reading(30)
+    assert _held(keys, own) == [("exhausted", until, None)]
+    # a reading that shows it used up carries the provider's own release: it replaces the streak mark
+    fetched = reading(100)
+    assert _held(keys, own) == [("exhausted", until, fetched)]
+    assert _picker(keys, "subscription") == (False, "quota_used_up", later)
+    # a reading the endpoint refused is no reading
+    unreadable = {"owner_id": writer.id, "unavailable": True, "fetched_at": format_time(_wait(keys, 1))}
+    assert meter.status("quota", unreadable, meter.low) == ("ok", None)
+    # a model the own subscription does not cover: used up for that model for six hours
+    reading(30)
+    _settings(keys, "auto", FABLE)
+    other, order = _placed(keys)
+    assert order == Order("subscription", "own")
+    _wait(keys, 60)
+    assert _observe(keys, other, "model_not_in_plan", model=FABLE) == ("ok", None)
+    refused = _now(keys) + timedelta(hours=6)
+    assert _held(keys, own)[-1] == ("refused_model", refused, None)
+    assert _current(keys, other)[:5] == (
+        2,
+        "subscription",
+        "own",
+        None,
+        {"until": format_time(refused), "dfx_choice": True},
+    )
+    _settings(keys, "auto", OPUS)
+    assert _placed(keys)[1] == Order("subscription", "own")
+    assert pooled in _candidates(keys, other)
+
+
+def test_the_limit_of_a_per_device_dfx_key(keys: Keys) -> None:
+    _settings(keys, "platform")
+    keys.issuer_ready()
+    keys.bill.add_prices()
+    keys.issued()
+    key = limits.dfx_key(keys.device.id)
+    session, order = _placed(keys)
+    assert order == Order("platform")
+    _wait(keys, 60)
+    # only a `402` limits the key: for 120 s
+    assert _observe(keys, session, "429") == ("ok", None)
+    assert _observe(keys, session, "402") == ("ok", None)
+    until = _now(keys) + timedelta(seconds=120)
+    assert _effects(keys, session) == ["none", "exhausted"]
+    assert _held(keys, key) == [("exhausted", until, None)]
+    assert _current(keys, session)[:5] == (
+        2,
+        "platform",
+        None,
+        None,
+        {"until": format_time(until), "dfx_choice": False},
+    )
+    # again at each further one
+    assert _observe(keys, session, "402") == ("ok", None)
+    assert [row[0] for row in _held(keys, key)] == ["exhausted", "exhausted"]
+    _wait(keys, 121)
+    assert _placed(keys)[1] == Order("platform")
+    # the platform key of a platform device has no limit, and neither has an order no runner carried out
+    on_platform, order = _placed(keys, keys.issuer)
+    assert order == Order("platform")
+    idle = _session(keys)
+    assert _decide(keys, idle, _now(keys), applied=False) == Order("platform")
+    _wait(keys, 60)
+    assert _observe(keys, on_platform, "402", device=keys.issuer) == ("ok", None)
+    assert _observe(keys, idle, "402") == ("ok", None)
+    assert _effects(keys, on_platform) + _effects(keys, idle) == ["none", "none"]
+    assert keys.rows("SELECT access_key FROM hub.access_observation WHERE session_id = %s", idle) == [(None,)]
+
+
+def test_a_new_reading_decides_again_for_the_sessions_on_the_subscription(keys: Keys) -> None:
+    meter, reader = keys.bill.meter, keys.bill.scene.writer
+    meter.desk.online(meter.low)
+    first = _further(keys, reader.id, 20, fetched=_now(keys))
+    second = _further(keys, reader.id, 25, fetched=_now(keys))
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    later = format_time(LATER)
+
+    def reading(record: str, used: float) -> None:
+        body = meter.quota_body(reader.id, window("five_hour", used, later), fetched=format_time(_wait(keys, 1)))
+        assert meter.status("quota", {**body, "subscription_id": record}, meter.low) == ("ok", None)
+
+    # a reading that changes no state moves nobody
+    reading(first, 50)
+    assert len(_log(keys, session)) == 1
+    # a reading that shows the subscription used up: the session on it moves by a central decision
+    reading(first, 100)
+    assert _current(keys, session)[:6] == (
+        2,
+        "subscription",
+        SHARED,
+        second,
+        None,
+        {"trigger": "reading", "reason": None, "former": {"access": "operator", "why": "exhausted", "until": later}},
+    )
+    assert _candidates(keys, session)[first]["reason"] == "used_up"
+    # a session that waits on a used-up subscription is released by the reading that shows it free again
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", second)
+    waiting, order = _placed(keys, keys.issuer)
+    assert order == Order("subscription", SHARED, first, LATER, False)
+    assert _current(keys, waiting)[6] is True
+    reading(first, 40)
+    assert _current(keys, waiting)[:5] == (2, "subscription", SHARED, first, None)
+    # a session keeps its subscription while that stays eligible, also when another one has more free now
+    stays, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    better = _further(keys, reader.id, 1, fetched=_now(keys))
+    reading(first, 50)
+    assert _decide(keys, stays, _now(keys), again=True) == Order("subscription", SHARED, first)
+    assert len(_log(keys, stays)) == 1  # the same order: no new one
+    assert _decide(keys, stays, _now(keys)) == Order("subscription", SHARED, better)  # a new choice takes the best
+    # deciding again for a session without an order is its first decision
+    fresh = _session(keys)
+    assert _decide(keys, fresh, _now(keys), again=True) == Order("subscription", SHARED, better)
+    assert [row[0] for row in _log(keys, fresh)] == [1]
+
+
+def test_without_a_bound_configuration_nothing_is_decided_again(keys: Keys, caplog: pytest.LogCaptureFixture) -> None:
+    record = _further(keys, keys.bill.scene.writer.id, 20)
+    session, _order = _placed(keys)
+    settings.unbind()
+
+    def again(*keys_: str, waiting: bool = False) -> list[UUID]:
+        """Decide again for the sessions on some accesses, as the handlers of the facts do after their push."""
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            sessions = limits.sessions_on(connection, keys_, waiting=waiting)
+            return access.decide_again(connection, sessions, _now(keys), trigger=access.READING, effects=None)
+
+    assert again(record) == []
+    assert again() == []
+    assert f"access.undecided session={session} trigger=reading reason=unbound" in caplog.text
+    settings.bind(keys.hub.config)
+    assert again(record) == [UUID(session)]
+    assert again(record, waiting=True) == []
+    with keys.hub.pool.connection() as connection:
+        assert limits.active(connection, [], _now(keys)) == {}
+    # a session that ended is no longer asked
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    assert again(record) == []
+
+
+def test_only_the_content_of_an_item_refuses_it(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    record = _further(keys, keys.bill.scene.writer.id, 20)
+    session, _order = _placed(keys)
+    _wait(keys, 60)
+    # a session the hub does not know, a session of another device, an order the hub never made
+    assert _observe(keys, new_id(), "429") == ("rejected", "not_found")
+    assert _observe(keys, session, "429", device=keys.issuer) == ("rejected", "forbidden")
+    assert _observe(keys, session, "429", seq=2) == ("rejected", "not_found")
+    # a body outside the contract
+    body = {"session_id": session, "seq": 1, "at": format_time(_now(keys))}
+    for wrong in (
+        {**body, "status": "500"},
+        {**body, "status": 429},
+        {**body, "status": "429", "model": FABLE},
+        {**body, "status": "429", "model": None},
+        {**body, "status": "model_not_in_plan"},
+        {**body, "status": "429", "seq": 0},
+        {**body, "status": "429", "seq": "1"},
+        {**body, "status": "429", "at": "2026-02-31T12:00:00.000Z"},
+        {"session_id": session, "status": "429", "at": body["at"]},
+    ):
+        assert keys.raw_status("access_observation", wrong, keys.device) == ("rejected", "request_invalid"), wrong
+    assert keys.rows("SELECT count(*) FROM hub.access_observation") == [(0,)]
+    assert [row["item_kind"] for row in keys.bill.meter.outbox.rejected_audit()] == ["access_observation"] * 12
+    # the device's time never counts later than the hub's
+    ahead = {**body, "status": "429", "at": format_time(_now(keys) + timedelta(days=1))}
+    assert keys.status("access_observation", ahead, keys.device) == ("ok", None)
+    assert keys.rows("SELECT at, until FROM hub.access_limit WHERE access_key = %s", record) == [
+        (_now(keys), _now(keys) + timedelta(seconds=300))
+    ]
+
+    # an error of the hub itself fails the push: the item is not acknowledged, the runner sends it again
+    def broken(*_args: object) -> list[str]:
+        raise RuntimeError("the hub's own state")
+
+    monkeypatch.setattr(limits, "observe", broken)
+    failed = keys.bill.meter.push("access_observation", {**body, "status": "429"}, keys.device)
+    assert failed.status_code == 503
+    monkeypatch.undo()
+    assert keys.rows("SELECT count(*) FROM hub.access_observation") == [(1,)]
+    assert keys.rows("SELECT count(*) FROM hub.outbox_receipt WHERE item_kind = 'access_observation'") == [(13,)]
+
+
+def test_a_record_whose_token_expired_is_no_choice(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    expiring, expired = _further(keys, writer, 5), _further(keys, writer, 1)
+    for record, cause in ((expiring, "token_expiring"), (expired, "token_expired")):
+        keys.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+            " VALUES (%s, %s, %s, NULL, %s, %s, %s)",
+            record,
+            writer,
+            cause,
+            T0,
+            T0,
+            keys.device.id,
+        )
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, expiring)
+    assert _candidates(keys, session)[expired]["reason"] == "token"
+    keys.execute("UPDATE hub.subscription_need SET cause = 'token_refused' WHERE credential_id = %s", expiring)
+    assert _decide(keys, session, _now(keys)) == Order(reason=access.UNAVAILABLE)
+    # a new login stored a new version of the record after that report: the report is about the token before it,
+    # so the record is a choice again until its measuring device reports the new token as well
+    keys.execute(
+        "UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", T0 + timedelta(minutes=1), expired
+    )
+    assert _decide(keys, session, _now(keys)) == Order("subscription", SHARED, expired)
+    assert _candidates(keys, session)[expired]["reason"] is None
+    assert _candidates(keys, session)[expiring]["reason"] == "token"
+    # ... and a report of the new version counts again
+    keys.execute(
+        "UPDATE hub.subscription_need SET fetched_at = %s WHERE credential_id = %s", T0 + timedelta(minutes=2), expired
+    )
+    assert _decide(keys, session, _now(keys)) == Order(reason=access.UNAVAILABLE)
+
+
+def test_the_state_of_a_subscription_is_its_strongest_limit(keys: Keys) -> None:
+    def limit(kind: str, until: datetime | None, device: UUID | None = None, model: str | None = None) -> Limit:
+        return Limit("key", kind, T0, until, model, device or UUID(keys.device.id))
+
+    soon, later = T0 + timedelta(minutes=5), T0 + timedelta(hours=1)
+    assert limits.state([]) is None
+    assert limits.state([limit("refused_model", later, model=FABLE), limit("runner_refused", None)]) is None
+    assert limits.state([limit("deferred", soon), limit("exhausted", later)]) == limit("exhausted", later)
+    assert limits.state([limit("exhausted", later), limit("blocked", None)]) == limit("blocked", None)
+    assert limits.state([limit("exhausted", soon), limit("exhausted", later)]) == limit("exhausted", later)
+    assert limits.state([limit("blocked", soon), limit("blocked", None)]) == limit("blocked", None)
+    assert (limits.own_key("a"), limits.operator_key("b"), limits.dfx_key("c")) == ("own:a", "operator:b", "dfxkey:c")
+    # what holds for one session only: a refusal of its device's runner before a model the access refused
+    record = _further(keys, keys.bill.scene.writer.id, 20)
+    session = _session(keys)
+    _limit(keys, record, "refused_model", session, model=FABLE, until=LATER)
+    with keys.hub.pool.connection() as connection:
+
+        def marks(model: str | None, device: str) -> dict[str, str]:
+            return limits.marks(connection, [record], T0, model=model, device=UUID(device))
+
+        assert marks(FABLE, keys.device.id) == {record: "refuses_model"}
+        assert marks(OPUS, keys.device.id) == {}
+        assert marks(None, keys.device.id) == {}
+        _limit(keys, record, "runner_refused", session)
+        assert marks(FABLE, keys.device.id) == {record: "runner_refused"}
+        assert marks(OPUS, keys.issuer.id) == {}
+        assert marks(FABLE, keys.issuer.id) == {record: "refuses_model"}
+        # a limit that starts later, one that ended and one a newer fact ended do not hold
+        assert limits.active(connection, [record], T0 - timedelta(hours=2)) == {}
+        assert limits.marks(connection, [record], LATER, model=FABLE, device=UUID(keys.issuer.id)) == {}
+        connection.execute("UPDATE hub.access_limit SET ended_at = %s WHERE kind = 'runner_refused'", (T0,))
+        assert marks(FABLE, keys.device.id) == {record: "refuses_model"}
+    # the runner's refusal excludes the subscription for the sessions of that device
+    keys.execute("UPDATE hub.access_limit SET ended_at = NULL")
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    assert _candidates(keys, session)[record]["reason"] == "runner_refused"
+    other = _session(keys, keys.issuer)
+    assert _decide(keys, other, T0) == Order("subscription", SHARED, record)
+
+
+def test_token_files_with_the_limits_the_hub_keeps(keys: Keys) -> None:
+    session = _session(keys)
+    soon, later = T0 + timedelta(minutes=5), T0 + timedelta(hours=1)
+
+    def exhausted(name: str, until: datetime | None) -> Json:
+        release = None if until is None else format_time(until)
+        return _subscription(name, "exhausted", limited_at=format_time(T0), until=release)
+
+    entries = [
+        _subscription("free", "usable"),
+        _subscription("blocked", "usable"),
+        _subscription("ignored", "ignored"),
+        _subscription("deferred", "usable"),
+        exhausted("deferred-used-up", soon),
+        _subscription("used-up", "usable"),
+        exhausted("used-up-unknown", None),
+        exhausted("used-up-longer", later),
+        exhausted("used-up-shorter", T0 + timedelta(minutes=1)),
+        _subscription("used-up-deferred", "deferred"),
+        _subscription("used-up-blocked", "blocked"),
+    ]
+    for label in ("blocked", "ignored"):
+        _limit(keys, limits.operator_key(label), "blocked", session)
+    for label in ("deferred", "deferred-used-up"):
+        _limit(keys, limits.operator_key(label), "deferred", session, until=soon)
+    for entry in entries[5:]:
+        _limit(keys, limits.operator_key(entry["name"]), "exhausted", session, until=soon, at=T0 - timedelta(hours=2))
+    with keys.hub.pool.connection() as connection:
+        found = quotas.limited_files(connection, entries, T0)
+    at = format_time(T0 - timedelta(hours=2))
+    assert [(item["name"], item["state"], item["until"], item["limited_at"]) for item in found] == [
+        ("free", "usable", None, None),
+        ("blocked", "blocked", None, None),
+        ("ignored", "ignored", None, None),  # a file its device cannot read stays as it is
+        ("deferred", "deferred", format_time(soon), None),  # until the end of the hub's deferral
+        ("deferred-used-up", "exhausted", format_time(soon), format_time(T0)),
+        ("used-up", "exhausted", format_time(soon), at),
+        ("used-up-unknown", "exhausted", None, format_time(T0)),  # a release the device does not know stays unknown
+        ("used-up-longer", "exhausted", format_time(later), format_time(T0)),
+        ("used-up-shorter", "exhausted", format_time(soon), format_time(T0)),
+        ("used-up-deferred", "exhausted", format_time(soon), at),
+        ("used-up-blocked", "blocked", None, None),
+    ]
+    assert found[0] is entries[0]
+
+
+def test_the_picker_reads_the_limits_of_the_further_subscriptions(keys: Keys) -> None:
+    writer = keys.bill.scene.writer.id
+    record = _further(keys, writer, 20)
+    session = _session(keys)
+    now = _now(keys)
+    soon, later, before = now + timedelta(minutes=5), now + timedelta(hours=1), now - timedelta(hours=1)
+    assert _picker(keys, "operator") == (True, None, None)
+    # deferred: no choice for a new session until the deferral ends, as a deferred token file - a start with nothing
+    # else waits for that end, and the picker names the same time
+    _limit(keys, record, "deferred", session, at=before, until=soon)
+    assert _picker(keys, "operator") == (False, "quota_used_up", format_time(soon))
+    assert _decide(keys, session, now) == Order("subscription", SHARED, record, soon, False)
+    assert _candidates(keys, session)[record]["reason"] == "deferred"
+    assert _candidates(keys, session)[record]["until"] == format_time(soon)
+    # used up until its end
+    _limit(keys, record, "exhausted", session, at=before, until=later)
+    assert _picker(keys, "operator") == (False, "quota_used_up", format_time(later))
+    assert _decide(keys, session, now) == Order("subscription", SHARED, record, later, False)
+    # blocked: offers nothing
+    _limit(keys, record, "blocked", session, at=before)
+    assert _picker(keys, "operator") == (False, "no_access", None)
+    assert _picker(keys, "operator", DEEPSEEK) == (False, "not_offered", None)
+
+
+def test_stored_samples_keep_the_state_they_were_stored_with(keys: Keys) -> None:
+    """REVIEW.md "A new formula, old data": the figure's formula is unchanged, the state it reads now includes the
+    limits the hub keeps. A sample stored before a limit keeps its state; a sample taken while a limit holds is
+    stored with it - the course shows what the page showed then."""
+    meter, reader = keys.bill.meter, keys.bill.scene.writer
+    meter.desk.online(meter.low)
+    record = _further(keys, reader.id)
+    later = format_time(LATER)
+
+    def reading() -> None:
+        meter.desk.online(meter.low)
+        body = meter.quota_body(reader.id, window("five_hour", 20, later), fetched=format_time(_wait(keys, 1)))
+        assert meter.status("quota", {**body, "subscription_id": record}, meter.low) == ("ok", None)
+
+    def samples() -> list[tuple[bool, bool]]:
+        rows = keys.rows(
+            "SELECT state->>'usable', fable_state->>'usable' FROM hub.subscription_sample WHERE credential_id = %s"
+            " ORDER BY bucket",
+            record,
+        )
+        return [(row[0] == "true", row[1] == "true") for row in rows]
+
+    reading()
+    assert samples() == [(True, True)]
+    _limit(keys, record, "blocked", _session(keys), at=_now(keys))
+    _wait(keys, 600)
+    reading()
+    assert samples() == [(True, True), (False, False)]
+    # a reader of another person's subscription sees the same state (`shared` of the list and of the summary)
+    response = keys.bill.scene.admin.browser.get("/v1/me/subscriptions")
+    assert response.status_code == 200, response.text
+    [shared] = [row for row in response.json()["shared"] if row["id"] == record]
+    assert (shared["state"]["usable"], shared["fable_state"]["usable"]) == (False, False)
+    assert _figure(keys, record)["state"] == "exhausted"
+    assert _mine(keys, record, reader)["state"]["usable"] is False
+
+
+def test_the_log_line_of_a_decision_made_again(keys: Keys, caplog: pytest.LogCaptureFixture) -> None:
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    session, _order = _placed(keys)
+    _wait(keys, 60)
+    with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
+        _observe(keys, session, "403")
+    [line] = [record.getMessage() for record in caplog.records if "access.chosen" in record.getMessage()]
+    assert line == (
+        f"access.chosen session={session} device={keys.device.id} trigger=observation seq=2 kind=subscription"
+        f" source=shared key={second} wait=- reason=- applied=yes candidates="
+        + ",".join(f"{key}={'blocked' if key == first else '75.0'}" for key in sorted([first, second]))
+    )
+
+
+def test_a_limited_subscription_without_a_reading_shows_the_state_the_decision_uses(keys: Keys) -> None:
+    writer, reader = keys.bill.scene.writer, keys.bill.scene.reader
+    never = _further(keys, writer.id)  # released for the organization, never read
+    other = _further(keys, writer.id, 50, fetched=_now(keys))
+
+    def shared(record: str) -> Json:
+        response = reader.browser.get("/v1/me/subscriptions")
+        assert response.status_code == 200, response.text
+        [row] = [item for item in response.json()["shared"] if item["id"] == record]
+        return dict(row)
+
+    # nothing is known of it: no state on the page, no state in the summary, and the decision may still choose it
+    assert (_mine(keys, never)["state"], _mine(keys, never)["fable_state"]) == (None, None)
+    assert (shared(never)["state"], shared(never)["fable_state"]) == (None, None)
+    assert _figure(keys, never)["state"] is None
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, other)
+    assert _candidates(keys, session)[never]["reason"] is None
+    # the provider refused its login before any reading: the decision excludes it, and every page shows that state
+    _limit(keys, never, "blocked", session, at=_now(keys) - timedelta(minutes=1))
+    blocked = {"usable": False, "binding": None, "release": None}
+    assert (_mine(keys, never)["state"], _mine(keys, never)["fable_state"]) == (blocked, blocked)
+    assert (shared(never)["state"], shared(never)["fable_state"]) == (blocked, blocked)
+    assert _figure(keys, never)["state"] == "exhausted"
+    assert _candidates(keys, _placed(keys)[0])[never]["reason"] == "blocked"
+    # a limit with an end names it as the release
+    until = _now(keys) + timedelta(minutes=10)
+    keys.execute("UPDATE hub.access_limit SET kind = 'exhausted', until = %s WHERE access_key = %s", until, never)
+    used_up = {"usable": False, "binding": None, "release": format_time(until)}
+    assert (_mine(keys, never)["state"], shared(never)["state"]) == (used_up, used_up)
+    assert _candidates(keys, _placed(keys)[0])[never]["reason"] == "used_up"
+    assert quotas.further_state(None, _now(keys), None) is None
+    assert quotas.further_state([], _now(keys), None) == {"usable": True, "binding": None, "release": None}
