@@ -460,9 +460,12 @@ settings.
 ## 9. One status per head instead of one per check
 
 The controller reports the checks of a head to GitHub as one aggregated status `agent/ci` (spec 16 §18.1 step 6):
-`pending` while a check waits for Review 1, is queued or runs, `failure`/`error` as soon as one check ended other than
-`passed` (the description names it), `success` only when every check passed, `error` "superseded by a newer head" when
-the head is superseded while a check was open. The checks keep running separately and in parallel; their detail stays
+`pending` while a check waits for Review 1, is queued or runs, and "N light not started" while a light check of the
+definition has no run on the head (`Head.unstarted`: a draft without the label `ci` on which a command ran only a heavy
+check), `failure`/`error` as soon as one check ended other than `passed` (the description names it), `success` only
+once every check that ran passed and every light check of the definition has a run that passed, `error` "superseded by
+a newer head" when the head is superseded while a check was open or while its checks had ended but a light check never
+ran. The checks keep running separately and in parallel; their detail stays
 on the platform. Per repository of the configuration, `statuses` decides what GitHub gets:
 
 | `statuses` | GitHub gets |

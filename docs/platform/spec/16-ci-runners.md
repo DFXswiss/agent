@@ -1597,8 +1597,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    another account posts never counts, also when it is newer, and
    neither does a `success` of an earlier definition the controller has not checked again yet, nor one of the app
    without a digest. The aggregate `agent/ci` that the app's account created `success` under that digest stands for
-   every required check (it is `success` only when every check of that definition passed), so a repository whose
-   setting `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
+   every required check (it is `success` only when every check that ran passed and every light check of that
+   definition has a run that passed, `controller.Head.summary`), so a repository whose setting
+   `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
    head's checks above counts every context's newest status (a heavy check's `failure` behind an `agent/ci` `success`
    of a restarted controller still refuses, step 4). `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
    earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
