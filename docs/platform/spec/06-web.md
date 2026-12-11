@@ -2491,7 +2491,8 @@ are the lazily added area `vault-view`, its title the area `vault` of the first 
 - **Actions** (where the user writes the collection; one primary action, the others in the card's menu, "Revoke" apart
   in red, ADR-796 C13): "Add an item" (kind, name, purpose, tags, expiry date and the kind's fields; single-line secrets
   in password fields, keys, certificates and notes in text areas; `PUT /v1/vault/items/{id}` with `expected_version`
-  0); "Change" (new values - an empty field keeps the stored one - and the expiry; version + 1); "Who may use it"
+  0); "Change" (new values - an empty field keeps the stored one - and a new expiry - an emptied date keeps the stored
+  one, as the tool; version + 1); "Who may use it"
   (workgroups as checkboxes by name, every task or task IDs, every tool or chosen tools, the VM tools marked; `PUT
   …/policy`; a personal item names the rule of ADR-904 decision 13, which the hub enforces); "Release into VMs" (a task
   ID, 1 to 480 minutes, for an SSH key the confirmation per session; "End the release"; `PUT …/vm`); "Confirm a
@@ -2681,10 +2682,11 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
    (KOR-04; waits while an org has no verdict yet).
    Right after a rotation the personal vault items are sealed again under the new `CK` (ADR-904 S1e).
 5a. **Vault re-seal** (`vault-reseal`, ADR-904 S1e): on login and on the interval, in the queue of the first verified
-   org and serialized with the credential re-wrap, every personal vault item that is not revoked and is sealed under an
-   older epoch than the newest own `CK`, or written by a former agent of the user, is sealed again by the user under
-   the newest `CK` (version + 1, same ID, kind, body and expiry) - the twin of the agent tool's re-seal in `credentials
-   rotate`.
+   org and serialized with the credential re-wrap, every personal vault item that is not revoked, is sealed under an
+   older epoch than the newest own `CK` and was written by the user or a current agent of the user is sealed again by
+   the user under the newest `CK` (version + 1, same ID, kind, body and expiry). An item a former agent of the user
+   wrote is never re-signed by the browser: the agent tool's `credentials rotate` repairs it under its narrow rule
+   (ADR-082 §9.14); the view shows it as not verifiable until then.
 6. **Self-wraps after accept:** store wraps of the package keys for the own identity (`04-crypto.md` §5.2).
 7. **Session renewal reminder** (§2.6).
 

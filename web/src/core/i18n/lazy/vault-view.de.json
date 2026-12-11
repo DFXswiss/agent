@@ -43,6 +43,7 @@
   "form.purpose": "Zweck (optional)",
   "form.tags": "Schlagwörter (optional, durch Kommas getrennt)",
   "form.expires": "Läuft ab am (optional)",
+  "form.expires.keep": "Ein leeres Datum behält den gespeicherten Ablauf; ein neues Datum ersetzt ihn.",
   "form.fields": "Werte",
   "form.keep": "Ein leer gelassener Wert behält den gespeicherten; ein eingegebener Wert ersetzt ihn als neue Version.",
   "kind.login": "Anmeldung",

@@ -143,12 +143,20 @@ describe('VaultSection', () => {
     expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('version 2');
     expect(document.body.innerHTML).not.toContain('rotated-not-real');
     noSecret();
-    // a new date replaces the expiry, an empty one removes it
+    // an emptied date keeps the stored expiry (as the tool, which cannot remove it); a new date replaces it
     fireEvent.click(within(card).getByTestId('vault.item.edit'));
+    expect(within(card).getByTestId('vault.form.expires.keep')).toHaveTextContent('An empty date keeps');
     fireEvent.change(within(card).getByTestId('vault.form.expires'), { target: { value: '' } });
     fireEvent.click(within(card).getByTestId('vault.form.save'));
     await waitFor(() => expect(hub.rows.get(ITEM)!.version).toBe(3));
-    expect(hub.rows.get(ITEM)!.expiresAt).toBeNull();
+    expect(hub.rows.get(ITEM)!.expiresAt).toBe('2026-12-31T00:00:00.000Z');
+    expect(hub.puts.at(-1)!.body.expires_at).toBe('2026-12-31T00:00:00.000Z');
+    await ready();
+    fireEvent.click(within(card).getByTestId('vault.item.edit'));
+    fireEvent.change(within(card).getByTestId('vault.form.expires'), { target: { value: '2027-02-01' } });
+    fireEvent.click(within(card).getByTestId('vault.form.save'));
+    await waitFor(() => expect(hub.rows.get(ITEM)!.version).toBe(4));
+    expect(hub.rows.get(ITEM)!.expiresAt).toBe('2027-02-01T23:59:59.000Z');
     expect(t.me.id).toBeTruthy();
   });
 

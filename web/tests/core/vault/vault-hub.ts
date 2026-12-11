@@ -167,6 +167,7 @@ export class VaultHub {
       key?: Secret;
       epoch?: number;
       version?: number;
+      ts?: string;
       row?: Partial<Row>;
     } = {},
   ): Promise<Row> {
@@ -183,7 +184,7 @@ export class VaultHub {
       version: options.version ?? 1,
       epoch,
       author: author.id,
-      ts: TS,
+      ts: options.ts ?? TS,
     });
     const key = options.key ?? (scope === 'cred' ? this.t.credKey : this.scopeKey(scope, scopeId, epoch));
     const record = await sealItem(key, header, bodyJson(options.body ?? LOGIN), author.identity.sig.privateKey);

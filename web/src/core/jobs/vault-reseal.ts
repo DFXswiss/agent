@@ -1,8 +1,9 @@
 // Job: re-sealing the user's personal vault items (ADR-904 S1e, ADR-101; 06-web.md section 11). A `CK` rotation of the
 // web client re-seals the personal items right after it (`credentials/rotation.ts`); this job repeats it on sign-in and
-// on its interval for what that step or a rotation of an older browser left under an older epoch, and for an item a
-// former agent of the user wrote (`resealPersonalVault`: same ID, kind, body and expiry, version + 1, author the user;
-// the twin of the agent tool's `vault.reseal_personal`). Like the credential re-wrap it acts only in the queue of the
+// on its interval for what that step or a rotation of an older browser left under an older epoch
+// (`resealPersonalVault`: same ID, kind, body and expiry, version + 1, author the user; only items the user or a
+// current agent of the user wrote - an item of a former agent is left for the agent tool's `credentials rotate`,
+// which re-signs under its narrow rule, ADR-082 section 9.14). Like the credential re-wrap it acts only in the queue of the
 // first verified org (`CK` belongs to the user) and runs serialized with it (`exclusive`). Items of a workgroup or an
 // organization are not touched: their key is the collection's, not `CK`. The vault module is imported when a run needs
 // it (not part of the first load, 06-web.md section 12.2).
@@ -17,7 +18,7 @@ export async function resealVault(context: JobContext, run: JobRun): Promise<num
   return exclusive(context.store, async () => {
     if (!current(context, run)) return 0;
     // loaded when the job runs, so the vault code stays out of the first load (06-web.md section 12.2)
-    return import('../vault/items').then((vault) => vault.resealPersonalVault(requests));
+    return import('../vault/items').then(async (vault) => (await vault.resealPersonalVault(requests)).resealed);
   });
 }
 

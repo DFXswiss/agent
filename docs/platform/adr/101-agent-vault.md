@@ -356,7 +356,7 @@ the routes of S1a-S1d only; no hub route is new.
   and the error catalog's text (ADR-082 section 9.14).
 - **What the view does**, each only where the user writes the collection (the hub's rule decides): "Add an item";
   "Change" - the rotation: new values of the fields (a field left empty keeps its stored value, which the form never
-  holds) and the expiry, a new version; "Who may use it" - the policy, with the rule of ADR-904 decision 13 for a
+  holds) and a new expiry (an emptied date keeps the stored one), a new version; "Who may use it" - the policy, with the rule of ADR-904 decision 13 for a
   personal item in words, the hub's refusal shown with its reason; "Release into VMs" for the kinds the hub lets a VM
   tool take (`api_key`, `login`, `secure_note`, `ssh_key`), with the optional confirmation per session for an SSH key,
   and "End the release" (S1c, S1d); "Confirm a session" while the release asks for it (S1d); "Revoke", apart from the
@@ -367,9 +367,15 @@ the routes of S1a-S1d only; no hub route is new.
   keeps every plain value out of the tool's output (`n/a` row).
 - **The rotation of `CK` re-seals personal items** (the open point of S1a, closed): right after the web client's
   rotation (`credentials/rotation.ts`) and in the job `vault-reseal` (06-web.md section 11), every personal item under
-  an older epoch than the newest own `CK`, or written by a former agent of the user, is sealed again by the user under
-  the newest `CK` as version + 1 with the same ID, kind, body and expiry (`resealPersonalVault`, the twin of
-  `vault.reseal_personal`); an item that does not open or changed meanwhile stays for the next run.
+  an older epoch than the newest own `CK` that the user or a current agent of the user wrote (the tool's `_own_key`
+  rule) is sealed again by the user under the newest `CK` as version + 1 with the same ID, kind, body and expiry
+  (`resealPersonalVault`); an item that does not open or changed meanwhile stays for the next run. **The web client never
+  re-signs an item a former agent of the user wrote** (disconnected, removed or replaced, signed after its replacement,
+  or under an epoch only a former agent wrapped): it is left - named in the re-seal's result and shown as "not
+  verifiable" (`author_not_writer`) - for `agent-platform credentials rotate`, whose re-signing follows the narrow rule
+  of `agent_platform.resign` (ADR-082 section 9.14: only a replaced agent, bound by the time of its replacement, epochs
+  a verified log vouches for, every log present, the hub's reason). Decision of the main agent of stage S1 after Review
+  1 of #922: the browser holds no copy of that rule, so it does not re-sign at all.
 - **Decisions recorded here** (not decided by ADR-904 or this ADR; the option closest to the existing patterns):
   "passkey-protected like every write" is the signed session the passkey sign-in opened (06-web.md section 2.6), as for
   every other write of the web client - no further ceremony per write, which would be a confirmation step E-11 does
@@ -381,7 +387,8 @@ the routes of S1a-S1d only; no hub route is new.
   tool's rotation gains `--merge` so a field left empty in the view has its counterpart; revoking asks once, like every
   destructive action of the web client (the tool asks nothing, E-11); the first ten items of a collection and the rest
   on request in place (ADR-796 C3 counts what is visible when the page opens; a sub-page needs its own route); the
-  expiry as a date (the end of that day, UTC; an unchanged date keeps the stored expiry); tasks, the task of a release
+  expiry as a date (the end of that day, UTC; an unchanged or emptied date keeps the stored expiry - a change never
+  removes an expiry, as `vault rotate` of the tool cannot, rule E-04; the form says so under the date); tasks, the task of a release
   and a session to confirm are named by their IDs (the policy's tasks one per line); the vector section as an area of
   `agent_hub` (`agent_hub/vault/vectors.py`), not in the copied `agent_hub/crypto`.
 - **Not in S1e.** A sub-page with search and filters for a long collection; a picker of tasks and sessions instead of

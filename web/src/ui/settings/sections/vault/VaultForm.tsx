@@ -76,13 +76,17 @@ export function VaultForm({
     event.preventDefault();
     setState({ kind: 'saving' });
     try {
-      // an unchanged date keeps the stored expiry to the millisecond
-      const stored = item?.meta.expiresAt ?? null;
-      const expiresAt = stored !== null && stored.slice(0, 10) === expires ? stored : expiryOfDate(expires);
       if (item === null) {
-        const shared = { name, purpose: purpose === '' ? null : purpose, tags: tagsOf(tags), expiresAt };
-        await addItem(app.tasks, collection!, { kind, ...shared, fields: given });
-      } else await updateItem(app.tasks, item.meta.id, { fields: given, expiresAt });
+        const shared = { name, purpose: purpose === '' ? null : purpose, tags: tagsOf(tags) };
+        await addItem(app.tasks, collection!, { kind, ...shared, expiresAt: expiryOfDate(expires), fields: given });
+      } else {
+        // an emptied or unchanged date keeps the stored expiry (as `vault rotate` of the tool, which cannot remove it)
+        const unchanged = expires === '' || item.meta.expiresAt?.slice(0, 10) === expires;
+        await updateItem(app.tasks, item.meta.id, {
+          fields: given,
+          ...(!unchanged && { expiresAt: expiryOfDate(expires)! }),
+        });
+      }
       setFields({});
       onSaved();
     } catch (error) {
@@ -171,8 +175,14 @@ export function VaultForm({
           className={INPUT}
           value={expires}
           onChange={(event) => setExpires(event.target.value)}
+          aria-describedby={item === null ? undefined : 'vault-form-expiry-keep'}
           data-testid="vault.form.expires"
         />
+        {item !== null && (
+          <span id="vault-form-expiry-keep" className="text-sm text-gray-600" data-testid="vault.form.expires.keep">
+            {t('vault-view.form.expires.keep')}
+          </span>
+        )}
       </label>
       <fieldset className="flex flex-col gap-2">
         <legend className="font-medium">{t('vault-view.form.fields')}</legend>

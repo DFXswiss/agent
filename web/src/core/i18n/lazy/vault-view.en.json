@@ -43,6 +43,7 @@
   "form.purpose": "Purpose (optional)",
   "form.tags": "Tags (optional, separated by commas)",
   "form.expires": "Expires on (optional)",
+  "form.expires.keep": "An empty date keeps the stored expiry; a new date replaces it.",
   "form.fields": "Values",
   "form.keep": "A value left empty keeps the stored one; a value you enter replaces it as a new version.",
   "kind.login": "Login",

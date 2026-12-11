@@ -1,4 +1,4 @@
-// The agent vault of the user (ADR-101 decision 5, ADR-904 stage S1e; 06-web.md section 8.2b): one collection at a
+// The agent vault of the user (ADR-101 decision 5, ADR-904 stage S1e; 06-web.md section 8.5): one collection at a
 // time - the personal one, an organization's or a workgroup's, chosen by name - with its items by their metadata only
 // (name, kind, purpose, tags, version, expiry, revocation; the policy and the VM release behind "Details"), "Add an
 // item" where the user writes the collection, and per item its actions (`VaultItem`). No value of an item is ever in

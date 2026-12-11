@@ -313,9 +313,12 @@ describe('writes', () => {
       parseJson(await openRecord(t.credKey, hub.rows.get(ITEM)!.record, t.me.identity.sigPublic())) as typeof LOGIN;
     expect(await opened()).toEqual({ ...LOGIN, fields: { ...LOGIN.fields, password: 'rotated-not-real' } });
     expect(hub.puts[0]!.body).toMatchObject({ expected_version: 1, expires_at: '2026-12-31T00:00:00.000Z' });
-    await updateItem(t.context, ITEM, { fields: {}, expiresAt: null });
+    // without an expiry the stored one stays (a change never removes it, as the tool), a new one replaces it
+    await updateItem(t.context, ITEM, { fields: {} });
     expect(await opened()).toMatchObject({ name: LOGIN.name, purpose: LOGIN.purpose, tags: LOGIN.tags });
-    expect(hub.rows.get(ITEM)!.expiresAt).toBeNull();
+    expect(hub.rows.get(ITEM)!.expiresAt).toBe('2026-12-31T00:00:00.000Z');
+    await updateItem(t.context, ITEM, { fields: {}, expiresAt: '2027-01-31T23:59:59.000Z' });
+    expect(hub.rows.get(ITEM)!.expiresAt).toBe('2027-01-31T23:59:59.000Z');
     await expect(updateItem(t.context, ITEM, { fields: { password: '' } })).rejects.toThrow('params_invalid');
   });
 
@@ -400,31 +403,59 @@ describe('re-seal after a rotation of CK', () => {
     await hub.add(ITEM, { row: { expiresAt: '2026-12-31T00:00:00.000Z' } });
     await hub.add(ITEM2, { epoch: 2, key: key2 });
     await hub.add(ITEM3, { row: { revokedAt: '2026-11-21T12:00:00.000Z' } });
-    expect(await resealPersonalVault(t.context)).toBe(1);
+    expect(await resealPersonalVault(t.context)).toEqual({ resealed: 1, left: [] });
     const row = hub.rows.get(ITEM)!;
     expect(row).toMatchObject({ version: 2, epoch: 2, expiresAt: '2026-12-31T00:00:00.000Z' });
     expect(parseJson(await openRecord(key2, row.record, t.me.identity.sigPublic()))).toEqual(LOGIN);
-    expect(await resealPersonalVault(t.context)).toBe(0);
+    expect(await resealPersonalVault(t.context)).toEqual({ resealed: 0, left: [] });
   });
 
-  it('re-signs an item a former agent of the user wrote, also under the newest epoch ("never orphan")', async () => {
-    const { t, hub } = await vaultWorld();
-    const bot = await actor('vault bot');
+  /** An agent of the user, added to the log by the user with generation `gen` (a higher one replaces the older). */
+  async function agentOf(t: Awaited<ReturnType<typeof vaultWorld>>['t'], name: string, gen: number) {
+    const bot = await actor(name);
     const pub = bot.identity.public();
-    const cert = await signCert(
-      t.me.identity.sig.privateKey,
-      { agent: bot.id, pub, user: t.me.id, gen: 1 },
-      CERT_VERSION_REPLACING,
-    );
+    const certified = { agent: bot.id, pub, user: t.me.id, gen };
+    const cert = await signCert(t.me.identity.sig.privateKey, certified, CERT_VERSION_REPLACING);
     t.world.add(bot);
-    await t.world.batch(t.me, [{ type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen: 1, cert }]);
-    await hub.add(ITEM, { author: bot });
-    await t.world.batch(t.me, [{ type: 'remove', subject: bot.id }]);
+    await t.world.batch(t.me, [{ type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen, cert }]);
     setLog(t.store, t.org, t.world.log!);
-    expect((await loadVault(t.context, collections(t.store.getState())[0]!))[0]!.code).toBe('author_not_writer');
-    expect(await resealPersonalVault(t.context)).toBe(1);
-    expect((hub.rows.get(ITEM)!.record as Sealed).header).toMatchObject({ author: t.me.id, version: 2, epoch: 1 });
-    expect((await loadVault(t.context, collections(t.store.getState())[0]!))[0]!.status).toBe('verified');
+    return bot;
+  }
+
+  it('re-seals an item a current agent of the user wrote, as the user', async () => {
+    const { t, hub, key2 } = await rotated();
+    const bot = await agentOf(t, 'vault current bot', 1);
+    await hub.add(ITEM, { author: bot });
+    expect(await resealPersonalVault(t.context)).toEqual({ resealed: 1, left: [] });
+    const row = hub.rows.get(ITEM)!;
+    expect((row.record as Sealed).header).toMatchObject({ author: t.me.id, version: 2, epoch: 2 });
+    expect(parseJson(await openRecord(key2, row.record, t.me.identity.sigPublic()))).toEqual(LOGIN);
+  });
+
+  it('never re-signs an item of a former agent: disconnected, replaced, written after the replacement', async () => {
+    const { t, hub } = await rotated();
+    const gone = await agentOf(t, 'vault disconnected bot', 1);
+    await hub.add(ITEM, { author: gone });
+    await t.world.batch(t.me, [{ type: 'remove', subject: gone.id }]);
+    const old = await agentOf(t, 'vault replaced bot', 2);
+    await hub.add(ITEM2, { author: old });
+    await agentOf(t, 'vault newer bot', 3);
+    // signed by the replaced agent after its replacement
+    await hub.add(ITEM3, { author: old, ts: '2026-11-21T18:00:00.000Z' });
+    expect(await resealPersonalVault(t.context)).toEqual({ resealed: 0, left: [ITEM, ITEM2, ITEM3] });
+    expect(hub.puts).toEqual([]);
+    const codes = (await loadVault(t.context, collections(t.store.getState())[0]!)).map((entry) => entry.code);
+    expect(codes).toEqual(['author_not_writer', 'author_not_writer', 'author_not_writer']);
+  });
+
+  it('never re-signs an item a former agent sealed under an epoch only it wrapped', async () => {
+    const { t, hub } = await rotated();
+    const old = await agentOf(t, 'vault epoch bot', 1);
+    await agentOf(t, 'vault successor bot', 2);
+    await hub.add(ITEM, { author: old, epoch: 1, key: Secret.of(new Uint8Array(32).fill(9)) });
+    await hub.add(ITEM2, { author: old, epoch: 3, key: Secret.of(new Uint8Array(32).fill(9)) });
+    expect(await resealPersonalVault(t.context)).toEqual({ resealed: 0, left: [ITEM] });
+    expect(hub.puts).toEqual([]);
   });
 
   it('leaves what does not open or changed meanwhile and raises another refusal after trying every item', async () => {
@@ -435,7 +466,7 @@ describe('re-seal after a rotation of CK', () => {
     await hub.add(ITEM3);
     await hub.add(ITEM4, { row: { record: {} } });
     hub.failPut = [new HubError('version_conflict', 409)];
-    expect(await resealPersonalVault(t.context)).toBe(1);
+    expect(await resealPersonalVault(t.context)).toEqual({ resealed: 1, left: [ITEM] });
     hub.rows.get(ITEM3)!.epoch = 1;
     hub.failPut = [new HubError('forbidden', 403)];
     await hub.add(ITEM2);
@@ -444,11 +475,12 @@ describe('re-seal after a rotation of CK', () => {
 
   it('does nothing without a user, without items or without a CK it may seal under', async () => {
     const { t, hub } = await vaultWorld();
-    expect(await resealPersonalVault({ ...t.context, store: createStore() })).toBe(0);
-    expect(await resealPersonalVault(t.context)).toBe(0);
+    const none = { resealed: 0, left: [] };
+    expect(await resealPersonalVault({ ...t.context, store: createStore() })).toEqual(none);
+    expect(await resealPersonalVault(t.context)).toEqual(none);
     await hub.add(ITEM);
     t.client.on('GET /v1/wraps', () => ({ wraps: [] }));
-    expect(await resealPersonalVault(t.context)).toBe(0);
+    expect(await resealPersonalVault(t.context)).toEqual(none);
     expect(hub.puts).toEqual([]);
   });
 });

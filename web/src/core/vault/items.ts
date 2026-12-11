@@ -14,18 +14,19 @@
 //   device (04-crypto.md section 4.4a); for a workgroup's a writer of it and for an organization's an admin, in a state
 //   of the verified log in which the collection's epoch was the record's epoch (`writerKey`); the signature; the scope
 //   key of the record's epoch; a body of `contracts/vault/<kind>.json` (`validBody`). An item that does not open is
-//   `unverifiable` with its code. `author_not_writer` of a personal item a replaced agent of the user wrote is repaired by
-//   the re-seal below.
-// - Writes: `addItem` (a new UUIDv7, version 1), `updateItem` (edit and rotation: the item opened, name, purpose, tags,
-//   expiry and the given fields replaced, sealed again under the collection's newest key as version + 1; one retry
-//   after `version_conflict`/`epoch_stale`), `revokeItem`, `setPolicy`, `setVmRelease` and `confirmSession` - the routes
-//   of S1a-S1d. Every write is a request of the signed session the passkey opened (06-web.md section 2.6), like every
+//   `unverifiable` with its code. A personal item a former agent of the user wrote (`author_not_writer`) is never
+//   re-signed by the browser: the agent tool repairs it under its narrow rule (`agent-platform credentials rotate`,
+//   `agent_platform.resign`, ADR-082 section 9.14).
+// - Writes: `addItem` (a new UUIDv7, version 1), `updateItem` (the rotation: the item opened, the given fields replaced
+//   and the expiry kept or set, sealed again under the collection's newest key as version + 1; one retry after
+//   `version_conflict`/`epoch_stale`), `revokeItem`, `setPolicy`, `setVmRelease` and `confirmSession` - the routes of
+//   S1a-S1d. Every write is a request of the signed session the passkey opened (06-web.md section 2.6), like every
 //   write of the web client.
-// - `resealPersonalVault` (twin of `agent_platform.vault.reseal_personal`): after a rotation of the user's `CK`
-//   (`credentials/rotation.ts`) and in the job `vault-reseal`, every personal item that is not revoked and is sealed
-//   under an older epoch than the newest own `CK` - or that opens only because a former agent of the user wrote it,
-//   also under the newest epoch (ADR-082 section 9.14, "never orphan") - is sealed again by the user under the newest
-//   `CK` as version + 1 with the same ID, kind, body and expiry.
+// - `resealPersonalVault` (the part of `agent_platform.vault.reseal_personal` without its re-signing): after a rotation
+//   of the user's `CK` (`credentials/rotation.ts`) and in the job `vault-reseal`, every personal item that is not
+//   revoked, is sealed under an older epoch than the newest own `CK` and was written by the user or a current agent of
+//   the user (the tool's `_own_key` rule) is sealed again by the user under the newest `CK` as version + 1 with the same
+//   ID, kind, body and expiry. An item of another author is left for the agent tool and named in the result (`left`).
 import { meOrgs } from '../account/session';
 import { b64uDecode } from '../encoding/b64u';
 import { isUuid7, uuid7 } from '../encoding/ids';
@@ -37,7 +38,7 @@ import type { Secret } from '../crypto/secret';
 import type { Sealed } from '../crypto/signed';
 import { KINDS, newHeader, openItem as openRecord, SCOPES, sealItem, verifyItem } from '../crypto/vault';
 import { listOwnKeys, type OwnKey, sealingKey } from '../credentials/records';
-import { formerAgentKey, selfWrapperKey } from '../github/wrapper-keys';
+import { selfWrapperKey } from '../github/wrapper-keys';
 import { epochKey, ORG, WG, WRITE } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { HubError } from '../net/signedFetch';
@@ -371,13 +372,11 @@ export async function openers(context: RequestsContext, collection: Pick<Collect
   return { cred: (await listOwnKeys(context, userId, identity)).opening };
 }
 
-/** The checked header and body of an item (module comment); `resign` also takes a former agent of the user as the author
- *  of a personal item (only the re-seal passes it). */
+/** The checked header and body of an item (module comment). */
 export async function openItem(
   context: RequestsContext,
   meta: Meta,
   keys: Openers,
-  resign = false,
 ): Promise<{ header: Fields; body: VaultBody }> {
   const { store } = context;
   const { userId, identity } = me(store);
@@ -397,8 +396,7 @@ export async function openItem(
   }
   const scoped = personal ? null : logOf(store, meta.org);
   const sigKey = personal
-    ? (selfWrapperKey(store, userId, identity, header.author) ??
-      (resign ? formerAgentKey(store, userId, header.author) : null))
+    ? selfWrapperKey(store, userId, identity, header.author)
     : writerKey(scoped!.log, meta, header.author, header.epoch);
   if (sigKey === null) refuse('author_not_writer');
   const checked = await verifyItem(record, sigKey);
@@ -429,7 +427,8 @@ export interface VaultEntry {
   readonly fields: readonly string[];
 }
 
-/** Every item of a collection, opened and checked: the view's entries (module comment), newest change first. */
+/** Every item of a collection, opened and checked: the view's entries (module comment), in the hub's order (newest
+ *  created first). */
 export async function loadVault(context: RequestsContext, collection: Collection): Promise<VaultEntry[]> {
   const items = await listItems(context, collection);
   const keys = items.length === 0 ? { cred: [] } : await openers(context, collection);
@@ -568,10 +567,11 @@ export async function addItem(context: RequestsContext, collection: Collection, 
 
 /** What a change of an item - its rotation - sets (the agent tool's `vault rotate --merge [--expires]`): `fields`
  *  replaces only the fields it names (an empty form field keeps the stored value, which the view never holds); an
- *  absent `expiresAt` keeps the stored expiry, null removes it. Name, purpose and tags stay as they were written. */
+ *  absent `expiresAt` keeps the stored expiry - as the tool, a change never removes it. Name, purpose and tags stay as
+ *  they were written. */
 export interface ItemChange {
   readonly fields: Readonly<Record<string, string | number>>;
-  readonly expiresAt?: string | null;
+  readonly expiresAt?: string;
 }
 
 /** Changes an item - new values of its fields, its expiry - as version + 1 under the collection's newest key (module
@@ -586,7 +586,7 @@ export async function updateItem(context: RequestsContext, id: string, change: I
     const collection = { scope: meta.scope, scopeId: meta.scopeId, org: meta.org };
     const stored = await sealPut(context, collection, meta, next, {
       version: meta.version,
-      expiresAt: change.expiresAt === undefined ? meta.expiresAt : change.expiresAt,
+      expiresAt: change.expiresAt ?? meta.expiresAt,
       key: await sealingKeyOf(context, collection),
     });
     if (stored !== null) return stored;
@@ -671,36 +671,45 @@ export async function confirmSession(
 
 // --- after a rotation of `CK` ---
 
-/** The personal items under an older epoch than the newest own `CK`, or written by a former agent of the user, sealed
- *  again under the newest `CK` (module comment); returns the count. An item that does not open stays as it is (the view
- *  names it), and so does one a concurrent write changed (the next run sees it again); another refusal of the hub is
- *  raised once every other item was tried. */
-export async function resealPersonalVault(context: RequestsContext): Promise<number> {
+/** What a re-seal did: how many items it sealed again, and the IDs of the items it left for the agent tool because
+ *  neither the user nor a current agent of the user wrote them (`author_not_writer`). */
+export interface Resealed {
+  readonly resealed: number;
+  readonly left: readonly string[];
+}
+
+/** The personal items under an older epoch than the newest own `CK` that the user or a current agent of the user
+ *  wrote, sealed again under the newest `CK` (module comment). An item of another author - a disconnected, removed or
+ *  replaced agent - is never re-signed here: it is left for `agent-platform credentials rotate` and named in `left`. An
+ *  item that does not open otherwise stays as it is (the view names it), and so does one a concurrent write changed
+ *  (the next run sees it again); another refusal of the hub is raised once every other item was tried. */
+export async function resealPersonalVault(context: RequestsContext): Promise<Resealed> {
   const { store } = context;
   const { userId, identity } = store.getState().me;
-  if (userId === null || identity === null) return 0;
+  const none: Resealed = { resealed: 0, left: [] };
+  if (userId === null || identity === null) return none;
   const listed = (await listItems(context, { scope: CRED, scopeId: userId })).filter((meta) => meta.revokedAt === null);
-  if (listed.length === 0) return 0;
+  if (listed.length === 0) return none;
   const owned = await listOwnKeys(context, userId, identity);
   let latest: OwnKey;
   try {
     latest = sealingKey(store, owned);
   } catch {
     // no own key, or one only an agent wrapped while a log is missing or blocked: a later run re-seals
-    return 0;
+    return none;
   }
   const keys = { cred: owned.opening };
   const key = { epoch: latest.epoch, key: latest.key };
   let done = 0;
+  const left: string[] = [];
   let failure: unknown = null;
   for (const meta of listed) {
-    const author = isRecord(meta.record) && isRecord(meta.record.header) ? meta.record.header.author : undefined;
-    const own = selfWrapperKey(store, userId, identity, author) !== null;
-    if (meta.epoch >= latest.epoch && own) continue;
+    if (meta.epoch >= latest.epoch) continue;
     let body: VaultBody;
     try {
-      body = (await openItem(context, meta, keys, true)).body;
-    } catch {
+      body = (await openItem(context, meta, keys)).body;
+    } catch (error) {
+      if (requestErrorCode(error) === 'author_not_writer') left.push(meta.id);
       continue;
     }
     try {
@@ -713,5 +722,5 @@ export async function resealPersonalVault(context: RequestsContext): Promise<num
     }
   }
   if (failure !== null) throw failure;
-  return done;
+  return { resealed: done, left };
 }
