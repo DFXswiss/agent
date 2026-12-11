@@ -250,6 +250,10 @@ OLD_SSH_HELPER = (
     " image."
 )
 SSH_RELAY = "The SSH agent connection of the work VM did not start; no SSH key was forwarded, nothing ran. Try again."
+SSH_FULL = (
+    f"At most {sshagent.MAX_PER_VM} jobs with SSH keys run at once in one work VM; no SSH key was forwarded and nothing"
+    " ran. Wait until one of them ends, or end one with workvm_kill, and call again."
+)
 SSH_SOCKET = "SSH_AUTH_SOCK"
 SSH_CLASH = "SSH_AUTH_SOCK is set by ssh_keys; do not name it in env or vault as well. Nothing ran."
 VAULT_ERRORS: Mapping[str, str] = {
@@ -4195,7 +4199,12 @@ class WorkVms:
         """The SSH agent connection of a `workvm_exec` job (ADR-904 stage S1d, `agent_runner.workvm.sshagent`): the
         VM's helper must relay it (`OLD_SSH_HELPER`), each key is asked from the hub and opened on this device
         (`ssh.open_keys`), and the relay is ready before the job starts; a refusal is the tool error of its code
-        (`VAULT_ERRORS`) with the reason, a relay that does not answer `unavailable` (`SSH_RELAY`)."""
+        (`VAULT_ERRORS`) with the reason, a relay that does not answer `unavailable` (`SSH_RELAY`). Beyond
+        `sshagent.MAX_PER_VM` running forwardings of the VM the call is `unavailable` (`SSH_FULL`) before the hub is
+        asked."""
+        if not self.ssh_agents.room(vm):
+            self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error=full")
+            raise CallFailed("unavailable", SSH_FULL)
         try:
             await self._helper_at_least(vm, jobs.SSH_HELPER, OLD_SSH_HELPER)
             keys = await ssh.open_keys(env.context, session.id, item_ids)
@@ -4210,8 +4219,8 @@ class WorkVms:
             raise CallFailed("forbidden", ssh.SESSION_VM)
         try:
             return await self.ssh_agents.open(context=env.context, vm=vm, session=session, job_id=job_id, keys=keys)
-        except WorkVmError:
-            raise CallFailed("unavailable", SSH_RELAY) from None
+        except WorkVmError as failed:
+            raise CallFailed("unavailable", SSH_FULL if failed.code == sshagent.FULL else SSH_RELAY) from None
 
     async def _vault(
         self, env: Any, vm: WorkVm, session: LocalSession, entries: Sequence[Mapping[str, Any]]

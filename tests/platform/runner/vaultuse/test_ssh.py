@@ -29,7 +29,14 @@ from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse import item, ssh
 from tests.platform.runner.credentials.kit import Env, kit_env, pid
 
-from .kit import record, serve_use, store_key, use_answer, world_with_agent
+from .kit import record, serve_use, store_key, world_with_agent
+from .kit import use_answer as plain_answer
+
+
+def use_answer(found: dict[str, Any], **override: Any) -> dict[str, Any]:
+    """The hub's answer for the tool `ssh`: the item and how long the decision holds (`valid_seconds`)."""
+    return plain_answer(found, **{"valid_seconds": 5, **override})
+
 
 SESSION = pid("session/one")
 FIRST, SECOND = pid("vault/item/one"), pid("vault/item/two")
@@ -150,10 +157,16 @@ def test_each_key_is_asked_with_the_tool_ssh_and_opened_on_the_device(store_dsn:
         # the owner switched the release to a confirmation per session during the job (Review 1 pass 2 of #921): the
         # answer keeps the key to a VM of the session alone - refused in another VM, served in the session's own
         only = use_answer(first, session_vm_only=True)
-        serve_use(env.hub, [(200, only), (200, only), (200, use_answer(first, session_vm_only=False))])
+        serve_use(env.hub, [(200, only), (200, only), (200, use_answer(first, session_vm_only=False, valid_seconds=7))])
         assert await ssh.still_allowed(env.context, SESSION, keys[0], own_vm=False) == ssh.SESSION_VM_CODE
         assert await ssh.still_allowed(env.context, SESSION, keys[0], own_vm=True) is None
         assert await ssh.still_allowed(env.context, SESSION, keys[0], own_vm=False) is None
+        assert keys[0].valid_seconds == 7  # the validity of the newest decision is kept
+        # an answer without its validity (Review 2 of #921): the device cannot tell how long it holds - refused
+        serve_use(env.hub, [(200, plain_answer(first))])
+        assert await ssh.still_allowed(env.context, SESSION, keys[0], own_vm=True) == ssh.DECISION_MISSING_CODE
+        assert ssh.valid_seconds({"valid_seconds": 0}) is None  # the contract allows 1 to 60
+        assert ssh.valid_seconds({"valid_seconds": True}) is None
 
     run(store_dsn, run_it)
 
@@ -191,6 +204,26 @@ def test_a_refusal_after_an_opened_key_drops_that_key(store_dsn: str, monkeypatc
         assert [k.private for k in opened] == [None]
 
     run(store_dsn, run_it)
+
+
+def test_an_answer_without_its_validity_opens_no_key(store_dsn: str) -> None:
+    """Review 2 of #921: the hub's answer for the tool `ssh` says how long its decision holds (`valid_seconds`); without
+    it the device forwards nothing and says so (`decision_missing`), also for a key opened before in the same job."""
+    edwards = ed25519.Ed25519PrivateKey.generate()
+    opened: list[ssh.Key] = []
+
+    async def run_it(env: Env) -> None:
+        first = record(ssh_body(edwards), kind="ssh_key", item_id=FIRST)
+        second = record(ssh_body(edwards), kind="ssh_key", item_id=SECOND)
+        serve_use(env.hub, [(200, use_answer(first)), (200, plain_answer(second))])
+        with pytest.raises(CheckFailed) as missing:
+            await ssh.open_keys(env.context, SESSION, [FIRST, SECOND])
+        assert (missing.value.code, missing.value.message) == (ssh.DECISION_MISSING_CODE, ssh.DECISION_MISSING)
+        serve_use(env.hub, [(200, use_answer(first, valid_seconds=9))])
+        opened.extend(await ssh.open_keys(env.context, SESSION, [FIRST]))
+
+    run(store_dsn, run_it)
+    assert opened[0].valid_seconds == 9
 
 
 def test_another_kind_is_refused_before_anything_opens(store_dsn: str) -> None:

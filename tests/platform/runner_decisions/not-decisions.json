@@ -446,8 +446,7 @@
       "_budget": "transport"
     },
     "agent_runner.workvm.sshagent": {
-      "READY_SECONDS": "transport",
-      "RECHECK_SECONDS": "bound"
+      "READY_SECONDS": "transport"
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",

@@ -35,8 +35,12 @@ IDENTITIES = bytes([ssh.REQUEST_IDENTITIES])
 
 
 class Recorder:
-    def __init__(self, answers: list[str | None] | None = None) -> None:
+    """The hub's re-check: answers in order (None: allowed), each allowed one valid for `valid` seconds (0 by default:
+    every message asks again)."""
+
+    def __init__(self, answers: list[str | None] | None = None, *, valid: int = 0) -> None:
         self.answers = answers or []
+        self.valid = valid
         self.asked: list[str] = []
         self.own_vm: list[bool] = []
         self.rows: list[dict[str, Any]] = []
@@ -46,6 +50,7 @@ class Recorder:
         assert (context, session_id) == ("ctx", SESSION.id)
         self.asked.append(key.item_id)
         self.own_vm.append(own_vm)
+        key.valid_seconds = self.valid
         return self.answers.pop(0) if self.answers else None
 
     async def audit(self, row: Any) -> None:
@@ -57,14 +62,13 @@ class Recorder:
             assert list(argv) == jobs.agent_argv(JOB)
             return relay
 
-        ticks = iter(range(0, 10**6, int(sshagent.RECHECK_SECONDS)))  # by default each connection asks the hub
         return sshagent.Link(
             spawn=spawn,
             allowed=self.allowed,
             audit=self.audit if audit else None,
             log=self.logs.append,
             job_over=job_over,
-            clock=clock or (lambda: float(next(ticks))),
+            clock=clock or (lambda: 0.0),
         )
 
 
@@ -105,7 +109,7 @@ def test_each_client_is_answered_and_the_end_is_audited() -> None:
     answers = frames_of(relay.written)
     assert [channel for channel, _payload in answers] == [1, 1, 2]
     assert all(payload[0] == ssh.IDENTITIES_ANSWER for _channel, payload in answers)
-    assert recorder.asked == [first.item_id, second.item_id] * 2
+    assert recorder.asked == [first.item_id, second.item_id] * 3  # each message: the decision held 0 s
     assert relay.killed
     assert (first.private, second.private) == (None, None)
     assert [row["detail"] for row in recorder.rows] == [
@@ -309,10 +313,10 @@ def test_a_process_whose_wait_fails_still_ends() -> None:
 
 def test_a_flood_of_connections_is_bounded_and_asks_the_hub_once_per_interval() -> None:
     """Review 1 of #921: the open connections are bounded (`MAX_CHANNELS`, a further one closed at once without asking
-    the hub), and a flood of connections opened and closed again asks the hub at most once per key in
-    `RECHECK_SECONDS`."""
+    the hub), and a flood of connections opened and closed again asks the hub at most once per key while the hub's
+    decision holds (`valid_seconds` of its answer, 5 here)."""
     now = [0.0]
-    recorder, relay = Recorder(), FakeRelay()
+    recorder, relay = Recorder(valid=5), FakeRelay()
     first, second = make_key("0193000c-0000-7000-8000-0000000000a1"), make_key("0193000c-0000-7000-8000-0000000000a2")
 
     async def body() -> None:
@@ -327,7 +331,7 @@ def test_a_flood_of_connections_is_bounded_and_asks_the_hub_once_per_interval() 
             relay.feed(channel, IDENTITIES)
             relay.feed(channel, b"")
         await asyncio.sleep(0.05)
-        now[0] = sshagent.RECHECK_SECONDS  # the interval passed: the next connection asks the hub again
+        now[0] = 5.0  # the decision ran out: the next connection asks the hub again
         relay.feed(3000, IDENTITIES)
         relay.end()
         await settle(agents)
@@ -396,6 +400,93 @@ def test_the_recheck_names_the_vm_and_drops_a_key_the_hub_now_keeps_to_a_vm_of_t
     run(in_own_vm)
     assert own.own_vm == [True]
     assert own.rows[0]["detail"]["result"] == "ended"
+
+
+@pytest.mark.parametrize(
+    "code", ["rights_denied", ssh.SESSION_VM_CODE, ssh.DECISION_MISSING_CODE], ids=["refused", "session-vm", "missing"]
+)
+def test_an_open_connection_asks_the_hub_again_once_its_decision_ran_out(code: str) -> None:
+    """Review 2 of #921: a connection that stays open is re-checked as well - within the hub's validity its messages
+    are answered without asking, after it (here 9 hours later: past the end of an 8 hour release) the next message asks
+    the hub first; a revocation or the end of the release (`rights_denied`), a switch to a confirmation outside a VM of
+    the session (`session_vm`) or an answer without validity (`decision_missing`) drops the key before it signs."""
+    now = [0.0]
+    recorder, relay = Recorder([None, code], valid=5), FakeRelay()
+    key = make_key("0193000c-0000-7000-8000-0000000000a1")
+    sign = ssh.SIGN_REQUEST.to_bytes(1, "big") + ssh.string(key.blob) + ssh.string(b"data") + bytes(4)
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [key], clock=lambda: now[0])
+        relay.feed(1, sign)  # asks the hub, signs
+        relay.feed(1, sign)  # within the validity: signs without asking
+        await asyncio.sleep(0.05)
+        now[0] = 9 * 3600.0
+        relay.feed(1, sign)  # the same connection, the decision ran out: asks, refused, no signature
+        relay.feed(1, sign)
+        await settle(agents)
+
+    run(body)
+    assert recorder.asked == [key.item_id] * 2
+    assert [payload[0] for _channel, payload in frames_of(relay.written)] == [ssh.SIGN_RESPONSE] * 2
+    assert (key.private, key.signatures, key.refused) == (None, 2, 1)
+    assert recorder.rows[0]["detail"]["result"] == "refused"
+
+
+def test_an_open_connection_keeps_working_while_the_hub_allows_it_again() -> None:
+    """Review 2 of #921: after the validity the open connection asks again; allowed, it goes on; a hub out of reach
+    closes that connection and keeps the key."""
+    now = [0.0]
+    recorder, relay = Recorder([None, None, "hub_unreachable"], valid=5), FakeRelay()
+    key = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def body() -> None:
+        agents = await opened(recorder, relay, [key], clock=lambda: now[0])
+        relay.feed(1, IDENTITIES)
+        await asyncio.sleep(0.05)
+        now[0] = 10.0
+        relay.feed(1, IDENTITIES)  # asks again: allowed
+        await asyncio.sleep(0.05)
+        now[0] = 20.0
+        relay.feed(1, IDENTITIES)  # asks again: the hub is out of reach - the connection is closed
+        relay.end()
+        await settle(agents)
+
+    run(body)
+    answers = frames_of(relay.written)
+    assert [(channel, bool(payload)) for channel, payload in answers] == [(1, True), (1, True), (1, False)]
+    assert recorder.asked == [key.item_id] * 3
+    assert recorder.rows[0]["detail"]["result"] == "ended"
+
+
+def test_the_forwardings_of_one_vm_are_bounded() -> None:
+    """Review 2 of #921: at most `MAX_PER_VM` forwardings run in one VM (those on their way counted); a further one is
+    refused (`FULL`) before any process starts and its keys are dropped; another VM is not affected."""
+    started: list[str] = []
+    relays: list[FakeRelay] = []
+
+    async def spawn(vm: Any, argv: Any) -> FakeRelay:
+        started.append(vm.id)
+        relays.append(FakeRelay())
+        return relays[-1]
+
+    agents = sshagent.SshAgents(sshagent.Link(spawn=spawn))
+    other: Any = SimpleNamespace(id="wvm-0000000c", scope="task", session_id=None)
+
+    async def body() -> None:
+        for n in range(sshagent.MAX_PER_VM):
+            await agents.open(context="ctx", vm=VM, session=SESSION, job_id=f"j-00000000000{n}", keys=[])
+        assert not agents.room(VM)
+        assert agents.room(other)
+        key = make_key("0193000c-0000-7000-8000-0000000000a1")
+        with pytest.raises(WorkVmError) as full:
+            await agents.open(context="ctx", vm=VM, session=SESSION, job_id="j-0000000000f0", keys=[key])
+        assert (full.value.code, key.private) == (sshagent.FULL, None)
+        await agents.open(context="ctx", vm=other, session=SESSION, job_id="j-0000000000f1", keys=[])
+        await agents.stop_all()
+
+    run(body)
+    assert started == [VM.id] * sshagent.MAX_PER_VM + [other.id]
+    assert agents.opening == {VM.id: 0, other.id: 0}
 
 
 def test_the_frame_format() -> None:

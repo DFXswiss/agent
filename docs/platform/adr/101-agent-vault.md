@@ -263,7 +263,7 @@ on, no host key or alias names in public repositories.
   (`store.session_vm_only`, `POST /v1/device/vault/items/{id}/use`), and the device carries it out: the key is forwarded
   only into a job in a work VM of scope `session` of that very session (`workvm.request` with scope `session`); in a
   task VM the call is refused (`forbidden`, `ssh.SESSION_VM`) and nothing starts. A release without confirmation is not
-  affected. The re-check at a new agent connection carries the same answer out: when the owner switches a release to a
+  affected. The re-check after the validity of the hub's decision carries the same answer out: when the owner switches a release to a
   confirmation during a job in a task VM, the next re-check drops the key (`ssh.still_allowed`, code `session_vm`).
 - **Where the key lives (rule E-62, ADR-538).** The key never enters the VM. The device that starts the job asks the
   hub for each item with the tool `ssh` (`agent_runner.vaultuse.ssh.open_keys`), opens it in its own memory and
@@ -276,15 +276,19 @@ on, no host key or alias names in public repositories.
   plainly:** that device's runner process holds the private key in memory while the job runs, as it holds every other
   credential of that device; the VM's root - the session - can use the agent (have it sign) while the job runs, but
   never read the key.
-- **The hub decides each use (rule E-71).** At the start of the job, and again at a new agent connection when its last
-  decision is older than 5 s (`sshagent.RECHECK_SECONDS`), the device asks the hub for each key (`vault.use`, tool
-  `ssh`); a refusal (a revocation, the end of the release, another writer, a support write release, a missing
-  confirmation) drops that key at once for the rest of the job; no key left ends the forwarding. A hub out of reach
-  serves that connection no key.
+- **The hub decides each use (rule E-71).** Each answer of the hub for the tool `ssh` says how long its decision holds
+  (`valid_seconds`, `store.SSH_VALID_SECONDS` = 5); an answer without it is refused by the device (`decision_missing`).
+  At the start of the job, and again before any message of an agent connection - a new one or one that stays open -
+  is answered after that time, the device asks the hub for each key (`vault.use`, tool `ssh`); a refusal (a
+  revocation, the end of the release, another writer, a support write release, a missing confirmation, a switch to a
+  confirmation outside a VM of the session) drops that key before it signs again, for the rest of the job; no key left
+  ends the forwarding. A hub out of reach closes that connection.
 - **Bounded from inside the VM.** At most 64 agent connections of a job are open at once (`sshagent.MAX_CHANNELS`,
   the helper's `AGENT_CLIENTS`; a further one is closed at once without asking the hub), each message at most 256 KiB,
   at most 16 binds per connection, each session ID at most 128 bytes (`ssh.MAX_BINDS`, `ssh.MAX_SESSION_ID`, OpenSSH's
-  own bounds), and a flood of connections asks the hub at most once per key in 5 s.
+  own bounds), and a flood of connections asks the hub at most once per key while its decision holds. At most 8
+  forwardings run at once in one VM (`sshagent.MAX_PER_VM`, a bound of the device's own relay processes); a further
+  job with SSH keys is refused before the hub is asked (`manager.SSH_FULL`).
 - **The owner's hosts (field `hosts`, optional).** An item may name the hosts its key signs in to, as known_hosts lines
   (host patterns, key type, the host's public key; at most 64; `contracts/vault/ssh_key.json`). The device cannot learn
   a host's name - the VM's root could claim any - but an OpenSSH client (8.9 or later) binds each agent connection to

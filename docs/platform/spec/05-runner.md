@@ -3604,11 +3604,14 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
 - **Serving** (`workvm.sshagent.Forwarding`): each frame of the relay is one agent message of one connection, answered
   by that connection's `ssh.Agent` (identities, signatures, `session-bind@openssh.com` with session IDs of at most
   `ssh.MAX_SESSION_ID` = 128 bytes; every other request `FAILURE`). At most `sshagent.MAX_CHANNELS` (64) connections
-  are open at once; a further one is closed at once without asking the hub. A new connection asks the hub again for
-  each key (rule E-71) when its last decision is older than `sshagent.RECHECK_SECONDS` (5 s): a refusal drops the key
-  for the rest of the job, no key left ends the forwarding (`refused`), a hub out of reach closes that connection; an
-  answer that now says `session_vm_only` drops the key unless the job runs in a work VM of scope `session` of its
-  session (`ssh.still_allowed`, code `session_vm`). A key whose item
+  are open at once; a further one is closed at once without asking the hub. Each answer of the hub says how long its
+  decision holds (`valid_seconds`, 5 s; without it the key is refused, `decision_missing`); before any message of a
+  connection - a new one or an open one - is answered after that time, the device asks the hub again for each key (rule
+  E-71): a refusal drops the key before it signs again, for the rest of the job, no key left ends the forwarding
+  (`refused`), a hub out of reach closes that connection; an answer that now says `session_vm_only` drops the key
+  unless the job runs in a work VM of scope `session` of its session (`ssh.still_allowed`, code `session_vm`). At most
+  `sshagent.MAX_PER_VM` (8) forwardings run in one VM; a further job with SSH keys is `unavailable` (`manager.SSH_FULL`)
+  before the hub is asked. A key whose item
   names `hosts` signs only for an authentication request of a session bound, at every hop, to one of those host keys.
   The device decides no host and no kind: it carries out the hub's answer and the owner's entries in the item.
 - **The end**: the relay's stream ends by itself - `ended` when the job's state, asked from the VM

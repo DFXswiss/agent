@@ -1745,7 +1745,8 @@
    "MAX_SESSION_ID": "answer"
   },
   "src/agent_runner/workvm/sshagent.py": {
-   "MAX_CHANNELS": "answer"
+   "MAX_CHANNELS": "answer",
+   "MAX_PER_VM": "rate"
   }
  },
  "slices": {
@@ -3106,6 +3107,9 @@
   },
   "contracts/audit/vault.ssh.json": {
    "/properties/hosts/maximum": "answer"
+  },
+  "contracts/api/device-vault-item-use.response.json": {
+   "/properties/valid_seconds/maximum": "time"
   }
  }
 }

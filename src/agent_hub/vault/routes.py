@@ -249,4 +249,5 @@ async def post_use(context: Context, principal: ActiveDevice, id: str, body: Use
     answer = {key: meta[key] for key in ("id", "scope", "scope_id", "kind", "version", "record")}
     if body.tool == store.SSH_TOOL:  # ADR-904 decision 9: a confirmed key serves only a VM of the session alone
         answer["session_vm_only"] = store.session_vm_only(item)
+        answer["valid_seconds"] = store.SSH_VALID_SECONDS
     return answer

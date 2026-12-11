@@ -26,6 +26,10 @@ forwarding), and the data to sign is an authentication request of exactly that s
 which hosts are production the platform does not know: the owner keeps production out of the hosts of an item, and
 production is reached only through the bastion and its existing rules (ADR-904 decision 9).
 
+**How long a decision holds.** Each answer of the hub for the tool `ssh` says how long its decision holds
+(`valid_seconds`); the device asks again before it answers a message after that time (`still_allowed`,
+`agent_runner.workvm.sshagent`) and refuses a key whose answer does not say it (`decision_missing`).
+
 **A VM of the session alone** (decision of the main agent of stage S1d on decision 9): while the release asks for a
 confirmation per session, the hub's answer says `session_vm_only` and the device carries it out - the key serves only
 a job in a work VM of scope `session` of that very session (`Key.session_vm_only`, `SESSION_VM`), because in a task VM
@@ -135,6 +139,10 @@ SESSION_VM = (
     " and nothing ran. Request a VM of your own (request_operation type workvm.request with scope session) and run the"
     " command there."
 )
+DECISION_MISSING = (
+    "The hub's answer for the SSH key does not say how long its decision holds (valid_seconds); no SSH key was"
+    " forwarded and nothing ran. The hub of this device is older than the device; try again once it is updated."
+)
 HOSTS_UNUSABLE = (
     "The hosts of the SSH key's vault item are not known_hosts lines (host patterns, key type, public key; at most"
     f" {MAX_HOSTS}, no marker); no SSH key was forwarded. The owner stores them again with agent-platform vault rotate."
@@ -201,6 +209,8 @@ class Key:
     session_vm_only: bool = False
     """The hub's answer: the owner's release asks for a confirmation per session, so the key serves only a job in a
     VM of the session alone (ADR-904 decision 9, `SESSION_VM`)."""
+    valid_seconds: int = 0
+    """The hub's answer: how long its decision on the key holds before the device asks again (`valid_seconds`)."""
 
     def forget(self) -> None:
         """Drop the private key (the job ended, or the hub refused the item)."""
@@ -264,8 +274,12 @@ async def open_keys(context: Any, session_id: str, item_ids: Sequence[str]) -> l
     try:
         for item_id in item_ids:
             found, answer = await item.use_answer(context, session_id, item_id, TOOL, KINDS, words=WORDS)
+            valid = valid_seconds(answer)
+            if valid is None:
+                raise CheckFailed(DECISION_MISSING_CODE, message=DECISION_MISSING)
             keys.append(key_of(found))
             keys[-1].session_vm_only = answer.get("session_vm_only") is True
+            keys[-1].valid_seconds = valid
     except CheckFailed:
         for key in keys:
             key.forget()
@@ -276,19 +290,32 @@ async def open_keys(context: Any, session_id: str, item_ids: Sequence[str]) -> l
 SESSION_VM_CODE = "session_vm"
 """The code of `still_allowed` for a key the hub now serves only in a VM of the session alone (`session_vm_only`) while
 the job runs in another VM: the key is dropped like after a refusal of the hub."""
+DECISION_MISSING_CODE = "decision_missing"
+"""The code of `still_allowed` for an answer without `valid_seconds`: the device cannot tell how long the decision
+holds, so the key is dropped."""
+
+
+def valid_seconds(answer: Mapping[str, Any]) -> int | None:
+    """The validity of the hub's decision in its answer (`valid_seconds`, a positive integer), None without it."""
+    found = answer.get("valid_seconds")
+    return found if type(found) is int and found > 0 else None
 
 
 async def still_allowed(context: Any, session_id: str, key: Key, *, own_vm: bool) -> str | None:
-    """The hub's decision on the key at a new agent connection (the hub decides each use, rule E-71): None while it
-    allows it, else the code of its refusal (`rights_denied`, `not_found`, `hub_unreachable`, ...), or `session_vm`
-    when the answer says `session_vm_only` (the owner switched the release to a confirmation per session during the job)
-    and the job does not run in a work VM of scope `session` of this session (`own_vm` false)."""
+    """The hub's decision on the key when its last one ran out (the hub decides each use, rule E-71): None while it
+    allows it (its new validity kept in `key.valid_seconds`), else the code of its refusal (`rights_denied`,
+    `not_found`, `hub_unreachable`, ...), `decision_missing` for an answer without `valid_seconds`, or `session_vm` when
+    the answer says `session_vm_only` (the owner switched the release to a confirmation per session during the job) and
+    the job does not run in a work VM of scope `session` of this session (`own_vm` false)."""
     try:
         answer = await item.ask(context, session_id, key.item_id, TOOL, WORDS)
     except CheckFailed as refused:
         return refused.code
-    only = answer.get("session_vm_only") is True
+    only, valid = answer.get("session_vm_only") is True, valid_seconds(answer)
     answer.clear()
+    if valid is None:
+        return DECISION_MISSING_CODE
+    key.valid_seconds = valid
     return SESSION_VM_CODE if only and not own_vm else None
 
 

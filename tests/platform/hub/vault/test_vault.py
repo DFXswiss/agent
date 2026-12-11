@@ -19,6 +19,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.events import paging
+from agent_hub.vault import store
 from tests.platform.hub.credentials.support import CANARY, Desk, Json
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, OrgDraft
@@ -808,7 +809,9 @@ def test_an_ssh_key_is_forwarded_only_under_the_release_and_the_owners_optional_
     # never placed as a value
     for item in (key, token):
         assert _vm(writer, item, task, minutes=60).json()["vm"]["confirm"] is False
-    assert _use(desk, own.device, key, session, "ssh").json()["session_vm_only"] is False
+    answer = _use(desk, own.device, key, session, "ssh").json()
+    # the device carries out how long the decision holds (Review 2 of #921): the hub says it in each answer
+    assert (answer["session_vm_only"], answer["valid_seconds"]) == (False, store.SSH_VALID_SECONDS)
     kind = (403, {"error": "forbidden", "detail": {"reason": "kind"}})
     assert _refused(_use(desk, own.device, token, session, "ssh")) == kind
     assert _refused(_use(desk, own.device, key, session, "work_env")) == kind
@@ -826,7 +829,7 @@ def test_an_ssh_key_is_forwarded_only_under_the_release_and_the_owners_optional_
     # the answer of a confirmed release says that the key serves only a VM of the session alone (the device carries
     # it out); a release without confirmation and another tool do not
     assert _use(desk, own.device, key, session, "ssh").json()["session_vm_only"] is True
-    assert "session_vm_only" not in _use(desk, own.device, key, session).json()
+    assert {"session_vm_only", "valid_seconds"}.isdisjoint(_use(desk, own.device, key, session).json())
     assert _use(desk, own.device, token, session, "web_request").status_code == 200
     subagent = _serve(desk, task, own.device, parent=session)
     assert _refused(_use(desk, own.device, key, subagent, "ssh")) == confirm

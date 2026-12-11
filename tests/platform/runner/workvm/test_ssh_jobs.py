@@ -29,7 +29,7 @@ from agent_runner.vaultuse import item as vault_item
 from agent_runner.vaultuse import ssh
 from agent_runner.workvm import jobs, journal, service, shutdown, sshagent
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
-from agent_runner.workvm.manager import OLD_SSH_HELPER, SSH_CLASH, SSH_RELAY, CallFailed, WorkVms
+from agent_runner.workvm.manager import OLD_SSH_HELPER, SSH_CLASH, SSH_FULL, SSH_RELAY, CallFailed, WorkVms
 
 from .kit import World, session
 
@@ -293,6 +293,35 @@ def test_a_confirmed_key_serves_only_a_vm_of_the_session_alone(world: World, mon
     assert [row["detail"]["result"] for row in relays.rows] == ["ended"]
 
 
+@pytest.mark.parametrize("race", [False, True], ids=["before-the-hub", "while-opening"])
+def test_the_forwardings_of_a_vm_are_bounded(
+    world: World, keys: list[Any], monkeypatch: pytest.MonkeyPatch, race: bool
+) -> None:
+    """Review 2 of #921: beyond `sshagent.MAX_PER_VM` running forwardings of the VM a further job with SSH keys is
+    refused with the reason before the hub is asked (`SSH_FULL`); one that loses the race while its relay opens is
+    refused the same way."""
+    monkeypatch.setattr(sshagent, "MAX_PER_VM", 1)
+    world.scripts["git fetch"] = (b"", "running", None)
+    relays = Relays()
+
+    async def body(vms: WorkVms) -> CallFailed:
+        relays.wire(vms)
+        await exec_with(vms, wait_seconds=0)
+        if race:  # the manager's look found room, the forwardings filled up meanwhile
+            looks = iter([True])
+            monkeypatch.setattr(vms.ssh_agents, "room", lambda _vm: next(looks, False))
+        with pytest.raises(CallFailed) as failed:
+            await exec_with(vms, wait_seconds=0)
+        await vms.ssh_agents.stop_all()
+        return failed.value
+
+    failed = world.run(body)
+    assert (failed.error, failed.message) == ("unavailable", SSH_FULL)
+    assert len(relays.started) == 1
+    assert len(keys) == (2 if race else 1)  # without the race the hub was not asked
+    assert len(world.started) == 1
+
+
 @pytest.mark.parametrize("own", [False, True], ids=["task-vm", "session-vm"])
 def test_a_release_switched_to_confirm_during_a_job_ends_the_key_outside_a_vm_of_the_session(
     world: World, keys: list[Any], monkeypatch: pytest.MonkeyPatch, own: bool
@@ -305,7 +334,7 @@ def test_a_release_switched_to_confirm_during_a_job_ends_the_key_outside_a_vm_of
     relays = Relays()
 
     async def ask(*_args: Any) -> dict[str, Any]:
-        return {"session_vm_only": True}
+        return {"session_vm_only": True, "valid_seconds": 5}
 
     monkeypatch.setattr(vault_item, "ask", ask)
 

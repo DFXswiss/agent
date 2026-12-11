@@ -107,6 +107,10 @@ placed, and a one-time code seed, a certificate or a mailbox never reach a VM (A
 SSH_KINDS = ("ssh_key",)
 """The kinds the tool `ssh` forwards as an SSH agent connection (ADR-101 decision 2, stage S1d): reason `kind`."""
 SSH_TOOL = "ssh"
+SSH_VALID_SECONDS = 5
+"""How long the hub's decision on an SSH key holds for the device that forwards it (`valid_seconds` of the use answer,
+ADR-904 stage S1d): the device asks again before it answers a message of an agent connection after that time, so a
+revocation, the end of the release or a switch to a confirmation takes effect within it, also on an open connection."""
 REASONS = ("revoked", "expired", "workgroup", "task", "tool", "owner", "vm", "kind", "confirm")
 MAX_POLICY_WGS = 50
 MAX_POLICY_TASKS = 100

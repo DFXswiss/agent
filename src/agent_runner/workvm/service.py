@@ -137,12 +137,10 @@ def browsers_of(context: Any, workvms: WorkVms) -> Browsers:
         settings=BrowserSettings(idle_seconds=config.browser_idle_seconds, search_url=config.browser_search_url),
     )
     link = HubLink(context)
-
-    async def spawn(vm: WorkVm, argv: Sequence[str]) -> Any:
-        return await spawn_process(workvms.deps.shell_for(vm), argv)
-
     browsers.live = LiveStreams(
-        browsers, Link(post=link.post, key=link.key, spawn=spawn), max_kbps=config.browser_live_max_kbps
+        browsers,
+        Link(post=link.post, key=link.key, spawn=workvms.deps.spawn),
+        max_kbps=config.browser_live_max_kbps,
     )
     setattr(context, BROWSERS_ATTRIBUTE, browsers)
     return browsers

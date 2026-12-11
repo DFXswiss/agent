@@ -249,9 +249,11 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   encrypted or of another type, `unavailable`), and the relay must answer ready (`unavailable` otherwise); nothing
   starts then. While the owner asks for a confirmation per session (the hub's answer `session_vm_only`), the keys are
   forwarded only into a work VM of scope `session` of the calling session; in a task VM the call is `forbidden`
-  (`ssh.SESSION_VM`: request a VM with scope `session`) and nothing starts. At a new agent connection the hub decides
-  each key again (at most once per key in 5 s); a refused key is dropped for the rest of the job; at most 64
-  connections are open at once, a further one is closed at once. A key whose item names `hosts` signs only in a
+  (`ssh.SESSION_VM`: request a VM with scope `session`) and nothing starts. Each answer of the hub says how long its
+  decision holds (5 s); after that, before any message of an agent connection - new or open - is answered, the hub
+  decides each key again, and a refused key is dropped for the rest of the job before it signs again; at most 64
+  connections are open at once, a further one is closed at once; at most 8 jobs with SSH keys run at once in one VM, a
+  further one is `unavailable` before the hub is asked. A key whose item names `hosts` signs only in a
   connection bound to one of those host keys. The socket ends with the job on every path; its audit says `ended` when
   the job ended and `stopped` when the VM or the device went. As for `vault`, on a platform device the hub refuses the runner the item (rule E-62).
 - Job object: `{job_id, command (first 256 characters), state: "running"|"exited"|"killed"|"timed_out", exit_code
