@@ -29,6 +29,7 @@ from agent_runner.metrics.workvm import WorkvmEntry
 from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
 from agent_runner.selfcheck.check import ATTRIBUTE as SELF_CHECK
+from agent_runner.selfcheck.check import COUNTED_REASONS
 from agent_runner.selfcheck.check import REASONS as SELF_CHECK_REASONS
 from agent_runner.sessions import readwatch
 from agent_runner.startguard import counts as start_counts
@@ -107,7 +108,7 @@ def snapshot(**overrides: Any) -> Snapshot:
                   **{f'agent_runner_device_self_check_failures_total{{reason="{reason}"}}': 0
                      for reason in SELF_CHECK_REASONS},
                   **{f'agent_runner_device_self_restarts_total{{reason="{reason}"}}': 0
-                     for reason in SELF_CHECK_REASONS},
+                     for reason in COUNTED_REASONS},
                   **{f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"room": 7, "new_vm": 2}.get(reason, 0)
                      for reason in counters.PLACEMENT_REASONS},
                   **{f'agent_runner_vm_room_checks_total{{result="{result}"}}': {"room": 7, "full": 1}.get(result, 0)
@@ -569,7 +570,7 @@ def self_check_values(found: dict[str, int], restarts: dict[str, int] | None) ->
             f'agent_runner_device_self_restarts_total{{reason="{key}"}}': None
             if restarts is None
             else restarts.get(key, 0)
-            for key in SELF_CHECK_REASONS
+            for key in COUNTED_REASONS
         },
     }
 
@@ -623,7 +624,7 @@ def test_device_counters_read_their_sources() -> None:
     # the daemon's check of itself: refused probes by reason
     vars(context)[SELF_CHECK] = SimpleNamespace(
         failures={**dict.fromkeys(SELF_CHECK_REASONS, 0), "threads": 4, "processes": 1},
-        restarts={**dict.fromkeys(SELF_CHECK_REASONS, 0), "threads": 2},
+        restarts={**dict.fromkeys(COUNTED_REASONS, 0), "threads": 2, "metrics_stalled": 1},
     )
     for _ in range(3):
         start_counts.count(context)
@@ -653,7 +654,8 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_workvm_step_failures_total": 7,
         "agent_runner_device_loop_stalls_total": 6,
         "agent_runner_device_task_wipe_failures_total": 2,
-        **self_check_values({"threads": 4, "processes": 1}, {"threads": 2}),
+        # the restarts the watchdog of the `metrics` task asked for count with the check's own (2026-12-11)
+        **self_check_values({"threads": 4, "processes": 1}, {"threads": 2, "metrics_stalled": 1}),
     }
     assert {counter.name for counter in counters.SESSION_COUNTERS} >= {"agent_runner_session_model_tokens_total"}
     assert (

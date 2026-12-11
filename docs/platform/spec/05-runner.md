@@ -99,7 +99,12 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   writes `runner.alert self_restart_held` instead. On 2026-12-02 the daemon reached the per-process thread limit and
   every work VM step failed for 27 minutes until a person restarted it. A limit outside the process
   (`threads_in_system`, `open_files_in_system`, `processes`) and any other failure only raise the alarm and never
-  restart the daemon (HOT-59). The restart counts once it is stored; one whose record failed (`runner.selfcheck
+  restart the daemon (HOT-59), with one exception: the watchdog of the task `metrics` (08-monitoring.md section 2)
+  asks the same check for a restart (reasons `metrics_stuck`: a sampling round that did not end 10 s after its cancel;
+  `metrics_stalled`: three rounds in a row cut after 60 s, whose worker threads may still hold the shared executor),
+  because only a new process clears such a hang (2026-12-11: textfile and device report stopped for 79 minutes); it
+  takes the same log line, record, counter and bound of three an hour (a held one writes `self_restart_held` once
+  per reason; the watchdog then pauses its rounds, `runner.alert metrics_paused`, and asks again every 15 s). The restart counts once it is stored; one whose record failed (`runner.selfcheck
   save_failed`) still happens but is not counted by the next daemon. When the daemon fails after it decided to end,
   its exit watchdog stays armed. The passes of the tasks `workvm`, `workvm_health`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass

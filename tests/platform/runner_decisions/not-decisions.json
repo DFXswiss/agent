@@ -231,6 +231,9 @@
       "CALL_TIMEOUT": "transport",
       "TLS_TIMEOUT": "transport"
     },
+    "agent_runner.logrepeat": {
+      "REMIND_S": "bound"
+    },
     "agent_runner.logstamp": {
       "CLOSE_S": "bound"
     },
