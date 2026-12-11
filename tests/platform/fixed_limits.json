@@ -2996,7 +2996,7 @@
    "/$defs/quota_window/properties/used_percent/maximum": "integer",
    "/$defs/vm_queue/properties/entries/maxItems": "answer",
    "/$defs/vm_queue_entry/properties/cpus/anyOf/0/maximum": "integer",
-   "/$defs/body_audit/oneOf/37/properties/detail/properties/hosts/maximum": "answer"
+   "/$defs/body_audit/oneOf/38/properties/detail/properties/hosts/maximum": "answer"
   },
   "contracts/requests/claude.login.request.json": {
    "/oneOf/0/properties/account/properties/consents/maxItems": "answer",
