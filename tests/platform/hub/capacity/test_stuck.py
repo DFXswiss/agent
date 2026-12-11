@@ -431,7 +431,9 @@ def test_a_flag_of_an_earlier_turn_never_keeps_a_later_turn_from_being_marked(mo
     moves.idle(session)
     found = moves.mark(session)  # a new request: the target of the closed one stays on the row
     assert (found.open, found.target, found.cut) == (True, moves.room.id, False)
-    assert asked is not None and found.requested_at is not None and found.requested_at > asked
+    assert asked is not None
+    assert found.requested_at is not None
+    assert found.requested_at > asked
     assert flag(moves, task) is False
 
 
