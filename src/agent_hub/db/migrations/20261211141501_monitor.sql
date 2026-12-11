@@ -154,10 +154,18 @@ CREATE TRIGGER monitor_history AFTER UPDATE OR DELETE ON hub.monitor
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'task_id', '', 'state,reason,interval_s,wakes_per_hour,daily_cost_cap_micro_usd,check_version,last_error_code,paused_by,cap_since,cost_day,cost_base_micro_usd', '');
 CREATE TRIGGER monitor_hit_history AFTER UPDATE OR DELETE ON hub.monitor_hit
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'id', '', 'fingerprint,severity,acked,muted_until,told_at,told_wake', '');
-CREATE TRIGGER monitor_check_append BEFORE UPDATE OR DELETE ON hub.monitor_check
+CREATE TRIGGER monitor_check_no_change BEFORE UPDATE OR DELETE ON hub.monitor_check
   FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
-CREATE TRIGGER monitor_tell_append BEFORE UPDATE OR DELETE ON hub.monitor_tell
+CREATE TRIGGER monitor_check_no_truncate BEFORE TRUNCATE ON hub.monitor_check
+  FOR EACH STATEMENT EXECUTE FUNCTION hub.refuse_change();
+ALTER TABLE hub.monitor_check ENABLE ALWAYS TRIGGER monitor_check_no_change;
+ALTER TABLE hub.monitor_check ENABLE ALWAYS TRIGGER monitor_check_no_truncate;
+CREATE TRIGGER monitor_tell_no_change BEFORE UPDATE OR DELETE ON hub.monitor_tell
   FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
+CREATE TRIGGER monitor_tell_no_truncate BEFORE TRUNCATE ON hub.monitor_tell
+  FOR EACH STATEMENT EXECUTE FUNCTION hub.refuse_change();
+ALTER TABLE hub.monitor_tell ENABLE ALWAYS TRIGGER monitor_tell_no_change;
+ALTER TABLE hub.monitor_tell ENABLE ALWAYS TRIGGER monitor_tell_no_truncate;
 
 ALTER TABLE hub.notification DROP CONSTRAINT notification_kind_check;
 ALTER TABLE hub.notification ADD CONSTRAINT notification_kind_check CHECK (kind IN (
