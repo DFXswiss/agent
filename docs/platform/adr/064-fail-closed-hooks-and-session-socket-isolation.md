@@ -2,10 +2,11 @@
 
 Status: Accepted (2026-11-24)
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): a prompt typed into the pane is no forgery any more: the UserPromptSubmit hook accepts it as a turn without author (no acting person, no personal credential). Failing closed stays: with the hooks down nothing is accepted. The text below is the decision as it was.
+Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` hook the gateway forwards a request outside a confirmed turn with `tool_choice` `none` instead of refusing it and passes its answer on only without a tool call; the hub ends a session whose conversation stays too long `context_overflow` from the facts the device reports and starts it again with a new conversation.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§6](../KONZEPT.md#k-6), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
-- Summary: Hooks fail closed: the gateway forwards agent-loop requests only during a confirmed turn, a failed decision hook ends the session (`hook_unavailable`); sessions cannot bind, listen or autobind sockets; guest errors become `session.error` events
+- Summary: Hooks fail closed: the gateway forwards agent-loop requests only during a confirmed turn (outside the compaction window of section 1a, where such a request goes out with `tool_choice` `none` and only its checked answer is forwarded), a failed decision hook ends the session (`hook_unavailable`); sessions cannot bind, listen or autobind sockets; guest errors become `session.error` events
 
 ## Context
 - Hooks block forbidden actions before they run, and the sandbox enforces the bans a second time
@@ -36,15 +37,85 @@ Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): a prompt typed into the pane i
 - Every model request of a session goes through the guest's gateway (nftables let only the gateway out, 05 §4.3). The
   gateway forwards a `POST /v1/messages` that **can make the agent act** - its body has a non-empty `tools`, a
   `tool_choice` or an `mcp_servers` - only while the session's turn is confirmed (api.sock op `turn.check` of the
-  control process; a failing op refuses as well). `count_tokens` and requests without tools (title generation and
+  control process; a failing op refuses as well) - or, in the compaction window of section 1a, with `tool_choice`
+  `none`, passing on only its checked answer. `count_tokens` and requests without tools (title generation and
   similar side requests of Claude Code) pass as before.
-- An unconfirmed request is answered `403 permission_error` and journaled as `guest.error turn_unconfirmed` (it reaches
+- An unconfirmed request outside that window is answered `403 permission_error` and journaled as `guest.error turn_unconfirmed` (it reaches
   the task history, §5). The refusal alone does not end the session: an interrupt that Claude Code absorbed, or a
   background request after `Stop`, is refused without harming a healthy session. Without tools the model cannot act,
   so a prompt the hook did not confirm - forged, or taken while the hook was down - never makes the agent act.
 - Input into the pane is possible only through the platform's delivery (root tmux server, ADR-016), which types a
   prompt only into an `idle` session; typing into a running turn needs root in the VM (outside the threat model of a
   session).
+
+### 1a. Compaction outside a confirmed turn (added 2026-12-11)
+- Claude Code compacts a conversation that no longer fits the model's context window by itself: automatically when a
+  prompt arrives - before that prompt's `UserPromptSubmit` hook - and after the provider refused a request as too long
+  ("prompt is too long", also after the `StopFailure` of that turn). Both happen outside a confirmed turn, and its
+  summary request carries the conversation's tools. Section 1 refused it (`403`, "automatic compaction failed: Please
+  run /login"), compaction never succeeded, every later turn met the same too-long conversation, and every new session
+  of the task restored it again (2026-12-10: the session's every turn ended with that text until a person stepped in).
+- Claude Code sends the `PreCompact` hook before it compacts (for `auto` and for a manual `/compact` the platform
+  sends) and waits for its answer, and `PostCompact` after a finished compaction. The hook addon `compaction` opens the
+  session's **compaction window** at `PreCompact` and closes it at `PostCompact` (api.sock op `turn.compaction`); an
+  accepted prompt and the end of a turn close it as well. `turn.check` answers `{confirmed, compaction}`.
+- In the window, a request outside a confirmed turn that could make the agent act is forwarded with `tool_choice`
+  `none` instead of refused; one with `mcp_servers` (provider-side tools; Claude Code's summary request has none) is
+  still refused. For an OpenRouter upstream the gateway also sets `provider.require_parameters` itself (a session's own
+  `provider` field stays refused): OpenRouter otherwise may route to a provider that drops `tool_choice` silently.
+  Section 1's reason holds unchanged, and it does not rest on the upstream alone: the gateway reads the answer of a
+  window request to its end before anything of it reaches Claude Code. It refuses (`502` and `turn_unconfirmed`, fail
+  closed) a compressed answer (any `Content-Encoding` but `identity`: the gateway would check other bytes than the
+  client reads), an answer with a content block that calls a tool (`tool_use`, `server_tool_use`, `mcp_tool_use`, in a
+  `content_block_start` or already in `message_start`; every event is parsed, no byte filter, the event stream split
+  as the client's SDK splits it: a line ends at `\r\n`, `\r` or `\n`, one leading U+FEFF of a line is dropped, an
+  empty line ends an event) and an answer with a part it could not read (an event or a JSON answer that does not
+  parse, an event whose JSON is no object with a `type`, an event without its empty line or any other byte left at the
+  end of the stream, an event above 1 MiB or an answer above 16 MiB), and an answer that did not arrive whole (a read
+  error such as a reset or a cut chunked body, the read timeout, or a body shorter than its `Content-Length`): `502
+  api_error` and `guest.error turn_unconfirmed` in each case. **Canonical re-serialization:** the upstream's
+  bytes of a window answer never reach the client. The client gets only the gateway's own serialization of exactly
+  the events it parsed and checked - per event `event: <type>` and one `data:` line of its compact ASCII JSON, ended
+  by an empty line, LF only, no byte-order mark, no comment - or, for an answer that is no stream, the parsed JSON
+  object dumped again, without the upstream's `Content-Encoding`, `Content-Length` and `Transfer-Encoding`. So no
+  framing or encoding difference between the gateway's parser and the client's can show the client anything the check
+  did not see, and a prompt the platform did not confirm still never makes the agent act - also when an upstream ignores `tool_choice` -
+  and opening the window by a forged `PreCompact` hook (only the session's own agent holds its token) gains nothing
+  more than text. The limit: such an answer reaches Claude Code only once it is complete (no streaming in the window),
+  and the check knows the tool-call block types of the Messages API named above. Outside the window an unconfirmed
+  request is refused exactly as before (`turn_unconfirmed`). The window lives in the control process only: after its
+  restart a compaction outside a turn is refused as before.
+- The device decides nothing about a conversation that stays too long ([KONZEPT E-71](../KONZEPT.md#e-71)). The
+  gateway journals the fact
+  `guest.error context_overflow` for a provider answer that says the prompt exceeds the context window (section 5;
+  the wordings of the Anthropic API and the subscriptions, "prompt is too long", "exceed context limit", and of
+  OpenRouter, "maximum context length is"); the hooks journal `PreCompact`, `PostCompact` and the turn's
+  `StopFailure` (or `Stop`); the `usage` of the session's first accepted request of the agent's own loop (it carries
+  tools, outside the compaction window) after each overflow and after the start of the guest's API process carries
+  `context_answered` - the conversation fit again (a request the client retried smaller, a too-long side request).
+  The runner carries these facts as the audit `session.context_fact {fact, at}` (`overflow`, `compaction_started`,
+  `compaction_finished`, `turn_failed`, `turn_finished`, `answered`; `at` the time of the guest's record);
+  the hub stores each fact's guest time on the session row - so the facts keep the guest's order, also when one push
+  carries several, and a late report of an older time never replaces a newer one - and its own receive time of the
+  newest report.
+- The hub decides (`agent_hub.sessions.overflow`, job every 30 s): a session that is `idle`, had an overflow and whose
+  newest turn end is a failure (that failed turn may be older than the newest overflow: when the provider refuses the
+  client's summary request as too long as well, the gateway reports a newer overflow, and no `PostCompact` and no new
+  turn end follow; a failed turn end more than 600 s after the newest overflow failed for another reason), no
+  compaction, no turn without a failure and no accepted request of the agent's own loop (`answered`) after its newest
+  overflow (the client got past it, so a later unrelated failure of that turn, or a rate limit days later, ends
+  nothing), and from which no fact
+  reached the hub for 600 s by the hub's clock, is ended `failed` with the reason `context_overflow` (actor the hub, its
+  device told to reconcile). The grace lets the client compact after the failed turn, which it does: a compaction that
+  finishes in time leaves the session alone. `context_overflow` is a cause of the automatic attempt (ADR-371), which
+  repeats the failed turn's instruction, and no main session is offered a checkpoint of such a session: the device
+  state names `context_refused {object_id, reason: "context_overflow"}`, and every main session's entry of the task
+  names the task's sessions that failed so in `overflowed_sessions`, whatever it offers or refuses (also with neither
+  `context` nor `context_refused`, when the hub holds no checkpoint of them or offers an older one of another session).
+  The runner restores none of their checkpoints, cached ones included, and waits for no final checkpoint of them; when
+  nothing else is left it starts a new conversation (emergency path `context_overflow`: the task's messages and branch, ADR-072 section 7) instead of the too-long one.
+  That new conversation starts with an empty workspace: what the old session did not commit or push is not carried
+  over (the guest restores a workspace only together with its conversation).
 
 ### 2. A failing hook path ends the session visibly
 - The decision hooks are `UserPromptSubmit`, `PreToolUse`, `Stop` and `StopFailure`. When the API process sees one of
@@ -121,8 +192,9 @@ TEST_MODE golden: one function `fault_mode(config)` reads the switch together wi
 the hook handler, the gateway and the control process use only it. The attack suite's mode `fault` uses `open`: it
 proves the second layer alone, as before. ATK-38 adds the run `outage` (`500`): the failing hook of the registered
 prompt ends the session with `hook_unavailable` before any request with tools reaches the model. The turn gate itself
-(a request with tools outside a confirmed turn) is proven by the gateway's tests against the real control process and
-the model double.
+(a request with tools outside a confirmed turn; in the compaction window of section 1a with `tool_choice` `none` and
+only its checked answer forwarded) is proven by the gateway's tests against the real control process and the model
+double.
 
 ### 4. Sessions cannot offer sockets to each other
 - Loopback TCP and UDP between sessions are already closed: nftables let session UIDs reach only `127.0.0.1:7700`

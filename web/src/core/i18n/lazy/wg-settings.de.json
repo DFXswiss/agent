@@ -45,5 +45,16 @@
   "logs.off": "Freigabe entziehen",
   "logs.none": "Noch keine Log-Abfragen.",
   "logs.running": "läuft",
-  "logs.row": "{started} · {outcome} · {entries} Einträge · Aufgabe {task}"
+  "logs.row": "{started} · {outcome} · {entries} Einträge · Aufgabe {task}",
+  "auto-merge.title": "Auto-Merge",
+  "auto-merge.intro": "Solange es an ist, merget die Plattform die Pull Requests, für die eine Person Auto-Merge eingestellt hat (für eine Aufgabe oder einen einzelnen Pull Request), sobald alle Bedingungen erfüllt sind, mit dem Merge-Konto unten. Sie merget nie nach staging oder main, und eine Änderung an einem geschützten Pfad bleibt bei einer Person. Aus stoppt jedes Auto-Merge der Arbeitsgruppe sofort.",
+  "auto-merge.on": "Auto-Merge ist an seit {since}.",
+  "auto-merge.off": "Auto-Merge ist aus: In dieser Arbeitsgruppe wird nichts automatisch gemergt.",
+  "auto-merge.no-account": "Kein Merge-Konto gewählt: Es wird nichts gemergt, bis ein Admin eines wählt.",
+  "auto-merge.switch-on": "Auto-Merge einschalten",
+  "auto-merge.switch-off": "Auto-Merge ausschalten",
+  "auto-merge.account": "Merge-Konto",
+  "auto-merge.account.none": "Kein Merge-Konto",
+  "auto-merge.account.other": "Ein Firmenkonto, das für diese Arbeitsgruppe nicht angeboten wird",
+  "auto-merge.account.hint": "Ein Firmenkonto der Organisation, damit Autor, Reviewer und der, der merget, getrennt bleiben."
 }

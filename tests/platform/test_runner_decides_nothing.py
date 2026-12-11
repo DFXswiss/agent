@@ -201,6 +201,7 @@ ALLOWED: dict[str, str] = {
     "skills/manifest.py::plan": "the files of a skill in path order",
     "store/migration_files.py::check_series": "the migration files of the runner's store by version",
     "store/migration_files.py::load": "the migration files of a directory by name",
+    "vaultuse/vm.py::check": "the vault item names of a job also in its env, sorted for a stable refusal text",
     "vm/golden.py::cache_tag": "the tag of a golden image cache over its entries in path order",
     "vm/golden_switch.py::GoldenSwitch.run_pass": "the session VMs a golden switch replaces, in its own order",
     "vm/guest_stand.py::golden_uses": "the golden images in use, the current one first",

@@ -1,5 +1,8 @@
 # Cutover plan: platform to production (agent.dfx.swiss)
 
+> Rules [E-78](KONZEPT.md#e-78) and [E-79](KONZEPT.md#e-79) (2026-12-11) take precedence: a runner device carries
+> nothing but the runner (A25 point 4 aside), no legacy runner and no setting of its own. What says otherwise here is no permission.
+
 Status: **plan only** ([09 M4](spec/09-milestones.md#m4--cutover-plan-document-only-not-executed)). Nothing in this
 document has been executed by the platform work: no deployment, no DNS, tunnel or access-policy change, no push to
 the infrastructure repository. Each step below is carried out later, by the people named in its role column, after

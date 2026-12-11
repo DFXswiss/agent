@@ -455,6 +455,19 @@
       ],
       "additionalProperties": false
     },
+    "task_reader": {
+      "type": "object",
+      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "additionalProperties": false
+    },
     "runtime_ms": {
       "anyOf": [
         {
@@ -1102,6 +1115,17 @@
             }
           ],
           "description": "the number of this automatic attempt in its row (ADR-371). Absent from older hubs."
+        },
+        "recovery_not_before": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the time this automatic attempt continues by itself, while it still waits for it unplaced (ADR-371); null once a device has it and for every other session. Absent from older hubs."
         },
         "agent_profile": {
           "anyOf": [
@@ -4114,6 +4138,9 @@
             "outcome_at": {
               "type": "null",
               "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
+            },
+            "auto_merge": {
+              "$ref": "#/$defs/pr_link_auto_merge"
             }
           },
           "required": [
@@ -4170,6 +4197,9 @@
             },
             "watch": {
               "$ref": "#/$defs/pr_watch"
+            },
+            "auto_merge": {
+              "$ref": "#/$defs/pr_link_auto_merge"
             }
           },
           "required": [
@@ -4219,6 +4249,9 @@
             "outcome_at": {
               "type": "null",
               "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
+            },
+            "auto_merge": {
+              "$ref": "#/$defs/pr_link_auto_merge"
             }
           },
           "required": [
@@ -5891,7 +5924,7 @@
                 "$ref": "../common.json#/$defs/vault_tool"
               },
               "minItems": 0,
-              "maxItems": 7
+              "maxItems": 8
             },
             {
               "type": "null"
@@ -5903,6 +5936,27 @@
         "wgs",
         "tasks",
         "tools"
+      ],
+      "additionalProperties": false
+    },
+    "vault_vm_release": {
+      "type": "object",
+      "description": "the owner's release of a vault item into the work and test VMs of one task until `until` (at most 8 hours after it was set; ADR-904 decision 3); set_by the owner of the task",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "set_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "task_id",
+        "until",
+        "set_by"
       ],
       "additionalProperties": false
     },
@@ -5976,6 +6030,16 @@
             }
           ]
         },
+        "vm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/vault_vm_release"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "record": {
           "$ref": "../common.json#/$defs/vault_record"
         }
@@ -5996,7 +6060,652 @@
         "updated_at",
         "updated_by",
         "revoked_at",
+        "vm",
         "record"
+      ],
+      "additionalProperties": false
+    },
+    "auto_merge_reason": {
+      "type": "string",
+      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then refused, outdated, stopped)",
+      "enum": [
+        "workgroup_off",
+        "no_merge_account",
+        "unread",
+        "closed",
+        "draft",
+        "fork",
+        "release_base",
+        "base_not_allowed",
+        "draft_hold",
+        "guard",
+        "review2",
+        "checks",
+        "migrations",
+        "not_mergeable",
+        "changes_requested",
+        "merge_criteria",
+        "protected_path",
+        "approvals",
+        "named_checks",
+        "quiet_time",
+        "refused",
+        "outdated",
+        "stopped"
+      ]
+    },
+    "auto_merge_check_name": {
+      "type": "string",
+      "description": "contracts/changes/ADR-695.md: the name of a check run or commit status a person named as an extra condition (decision D1): 1-200 characters of printable ASCII, no space at either end",
+      "pattern": "^[!-~]([ -~]{0,198}[!-~])?$"
+    },
+    "auto_merge_conditions": {
+      "type": "object",
+      "description": "contracts/changes/ADR-695.md: the extra conditions of a pull-request link (ADR-695 decision D1) as the hub keeps them: the GitHub approvals the head needs, the named checks that must be success, the quiet time after the head's commit (0 and [] when not set)",
+      "properties": {
+        "github_approvals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/auto_merge_check_name"
+          },
+          "maxItems": 20,
+          "uniqueItems": true
+        },
+        "quiet_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440
+        }
+      },
+      "required": [
+        "github_approvals",
+        "checks",
+        "quiet_minutes"
+      ],
+      "additionalProperties": false
+    },
+    "pr_link_auto_merge": {
+      "type": "object",
+      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open and the hub has not stopped or merged it), the state (null before the first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
+      "properties": {
+        "setting": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "inherit"
+          ]
+        },
+        "conditions": {
+          "$ref": "#/$defs/auto_merge_conditions"
+        },
+        "effective": {
+          "type": "boolean"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "waiting",
+                "merging",
+                "merged",
+                "stopped"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/auto_merge_reason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "refusals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "setting",
+        "conditions",
+        "effective",
+        "state",
+        "reason",
+        "refusals",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    },
+    "auto_merge_order": {
+      "type": "object",
+      "description": "contracts/changes/ADR-695.md: a merge the hub ordered: the attempt's ID and the opaque keys of the head and of the facts it decided on; the device merges only when it reads the same head and facts right before the merge call",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "head_key": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "facts_key": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        }
+      },
+      "required": [
+        "id",
+        "head_key",
+        "facts_key"
+      ],
+      "additionalProperties": false
+    },
+    "auto_merge_assignment": {
+      "type": "object",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an assignment item of GET /v1/device/pr-watch, present only for a candidate link: the merge account (identity_id, the only identity the device merges with), the built-in protected paths of ADR-695 section 4 (globs, ** and * as in .gitignore), the branches that are never an auto-merge base, the extra named checks of the link, and the merge the hub ordered that the device has not reported yet",
+      "properties": {
+        "identity_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "protected_paths": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "pattern": "^[ -~]{1,200}$"
+          }
+        },
+        "release_bases": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/auto_merge_check_name"
+          }
+        },
+        "attempt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/auto_merge_order"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "identity_id",
+        "protected_paths",
+        "release_bases",
+        "checks",
+        "attempt"
+      ],
+      "additionalProperties": false
+    },
+    "auto_merge_facts": {
+      "type": "object",
+      "description": "contracts/changes/ADR-695.md: the facts the watching device read on the current head of a candidate pull request: flags, states, a count and a time, never a name, path or text of the repository; the head and the facts only as opaque keys under the workgroup key. A fact that could not be read is reported as its failing value",
+      "properties": {
+        "head_key": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "facts_key": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "open": {
+          "type": "boolean"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "fork": {
+          "type": "boolean"
+        },
+        "draft_hold": {
+          "type": "string",
+          "enum": [
+            "none",
+            "held",
+            "unavailable",
+            "pending"
+          ]
+        },
+        "base_listed": {
+          "type": "boolean"
+        },
+        "base_release": {
+          "type": "boolean"
+        },
+        "base_default": {
+          "type": "boolean"
+        },
+        "base_excluded": {
+          "type": "boolean"
+        },
+        "base_release_rule": {
+          "type": "boolean"
+        },
+        "guard": {
+          "type": "string",
+          "enum": [
+            "success",
+            "failure",
+            "pending",
+            "missing"
+          ]
+        },
+        "review2": {
+          "type": "string",
+          "enum": [
+            "clean",
+            "defects",
+            "missing",
+            "waived"
+          ]
+        },
+        "checks": {
+          "type": "string",
+          "enum": [
+            "success",
+            "failure",
+            "pending",
+            "none"
+          ]
+        },
+        "migrations": {
+          "type": "string",
+          "enum": [
+            "success",
+            "failure",
+            "pending",
+            "missing",
+            "undeclared"
+          ]
+        },
+        "mergeable": {
+          "type": "boolean"
+        },
+        "changes_requested": {
+          "type": "boolean"
+        },
+        "criteria": {
+          "type": "boolean"
+        },
+        "protected": {
+          "type": "boolean"
+        },
+        "approvals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "named_checks": {
+          "type": "string",
+          "enum": [
+            "success",
+            "failure",
+            "pending",
+            "missing",
+            "none"
+          ]
+        },
+        "head_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "head_key",
+        "facts_key",
+        "open",
+        "draft",
+        "fork",
+        "draft_hold",
+        "base_listed",
+        "base_release",
+        "base_default",
+        "base_excluded",
+        "base_release_rule",
+        "guard",
+        "review2",
+        "checks",
+        "migrations",
+        "mergeable",
+        "changes_requested",
+        "criteria",
+        "protected",
+        "approvals",
+        "named_checks",
+        "head_at"
+      ],
+      "additionalProperties": false
+    },
+    "auto_merge_outcome": {
+      "type": "object",
+      "description": "contracts/changes/ADR-695.md: the outcome of an attempt the device carried out or dropped: merged, refused (with the operation error code of the refusal) or outdated (the head or the facts changed before the merge call); code is null unless refused",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "merged",
+            "refused",
+            "outdated"
+          ]
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "rights_denied",
+                "merge_outdated",
+                "github_not_connected",
+                "upstream_error",
+                "timeout"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "outcome",
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "auto_merge_report": {
+      "type": "object",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an item of POST /v1/device/pr-watch, only for an item whose assignment carried one: the facts of the head (null when they could not be read) and the outcome of an attempt (null when none is reported)",
+      "properties": {
+        "facts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/auto_merge_facts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attempt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/auto_merge_outcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "facts",
+        "attempt"
+      ],
+      "additionalProperties": false
+    },
+    "auto_merge_answer": {
+      "type": "object",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (null when the link is no candidate any more) and the merge the hub orders now (null otherwise)",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "waiting",
+            "merging",
+            "merged",
+            "stopped"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/auto_merge_reason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attempt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/auto_merge_order"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "reason",
+        "attempt"
+      ],
+      "additionalProperties": false
+    },
+    "pr_involvement_answer": {
+      "type": "object",
+      "description": "who took part in the pull request of one opaque tag (ADR-650): the answer of GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}, also one place of GET /v1/me/pr-involvement (ADR-930)",
+      "properties": {
+        "link": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "session_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "linked_by": {
+                  "type": "null"
+                },
+                "sealed": {
+                  "anyOf": [
+                    {
+                      "$ref": "objects.json#/$defs/pr_link_sealed"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "created_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "watch": {
+                  "$ref": "objects.json#/$defs/pr_watch"
+                },
+                "outcome": {
+                  "type": "null",
+                  "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
+                },
+                "outcome_at": {
+                  "type": "null",
+                  "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
+                },
+                "auto_merge": {
+                  "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                }
+              },
+              "required": [
+                "task_id",
+                "session_id",
+                "linked_by",
+                "sealed",
+                "created_at",
+                "outcome",
+                "outcome_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "session_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "linked_by": {
+                  "type": "null"
+                },
+                "sealed": {
+                  "anyOf": [
+                    {
+                      "$ref": "objects.json#/$defs/pr_link_sealed"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "created_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "outcome": {
+                  "$ref": "objects.json#/$defs/pr_link_outcome",
+                  "description": "contracts/changes/PR-LINKS.md: merged or closed as the device that registered the link reported it"
+                },
+                "outcome_at": {
+                  "$ref": "../common.json#/$defs/time",
+                  "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+                },
+                "watch": {
+                  "$ref": "objects.json#/$defs/pr_watch"
+                },
+                "auto_merge": {
+                  "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                }
+              },
+              "required": [
+                "task_id",
+                "session_id",
+                "linked_by",
+                "sealed",
+                "created_at",
+                "outcome",
+                "outcome_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "session_id": {
+                  "type": "null"
+                },
+                "linked_by": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "sealed": {
+                  "$ref": "objects.json#/$defs/pr_link_sealed"
+                },
+                "created_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "watch": {
+                  "$ref": "objects.json#/$defs/pr_watch"
+                },
+                "outcome": {
+                  "type": "null",
+                  "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
+                },
+                "outcome_at": {
+                  "type": "null",
+                  "description": "contracts/changes/PR-LINKS.md: null while there is no outcome"
+                },
+                "auto_merge": {
+                  "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                }
+              },
+              "required": [
+                "task_id",
+                "session_id",
+                "linked_by",
+                "sealed",
+                "created_at",
+                "outcome",
+                "outcome_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "involved": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/pr_involvement_row"
+          },
+          "maxItems": 1000
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/pr_involvement_task"
+          },
+          "maxItems": 100
+        },
+        "tasks_truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "link",
+        "involved",
+        "truncated",
+        "tasks",
+        "tasks_truncated"
       ],
       "additionalProperties": false
     }

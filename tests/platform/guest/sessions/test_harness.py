@@ -109,6 +109,7 @@ def test_the_main_session_of_the_hosted_orchestrator_is_told_to_orchestrate_only
     assert text.endswith("\n\n## Hosted orchestrator\n\n" + harness.ORCHESTRATOR_BRIEF + "\n")
     assert 'the section "Hosted orchestrator" of the rules' in harness.ORCHESTRATOR_BRIEF
     assert "do no other work yourself" in harness.ORCHESTRATOR_BRIEF
+    assert "look up code and web pages read only" in harness.ORCHESTRATOR_BRIEF  # ADR-912
     # the owner's directives of 2026-12-01 (ADR-320 section 3a)
     assert "A new directive of the user becomes a task at once" in harness.ORCHESTRATOR_BRIEF
     assert "implementation decisions yourself" in harness.ORCHESTRATOR_BRIEF

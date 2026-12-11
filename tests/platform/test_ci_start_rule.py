@@ -51,13 +51,13 @@ CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-sour
 CONTROL_PINS = {
     "a38-guard.yml": "17ee6153a21a3d6c4ceab854ac69d0239b01d37fd4bcaa66b3703bcff07428bd",
     "a38-pr-event.yml": "1126c3080e67e9ada7668ab31f258ebfaaff6f55ee535cc30e66cb6f9b692117",
-    "auto-release-pr.yaml": "13bc03d7de1ec3e827c324588ae5da6dd31eede6a76f787bd19ac3efbb95d72b",
+    "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
-    "scripts/release-ancestry.sh": "fb132af1dc9c9b83ee1089e2b758ff312e95c13421eebf35c1f2b557957041d7",
+    "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
 the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so
@@ -113,7 +113,8 @@ LIGHT_RUNS_ON = "ubuntu-latest"
 """The exact `runs-on` of each light job (a string, not a list of labels or a group)."""
 CONTROL_USES = {
     "a38-guard.yml": ("DFXswiss/agent/.github/actions/a38-guard@",),
-    "auto-release-pr.yaml": ("actions/checkout@",),
+    # auto-release-pr.yaml uses no action: it fetches the commit graph with git itself (the release pull request opens
+    # within seconds of a merge, owner 2026-12-11)
     # the release ancestry check reads the history of a release pull request's head (git only, no build or test)
     "platform-release-source.yml": ("actions/checkout@",),
 }
@@ -171,7 +172,8 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
         "github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)) || "
         "github.run_id) || format('a38-pr-guard-idle-{0}', github.run_id) }}"
     ),
-    "auto-release-pr.yaml": "auto-release-pr",
+    # one group per branch: a push to staging neither waits behind a run of develop nor is replaced by one
+    "auto-release-pr.yaml": "auto-release-pr-${{ github.ref }}",
     "agent-core-dev.yaml": None,
     "agent-core-prd.yaml": None,
     # the gate has no group, so no concurrency cancels it: a skipped run of an ordinary comment must not replace a

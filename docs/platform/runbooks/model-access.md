@@ -29,6 +29,9 @@ columns and tables stay unused.
 
 ## 2. The provider's management key (DFX access on own hardware)
 
+> **Set this up on no further device** (rule [E-78](../KONZEPT.md#e-78), 2026-12-11): the steps only keep the devices
+> already in service running until the central path replaces them.
+
 **Central procedure (rule [E-62](../KONZEPT.md#e-62), [ADR-538](../adr/538-a-runner-is-only-hardware.md)).** The
 management key and the platform key of the provider do not belong on a runner device: they become records sealed to
 the central executor (ADR-538 §1, never to the platform key of ADR-470, which every runner device holds until P6), the DFX key issuer runs in the central executor, and no key file and no setting exists on any device.

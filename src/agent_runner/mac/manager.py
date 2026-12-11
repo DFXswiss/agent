@@ -80,6 +80,10 @@ NO_STOCK = (
     " operator adds Mac minis to the stock; use a work VM (workvm.request) for everything that runs on Linux."
 )
 NO_MAC = "No dedicated Mac: request one with request_operation type mac.request."
+NO_VAULT = (
+    "Vault items reach only work and test VMs (ADR-904 stage S1c), not the dedicated Mac; nothing ran. Run the command"
+    " in the work VM (without target mac)."
+)
 RELEASING = "The dedicated Mac is being released. Request a new one with mac.request."
 UNREADY = "The dedicated Mac did not answer as expected. Try again."
 TIMEOUT = (
@@ -762,9 +766,12 @@ class Macs:
     # -- tool calls --------------------------------------------------------------------------------------------
 
     async def call(self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        """The result of one tool call with `target: "mac"` (raises `CallFailed` for a tool error)."""
+        """The result of one tool call with `target: "mac"` (raises `CallFailed` for a tool error). Vault items reach
+        only work and test VMs (ADR-904 stage S1c): a dedicated Mac runs no job helper that masks them (`NO_VAULT`)."""
         if tool == "workvm_status":
             return await self.status(session)
+        if arguments.get("vault"):
+            raise CallFailed("params_invalid", NO_VAULT)
         mac = await self.mac_of(session)
         if mac is None:
             raise CallFailed("not_found", NO_MAC)

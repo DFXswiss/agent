@@ -16,8 +16,10 @@ every hub process) ends a session that stays longer:
 - **A start, resume or delivery that does not end:** the hub ends the session `failed` with the reason `stalled` (actor
   the hub), sends its device the hint `reconcile` - the runner no longer finds the session in its desired state and
   stops its processes in the VM - and, for a main session, lets `agent_hub.sessions.recovery` start the next attempt
-  with the unanswered instruction (HOT-51 point 1, within its limit); only when that does not help either does the task
-  count as stuck.
+  with the unanswered instruction (HOT-51 point 1, within its limit; also the instruction of a turn its device resumed
+  again while it ran, `working` -> `resuming`, unless a later prompt replaced it, `recovery.cut_by_platform`, ADR-371
+  addendum of 2026-12-11); only when that
+  does not help either does the task count as stuck.
 - **Not stalled:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it started without
   a first prompt (`POST /v1/tasks` with `start`, KONZEPT E-56) and its Claude Code waits in its terminal for the person
   of the window, however long that takes (`at_terminal`).

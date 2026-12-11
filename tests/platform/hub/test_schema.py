@@ -429,6 +429,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outside_claim_position", BI),
         # ADR-818 section 5, migration 20261210100511_access_orders: the model a subagent asked for
         ("requested_model", T),
+        # ADR-064 section 1a, migration 20261210234751_context_overflow_fallback: the facts of a too-long conversation
+        ("overflow_at", TS),
+        ("compaction_started_at", TS),
+        ("compaction_finished_at", TS),
+        ("turn_failed_at", TS),
+        ("turn_finished_at", TS),
+        ("answered_at", TS),
+        ("context_fact_received_at", TS),
         # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait: when a turn a model error ended goes on
         ("retry_wait_until", TS),
         ("retry_wait_at", TS),
@@ -747,6 +755,37 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # production logs (ADR-775, migration 0106_production_logs): the released workgroups and the record of every query
     # the hub ran for a session (the LogQL text and metadata, never a log line)
     "logs_release": [("wg_id", U), ("org_id", U), ("enabled", BOOL), ("set_by", U), ("set_at", TS)],
+    # auto-merge (ADR-695 section 10, migration 20261211124936_auto_merge): the workgroup switch with its merge
+    # account, the setting of a pull-request link and the hub's decision state
+    "auto_merge_release": [
+        ("wg_id", U),
+        ("org_id", U),
+        ("enabled", BOOL),
+        ("identity_id", U),
+        ("set_by", U),
+        ("set_at", TS),
+    ],
+    "pr_link_auto_merge": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("setting", T),
+        ("conditions", J),
+        ("set_by", U),
+        ("set_at", TS),
+    ],
+    "auto_merge_state": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("state", T),
+        ("reason", T),
+        ("head_key", T),
+        ("facts_key", T),
+        ("attempt", U),
+        ("refusals", INT),
+        ("updated_at", TS),
+    ],
     "log_query": [
         ("operation_id", U),
         ("attempt", INT),
@@ -1019,6 +1058,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_by", U),
         ("revoked_at", TS),
         ("revoked_by", U),
+        # the owner's release into the VMs of a task (ADR-904 decision 3, migration 20261211035859_vault_vm_release)
+        ("vm_task_id", U),
+        ("vm_until", TS),
+        ("vm_set_at", TS),
+        ("vm_set_by", U),
     ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
@@ -1449,6 +1493,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "pr_link": ("wg_id", "epoch", "tag"),
     "pr_link_watch": ("wg_id", "epoch", "tag"),  # ADR-608
     "pr_link_notice": ("wg_id", "epoch", "tag"),  # ADR-608
+    "pr_link_auto_merge": ("wg_id", "epoch", "tag"),  # ADR-695
+    "auto_merge_state": ("wg_id", "epoch", "tag"),  # ADR-695
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
@@ -1731,6 +1777,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ),
         # production logs, migration 0106_production_logs (ADR-775)
         ("logs_release", "(org_id)"),
+        # auto-merge, migration 20261211124936_auto_merge (ADR-695)
+        ("auto_merge_release", "(org_id)"),
         ("log_query", "(wg_id, started_at DESC, operation_id DESC)"),
         ("log_query", "(owner_id, started_at DESC)"),
         ("log_query", "(task_id, started_at DESC)"),
@@ -1790,6 +1838,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "version_incompatible",
                 "restore_failed",
                 "model_family_changed",  # ADR-791
+                "context_overflow",  # ADR-064 section 1a
                 "workspace_partial",
                 "workspace_omitted",
                 "golden_switch",  # KOR-70 (ADR-093 section 4)
@@ -1973,12 +2022,16 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "child_jobs",
             "log_query",
             "logs_release",
+            "auto_merge_release",
+            "pr_link_auto_merge",
+            "auto_merge_state",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
-            # switched off by `enabled` (ADR-775, rule E-66): never removed
+            # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
+            # change (ADR-695; a link's rows go with the link): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

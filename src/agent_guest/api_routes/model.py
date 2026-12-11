@@ -8,7 +8,9 @@
 
 Request bodies are read whole (the model must be checked before anything is forwarded), at most ``MAX_BODY``. A
 handler may run ``TIMEOUT`` seconds until the upstream's response headers arrive (a non-streaming request waits for
-the whole answer); the streamed body itself is not bounded by it.
+the whole answer); the streamed body itself is not bounded by it - except the answer of a request in the compaction
+window (``Gateway._window_answer``, ADR-064 section 1a), which the handler reads whole before it answers, so that whole
+answer must arrive within ``TIMEOUT`` (else the client gets the route's timeout answer).
 """
 
 from __future__ import annotations

@@ -3,7 +3,7 @@
 // requests (a status that is not `ready` keeps the last checked state). Kept apart from the slice registration so
 // that they load with the pull-request code, not with the first screen (06-web.md section 12.2).
 import '../i18n/lazy/pulls';
-import type { LinkList, PullLink, PullsState, PullStatus } from '../store/slices/pulls';
+import type { AutoMerge, LinkList, PullLink, PullsState, PullStatus } from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { PullState } from './checks';
 
@@ -70,6 +70,16 @@ export function addLink(store: Store, link: PullLink): void {
       if (list !== undefined) lists[key] = { ...list, ids: [id, ...list.ids.filter((other) => other !== id)] };
     }
     return { ...state, links: { ...state.links, [id]: link }, lists };
+  });
+}
+
+/** The hub's new auto-merge of a link (ADR-695) replaces the one it had; a link no longer loaded stays out. */
+export function setLinkAutoMerge(store: Store, link: PullLink, autoMerge: AutoMerge): void {
+  const id = idOf(link);
+  store.update('pulls', (state) => {
+    const known = state.links[id];
+    if (known === undefined) return state;
+    return { ...state, links: { ...state.links, [id]: { ...known, autoMerge } } };
   });
 }
 

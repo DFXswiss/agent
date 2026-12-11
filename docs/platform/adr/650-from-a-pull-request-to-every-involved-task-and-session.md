@@ -1,7 +1,8 @@
 # ADR-650: From a pull request to every task and session involved in it
 
 Status: Accepted (2026-12-04); amends [ADR-014](014-pull-request-model-deferred.md) and
-[ADR-084](084-fix-conflicts-by-merge-commit.md) section 1
+[ADR-084](084-fix-conflicts-by-merge-commit.md) section 1; section 3 amended by
+[ADR-930](930-who-made-a-pull-request-in-one-read.md) (2026-12-11: every tag in one read, with the person and the title)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §2: a runner device of the platform loses the workgroup key with P7, so who tags, seals and registers the involvement rows from then on is part of open decision D-538-3 (recommendation: the central executor, which runs the GitHub operations from P4); until then the runner does it as decided here.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50)
@@ -64,6 +65,10 @@ request). Only then an operation of another task counts, the one nearest in time
 again never gives a new task's push to an old pull request; without one the push is skipped.
 
 ### 3. Reading (`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, `wg:read`)
+
+Amended by [ADR-930](930-who-made-a-pull-request-in-one-read.md): the agent tool asks every tag of a pull request in
+one read, `GET /v1/me/pr-involvement`, which answers this route's answer per tag plus each task's number, owner,
+person and sealed title; the route below stays and is the tool's way to an older hub.
 
 The answer is `{link, involved, truncated, tasks, tasks_truncated}`: the link as `GET .../pr-links/{epoch}/{tag}`
 answers it (or null), every row oldest first and every task the rows name with its state and its sessions - main

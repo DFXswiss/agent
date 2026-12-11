@@ -3,9 +3,10 @@
 import { useEffect, useMemo } from 'react';
 import { RouterProvider } from 'react-router-dom';
 import { createI18n, pickLocale } from '../../core/i18n';
+import { featureCheck } from '../../core/work/features';
 import { useStore } from '../hooks/useStore';
 import { I18nProvider } from '../i18n';
-import { createAppRouter, PROVIDER_FUTURE } from '../router';
+import { appRoutes, createAppRouter, PROVIDER_FUTURE } from '../router';
 import { type AppEnv, AppEnvProvider } from './context';
 
 export interface AppProps {
@@ -18,7 +19,12 @@ export function App({ env, languages, router }: AppProps) {
   const userLocale = useStore((state) => state.session.locale, env.app.store);
   const locale = pickLocale(userLocale, languages);
   const i18n = useMemo(() => createI18n(locale), [locale]);
-  const appRouter = useMemo(() => router ?? createAppRouter(), [router]);
+  // the routes of a feature this hub has switched off do not exist for the router (ADR-906 section 11)
+  const config = env.app.config;
+  const appRouter = useMemo(
+    () => router ?? createAppRouter(appRoutes(undefined, undefined, featureCheck(config))),
+    [router, config],
+  );
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);

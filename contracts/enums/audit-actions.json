@@ -426,6 +426,10 @@
       "group": "runner"
     },
     {
+      "action": "session.context_fact",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -683,6 +687,10 @@
     },
     {
       "action": "read.me.tasks.counts",
+      "group": "read"
+    },
+    {
+      "action": "read.me.pr_involvement",
       "group": "read"
     },
     {
@@ -1098,6 +1106,22 @@
       "group": "settings"
     },
     {
+      "action": "workgroup.auto_merge",
+      "group": "settings"
+    },
+    {
+      "action": "pr.auto_merge_setting",
+      "group": "pr"
+    },
+    {
+      "action": "pr.auto_merge",
+      "group": "pr"
+    },
+    {
+      "action": "read.workgroup.auto_merge",
+      "group": "read"
+    },
+    {
       "action": "github.primary",
       "group": "credential"
     },
@@ -1367,6 +1391,10 @@
     },
     {
       "action": "vault.revoke",
+      "group": "credential"
+    },
+    {
+      "action": "vault.vm",
       "group": "credential"
     },
     {

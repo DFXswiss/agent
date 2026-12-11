@@ -17,7 +17,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.scheduler.reschedule import reschedule
-from agent_hub.sessions import prompts, recovery
+from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.failover.test_sweep import context_object
@@ -331,6 +331,62 @@ def test_after_the_limit_the_task_is_stuck(desk: Desk) -> None:
     assert mains(desk, task)[-1]["recovery_attempt"] == 1
 
 
+def test_a_finished_turn_renews_the_attempts(desk: Desk) -> None:
+    """An attempt that got on with the work - it finished a turn - ends the row: when it fails later, the next attempt
+    is number 1 again, so a long task that meets a fault now and then never needs a person. A platform's cut is no
+    finished turn; one that fails again before finishing a turn keeps counting."""
+    task, first = desk.started()
+    desk.transition(first, "failed", "vm_start_failed")
+    attempt = mains(desk, task)[-1]
+    assert attempt["recovery_attempt"] == 1
+    # attempt 1 works, the platform cuts its turn off, the turn runs again after the resume and the session fails: a
+    # cut is no finished turn, the row goes on
+    desk.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    online(desk)
+    assert place(desk) == 1
+    device = placed(desk, attempt["id"])
+    desk.walk(attempt["id"], "vm_assigning", "prompt_delivering", "working", device=device)
+    desk.transition(attempt["id"], "idle", "device_restart", device=device)
+    desk.transition(attempt["id"], "suspended", "device_restart", device=device)
+    desk.walk(attempt["id"], "resuming", "working", device=device)
+    desk.transition(attempt["id"], "failed", "guest_unreachable", device=device)
+    second = mains(desk, task)[-1]
+    assert (second["recovery_of"], second["recovery_attempt"]) == (attempt["id"], 2)
+    # attempt 2 finishes its turn and fails in the next one: the row starts again
+    desk.hub.clock.advance(max(recovery.BACKOFF_SECONDS) + 1)
+    online(desk)
+    assert place(desk) == 1
+    device = placed(desk, second["id"])
+    desk.walk(second["id"], "vm_assigning", "prompt_delivering", "working", "idle", device=device)
+    desk.hub.clock.advance(1)
+    desk.prompt(desk.scene.writer, task)
+    desk.walk(second["id"], "working", device=device)
+    with desk.hub.pool.connection() as connection:
+        assert recovery.attempt_number(connection, UUID(task)) == 1
+    desk.transition(second["id"], "failed", "guest_unreachable", device=device)
+    again = mains(desk, task)[-1]
+    assert (again["recovery_of"], again["recovery_attempt"]) == (second["id"], 1)
+    fail_again(desk, again["id"])  # no turn finished: the row goes on
+    assert mains(desk, task)[-1]["recovery_attempt"] == 2
+
+
+def test_a_turn_that_ended_only_to_fail_renews_nothing(desk: Desk) -> None:
+    """A turn that ended and was followed by no next turn is no progress (the failed turn of a conversation that no
+    longer fits ends `idle` too): the row goes on, so a fault that comes back at once still makes the task stuck."""
+    task, first = desk.started()
+    desk.transition(first, "failed", "vm_start_failed")
+    attempt = mains(desk, task)[-1]
+    desk.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    online(desk)
+    assert place(desk) == 1
+    device = placed(desk, attempt["id"])
+    desk.walk(attempt["id"], "vm_assigning", "prompt_delivering", "working", "idle", device=device)
+    desk.hub.clock.advance(1)
+    desk.prompt(desk.scene.writer, task)  # waits for the session, never delivered
+    desk.transition(attempt["id"], "failed", "agent_exited", device=device)
+    assert mains(desk, task)[-1]["recovery_attempt"] == 2
+
+
 def attempt_created(desk: Desk, session: str) -> Any:
     return desk.rows("SELECT created_at FROM hub.session WHERE id = %s", session)[0][0]
 
@@ -469,3 +525,31 @@ def test_what_is_not_started_again(desk: Desk, case: str) -> None:
     desk.transition(session, "failed", "agent_exited")
     assert len(mains(desk, task)) == before
     assert audit_rows(desk, "session.recovered") == []
+
+
+def not_before_shown(desk: Desk, session: str) -> Any:
+    """`recovery_not_before` of the session's row as the hub serves it."""
+    with desk.hub.pool.connection() as connection:
+        return rows.session_frame(connection, session)["session"]["recovery_not_before"]
+
+
+@pytest.mark.parametrize("case", ["stopped", "closed"])
+def test_an_attempt_that_ended_while_it_waited_names_no_time(desk: Desk, case: str) -> None:
+    """Review 2 of #916: a person stops the waiting attempt, or closes its task, before its time. The attempt ends
+    unplaced and keeps `not_before`, but nothing will place it: its row names no time, so the task page never says
+    the platform continues by itself (contracts/api/objects.json: null for every other session)."""
+    task, first = desk.started()
+    desk.transition(first, "failed", "vm_start_failed")
+    attempt = mains(desk, task)[-1]
+    assert not_before_shown(desk, attempt["id"]) == format_time(attempt["not_before"])
+    desk.hub.clock.advance(1)
+    if case == "stopped":
+        response = desk.scene.writer.browser.post(f"/v1/sessions/{attempt['id']}/control", json={"action": "stop"})
+    else:
+        response = desk.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert response.status_code == 200, response.text
+    ended = mains(desk, task)[-1]
+    assert (ended["id"], ended["device_id"]) == (attempt["id"], None)
+    assert ended["state"] == "stopped"
+    assert ended["not_before"] == attempt["not_before"]
+    assert not_before_shown(desk, attempt["id"]) is None

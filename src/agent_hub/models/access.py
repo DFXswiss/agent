@@ -968,13 +968,14 @@ def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
 def pool_org(connection: Connection, facts: Facts) -> UUID | None:
     """The organization whose subscriptions serve the hosted orchestrator (ADR-320; moved from
     `agent_runner.model.hosted.pool_org_of`): for a main session whose effective rights profile is the built-in
-    `orchestrator` (no operation type) in the private organization of its owner, the first organization by ID the
-    owner is an active user member of, in which the device acts and that has subscriptions for it; None for every
-    other session."""
+    `orchestrator` (the name the hub gives only to the tasks it created as hosted orchestrators and locks there,
+    ADR-320 section 3; since ADR-912 with its read-only lookups) in the private organization of its owner, the first
+    organization by ID the owner is an active user member of, in which the device acts and that has subscriptions for
+    it; None for every other session."""
     if facts.depth != 0:
         return None
     profile = effective(connection, facts.session)
-    if profile is None or profile.name != ORCHESTRATOR or profile.operations:
+    if profile is None or profile.name != ORCHESTRATOR:
         return None
     names = {"owner": facts.owner, "org": facts.org, "device": facts.device}
     private = connection.execute(ORCHESTRATOR_ORG, names).fetchone()

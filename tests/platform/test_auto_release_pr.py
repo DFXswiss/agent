@@ -1,0 +1,268 @@
+"""The release automation `.github/workflows/auto-release-pr.yaml` opens the release pull request within seconds of a
+merge (owner, 2026-12-11): its one step is run here for real - the treeless fetch against a local origin that stands in
+for GitHub (`url.<origin>.insteadOf`), the ancestry script of the pushed commit and a fake `gh` that keeps the open pull
+requests - in each case of a fresh repository."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "auto-release-pr.yaml"
+SCRIPT = ROOT / "scripts" / "release-ancestry.sh"
+REPO = "DFXswiss/agent"
+STEP = "Open the missing release pull requests"
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+
+FAKE_GH = r"""#!/usr/bin/env bash
+# The part of the gh CLI the step uses: `pr list --base B --head H ... --jq ...` answers the number of open release pull
+# requests of the pair, `pr create ... --base B --head H ...` records the call and opens one; FAKE_CREATE=race opens it
+# and fails (a parallel run was first), FAKE_CREATE=fail only fails.
+set -euo pipefail
+cmd="$1 $2"; shift 2
+base=""; head=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --base) base="$2"; shift 2 ;;
+    --head) head="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+open="$FAKE_STATE/open-$head-$base"
+case "$cmd" in
+  "pr list") if [ -f "$open" ]; then echo 1; else echo 0; fi ;;
+  "pr create")
+    echo "$head->$base" >> "$FAKE_STATE/created"
+    case "${FAKE_CREATE:-ok}" in
+      ok) touch "$open"; echo "https://github.com/x/y/pull/1" ;;
+      race) touch "$open"; echo "a pull request for $head into $base already exists" >&2; exit 1 ;;
+      *) echo "GraphQL: something failed" >&2; exit 1 ;;
+    esac ;;
+  *) echo "fake gh: unexpected $cmd" >&2; exit 2 ;;
+esac
+"""
+
+
+def workflow() -> dict[Any, Any]:
+    data: dict[Any, Any] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    return data
+
+
+def job() -> dict[str, Any]:
+    result: dict[str, Any] = workflow()["jobs"]["create-release-pr"]
+    return result
+
+
+def step() -> dict[str, Any]:
+    steps: list[dict[str, Any]] = job()["steps"]
+    (found,) = [s for s in steps if s.get("name") == STEP]
+    return found
+
+
+def git(cwd: Path, *args: str, env: dict[str, str] | None = None) -> str:
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False, env=env)
+    assert done.returncode == 0, f"git {' '.join(args)}: {done.stderr}"
+    return done.stdout.strip()
+
+
+class Origin:
+    """A bare repository that stands in for GitHub, built from a work tree with the release branches."""
+
+    def __init__(self, tmp: Path) -> None:
+        self.tmp = tmp
+        self.work = tmp / "work"
+        self.bare = tmp / "origin.git"
+        self.work.mkdir()
+        git(self.work, "init", "-q", "-b", "main")
+        git(self.work, "config", "user.email", "t@example.invalid")
+        git(self.work, "config", "user.name", "t")
+        (self.work / "scripts").mkdir()
+        shutil.copy(SCRIPT, self.work / "scripts" / "release-ancestry.sh")
+        self.commit("A")
+
+    def commit(self, name: str) -> str:
+        (self.work / f"{name}.txt").write_text(name, encoding="utf-8")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-q", "-m", name)
+        return git(self.work, "rev-parse", "HEAD")
+
+    def branch(self, name: str, start: str = "HEAD") -> None:
+        git(self.work, "switch", "-q", "-C", name, start)
+
+    def publish(self) -> None:
+        if self.bare.exists():
+            shutil.rmtree(self.bare)
+        git(self.tmp, "clone", "-q", "--bare", "--no-local", str(self.work), str(self.bare))
+        # what GitHub serves: partial clones and the objects of a reachable commit on demand
+        git(self.bare, "config", "uploadpack.allowFilter", "true")
+        git(self.bare, "config", "uploadpack.allowAnySHA1InWant", "true")
+
+    def tip(self, name: str) -> str:
+        return git(self.work, "rev-parse", name)
+
+
+def released(tmp: Path) -> Origin:
+    """main A, staging A-B, develop A-B-C: both pairs have commits to release and one merge base each."""
+    origin = Origin(tmp)
+    origin.branch("staging")
+    origin.commit("B")
+    origin.branch("develop")
+    origin.commit("C")
+    return origin
+
+
+def run(tmp: Path, origin: Origin, sha: str, create: str = "ok", opened: tuple[str, ...] = ()) -> tuple[int, str, Path]:
+    """Run the step as the runner does (`bash -e -o pipefail`, the step's env) in an empty work directory."""
+    origin.publish()
+    state = tmp / "state"
+    state.mkdir(exist_ok=True)
+    for pair in opened:
+        (state / f"open-{pair}").touch()
+    tools = tmp / "bin"
+    tools.mkdir(exist_ok=True)
+    gh = tools / "gh"
+    gh.write_text(FAKE_GH, encoding="utf-8")
+    gh.chmod(0o755)
+    config = tmp / "gitconfig"
+    config.write_text(
+        f'[url "file://{origin.bare}"]\n\tinsteadOf = https://github.com/{REPO}.git\n'
+        '[protocol "file"]\n\tallow = always\n',
+        encoding="utf-8",
+    )
+    runner_temp = tmp / "runner-temp"
+    runner_temp.mkdir(exist_ok=True)
+    workspace = tmp / "workspace"
+    if workspace.exists():
+        shutil.rmtree(workspace)
+    workspace.mkdir()
+    script = tmp / "step.sh"
+    script.write_text(step()["run"], encoding="utf-8")
+    env = {
+        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp),
+        "GIT_CONFIG_GLOBAL": str(config),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "PAIRS": job()["env"]["PAIRS"],
+        "GH_TOKEN": "token",
+        "REPO": REPO,
+        "SHA": sha,
+        "RUNNER_TEMP": str(runner_temp),
+        "FAKE_STATE": str(state),
+        "FAKE_CREATE": create,
+    }
+    done = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", str(script)],
+        cwd=workspace,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    return done.returncode, done.stdout + done.stderr, state
+
+
+def created(state: Path) -> list[str]:
+    path = state / "created"
+    return path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
+def test_the_job_needs_no_checkout_and_each_branch_has_its_own_group() -> None:
+    """No action and no checkout of the files: the step fetches the commit graph itself. One group per branch, the run
+    in progress never cancelled; the step's env carries the facts the script reads (no expression inside it)."""
+    data = workflow()
+    assert data["concurrency"] == {"group": "auto-release-pr-${{ github.ref }}", "cancel-in-progress": False}
+    assert [s.get("name") for s in job()["steps"]] == [STEP]
+    assert all("uses" not in s for s in job()["steps"])
+    assert job()["runs-on"] == "ubuntu-latest"
+    assert step()["env"] == {
+        "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
+        "REPO": "${{ github.repository }}",
+        "SHA": "${{ github.sha }}",
+    }
+    run_text: str = step()["run"]
+    assert "${{" not in run_text
+    assert "--filter=tree:0" in run_text
+    assert "fetch-depth" not in WORKFLOW.read_text(encoding="utf-8")
+
+
+def test_it_opens_both_missing_release_pull_requests_from_the_commit_graph_only(tmp_path: Path) -> None:
+    origin = released(tmp_path)
+    code, out, state = run(tmp_path, origin, origin.tip("develop"))
+    assert code == 0, out
+    assert created(state) == ["develop->staging", "staging->main"]
+    # treeless: the fetch brought commits only, the trees of the tips are still missing in the work directory
+    missing = git(tmp_path / "workspace", "rev-list", "--objects", "--missing=print", "origin/main")
+    assert any(line.startswith("?") for line in missing.splitlines()), missing
+
+
+def test_an_open_release_pull_request_is_kept(tmp_path: Path) -> None:
+    origin = released(tmp_path)
+    code, out, state = run(tmp_path, origin, origin.tip("staging"), opened=("develop-staging",))
+    assert code == 0, out
+    assert "develop -> staging: the release pull request is open" in out
+    assert created(state) == ["staging->main"]
+
+
+def test_nothing_to_release_and_a_missing_branch_open_nothing(tmp_path: Path) -> None:
+    origin = Origin(tmp_path)
+    origin.branch("staging")
+    code, out, state = run(tmp_path, origin, origin.tip("staging"))
+    assert code == 0, out
+    assert "develop -> staging: a branch of the pair is missing" in out
+    assert "staging -> main: nothing to release" in out
+    assert created(state) == []
+
+
+def test_a_parallel_run_that_opened_it_first_is_no_failure(tmp_path: Path) -> None:
+    """The runs of develop and staging decide at the same time in their own groups: GitHub refuses the second
+    `gh pr create` of a pair, and the run passes when the pull request is open."""
+    origin = released(tmp_path)
+    code, out, state = run(tmp_path, origin, origin.tip("develop"), create="race")
+    assert code == 0, out
+    assert "develop -> staging: the release pull request is open (opened by a parallel run)" in out
+    assert "staging -> main: the release pull request is open (opened by a parallel run)" in out
+    assert created(state) == ["develop->staging", "staging->main"]
+
+
+def test_a_failed_create_fails_the_run_after_the_other_pair(tmp_path: Path) -> None:
+    origin = released(tmp_path)
+    code, out, state = run(tmp_path, origin, origin.tip("develop"), create="fail")
+    assert code == 1, out
+    assert "::error::develop -> staging: the release pull request could not be opened" in out
+    assert created(state) == ["develop->staging", "staging->main"]
+    assert "::error::No release pull request for: develop->staging staging->main" in out
+
+
+def test_a_failed_ancestry_check_opens_nothing_for_its_pair_and_fails_the_run(tmp_path: Path) -> None:
+    """A commit made directly on main breaks rule 2 for staging -> main; develop -> staging still opens."""
+    origin = released(tmp_path)
+    origin.branch("main", "main")
+    origin.commit("hotfix")
+    code, out, state = run(tmp_path, origin, origin.tip("develop"))
+    assert code == 1, out
+    assert created(state) == ["develop->staging"]
+    assert "::error::staging -> main: the ancestry check failed" in out
+    assert "::error::No release pull request for: staging->main" in out
+
+
+def test_the_ancestry_script_comes_from_the_pushed_commit(tmp_path: Path) -> None:
+    """As the checkout of the pushed commit before: a dispatch of another branch runs that branch's script."""
+    origin = released(tmp_path)
+    origin.branch("feature", "develop")
+    (origin.work / "scripts" / "release-ancestry.sh").write_text('echo "feature script $1"\n', encoding="utf-8")
+    sha = origin.commit("feature")
+    code, out, state = run(tmp_path, origin, sha)
+    assert code == 0, out
+    assert "feature script staging" in out
+    assert "feature script main" in out
+    assert created(state) == ["develop->staging", "staging->main"]

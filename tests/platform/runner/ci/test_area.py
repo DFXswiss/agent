@@ -572,6 +572,24 @@ def test_a_check_the_controller_superseded_runs_anew_when_it_is_asked_for_again(
     _run(world, body, spool=spool)
 
 
+def test_a_check_the_controller_stopped_runs_anew_when_it_is_asked_for_again(world: World, spool: Path) -> None:
+    """Post-merge Review 1 of #895: a light check the controller stopped (`_pause`) later passed under `.../lint#1`;
+    a restarted controller that no longer knows that attempt asks for `.../lint` again. The runner does not join the
+    stopped check - which would answer its `cancelled` and turn a passed check into an error - but runs it anew."""
+    world.scripts[PASSING] = (b"", "exited", 0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        stopped = (await area.handle("check", request("lint")))["check_id"]
+        assert await area.handle("cancel", {"check_id": stopped, "reason": "stopped"}) == {}
+        assert (await _ended(area, stopped))["state"] == "cancelled"
+        again = (await area.handle("check", request("lint")))["check_id"]
+        assert again != stopped
+        assert (await _ended(area, again))["state"] == "passed"
+        assert (await area.handle("check", request("lint")))["check_id"] == again  # the new check is joined
+
+    _run(world, body, spool=spool)
+
+
 def test_final_results_are_kept_for_a_while(world: World, spool: Path) -> None:
     world.scripts[PASSING] = (b"", "exited", 0)
     now = [100.0]

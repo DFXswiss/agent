@@ -210,7 +210,8 @@ JOURNAL_ADDITIONS = {
     "session.state": "harness_version stop_error",  # contracts/changes/FIX-02.md (a turn a model error ended)
     "session.output": "truncated",
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
-    "usage": "provider_outside_allowlist refusal retry_after",  # contracts/changes/GST-04.md, HOT-26.md, FIX-02-retry
+    # contracts/changes/GST-04.md, HOT-26.md, CONTEXT-OVERFLOW.md, FIX-02-retry
+    "usage": "provider_outside_allowlist refusal context_answered retry_after",
     "operation.request": "local_check local_error",  # contracts/changes/GST-07.md (05-runner.md section 12 step 1)
     "session.file": "files deleted bytes paths reason",  # contracts/changes/HOT-06.md (summary of many files)
 }
@@ -307,9 +308,10 @@ SPEC_TOOLS = {
     ),
     # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
     # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md);
-    # workvm_exec names the size its script declared (contracts/changes/ADR-390.md)
+    # workvm_exec names the size its script declared (contracts/changes/ADR-390.md); vault items of the job (ADR-904
+    # stage S1c, contracts/changes/ADR-904.md)
     "workvm_exec": (
-        "target command cwd env stdin timeout_seconds wait_seconds sync",
+        "target command cwd env stdin timeout_seconds wait_seconds sync vault",
         "job_id command state exit_code output output_start output_bytes duration_ms synced resources"
         " workvm_id started_at queue_position message",
     ),
@@ -807,7 +809,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "workvm.release": ("scope", "released workvm_id in_use", "", None),
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
-        "kind command cwd timeout_seconds size",
+        "kind command cwd timeout_seconds size vault",
         "run_id state exit_code duration_ms ready_ms summary log tail reason resources",
         "",
         None,

@@ -85,6 +85,7 @@
 - `src/agent_guest/api_routes/model.py` | GU-12
 - `src/agent_guest/api_routes/orchestrator_mcp.py` | none - forwards to tool
 - `src/agent_guest/hook_addons/__init__.py` | none - empty file
+- `src/agent_guest/hook_addons/compaction.py` | GU-09
 - `src/agent_guest/hook_addons/draft_pr.py` | GU-22
 - `src/agent_guest/hook_addons/file_changes.py` | none - reports written file
 - `src/agent_guest/hook_addons/idle.py` | none - reports turn end
@@ -172,12 +173,12 @@
 
 ### GU-03  Rights by profile name
 - where: `src/agent_guest/profiles.py` `disallowed_tools` (57), `writes_files` (45); `src/agent_guest/harness.py` `render` (274-277); `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (202)
-- names: `agent_guest.profiles:NO_WEB_SEARCH`, `agent_guest.profiles:ORCHESTRATOR_WITHHELD`, `agent_guest.profiles:ORCHESTRATOR_READS`, `agent_guest.profiles:TOOL_TYPES`, `agent_guest.profiles:FILE_WRITE_TOOLS`, `agent_guest.profiles:disallowed_tools`, `agent_guest.profiles:writes_files`, `agent_guest.harness:ANALYSIS_PROFILE`, `agent_guest.harness:ANALYSIS_BRIEF`, `agent_guest.harness:ORCHESTRATOR_PROFILE`, `agent_guest.harness:ORCHESTRATOR_BRIEF`
+- names: `agent_guest.profiles:NO_WEB_SEARCH`, `agent_guest.profiles:ORCHESTRATOR_WITHHELD`, `agent_guest.profiles:ORCHESTRATOR_READS`, `agent_guest.profiles:ORCHESTRATOR_LOOKUPS`, `agent_guest.profiles:ORCHESTRATOR_TOOLS`, `agent_guest.profiles:TOOL_TYPES`, `agent_guest.profiles:BROWSER_INPUT`, `agent_guest.profiles:_typed`, `agent_guest.profiles:FILE_WRITE_TOOLS`, `agent_guest.profiles:disallowed_tools`, `agent_guest.profiles:writes_files`, `agent_guest.harness:ANALYSIS_PROFILE`, `agent_guest.harness:ANALYSIS_BRIEF`, `agent_guest.harness:ORCHESTRATOR_PROFILE`, `agent_guest.harness:ORCHESTRATOR_BRIEF`
 - kind: policy-check, local-state
-- decides: what the profiles named `analysis` and `orchestrator` may not do (no web search, no file tools, only five read tools), which tool prefix stands for which operation type, and which extra block the harness file gets.
+- decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator` since ADR-912: no file tool that writes, no question tool, of the platform tools without a type only its five reads of tasks and its three operation tools), which tool name or prefix stands for which operation type or right (the contract's `tools` map, with the right `browser.input` for the browser tools that act in a page, ADR-912), and which extra block the harness file gets.
 - inputs: `profile.name` and `profile.operations` of the session start; `depth`.
 - hub knows today: the inputs (the profile); the module text says the guest is "the third of three checks (hub, runner, guest)", the hub's copy of the name-based rules was not located in this group.
-- two devices differ: a rights difference: the same profile hides different tools on two goldens; a new profile name the hub knows has no rule in an older guest and gets every tool.
+- two devices differ: a rights difference: the same profile hides different tools on two goldens (since ADR-912 an older golden withholds the orchestrator's lookups, file reads, web search and browser, a newer one offers them, and an older golden offers the browser input tools to a profile with `browser.open` but without `browser.input`); a new profile name the hub knows has no rule in an older guest and gets every tool.
 - verdict: moves
 - why: the hub should send the explicit lists (withheld tools, writes allowed, harness block) with the profile; the guest then has no rule keyed on a profile name.
 - adr538: none
@@ -249,20 +250,20 @@
 - risk: low
 
 ### GU-09  Enforcement of the model allow-list and the turn gate
-- where: `src/agent_guest/gateway.py` `Gateway._admit` (453), `Gateway._confirmed` (443), `can_act` (310); `src/agent_guest/control_routes/turns.py` `check` (34)
-- names: `agent_guest.gateway:Gateway._admit`, `agent_guest.gateway:Gateway._confirmed`, `agent_guest.gateway:can_act`, `agent_guest.catalog:ModelPolicy.context_window`, `agent_guest.control_routes.turns:check`
+- where: `src/agent_guest/gateway.py` `Gateway._admit` (762), `Gateway._turn` (685), `Gateway._gate` (696), `Gateway._window_answer` (712), `UsageMeter._window_event` (429), `window_body` (526), `can_act` (536); `src/agent_guest/control_routes/turns.py` `check` (84), `compaction` (93); `src/agent_guest/hook_addons/compaction.py` `handle` (24)
+- names: `agent_guest.gateway:Gateway._admit`, `agent_guest.gateway:Gateway._turn`, `agent_guest.gateway:Gateway._gate`, `agent_guest.gateway:Gateway._window_answer`, `agent_guest.gateway:window_body`, `agent_guest.hook_addons.compaction:handle`, `agent_guest.control_routes.turns:compaction`, `agent_guest.gateway:can_act`, `agent_guest.catalog:ModelPolicy.context_window`, `agent_guest.control_routes.turns:check`
 - kind: admit
-- decides: refuses a model outside the list sent (`model_not_allowed`) and a tool-capable request outside a confirmed turn (`turn_unconfirmed`).
-- inputs: `models_allowed` of the provisioning; the session state `working`.
+- decides: refuses a model outside the list sent (`model_not_allowed`) and a tool-capable request outside a confirmed turn (`turn_unconfirmed`); in the compaction window between `PreCompact` and `PostCompact` it forwards such a request with `tool_choice` `none` instead and passes its answer on only without a tool call (ADR-064 section 1a, 2026-12-11: the same security gate, which fails closed; no new decision). The fact `context_overflow` (`overflow_of`) is only measured and reported: nothing on the device acts on it, the hub decides (`agent_hub.sessions.overflow`).
+- inputs: `models_allowed` of the provisioning; the session state `working`; the compaction window of the hooks.
 - hub knows today: the inputs (the allow-list comes from the runner's catalog) and the outcome (`usage` record with the status).
 - two devices differ: none by rule; the list is sent.
 - verdict: stays
-- why: carries out the list it was given; the turn gate depends on state only the guest has (the hook accepted a prompt).
+- why: carries out the list it was given; the turn gate depends on state only the guest has (the hook accepted a prompt, the compaction hooks) and on each model request and answer, which only the gateway sees (ADR-820 section 3: a physical necessity of the device; the gate enforces a security rule, it chooses nothing the hub could).
 - adr538: P3 keeps this role in the guest
 - risk: low
 
 ### GU-10  The daily budget is decided from the guest's own estimate
-- where: `src/agent_guest/catalog.py` `ModelPolicy.within_budget` (47); `src/agent_guest/gateway_credentials.py` `_renewed` (177), `CredentialStore.charge` (208); `src/agent_guest/gateway.py` `Gateway._admit` (463), `_drain` (640)
+- where: `src/agent_guest/catalog.py` `ModelPolicy.within_budget` (47); `src/agent_guest/gateway_credentials.py` `_renewed` (177), `CredentialStore.charge` (208); `src/agent_guest/gateway.py` `Gateway._admit` (762), `_drain` (983)
 - names: `agent_guest.catalog:ModelPolicy.within_budget`, `agent_guest.catalog:Budget`, `agent_guest.gateway_credentials:_renewed`, `agent_guest.gateway_credentials:CredentialStore.charge`, `agent_guest.gateway_credentials:CredentialStore.journaled`, `agent_guest.gateway_credentials:MAX_CHARGES`, `agent_guest.gateway:_drain`
 - kind: estimate, measure-decide, admit, local-state
 - decides: whether the organization's daily budget is used up (`429 budget_exceeded`), from `spent_usd` of the last provisioning plus the cost this API process observed since, with a carry rule across renewals; and that an abandoned platform answer is read to its end so its cost counts.
@@ -275,7 +276,7 @@
 - risk: high
 
 ### GU-11  Classifying a provider refusal as "model not in plan"
-- where: `src/agent_guest/gateway.py` `refusal_of` (204), `UsageMeter.finish` (252)
+- where: `src/agent_guest/gateway.py` `refusal_of` (232), `UsageMeter.finish` (388)
 - names: `agent_guest.gateway:MODEL_REFUSALS`, `agent_guest.gateway:MODEL_NOT_IN_PLAN`, `agent_guest.gateway:refusal_of`
 - kind: policy-check
 - decides: that a provider error whose message contains one of five phrases means the subscription does not cover the model (not a used-up quota).
@@ -288,7 +289,7 @@
 - risk: medium
 
 ### GU-12  Shaping the request to the provider
-- where: `src/agent_guest/gateway.py` `Gateway._call` (438), `Gateway._send` (470); `src/agent_guest/gateway_credentials.py` `Credential.upstream_headers` (97), `parse_credential` (123); `src/agent_guest/api_routes/model.py` `count_tokens` (47)
+- where: `src/agent_guest/gateway.py` `Gateway._call` (662), `Gateway._send` (776); `src/agent_guest/gateway_credentials.py` `Credential.upstream_headers` (97), `parse_credential` (123); `src/agent_guest/api_routes/model.py` `count_tokens` (49)
 - names: `agent_guest.gateway:ROUTING_FIELDS`, `agent_guest.gateway:FORWARDED_QUERY`, `agent_guest.gateway_credentials:OAUTH_BETA`, `agent_guest.gateway_credentials:STRIPPED_HEADERS`, `agent_guest.gateway_credentials:RESERVED_HEADERS`, `agent_guest.gateway_credentials:Credential.upstream_headers`, `agent_guest.gateway_credentials:parse_credential`
 - kind: policy-check
 - decides: which body fields and query parameters a session may not send (provider routing), which headers are removed, that a subscription gets an extra beta header, and that `count_tokens` writes no usage.
@@ -301,7 +302,7 @@
 - risk: medium
 
 ### GU-13  Waiting for a missing credential
-- where: `src/agent_guest/gateway.py` `Gateway._await_credential` (494), `Gateway._take_over` (518)
+- where: `src/agent_guest/gateway.py` `Gateway._await_credential` (803), `Gateway._take_over` (827)
 - names: `agent_guest.gateway:CREDENTIAL_WAIT_SECONDS`, `agent_guest.gateway:CREDENTIAL_REPORT_SECONDS`, `agent_guest.gateway:CREDENTIAL_POLL_SECONDS`, `agent_guest.gateway:CREDENTIAL_WAITERS`, `agent_guest.gateway:Gateway._await_credential`, `agent_guest.gateway:Gateway._take_over`
 - kind: retry-policy, threshold
 - decides: how long a model request is held without a credential (22 s), how often `credential_missing` is reported (every 10.5 s) and how many requests may wait (4) before `503`.
@@ -314,7 +315,7 @@
 - risk: low
 
 ### GU-14  Capacity bounds of the API process
-- where: `src/agent_guest/capacity.py` `connections` (52); `src/agent_guest/gateway.py` `Gateway.forward` (368); `src/agent_guest/server.py` `ApiHttpServer.process_request` (71); `src/agent_guest/hooks.py` `handle` (633); `src/agent_guest/routing.py` `parse_json` (186)
+- where: `src/agent_guest/capacity.py` `connections` (52); `src/agent_guest/gateway.py` `Gateway.forward` (600); `src/agent_guest/server.py` `ApiHttpServer.process_request` (71); `src/agent_guest/hooks.py` `handle` (617); `src/agent_guest/routing.py` `parse_json` (186)
 - names: `agent_guest.capacity:MIB_PER_CONNECTION`, `agent_guest.capacity:CONNECTION_FLOOR`, `agent_guest.capacity:connections`, `agent_guest.capacity:handlers`, `agent_guest.capacity:model_requests`, `agent_guest.gateway:MAX_MODEL_REQUESTS`, `agent_guest.server:MAX_CONNECTIONS`, `agent_guest.server:MAX_HANDLERS`, `agent_guest.server:HANDLER_TIMEOUT`, `agent_guest.hooks:WORKERS`, `agent_guest.routing:LARGE_PARSES`
 - kind: measure-decide, admit
 - decides: how many connections, handlers, model requests and large parses the process takes; beyond them a request gets `529` or the closed hook answer.
@@ -366,7 +367,7 @@
 - risk: low
 
 ### GU-18  Text typed into the pane is accepted as a turn without author
-- where: `src/agent_guest/prompts.py` `PromptRegistry.decide` (107-151); `src/agent_guest/control_routes/prompts.py` `check` (58)
+- where: `src/agent_guest/prompts.py` `PromptRegistry.decide` (123-167); `src/agent_guest/control_routes/prompts.py` `check` (60)
 - names: `agent_guest.prompts:PromptRegistry.decide`, `agent_guest.prompts:normalise`, `agent_guest.delivery:delivering`, `agent_guest.delivery:withdrawn`
 - kind: admit
 - decides: whether a submitted prompt starts a turn: a registered one with its author; any other text as a turn of no platform prompt (KONZEPT E-52); refused only while the guest itself types or for a just-failed prompt.
@@ -379,7 +380,7 @@
 - risk: low
 
 ### GU-19  Fail-closed hooks end the session
-- where: `src/agent_guest/hooks.py` `handle` (618), `_Answer.take` (573), `_hook_failed` (227), `_late` (686), `_again` (412); `src/agent_guest/control_routes/turns.py` `hook_failed` (42); `src/agent_guest/sessions.py` `SessionManager.fail_running` (1046)
+- where: `src/agent_guest/hooks.py` `handle` (617), `_Answer.take` (572), `_hook_failed` (227), `_late` (685), `_again` (411); `src/agent_guest/control_routes/turns.py` `hook_failed` (109); `src/agent_guest/sessions.py` `SessionManager.fail_running` (1118)
 - names: `agent_guest.hooks:DECISION_SECONDS`, `agent_guest.hooks:ANSWER_MARGIN_SECONDS`, `agent_guest.hooks:ROUTER_SECONDS`, `agent_guest.hooks:TURN_RETRY_SECONDS`, `agent_guest.hooks:TURN_RETRY_BUDGET_SECONDS`, `agent_guest.hooks:LATE_MARGIN_SECONDS`, `agent_guest.hooks:closed_answer`, `agent_guest.hooks:_hook_failed`, `agent_guest.control_routes.turns:hook_failed`, `agent_guest.sessions:SessionManager.fail_running`
 - kind: threshold, retry-policy, fallback
 - decides: that a hook decision not ready in 8 s is answered closed (deny / block), and that a decision hook whose state is unknown ends the session `failed` with `hook_unavailable`.
@@ -483,7 +484,7 @@
 - risk: low
 
 ### GU-27  The guest checks a runner request against what it sees
-- where: `src/agent_guest/contexts.py` `settle` (396), `has_turn` (315), `waits_for_input` (343); `src/agent_guest/control_routes/control.py` `end_turn` (110), `interrupt` (81), `suspend` (97)
+- where: `src/agent_guest/contexts.py` `settle` (401), `has_turn` (320), `waits_for_input` (348); `src/agent_guest/control_routes/control.py` `end_turn` (112), `interrupt` (83), `suspend` (99)
 - names: `agent_guest.contexts:SETTLE_SECONDS`, `agent_guest.contexts:SETTLE_MAX_SECONDS`, `agent_guest.contexts:settle`, `agent_guest.contexts:has_turn`, `agent_guest.contexts:waits_for_input`, `agent_guest.control_routes.control:END_TURN_QUIET_SECONDS`, `agent_guest.control_routes.control:BUSY_MARK`, `agent_guest.control_routes.control:INTERRUPT_GAP_SECONDS`, `agent_guest.control_routes.control:SUSPENDABLE`, `agent_guest.control_routes.control:end_turn`
 - kind: measure-decide, admit
 - decides: that an export waits for a quiet transcript and refuses one without a complete turn; that `end_turn` is carried out only when the conversation was quiet for 60 s and the pane shows an input box; that a second interrupt within 2 s sends no key; that `suspend` works only from `idle` or `prompt_delivering`.
@@ -509,7 +510,7 @@
 - risk: low
 
 ### GU-29  Guest settings that switch a protection
-- where: `src/agent_guest/config.py` `load_config` (120); `src/agent_guest/peer.py` `peer_uid` (60); `src/agent_guest/fault.py` `fault_mode` (35)
+- where: `src/agent_guest/config.py` `load_config` (120); `src/agent_guest/peer.py` `peer_uid` (60); `src/agent_guest/fault.py` `fault_mode` (37)
 - names: `agent_guest.config:DEFAULTS` (`PEER_TABLE`, `FAULT_HOOKS`), `agent_guest.peer:peer_uid`, `agent_guest.fault:fault_mode`, `agent_guest.fault:guard_suppressed`, `agent_guest.fault:golden_test_mode`
 - kind: local-state
 - decides: an empty `AGENT_GUEST_PEER_TABLE` switches the binding of a session token to its UID off; `AGENT_GUEST_FAULT_HOOKS=open` in a TEST_MODE golden suppresses the fail-closed reaction.
@@ -535,7 +536,7 @@
 - risk: low
 
 ### GU-31  The A38 review-comment check runs on the device
-- where: `src/agent_cli/a38_review.py` `check_comment` (2375), `select_review_comment` (1710), `second_run_status` (1624), `_covering_review_heads` (2073), `review_rules_bound` (1976), `parse_review_block` (177); `src/agent_cli/readme_only.py` `pull_is_markdown_only` (the markdown-only rule); reached from `src/agent_runner/github/a38.py`, `src/agent_runner/ci/github.py` `_block_ok`, `src/agent_runner/workvm/full_suite.py`, `src/agent_runner/github/text_rules.py`
+- where: `src/agent_cli/a38_review.py` `check_comment` (2381), `select_review_comment` (1710), `second_run_status` (1624), `_covering_review_heads` (2073), `review_rules_bound` (1976), `parse_review_block` (177); `src/agent_cli/readme_only.py` `pull_is_markdown_only` (the markdown-only rule); reached from `src/agent_runner/github/a38.py`, `src/agent_runner/ci/github.py` `_block_ok`, `src/agent_runner/workvm/full_suite.py`, `src/agent_runner/github/text_rules.py`
 - names: `agent_cli.a38_review:check_comment`, `agent_cli.a38_review:CommentCheck`, `agent_cli.a38_review:select_review_comment`, `agent_cli.a38_review:second_run_status`, `agent_cli.a38_review:_covering_review_heads`, `agent_cli.a38_review:review_rules_bound`, `agent_cli.a38_review:parse_review_block`, `agent_cli.a38_review:looks_like_review`, `agent_cli.a38_review:mixes_report_and_review`, `agent_cli.a38_review:RUNS`, `agent_cli.a38_review:COMPLIANCE_PROMPT`, `agent_cli.a38_review:GITHUB_COMPARE_FILES_CAP`, `agent_cli.a38_review:NOT_THE_AUTHOR`, `agent_cli.a38_review:NOT_AFTER_HEAD`
 - kind: policy-check, measure-decide
 - decides: whether a review comment would count for the A38 guard (author, posted after the head commit, lanes, prompt sentence, markdown-only rule, covered head) before `github.comment` posts it; and, through `parse_review_block`, which head a comment names for the holds in the runner.

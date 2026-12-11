@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.context_fact.json",
+  "title": "audit detail session.context_fact",
+  "description": "detail of audit rows with action session.context_fact (ADR-064 section 1a): a fact of a session's conversation that the runner carries from its guest - overflow: the provider refused a model request because its prompt is too long for the model's context window; compaction_started / compaction_finished: the agent program began / finished compacting the conversation (its PreCompact / PostCompact hook); turn_failed / turn_finished: a turn ended failed (StopFailure) / ended without a failure; answered: the provider accepted a request of the agent's own loop again (a usage with context_answered); at = the time of the guest's record, by which the hub orders the facts. The hub ends and starts again a session whose conversation stays too long (agent_hub.sessions.overflow). Metadata only (02-data-model.md section 2.9): every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "fact": {
+      "type": "string",
+      "enum": [
+        "overflow",
+        "compaction_started",
+        "compaction_finished",
+        "turn_failed",
+        "turn_finished",
+        "answered"
+      ]
+    },
+    "at": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "fact",
+    "at"
+  ],
+  "additionalProperties": false
+}

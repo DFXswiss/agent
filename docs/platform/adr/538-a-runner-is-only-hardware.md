@@ -6,7 +6,12 @@ ADR-098 (`subscription_login`, §3, §4 and §7), ADR-038 (the initial prompt, t
 receives the organization keys); section 10 lists each part.
 Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §3 - the hub decides which access a session runs on; the central model relay executes that order instead of picking. Amended 2026-12-09 (pull request #869, order of the task
 owner): the registry token of the CI controller's image builds is a recorded exception until package P4 (section 6,
-"Registry token of the CI controller").
+"Registry token of the CI controller"). **That exception is withdrawn by rule E-78 of the owner (2026-12-11,
+[KONZEPT](../KONZEPT.md#e-78)): runner devices are plain, interchangeable VM hosts without exception; no registry token is
+set up on a device.** By the same rule the CI controller itself leaves the runner devices with package P4 and runs
+centrally: wherever section 2 or P4 leaves "the pool device's controller" on a device, that part is superseded, and a
+device only runs the CI VMs the hub orders, like any other VM. A table of P4 that would keep data only on a device
+reaches the hub as ciphertext.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -121,7 +126,7 @@ sentence names devices of an organization itself, that sentence holds.
 | Platform key, `CK` of every person, sealing `CK` for the platform key | Only central executors receive wraps of the central platform key (section 5, P5); new secrets are sealed for it; the platform key of ADR-470 leaves the runner devices with the strip (P6). |
 | Model credential in plaintext to the gateway in the VM | The central model relay (section 3). |
 | The CI controller's GitHub App "agent CI" (private key in `<base>/app.pem` of `agent-ci`, installation tokens, the GitHub calls of spec 16 §18) and its creation by `agent-ci setup` (`ci/setup.py`: conversion of the manifest code into the private key, the installation reads with the App's JWT) | The central executor holds the App key and makes the GitHub calls; it also converts the manifest code and reads the installations, so a new or re-issued App key is written only as a record of the central family, never into a key file of a pool device (the steps in the platform browser stay); the pool device's controller receives the client ID and the installation IDs as configuration, and the open jobs, their definitions and the head archives as data and reports the results back to it, which sets the statuses and opens the release pull requests (P4). |
-| The registry token of the CI controller's image builds (`<base>/registry/<host>.json` of `agent-ci`, the recorded exception of section 6) and the registry calls it is used for (reading the manifests of the build rules' tags, uploading, writing the commit and channel tags), as well as its check by `agent-ci registry set` | The central executor holds the token as a record of the central family and makes the registry calls; the pool device's controller hands it the image archive its CI VM built, as data (P4). |
+| The registry token of the CI controller's image builds (`<base>/registry/<host>.json` of `agent-ci`, under the withdrawn exception of section 6) and the registry calls it is used for (reading the manifests of the build rules' tags, uploading, writing the commit and channel tags), as well as its check by `agent-ci registry set` | The central executor holds the token as a record of the central family and makes the registry calls; the pool device's controller hands it the image archive its CI VM built, as data (P4). |
 | The operator's MDM connector of the dedicated Macs (`MAC_MDM_COMMAND`, [ADR-325](325-dedicated-mac.md) §6a), which calls the MDM's API with the operator's credential | The central executor makes every MDM call of the connector - `devices`, `device`, `clear-activation-lock`, `erase`, `install` (the bootstrap package `agent-mac-bootstrap`) and `command` (the state of a command) - and runs the MDM follow-up of `MdmEraser`, also after a DFU restore (re-enrollment, package, Setup Assistant pane; [17-dedicated-mac.md](../spec/17-dedicated-mac.md)); the Mac controller asks it for the erase and the follow-up of its box by serial, reads the state from it and keeps the DFU restore, which needs no credential (P4). |
 | The branch keeper's merge commit for a migration renumbering (ADR-504 §6, ADR-386 §3): export of the session's workspace, merge, signature with the identity's signing key or the organization's App, ref move at GitHub, import into the workspace | The central executor computes, signs and pushes the merge; the export and the import are sealed between the guest's boot key and the central executor like the transfers of `github.merge_base` and `github.commit` (section 4); the runner keeps only the timing of the round (when the session is idle) and carries the ciphertext. A guest without a boot key keeps the old path until its VM moves (P4). |
 | The hosted orchestrator's tool state across a VM switch ([ADR-320](320-hosted-orchestrator.md) §4): read from the guest in plaintext, sealed and opened under the owner's `CK` in `runner.orchestrator_state` | The guest seals its state to the central executor's key and the runner stores only that ciphertext, in a table of its own that P4 adds (never in `runner.orchestrator_state`, which holds only rows sealed under `CK`); for the move the central executor opens it and seals it to the boot key of the new VM's guest (section 3), so the runner never sees the agent's key pair (P4). A guest without a boot key cannot seal: from P4 the runner seals the plaintext state such a guest gives to the central executor's public key, into the same new table, and writes no new row under `CK` (it sees that plaintext as today until the VM moves to a golden of P3 or later, section 4). With P4 the runner re-seals every row left in `runner.orchestrator_state` at each of its starts: it still holds `CK` until P6, opens the row, seals it to the central executor's key into the new table and deletes the row. The strip requires that `runner.orchestrator_state` is empty (section 6), so it deletes no state an orchestrator still needs, and `hardware_only` counts only that table. |
@@ -457,7 +462,8 @@ sentence names devices of an organization itself, that sentence holds.
   own sessions) and the host programs these need; the deletions, refused settings and removals below and the failure
   of `hardware_only` apply to platform devices only, and on a device of an organization `hardware_only` keeps warning.
   The exception is an open deviation in [KONZEPT part D](../KONZEPT.md#d-offen) and ends with the decision.
-- **Registry token of the CI controller** (recorded exception, order of the task owner of 2026-12-09, in translation:
+- **Registry token of the CI controller** (**withdrawn 2026-12-11 by rule [E-78](../KONZEPT.md#e-78)**: no token is set
+  up on a device any more; what follows only describes what is built until P4; recorded as an exception by the order of the task owner of 2026-12-09, in translation:
   "registry token scoped to the image repository, kept on the controller device, never available to PR checks"). The
   CI controller `agent-ci` on a pool device may hold one registry token per registry host, with which it publishes the
   container images of the heads of configured branches that its CI VMs build (`develop` and `staging`, never
@@ -540,7 +546,7 @@ path is removed only after every running session moved over by itself.
    [model-access.md](../runbooks/model-access.md)); the runner devices stop issuing keys when the desired state says
    so.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers,
-   the GitHub calls of the CI controller and the key conversion and installation reads of `agent-ci setup`, the
+   the CI controller itself with its GitHub calls (E-78) and the key conversion and installation reads of `agent-ci setup`, the
    registry calls (reads and pushes) of the CI controller's image builds with their token (section 6), the
    revocation of minted tokens (the runner devices hand their `github_minted` hashes to the central executor), the pull
    requests' outcome reads, the branch keeper's reads and merge commit
@@ -646,7 +652,7 @@ path is removed only after every running session moved over by itself.
   hosts the operator hardens); its remedy is a new pairing of the orchestrator and the revocation of the old agent
   ([ADR-320](320-hosted-orchestrator.md)).
 - *Compromised CI controller* (its account or the host of its pool device), until P4: besides the App key it holds the
-  registry token of the recorded exception of section 6 and can publish any image under the image repositories of the
+  registry token of the withdrawn exception of section 6 (E-78) and can publish any image under the image repositories of the
   build rules, also under their channel tags. The hosts of DEV and STG follow those tags by themselves, so this reach
   is code execution on DEV and STG. Bounds: the token's scope at the registry (only those image repositories, read and
   write), and no build rule on `main` or `master`, so no tag production follows. It ends with P4 (the central executor

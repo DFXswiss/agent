@@ -143,8 +143,14 @@ def query_names(route: BaseRoute) -> frozenset[str]:
 
 
 def check_query(route: BaseRoute | None, scope: Scope) -> None:
-    """03-api.md section 1: an unknown query parameter of an API request is `400 request_invalid`."""
+    """03-api.md section 1: an unknown query parameter of an API request is `400 request_invalid`. Only an API route
+    declares parameters: an API path that no API route serves is matched by the catch-all of the web build
+    (`agent_hub.static_routes.not_found_page`), which answers `404 not_found` whatever the query says - an unknown
+    route has no parameters a request could get wrong, and a route of a feature that is switched off (ADR-906
+    section 11) answers exactly like a route that never existed."""
     if route is None or not scope["path"].startswith(API_PREFIX):
+        return
+    if not str(route_path(route)).startswith(API_PREFIX):
         return
     sent = {name for name, _ in parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)}
     if not sent <= query_names(route):

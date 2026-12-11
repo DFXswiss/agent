@@ -75,7 +75,9 @@ What existed (and is reused, not duplicated):
 ### 1. The platform starts its own failures again (`agent_hub.sessions.recovery`)
 - **Causes** (`recovery.CAUSES`): `vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
   `agent_exited`, `delivery_failed`, `device_offline`, `device_shutdown`, `hook_unavailable`, `vm_set_aside`,
-  `stalled` (§2) and `model_access_unavailable` **when the owner holds a model credential** (a lost or unreadable
+  `stalled` (§2), `context_overflow` (added 2026-12-11, ADR-064 section 1a: the conversation no longer fit the model's
+  context window even after compaction; the attempt starts a new conversation, `context_refused`) and
+  `model_access_unavailable` **when the owner holds a model credential** (a lost or unreadable
   sign-in; without one the owner must connect one first and ADR-079's attempt applies). Not: what a person or the
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,
   `unassigned`, `model_quota_exhausted`), what has its own attempt (`capacity_exhausted`, `device_failed`, the
@@ -212,6 +214,45 @@ normally (`idle` without a reason) or a later turn after the resume that ended i
 ### Consequences
 - The three sessions of the finding would have been started again after 30 s with their interrupted instruction.
 - No contract change: the reasons are the runner's existing ones.
+
+## Addendum (2026-12-11): a turn its device resumed again, and a row that a finished turn renews
+
+The owner's rule of the 429 and overflow cases: a session must never need a person to recover.
+
+### Finding
+Task 01a260ae (session 01a26459): the session was `suspended`, a prompt resumed it (`resuming`, then `working` at
+10:24:56 UTC); at 10:26:29 its device reported `resuming` again while the turn ran - `working` -> `resuming`, no
+`idle` between - and that resume never ended. The watchdog ended the session `failed`/`stalled` at 10:47:13 (20 minutes
+of `resuming`, section 2). Section 1 found nothing to take: the prompt had been delivered (nothing pending), the
+session had not failed `working`, and no `idle` with a cut reason followed its newest `working`. No attempt was made,
+the task stayed `failed` with "Retry" until a person wrote at 10:47:38. The task had two failed main sessions before;
+they did not matter here (the session was caused by a person's prompt, so its failure would have been attempt 1), but
+the same row would have run out after three faults of a long task even when each attempt had got on with the work.
+
+### Decision
+- A session that left `working` for `resuming` or `suspended` without an `idle` broke its turn off like the
+  platform's cut of the addendum of 2026-12-04, and gets the same rule (`recovery.cut_by_platform`, `BROKEN_OFF`):
+  `recovery.planned` takes the last accepted prompt again when it fails later (in `resuming` as in the finding, or
+  `suspended`), unless a prompt reached the hub after that transition - a later prompt replaces the broken-off
+  instruction ("forget that, do Y" is never undone). A session that fails `working` repeats its instruction as
+  before; a resume after a turn that ended (a wake without a prompt) takes nothing, as before.
+- The row of attempts ends with a session that finished a turn and went on with the next (`working` followed by an
+  `idle` that is no cut and a later `working`, `recovery.TURN_DONE_SQL`), as it ends with a session a person caused:
+  a fault after real progress starts again at attempt 1 with the short wait. A turn that ended only to fail (the
+  failed turn of a conversation that no longer fits) is no progress, and three attempts without progress still make
+  the task stuck.
+- The attempt's session row names `recovery_not_before` while it waits unplaced; the web says when the task continues
+  by itself ("continues the task by itself at ..."), and once that time has passed while no device took it yet, that
+  it continues as soon as a device has room.
+- The hub decides all of it ([KONZEPT E-71](../KONZEPT.md#e-71), a device decides nothing); the device reports
+  transitions only.
+
+### Consequences
+- The session of the finding would have been started again 30 s after the watchdog ended it, with the prompt of
+  10:24:48 delivered once more and the newest checkpoint pinned.
+- Contract change: the optional `session_row.recovery_not_before` (contracts/changes/CONTEXT-OVERFLOW.md).
+- Why the device resumed a working session is a device fault outside this addendum (the hub cannot see it); whatever
+  its cause, the hub now recovers from it.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

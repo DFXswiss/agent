@@ -15,7 +15,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `report` | `owner`, `run`, `head`, `check`, `state`, `reason`, `check_id`, `queued_at` | an event `ci.check` |
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
-| `app` | `slug` | the app "agent CI" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
+| `app` | `slug` | the app "DFX Agent" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, size, timeout_seconds, max_bytes) | `check_id` |
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
@@ -28,7 +28,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   the build `error` (`image_too_large`), a copy that fails `error` (`image_missing`), and the partial file is removed -
   and the final
   `result` names it: `image` = `{"name", "bytes", "sha256"}` (the file's name in `images`, its size and SHA-256). The
-  build gets no credential and is never handed to another device; the controller reads and deletes the archive.
+  build gets no credential; the controller reads and deletes the archive. A build is not handed to another device yet:
+  an open deviation from rule E-78 (no work is tied to a device), never a property to build on.
 
 - **app**: the controller reads its app's slug from GitHub (`GET /app` with the app's JWT) and names it every tick;
   the area keeps `<slug>[bot]` in memory, so after a restart of the runner the merge gate refuses until the next tick
@@ -43,7 +44,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   posted on another device from GitHub itself (`controller.Controller._reviewed`).
 - **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
   controller asks again) unless the controller cancelled it as `superseded` (the head or the base's definition came
-  back, so the check is wanted again), else the new check runs in its own task of the area:
+  back, so the check is wanted again) or `stopped` (`NOT_JOINED`), else the new check runs in its own task of the
+  area:
   1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
      and a cold clone; an organization without credit gets none). Its row names the owner, so its runtime is billed
      along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`);
@@ -191,7 +193,15 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 TARGET = re.compile(r"ci:[0-9a-f]{24}(?::[0-9a-f]{8})?")
 """The controller's opaque audit target of a head or check (`controller.target_of`); nothing else reaches the hub."""
 SUPERSEDED = "superseded"
-CANCEL_REASONS = frozenset({SUPERSEDED, "closed", "stopped"})
+STOPPED = "stopped"
+CANCEL_REASONS = frozenset({SUPERSEDED, "closed", STOPPED})
+NOT_JOINED = frozenset({SUPERSEDED, STOPPED})
+"""The cancel reasons after which a `check` of the same key runs anew instead of joining: the head or the base's
+definition came back (`superseded`), or the controller stopped the check (`stopped`: a light check of a pull request
+that became a draft without the label `ci`, or a head refused after a restart). The controller starts a stopped light
+check again under a new key (`Run.attempt`), but a restarted controller that no longer knows the attempts of a check
+that ended asks for the first key again (post-merge Review 1 of #895): joining would hand it the stopped check's
+`cancelled` instead of a result."""
 RESULTS = frozenset({"ok", "denied", "failed"})
 DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id", "job_id")
 """The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version)."""
@@ -464,7 +474,7 @@ class Area:
     """Reports of taken checks cancelled before they began, each held only until it ran (its done callback removes
     it)."""
     app_login: str | None = None
-    """`<slug>[bot]` of the app "agent CI" the controller named (`app`); None until it did."""
+    """`<slug>[bot]` of the app "DFX Agent" the controller named (`app`); None until it did."""
     pulls: Any = None
     """The pull requests other devices' sessions created (`ci.links.HubPulls`, spec 16 section 18.6); None: only this
     device's records count."""
@@ -680,8 +690,8 @@ class Area:
         """`check` while it holds the key; `head` as `check` took it (`head_env`)."""
         self._prune()
         # a restarted controller asks again for a check that runs or ran; one it superseded is wanted again (the head
-        # or the base's definition came back) and runs anew
-        kept = (found for found in self.checks.values() if found.key == key and found.cancel != SUPERSEDED)
+        # or the base's definition came back) and runs anew, and so does one it stopped (`NOT_JOINED`)
+        kept = (found for found in self.checks.values() if found.key == key and found.cancel not in NOT_JOINED)
         joined = next(kept, None)
         if joined is not None:
             await self._resume(joined)

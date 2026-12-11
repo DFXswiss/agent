@@ -155,7 +155,7 @@ CPU and disk.
 | `HOME` | `~/.local/share/agent-runner` | 0700 |
 | `HUB_URL` | required | `https://` (tests: `http://127.0.0.1…` allowed only with `AGENT_RUNNER_TEST_MODE=1`) |
 | `PLATFORM_ROOT_KEY` | required | b64u Ed25519 public key |
-| `VM_CPUS` / `VM_MEMORY_MIB` / `VM_DISK_GIB` | 4 / 8192 / 20 | the one size of every new workgroup VM: small and the same for all, more need means more VMs (§3.3.2, HOT-32); a change applies to new VMs only, a running VM keeps its size and its sessions. Recommended on the platform device (36 CPUs, 512 GiB; HOT-42: 13 working sessions in one VM of 4 vCPU / 8 GiB on 1 December): `VM_CPUS=8`, `VM_MEMORY_MIB=32768` - room for about seven sessions with their sandbox limit of 4 GiB each, 15 such VMs on the device. The disk is the golden's (a clone shares it): `VM_DISK_GIB` takes effect with the next golden build. 20 GiB stays right since the guest frees ended sessions an hour after the host holds their final state (§6.3, ADR-539 §5: about 4 GiB system, 0.2-0.5 GiB per live session, about 0.1 GiB per ended one; a busy VM uses about 8 GiB); the hub's scheduler (`NEW_VM_DISK_MIB`) and the billing of a VM's disk (`billing.meter`) assume this value |
+| `VM_CPUS` / `VM_MEMORY_MIB` / `VM_DISK_GIB` | 4 / 8192 / 20 | the size of a new workgroup VM until the customer orders it (rule E-79, §3.3.2: an open deviation); a change applies to new VMs only, a running VM keeps its size and its sessions. The disk is the golden's (a clone shares it): `VM_DISK_GIB` takes effect with the next golden build. 20 GiB stays right since the guest frees ended sessions an hour after the host holds their final state (§6.3, ADR-539 §5: about 4 GiB system, 0.2-0.5 GiB per live session, about 0.1 GiB per ended one; a busy VM uses about 8 GiB); the hub's scheduler (`NEW_VM_DISK_MIB`) and the billing of a VM's disk (`billing.meter`) assume this value |
 | `VM_DISK_FREE_MIN_MIB` | 5120 | a running workgroup VM takes a new session or a resume that may go elsewhere only while its guest's root file system has at least this free; below it the placement passes it over as `disk` and the alert `vm_disk_low` fires (§3.3.1, ADR-539; 256-1048576). Measured as the guest reports it: the free blocks including the 5 % ext4 keeps for root, so 5 GiB of 20 leave the sessions about 4 GiB. Keep it below 30 % of `VM_DISK_GIB` plus that 5 %: the guest frees space from there on (§6.3), so it frees before the placement closes the VM |
 | `POOL_SIZE` | retired | no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1 |
 | `MEMORY_RESERVE_MIB` | empty = the host's base need, 4 GiB | the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need |
@@ -772,22 +772,10 @@ measured resources allow.
 
 #### 3.3.2 Size of a workgroup VM and its change (HOT-32)
 
-Every session VM has the same small size: `VM_CPUS` / `VM_MEMORY_MIB` (§1.3), 4 vCPUs and 8 GiB by default, for
-every **new** VM - pool fill, clone, replacement. Decision of the client (2026-11-27): "die grösse der vm sollten
-wir zum start immer gleich halten für claude sachen und eher klein, lieber mehrere vm". More need means more VMs,
-through the room check (§3.3.1) and the device admission (§3.8), not larger VMs. At the 0.39 cores per session of
-the finding (4.3 / 11) a VM of 4 vCPUs at 85 % takes about 8-9 sessions, then the next one goes to a further VM;
-small VMs fit every device (a Mac mini of 32 GB holds 3), keep a guest crash or an unhealthy restart (§3.3) to few
-sessions, and reserve little of the device budget for a workgroup with few sessions (§3.4). A size per workspace
-learned from experience is a separate concept, not part of this rule.
-
-**Small devices** (ADR-626 §4): a VM serves one workgroup, so a device of 32 GB with VMs of 8 GiB serves at most
-three workgroups at once whatever its CPU (2026-12-04: 17-20 sessions at 20-31 % of 12 cores, three VMs, no slot
-free). The measured use - about 11 GB on the host for a VM of about 17 sessions, 0.35-0.51 GB per session in the guest
-(2026-11-26) - fits a VM of 4 GiB for the 4-5 sessions a VM of 2 vCPUs takes at 85 %. The size stays one setting per
-device (`VM_CPUS` / `VM_MEMORY_MIB`), not derived by the runner: an operator may set 2 vCPUs and 4 GiB on a device
-whose RAM holds fewer than six VMs of the default size, which doubles the workgroups it serves with the same sessions
-per core; the change follows the rules above (new VMs only).
+**The customer orders the CPU cores and the RAM of a VM** (rule [E-79](../KONZEPT.md#e-79)); there is no uniform size.
+Not built yet, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)) and no permission: today a new VM - pool
+fill, clone, replacement - takes the device's settings `VM_CPUS` / `VM_MEMORY_MIB` (§1.3). More need than one VM holds
+means more VMs, through the room check (§3.3.1) and the device admission (§3.8).
 
 A running VM never changes its size and no running session is ended for a new size (Lima fixes CPUs and RAM at the
 start, ADR-075 addendum 3). After a change of the setting by an operator - the settings are read at the start of the runner, so a change takes
@@ -1517,7 +1505,14 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
 - Fail closed (ADR-064, KOR-40; replaces the former fail-open): Claude Code itself goes on when a hook request fails
   (500/timeout), so the guest closes the path around it. The gateway forwards a `/v1/messages` request with tools
   (or `tool_choice`, `mcp_servers`) only during a turn the `UserPromptSubmit` hook confirmed (session `working`),
-  else `403` and `guest.error turn_unconfirmed`. A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
+  else `403` and `guest.error turn_unconfirmed` - except in the session's compaction window, between the `PreCompact`
+  and the `PostCompact` hook (ADR-064 section 1a), where such a request without `mcp_servers` goes out with
+  `tool_choice` `none` (OpenRouter: also `provider.require_parameters`) and its answer is passed on only without a
+  tool call (else `502`, fail closed). A provider answer that the prompt is too long is the fact `guest.error
+  context_overflow`, and the `usage` of the first accepted request of the agent's own loop after it (and after the
+  start of the API process) carries `context_answered`; the runner carries them, the compaction hooks and the turn ends
+  as the audit `session.context_fact`,
+  and the hub ends a session whose conversation stays too long (`agent_hub.sessions.overflow`). A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
   `StopFailure`: fault, failed control call, exception, answer later than the hook timeout) ends the session with
   `failed hook_unavailable` - except a `UserPromptSubmit` whose check never reached the control process (§5.1:
   `apisock.NOT_SENT`, nothing accepted, Claude Code has its `block`) and a `PreToolUse`, which gets its `deny`. Layer 1 denies and the layer 2 sandbox remain; the attack suite proves layer 2 alone
@@ -1893,7 +1888,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   otherwise `RESTART_LINE` and audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
   `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed`: `context_refused` with the
   reason `model_family`, ADR-791 - no checkpoint the hub holds and no cached one of a crossed session or of the other
-  family; a newer cached checkpoint of a healthy source is restored, as after a failed start). A start from a checkpoint that failed
+  family; a newer cached checkpoint of a healthy source is restored, as after a failed start; `context_overflow`:
+  `context_refused` with the reason `context_overflow`, ADR-064 section 1a - no checkpoint the hub holds, and on either
+  path no checkpoint, cached ones included, of a session the entry names in `overflowed_sessions` and no wait for its
+  final one: only such checkpoints there, a new conversation, `CONTEXT_OVERFLOW_LINE`). A start from a checkpoint that failed
   (`agent_start_failed` or `sandbox_failed` before the restored agent ran - also when the guest refused the request
   itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
@@ -3141,6 +3139,33 @@ is sealed for the hub; a notice is attributed in the audit to the person of the 
 into a notice the hub relays for the link (ADR-636: attribution only). A link the device could not read or open is reported `checking`, so it goes
 behind the others in the hub's order.
 
+**Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
+the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
+candidate; an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
+attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
+an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
+the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
+(`none`, `held`, `pending`, `unavailable`); the base against `auto_merge.bases` of the trusted `.github/pr-guard.json`
+on the default branch (default `develop`), the hub's `release_bases`, the default branch, `a38.exclude` and the bases of
+the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts;
+the newest second-run review comment the guard counts on the head (`clean` only with defects 0, `waived` for an opener
+in `one_review_authors` without a second run); the checks of the head and of GitHub's merge commit as Ready reads them;
+`agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
+`clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
+merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
+list GitHub cuts counts as protected); the approvals of the head; the named checks; the head commit's time. Only flags,
+state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
+04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch). A fact that cannot be read is
+its failing value; a pull request, trusted file or head that cannot be read, a head that moved while the facts were
+read, or an `auto_merge` that misses a field (ADR-820 §4) is `facts` null. An `attempt` the assignment or the answer of
+a report orders is carried out once per ID (`runner.auto_merge_attempt`, written before anything else, so a restart
+never repeats it): the facts are read again right before the merge call, and only with the same `head_key` and
+`facts_key` does the device call `PUT …/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`; `405` is
+`refused` `rights_denied`, `409` `refused` `merge_outdated`, another failure `refused` `upstream_error`
+(`github_not_connected` without the merge account), otherwise the attempt is `outdated` and nothing is called. The
+outcome goes with the link's next report until the hub's answer names the item; an attempt the daemon stopped in during
+the merge call is settled by the pull request (`merged` when GitHub reports it merged, else `outdated`).
+
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of
@@ -3333,8 +3358,12 @@ Pipeline for every `request_operation`:
    upstream's tip and the central conflict watch of every linked pull request (ADR-608), `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
    new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
-   `push.workflows_between` and opened with `ops.widened_client`, never for a commit), narrowed to what the
-   installation grants. A read of
+   `push.workflows_between` and opened with `ops.widened_client`, and a commit or a replayed tree of a rebase whose
+   tree entries reach there, `app.touches_workflows`, since GitHub refuses such a `POST /git/trees` without it; never
+   for any other commit or tree),
+   narrowed to what the installation grants; a `403 Resource not accessible by integration` of such a token is a
+   missing permission (`reach.permission_refusal`: `upstream_error` naming what the token lacks), never the step to
+   install the App. A read of
    another repository than the operation's, and a background read of several repositories, opens one client per
    repository (`ops.on_repo`). Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
    drops one; uses of one token key wait for each other while it is minted, uses of other keys never do. The branch
@@ -3579,6 +3608,35 @@ item (`403` without a reason): the operation fails `rights_denied` with that sen
   through the outbox (target the item: scope, method, host, status or null, bytes read, outcome) - never the secret,
   a header, the path, the query or the body. Nothing of the item or the answer is logged on the device.
 
+### 12.3c Vault items in work and test VMs (ADR-904 stage S1c, decision 3; ADR-101 section S1c)
+
+`workvm_exec` and `test.run` take `vault` = 1 to 16 items `{item, name, as}` (`agent_runner.vaultuse.vm`; 13-work-vm.md
+sections 3, 5 and 12.1). The device that runs the job asks the hub for each item with the session and the tool -
+`work_env` (a job's environment), `test_env` (a test run's environment) or `vm_file` (a file in either) - through the
+use route of §12.3b (`vaultuse.item`, with the sentences of the VMs, `vm.WORDS`); the hub decides at every use, also
+the owner's release of the item for this task (reason `vm`).
+- **Checks**: the names distinct and none also in `env` (`params_invalid`, before any VM is used); `target: "mac"`
+  takes no item (`params_invalid`, `mac.manager.NO_VAULT`). Kinds: `api_key` (its key), `login` (its password),
+  `secure_note` (its text); the hub refuses another kind for a VM tool (reason `kind`; the device decides no kind and
+  only carries the hub's answer out, `vm.VALUE`); a NUL in a value placed as an
+  environment variable `params_invalid`.
+- **When**: `workvm_exec` right before its job starts, after the VM's helper answered `version` with at least
+  `jobs.VAULT_HELPER` (6; else the tool error `unavailable` with `manager.OLD_HELPER`); `test.run` asks the hub
+  before its run VM is obtained without opening anything (`vm.precheck`; a refusal fails the operation with its code
+  and reason, nothing runs) and opens the items only in the VM's turn, after the helper check and right before the
+  job starts (`TestRuns._open_vault`): an older helper ends the run `error` with reason `vault_helper`, a refusal of
+  the hub then - a revocation, the end of the release or another writer during the queue wait - with
+  `vault_refused`, each with its sentence as `tail` and nothing started. A refusal of `workvm_exec` is the tool error of its code
+  (`manager.VAULT_ERRORS`: `rights_denied` `forbidden`, `not_found`, `params_invalid`, else `unavailable`).
+- **Into the VM**: the values only in the job spec on the standard input of `workvm-job start` over the VM's SSH
+  channel - never an argument, a file of the runner, an event or a log line (`runner.workvm vault_placed` names the
+  count). The helper keeps them in the VM's tmpfs and masks them in the output (13-work-vm.md section 5).
+- **Rule E-62**: before package P7 of ADR-538 the work and test VMs have no boot key; the hub answers items only to the
+  device rule E-62 names. On a platform device that is the central executor, not the runner, so the runner is refused
+  (`403`, `vm.WORDS.central`) and nothing is placed; on a device of an organization (ADR-538 section 6) that device
+  places them, and its runner process holds the plain value in memory while it does - the residual of ADR-101
+  section S1c.
+
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
 `agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:
@@ -3805,8 +3863,11 @@ list yet has its parent's profile. It enforces the effective profile three times
   profile is rejected locally with `rights_denied` and a sentence that names the profile and who can change it (a
   person for a main session, the parent for a child). `subagent.request` with `profile` needs a name known in the
   workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`.
-- **Work VM and browser tools** (`workvm.call`): a tool whose type (`workvm.request`, `browser.open`) the profile does
-  not allow is answered with the tool error `forbidden` before anything starts.
+- **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
+  the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
+  `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
+  `browser.input` (ADR-912) for those that act in a page (click, hover, type, select, press, evaluate, upload,
+  download, dialog), `mac.request` for a work VM tool with `target: "mac"`.
 - **Reads** (`platform.query`): reach `workgroup` reads no other workgroup and not the organization's member list,
   reach `task` in addition no other task, no task list and no workgroup or organization whiteboard (`forbidden`).
 

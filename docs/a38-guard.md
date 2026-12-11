@@ -2,6 +2,10 @@
 
 dfx pr guard explains a repository's centrally defined [A38 rules](a38.md), checks the newest author report that meets the requirements, and maintains one friendly English/German comment. Adopters keep only their manifest, integration, and contributing pointer; this guide is not copied into consumer repositories. The guard never checks out or executes pull-request code. A valid report is a consistent author declaration, not cryptographic proof of execution.
 
+## The platform judges the same rules (ADR-871)
+
+agent.dfx.swiss approves a pull request with the check run `agent/approval` ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)). For a repository its approval policy names in `a38.inline` (today `DFXswiss/agent`), the platform makes this guard's assessment itself, read only, and `agent/approval` turns green only when it passes. It judges against the tip of the base branch now, not the base GitHub recorded when the head was pushed, so a policy error already repaired on the base branch does not block; a local CI report may name either of the two bases for the platform, but the guard accepts only the recorded one, so while both judge, name the recorded base. When the base branch adds or removes a workflow job its `a38.json` classifies after the branch point, the head fails until it takes the base branch in; this is a known limit that waits for the owner's decision (ADR-871 addendum), not a new reason to merge the base. Until the repository is also in `a38.guard_removed`, the guard's status `A38 / report (<base>)` stays required as well: both judge, and a disagreement shows as a red `agent/approval`.
+
 ## Installation
 
 The adopting repository's file checklist (manifest, `pr-guard.json`, contributing pointer, and what not to copy) is in [Adopting A38 in a repository](a38.md#adopting-a38-in-a-repository). This section is only the guard workflow.
@@ -173,7 +177,7 @@ This is the intended sequence. Ready for review is **not** a CI switch. Labels s
 5. The local report gate (an accepted report or an existing waiver) and the review rule that Ready uses, on an open enforce pull request, may **approve** those waiting **initial** `pull_request` runs of this pull request whose head SHA is the current head or the merge commit, whether or not the workflow path is listed in `workflow_approval.workflows`. Two review comments for this head are required. One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch. A missing file, a missing key, or an empty list keeps two reviews required. An entry that exists only on the pull request head does not count. A missing review record does not approve Ready.
 6. The guard approves an initial held `pull_request` run of this pull request only when its head SHA is the current head or the merge commit. It never approves a run on a superseded commit of the branch, and it neither cancels nor reruns that run; the held-run drain removes it once it is older than one hour. It does not approve a run of a workflow while a newer run of that same path on any commit of the pull request is `queued`, `in_progress`, `waiting`, `requested`, or `pending`. Cancel remains forbidden. `workflow_approval.workflows` stays a required field when approval is enabled and does not choose which runs are approved.
 7. Approval means GitHub may start those runs. It is not a green check. The jobs still have to finish.
-8. A human merges. The merger does **not** click **Approve and run workflows**.
+8. A human merges. The merger does **not** click **Approve and run workflows**. While auto-merge of agent.dfx.swiss is on for the pull request ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md)), the platform merges it instead, into an allowed base and only once the guard's status of the current head is `success` and every other condition of ADR-695 §3 holds; a person still merges the release pull requests, pull requests from forks and every change of a protected path of ADR-695 §4, this guard included.
 
 The guard does **not** approve on open, push, label, or Ready alone. A review comment event also triggers this approval while a run is still held. Missing, failed, observe-mode, excluded, closed, or same-repository PRs get no approval. Changing the repository's fork-protection setting is not a fallback.
 
@@ -446,7 +450,9 @@ runs. When no bot-owned AUTH row exists and required CI is already green
 (nothing was held), auto-ready still performs leave-draft (`isDraft=false`).
 A present but mismatched bot-owned AUTH row still blocks. For an open draft while `auto_ready` is on, an unknown merge status is re-read up to three times after pauses of two, four and six seconds before CI and review eligibility are evaluated; a still-unknown result neither invents a conflict nor permits Ready. The final pre-transition read uses the same wait when it is unknown. This feature changes readiness only; it creates no
 review approvals and never bypasses review requirements, branch protection or
-human merge.
+human merge. Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it
+merges only what a person switched it on for, only on a head whose guard status
+is `success`, and never a release pull request or a protected path.
 
 The first successful approve of a current-head or merge-commit run in a guard invocation POSTs a new visible
 EN/DE comment (`PR-GUARD:CI-AUTH:v1`). Every approved run is a current-head or merge-commit run, so each one is recorded. Further successful approvals in that
@@ -554,13 +560,13 @@ Configured `not_applicable` exclusions still publish success on the target enfor
 
 Contexts use the **target branch name**, not the moving base SHA. Thus branch protection can require a stable name while a head targeting different branches gets distinct contexts. Supported branch names are bounded to 75 ASCII letters/digits, dots, underscores, hyphens and slashes; unsupported names fail closed. The exact base SHA remains in the comment. Policy-migration approval is bound to the current head only; a base-only move does not require a new approval.
 
-After exercising missing, valid, failed, edited, deleted and stale reports, configure branch protection to require the enforced context for each target branch. The JSON verdict remains false for an invalid report even in advisory mode. This gate does not remove other required checks or human merge rules.
+After exercising missing, valid, failed, edited, deleted and stale reports, configure branch protection to require the enforced context for each target branch. The JSON verdict remains false for an invalid report even in advisory mode. This gate does not remove other required checks or human merge rules (where a person switched on the auto-merge of agent.dfx.swiss, ADR-695, the platform's merge under its §3 conditions takes the place of the human merge; release pull requests and protected paths stay with a person).
 
 The local-code-gate equivalence is a private-only opt-in: the target must actually be private and its trusted base must contain a valid A38 manifest. Public adopters and repositories without that private opt-in keep their existing cumulative GitHub CI expectations. Independently required GitHub-only checks always remain gates, and the guard cannot bypass technical GitHub merge restrictions.
 
 Immediately before Ready in the private opt-in path, run a separate live `agent pr-guard --repo OWNER/NAME --pr N --dry-run --json` with the token in `GH_TOKEN` or `GITHUB_TOKEN`. Validate `ok: true`, `status: "pass"`, `closed: false`, `private: true`, `dry_run: true`, the exact target `repo` and `pr`, refreshed current `head` and `base`, and the expected active `policy_revision`. Exit zero or `state: "success"` alone is insufficient. API/configuration failure, malformed or stale output, or a missing field blocks. Repeat after changes to head, base, title, body, the latest author comment, or approval.
 
-In base `enforce` mode, the actual stable `A38 / report (<target-branch>)` context must be successful on the current head. The observe context is advisory, but the live-valid author report still supplies private code-gate equivalence. Neither mode removes independent review, human merge, required GitHub-only checks, or platform merge controls.
+In base `enforce` mode, the actual stable `A38 / report (<target-branch>)` context must be successful on the current head. The observe context is advisory, but the live-valid author report still supplies private code-gate equivalence. Neither mode removes independent review, human merge, required GitHub-only checks, or platform merge controls; under the auto-merge of agent.dfx.swiss (ADR-695) the human merge of an allowed base is the platform's merge, which requires the guard's status `success` on the current head.
 
 Supported events:
 
