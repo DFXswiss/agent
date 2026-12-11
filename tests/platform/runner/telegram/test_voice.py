@@ -876,6 +876,7 @@ def test_a_restart_does_not_make_the_voice_hold_endless(store_dsn: str, monkeypa
         last = f"uncertain owner={ALICE} update_id=1 session_id={MAIN} attempts={inbound.MAX_VOICE_HOLDS}"
         assert f"{last} reason=max_voice_holds" in rig.env.log()
         assert "reason=guest_state_conflict_voice_in_progress" in rig.env.log()
+        assert "not_delivered owner=" not in rig.env.log()  # it may have arrived: only `uncertain` is logged
 
     run(store_dsn, monkeypatch, body)
 

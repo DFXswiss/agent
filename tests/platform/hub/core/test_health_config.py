@@ -4,19 +4,104 @@ from __future__ import annotations
 
 from typing import Any
 
+import psycopg
 import pytest
+from psycopg_pool import ConnectionPool
 
 from agent_core.signing import b64url_encode
 from agent_hub import __version__
-from agent_hub.config import LIMITS
-from tests.platform.hub.conftest import TEST_HUB_KEY_ID, HubHarness, raw_public, root_private_key
+from agent_hub.config import COMMIT, LIMITS, UNKNOWN_COMMIT, HubConfig, load_config, parse_commit
+from tests.platform.hub.conftest import (
+    TEST_HUB_KEY_ID,
+    FixedClock,
+    HubDatabase,
+    HubHarness,
+    hub_environ,
+    raw_public,
+    root_private_key,
+    start_hub,
+)
+
+SHA = "6775b921cd4fbdc619f25a6754df6d51f9e299c2"
 
 
 def test_health(hub: HubHarness) -> None:
+    """The test hub's environment names no commit: `unknown`, still `200`."""
     response = hub.anon.get("/v1/health")
     assert response.status_code == 200
-    assert response.json() == {"ok": True, "version": __version__}
+    assert response.json() == {"ok": True, "version": __version__, "commit": UNKNOWN_COMMIT}
     assert "agent-hub-signature" not in response.headers
+
+
+def _health_with(
+    environ_commit: str | None,
+    migrated_db: HubDatabase,
+    pool: ConnectionPool[psycopg.Connection[Any]],
+    clock: FixedClock,
+) -> dict[str, Any]:
+    overrides = {} if environ_commit is None else {COMMIT: environ_commit}
+    config: HubConfig = load_config(hub_environ(migrated_db, **overrides))
+    harness = start_hub(config, pool, clock)
+    hub = next(harness)
+    try:
+        response = hub.anon.get("/v1/health")
+        assert response.status_code == 200
+        body: dict[str, Any] = response.json()
+        return body
+    finally:
+        for _ in harness:  # runs the rest of the generator: the app's lifespan ends
+            pass
+
+
+def test_health_commit_present(
+    migrated_db: HubDatabase, hub_pool: ConnectionPool[psycopg.Connection[Any]], clock: FixedClock
+) -> None:
+    """`AGENT_HUB_COMMIT` of the image is reported unchanged (an upper-case SHA in lower case)."""
+    body = _health_with(SHA, migrated_db, hub_pool, clock)
+    assert body == {"ok": True, "version": __version__, "commit": SHA}
+    assert _health_with(SHA.upper(), migrated_db, hub_pool, clock)["commit"] == SHA
+
+
+def test_health_commit_missing(
+    migrated_db: HubDatabase, hub_pool: ConnectionPool[psycopg.Connection[Any]], clock: FixedClock
+) -> None:
+    """Unset or empty: the hub starts and reports `unknown` (no crash, no 503)."""
+    assert _health_with(None, migrated_db, hub_pool, clock)["commit"] == UNKNOWN_COMMIT
+    assert _health_with("", migrated_db, hub_pool, clock)["commit"] == UNKNOWN_COMMIT
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        SHA[:12],  # short SHA
+        SHA + "0",  # 41 characters
+        SHA[:-1] + "g",  # not hex
+        f" {SHA}",  # surrounding space
+        f"{SHA}\n",  # trailing line feed
+        "main",  # a branch name
+        "unknown",  # the marker itself is no commit either, and stays the marker
+    ],
+)
+def test_health_commit_malformed(
+    value: str, migrated_db: HubDatabase, hub_pool: ConnectionPool[psycopg.Connection[Any]], clock: FixedClock
+) -> None:
+    """A malformed value never starts a crash and is never passed on: `unknown`."""
+    assert _health_with(value, migrated_db, hub_pool, clock)["commit"] == UNKNOWN_COMMIT
+
+
+def test_parse_commit() -> None:
+    assert parse_commit(SHA) == SHA
+    assert parse_commit(SHA.upper()) == SHA
+    assert parse_commit(None) == UNKNOWN_COMMIT
+    assert parse_commit("") == UNKNOWN_COMMIT
+    assert parse_commit(SHA[:39]) == UNKNOWN_COMMIT
+    assert parse_commit(SHA + "a") == UNKNOWN_COMMIT
+    assert parse_commit("z" * 40) == UNKNOWN_COMMIT
+    # the setting is known: it never stops the start, whatever its value
+    assert COMMIT == "AGENT_HUB_COMMIT"
+    assert load_config(hub_environ(AGENT_HUB_COMMIT="not a commit")).commit == UNKNOWN_COMMIT
+    assert load_config(hub_environ(AGENT_HUB_COMMIT=SHA)).commit == SHA
+    assert load_config(hub_environ()).commit == UNKNOWN_COMMIT
 
 
 def test_health_signed_is_signed(hub: HubHarness) -> None:

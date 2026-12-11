@@ -34,6 +34,7 @@ from .support import (
     Rig,
     bot_body,
     bot_of,
+    connection,
     guest,
     message,
     pairing_of,
@@ -618,6 +619,9 @@ def test_an_ended_orchestrator_gets_the_fixed_text_and_nothing_starts(
         assert delivery.env.handed == []
         assert delivery.resumed == []
         assert (await updates(rig))[1][0] == store.ANSWERED
+        if ended == "unknown":  # the session row is gone: the settle names it
+            settle = f"not_running owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason=session_unknown"
+            assert rig.env.log().count(settle) == 1
 
     run(store_dsn, monkeypatch, body)
 
@@ -698,22 +702,211 @@ def test_a_hub_that_still_sees_the_orchestrator_starting_keeps_the_text(
     run(store_dsn, monkeypatch, body)
 
 
-def test_a_starting_orchestrator_keeps_the_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The session runs but its orchestrator's keys are not registered yet (no `runner.orchestrator` row: it is
-    starting): the text is kept - never answered "not running" - and handed over once the orchestrator is claimed."""
+@pytest.mark.parametrize("hub", ["requested", "pairing"])
+def test_a_connecting_orchestrator_keeps_the_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch, hub: str) -> None:
+    """The session runs, its orchestrator's keys are not registered here yet (no `runner.orchestrator` row) and the hub
+    names its connection on its way - a request of the owner's browser that waits for keys, or a live pairing: the text
+    is kept with its reason in the log - never answered "not running" or "not connected" - and handed over once the
+    orchestrator is claimed, which is logged with its event ID."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, claimed=False)
         delivery = guest(rig, monkeypatch)
+        rig.hub.orchestrator_views[MAIN] = (
+            connection(requested=True) if hub == "requested" else connection(pairing=pairing_of(MAIN))
+        )
         rig.bot.updates = [message(1, "are you there?")]
         assert await poll(rig) == bridge.HOLD_S
         assert rig.bot.sent == []
         assert (await updates(rig))[1][0] == store.HELD
+        held = f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 reason={inbound.CONNECTING}"
+        assert held in rig.env.log()
         async with rig.env.pool.connection() as conn:
             await orchestrator_store.register(conn, MAIN, pairing_of(MAIN), datetime(2026, 11, 25, tzinfo=UTC))
         assert await poll(rig) == 0.0
         assert delivery.env.handed == [(MAIN, "are you there?")]
         assert rig.bot.sent == []
+        assert f"handed_over owner={ALICE} update_id=1 session_id={MAIN} attempt=2 event_id={EVENT}" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize("state", ["idle", "working", "suspended", "resuming"])
+def test_an_orchestrator_nobody_connected_answers_at_once(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """Production 2026-12-11: a main session of the hosted orchestrator that started without the page "Orchestrator" has
+    no connected orchestrator - no request, no pairing at the hub, no `runner.orchestrator` row here - and only the
+    owner's browser connects one. Every text woke the session and waited `MAX_HOLDS` silent passes for keys that never
+    came, then ended "not delivered". Now the hub's answer that nothing is on its way settles it at once with the text
+    that the orchestrator is not connected and what to do, logged, without a hand-over and without waking the
+    session; `/status` says the same."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, claimed=False, state=state)
+        delivery = guest(rig, monkeypatch)
+        rig.hub.orchestrator_views[MAIN] = connection()
+        rig.bot.updates = [message(1, "are you there?"), message(2, "/status")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.NOT_CONNECTED), (CHAT, texts.NOT_CONNECTED)]
+        assert delivery.env.handed == []
+        assert delivery.resumed == []
+        assert (await updates(rig))[1][0] == store.ANSWERED
+        settle = f"not_connected owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason={inbound.NOT_CONNECTED}"
+        assert rig.env.log().count(settle) == 1
+        assert ("GET", f"/v1/device/sessions/{MAIN}/orchestrator") in rig.hub.routed
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_not_connected_orchestrator_after_an_unknown_hand_over_may_have_it(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An update whose hand-over had an unknown outcome (found `delivering`) whose orchestrator is now not connected is
+    settled "may not have arrived", never "not connected": it may have become a prompt."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, claimed=False)
+        guest(rig, monkeypatch)
+        rig.hub.orchestrator_views[MAIN] = connection()
+        async with rig.env.pool.connection() as conn:
+            await store.mark(conn, ALICE, 1, store.DELIVERING, event_id=EVENT)
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
+        assert "not_connected owner=" not in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"), [((0, {}), "hub_unreachable"), ((403, {"error": "forbidden"}), "hub_forbidden")]
+)
+def test_a_hub_that_cannot_tell_the_connection_keeps_the_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, answer: tuple[int, dict[str, Any]], reason: str
+) -> None:
+    """The hub's answer on the connection does not come (unreachable, a refusal): a running session keeps the text with
+    that reason - nothing is answered on a guess - and the next pass asks again; `/status` keeps its former word."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, claimed=False)
+        delivery = guest(rig, monkeypatch)
+        rig.hub.view_refusals = [answer, answer]
+        rig.bot.updates = [message(1, "/status")]
+        await poll(rig)
+        assert rig.bot.sent == [(CHAT, texts.STATUS_STARTING)]
+        rig.bot.updates = [message(2, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.env.handed == []
+        assert f"held owner={ALICE} update_id=2 session_id={MAIN} attempt=1 reason={reason}" in rig.env.log()
+        rig.hub.orchestrator_views[MAIN] = connection()
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent[-1] == (CHAT, texts.NOT_CONNECTED)
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {**connection(), "session_id": NEWER},
+        {**connection(), "requested": "no"},
+        {key: value for key, value in connection().items() if key != "pairing"},
+    ],
+)
+def test_an_answer_that_is_no_view_of_the_session_keeps_the_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any]
+) -> None:
+    """A `2xx` that is no view of this session - empty, another session, `requested` no boolean, no `pairing` - is no
+    word of the hub that nothing is on its way: the text is kept with `hub_response_invalid`, never answered "not
+    connected" (ADR-820: no default of the device where the hub's value is missing), and `/status` says starting."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, claimed=False)
+        delivery = guest(rig, monkeypatch)
+        rig.hub.view_refusals = [(200, answer), (200, answer)]
+        rig.bot.updates = [message(1, "/status")]
+        await poll(rig)
+        assert rig.bot.sent == [(CHAT, texts.STATUS_STARTING)]
+        rig.bot.updates = [message(2, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.env.handed == []
+        assert rig.bot.sent == [(CHAT, texts.STATUS_STARTING)]
+        line = f"held owner={ALICE} update_id=2 session_id={MAIN} attempt=1 reason=hub_response_invalid"
+        assert line in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_starting_session_keeps_the_text_without_asking_the_hub(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A session on its way (`agent_starting`) without a row is kept as before: its orchestrator cannot be connected
+    before it runs, so the hub is not asked about it."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, claimed=False, state="agent_starting")
+        delivery = guest(rig, monkeypatch)
+        rig.hub.orchestrator_views[MAIN] = connection()
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert (await updates(rig))[1][0] == store.HELD
+        assert delivery.env.handed == []
+        assert rig.bot.sent == []
+        assert ("GET", f"/v1/device/sessions/{MAIN}/orchestrator") not in rig.hub.routed
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_device_without_its_sync_runtime_keeps_the_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without the device's sync runtime the hub cannot be asked: the text is kept with the reason `no_runtime`."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, claimed=False)
+        guest(rig, monkeypatch)
+        monkeypatch.setattr(inbound, "runtime", lambda _context: None)
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 reason=no_runtime" in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_suspended_session_whose_connection_runs_is_woken(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A paused session without a row whose connection the hub names on its way (a hosted orchestrator's pairing, which
+    the hub keeps across a pause, with the row not on this device) is resumed as before and the text kept."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, claimed=False, state="suspended")
+        delivery = guest(rig, monkeypatch)
+        rig.hub.orchestrator_views[MAIN] = connection(pairing=pairing_of(MAIN), state="active")
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.resumed == [MAIN]
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_every_hand_over_refusal_is_logged_with_its_codes(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refusal of the guest is logged with its checked error and cause (none without one), never with the text."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        delivery.env.failures = [
+            GuestRefused("orchestrator", 409, "state_conflict", cause="orchestrator_starting"),
+            GuestRefused("orchestrator", 404, "not_found"),
+        ]
+        rig.bot.updates = [message(1, "secret words")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert await poll(rig) == bridge.HOLD_S
+        log = rig.env.log()
+        ids = f"owner={ALICE} update_id=1 session_id={MAIN}"
+        assert f"handover_refused {ids} attempt=1 error=state_conflict cause=orchestrator_starting" in log
+        assert f"handover_refused {ids} attempt=2 error=not_found\n" in log
+        assert "secret words" not in log
 
     run(store_dsn, monkeypatch, body)
 
@@ -998,7 +1191,6 @@ def test_a_text_held_behind_a_resume_is_logged_and_its_answer_replies_to_it(
     ("session", "options", "reason"),
     [
         ({"state": "agent_starting"}, {}, "session_agent_starting"),
-        ({"claimed": False}, {}, "no_pairing"),
         ({}, {"vm": False}, "vm_not_running"),
         ({}, {"current": False}, "older_guest"),
         ({}, None, "no_deliverer"),

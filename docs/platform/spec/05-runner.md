@@ -4369,10 +4369,20 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      and the update `held`. The resume carries the reason `telegram_wake` (`records.TELEGRAM_WAKE`, kept as the
      session's `resume_reason`): no prompt of the runner's queue follows it, so - as for a session woken for a
      terminal (`terminal_wake`) - the journal makes the session `idle` once its guest reports the resumed agent ready
-     (`prompt_delivering`, `sessions.journal`), and a later pass hands the text over; starting or resuming (after a
-     resume that went through, until its agent is ready), running while its
-     orchestrator's keys are not registered yet (no `runner.orchestrator` row), no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
-     `guest_features.Change("ADR-706")`) → `held`; running → the
+     (`prompt_delivering`, `sessions.journal`), and a later pass hands the text over; paused or running without a
+     `runner.orchestrator` row → the runner first asks the hub whether the orchestrator's connection is on its way
+     (`GET /v1/device/sessions/{id}/orchestrator`: `requested`, or a live `pairing`) - only the owner's browser
+     connects an orchestrator (the page "Orchestrator", ADR-082 §6), so a main session started without that page has
+     none; when the hub names neither, the chat gets the fixed text that the orchestrator is not connected
+     (`texts.NOT_CONNECTED`, "may not have arrived" after an unknown outcome) at once and the session is not resumed
+     for it (production 2026-12-11: such a session was woken for every text and each text ended "not delivered" after
+     60 silent passes), and `/status` says the same; a running one whose connection runs, or whose answer did not come,
+     is `held` with the log line `held ... reason=` (`orchestrator_connecting`, `hub_unreachable`, `hub_<code>`,
+     `hub_response_invalid` for an answer that is no view of this session, `no_runtime`);
+     starting or resuming (after a resume that went through, until its agent is ready), no running VM, or a guest
+     without the change `ADR-706` (an older golden, no Telegram route; `guest_features.Change("ADR-706")`) → `held`;
+     every hand-over is logged with its outcome (`handed_over ... event_id=`, `handover_refused ... error= cause=`, the
+     guest's checked codes, never the text); running → the
      update is stored `delivering` with its event ID and handed to the guest (`POST
      /v1/sessions/{id}/orchestrator/telegram`, §17.3) with that ID as `prompt_id` - at the first hand-over a UUIDv7
      derived from the bot and the update, at every later one the stored ID (also after a new token of the same bot) (millisecond part the message's `date`, random part
@@ -4457,7 +4467,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    command menu (`setMyCommands`: `/status`, `/help`, the default and German) once per record version and start of
    the owner's bridge (`bridge._command_menu`; a failure logged, a `429` the pause, a `401` `token_revoked`). A linked
    account's `/help` or `/status` alone (`inbound.command`) is answered with a fixed text and never handed over;
-   `/status` reads the session's local state. A prompt, a voice message or a picture or file (ADR-908; each message of
+   `/status` reads the session's local state; only for a paused or running session without a `runner.orchestrator`
+   row it asks the hub once (`inbound._connection`) and answers the not-connected text when the hub names neither a
+   request nor a live pairing (§17.8 item 3, ADR-706 §4). A prompt, a voice message or a picture or file (ADR-908; each message of
    an album on its own) the guest took gets the receipt 👀 (`setMessageReaction`, `receipts.mark`); when the mirror delivers a message to that chat (not one blocked or failed) the marks until then are
    owed to come off (`receipts.answered`), and every pass takes off what is owed (`receipts.clear_owed`, also after a
    pass the pause ended); best effort, the marks in the daemon's memory. A text prompt that replies to a message carries
@@ -4533,7 +4545,9 @@ The fixed texts (`telegram.texts`) are the only texts the platform itself sends 
 German, in one message, without personal data, a host name or an address: only text and voice messages, pictures and
 files the user sends reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the three texts of ADR-908
 for a picture or a file - too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not passed on
-(`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
+(`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the
+orchestrator is not connected yet, so the message was not passed on - open the page "Orchestrator" once to connect it
+and send the message again (`NOT_CONNECTED`, §17.8 item 3); the end-to-end notice; the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
 the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
 request a new code (to the sender of the right code when the record could not be written); and the five texts of
