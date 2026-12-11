@@ -1773,11 +1773,11 @@
    "MAX_SENDS_PER_MINUTE": "rate"
   },
   "src/agent_runner/vaultuse/telegram.py": {
-   "MAX_ASK_AGAIN": "time",
    "MAX_DIALOGS": "page"
   },
   "src/agent_runner/vaultuse/telegramform.py": {
    "DEFAULT_LIMIT": "page",
+   "MAX_ASK_AGAIN": "time",
    "MAX_LIMIT": "page",
    "MAX_QUERY": "size",
    "MAX_TEXT": "external"
