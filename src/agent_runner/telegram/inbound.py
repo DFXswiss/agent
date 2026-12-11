@@ -806,8 +806,10 @@ async def _connection(context: Any, session_id: str) -> str:
     """What the hub says of the connection of the session's orchestrator, which only the owner's browser makes (ADR-082
     section 6: the request, the keys, the approval and the handover of the page "Orchestrator"; ADR-320 section 2):
     `CONNECTING` while it names a request the device has to answer with keys or a live pairing of the session
-    (`GET /v1/device/sessions/{id}/orchestrator`, `requested` or `pairing`), `NOT_CONNECTED` when it names neither, or
-    why it could not tell (`hub_unreachable`, `hub_<code>` of its refusal, `no_runtime` without an enrolled device)."""
+    (`GET /v1/device/sessions/{id}/orchestrator`, `requested` or `pairing`), `NOT_CONNECTED` when its view of this
+    session names neither, or why it could not tell (`hub_unreachable`, `hub_<code>` of its refusal,
+    `hub_response_invalid` for an answer that is no view of this session - another `session_id`, `requested` no
+    boolean, no `pairing` -, `no_runtime` without an enrolled device): only the hub's own word settles a text."""
     sync = runtime(context)
     if sync is None:
         return "no_runtime"
@@ -817,7 +819,10 @@ async def _connection(context: Any, session_id: str) -> str:
         return f"hub_{refusal.code}"
     except HubTransportError:
         return "hub_unreachable"
-    return CONNECTING if view.get("requested") is True or view.get("pairing") is not None else NOT_CONNECTED
+    requested = view.get("requested")
+    if view.get("session_id") != session_id or not isinstance(requested, bool) or "pairing" not in view:
+        return "hub_response_invalid"  # no word of the hub on this session: kept, never taken for "not connected"
+    return CONNECTING if requested or view["pairing"] is not None else NOT_CONNECTED
 
 
 async def _not_connected(item: _Item) -> bool:

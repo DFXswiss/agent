@@ -4376,7 +4376,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      for it (production 2026-12-11: such a session was woken for every text and each text ended "not delivered" after
      60 silent passes), and `/status` says the same; a running one whose connection runs, or whose answer did not come,
      is `held` with the log line `held ... reason=` (`orchestrator_connecting`, `hub_unreachable`, `hub_<code>`,
-     `no_runtime`);
+     `hub_response_invalid` for an answer that is no view of this session, `no_runtime`);
      starting or resuming (after a resume that went through, until its agent is ready), no running VM, or a guest
      without the change `ADR-706` (an older golden, no Telegram route; `guest_features.Change("ADR-706")`) → `held`;
      every hand-over is logged with its outcome (`handed_over ... event_id=`, `handover_refused ... error= cause=`, the

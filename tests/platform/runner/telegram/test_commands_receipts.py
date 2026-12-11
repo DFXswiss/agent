@@ -165,6 +165,8 @@ def test_the_help_text_and_the_status_of_every_state(store_dsn: str, monkeypatch
             await poll(rig)
         assert rig.bot.sent == [(CHAT, texts.HELP), *((CHAT, text) for _state, text in cases)]
         assert delivery.env.handed == []
+        # its orchestrator has a row here: `/status` never asks the hub about the connection
+        assert ("GET", f"/v1/device/sessions/{MAIN}/orchestrator") not in rig.hub.routed
         assert set((await states(rig)).values()) == {store.ANSWERED}
 
     run(store_dsn, monkeypatch, body)

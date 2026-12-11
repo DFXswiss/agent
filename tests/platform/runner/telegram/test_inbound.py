@@ -791,6 +791,39 @@ def test_a_hub_that_cannot_tell_the_connection_keeps_the_text(
     run(store_dsn, monkeypatch, body)
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {**connection(), "session_id": NEWER},
+        {**connection(), "requested": "no"},
+        {key: value for key, value in connection().items() if key != "pairing"},
+    ],
+)
+def test_an_answer_that_is_no_view_of_the_session_keeps_the_text(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any]
+) -> None:
+    """A `2xx` that is no view of this session - empty, another session, `requested` no boolean, no `pairing` - is no
+    word of the hub that nothing is on its way: the text is kept with `hub_response_invalid`, never answered "not
+    connected" (ADR-820: no default of the device where the hub's value is missing), and `/status` says starting."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, claimed=False)
+        delivery = guest(rig, monkeypatch)
+        rig.hub.view_refusals = [(200, answer), (200, answer)]
+        rig.bot.updates = [message(1, "/status")]
+        await poll(rig)
+        assert rig.bot.sent == [(CHAT, texts.STATUS_STARTING)]
+        rig.bot.updates = [message(2, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert delivery.env.handed == []
+        assert rig.bot.sent == [(CHAT, texts.STATUS_STARTING)]
+        line = f"held owner={ALICE} update_id=2 session_id={MAIN} attempt=1 reason=hub_response_invalid"
+        assert line in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_starting_session_keeps_the_text_without_asking_the_hub(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -826,9 +859,8 @@ def test_a_device_without_its_sync_runtime_keeps_the_text(store_dsn: str, monkey
 
 
 def test_a_suspended_session_whose_connection_runs_is_woken(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A paused session without a row whose connection the hub names on its way is resumed as before and the text
-    kept. The hub's rules hardly produce this answer for a paused session (a suspend ends an open pairing and
-    `requested` needs a running one); the test pins that the runner follows the hub's answer, not a guess of its own."""
+    """A paused session without a row whose connection the hub names on its way (a hosted orchestrator's pairing, which
+    the hub keeps across a pause, with the row not on this device) is resumed as before and the text kept."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, claimed=False, state="suspended")

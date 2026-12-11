@@ -236,8 +236,8 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   neither a request that waits for keys nor a live pairing, the chat gets at once the fixed text that the orchestrator
   is not connected and that the page "Orchestrator" connects it, the session is not resumed for it, and `/status`
   says the same - instead of waking the session and ending "not delivered" after 60 silent passes (production
-  2026-12-11). While the hub names the connection on its way, or cannot answer, the text is held as before, with the
-  reason in the log. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
+  2026-12-11). While the hub names the connection on its way, or gives no answer that is its view of this session, a
+  running session's text is held as before, with the reason in the log, and a paused session is resumed as before. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
   claimed, running orchestrator session; each one is logged with its outcome (`handed_over`, `handover_refused` with
   the guest's checked codes). An ended orchestrator gets the fixed "not running" text instead:
   the bridge never restarts it and never pairs an agent. The guest runs `agent-platform telegram-prompt --session` as
