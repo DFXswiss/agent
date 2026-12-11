@@ -52,8 +52,8 @@ HUB_API = 2
 """`limits.api` of a hub that takes `label_ci` in a registration (an older hub refuses the unknown field)."""
 
 
-def hub_decides(desired: Mapping[str, Any] | None) -> bool:
-    """The hub takes `label_ci` in a registration and decides on it (`limits.api` `HUB_API` or more)."""
+def hub_takes_facts(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `label_ci` in a registration and refuses on it (`limits.api` `HUB_API` or more)."""
     found = None if desired is None else desired.get("limits")
     value = found.get("api") if isinstance(found, Mapping) else None
     return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_API

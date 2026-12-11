@@ -521,7 +521,9 @@ def test_the_new_types_check_the_connection_and_the_repository(store_dsn: str, g
             expected = text_gate.issue_checked if writes else precheck.repo_access
             assert PRECHECKS[op_type].__wrapped__ is expected  # type: ignore[attr-defined]
             found = await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO}))
-            assert (found.dedupe, found.data) == ({}, await own(env))
+            # a type that sets labels names the facts of the label `ci` (ADR-983): here no labels, so none to read
+            no_ci = {"label_ci": {"requested": False, "present": None, "review1": None}, "label_ci_head": None}
+            assert (found.dedupe, found.data) == ({}, {**await own(env), **(no_ci if writes else {})})
             assert await refused(env, op_type, {"repo": "octo-org/nothing"}) == "repo_not_accessible"
             assert await refused(env, op_type, {"repo": REPO}, owner=None) == "identity_forbidden"
         assert {

@@ -33,7 +33,7 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
 - `label_ci` (ADR-983): for a type that sets labels (`github.label_ci.LABEL_TYPES`) that passed the local checks, the
   facts its pre-check read - whether the labels it leaves contain `ci`, whether the target carries `ci` now and
   whether a defect-free Review 1 names the pull request's current head - in plaintext, only towards a hub with
-  `limits.api` 2 or more (`label_facts`, `label_ci.hub_decides`): the hub never sees the parameters and refuses on
+  `limits.api` 2 or more (`label_facts`, `label_ci.hub_takes_facts`): the hub never sees the parameters and refuses on
   these facts (`label_forbidden`), and it refuses such a type without them.
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
@@ -206,7 +206,7 @@ async def build(
     label_facts: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
-    `label_ci` (`github.label_ci.hub_decides`)."""
+    `label_ci` (`github.label_ci.hub_takes_facts`)."""
     noted = attribution or {}
     draft = params_draft(op, at=at, params=op.params)
     size_exceeded = False

@@ -930,7 +930,7 @@ class Pipeline:
                         params=checked.get("params", op.params),
                         extra=checked.get("dedupe", {}),
                         attribution=checked.get("data", {}),
-                        label_facts=label_ci.hub_decides(self.env.desired),
+                        label_facts=label_ci.hub_takes_facts(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
