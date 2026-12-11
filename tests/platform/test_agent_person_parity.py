@@ -92,6 +92,11 @@ ALLOWED: dict[tuple[str, str], str] = {
         SIGNER + " (the author of a stored `ci.check` of the run against the device that signed this one; no person is"
         " compared)"
     ),
+    # ADR-082 section 9.14: the key a stored subscription record must verify under; the owner's own agent signs with its
+    # own key and is found among the readers of the owner's `CK` (`Writers.readers`), never as the owner
+    ("agent_hub/subscriptions/verdict.py", "author_id == owner"): (
+        SIGNER + " (a record the owner signed verifies under the owner's registered identity key)"
+    ),
     # ADR-465 section 2: a py-spy capture of a platform process starts only on a request the operator signed personally
     ("agent_runner/profiling/requests.py", "flow.requester == flow.user"): (
         "a profile of a platform process is started by the operator in person only, never by one of the operator's"

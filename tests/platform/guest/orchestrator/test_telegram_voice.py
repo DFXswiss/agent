@@ -83,11 +83,20 @@ def test_canonical_base64url_is_exactly_what_encodes_its_own_bytes(prefix: str) 
 
 MEMORY_CHECK = """
 import resource, sys
+from pathlib import Path
 from agent_guest.schema import SchemaSet
 body = {"audio": "A" * int(sys.argv[2]), "prompt_id": sys.argv[3]}
 assert SchemaSet(sys.argv[1]).errors("guest/orchestrator-telegram-voice.request.json", body) == []
-print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+status = Path("/proc/self/status")
+if status.exists():
+    print(next(line.split()[1] for line in status.read_text().splitlines() if line.startswith("VmHWM:")))
+else:
+    print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)
 """
+"""The peak of this process alone, in KiB. Not `ru_maxrss` on Linux: the kernel keeps the high-water mark of the
+memory a process had before its `exec` - for the child of a pytest worker that is the worker's own peak, hundreds of
+MB in a full CI shard - while `VmHWM` belongs to the memory of the new program only. macOS has no `/proc` and its
+`ru_maxrss` counts in bytes and starts with the new program."""
 
 
 def test_the_schema_check_of_the_largest_audio_stays_small() -> None:
@@ -105,7 +114,7 @@ def test_the_schema_check_of_the_largest_audio_stays_small() -> None:
         timeout=120,
         env={**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), os.environ.get("PYTHONPATH", "")])},
     )
-    peak_kib = int(found.stdout)  # `ru_maxrss` is in KiB on Linux
+    peak_kib = int(found.stdout)  # `VmHWM` of the check's own program (`MEMORY_CHECK`)
     assert peak_kib < 300 * 1024, peak_kib
 
 

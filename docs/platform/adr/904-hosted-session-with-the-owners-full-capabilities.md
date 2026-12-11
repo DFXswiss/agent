@@ -176,7 +176,7 @@ that lists the row, or the question the row names); **no** – not possible, wit
   per task and category (shell, AppleScript, files, Chrome) for a limited time. A menu bar switch and
   `agent-platform host off` stop the bridge at once. The categories "keychain" and "hardware key" do not exist
   (decisions 6 and 4). These settings live on the laptop on purpose: a compromised hub or central executor
-  must not be able to open the owner's computer. [ADR-820](820-a-device-decides-nothing.md) and E-71 cover runner
+  must not be able to open the owner's computer. [ADR-820](820-a-device-decides-nothing.md) and E-76 cover runner
   devices and guests, not a person's agent tool; the bridge is the person's own gate, like a passkey, not a policy of
   the platform.
 - **Laptop off, asleep, logged out or bridge stopped.** The operation answers `host_offline` at once (with the time the

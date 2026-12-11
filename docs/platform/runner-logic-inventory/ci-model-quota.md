@@ -447,7 +447,7 @@
 - risk: high
 
 ### MQ-31  Pricing of usage
-- where: `src/agent_runner/model/usage.py` `usage_item` (128), `COST_BASIS` (71); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
+- where: `src/agent_runner/model/usage.py` `usage_item` (151), `COST_BASIS` (82); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
 - names: `agent_runner.model.usage:usage_item`, `agent_runner.model.usage:COST_BASIS`, `agent_runner.model.catalog:Catalog.list_cost_micro_usd`, `agent_runner.model.catalog:PRICED_TOKENS`
 - kind: estimate
 - decides: `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0.
@@ -528,9 +528,9 @@
 - where: `src/agent_runner/model/retry.py` `observe` (82), `run_once` (123), `_continue` (139)
 - names: `agent_runner.model.retry:observe`, `agent_runner.model.retry:run_once`, `agent_runner.model.retry:RETRYABLE`, `agent_runner.model.retry:BACKOFF_S`, `agent_runner.model.retry:MAX_ATTEMPTS`
 - kind: retry-policy, schedule, local-state
-- decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 60, 180 and 600 s, at most three times; dropped when a person's prompt waits.
-- inputs: the guest's `session.state` records, `runner.turn_retry`, the wall clock.
-- hub knows today: nothing of the schedule.
+- decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 10 (60 until 2026-12-11), 180 and 600 s, never before the provider's `Retry-After` of the turn's last refusal (a later answered request of the session - status below 400, no `Retry-After` - forgets the noted wait, `retry.answered`; otherwise it is kept until the turn ends), at most three times; dropped when a person's prompt waits.
+- inputs: the guest's `session.state` records, the provider's `Retry-After` of the turn's last refusal (the guest's `usage.retry_after`, forgotten at a later answered request, kept as `runner.turn_retry.not_before`), `runner.turn_retry`, the wall clock.
+- hub knows today: since 2026-12-11 the time of each scheduled continuation (`session_wait` with the cause `model_retry`, `hub.session.retry_wait_until`), only to show it in the task (`working/model_retry`); it decides nothing of the schedule. With the `access_observation` of a `429` it also receives the provider's `Retry-After` (`retry_after`) and marks the access used up when that wait is longer than its streak window (a decision of the hub, not of the device).
 - two devices differ: only by version; the row is lost when the session moves to another device.
 - verdict: moves
 - why: the hub already owns retries of sessions (`src/agent_hub/sessions/retry.py`, `model_retry.py`) and should own this one.
@@ -642,7 +642,7 @@
 - risk: low
 
 ### MQ-46  Which subscription and origin a request is booked to
-- where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (155-170)
+- where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (195-246)
 - names: `agent_runner.model.served:subscription`, `agent_runner.model.served:_own_access`, `agent_runner.model.served:_pooled`, `agent_runner.model.usage:handle`
 - kind: estimate, fallback
 - decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item, with fallbacks for sessions without binding or label.

@@ -37,6 +37,7 @@
     "runner.task_wiped",
     "cloudflare.pages",
     "session.skills",
-    "vault.web_request"
+    "vault.web_request",
+    "session.context_fact"
   ]
 }

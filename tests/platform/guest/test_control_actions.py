@@ -19,10 +19,11 @@ import pytest
 from agent_guest import contexts, delivery, registry, sessions, tmux
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
-from agent_guest.control_routes import control
+from agent_guest.control_routes import control, prompts, turns
 from agent_guest.driver import ClaudeCodeDriver
-from agent_guest.hook_addons import idle
+from agent_guest.hook_addons import compaction, idle
 from agent_guest.hooks import HookCall
+from agent_guest.prompts import PromptRegistry
 from agent_guest.server import ApiContext
 from agent_guest.state import StateError
 from tests.platform.guest.conftest import SESSION_ID, ControlClient, FakeClock, make_session
@@ -32,6 +33,7 @@ from tests.platform.guest.sessions.conftest import FakeSystem, TmuxRunner
 CONTROL = f"/v1/sessions/{SESSION_ID}/control"
 CLAUDE_ID = "5f0c6a3e-2b1d-4c8e-9a7f-1e2d3c4b5a69"
 OTHER_CLAUDE_ID = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+PROMPT_ID = "01a26250-0000-7000-8000-000000000001"
 
 
 @dataclass
@@ -396,6 +398,26 @@ def test_turn_ended_of_an_unknown_session(api_client: ApiClient) -> None:
         api_client.call("session.turn_ended", {"session_id": SESSION_ID, "claude_session_id": None, "failed": False})
 
 
+FAILED_TURN = {
+    "session_id": SESSION_ID,
+    "claude_session_id": CLAUDE_ID,
+    "failed": True,
+    "stop_error": "invalid_request",
+}
+
+
+def test_a_failed_turn_ends_idle_and_closes_the_window_the_guest_decides_nothing(
+    context: ControlContext, api_client: ApiClient, manager: sessions.SessionManager
+) -> None:
+    """ADR-064 section 1a, KONZEPT E-71: a too-long turn's `StopFailure` only makes the session `idle` (with its error
+    class) and closes a window; the guest never ends the session for it - the hub decides from the facts."""
+    put(context, "working")
+    api_client.call("turn.compaction", {"session_id": SESSION_ID, "open": True})
+    assert api_client.call("session.turn_ended", FAILED_TURN) == {"state": "idle"}
+    assert states(context) == [{"state": "idle", "claude_session_id": CLAUDE_ID, "stop_error": "invalid_request"}]
+    assert api_client.call("turn.check", {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": False}
+
+
 def write_meta(manager: sessions.SessionManager, depth: object) -> None:
     identity = {"task_id": "t", "parent_session_id": None, "depth": depth}
     manager._write_meta(SESSION_ID, {"identity": identity, "stopped_at": None})
@@ -549,3 +571,113 @@ def test_the_addon_calls_the_control_process(context: ControlContext) -> None:
     ]
     assert idle.ADDON.events == frozenset({"Stop", "StopFailure"})
     assert json.dumps(sorted(idle.ADDON.events)) == '["Stop", "StopFailure"]'
+
+
+# ------------------------------------------------------------------------------------------------ compaction addon
+
+
+def test_pre_compact_opens_and_post_compact_closes_the_window(
+    context: ControlContext, hooks: HookClient, manager: sessions.SessionManager
+) -> None:
+    """2026-12-10: the turn ended on "Prompt is too long" (`StopFailure`, the session `idle`), then Claude Code's
+    compaction was refused because no turn was confirmed. Its `PreCompact` hook now opens the window the gateway
+    honours, and `PostCompact` closes it again."""
+    put(context, "working")
+    failed = hook_body("StopFailure", session_id=CLAUDE_ID, error="invalid_request")
+    assert hooks.post("StopFailure", failed).status == 200
+    assert current(context) == "idle"
+    assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": False}
+    assert hooks.post("PreCompact", hook_body("PreCompact", session_id=CLAUDE_ID, trigger="auto")).json() == {}
+    assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": True}
+    assert hooks.post("PostCompact", hook_body("PostCompact", session_id=CLAUDE_ID, trigger="auto")).json() == {}
+    assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": False}
+    # the guest decided nothing: the session is idle and recovered; the facts are journaled for the hub
+    assert current(context) == "idle"
+    records, _ = context.journal.read(after=0, limit=100)
+    events = [record["body"].get("event") for record in records if record["kind"] == "session.hook"]
+    assert events == ["StopFailure", "PreCompact", "PostCompact"]
+    assert "failed" not in [state["state"] for state in states(context)]
+
+
+def test_an_accepted_prompt_closes_the_window(context: ControlContext, manager: sessions.SessionManager) -> None:
+    put(context, "idle")
+    turns.compaction(context, {"session_id": SESSION_ID, "open": True})
+    PromptRegistry(context.journal, context.state).register(SESSION_ID, PROMPT_ID, "Go on.")
+    assert prompts.check(context, {"session_id": SESSION_ID, "prompt": "Go on."})["accepted"] is True
+    assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": True, "compaction": False}
+
+
+def test_a_refused_prompt_leaves_the_window(context: ControlContext, manager: sessions.SessionManager) -> None:
+    put(context, "idle")
+    turns.compaction(context, {"session_id": SESSION_ID, "open": True})
+    # an unreadable hook body is the refusal (`prompt` null): no turn, the window stays
+    assert prompts.check(context, {"session_id": SESSION_ID, "prompt": None})["accepted"] is False
+    assert turns.check(context, {"session_id": SESSION_ID}) == {"confirmed": False, "compaction": True}
+
+
+def test_the_compaction_addon_calls_the_control_process(context: ControlContext) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    class Control:
+        def call(self, op: str, args: dict[str, Any]) -> dict[str, Any]:
+            calls.append((op, args))
+            return {}
+
+    api = ApiContext(config=context.config, schemas=context.schemas, control=Control())  # type: ignore[arg-type]
+    for event in ("PreCompact", "PostCompact"):
+        call = HookCall(event=event, session_id=SESSION_ID, body=None, decision="none", decorate=False)
+        assert compaction.handle(api, call) is None
+    assert calls == [
+        ("turn.compaction", {"session_id": SESSION_ID, "open": True}),
+        ("turn.compaction", {"session_id": SESSION_ID, "open": False}),
+    ]
+    assert compaction.ADDON.events == frozenset({"PreCompact", "PostCompact"})
+
+
+REJECTED_429 = (
+    "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later."
+)
+"""The text a session ended its turn with on 2026-12-10 and then sat idle until a person wrote again."""
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        # the hook body of that turn: the class Claude Code names wins
+        (
+            {"error": "rate_limit", "error_details": "429 Too Many Requests", "last_assistant_message": REJECTED_429},
+            "rate_limit",
+        ),
+        # without a known class, the text that names the HTTP 429 makes it a rate limit
+        ({"error": "unknown", "last_assistant_message": REJECTED_429}, "rate_limit"),
+        ({"last_assistant_message": REJECTED_429}, "rate_limit"),
+        ({"error": "something_new", "error_details": "429 Too Many Requests"}, "rate_limit"),
+        ({"error": "unknown", "error_details": "HTTP 429"}, "rate_limit"),
+        ({"error": "unknown", "error_details": "http 429"}, "unknown"),
+        # a status field of 429
+        ({"error": 429, "status": 429}, "rate_limit"),
+        ({"status_code": "429"}, "rate_limit"),
+        ({"status": True, "status_code": 4290}, "unknown"),
+        # the digits alone, or inside another token, are no HTTP 429
+        ({"error": 429, "error_details": "429"}, "unknown"),
+        ({"error": "unknown", "last_assistant_message": "request req_429 failed (4290)"}, "unknown"),
+        ({"error": "unknown", "last_assistant_message": "HTTP 4290 or XHTTP 429 or 1429 Too Many"}, "unknown"),
+        ({"error": "unknown", "last_assistant_message": "id-429 Too Many"}, "unknown"),
+        # a known class keeps its own meaning, and a number that only contains 429 is no 429
+        ({"error": "overloaded", "last_assistant_message": REJECTED_429}, "overloaded"),
+        ({"error": "unknown", "last_assistant_message": "API Error: 4290 tokens over the limit"}, "unknown"),
+        ({"error": "unknown", "error_details": 429, "last_assistant_message": ["429"]}, "unknown"),
+        (None, "unknown"),
+    ],
+)
+def test_the_error_class_of_a_rejected_429(body: dict[str, Any] | None, expected: str) -> None:
+    assert idle.stop_error(body) == expected
+
+
+def test_the_real_429_text_ends_the_turn_as_a_rate_limit(
+    context: ControlContext, hooks: HookClient, manager: sessions.SessionManager
+) -> None:
+    put(context, "working")
+    body = hook_body("StopFailure", session_id=CLAUDE_ID, error="unknown", last_assistant_message=REJECTED_429)
+    assert hooks.post("StopFailure", body).status == 200
+    assert states(context) == [{"state": "idle", "claude_session_id": CLAUDE_ID, "stop_error": "rate_limit"}]

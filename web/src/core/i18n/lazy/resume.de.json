@@ -6,6 +6,7 @@
   "reason.version_incompatible": "der gesicherte Kontext zu einer nicht verträglichen Version gehört",
   "reason.restore_failed": "der gespeicherte Stand nicht wiederhergestellt werden konnte oder ein Start daraus scheiterte; sie arbeitet ohne ihn weiter, mit dem Branch der Aufgabe und ihrem Verlauf",
   "reason.model_family_changed": "das frühere Gespräch zu einer anderen Anbieterfamilie gehört; eine Sitzung behält ein Modell und eine Anbieterfamilie, darum beginnt diese ein neues Gespräch, mit dem Branch der Aufgabe und ihrem Verlauf",
+  "reason.context_overflow": "das frühere Gespräch zu lang für das Kontextfenster des Modells wurde und sich nicht zusammenfassen liess; darum beginnt diese ein neues Gespräch, mit dem Branch der Aufgabe und ihrem Verlauf",
   "reason.unknown": "der frühere Kontext nicht wiederhergestellt werden konnte",
   "restored": "Fortgesetzt mit vollem Kontext der ursprünglichen Sitzung",
   "restored.workspace_omitted": "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu groß und wurde nicht wiederhergestellt.",
@@ -17,5 +18,7 @@
   "moved.cut": "Auf {to} verschoben, weil {from} keinen Platz hatte – der Arbeitsschritt, der auf eine Arbeits-VM wartete, wird dort wiederholt",
   "moved.unnamed": "Auf ein Gerät mit Platz verschoben, weil das vorige Gerät keinen Platz hatte – der Arbeitsschritt, der auf eine Arbeits-VM wartete, wird dort wiederholt",
   "cut.here": "Der Arbeitsschritt, der auf eine Arbeits-VM wartete, wurde für einen Umzug auf ein Gerät mit Platz beendet – er wird auf diesem Gerät wiederholt, die Aufgabe ist nicht umgezogen",
-  "recovered": "Die Plattform hat diese Sitzung selbst neu gestartet, nachdem die vorige gescheitert war ({cause}) – automatischer Versuch {attempt}"
+  "recovered": "Die Plattform hat diese Sitzung selbst neu gestartet, nachdem die vorige gescheitert war ({cause}) – automatischer Versuch {attempt}",
+  "recovered.at": "Die vorige Sitzung ist gescheitert ({cause}); die Plattform setzt die Aufgabe um {time} selbst fort – automatischer Versuch {attempt}",
+  "recovered.soon": "Die vorige Sitzung ist gescheitert ({cause}); die Plattform setzt die Aufgabe selbst fort, sobald ein Gerät Platz hat – automatischer Versuch {attempt}"
 }

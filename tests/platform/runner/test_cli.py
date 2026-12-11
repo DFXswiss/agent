@@ -33,6 +33,7 @@ from agent_runner import cli, lifecycle
 from agent_runner.__main__ import main
 from agent_runner.cli import Output, run_cli
 from agent_runner.errors import RunnerError
+from agent_runner.host import Account
 from agent_runner.identity import Device, generate_keys, load_identity, write_device, write_keys
 from agent_runner.logstamp import Background
 from agent_runner.profiling import install as profiling_install
@@ -1015,7 +1016,10 @@ def test_uninstall_as_root_delegates_to_the_runner_account(
                 "/usr/bin/env",
                 "-i",
                 "AGENT_RUNNER_HOME=/srv/runner",
+                f"HOME={captured.host.account('runner').home}",  # what launchd gives the daemon: Lima needs it
+                "LOGNAME=runner",
                 "PATH=/usr/bin",
+                "USER=runner",
                 sys.executable,
                 "-m",
                 "agent_runner",
@@ -1026,6 +1030,43 @@ def test_uninstall_as_root_delegates_to_the_runner_account(
     ]
     assert captured.stdout.getvalue() == "runner.uninstall service=removed user=runner identity=kept\n"
     assert "runner.uninstall_step runner.uninstall service=absent" in captured.stderr.getvalue()
+
+
+def test_uninstall_as_root_gives_the_account_step_the_environment_launchd_builds(
+    make_host: Callable[..., Any], env_for: Callable[..., dict[str, str]], runner_home: Path, fake_tools: Any
+) -> None:
+    """10.12.: the plist has no `HOME` and `env -i` dropped the one of `sudo -H`, so `limactl` stopped and the VM
+    cleaner failed (`uninstall_failed vm-instances`). The account's `HOME`, `USER`, `LOGNAME` and `SHELL` come from the
+    account database below the plist's variables; a variable the plist sets wins, as with launchd."""
+    entry = Account(uid=501, gid=20, home=Path("/var/runner-home"), shell="/bin/zsh")
+    captured = make_host(env_for(runner_home), geteuid=lambda: 0, account=lambda name: entry)
+    plist = runner_home / "swiss.dfx.agent-runner.plist"
+    installed_plist(plist, env={"AGENT_RUNNER_HOME": "/srv/runner", "PATH": "/usr/bin", "USER": "plist-user"})
+    fake_tools.answers["sudo"] = [(0, "", "")]
+    assert run_cli(["uninstall"], captured.host) == 0
+    argv = fake_tools.calls[-1][1]
+    assert argv[argv.index("-i") + 1 : argv.index(sys.executable)] == [
+        "AGENT_RUNNER_HOME=/srv/runner", "HOME=/var/runner-home", "LOGNAME=runner", "PATH=/usr/bin", "SHELL=/bin/zsh",
+        "USER=plist-user",
+    ]  # fmt: skip
+    installed_plist(plist, env={"HOME": "/var/elsewhere-home"})
+    fake_tools.answers["sudo"] = [(0, "", "")]
+    assert run_cli(["uninstall"], captured.host) == 0
+    argv = fake_tools.calls[-1][1]
+    assert "HOME=/var/elsewhere-home" in argv
+    assert "HOME=/var/runner-home" not in argv
+
+
+def test_uninstall_as_root_refuses_an_account_the_database_does_not_know(
+    make_host: Callable[..., Any], env_for: Callable[..., dict[str, str]], runner_home: Path, fake_tools: Any
+) -> None:
+    captured = make_host(env_for(runner_home), geteuid=lambda: 0)
+    plist = runner_home / "swiss.dfx.agent-runner.plist"
+    installed_plist(plist, user="ghost")  # the conftest's account database knows no `ghost`
+    assert run_cli(["uninstall"], captured.host) == 1
+    assert captured.stderr.getvalue() == "runner.error code=service_user_invalid\n"
+    assert plist.exists()  # nothing removed
+    assert fake_tools.calls == []
 
 
 def test_uninstall_as_root_failure_of_the_account_step(

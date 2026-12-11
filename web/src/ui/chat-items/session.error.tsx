@@ -23,6 +23,7 @@ export const GUEST_ERROR_CODES: ReadonlySet<string> = new Set([
   'auth_rate_limited',
   'turn_unconfirmed',
   'tools_unavailable',
+  'context_overflow',
 ]);
 const CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 

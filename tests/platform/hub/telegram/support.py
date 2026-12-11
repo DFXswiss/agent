@@ -5,7 +5,8 @@ the user's hosted orchestrator, `GET /v1/me/orchestrator` `orchestrator`, also w
 works on a platform device, built on
 the scene of `tests/platform/hub/agents/test_orchestrator.py` (private organization, platform device, session); the
 device is assigned to the organization's default workgroup (as a platform device's own `device_assign_org` projects it,
-ADR-471), so it is eligible for the owner's `CK`, which is stored as epoch 1. It adds
+ADR-471), so it is eligible for the owner's `CK`, which is stored as epoch 1, and its runner announced the Telegram
+bridge (`announce`, `features.TELEGRAM`). It adds
 
 - `record(...)`: a `telegram_bot` record sealed under the owner's `CK` whose body carries the obviously fake token
   `FAKE_TOKEN` (the hub only sees ciphertext), signed by its author (the owner or the device);
@@ -36,6 +37,7 @@ from agent_hub.crypto import request as request_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import TELEGRAM
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from tests.platform.hub.agents.test_orchestrator import Scene, build, execute
 from tests.platform.hub.conftest import HubHarness, SignedClient
@@ -73,7 +75,8 @@ def code_hash(code: str = CODE) -> str:
 
 
 def eligible(hub: HubHarness, org: str, wg: str, device: Actor) -> None:
-    """The device as an assigned member of the organization's workgroup (the projection of the membership log)."""
+    """The device as an assigned member of the organization's workgroup (the projection of the membership log), with a
+    runner that announced the Telegram bridge (`features.TELEGRAM`)."""
     execute(
         hub,
         "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
@@ -82,6 +85,12 @@ def eligible(hub: HubHarness, org: str, wg: str, device: Actor) -> None:
         device.id,
     )
     execute(hub, "INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 1)", wg, device.id)
+    announce(hub, device, TELEGRAM)
+
+
+def announce(hub: HubHarness, device: Actor, *features: str) -> None:
+    """The features the device's runner announced on its last connection (`device.features`)."""
+    execute(hub, "UPDATE hub.device SET features = %s WHERE id = %s", list(features), device.id)
 
 
 @dataclass

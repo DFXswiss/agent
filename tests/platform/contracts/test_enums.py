@@ -120,6 +120,8 @@ SPEC_SESSION_FAILURES = (
     " model_not_allowed"
     # ADR-818 section 7 (contracts/changes/ADR-818.md): a runner that obeys the access orders got none for the session
     " access_order_missing"
+    # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): the conversation no longer fit, even after compaction
+    " context_overflow"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -147,6 +149,7 @@ SPEC_OUTBOX_AUDIT = (
     " cloudflare.pages"  # ADR-524 section 6 (contracts/changes/CFP-01.md)
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
     " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
+    " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -319,7 +322,7 @@ SPEC_ATTENTION = {
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
         " skills_unavailable",  # ADR-433 section 5
     ),
-    "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
+    "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
@@ -454,6 +457,8 @@ def test_outbox_audit_actions() -> None:
     assert document["actions"] == expand(SPEC_OUTBOX_AUDIT)
 
 
+CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
+"""ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

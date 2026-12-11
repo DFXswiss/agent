@@ -6,6 +6,7 @@
   "reason.version_incompatible": "the saved context belongs to an incompatible version",
   "reason.restore_failed": "its saved state could not be restored or a start from it failed; it continues without it, from the branch of the task and its messages",
   "reason.model_family_changed": "the earlier conversation belongs to another provider family; a session keeps one model and provider family, so this one starts a new conversation, from the branch of the task and its messages",
+  "reason.context_overflow": "the earlier conversation grew too long for the model's context window and could not be compacted, so this one starts a new conversation, from the branch of the task and its messages",
   "reason.unknown": "the earlier context could not be restored",
   "restored": "Continued with the full context of the original session",
   "restored.workspace_omitted": "Continued with the full conversation; the workspace was too large and was not restored.",
@@ -17,5 +18,7 @@
   "moved.cut": "Moved to {to} because {from} had no room – the turn that waited for a work VM is repeated there",
   "moved.unnamed": "Moved to a device with room because the previous device had no room – the turn that waited for a work VM is repeated there",
   "cut.here": "The turn that waited for a work VM was ended to move the task to a device with room – it is repeated on this device, the task did not move",
-  "recovered": "The platform started this session again by itself after the previous one failed ({cause}) – automatic attempt {attempt}"
+  "recovered": "The platform started this session again by itself after the previous one failed ({cause}) – automatic attempt {attempt}",
+  "recovered.at": "The previous session failed ({cause}); the platform continues the task by itself at {time} – automatic attempt {attempt}",
+  "recovered.soon": "The previous session failed ({cause}); the platform continues the task by itself as soon as a device has room – automatic attempt {attempt}"
 }

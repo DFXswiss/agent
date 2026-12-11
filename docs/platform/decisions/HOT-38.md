@@ -15,7 +15,10 @@ unused goldens are removed. Design: ADR-093 addendum HOT-38.
    (`flush_vm`) - and the sessions continue on the new VM at their next prompt. It pauses only when nothing else keeps
    the VM, so no session is paused for a switch that cannot happen. Never paused: a session with an open prompt, the
    main orchestrator's session (its keys live in the VM), a child session (no checkpoint, never moved - unchanged
-   from ADR-093). A working session is never touched; nothing is ended.
+   from ADR-093). A working session is never touched; nothing is ended. Amended 2026-12-10: the hosted orchestrator's
+   main session, which the hub marks `orchestrator_kept` (a suspend keeps its orchestrator, ADR-320 section 4), is
+   paused too once the device keeps its orchestrator state; without that its VM stayed on the old golden after a
+   runner release.
 3. **Old guests: replace, do not export through a side door.** A guest below the minimum has no export route (or
    refuses it), and there is no other channel that yields the archive the restore checks (`archive.inspect`: session
    and task named, untrusted-archive rules). A runner-side copy out of the VM (`limactl shell`/`copy`) would bypass the
@@ -47,8 +50,10 @@ unused goldens are removed. Design: ADR-093 addendum HOT-38.
    bytes) and `runner.status.goldens` (count, bytes, unused, unused bytes, minimum, VMs below it); `doctor` gains
    `guest_stand` (warn `guest_unsupported`) and `golden_disk` (warn `unused`). Both read the store and the Lima home
    only (allocated blocks of the instance directories), no `limactl` call.
-8. **No guest change, no contract change** for points 2 to 7 and 9 to 10 (the test workgroup of point 11 adds
-   optional fields, `contracts/changes/HOT-38.md`). The hold reasons and the `vm_state` fields stay as they are: an
+8. **No guest change, no contract change** for points 2 to 7 and 9 to 10, except the amendment of 2026-12-10 to
+   point 2: the device state's session entry gains the optional field `orchestrator_kept`
+   (`contracts/changes/ADR-320.md`, section "2026-12-10"). The test workgroup of point 11 adds optional fields,
+   `contracts/changes/HOT-38.md`. The hold reasons and the `vm_state` fields stay as they are: an
    idle session that cannot be paused is reported `session_active` as before.
 9. **Missing instance (observed 15:20).** The stop path put a VM whose instance was gone back to `running`, so the
    health probe looped (`unhealthy_restart`, `vm_flushed checkpoints=0`, `unhealthy_stopped

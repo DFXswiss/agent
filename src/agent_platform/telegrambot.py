@@ -11,13 +11,12 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
   (`verified` false with the reason `unverifiable` when the record does not open, `params_invalid` when it opens to a
   body of another form; `link` and `unlink` then answer `no_telegram_bot`) - and the hub's state of the bot (`GET
   /v1/me/telegram`: `state`, `state_at`, `refused`, `blocked`; null without a bot), shown as it is.
-- `telegram connect --confirm-notice [--username NAME]`: the user's own command, run in their own terminal. An agent
-  never runs `telegram connect` through the connector (the `USERS_OWN` refusal, reason `users_own_command`); the only
-  exception is an account that is only an agent, whose agent runs `agent-platform telegram connect` on its own command
-  line with the token on stdin, never in a conversation (no agent takes a token written in the chat; the guide). The
-  token from stdin only (trimmed;
-  never an argument, never printed or logged), checked for the form `<bot ID>:<30-64 characters>`; `--confirm-notice`
-  states that the user read `NOTICE` (without it nothing is stored); a new body, `PUT /v1/me/credentials/telegram_bot`
+- `telegram connect --confirm-notice [--username NAME]`: the user or the user's own agent, on a command line or through
+  the connector's `run` (owner rule of 2026-12-10: what the user can do on the platform, the user's own agent can do;
+  the token may reach the agent from its user in any way). The token from stdin only (trimmed; never an argument,
+  never printed, never on stderr or in a log line), checked for the form `<bot ID>:<30-64 characters>`;
+  `--confirm-notice` states that the user read `NOTICE` and agreed (without it nothing is stored: an agent passes it
+  only after its user agreed); a new body, `PUT /v1/me/credentials/telegram_bot`
   with the plaintext `bot_id` (a stored record is replaced): a new token of the same bot keeps the linked accounts of
   the stored record, another bot - or a record that does not open - starts without accounts (`kept_accounts`, the web
   client's rule); a record that changed meanwhile is read again. Another user's bot is `bot_in_use` (the hub's
@@ -386,10 +385,8 @@ def register(tree: Tree) -> None:
         group,
         "connect",
         connect,
-        "connect an own Telegram bot (token on stdin) to the hosted orchestrator - the user's own command in their "
-        "own terminal. An agent never runs `telegram connect` through the connector (the `USERS_OWN` refusal, reason "
-        "`users_own_command`); the only exception is an account that is only an agent, whose agent runs "
-        "`agent-platform telegram connect` on its own command line with the token on stdin, never in a conversation",
+        "connect an own Telegram bot (token on stdin, never as an argument) to the hosted orchestrator; "
+        "--confirm-notice only after the user agreed that Telegram bot chats are not end-to-end encrypted",
         writes=True,
         example="printf '%s' \"$TOKEN\" | agent-platform telegram connect --username my_orchestrator_bot "
         "--confirm-notice",
@@ -400,7 +397,7 @@ def register(tree: Tree) -> None:
     sub.add_argument(
         "--confirm-notice",
         action="store_true",
-        help="the user read the notice: Telegram bot chats are not end-to-end encrypted",
+        help="the user read and agreed to the notice: Telegram bot chats are not end-to-end encrypted",
     )
     sub = tree.command(
         group,
