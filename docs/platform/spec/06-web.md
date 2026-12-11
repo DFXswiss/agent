@@ -143,7 +143,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/orchestrator` | the user's one hosted orchestrator (ADR-320, ADR-763, 11-agent-access.md §11a): opening the page finds it, or creates it on first use (the hub refuses a second one), continues it and opens its task; no list, no "New orchestrator"; the hub's status while it starts, "Try again" after a refusal. It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
-| `/settings/connections` | GitHub, mailboxes (§8.1), Telegram (§8.4) | user |
+| `/settings/connections` | GitHub, mailboxes (§8.1), Telegram (§8.4), agent vault (§8.5) | user |
+| `/settings/connections/vault` | the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796) | user |
 | `/subscriptions` | the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796) | user |
 | `/subscriptions/all` | its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions: the figures and the ten fullest subscriptions in use (§4.0 "Who used how much", ADR-103) | user |
@@ -435,14 +436,18 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   the total of "DFX Workspace"), its "net free", action needed (the subscriptions that ask their owner for a login or
   a check, as the line of a category counts them), the next release, and how many are only to look at. Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
-  (the visible label "Time range"; on a phone a sparkline per line, as before). The owner, 2026-12-11, on the page as
-  it was (charts closed below the list): „Die Diagramme sind ja das Spannende. Die müssen nach oben. Die will ich
+  (the visible label "Time range"), side by side on a wide screen (from `lg`; stacked, the page measured 1817 px at
+  1470 × 923, over C2) and one below the other on a phone, there with a sparkline per line, as before. The owner,
+  2026-12-11, on the page as it was (charts closed below the list): „Die Diagramme sind ja das Spannende. Die müssen nach oben. Die will ich
   sehen. Und irgendwelche Listen, die kannst du verstecken." Below the charts, only when there are some, the
-  subscriptions that offer their owner a login or a check (the rows with a button "Log in now" or "Check now",
-  `rowAction`; the first three in the hub's order, under "Waiting for your login or check", so the page keeps the
-  height of C2 below its two open charts; further ones are in the closed list), so the action is not hunted for.
-  Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other subscriptions (n)" below
-  the ones that need an action; each row is shown once), its open state in the address (`?list=1`); opened, at
+  subscriptions that ask their owner for a login or a check – the ones the figure "Action needed" counts
+  (`asksOwner`), a record with its button "Log in now" or "Check now", an unreadable token file of the operator
+  without one, as the operator replaces it on the device – the first three in the hub's order, under "Waiting
+  for your login or check", so the action is not hunted for; further ones are in the closed list, and so is a further
+  subscription that holds no token yet, with its "Log in now". Each such row adds its line to the height the guard
+  measures without one (C2). Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other
+  subscriptions (n)" below the ones that need an action; each row is shown once), the way to the full list beside
+  it, its open state in the address (`?list=1`); opened, at
   most ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
   subscription by its owner or "Shared subscription", its ID behind the copy control), one word about its use
   ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
@@ -560,8 +565,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   minutes before its end (now for the current step) is a gap, and so is a step that starts after the hub's now. Read
   when shown, when
   the range changes and every minute; only the user reads it.
-  **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
-  below the course of "net free", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
+  **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): beside
+  the course of "net free" on a wide screen and directly below it on a phone, a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
   from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
   that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`; the browser sums nothing), an hour without
   use an empty slot. Since 2026-12-10 ([ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md), the
@@ -2500,6 +2505,49 @@ this section instead of "Delete". Nothing else of the app shows the bot. The use
 `agent-platform telegram status|connect|link|unlink|disconnect`, on a command line or through the connector, the token
 on stdin (11-agent-access.md §8.4).
 
+### 8.5 Agent vault (ADR-101 decision 5, ADR-904 stage S1e)
+
+One settings section "Agent vault" on the page Connections (`/settings/connections`), the one place of the agent
+vault in the web client (`settings/sections/vault/index.tsx`, loaded lazily inside its own `ChunkBoundary`; its texts
+are the lazily added area `vault-view`, its title the area `vault` of the first load). The core is
+`core/vault/items.ts` with the record format `core/crypto/vault.ts` (04-crypto.md §4.4a, vectors `vault.json`).
+
+- **Collections.** A choice by name: "Personal" (sealed under the user's `CK`), each organization of `GET /v1/me` with
+  a verified log ("Organization <name>", its `OK`) and each workgroup of it the user reads ("Workgroup <name>", its
+  `WK`). A sentence says what the collection is: personal (only the user opens it; its items serve only the user's
+  tasks in the private organization), shared (every reader opens it; the policy decides the sessions) or read-only.
+- **Items.** `GET /v1/vault/items` page by page (200 per page, along `next_before`), each record opened and checked in
+  the browser (ADR-101 section S1e). A card per item: name, kind, version, expiry (relative, the exact time on demand),
+  revocation, purpose and tags; behind "Details" the policy and the VM release (the IDs of the named tasks and of
+  the confirmed sessions only on demand through the shared copy control, C9 - never a count of them). The section is
+  a calm overview
+  (ADR-796; it shares the page with three sections, and ten cards would exceed C2): two figures, the hub's `counts` of
+  the list answer - every item of the collection and the revoked ones among them, counted by the hub over the whole
+  collection on every page, never by the browser (C14; the VM release of an item stays in its "Details", no figure
+  counts it), and its first three items, then "Show all {n}" ({n} the hub's `counts.items`) to the full list
+  `/settings/connections/vault?collection=<scope>:<id>` (`FullListPage`: the windowed list `settings.vault`, a search
+  over name, purpose and tags, the collection named in words above it; an unknown or missing `collection` is the
+  personal one). The items shown always belong to the collection they were read for: a chosen collection that leaves the
+  user's collections falls back to the personal one, which is read anew. An item that does not open is "not
+  verifiable" with its code. The volume gate measures the section and the full list with the 24 items of the volume
+  user's personal collection (`counts.vault_items`).
+- **Actions** (where the user writes the collection; one primary action, the others in the card's menu, "Revoke" apart
+  in red, ADR-796 C13): "Add an item" (kind, name, purpose, tags, expiry date and the kind's fields; single-line secrets
+  in password fields, keys, certificates and notes in text areas; `PUT /v1/vault/items/{id}` with `expected_version`
+  0); "Change" (new values - an empty field keeps the stored one - and a new expiry - an emptied date keeps the stored
+  one, as the tool; version + 1); "Who may use it"
+  (workgroups as checkboxes by name, every task or task IDs, every tool or chosen tools, the VM tools marked; `PUT
+  …/policy`; a personal item names the rule of ADR-904 decision 13, which the hub enforces); "Release into VMs" (a task
+  ID, 1 to 480 minutes, for an SSH key the confirmation per session; "End the release"; `PUT …/vm`); "Confirm a
+  session" (`PUT …/vm/sessions/{session}`); "Revoke" (asked once; `POST …/revoke`). A refusal of the hub is shown with
+  its reason.
+- **Show a value.** Only for an item of the personal collection: the user chooses one field and presses "Show"; the
+  browser opens the item and shows that value until "Hide", another field or closing the panel. The value lives only in
+  the panel's state; it is never stored, logged, put into the address or sent. No other view shows a value of an item.
+
+The user's agent does the same with `agent-platform vault list|add|rotate --merge|revoke|policy|vm|confirm`; "Show a
+value" has no command (no plain value in the tool's output, ADR-101 decision 5).
+
 ## 9. Monitoring and audit
 
 ### 9.1 Monitoring (`/o/:org/monitoring`)
@@ -2685,6 +2733,13 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
    Additionally every device in `cred_holders` of `GET /v1/me` that no verified log of the user's orgs entitles
    counts as lost: rotate `CK` (and delete the records it wrote) – also for orgs whose log this browser does not hold
    (KOR-04; waits while an org has no verdict yet).
+   Right after a rotation the personal vault items are sealed again under the new `CK` (ADR-904 S1e).
+5a. **Vault re-seal** (`vault-reseal`, ADR-904 S1e): on login and on the interval, in the queue of the first verified
+   org and serialized with the credential re-wrap, every personal vault item that is not revoked, is sealed under an
+   older epoch than the newest own `CK` and was written by the user or a current agent of the user is sealed again by
+   the user under the newest `CK` (version + 1, same ID, kind, body and expiry). An item a former agent of the user
+   wrote is never re-signed by the browser: the agent tool's `credentials rotate` repairs it under its narrow rule
+   (ADR-082 §9.14); the view shows it as not verifiable until then.
 6. **Self-wraps after accept:** store wraps of the package keys for the own identity (`04-crypto.md` §5.2).
 7. **Session renewal reminder** (§2.6).
 

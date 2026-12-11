@@ -115,7 +115,10 @@
 # the runner with exit 75 and launchd starts it again (log lines runner.alert
 # pass_failing area=selfcheck and runner.alert self_restart); threads_in_system,
 # open_files_in_system and processes are limits outside the process and only
-# raise the alert.
+# raise the alert. The watchdog of the runner's sampling round restarts it the
+# same way (reasons metrics_stuck: a round that did not end 10 s after its
+# cancel; metrics_stalled: three rounds in a row cut after 60 s; log lines
+# runner.alert metrics_stuck / metrics_restart name where the round waited).
 #
 # agent-runner-agent-start-timeout (warning, 0m). A session start ended
 # because its agent made no progress (no CPU time) or took longer than the
@@ -1026,7 +1029,7 @@ groups:
                   type: query
 
       - uid: agent-runner-self-check-failed
-        title: Agent runner process refused threads, files or processes
+        title: Agent runner process refused threads, files or processes, or its sampling round hung
         condition: C
         execErrState: OK
         noDataState: OK
@@ -1035,7 +1038,7 @@ groups:
           severity: critical
           component: agent-platform
         annotations:
-          summary: The runner process could not start a thread, open a file or start a process
+          summary: The runner process could not start a thread, open a file or start a process, or restarted for a hung sampling round
           description: >-
             agent_runner_device_self_check_failures_total or
             agent_runner_device_self_restarts_total rose within the last 15
@@ -1048,9 +1051,14 @@ groups:
             process that could no longer write its metrics. The runner log
             lines runner.alert pass_failing area=selfcheck and self_restart
             name the reason (threads, threads_in_system, open_files,
-            open_files_in_system, processes, memory); threads_in_system,
-            open_files_in_system and processes are limits outside the process
-            and only raise this alert.
+            open_files_in_system, processes, memory, metrics_stalled,
+            metrics_stuck); threads_in_system, open_files_in_system and
+            processes are limits outside the process and only raise this
+            alert. metrics_stuck and metrics_stalled are restarts the watchdog
+            of the sampling round asked for (a round that did not end 10 s
+            after its cancel, or three rounds in a row cut after 60 s): the
+            runner log lines runner.alert metrics_stalled, metrics_stuck and
+            metrics_restart name where the round waited.
         data:
           - refId: A
             relativeTimeRange: { from: 900, to: 0 }

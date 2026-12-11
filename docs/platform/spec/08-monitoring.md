@@ -115,6 +115,17 @@ release's operational check reads both (13-work-vm.md §7, runbooks/work-vms.md 
 3. writes **sink A** (textfile, §3) and **sink B** (hub outbox item `metrics`, §4).
 Sampling runs independently of the hub connection; outbox items queue during outages (bounded: samples older
 than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropped_total`).
+Both sinks come from the same round, so a round that hangs stops both (2026-12-11: 79 minutes without a log line).
+Each round therefore runs under a watchdog (`agent_runner/metrics/tasks.py`): a round that has not ended after 60 s
+is logged `runner.alert metrics_stalled after_s=60 at=<frames where it waits>`, cancelled, and the next round starts
+at once (`runner.alert metrics_recovered stalled=<n>` once a round ends again); a round that does not end within 10 s
+of its cancellation logs `runner.alert metrics_stuck`, and three stalled rounds in a row log `runner.alert
+metrics_restart` (the worker threads of cancelled rounds may still run); both ask the daemon's check of itself for a
+restart (05-runner.md §1.1: `runner.alert self_restart`, stored, counted in `agent_runner_device_self_restarts_total`
+with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it). While that
+bound holds the restart back the watchdog pauses (`runner.alert metrics_paused reason=<reason>`): no new round, so at
+most three cancelled rounds can leave a thread behind, and the restart is asked for again every 15 s; textfile and
+device report stay stale meanwhile and `agent-runner-textfile-stale` fires.
 
 ## 3. Sink A – Prometheus via the existing stack
 
@@ -175,7 +186,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_device_loop_stalls_total` (stalls of the runner's event loop above one second, one per `runner.alert loop_stalled` line of the task `loop-watch`; alert `agent-runner-loop-stalls`) | counter | – |
 | `agent_runner_device_task_wipe_failures_total` (failed attempts to wipe a closed task from the device, one per `runner.alert task_wipe_failed` line of the reconcile step `task_wipe`; retried until one succeeds; alert `agent-runner-task-wipe-failed`; ADR-776) | counter | – |
 | `agent_runner_workvm_step_failures_total` (steps of the work VM passes - health, idle, reconcile, ... - that failed unexpectedly, log line `runner.workvm step_failed`; alert `agent-runner-workvm-steps-failing`) | counter | – |
-| `agent_runner_device_self_check_failures_total` (probes of the runner's check of itself the system refused: `threads`, `threads_in_system`, `open_files`, `open_files_in_system`, `processes`, and rounds whose process memory was above 4 GiB: `memory`; one minute of refusals of `threads`, `open_files` or `memory` ends the daemon for a restart, 05-runner.md §1.1; alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write) | counter | `reason` |
+| `agent_runner_device_self_check_failures_total` (probes of the runner's check of itself the system refused: `threads`, `threads_in_system`, `open_files`, `open_files_in_system`, `processes`, and rounds whose process memory was above 4 GiB: `memory`; one minute of refusals of `threads`, `open_files` or `memory` ends the daemon for a restart, 05-runner.md §1.1; alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled` and `metrics_stuck` (§2), over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write) | counter | `reason` |
 | `agent_runner_device_model_spend_usd` (platform key, daily; target of ADR-538, rule E-62: measured by the central executor from step P2, not by a runner device of the platform) | gauge | `window` |
 | `agent_runner_operator_subscription_files` (token files of the operator's subscriptions by state `usable`, `ignored`; only while `OPERATOR_SUBSCRIPTION_DIR` is set; ADR-052; the states `exhausted`, `blocked` and `deferred` ended with ADR-818 §10, because the hub keeps the limits of an access). Token files only: the further subscriptions the pool uses (`sub-<record ID>`, ADR-090 §3) are not counted here, nor by `doctor` `operator_subscriptions` or the snapshot `operator_quota`; this is a device figure, never the count of the subscriptions (that is the provider line of "My subscriptions", ADR-091 §3b). Target of ADR-538 (rule E-62): the token files end with the strip (P6), and the operator pool's figures come from the central executor; this and the next two rows describe the state built today | gauge | `state` |
 | `agent_runner_operator_subscription_sessions` (sessions bound to a token file) | gauge | `file` (file name without `.token`, chosen by the operator) |
@@ -337,7 +348,10 @@ VM waits because that VM has no room, with the reason `stay=`; no session is pla
 05-runner.md §3.3.1, ADR-364 addendum 1; formerly `vm_placed_full`, HOT-48), `vm_memory` (a VM entered a memory alarm,
 §1.1; also the alert `agent-runner-vm-memory` through its gauge), `vm_disk_low` (the free disk inside a workgroup VM
 fell below `VM_DISK_FREE_MIN_MIB`, ADR-539; `runner.metrics vm_disk_ok` when it is above again; also the alert
-`agent-runner-vm-disk-low` through its gauge) -, some also outbox audit rows
+`agent-runner-vm-disk-low` through its gauge), `metrics_stalled`, `metrics_stuck`, `metrics_restart`,
+`metrics_paused` and `metrics_recovered` (the watchdog of the sampling round, §2; a restart it asks for also counts in
+`agent_runner_device_self_restarts_total{reason="metrics_stalled"|"metrics_stuck"}` and so raises
+`agent-runner-self-check-failed`) -, some also outbox audit rows
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),
 `outbox_items_lost` (audit; items lost after a hub restore below the runner's 1 h outbox retention, `05-runner.md`
 §2.3, KOR-10), `outbox_conflict_recovered` (audit; items the store lost in a power cut while the hub had them, the

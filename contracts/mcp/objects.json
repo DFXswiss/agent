@@ -1756,6 +1756,10 @@
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items",
           "description": "vault items for this command (ADR-904 decision 3): each {item, name, as}: as env (default) the item's value in the environment variable name, masked in every output; as file a file with the value (0600, removed at the job's end) whose path is in name; only with the owner's release of the item for this task"
+        },
+        "ssh_keys": {
+          "$ref": "../common.json#/$defs/vault_ssh_keys",
+          "description": "SSH keys of the agent vault for this command (ADR-904 stage S1d): the job gets an SSH agent connection (SSH_AUTH_SOCK) that signs with the keys, which never enter the VM; the connection ends with the job; only with the owner's release of each item for this task"
         }
       },
       "required": [

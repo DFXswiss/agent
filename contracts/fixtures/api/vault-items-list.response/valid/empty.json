@@ -1,4 +1,8 @@
 {
   "items": [],
-  "next_before": null
+  "next_before": null,
+  "counts": {
+    "items": 0,
+    "revoked": 0
+  }
 }

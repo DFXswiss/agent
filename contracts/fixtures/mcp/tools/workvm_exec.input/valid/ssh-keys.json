@@ -1,0 +1,6 @@
+{
+  "command": "git fetch origin",
+  "ssh_keys": [
+    "0193000c-0000-7000-8000-0000000000a1"
+  ]
+}

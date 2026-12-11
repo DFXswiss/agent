@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/vault-items-list.response.json",
   "title": "GET /v1/vault/items response",
-  "description": "One page of the items of the collection, newest first (created_at, then ID descending), and next_before: the cursor of the next page, null at the end (ADR-086 section 2).",
+  "description": "One page of the items of the collection, newest first (created_at, then ID descending), next_before: the cursor of the next page, null at the end (ADR-086 section 2), and counts: the hub's figures of the whole collection on every page - items, every item, and revoked, the revoked ones among them (ADR-904 stage S1e; the client counts nothing).",
   "type": "object",
   "properties": {
     "items": {
@@ -13,11 +13,28 @@
     },
     "next_before": {
       "$ref": "../common.json#/$defs/next_before"
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "revoked": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "items",
+        "revoked"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
     "items",
-    "next_before"
+    "next_before",
+    "counts"
   ],
   "additionalProperties": false
 }

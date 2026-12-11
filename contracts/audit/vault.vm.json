@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/vault.vm.json",
   "title": "audit detail vault.vm",
-  "description": "detail of audit rows with action vault.vm: the owner released a vault item into the work and test VMs of one task (released true, the minutes; the row names the task) or ended the release (released false, minutes null) (ADR-904 decision 3). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action vault.vm: the owner released a vault item into the work and test VMs of one task (released true, the minutes; the row names the task) or ended the release (released false, minutes null) (ADR-904 decision 3); confirm the owner's confirmation per session of the tool ssh (ADR-904 decision 9, S1d; null for an end, absent in a row written before S1d). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "released": {
@@ -14,6 +14,16 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 480
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "confirm": {
+      "anyOf": [
+        {
+          "type": "boolean"
         },
         {
           "type": "null"

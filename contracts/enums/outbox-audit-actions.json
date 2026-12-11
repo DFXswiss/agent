@@ -38,6 +38,7 @@
     "cloudflare.pages",
     "session.skills",
     "vault.web_request",
-    "session.context_fact"
+    "session.context_fact",
+    "vault.ssh"
   ]
 }
