@@ -695,7 +695,8 @@ class Gateway:
         section 1a). Refused - ``502 api_error`` and ``guest.error turn_unconfirmed`` - when it is compressed (any
         ``Content-Encoding`` but ``identity``: the gateway would check other bytes than the client reads), holds a
         content block that calls a tool, or any part of it could not be read (``UsageMeter.tool_use``,
-        ``UsageMeter.unread``; an answer above ``WINDOW_ANSWER_BYTES`` is not read further). Otherwise the upstream's
+        ``UsageMeter.unread``; an answer above ``WINDOW_ANSWER_BYTES`` is not read further), or it did not arrive whole
+        (a read error, the read timeout, or a body shorter than its ``Content-Length``). Otherwise the upstream's
         bytes are never forwarded: the client gets the gateway's own re-serialization of exactly what it parsed and
         checked (``window_stream``, ``window_json``) without the upstream's encoding and length headers, so no framing
         or encoding quirk of the upstream can show the client anything the check did not see. The ``usage`` of the
@@ -704,12 +705,19 @@ class Gateway:
             relay.close()
             meter.unread = True
         size = 0
-        for chunk in relay if not meter.unread else ():
-            size += len(chunk)
-            if size > WINDOW_ANSWER_BYTES:
-                relay.close()
-                meter.unread = True
-                break
+        try:
+            for chunk in relay if not meter.unread else ():
+                size += len(chunk)
+                if size > WINDOW_ANSWER_BYTES:
+                    relay.close()
+                    meter.unread = True
+                    break
+        except (OSError, http.client.HTTPException):
+            # the upstream broke off or stalled (`Relay.__next__` ended the request and re-raised): what arrived is no
+            # whole answer, also when it ends at an event's end
+            meter.unread = True
+        if relay.incomplete:  # it closed before the length it named: `read1` ends such a body without an error
+            meter.unread = True
         body: bytes | None = None
         if not meter.tool_use and not meter.unread:
             with contextlib.suppress(ValueError):  # a value JSON cannot carry again (no NaN): not passed on
@@ -971,6 +979,13 @@ class Relay:
         self._stream.meter.feed(chunk)
         self._stream.sent += len(chunk)
         return chunk
+
+    @property
+    def incomplete(self) -> bool:
+        """The upstream ended the body before the ``Content-Length`` it named (``http.client`` leaves the rest it still
+        expected in ``length``; a chunked body that breaks off raises ``IncompleteRead`` instead)."""
+        left = self._stream.upstream.length
+        return left is not None and left > 0
 
     def close(self) -> None:
         """End the request now, in this thread (once: ``detach`` claims the end atomically)."""

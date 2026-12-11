@@ -594,10 +594,13 @@ def sdk_events(raw: bytes) -> list[dict[str, Any]]:
 
 
 class Scripted:
-    """An upstream that answers one request with the given head and body, then closes."""
+    """An upstream that answers one request with the given head and body, then closes. `cut`: the body breaks off -
+    `length` (it names a `Content-Length` longer than what it sends) or `chunked` (one chunk, then no end); `hold`:
+    seconds it waits after the body before it closes (a stalled upstream)."""
 
-    def __init__(self, head: bytes, body: bytes) -> None:
-        self.head, self.body = head, body
+    def __init__(self, head: bytes, body: bytes, *, cut: str = "", hold: float = 0.0) -> None:
+        self.head, self.body, self.cut, self.hold = head, body, cut, hold
+        self.release = threading.Event()
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
@@ -621,24 +624,27 @@ class Scripted:
             )
             while len(body) < length:
                 body += connection.recv(65536)
-            connection.sendall(
-                b"HTTP/1.1 200 OK\r\n"
-                + self.head
-                + b"Content-Length: %d\r\nConnection: close\r\n\r\n" % len(self.body)
-                + self.body
-            )
+            if self.cut == "chunked":
+                framing = b"Transfer-Encoding: chunked\r\n"
+                sent = b"%x\r\n" % len(self.body) + self.body + b"\r\n"  # no last chunk
+            else:
+                framing = b"Content-Length: %d\r\n" % (len(self.body) + (100 if self.cut == "length" else 0))
+                sent = self.body
+            connection.sendall(b"HTTP/1.1 200 OK\r\n" + self.head + framing + b"Connection: close\r\n\r\n" + sent)
+            self.release.wait(self.hold)
 
     def close(self) -> None:
+        self.release.set()
         self.listener.close()
         self.thread.join(5)
 
 
 @pytest.fixture
-def scripted() -> Iterator[Callable[[bytes, bytes], Scripted]]:
+def scripted() -> Iterator[Callable[..., Scripted]]:
     started: list[Scripted] = []
 
-    def start(head: bytes, body: bytes) -> Scripted:
-        started.append(Scripted(head, body))
+    def start(head: bytes, body: bytes, **how: Any) -> Scripted:
+        started.append(Scripted(head, body, **how))
         return started[-1]
 
     yield start
@@ -671,8 +677,9 @@ def window_request(
     head: bytes,
     body: bytes,
     stream: bool = True,
+    **how: Any,
 ) -> Any:
-    upstream = scripted(head, body)
+    upstream = scripted(head, body, **how)
     provision("api_key", upstream.url, models={OPUS: 200_000})
     idle(context, session)
     compaction(context, True)
@@ -701,6 +708,53 @@ def test_a_compressed_window_answer_is_refused(
     assert answer.status == 502
     assert b"toolu" not in answer.body
     assert b"tool_use" not in answer.body
+    assert errors(context) == [{"code": "turn_unconfirmed"}]
+
+
+@pytest.mark.parametrize("cut", ["length", "chunked"])
+def test_a_window_answer_that_breaks_off_is_refused(
+    *,
+    scripted: Callable[..., Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    cut: str,
+) -> None:
+    """Review finding: the upstream closes in the middle of the answer - after whole events, so nothing is left over to
+    read. A body shorter than its `Content-Length` ends without an error in `http.client`, a cut chunked body raises
+    `IncompleteRead`: either way the answer did not arrive whole and is refused in the Anthropic shape (no traceback,
+    no `503 unavailable` of the router)."""
+    whole_events = framed(b"\n", b"\n\n", START, DELTA)
+    answer = window_request(scripted, provision, api, context, session, head=SSE_HEAD, body=whole_events, cut=cut)
+    assert answer.status == 502, answer.body
+    assert json.loads(answer.body)["error"]["type"] == "api_error"
+    assert errors(context) == [{"code": "turn_unconfirmed"}]
+
+
+def test_a_window_answer_that_stalls_is_refused(
+    *,
+    scripted: Callable[..., Scripted],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The upstream sends part of the answer and then nothing until the gateway's read timeout ends the read: refused
+    like an answer that broke off."""
+    made = Gateway.__init__
+
+    def short(self: Gateway, *args: Any, **kwargs: Any) -> None:
+        made(self, *args, **{**kwargs, "read_timeout": 0.5})
+
+    monkeypatch.setattr(Gateway, "__init__", short)
+    for found in list(gateway_module._GATEWAYS.values()):
+        monkeypatch.setattr(found, "read_timeout", 0.5)
+    part = framed(b"\n", b"\n\n", START)
+    answer = window_request(scripted, provision, api, context, session, head=SSE_HEAD, body=part, cut="length", hold=5)
+    assert answer.status == 502, answer.body
+    assert json.loads(answer.body)["error"]["type"] == "api_error"
     assert errors(context) == [{"code": "turn_unconfirmed"}]
 
 

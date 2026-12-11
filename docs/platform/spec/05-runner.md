@@ -1896,8 +1896,9 @@ null only for such a session resolved before the label was stored. Deltas of dif
   `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed`: `context_refused` with the
   reason `model_family`, ADR-791 - no checkpoint the hub holds and no cached one of a crossed session or of the other
   family; a newer cached checkpoint of a healthy source is restored, as after a failed start; `context_overflow`:
-  `context_refused` with the reason `context_overflow`, ADR-064 section 1a - no checkpoint the hub holds and no cached
-  one of a session its `sessions` names, `CONTEXT_OVERFLOW_LINE`). A start from a checkpoint that failed
+  `context_refused` with the reason `context_overflow`, ADR-064 section 1a - no checkpoint the hub holds, and on either
+  path no checkpoint, cached ones included, of a session the entry names in `overflowed_sessions` and no wait for its
+  final one: only such checkpoints there, a new conversation, `CONTEXT_OVERFLOW_LINE`). A start from a checkpoint that failed
   (`agent_start_failed` or `sandbox_failed` before the restored agent ran - also when the guest refused the request
   itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two

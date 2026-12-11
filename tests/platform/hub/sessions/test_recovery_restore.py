@@ -124,14 +124,42 @@ def test_a_session_whose_conversation_overflowed_is_started_again_with_a_new_one
     attempt = placed_attempt(desk, task)
     found = entry(desk, attempt)
     assert "context" not in found
-    refused = {"object_id": checkpoint, "reason": start_failures.CONTEXT_OVERFLOW, "sessions": [first]}
-    assert found["context_refused"] == refused
+    assert found["context_refused"] == {"object_id": checkpoint, "reason": start_failures.CONTEXT_OVERFLOW}
+    assert found["overflowed_sessions"] == [first]
     assert failures(desk, task) == []
     desk.walk(attempt, "vm_assigning", "prompt_delivering", "working", device=placed(desk, attempt))
     later = context_object(desk, task, attempt)
     found = entry(desk, attempt)
     assert found["context"]["object_id"] == later
     assert "context_refused" not in found
+    assert found["overflowed_sessions"] == [first]  # still named while a checkpoint of another session is offered
+
+
+def test_overflowed_sessions_are_named_without_any_checkpoint(desk: Desk) -> None:
+    """Review finding: the overflowed session left no checkpoint at the hub (its upload was still pending), so the
+    attempt's entry names neither `context` nor `context_refused` - but it names the session in `overflowed_sessions`,
+    so the runner restores none of its cached checkpoints. A subagent's entry and a task without such a session name
+    none."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    with desk.hub.pool.connection() as connection:
+        assert start_failures.overflowed_sessions(connection, task) == []
+    assert "overflowed_sessions" not in entry(desk, first)
+    desk.transition(first, "failed", start_failures.CONTEXT_OVERFLOW)
+    attempt = placed_attempt(desk, task)
+    found = entry(desk, attempt)
+    assert "context" not in found
+    assert "context_refused" not in found
+    assert found["overflowed_sessions"] == [first]
+    child = "01900000-0000-7000-8000-00000000c0f2"
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " agent_kind, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'requested',"
+        " agent_kind, created_at FROM hub.session WHERE id = %s",
+        child,
+        attempt,
+    )
+    assert "overflowed_sessions" not in entry(desk, child)
 
 
 def test_only_a_session_that_failed_for_its_conversation_counts_as_overflowed(desk: Desk) -> None:

@@ -32,10 +32,13 @@ Producer: the hub; consumer: the runner and the web.
 - `common.json#/$defs/session_failure_reason`, `enums/session-failure-reasons.json`: `context_overflow` - the hub
   ended the session because its conversation stayed too long for the model (`agent_hub.sessions.overflow`).
 - `api/device-state.response.json`, desired session `context_refused`: `reason` `context_overflow` - the checkpoint's
-  own session failed so - and the new optional `sessions` (UUIDs, at most 100): the sessions none of whose checkpoints
-  the runner restores, cached ones included. The runner starts a new conversation at once (emergency path
-  `context_overflow`). An older runner reads an unknown reason as a failed start (`restore_failed`) and ignores
-  `sessions`.
+  own session failed so; the runner starts a new conversation at once (emergency path `context_overflow`). An older
+  runner reads an unknown reason as a failed start (`restore_failed`).
+- `api/device-state.response.json`, desired session: the new optional `overflowed_sessions` (main sessions only, UUIDs,
+  1 to 100): the task's sessions that failed `context_overflow`, sent whatever the entry offers or refuses (also with
+  neither `context` nor `context_refused`). The runner restores none of their checkpoints, cached ones included, waits
+  for no final checkpoint of them, and starts a new conversation when nothing else is left. An older runner ignores the
+  field. Fixtures: `fixtures/api/device-state.response/{valid/overflowed-sessions,invalid/overflowed-sessions-empty}`.
 - `common.json#/$defs/context_fallback_reason` and `context_reason`: `context_overflow` (audit
   `session.context_fallback`, the session row's `context_reason`; hub migration
   `20261210234751_context_overflow_fallback`, which also adds the session row's fact columns).

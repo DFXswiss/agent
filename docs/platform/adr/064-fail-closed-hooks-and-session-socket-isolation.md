@@ -70,7 +70,9 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
   as the client's SDK splits it: a line ends at `\r\n`, `\r` or `\n`, one leading U+FEFF of a line is dropped, an
   empty line ends an event) and an answer with a part it could not read (an event or a JSON answer that does not
   parse, an event whose JSON is no object with a `type`, an event without its empty line or any other byte left at the
-  end of the stream, an event above 1 MiB or an answer above 16 MiB). **Canonical re-serialization:** the upstream's
+  end of the stream, an event above 1 MiB or an answer above 16 MiB), and an answer that did not arrive whole (a read
+  error such as a reset or a cut chunked body, the read timeout, or a body shorter than its `Content-Length`): `502
+  api_error` and `guest.error turn_unconfirmed` in each case. **Canonical re-serialization:** the upstream's
   bytes of a window answer never reach the client. The client gets only the gateway's own serialization of exactly
   the events it parsed and checked - per event `event: <type>` and one `data:` line of its compact ASCII JSON, ended
   by an empty line, LF only, no byte-order mark, no comment - or, for an answer that is no stream, the parsed JSON
@@ -101,9 +103,11 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
   device told to reconcile). The grace lets the client compact after the failed turn, which it does: a compaction that
   finishes in time leaves the session alone. `context_overflow` is a cause of the automatic attempt (ADR-371), which
   repeats the failed turn's instruction, and no main session is offered a checkpoint of such a session: the device
-  state names `context_refused {object_id, reason: "context_overflow", sessions}`, `sessions` the task's sessions that
-  failed so, none of whose checkpoints the runner restores (cached ones included); the runner starts a new conversation
-  (emergency path `context_overflow`: the task's messages and branch, ADR-072 section 7) instead of the too-long one.
+  state names `context_refused {object_id, reason: "context_overflow"}`, and every main session's entry of the task
+  names the task's sessions that failed so in `overflowed_sessions`, whatever it offers or refuses (also with neither
+  `context` nor `context_refused`, when the hub holds no checkpoint of them or offers an older one of another session).
+  The runner restores none of their checkpoints, cached ones included, and waits for no final checkpoint of them; when
+  nothing else is left it starts a new conversation (emergency path `context_overflow`: the task's messages and branch, ADR-072 section 7) instead of the too-long one.
   That new conversation starts with an empty workspace: what the old session did not commit or push is not carried
   over (the guest restores a workspace only together with its conversation).
 

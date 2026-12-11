@@ -70,7 +70,7 @@ def test_a_compaction_after_the_failed_turn_leaves_the_session_alone(desk: Desk)
 def test_a_conversation_that_stays_too_long_is_ended_and_started_again(desk: Desk, published: MemoryPublisher) -> None:
     """No compaction finished within the grace: the hub ends the session `context_overflow`, tells its device to
     reconcile and starts the next attempt with the failed turn's instruction; that attempt restores no checkpoint of
-    the failed session (`context_refused` with the reason and the sessions to skip)."""
+    the failed session (`context_refused` with the reason, and the session named in `overflowed_sessions`)."""
     task, first, _at = too_long(desk)
     desk.hub.clock.advance(GRACE - 1)
     keep_online(desk)
@@ -89,7 +89,8 @@ def test_a_conversation_that_stays_too_long_is_ended_and_started_again(desk: Des
     keep_online(desk)
     assert place(desk) == 1
     refused = entry(desk, found[1][0])["context_refused"]
-    assert (refused["reason"], refused["sessions"]) == ("context_overflow", [first])
+    assert refused["reason"] == "context_overflow"
+    assert entry(desk, found[1][0])["overflowed_sessions"] == [first]
 
 
 def test_a_compaction_that_started_gets_its_own_grace(desk: Desk) -> None:

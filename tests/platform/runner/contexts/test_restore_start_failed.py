@@ -291,9 +291,10 @@ def test_a_checkpoint_of_a_session_served_across_families_is_never_restored(rig:
 def test_a_conversation_the_hub_refuses_as_too_long_is_never_restored(rig: Rig) -> None:
     """ADR-064 section 1a (2026-12-10: every new session of the task restored the same too-long conversation and
     failed on its first turn): the hub refuses the newest checkpoint with the reason `context_overflow` and names in
-    `sessions` the sessions none of whose checkpoints may be restored. The runner only executes that: a pending cached
-    checkpoint of such a session is not restored either - a new conversation at once, without a wait, with its own
-    sentence and reason. Without the list it keeps the rule of any refusal (a pending cached one of the source)."""
+    `overflowed_sessions` the sessions none of whose checkpoints may be restored. The runner only executes that: a
+    pending cached checkpoint of such a session is not restored either - a new conversation at once, without a wait,
+    with its own sentence and reason. Without the list it keeps the rule of any refusal (a pending cached one of the
+    source)."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -304,7 +305,7 @@ def test_a_conversation_the_hub_refuses_as_too_long_is_never_restored(rig: Rig) 
         unnamed = {"resume_from": sid, "context_refused": reason}
         ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(2)), **unnamed}]})
         assert (await start(ck))["restore"]["object_id"] == own  # the hub named no session: the runner decides none
-        named = {"resume_from": sid, "context_refused": {**reason, "sessions": [sid]}}
+        named = {**unnamed, "overflowed_sessions": [sid]}
         ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(3)), **named}]})
         sleeps = len(env.clock.sleeps)
         request = await start(ck, 3)
@@ -314,13 +315,36 @@ def test_a_conversation_the_hub_refuses_as_too_long_is_never_restored(rig: Rig) 
         assert await fallback_reasons(ck) == [restore_module.CONTEXT_OVERFLOW]
         assert any(f"object_id={refused} reason=context_overflow" in line for line in ck.lines)
         assert restore_module.refused_reason(named) == restore_module.CONTEXT_OVERFLOW
-        assert restore_module.refused_sessions(named) == frozenset({sid})
-        assert restore_module.refused_sessions(None) == frozenset()
+        assert restore_module.overflowed_sessions(named) == frozenset({sid})
+        assert restore_module.overflowed_sessions(None) == frozenset()
         # a malformed list is a malformed desired state: the reported emergency path `context_invalid`
-        bad = {"resume_from": sid, "context_refused": {**reason, "sessions": "all"}}
+        bad = {"resume_from": sid, "overflowed_sessions": "all"}
         ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(4)), **bad}]})
         assert "restore" not in await start(ck, 4)
         assert (await fallback_reasons(ck))[-1] == "context_invalid"
+
+    run(rig, body)
+
+
+def test_a_cached_checkpoint_of_an_overflowed_session_is_never_restored_without_a_refusal(rig: Rig) -> None:
+    """Review finding: the hub holds no checkpoint of the overflowed source (or offers an older one of another
+    session), so it names neither `context` of it nor `context_refused` - but it names the source in
+    `overflowed_sessions`. The source's pending cached checkpoint (the too-long conversation) is still not restored, and
+    its final checkpoint is not waited for: a new conversation with the reason `context_overflow`."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="working")  # not settled: without the list the runner would wait for it
+        own = await sealed(env, ck, sid)
+        entry = {"resume_from": sid, "overflowed_sessions": [sid]}
+        ck.pk.kit.session_env.desired = deciding({"sessions": [{**wire(desired(2)), **entry}]})
+        sleeps = len(env.clock.sleeps)
+        request = await start(ck)
+        assert "restore" not in request
+        assert request["harness"]["context_markdown"].endswith(restore_module.CONTEXT_OVERFLOW_LINE)
+        assert len(env.clock.sleeps) == sleeps
+        assert await fallback_reasons(ck) == [restore_module.CONTEXT_OVERFLOW]
+        assert not any(f"object_id={own}" in line and "restored" in line for line in ck.lines)
 
     run(rig, body)
 
