@@ -716,8 +716,8 @@
   },
   "stalled": {
     "title": "Session stalled",
-    "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it.",
-    "action": "No action needed while the platform starts it again; if that does not help either, retry the task."
+    "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it. A main session is started again by the platform itself with its unanswered instruction, also the one of a turn its resume cut off, within its limit of attempts; a finished turn renews that limit.",
+    "action": "No action needed while the platform starts it again; if it does not, or that fails as well, retry the task."
   },
   "statement_invalid": {
     "title": "Sign-in statement invalid",

@@ -789,12 +789,17 @@ stays.
   `device_offline`, `device_shutdown`, `hook_unavailable`, `vm_set_aside`, `stalled`, `context_overflow` (ADR-064
   section 1a: the attempt starts a new conversation, `context_refused`), and `model_access_unavailable` while the owner holds a model credential) gets the hub's next attempt, unless a user stopped it, it was `stopping`,
   the task is closed or nothing is to be continued: first transition `requested` with
-  `platform_recovery`, `session_row.recovery_of`/`recovery_cause`/`recovery_attempt`, audit `session.recovered`. It
+  `platform_recovery`, `session_row.recovery_of`/`recovery_cause`/`recovery_attempt`, and while the attempt waits for
+  its time unplaced `session_row.recovery_not_before` (when it continues by itself), audit `session.recovered`. It
   takes the undelivered prompts and, for a running turn - also one the platform cut off (`idle` with `device_restart`
   or `vm_lost` right after the newest `working`) when no prompt reached the hub after the cut, ADR-371 addendum of
-  2026-12-04 -, first the last accepted prompt again (`failover_of` the failed session, as §4.6.5). Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a prompt of a
-  person ends the wait. After three attempts in a row since the last session a person caused: audit
-  `session.recovery_exhausted`, the task stays `failed`.
+  2026-12-04, and any turn with no `idle` after the session's newest `working` (for example a session that failed
+  `resuming` after its device resumed it again while the turn ran), ADR-371 addendum of 2026-12-11 -, first the last accepted prompt again (`failover_of`
+  the failed session, as §4.6.5). Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a
+  prompt of a person ends the wait. After three attempts in a row since the last session a person caused or the last
+  session that finished a turn and went on with the next (`working`, an `idle` that is no cut, a later `working`):
+  audit `session.recovery_exhausted`,
+  the task stays `failed`.
 - **Watchdog.** The job `failover.watchdog` (30 s) ends a session of an online device that stays longer than its
   maximum in `requested` (placed: 20 min since the placement), `vm_assigning` (20 min), `vm_ready` (10 min),
   `sandbox_ready` (10 min), `agent_starting` (15 min), `prompt_delivering` (20 min), `resuming` (20 min): `failed` with

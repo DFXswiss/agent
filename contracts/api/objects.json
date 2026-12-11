@@ -1103,6 +1103,17 @@
           ],
           "description": "the number of this automatic attempt in its row (ADR-371). Absent from older hubs."
         },
+        "recovery_not_before": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the time this automatic attempt continues by itself, while it still waits for it unplaced (ADR-371); null once a device has it and for every other session. Absent from older hubs."
+        },
         "agent_profile": {
           "anyOf": [
             {

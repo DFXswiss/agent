@@ -216,7 +216,7 @@ position is set, and the hub clears it when it applies a transition of the sessi
 Platform recovery (HOT-51, ADR-371, migration `0059_session_recovery`): `session.recovery_of` (the failed main session
 the hub's automatic next attempt continues), `recovery_cause` (its failure reason, a session failure reason),
 `recovery_attempt` smallint (the number of the attempt in the row of automatic attempts since the last session a
-person caused) and `placed_at` (hub time the scheduler placed the session on a device; the watchdog of the
+person caused or the last session that finished a turn and went on with the next, ADR-371 addendum of 2026-12-11) and `placed_at` (hub time the scheduler placed the session on a device; the watchdog of the
 transitional states measures a placed `requested` session from it).
 
 #### 2.4.1 Session states

@@ -4,10 +4,11 @@
 // device can take it over; a task pinned to that device offers "Choose automatically" to writers (E-05,
 // `Waiting.tsx`). A main session that continues a session lost to a device failure gets one unobtrusive line, like a
 // restored context (`ContextNotice`). A main session the platform started again by itself after a failure of its own
-// (ADR-371, HOT-51) gets one line as well: why, and which automatic attempt it is. Old hubs report none of it, then
+// (ADR-371, HOT-51) gets one line as well: why, which automatic attempt it is and, while the attempt waits for its
+// time, when it continues by itself (`recovery_not_before`). Old hubs report none of it, then
 // nothing is shown. A main session that repeats a turn cut on a device short of room (`failover_of` with `cut`,
 // ADR-631 section 6) gets no device failure line: the move note shows it (`TaskMoveNote`).
-import { localTimeZone, formatEventTime } from '../../../core/i18n';
+import { localTimeZone, formatClock, formatEventTime } from '../../../core/i18n';
 import { deviceFailure } from '../../../core/sessions/failover';
 import { recovery } from '../../../core/sessions/recovery';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -41,12 +42,22 @@ export function DeviceFailureNotice({ row }: { readonly row: TaskRow }) {
         <WaitingAction task={row} />
       </div>
     );
-  if (restarted !== null)
+  if (restarted !== null) {
+    const vars = { cause: error(restarted.cause).title, attempt: String(restarted.attempt) };
+    // while the attempt waits for its time unplaced: when it continues by itself (the hub's `not_before`)
+    const text =
+      restarted.notBefore === null
+        ? t('resume.recovered', vars)
+        : t('resume.recovered.at', {
+            ...vars,
+            time: formatClock(restarted.notBefore, { locale, timeZone: localTimeZone(), now }),
+          });
     return (
       <p className="text-xs text-gray-600" data-testid="task.recovery" data-from={restarted.of}>
-        {t('resume.recovered', { cause: error(restarted.cause).title, attempt: String(restarted.attempt) })}
+        {text}
       </p>
     );
+  }
   // a session that repeats a turn cut for a move did not follow a device failure: `TaskMoveNote` shows the move
   if (failure === null || failure.cut) return null;
   return (

@@ -48,5 +48,13 @@ Producer: the hub; consumer: the runner and the web.
   `session.context_fallback`, the session row's `context_reason`; hub migration
   `20261210234751_context_overflow_fallback`, which also adds the session row's fact columns).
 
-No API change for the web: the failure reason and the fallback reason are new values of existing fields, with their
-texts in `errors.*.json` and `resume.*.json`.
+The failure reason and the fallback reason are new values of existing fields, with their texts in `errors.*.json`
+and `resume.*.json`.
+
+## Session row (ADR-371 addendum of 2026-12-11)
+
+Producer: the hub; consumer: the web.
+
+- `api/objects.json` `session_row`: the new optional `recovery_not_before` (a time or null) - while the hub's
+  automatic next attempt waits for its time unplaced, when it continues by itself; null once a device has it and for
+  every other session. The web shows it in the attempt's note (`resume.recovered.at`). An older web ignores it.

@@ -1934,13 +1934,13 @@
   "stalled": {
     "en": {
       "title": "Session stalled",
-      "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it.",
-      "action": "No action needed while the platform starts it again; if that does not help either, retry the task."
+      "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it. A main session is started again by the platform itself with its unanswered instruction, also the one of a turn its resume cut off, within its limit of attempts; a finished turn renews that limit.",
+      "action": "No action needed while the platform starts it again; if it does not, or that fails as well, retry the task."
     },
     "de": {
       "title": "Session hing fest",
-      "body": "Die Session blieb länger im Start, im Wiederaufnehmen oder im Anhalten, als die Plattform erlaubt; die Plattform hat sie beendet.",
-      "action": "Keine Aktion nötig, solange die Plattform sie neu startet; hilft auch das nicht, starte den Task noch einmal."
+      "body": "Die Session blieb länger im Start, im Wiederaufnehmen oder im Anhalten, als die Plattform erlaubt; die Plattform hat sie beendet. Eine Haupt-Session startet die Plattform selbst neu, mit ihrer unbeantworteten Anweisung, auch der eines Arbeitsschritts, den ihr Wiederaufnehmen abgeschnitten hat, im Rahmen ihrer Anzahl Versuche; ein beendeter Arbeitsschritt erneuert diese Anzahl.",
+      "action": "Keine Aktion nötig, solange die Plattform sie neu startet; tut sie es nicht oder scheitert auch das, starte den Task noch einmal."
     }
   },
   "recovering": {

@@ -215,6 +215,42 @@ normally (`idle` without a reason) or a later turn after the resume that ended i
 - The three sessions of the finding would have been started again after 30 s with their interrupted instruction.
 - No contract change: the reasons are the runner's existing ones.
 
+## Addendum (2026-12-11): a turn its device resumed again, and a row that a finished turn renews
+
+The owner's rule of the 429 and overflow cases: a session must never need a person to recover.
+
+### Finding
+Task 01a260ae (session 01a26459): the session was `suspended`, a prompt resumed it (`resuming`, then `working` at
+10:24:56 UTC); at 10:26:29 its device reported `resuming` again while the turn ran - `working` -> `resuming`, no
+`idle` between - and that resume never ended. The watchdog ended the session `failed`/`stalled` at 10:47:13 (20 minutes
+of `resuming`, section 2). Section 1 found nothing to take: the prompt had been delivered (nothing pending), the
+session had not failed `working`, and no `idle` with a cut reason followed its newest `working`. No attempt was made,
+the task stayed `failed` with "Retry" until a person wrote at 10:47:38. The task had two failed main sessions before;
+they did not matter here (the session was caused by a person's prompt, so its failure would have been attempt 1), but
+the same row would have run out after three faults of a long task even when each attempt had got on with the work.
+
+### Decision
+- `recovery.planned` takes the last accepted prompt again whenever the session's newest turn never ended: no `idle`
+  after its newest `working` (`recovery.open_turn`) - it failed `working` as before, or later in `resuming` (the
+  finding) or `suspended` without the turn having ended. A turn the platform cut off keeps
+  the rule of the addendum of 2026-12-04 (a later prompt replaces it); a resume after a turn that ended (a wake
+  without a prompt) takes nothing, as before.
+- The row of attempts ends with a session that finished a turn and went on with the next (`working` followed by an
+  `idle` that is no cut and a later `working`, `recovery.TURN_DONE_SQL`), as it ends with a session a person caused:
+  a fault after real progress starts again at attempt 1 with the short wait. A turn that ended only to fail (the
+  failed turn of a conversation that no longer fits) is no progress, and three attempts without progress still make
+  the task stuck.
+- The attempt's session row names `recovery_not_before` while it waits unplaced; the web says when the task continues
+  by itself ("continues the task by itself at ...").
+- The hub decides all of it (KONZEPT E-71); the device reports transitions only.
+
+### Consequences
+- The session of the finding would have been started again 30 s after the watchdog ended it, with the prompt of
+  10:24:48 delivered once more and the newest checkpoint pinned.
+- Contract change: the optional `session_row.recovery_not_before` (contracts/changes/CONTEXT-OVERFLOW.md).
+- Why the device resumed a working session is a device fault outside this addendum (the hub cannot see it); whatever
+  its cause, the hub now recovers from it.
+
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and
   the runner never starts a session ID twice; a new attempt keeps every guarantee of the existing attempts.
