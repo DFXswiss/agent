@@ -53,8 +53,10 @@ written anywhere and never leave the controller.
   author is a person's account (`user.type` `User`, never a bot or an app) with write access to the repository
   (`GET /repos/{repo}/collaborators/{login}/permission` answers `admin` or `write`; Metadata read) as
   `Order(comment_id, number, sha, names, created_at)`. The login is used for that one read and kept nowhere. An
-  answer of either read that is not a list (comments) or an object (permission) is `invalid_response`, no read: the
-  controller forgets handled commands and ends its seeding only on a successful read (Review 2 of #900).
+  answer that does not have GitHub's shape is `invalid_response`, no read - comments that are no list, a comment that
+  `order_of` cannot judge (no object or no `body` text; with the command: no numeric `id`, no issue in `issue_url`,
+  no `created_at` time, no `user` with `login` and `type` texts), a permission that is no object with a `permission`
+  text: the controller forgets handled commands and ends its seeding only on a successful read (Review 2 of #900).
 
 Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write, Checks write. Every
 failure is
@@ -192,20 +194,28 @@ class Order:
 
 def order_of(item: object) -> tuple[Order, str] | None:
     """`(order, author login)` of a repository issue comment that carries the command (`COMMAND`) and was posted by a
-    person's account (`user.type` `User`), None otherwise."""
-    if not isinstance(item, dict):
+    person's account (`user.type` `User`); None for a comment without the command or of a bot or an app. A comment
+    whose fields do not have GitHub's shape - no object, no `body` text, or with the command but without a numeric
+    `id`, an `issue_url` of an issue, a `created_at` time, or a `user` with `login` and `type` texts - raises
+    `ValueError`: it may be a command, so the read is no read (`AppGitHub.orders`)."""
+    body = item.get("body") if isinstance(item, dict) else None
+    if not isinstance(item, dict) or not isinstance(body, str):
+        raise ValueError("comment")
+    found = COMMAND.search(body)
+    if found is None:
         return None
-    body, user, ident, url = item.get("body"), item.get("user"), item.get("id"), item.get("issue_url")
+    user, ident, url = item.get("user"), item.get("id"), item.get("issue_url")
+    number = ISSUE_URL.search(url) if isinstance(url, str) else None
     created = _time(item.get("created_at"))
-    if not isinstance(body, str) or not isinstance(user, dict) or not isinstance(url, str) or created is None:
-        return None
-    if type(ident) is not int or user.get("type") != "User" or not isinstance(user.get("login"), str):
-        return None
-    found, number = COMMAND.search(body), ISSUE_URL.search(url)
-    if found is None or number is None:
+    login, kind = (user.get("login"), user.get("type")) if isinstance(user, dict) else (None, None)
+    if type(ident) is not int or number is None or created is None:
+        raise ValueError("comment")
+    if not isinstance(login, str) or not isinstance(kind, str):
+        raise ValueError("comment")
+    if kind != "User":
         return None
     names = tuple(dict.fromkeys(found.group(2).split()))
-    return Order(ident, int(number.group(1)), found.group(1), names, created), str(user["login"])
+    return Order(ident, int(number.group(1)), found.group(1), names, created), login
 
 
 def _labels(value: object) -> tuple[str, ...]:
@@ -645,7 +655,10 @@ class AppGitHub:
             found: list[Order] = []
             allowed: dict[str, bool] = {}
             for item in answer.data:
-                parsed = order_of(item)
+                try:
+                    parsed = order_of(item)
+                except ValueError:
+                    raise GitHubError("invalid_response", status=answer.status) from None
                 if parsed is None:
                     continue
                 order, login = parsed
@@ -659,9 +672,11 @@ class AppGitHub:
                             raise
                         allowed[login] = False  # not a collaborator
                     else:
-                        if not isinstance(permission.data, dict):
+                        data = permission.data
+                        level = data.get("permission") if isinstance(data, dict) else None
+                        if not isinstance(level, str):
                             raise GitHubError("invalid_response", status=permission.status)
-                        allowed[login] = permission.data.get("permission") in WRITE
+                        allowed[login] = level in WRITE
                 if allowed[login]:
                     found.append(order)
             return found

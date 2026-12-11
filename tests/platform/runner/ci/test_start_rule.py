@@ -1115,10 +1115,32 @@ def test_the_command_names_one_head_and_optional_checks() -> None:
     assert order_of(_comment(f"/agent-ci run {SHA[:12]}")) is None  # the full head SHA only
     assert order_of(_comment(f"text /agent-ci run {SHA}")) is None  # a line of its own
     assert COMMAND.search(f"/agent-ci run {SHA} Suite") is None
-    assert order_of("not an object") is None
-    assert order_of({**_comment(f"/agent-ci run {SHA}"), "created_at": "never"}) is None
-    assert order_of({**_comment(f"/agent-ci run {SHA}"), "id": True}) is None
-    assert order_of({**_comment(f"/agent-ci run {SHA}"), "issue_url": "https://example.test/pulls/x"}) is None
+    assert order_of({"body": "no command"}) is None  # a comment without the command needs no other field
+
+
+COMMAND_BODY = f"/agent-ci run {SHA}"
+WRONG_SHAPES: dict[str, object] = {
+    "no object": "not an object",
+    "no body": {**_comment(COMMAND_BODY), "body": None},
+    "time": {**_comment(COMMAND_BODY), "created_at": "never"},
+    "no time": {key: value for key, value in _comment(COMMAND_BODY).items() if key != "created_at"},
+    "boolean id": {**_comment(COMMAND_BODY), "id": True},
+    "no id": {key: value for key, value in _comment(COMMAND_BODY).items() if key != "id"},
+    "pull url": {**_comment(COMMAND_BODY), "issue_url": "https://example.test/pulls/x"},
+    "no url": {**_comment(COMMAND_BODY), "issue_url": None},
+    "no user": {**_comment(COMMAND_BODY), "user": None},
+    "no login": {**_comment(COMMAND_BODY), "user": {"type": "User", "id": 1}},
+    "no type": {**_comment(COMMAND_BODY), "user": {"login": "person", "id": 1}},
+    "bot without login": {**_comment(COMMAND_BODY), "user": {"type": "Bot", "id": 1}},
+}
+
+
+@pytest.mark.parametrize("shape", sorted(WRONG_SHAPES))
+def test_a_comment_of_the_wrong_shape_cannot_be_judged(shape: str) -> None:
+    """Review 2 of #900 at f6aa0dd7: a comment `order_of` cannot judge - it may be a command - raises instead of
+    reading as no command, so the read of the commands is no read."""
+    with pytest.raises(ValueError, match="comment"):
+        order_of(WRONG_SHAPES[shape])
 
 
 def test_the_app_reads_the_commands_and_the_write_access_of_their_authors() -> None:
@@ -1184,11 +1206,19 @@ def test_the_app_reads_the_commands_and_the_write_access_of_their_authors() -> N
         asyncio.run(app.orders(repository))
 
 
-@pytest.mark.parametrize("broken", ["comments not a list", "permission not an object"])
+PERMISSIONS: dict[str, object] = {
+    "permission not an object": ["write"],
+    "permission without its field": {"message": "x"},
+    "permission not a text": {"permission": None},
+}
+
+
+@pytest.mark.parametrize("broken", ["comments not a list", "comment without its author", *PERMISSIONS])
 def test_an_answer_of_the_wrong_shape_forgets_and_seeds_nothing(tmp_path: Path, broken: str) -> None:
-    """Review 2 of #900 at 566c352a: a 2xx answer of the comments that is no list, or of an author's permission that is
-    no object, is no read (`invalid_response`): the handled command stays in the ledger and the repository stays
-    seeding, so no restart applies an old command again."""
+    """Review 2 of #900 at 566c352a and f6aa0dd7: a 2xx answer of the comments that is no list, a command comment
+    without its author's login, or an author's permission that is no object with a `permission` text, is no read
+    (`invalid_response`): the handled command stays in the ledger and the repository stays seeding, so no restart
+    applies an old command again."""
     from .test_github import NOW, PEM, _github  # noqa: PLC0415
 
     control, _link, github, _clock, logs, orders = _mixed(tmp_path)
@@ -1198,7 +1228,9 @@ def test_an_answer_of_the_wrong_shape_forgets_and_seeds_nothing(tmp_path: Path, 
     _tick(control)
     assert list(control.handled) == [1]
     double = _github()
-    writer = {"login": "writer", "type": "User", "id": 1}
+    writer: dict[str, object] = {"login": "writer", "type": "User", "id": 1}
+    if broken == "comment without its author":
+        del writer["login"]
     comments = [{**_comment(f"/agent-ci run {SHA} suite"), "id": 1, "user": writer}]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1206,7 +1238,7 @@ def test_an_answer_of_the_wrong_shape_forgets_and_seeds_nothing(tmp_path: Path, 
         if path == f"/repos/{REPO}/issues/comments":
             return httpx.Response(200, json={"message": "x"} if broken == "comments not a list" else comments)
         if path.startswith(f"/repos/{REPO}/collaborators/"):
-            return httpx.Response(200, json=["write"])
+            return httpx.Response(200, json=PERMISSIONS[broken])
         status, headers, body = double.handle(
             request.method, path, dict(request.headers), request.url.query.decode(), request.content
         )
