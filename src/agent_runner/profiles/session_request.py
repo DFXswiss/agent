@@ -17,7 +17,7 @@ from typing import Any
 
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import state
-from agent_runner.profiles.model import Profile
+from agent_runner.profiles.model import RIGHTS, Profile
 from agent_runner.sessions.extensions import RequestAmender
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import guest_features
@@ -32,11 +32,16 @@ def knows_profiles(guest_version: str | None) -> bool:
 
 
 def harness_line(profile: Profile, depth: int) -> str:
+    """The harness line of the profile; a right (`browser.input`, ADR-912) is named apart from the requestable types,
+    since no session requests it."""
     who = "the session that started you" if depth > 0 else "the person who gave the instruction"
-    types = ", ".join(sorted(profile.operations)) or "none"
+    rights = sorted(item for item in profile.operations if item in RIGHTS)
+    types = ", ".join(sorted(item for item in profile.operations if item not in RIGHTS)) or "none"
+    named = f" Rights (used by tools, never requested): {', '.join(rights)}." if rights else ""
     return (
-        f"Rights profile: {profile.name}. Operation types this session may request: {types}. Reads: {profile.reads}."
-        f" Anything else is refused by the platform; ask {who} instead of looking for another way."
+        f"Rights profile: {profile.name}. Operation types this session may request: {types}.{named}"
+        f" Reads: {profile.reads}. Anything else is refused by the platform; ask {who} instead of looking for another"
+        " way."
     )
 
 

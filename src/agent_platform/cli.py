@@ -24,6 +24,7 @@ from agent_platform import (
     __version__,
     alone,
     attention,
+    automerge,
     claude,
     diagnose,
     grouping,
@@ -473,7 +474,7 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             args.vm,
             auto=args.auto,
             github_identity=args.github_identity,
-            modes=modes,
+            modes=automerge.with_auto_merge(modes, args.auto_merge),
             task=args.id,
             model_id=args.model,
         )
@@ -781,6 +782,12 @@ def _task_commands(tree: Tree) -> None:
         "--mode",
         action="append",
         help="a working mode to switch on with the task (`modes list`), repeatable; none by default (no settings yet)",
+    )
+    sub.add_argument(
+        "--auto-merge",
+        action="store_true",
+        help="short for --mode auto_merge: the platform merges the task's pull requests once every condition holds"
+        " (only when your user asks for it; never into staging or main, never a protected path)",
     )
     sub.add_argument(
         "--monitor",

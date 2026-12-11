@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "wg_id": "0193002d-0000-7000-8000-000000000010",
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "state": "clean",
+      "conflict_key": null,
+      "auto_merge": {
+        "facts": null,
+        "attempt": {
+          "id": "0193002d-0000-7000-8000-000000000070",
+          "outcome": "skipped",
+          "code": null
+        }
+      }
+    }
+  ]
+}

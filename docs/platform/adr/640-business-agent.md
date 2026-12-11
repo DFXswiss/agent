@@ -40,7 +40,9 @@ Three existing forms were considered and are **not** the business agent:
 
 - The **hosted orchestrator** ([ADR-320](320-hosted-orchestrator.md)) may by the owner's decision of 2026-12-01 only
   capture tasks and manage sessions; it has no operation type, no read tool beyond tasks and no mail. The business
-  agent must read figures, research and send a mail.
+  agent must read figures, research and send a mail. (Since [ADR-912](912-orchestrator-reads-code-and-web-pages.md),
+  2026-12-10, the orchestrator may look up code and web pages read only; it still has no mail, no `dfx.debug` and no
+  write.)
 - The **process analysis** ([ADR-097](097-process-analysis.md)) has a profile that is never widened (§2) and no work VM,
   browser or outside message; it is one report over one period, not a standing role. Its read tools and its brief
   pattern are reused.

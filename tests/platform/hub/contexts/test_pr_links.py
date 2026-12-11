@@ -15,7 +15,7 @@ import pytest
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time, parse_time
 from tests.platform.hub.agents.support import agent_client
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -44,8 +44,16 @@ def test_a_pull_request_leads_to_its_task(checkpoints: Checkpoints) -> None:
     linked = audit_rows(checkpoints.outbox.desk, "session.pr_linked")
     assert [(row[0], row[2], row[3]) for row in linked] == [("device", TAG, {"epoch": 1})]
     # `watch`: the merge state the platform keeps (ADR-608), null before the first report
-    found = {"task_id": task, "session_id": session, "linked_by": None, "sealed": None, "created_at": at, **OPEN}
+    found: dict[str, Any] = {
+        "task_id": task,
+        "session_id": session,
+        "linked_by": None,
+        "sealed": None,
+        "created_at": at,
+        **OPEN,
+    }
     found["watch"] = None
+    found["auto_merge"] = NO_AUTO_MERGE
     for client in (scene.writer.browser, scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         assert error(client.get(path)) == (200, found)
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
@@ -123,6 +131,7 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
         "linked_by": None,
         "created_at": at,
         "watch": None,
+        "auto_merge": NO_AUTO_MERGE,
         **OPEN,
     }
     single = {key: value for key, value in row.items() if key not in ("epoch", "tag")}
@@ -283,8 +292,16 @@ def test_the_device_link_replaces_a_persons_link(checkpoints: Checkpoints) -> No
     at = format_time(hub.clock())
     body = sealed(task, f"device:{session}")
     assert post(checkpoints, session, sealed=body) == (200, {"replayed": False})
-    single = {"task_id": task, "session_id": session, "linked_by": None, "sealed": body, "created_at": at, **OPEN}
+    single: dict[str, Any] = {
+        "task_id": task,
+        "session_id": session,
+        "linked_by": None,
+        "sealed": body,
+        "created_at": at,
+        **OPEN,
+    }
     single["watch"] = None
+    single["auto_merge"] = NO_AUTO_MERGE
     assert error(scene.writer.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
     assert [(r[0], r[1], r[2], r[3]) for r in audit_rows(desk, "pr.linked")][1:] == [
         ("device", UUID(checkpoints.outbox.device.id), TAG, {"epoch": 1, "replaced": True})
@@ -419,13 +436,14 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
             None if item["outcome_at"] is None else parse_time(item["outcome_at"]),
         )
     expected = [{key: names.get(value, value) for key, value in item.items()} for item in shared["items"]]
-    # the list and the browser's single read add `watch` (ADR-608), null without a report of the conflict watch
-    watched = [{**item, "watch": None} for item in expected]
+    # the list and the browser's single read add `watch` (ADR-608), null without a report of the conflict watch, and
+    # `auto_merge` (ADR-695 section 10 point 7)
+    watched = [{**item, "watch": None, "auto_merge": NO_AUTO_MERGE} for item in expected]
     status, page = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))
     assert (status, page) == (200, {"items": watched, "next_cursor": None})
     merged = {key: value for key, value in expected[0].items() if key not in ("epoch", "tag")}
     found = error(scene.reader.browser.get(f"{links(checkpoints)}/1/{expected[0]['tag']}"))
-    assert found == (200, {**merged, "watch": None})
+    assert found == (200, {**merged, "watch": None, "auto_merge": NO_AUTO_MERGE})
     assert error(checkpoints.client().get(f"/v1/device/pr-links/{scene.wg}/1/{expected[0]['tag']}")) == (200, merged)
     row = error(scene.reader.browser.get(f"/v1/tasks/{task}"))[1]["task"]
     counts = json.loads(COUNTS.read_text())["task"]

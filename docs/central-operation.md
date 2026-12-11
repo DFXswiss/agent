@@ -484,7 +484,10 @@ keep arriving after your sign-in has expired; to answer, you sign in.
 
 - The hub inventing work, picking a device, or moving work from one device to another.
 - A scheduler that matches work to machines.
-- Merging by a program. A human merges.
+- Merging by a program. A human merges. Exception on the platform (ADR-695, accepted by the owner on 2026-12-11): a
+  pull request a person switched auto-merge on for is merged by agent.dfx.swiss into an allowed base once every
+  condition of ADR-695 §3 holds on its head; a person still merges every release pull request and every protected
+  path. This legacy client itself never merges.
 - Opening a port on a device.
 - A function that exists in only one front end.
 - Model traffic passing through the hub.

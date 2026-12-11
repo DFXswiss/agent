@@ -44,6 +44,33 @@ CATALOG: tuple[Mapping[str, Any], ...] = (
     ),
     MappingProxyType(
         {
+            # ADR-695 section 10: the hub decides auto-merge on the watch of linked pull requests (ADR-820), no driver
+            "name": "auto_merge",
+            "version": 1,
+            "title": {"de": "Auto-Merge", "en": "Auto-merge"},
+            "summary": {
+                "de": (
+                    "Die Plattform merged die Pull Requests der Aufgabe in eine erlaubte Basis wie develop, sobald"
+                    " jede Bedingung auf dem aktuellen Head erfüllt ist. Release-Branches und geschützte Pfade merged"
+                    " ein Mensch."
+                ),
+                "en": (
+                    "The platform merges the task's pull requests into an allowed base such as develop once every"
+                    " condition holds on the current head. A person merges release branches and protected paths."
+                ),
+            },
+            "brief": "Working mode: auto_merge",
+            "operations": [],
+            "drivers": [],
+            "settings": {"type": "object", "properties": {}, "additionalProperties": False},
+            "needs": {"modes": [], "prerequisites": []},
+            "accesses": [],
+            "passes_on": False,
+            "test": False,
+        }
+    ),
+    MappingProxyType(
+        {
             "name": "monitor",
             "version": 1,
             "title": {"de": "Monitor", "en": "Monitor"},

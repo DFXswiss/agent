@@ -594,6 +594,7 @@ way of working to a task (for example `a38`). None is ever on by itself; choose 
 ```sh
 agent-platform modes list                                         # the catalogue: one line per mode, what it needs
 agent-platform task create --wg <wg_id> --text - --mode <mode>  < prompt.txt   # choose modes with the task
+agent-platform task create --wg <wg_id> --text - --auto-merge  < prompt.txt    # short for --mode auto_merge (only when your user asks)
 agent-platform task mode on --task <task_id> --mode <mode>        # several --mode: in this order, needed ones first
 agent-platform task mode off --task <task_id> --mode <mode>       # off at once for new steps
 ```
@@ -726,10 +727,26 @@ first.
 ```sh
 agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status, --fresh
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
+agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
+agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
+agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 ```
+
+**Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
+once every condition holds on its current head (the A38 guard green, a second review without defects, the checks, no
+conflict, the merge criteria). It is never on by default and only a person switches it on: for a task with the working
+mode `auto_merge` (`task create --auto-merge`, short for `--mode auto_merge`), or for one pull request with `pr
+auto-merge ... on` (`off` stops it, `inherit` follows the task; the pull request wins). Nothing merges while the
+workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
+its admins). It never merges into `staging` or `main` - people merge the releases - and never a pull request that
+changes a protected path (the workflows, the guard and its configuration, the auto-merge driver): those stay with a
+person. `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
+`effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
+`review2`, `checks`, `release_base`, `protected_path`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting -
+checks`). Use it only when your user asks for it.
 
 The platform keeps no readable list of pull requests: each link is encrypted with the workgroup's key, and the tool
 opens it on this computer. `details: unavailable` is a link an older runner registered (its task is known, the pull
@@ -754,6 +771,16 @@ ADR-386): use `--fresh` to see them for a pull request whose kept state is curre
 `status_error` names a failed read of that link's batch of 50 (`github_not_connected`: connect GitHub first,
 `no_device`, `timeout`). `pr link` never moves a pull request that is linked already: it reports the task it belongs
 to (`created: false`).
+
+`pr who` answers "who made this pull request" in one read across every workgroup your user reads, without `--wg`:
+`creator` is the task whose session created it (or `adopted` it) with its number, title, state, the creating session
+and `person` - the person behind the task's owner with their name (`verified` when the organization's log confirms
+the owner; an agent owner names its person) -, `others` every other task that took part with its roles, and `answer`
+the same in one sentence. The tool sees only the workgroups your user reads: `made_on_platform: false` means no
+session there made it (another workgroup may have), and then `github_author` is the author GitHub names
+publicly (`error` `not_found` for a private repository, `rate_limited` when GitHub's limit for requests without a
+sign-in is used up - ask again later). `pr show` carries the same `number`, `title` and `person` on
+each task of `involved`.
 
 `pr fix-conflicts` sends one fixed instruction as an ordinary prompt to the task the pull request belongs to (the
 same text the web client's "Fix conflicts" button sends). The task's own session then merges the base branch into
@@ -1007,13 +1034,15 @@ while its owner has access to that workgroup. `mailbox list` names a hub mirror 
 sealed one (`mirror`); the sealed one decides. `mailbox check` and `mail.find` below sign in on a platform device;
 rule E-62 (ADR-538) moves them to the central executor of the platform, never a runner device.
 
-**Agent vault** (ADR-101, ADR-904 stages S1a and S1b)
+**Agent vault** (ADR-101, ADR-904 stages S1a, S1b and S1c)
 
 ```sh
-agent-platform vault list                                        # your personal collection; --wg <wg_id> / --org <org_id>
+agent-platform vault list --wg <wg_id>                           # a workgroup's collection; --org <org_id>; neither: yours
 printf '%s' "$FIELDS_JSON" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>
 printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id>    # new values; name and purpose stay
 agent-platform vault policy --id <item_id> --wg <wg_id> --tool web_request # who may use it; what is not given stays
+agent-platform vault vm --id <item_id> --task <task_id> --minutes 120     # into the work and test VMs of one task
+agent-platform vault vm --id <item_id> --off                     # end that release at once
 agent-platform vault revoke --id <item_id>                       # at once: no session or device uses it again
 ```
 
@@ -1034,8 +1063,19 @@ items another client's rotation (the browser) left under an older key (`vault_re
 uses an item is the operation `web.request` (ADR-904 stage S1b): a session names the item by its ID
 (`request_operation {type: "web.request", params: {item, url, method?, place?, headers?, body?, timeout_seconds?}}`)
 and the executing device sends one HTTPS request with the secret in place; the answer comes back with every
-occurrence of the secret replaced by `[hidden]`. The policy must name the tool `web_request`. Test and work VM
-environments and SSH come in later stages.
+occurrence of the secret replaced by `[hidden]`. The policy must name the tool `web_request`.
+
+An item can also reach the work and test VMs of one task (ADR-904 stage S1c, decision 3): `vault vm` releases it for
+that task for at most 8 hours (default 480 minutes; a new release replaces the old one, `--off` ends it), only for a
+task of yours in a workgroup where you are the only writer and no write release to support exists - also a workgroup
+of a team organization for a workgroup's or organization's item; a personal item only in your private organization.
+The hub checks that again at each use. The session then
+names the item in `workvm_exec` or `test.run` (`vault: [{item, name, as}]`): `as` `env` puts the value (an `api_key`'s
+key, a `login`'s password, a `secure_note`'s text) into the variable `name`, masked in every output; `as` `file`
+writes it into a file removed when the command ends, its path in `name` - for a tool that reads only a credential
+file. The policy must allow the tool (`work_env`, `test_env`, `vm_file`). The command runs as root in the VM and can
+read the value, so release only what you would let that task see. On a platform device the hub refuses this until
+the work VMs get a boot key (ADR-538 step P7); on a device of your organization it works now. SSH comes later.
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The

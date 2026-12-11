@@ -18,6 +18,7 @@ import copy
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -26,7 +27,7 @@ import pytest
 from agent_doubles.github.repos import WorkflowJob, WorkflowRun, WorkflowStep
 from agent_guest.schema import SchemaSet
 from agent_runner import bulkio
-from agent_runner.github import actions, joblogs
+from agent_runner.github import actions, joblogs, ops, reach
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubOptions, RateGate, log_allowed
 from agent_runner.operations import records
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -390,7 +391,16 @@ def client(handle: Callable[[httpx.Request], httpx.Response]) -> GitHubClient:
     )
 
 
-def rerun_with(run: dict[str, Any], answer: httpx.Response, *, checked: int = 1, failed_only: bool = True) -> Any:
+def rerun_with(
+    run: dict[str, Any],
+    answer: httpx.Response,
+    *,
+    checked: int = 1,
+    failed_only: bool = True,
+    company_app: str | None = None,
+) -> Any:
+    """The executor of a re-run against `run` and the answer `answer` to its post; `company_app` makes the client one of
+    a company account's App (`ops.executor` is left out: the error the body raises is returned)."""
     posted: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -401,6 +411,7 @@ def rerun_with(run: dict[str, Any], answer: httpx.Response, *, checked: int = 1,
 
     async def main() -> Any:
         async with client(handle) as github:
+            github.company_app = company_app
             params = {"repo": REPO, "run_id": 9001, "failed_only": failed_only}
             return await actions.rerun(Context(params, checked).ctx, github)
 
@@ -431,6 +442,20 @@ def test_the_executor_of_a_rerun() -> None:
     error, _posted = rerun_with(run_answer(), refusal)
     assert isinstance(error, GitHubError)
     assert error.kind == "forbidden"
+    # a company account's App without `actions: write`: passed on, so the executor names the permission
+    error, _posted = rerun_with(run_answer(), refusal, company_app="octo-agent")
+    assert isinstance(error, GitHubError)
+    assert error.kind == "forbidden"
+    ctx: Any = SimpleNamespace(params={"repo": REPO})
+    app_client = client(lambda _request: httpx.Response(500))
+    app_client.company_app = "octo-agent"
+    named = ops._refused(app_client, ctx, error)
+    assert named is not None
+    assert (named.code, named.message) == (
+        "upstream_error",
+        reach.PERMISSION_UNASKED.format(slug="octo-agent", owner="octo-org", repo=REPO),
+    )
+    asyncio.run(app_client.aclose())
     error, _posted = rerun_with(run_answer(), httpx.Response(500, json={}))
     assert isinstance(error, GitHubError)
     assert error.kind == "server_error"

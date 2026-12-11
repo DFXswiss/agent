@@ -3151,6 +3151,33 @@ is sealed for the hub; a notice is attributed in the audit to the person of the 
 into a notice the hub relays for the link (ADR-636: attribution only). A link the device could not read or open is reported `checking`, so it goes
 behind the others in the hub's order.
 
+**Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
+the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
+candidate; an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
+attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
+an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
+the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
+(`none`, `held`, `pending`, `unavailable`); the base against `auto_merge.bases` of the trusted `.github/pr-guard.json`
+on the default branch (default `develop`), the hub's `release_bases`, the default branch, `a38.exclude` and the bases of
+the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts;
+the newest second-run review comment the guard counts on the head (`clean` only with defects 0, `waived` for an opener
+in `one_review_authors` without a second run); the checks of the head and of GitHub's merge commit as Ready reads them;
+`agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
+`clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
+merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
+list GitHub cuts counts as protected); the approvals of the head; the named checks; the head commit's time. Only flags,
+state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
+04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch). A fact that cannot be read is
+its failing value; a pull request, trusted file or head that cannot be read, a head that moved while the facts were
+read, or an `auto_merge` that misses a field (ADR-820 §4) is `facts` null. An `attempt` the assignment or the answer of
+a report orders is carried out once per ID (`runner.auto_merge_attempt`, written before anything else, so a restart
+never repeats it): the facts are read again right before the merge call, and only with the same `head_key` and
+`facts_key` does the device call `PUT …/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`; `405` is
+`refused` `rights_denied`, `409` `refused` `merge_outdated`, another failure `refused` `upstream_error`
+(`github_not_connected` without the merge account), otherwise the attempt is `outdated` and nothing is called. The
+outcome goes with the link's next report until the hub's answer names the item; an attempt the daemon stopped in during
+the merge call is settled by the pull request (`merged` when GitHub reports it merged, else `outdated`).
+
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of
@@ -3343,8 +3370,12 @@ Pipeline for every `request_operation`:
    upstream's tip and the central conflict watch of every linked pull request (ADR-608), `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
    new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
-   `push.workflows_between` and opened with `ops.widened_client`, never for a commit), narrowed to what the
-   installation grants. A read of
+   `push.workflows_between` and opened with `ops.widened_client`, and a commit or a replayed tree of a rebase whose
+   tree entries reach there, `app.touches_workflows`, since GitHub refuses such a `POST /git/trees` without it; never
+   for any other commit or tree),
+   narrowed to what the installation grants; a `403 Resource not accessible by integration` of such a token is a
+   missing permission (`reach.permission_refusal`: `upstream_error` naming what the token lacks), never the step to
+   install the App. A read of
    another repository than the operation's, and a background read of several repositories, opens one client per
    repository (`ops.on_repo`). Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
    drops one; uses of one token key wait for each other while it is minted, uses of other keys never do. The branch
@@ -3589,6 +3620,35 @@ item (`403` without a reason): the operation fails `rights_denied` with that sen
   through the outbox (target the item: scope, method, host, status or null, bytes read, outcome) - never the secret,
   a header, the path, the query or the body. Nothing of the item or the answer is logged on the device.
 
+### 12.3c Vault items in work and test VMs (ADR-904 stage S1c, decision 3; ADR-101 section S1c)
+
+`workvm_exec` and `test.run` take `vault` = 1 to 16 items `{item, name, as}` (`agent_runner.vaultuse.vm`; 13-work-vm.md
+sections 3, 5 and 12.1). The device that runs the job asks the hub for each item with the session and the tool -
+`work_env` (a job's environment), `test_env` (a test run's environment) or `vm_file` (a file in either) - through the
+use route of §12.3b (`vaultuse.item`, with the sentences of the VMs, `vm.WORDS`); the hub decides at every use, also
+the owner's release of the item for this task (reason `vm`).
+- **Checks**: the names distinct and none also in `env` (`params_invalid`, before any VM is used); `target: "mac"`
+  takes no item (`params_invalid`, `mac.manager.NO_VAULT`). Kinds: `api_key` (its key), `login` (its password),
+  `secure_note` (its text); the hub refuses another kind for a VM tool (reason `kind`; the device decides no kind and
+  only carries the hub's answer out, `vm.VALUE`); a NUL in a value placed as an
+  environment variable `params_invalid`.
+- **When**: `workvm_exec` right before its job starts, after the VM's helper answered `version` with at least
+  `jobs.VAULT_HELPER` (6; else the tool error `unavailable` with `manager.OLD_HELPER`); `test.run` asks the hub
+  before its run VM is obtained without opening anything (`vm.precheck`; a refusal fails the operation with its code
+  and reason, nothing runs) and opens the items only in the VM's turn, after the helper check and right before the
+  job starts (`TestRuns._open_vault`): an older helper ends the run `error` with reason `vault_helper`, a refusal of
+  the hub then - a revocation, the end of the release or another writer during the queue wait - with
+  `vault_refused`, each with its sentence as `tail` and nothing started. A refusal of `workvm_exec` is the tool error of its code
+  (`manager.VAULT_ERRORS`: `rights_denied` `forbidden`, `not_found`, `params_invalid`, else `unavailable`).
+- **Into the VM**: the values only in the job spec on the standard input of `workvm-job start` over the VM's SSH
+  channel - never an argument, a file of the runner, an event or a log line (`runner.workvm vault_placed` names the
+  count). The helper keeps them in the VM's tmpfs and masks them in the output (13-work-vm.md section 5).
+- **Rule E-62**: before package P7 of ADR-538 the work and test VMs have no boot key; the hub answers items only to the
+  device rule E-62 names. On a platform device that is the central executor, not the runner, so the runner is refused
+  (`403`, `vm.WORDS.central`) and nothing is placed; on a device of an organization (ADR-538 section 6) that device
+  places them, and its runner process holds the plain value in memory while it does - the residual of ADR-101
+  section S1c.
+
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
 `agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:
@@ -3815,8 +3875,11 @@ list yet has its parent's profile. It enforces the effective profile three times
   profile is rejected locally with `rights_denied` and a sentence that names the profile and who can change it (a
   person for a main session, the parent for a child). `subagent.request` with `profile` needs a name known in the
   workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`.
-- **Work VM and browser tools** (`workvm.call`): a tool whose type (`workvm.request`, `browser.open`) the profile does
-  not allow is answered with the tool error `forbidden` before anything starts.
+- **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
+  the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
+  `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
+  `browser.input` (ADR-912) for those that act in a page (click, hover, type, select, press, evaluate, upload,
+  download, dialog), `mac.request` for a work VM tool with `target: "mac"`.
 - **Reads** (`platform.query`): reach `workgroup` reads no other workgroup and not the organization's member list,
   reach `task` in addition no other task, no task list and no workgroup or organization whiteboard (`forbidden`).
 

@@ -102,6 +102,7 @@ specification and its ADRs replace the following sections of DESIGN.md:**
 | §17, §19.4, §23 (terminal input frames, ephemeral terminal bytes) | ADR-016 (stored read-only terminal) |
 | §19.1 (GitHub through the device's git) | ADR-015 (GitHub App, device flow, REST only); §19.1's "execution on the device" is kept |
 | §19.3 (operation checks) | ADR-012 (kept in spirit, formalized) |
+| §2 Merge, §16, §19, §19.1, §19.5, §19.6, §19.7, §20 Autonomous merge, §21.1, §21.5, §21.6, §25.18 (for a pull request with auto-merge into an allowed base; a person still merges the release pull requests and every protected path) | ADR-695 (accepted by the owner on 2026-12-11) |
 
 The owner decision to build the platform in these repositories despite the refusals of DESIGN.md is recorded in the
 project brief; DESIGN.md's change rule (line 5, §24.10, §25.21) is met by documenting the deviation here, on the

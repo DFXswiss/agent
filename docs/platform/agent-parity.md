@@ -215,10 +215,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | operations | screens/task (tabs) | `task operations --task --operation --before` | done |
 | operations-identity | screens/task (Operations tab: the GitHub identity an operation acted with and the human who triggered it, ADR-078 section 6) | `task operations --task --operation` | done |
 | pr-view | screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client, the state of a link without an outcome read fresh by a device (a link with an outcome shows the hub's `outcome`; a device is asked for it only on "Check again", contracts/changes/PR-LINKS.md)) | `pr list --wg\|--task\|--org --no-status --fresh --wait`, `pr show --wg --no-status --fresh --wait` (exception, ADR-608: the CLI also shows the state the platform keeps (the field watch with told_at and conflict_since), which the web does not show yet - the web reads the state of a link without an outcome fresh through a device, shows a link with an outcome as the hub serves it and asks a device for it only on a person's "Check again"; the agent sees more than the web, never less, so no right, check or view of a person is missing, and the web may show that field later from the same answer of the link list) | done |
-| pr-involved | screens/pulls, screens/task ("Who worked on it" of a row and "Who worked on a pull request?" of the workgroup view: every task and session that took part in a pull request with its roles and times, ADR-650) | `pr show --wg --no-status` (its field involved) | done |
+| pr-involved | screens/pulls, screens/task ("Who worked on it" of a row and "Who worked on a pull request?" of the workgroup view: every task and session that took part in a pull request with its roles and times, ADR-650) | `pr show --wg --no-status` (its field involved), `pr who` (who made it, in every readable workgroup at once, ADR-930) | done |
 | pr-link-address | screens/pulls, screens/task (paste a pull-request address: link it to a task; an existing link is shown with its task, never moved) | `pr link --task` | done |
 | pr-unlink | screens/pulls, screens/task (remove a link a person made; a device's link stays) | `pr unlink --wg` | done |
 | pr-fix-conflicts | screens/pulls, screens/task, screens/home ("Fix conflicts": the fixed platform instruction as a prompt to the linked task, ADR-084 section 3) | `pr fix-conflicts --task --wg --anyway --wait` | done |
+| pr-auto-merge | screens/pulls, screens/task (the auto-merge of a linked pull request: on, off or as the task, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10) | `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge) | done |
+| wg-auto-merge | screens/wg-settings (the workgroup's auto-merge switch and merge account, set by the admins of the organization, ADR-695 §10) | `wg auto-merge --wg --on\|--off --identity\|--no-identity` | done |
 | whiteboard-list | screens/whiteboard | `whiteboard list`, `whiteboard history` | done |
 | whiteboard-write | screens/whiteboard | `whiteboard add\|edit\|delete --notify` | done |
 | notifications-list | screens/notifications | `notifications list --unread --before` | done |
@@ -254,7 +256,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | process-analysis | screens/home, screens/tasks (button "Prozesse optimieren" and its dialog: workgroup, period, the sentence on who reads the report; an analysis task, ADR-097) | `optimize --org\|--wg --in --days --since --until --language` | done |
 | analysis-adopt | screens/task, chat-items/session.output (chat output of an analysis task: "Übernehmen" onto the whiteboard of the workgroup or the organization, ADR-097 §5) | `optimize adopt --task --level --notify` | done |
 | modes-catalogue | screens/home, screens/tasks, screens/task (the working modes offered in the task form field "Arbeitsweisen" and on the task page, with title and what each needs; listing chooses nothing, ADR-098 §1) | `modes list` | done |
-| task-modes-choose | screens/home, screens/tasks (task form field "Arbeitsweisen", empty by default: the modes chosen with the task, ADR-098 §§2-3) | `task create --mode` | done |
+| task-modes-choose | screens/home, screens/tasks (task form field "Arbeitsweisen", empty by default: the modes chosen with the task, ADR-098 §§2-3) | `task create --mode --auto-merge` | done |
 | task-mode-on | screens/task (switch a working mode on for the task; a mode that needs another offers to choose both, ADR-098 §§2-3) | `task mode on --task --mode` | done |
 | task-mode-off | screens/task (the chip of an active mode with "Ausschalten", ADR-098 §3) | `task mode off --task --mode` | done |
 | task-modes-view | screens/task (the chips of the active modes with who chose them and how, ADR-098 §3) | `task show --task` | done |
@@ -440,7 +442,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/workgroups/{wg}/pr-links` | pr-link-address |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-view, pr-link-address, pr-unlink, pr-fix-conflicts |
 | `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | pr-unlink |
+| `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | pr-auto-merge |
+| `GET /v1/workgroups/{wg}/auto-merge` | wg-auto-merge |
+| `PUT /v1/workgroups/{wg}/auto-merge` | wg-auto-merge |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` | pr-involved |
+| `GET /v1/me/pr-involvement` | pr-involved |
 | `POST /v1/workgroups/{wg}/pr-involvement` | pr-fix-conflicts |
 | `GET /v1/support/releases` | support-area, support-read-write |
 | `GET /v1/wraps` | task-view, credential-list, key-catch-up |

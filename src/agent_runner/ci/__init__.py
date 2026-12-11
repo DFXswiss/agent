@@ -5,7 +5,7 @@ pull requests and the commit statuses.
 Two processes on a pool device (decision D-3 (b)):
 
 - the **CI controller** `agent-ci` (`controller.py`), a service of its own under its own account: it holds the key of
-  the GitHub App "agent CI" (decision D-4, `github.py`), polls the open pull requests, decides which head it checks
+  the GitHub App "DFX Agent" (decision D-4, `github.py`), polls the open pull requests, decides which head it checks
   (`attribution.py`), reads `.agent/ci.json` of the base branch (`definition.py`), fetches the head archive into its
   spool and writes the commit statuses;
 - the **CI area** of `agent-runner` (`area.py`), reached by the controller over a local socket (`link.py`): it looks

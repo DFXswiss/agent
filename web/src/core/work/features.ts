@@ -1,0 +1,49 @@
+// The feature switches of the hub in the web client (ADR-906 section 11; work package WM-01). The hub is the switch:
+// its versioned file names per environment which features are on, and `GET /v1/config` publishes the result as
+// `features`. The client reads it from the checked hub configuration and holds no switch of its own - nothing in a
+// build, in the browser's storage or in a setting (KONZEPT E-50) - so a feature is on only where the hub says `true`:
+// an older hub that sends no `features`, an unknown feature and any other value are off.
+//
+// Work management is the first feature. While it is off the client shows none of its entry points:
+// - a navigation entry of it names `hidden: workManagementOff` (`ui/nav.ts`);
+// - a route of it names `handle: WORK_ROUTE`, and the router leaves such a route out (`ui/router.tsx`), so its
+//   address shows the not-found page and its chunk is never loaded;
+// - a header action or another control of it asks `workManagementOn` with the store.
+import type { PlatformConfig } from '../config/check';
+import { isRecord } from '../registry';
+import type { StoreState } from '../store';
+
+export const WORK_MANAGEMENT = 'work_management';
+
+/** Whether the hub's configuration has `feature` switched on: only the hub's own `true`. */
+export function featureOn(config: PlatformConfig | null, feature: string): boolean {
+  const features: unknown = config?.features;
+  return isRecord(features) && Object.hasOwn(features, feature) && features[feature] === true;
+}
+
+/** Asks whether a feature is on (the router's question for every route that names one). */
+export type FeatureCheck = (feature: string) => boolean;
+
+/** The check of one hub configuration. */
+export function featureCheck(config: PlatformConfig | null): FeatureCheck {
+  return (feature) => featureOn(config, feature);
+}
+
+/** Whether this hub has work management switched on. */
+export const workManagementOn = (state: StoreState): boolean => featureOn(state.config.config, WORK_MANAGEMENT);
+
+/** `hidden` of a navigation entry of work management: hidden while the hub has it switched off. */
+export const workManagementOff = (state: StoreState): boolean => !workManagementOn(state);
+
+/** What a route of a feature carries as its `handle`. */
+export interface FeatureHandle {
+  readonly feature: string;
+}
+
+/** The `handle` of every route of work management. */
+export const WORK_ROUTE: FeatureHandle = { feature: WORK_MANAGEMENT };
+
+/** The feature a route's `handle` names, null for a route that belongs to none. */
+export function routeFeature(handle: unknown): string | null {
+  return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;
+}

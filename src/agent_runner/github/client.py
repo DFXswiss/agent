@@ -435,6 +435,9 @@ class GitHubClient:
         """The permissions that App's installation token holds (`app.Grant.permissions`: the scope's narrowed to what
         the installation grants), so a caller sees a widening the installation does not grant (`keeper.act`); empty
         for any other token."""
+        self.app_lacking: tuple[str, ...] = ()
+        """What that token lacks of what its operation asked for (`app.Grant.lacking`, `name: level`), so a `403
+        Resource not accessible by integration` names it (`reach.permission_refusal`); empty for any other token."""
         self.wall = wall
         self.sleep = sleep
         self.gate = gate

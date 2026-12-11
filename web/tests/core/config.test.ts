@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CONFIG_PATH, checkConfig, isPlatformConfig } from '../../src/core/config/check';
 import valid from '../../../contracts/fixtures/api/config.response/valid/basic.json';
+import switchedOn from '../../../contracts/fixtures/api/config.response/valid/features-on.json';
 
 const ROOT = valid.platform_root_key;
 const ORIGIN = valid.origin;
@@ -15,6 +16,16 @@ describe('checkConfig', () => {
     expect(await checkConfig({ fetch, rootKey: ROOT, origin: ORIGIN })).toEqual({ ok: true, config: valid });
     // the request of the preload in index.html (06-web.md section 12.2)
     expect(fetch).toHaveBeenCalledWith(CONFIG_PATH, { method: 'GET', credentials: 'same-origin' });
+  });
+
+  it('keeps the feature switches of the hub (ADR-906 section 11)', async () => {
+    const result = await checkConfig({ fetch: respond(switchedOn), rootKey: ROOT, origin: ORIGIN });
+    expect(result).toEqual({ ok: true, config: switchedOn });
+    expect(result.ok && result.config.features).toEqual({ work_management: true });
+    // an older hub sends none, which the client reads as every feature off (`core/work/features.ts`)
+    const older = await checkConfig({ fetch: respond(valid), rootKey: ROOT, origin: ORIGIN });
+    expect(older.ok && older.config.features).toBeUndefined();
+    expect(isPlatformConfig(switchedOn)).toBe(true);
   });
 
   it('blocks a different platform root key', async () => {

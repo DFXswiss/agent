@@ -28,7 +28,7 @@ The pull request lists what it reused and what it added, each with the file and 
 
 ## What the review reports
 
-Each pass lane is read-only. Its prompt contains this reminder: `Read CONTRIBUTING.md and REVIEW.md at the base revision. Review this pull request against those files and against the linked issue. Do not change any files.`
+Each pass lane is read-only. Its prompt contains this reminder: `Read CONTRIBUTING.md and REVIEW.md at the base revision. Review this pull request against those files and against the linked issue. Do not change any files.` It also contains this sentence: `Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent).` Both review runs judge the diff against those rules ([docs/a38.md](docs/a38.md#pull-request-quality-rules)), read at the base revision like this file; a violation is a defect.
 
 Quality judges the diff against these files, read at the base revision. Logic judges whether the diff is sound and complete, and whether it adds a second mechanism for a job these files say to reuse. A missing issue is not a defect.
 
@@ -72,7 +72,8 @@ request for more. For a change of the web client each of these is a defect:
 - Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"
   control and its count, an active filter that is not a removable chip, no "Reset" while a filter is active (C5).
 - Detail is open by default (charts, explanations, per-item breakdowns), or a deep link that worked before no longer
-  opens its target (C6).
+  opens its target (C6). Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`)
+  the two charts stand open at the top and the list is closed instead (ADR-796 section 8); that is no defect.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead

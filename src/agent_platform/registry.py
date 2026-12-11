@@ -11,6 +11,7 @@ from typing import Any
 
 from agent_platform import (
     alone,
+    automerge,
     billing,
     browser,
     community,
@@ -38,6 +39,7 @@ from agent_platform import (
     ownmac,
     procprofile,
     profiles,
+    prwho,
     pulls,
     rules,
     security,
@@ -91,6 +93,8 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     connector.register,
     modelaccess.register,
     pulls.register,
+    automerge.register,
+    prwho.register,
     subscriptions.register,
     subhours.register,
     subsummary.register,

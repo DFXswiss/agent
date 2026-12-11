@@ -1,0 +1,6 @@
+{
+  "setting": "on",
+  "conditions": {
+    "quiet_minutes": 1441
+  }
+}
