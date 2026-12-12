@@ -11,13 +11,16 @@ the chat texts it handles are session content under ADR-538 §4a / P7
 and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which
 transcribes it offline; the transcript becomes the prompt.
 
-Eight methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
+These methods and no other: `getMe` (`get_me`), `getUpdates` (`get_updates`, long polling), `sendMessage`
 (`send_message`, plain text or, for the mirror, Telegram HTML: `telegram.markup`; ADR-706 section 5 as amended on
 2026-12-10), `sendChatAction` (`send_chat_action`, "typing…" while the orchestrator works), `setMessageReaction`
 (`set_message_reaction`, the receipt of a prompt) and `setMyCommands` (`set_my_commands`, the command menu; ADR-706
 section 12), `deleteWebhook` (`delete_webhook`, keeping the pending
 updates: a webhook set for the bot elsewhere makes every `getUpdates` a `409`, ADR-706 section 6) and `getFile`
-(`get_file`, ADR-835: the path of a file a linked account sent); and the download of such a path (`download`, `GET
+(`get_file`, ADR-835: the path of a file a linked account sent); since ADR-993 four more methods for the orchestrator's
+questions: `sendPoll` (`send_poll`), `sendMessage` with answer buttons (`send_buttons`), `stopPoll` (`stop_poll`),
+`editMessageReplyMarkup` (`remove_buttons`, the buttons taken off) and `answerCallbackQuery` (`answer_callback`); and
+the download of such a path (`download`, `GET
 <API_URL>/file/bot<token>/<path>`, read with a hard cap: a larger file is `FileTooLarge` and its bytes are not kept;
 `Accept-Encoding: identity`, and a bound on the whole download, `DOWNLOAD_MAX_S`). Every method call is a `POST` with a
 JSON body through one `httpx.AsyncClient` per bot (`verify=tls_context()`, one TLS context per process; redirects never
@@ -96,9 +99,17 @@ METHODS = frozenset(
         "setMyCommands",
         "deleteWebhook",
         "getFile",
+        "sendPoll",
+        "stopPoll",
+        "editMessageReplyMarkup",
+        "answerCallbackQuery",
     }
 )
 """The Bot API methods this client can call; there is no other."""
+CALLBACK_PREFIX = "a:"
+"""The start of a button's `callback_data` (`send_buttons`): `a:<index of the option>`."""
+CALLBACK_TEXT_MAX = 200
+"""Telegram's bound of the notice of `answerCallbackQuery` (0-200 characters)."""
 FILE_MAX_BYTES = 20 * 1024 * 1024
 """Telegram's own bound of a file a bot may download (the Bot API's 20 MB; below `attachment.MAX_BYTES`, so the bound
 of a prompt's file is Telegram's, ADR-835 section 5): `download` reads at most this many bytes."""
@@ -113,9 +124,10 @@ FILE_ID_MAX_CHARS = 256
 FILE_PATH_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}(/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}){0,3}")
 """A `file_path` of `getFile` (`voice/file_7.oga`): plain segments without `..` or a leading dot, so it names a file
 below the bot's download path and nothing else."""
-ALLOWED_UPDATES = ("message", "edited_message")
+ALLOWED_UPDATES = ("message", "edited_message", "poll_answer", "callback_query")
 """The update kinds the long poll asks for: a `message` carries a text, a voice message or a file (ADR-706 step 1,
-ADR-835 step 2), and an `edited_message` gets the text-only answer. No
+ADR-835 step 2), and an `edited_message` gets the text-only answer; a `poll_answer` (a vote in a poll the bot sent) and
+a `callback_query` (a press of one of its answer buttons) answer a question of the orchestrator (ADR-993). No
 `channel_post`: a channel never reaches the orchestrator, so asking for it would only fetch what is refused; one that
 arrives anyway is refused by `inbound.classify` like every other kind."""
 USER_AGENT = "agent-runner"
@@ -226,6 +238,24 @@ class File:
 
     path: str
     size: int | None
+
+
+@dataclass(frozen=True)
+class Sent:
+    """A message with a question the bot sent (`send_poll`, `send_buttons`): its ID, its `date` (Unix seconds) and the
+    poll's ID (None for buttons)."""
+
+    message_id: int
+    date: int
+    poll_id: str | None
+
+
+def _sent(result: object) -> tuple[int, int] | None:
+    """The `message_id` and `date` of a sent message, None for another form."""
+    if not isinstance(result, dict):
+        return None
+    message_id, date = integer(result.get("message_id")), integer(result.get("date"))
+    return None if message_id is None or date is None or date < 0 else (message_id, date)
 
 
 @dataclass(frozen=True)
@@ -468,6 +498,69 @@ class TelegramClient:
         if language is not None:
             params["language_code"] = language
         result = await self._call("setMyCommands", params, self._options.timeout)
+        if result is not True:
+            raise TelegramError("invalid")
+
+    async def send_poll(self, chat_id: int, question: str, options: Sequence[str]) -> Sent:
+        """Send a poll (`sendPoll`, ADR-993): not anonymous, so Telegram names the voter of each answer
+        (`poll_answer`), and one answer per voter; the message's ID and date and the poll's ID. The bounds of the
+        question and the options are the caller's (`questionform.checked`)."""
+        params: dict[str, object] = {
+            "chat_id": chat_id,
+            "question": question,
+            "options": [{"text": option} for option in options],
+            "is_anonymous": False,
+            "type": "regular",
+            "allows_multiple_answers": False,
+        }
+        result = await self._call("sendPoll", params, self._options.timeout)
+        found = _sent(result)
+        poll = result.get("poll") if isinstance(result, dict) else None
+        poll_id = poll.get("id") if isinstance(poll, dict) else None
+        if found is None or not isinstance(poll_id, str) or not poll_id:
+            raise TelegramError("invalid")
+        return Sent(found[0], found[1], poll_id)
+
+    async def send_buttons(self, chat_id: int, text: str, labels: Sequence[str]) -> Sent:
+        """Send `text` with one answer button per label, one per row (`sendMessage` with an inline keyboard, ADR-993):
+        a press comes back as a `callback_query` with the data `a:<index>` (`CALLBACK_PREFIX`); the message's ID and
+        date. Plain text: the text is the question's title as the orchestrator wrote it."""
+        if not text or units(text) > TEXT_MAX_UNITS:
+            raise ValueError(f"a message text has 1 to {TEXT_MAX_UNITS} UTF-16 code units")
+        keyboard = [
+            [{"text": label, "callback_data": f"{CALLBACK_PREFIX}{index}"}] for index, label in enumerate(labels)
+        ]
+        params: dict[str, object] = {
+            "chat_id": chat_id,
+            "text": text,
+            "link_preview_options": {"is_disabled": True},
+            "reply_markup": {"inline_keyboard": keyboard},
+        }
+        found = _sent(await self._call("sendMessage", params, self._options.timeout))
+        if found is None:
+            raise TelegramError("invalid")
+        return Sent(found[0], found[1], None)
+
+    async def stop_poll(self, chat_id: int, message_id: int) -> None:
+        """Close a poll the bot sent (`stopPoll`): nobody can vote in it any more."""
+        result = await self._call("stopPoll", {"chat_id": chat_id, "message_id": message_id}, self._options.timeout)
+        if not isinstance(result, dict):
+            raise TelegramError("invalid")
+
+    async def remove_buttons(self, chat_id: int, message_id: int) -> None:
+        """Take the answer buttons off a message the bot sent (`editMessageReplyMarkup` without a markup)."""
+        params = {"chat_id": chat_id, "message_id": message_id}
+        result = await self._call("editMessageReplyMarkup", params, self._options.timeout)
+        if result is not True and not isinstance(result, dict):
+            raise TelegramError("invalid")
+
+    async def answer_callback(self, callback_id: str, text: str | None) -> None:
+        """Answer a button press (`answerCallbackQuery`): the person's app stops waiting and shows `text` briefly (None:
+        nothing), cut at `CALLBACK_TEXT_MAX` characters."""
+        params: dict[str, object] = {"callback_query_id": callback_id}
+        if text:
+            params["text"] = text[:CALLBACK_TEXT_MAX]
+        result = await self._call("answerCallbackQuery", params, self._options.timeout)
         if result is not True:
             raise TelegramError("invalid")
 

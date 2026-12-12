@@ -126,6 +126,16 @@ class FakeBot:
     files: dict[str, bytes] = field(default_factory=dict)
     """The files the bot can download, by `file_id` (ADR-835): `getFile` names `voice/<file_id>.oga` and its size, the
     download (`GET /file/bot<token>/<path>`, method name `download` in `calls` and `scripted`) answers its bytes."""
+    polls: list[Json] = field(default_factory=list)
+    """Every poll Telegram took (`sendPoll`, ADR-993): `{chat_id, question, options, message_id, poll_id}`."""
+    buttons: list[tuple[int, int, list[Json]]] = field(default_factory=list)
+    """Every message with answer buttons Telegram took: `(chat_id, message_id, buttons)`, one button per row."""
+    stopped: list[tuple[int, int]] = field(default_factory=list)
+    """Every poll closed (`stopPoll`): `(chat_id, message_id)`."""
+    unbuttoned: list[tuple[int, int]] = field(default_factory=list)
+    """Every message whose buttons were taken off (`editMessageReplyMarkup`): `(chat_id, message_id)`."""
+    callbacks: list[tuple[str, str | None]] = field(default_factory=list)
+    """Every press answered (`answerCallbackQuery`): `(callback_query_id, text)`."""
     renumbered: bool = False
     """Telegram numbered the pending updates afresh (no update for a week: the next ID is chosen at random, also below
     the IDs before): an offset beyond the new numbering (above every pending update and the one after the highest)
@@ -201,10 +211,59 @@ def _send_message(found: FakeBot, params: Json) -> httpx.Response:
             return refusal(400, "Bad Request: message text is empty")
     if units(visible or "") > TEXT_MAX_UNITS:
         return refusal(400, "Bad Request: message is too long")
+    markup = params.get("reply_markup")
+    if markup is not None:
+        rows = markup["inline_keyboard"]
+        if not all(1 <= len(str(button["callback_data"]).encode()) <= 64 for row in rows for button in row):
+            return refusal(400, "Bad Request: BUTTON_DATA_INVALID")
     found.sent.append((params["chat_id"], text))
     found.modes.append(params.get("parse_mode"))
     found.replies.append(params.get("reply_parameters"))
-    return ok({"message_id": len(found.sent), "chat": {"id": params["chat_id"]}})
+    if markup is not None:
+        found.buttons.append((params["chat_id"], len(found.sent), [row[0] for row in markup["inline_keyboard"]]))
+    return ok({"message_id": len(found.sent), "date": 1795000100, "chat": {"id": params["chat_id"]}})
+
+
+POLL_MESSAGES = 1000
+"""The first message ID of a poll of the double (the texts count from 1)."""
+
+
+def _send_poll(found: FakeBot, params: Json) -> httpx.Response:
+    """`sendPoll` as Telegram answers it (ADR-993): a question of 1 to 300 characters and 2 to 10 options of 1 to 100
+    characters each."""
+    options = [item["text"] for item in params["options"]]
+    if not 1 <= units(params["question"]) <= 300 or not 2 <= len(options) <= 10:
+        return refusal(400, "Bad Request: POLL_QUESTION_INVALID")
+    if not all(1 <= units(option) <= 100 for option in options):
+        return refusal(400, "Bad Request: POLL_OPTION_INVALID")
+    assert params["is_anonymous"] is False
+    assert params["allows_multiple_answers"] is False
+    message_id = POLL_MESSAGES + len(found.polls)
+    poll_id = f"poll-{message_id}"
+    found.polls.append(
+        {
+            "chat_id": params["chat_id"],
+            "question": params["question"],
+            "options": options,
+            "message_id": message_id,
+            "poll_id": poll_id,
+        }
+    )
+    return ok({"message_id": message_id, "date": 1795000200, "poll": {"id": poll_id, "question": params["question"]}})
+
+
+def _question(found: FakeBot, method: str, params: Json) -> httpx.Response:
+    """`stopPoll`, `editMessageReplyMarkup` and `answerCallbackQuery` as Telegram answers them (ADR-993): a poll stopped
+    twice, or the buttons of a message without buttons, are `400`."""
+    key = (int(params.get("chat_id", 0)), int(params.get("message_id", 0)))
+    closed = {"stopPoll": found.stopped, "editMessageReplyMarkup": found.unbuttoned}.get(method)
+    if closed is None:
+        found.callbacks.append((params["callback_query_id"], params.get("text")))
+        return ok(True)
+    if key in closed:
+        return refusal(400, "Bad Request: poll has already been closed or the message is not modified")
+    closed.append(key)
+    return ok({"id": "poll", "is_closed": True} if method == "stopPoll" else {"message_id": key[1]})
 
 
 def _file(found: FakeBot, method: str, params: Json) -> httpx.Response:
@@ -274,6 +333,15 @@ def _normal(found: FakeBot, method: str, params: Json) -> httpx.Response:
         return ok(True)
     if method in ("sendChatAction", "setMessageReaction", "setMyCommands"):
         return _chat_setting(found, method, params)
+    return _sent(found, method, params)
+
+
+def _sent(found: FakeBot, method: str, params: Json) -> httpx.Response:
+    """The normal answer of a message, a poll or a step of a question (ADR-993)."""
+    if method == "sendPoll":
+        return _send_poll(found, params)
+    if method in ("stopPoll", "editMessageReplyMarkup", "answerCallbackQuery"):
+        return _question(found, method, params)
     assert method == "sendMessage"
     return _send_message(found, params)
 

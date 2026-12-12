@@ -14,6 +14,8 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 `src/agent_runner/telegram/linking.py` | TG-11, TG-12
 `src/agent_runner/telegram/markup.py` | none - a format: Markdown as Telegram HTML and its parts (ADR-706 §11)
 `src/agent_runner/telegram/mirror.py` | TG-02, TG-13, TG-14
+`src/agent_runner/telegram/questionform.py` | none - a format: the question block of ADR-993 and its check
+`src/agent_runner/telegram/questions.py` | TG-15 (ADR-993)
 `src/agent_runner/telegram/receipts.py` | TG-14 (ADR-706 §12)
 `src/agent_runner/telegram/reconcile.py` | TG-01
 `src/agent_runner/telegram/requests.py` | none - handler table of the device request `telegram.link`, no rule of its own
@@ -204,3 +206,16 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 - why: a retry count of business work and a retention period are policy (ADR-820 section 2); they become fields of the mirror's order and the ledger is kept centrally.
 - adr538: P4, P7
 - risk: medium
+
+### TG-15  The device decides which vote answers a question of the orchestrator, closes its poll and keeps its texts
+- where: `src/agent_runner/telegram/questions.py` `answer_of`, `_chosen`, `close_owed`, `CLOSE_ATTEMPTS`; `src/agent_runner/telegram/store.py` `claim_answer`, `to_close`, `QUESTION_RETAIN_S`, `prune_questions` (ADR-993)
+- names: `agent_runner.telegram.questions:CLOSE_ATTEMPTS`, `agent_runner.telegram.store:QUESTION_RETAIN_S`
+- kind: retry-policy, threshold, admit
+- decides: that a vote or a press counts only from a linked account in its own chat and only as the first answer of the question in any chat it went to, that a later one or one on a question not known here gets the "closed" text, that the poll or buttons of an answered question are closed with at most eight failed attempts (a `400` counts as closed), and that a question's row with its sealed texts is kept 30 days.
+- inputs: the update's sender, chat and option, the device's rows of the questions it sent, the Bot API's error kind, the device's clock.
+- hub knows today: nothing (the question is the orchestrator's own answer text; the answer becomes its prompt).
+- two devices differ: a device that did not send a question answers a vote on it as closed; other constants close at another attempt or forget a question at another age.
+- verdict: moves
+- why: an admission of an answer, a retry count and a retention period are policy (ADR-820 section 2); with the bridge they move to the central executor and the order of the hub (WP-34).
+- adr538: P4, P7
+- risk: low

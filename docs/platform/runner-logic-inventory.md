@@ -116,7 +116,7 @@ are their own tasks already and only referenced here.
 | [WP-31](runner-logic-inventory/work-packages.md) | Mail, debug sign-in, Pages deployments and released credentials: one central release check | 12 | WP-00, ADR-538 P4, ADR-538 P7 (CR-34, CR-46) | planned |
 | [WP-32](runner-logic-inventory/work-packages.md) | Key, wrap and setting remnants that leave the device with the strip | 8 | WP-16, WP-02, WP-00, ADR-538 P5 (CR-52), ADR-538 P6, ADR-538 P7 (CR-50, CR-57, SE-61) | planned |
 | [WP-33](runner-logic-inventory/work-packages.md) | Organization skill sets: the source, the pin and the read are decided centrally | 3 | WP-00, WP-26, ADR-538 P4, ADR-538 P7 | planned |
-| [WP-34](runner-logic-inventory/work-packages.md) | Telegram bridge: the hub names the server of a bot, the central executor admits, links, delivers and mirrors | 16 | WP-00, WP-07, WP-13, WP-17, WP-24, ADR-538 P4, ADR-538 P6 (TG-05, TG-12), ADR-538 P7 (TG-06, TG-07, TG-08, TG-13, TG-14) | planned |
+| [WP-34](runner-logic-inventory/work-packages.md) | Telegram bridge: the hub names the server of a bot, the central executor admits, links, delivers and mirrors | 17 | WP-00, WP-07, WP-13, WP-17, WP-24, ADR-538 P4, ADR-538 P6 (TG-05, TG-12), ADR-538 P7 (TG-06, TG-07, TG-08, TG-13, TG-14, TG-15) | planned |
 | [WP-LOAD](runner-logic-inventory/work-packages.md) | One load score per device | 16 | - | own task, pull request #819 |
 | [WP-SUB](runner-logic-inventory/work-packages.md) | The hub chooses the subscription of a session | 11 | - | own task, pull request #818 |
 
@@ -627,6 +627,7 @@ covers that.
 | TG-04 | low | moves | threshold, schedule, local-state | `src/agent_runner/telegram/bridge.py` `outgoing` (456), `_send_locked` (524); `src/agent_runner/telegram/forms.py` `COUNTER_WINDOW_S` (39) | that higher `refused` and `blocked` counters alone reach the hub at most once per 300 s and that the last reported values are sent in between. | WP-34 |
 | TG-09 | low | moves | choose, retry-policy, policy-check | `src/agent_runner/telegram/inbound.py` `send_fixed` (252), `_fixed` (285), `_final` (305), `_uncertain` (311), `_start` (328), `_linked` (381), `_status`; `src/agent_runner/telegram/texts.py` `ALL` (52) | which of the fixed texts (23 since the amendments of ADR-706 §4 of 2026-12-11, with `/help` and the four `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever gets "may not have arrived", that a failed fixed text is never sent again except after a rate limit, that the end-to-end notice goes once per account, and the wording. | WP-34 |
 | TG-10 | low | moves | fallback, threshold, local-state | `src/agent_runner/telegram/client.py` `Pause` (175), `TelegramClient._call` (343), `TelegramClient._retry_after` (406); `src/agent_runner/telegram/bot.py` `pause_of` (123); `src/agent_runner/telegram/bridge.py` `_settle_updates` (245) | that a `429` without a named wait pauses the bot 30 s, that no wait exceeds one hour, and that the pause covers poller, mirror and fixed texts of one bot in this daemon's memory only. | WP-34 |
+| TG-15 | low | moves | retry-policy, threshold, admit | `src/agent_runner/telegram/questions.py` `answer_of`, `close_owed`, `CLOSE_ATTEMPTS`; `src/agent_runner/telegram/store.py` `claim_answer`, `QUESTION_RETAIN_S`, `prune_questions` | which vote or press of a linked account answers an orchestrator's question (ADR-993: the first one in any chat it went to), that the poll or buttons of an answered question are closed with at most eight failed attempts, and that a question's row and sealed texts are kept 30 days. | WP-34 |
 | VM-18 | low | moves | choose, schedule, threshold | `src/agent_runner/vm/lifecycle.py` `VmManager._dedicated` (615), `dedicated_pass` (1616); `src/agent_runner/vm/records.py` `dedicated_done` (331) | which VM a session of a test workgroup gets, and that the VM is deleted once no session lives on it for 300 s. | WP-01 |
 | VM-19 | low | moves | retry-policy | `src/agent_runner/vm/pool.py` `Provisioner.create` (538); `src/agent_runner/vm/lifecycle.py` `VmManager._start_assigned` (1288) | one retry under a new name for a clone, one retry for a restart, then `vm_start_failed`. | WP-01 |
 | VM-26 | low | moves | fallback, schedule, local-state | `src/agent_runner/vm/lifecycle.py` `VmManager._lost` (1503), `rebuild_pass` (1543), `_restart_failed` (1252) | that a fresh VM is made for the workgroup when its instance vanished, unless another VM exists; the list of VMs to rebuild is in memory. | WP-01 |
@@ -1532,10 +1533,12 @@ covers that.
 | `src/agent_runner/telegram/markup.py` | none - a format: Markdown as Telegram HTML and its parts within Telegram's bound of a message, no rule of its own |
 | `src/agent_runner/telegram/media.py` | EC-01, TG-06 |
 | `src/agent_runner/telegram/mirror.py` | TG-02, TG-13, TG-14 |
+| `src/agent_runner/telegram/questionform.py` | none - a format: the question block the agent tool writes and its check (ADR-993), no rule of its own |
+| `src/agent_runner/telegram/questions.py` | TG-15 |
 | `src/agent_runner/telegram/receipts.py` | TG-14 |
 | `src/agent_runner/telegram/reconcile.py` | TG-01 |
 | `src/agent_runner/telegram/requests.py` | none - handler table of the device request `telegram.link`, no rule of its own |
-| `src/agent_runner/telegram/store.py` | TG-01, TG-03, TG-07, TG-14 |
+| `src/agent_runner/telegram/store.py` | TG-01, TG-03, TG-07, TG-14, TG-15 |
 | `src/agent_runner/telegram/tasks.py` | TG-02 |
 | `src/agent_runner/telegram/texts.py` | TG-09 |
 | `src/agent_runner/terminal/__init__.py` | none - docstring only |

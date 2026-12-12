@@ -874,7 +874,8 @@ def test_the_device_answer_of_a_link_is_checked() -> None:
 def test_the_hosted_orchestrator_runs_none_of_these_commands() -> None:
     for command in ("status", "connect", "link", "unlink", "disconnect"):
         assert relay.refused_in_session(["telegram", command]) is True
-    assert not any(allowed[:1] == ("telegram",) for allowed in relay.SESSION_ALLOWED)
+    # the only Telegram command of session mode builds a question block and calls nobody (ADR-993)
+    assert [allowed for allowed in relay.SESSION_ALLOWED if allowed[:1] == ("telegram",)] == [("telegram", "ask")]
 
 
 def test_the_form_helpers() -> None:
