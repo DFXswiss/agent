@@ -139,6 +139,18 @@ describe('My subscriptions: the landing page', () => {
     expect(screen.getByRole('region', { name: 'Net free over time and token use per hour' })).toBe(charts);
     expect(within(charts).getByTestId('subscriptions.history')).toBeVisible();
     expect(within(charts).getByTestId('subscriptions.hours')).toBeVisible();
+    // one row above both with the range and the preview (owner, 2026-12-11), then the charts one below the other
+    const controls = within(charts).getByTestId('subscriptions.charts.controls');
+    expect(within(controls).getByRole('radiogroup', { name: 'Time range' })).toBeVisible();
+    expect(within(controls).getByTestId('subscriptions.preview.switch')).toBeVisible();
+    expect(
+      inOrder(
+        controls,
+        within(charts).getByTestId('subscriptions.history'),
+        within(charts).getByTestId('subscriptions.hours'),
+      ),
+    ).toBe(true);
+    expect(charts.className).not.toContain('grid');
     expect(screen.queryByTestId('subscriptions.charts.toggle')).toBeNull();
     // the list closed below them, the way to the full list in sight; nothing needs an action here
     const closed = screen.getByTestId('subscriptions.rows');

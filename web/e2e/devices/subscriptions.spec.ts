@@ -11,8 +11,7 @@
 // and a chosen span. The course of "net free" (SUB-HISTORY, ADR-091 §3c):
 // the measurement the hub kept is the chart's newest point at the top of the page – tooltip, data table, ranges and
 // "Fable" – checked as text only (E-46); with the preview as long as the range (ADR-091 §3d, "now" in the middle of the
-// axis): its switch, its sentence, its milestones of the next 7 days, its marked values in the tooltip, the legend and
-// the data table, and its value at now equal to the figure of the list. The token use per hour (SUB-HOURS, ADR-896):
+// axis): its switch, its sentence, its milestones of the next 7 days, its marked values in the tooltip and the data table, and its value at now equal to the figure of the list. The token use per hour (SUB-HOURS, ADR-896):
 // below the course, one stacked part per line of the course – the reported tokens on the user's own subscription in
 // the line "DFX Workspace" – with its exact value under the mouse, on the keyboard and in the data table (a column per
 // line), the hours without use, and the range of the course's switch.
@@ -215,7 +214,8 @@ test('the token use per hour: a bar per hour below "net free", its value under t
   expect(below).toBeTruthy();
   await expect(hours).toHaveAttribute('data-range', '24h');
   if (!info.project.name.startsWith('mobile')) {
-    // the uPlot chart: the newest bar under the mouse and on the keyboard, with its hour and its exact value
+    // the uPlot chart on the time axis of the course with its preview ("now" in the middle): the bar of the hour that
+    // holds now under the mouse and on the keyboard, with its hour and its exact value; right of it no bar, no tooltip
     const canvas = hours.getByTestId('monitoring.chart.canvas');
     const over = canvas.locator('.u-over');
     // this chart stands below the course, possibly under the fold of the desktop viewport: the mouse reaches only
@@ -224,6 +224,10 @@ test('the token use per hour: a bar per hour below "net free", its value under t
     const box = (await over.boundingBox())!;
     const tooltip = hours.getByTestId('monitoring.chart.tooltip');
     await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
+    await expect(tooltip).toBeHidden();
+    // a few minutes beside now, towards the middle of its hour, so the cursor stays in that hour's bar
+    const minute = await page.evaluate(() => new Date().getMinutes());
+    await page.mouse.move(box.x + box.width / 2 + (minute < 30 ? 2 : -2), box.y + box.height - 3);
     await expect(tooltip).toContainText('DFX Workspace · Claude: 17,000');
     await page.mouse.move(box.x - 20, box.y - 20);
     await canvas.focus();
@@ -304,16 +308,18 @@ test('"net free" over time stands at the top: a line per category and provider, 
   ]);
   expect(order.every(Boolean)).toBe(true);
   // its range switch says what it switches
-  await expect(history.getByTestId('subscriptions.history.range.label')).toHaveText('Time range');
+  await expect(page.getByTestId('subscriptions.history.range.label')).toHaveText('Time range');
   // the own subscription is in "DFX Workspace": its line is that category's total, the figure of the page
   await expect(page.getByTestId('subscriptions.overview.figure.free')).toContainText('29.5%');
-  // the preview (ADR-091 §3d), on by default: the sentence above the chart, the milestones of the next 7 days below –
+  // the preview (ADR-091 §3d), on by default: the sentence behind the (i) of the chart, the milestones of the next 7 days below –
   // 5 hours free again in 3 hours (100 % × 50 % → 50 %), everything at 100 % when the week resets in 6 days
-  const toggle = history.getByTestId('subscriptions.preview.switch');
+  const toggle = page.getByTestId('subscriptions.preview.switch');
   await expect(toggle).toBeChecked();
-  await expect(history.getByTestId('subscriptions.preview.note')).toContainText(
+  await history.getByTestId('subscriptions.preview.note').click();
+  await expect(page.getByTestId('subscriptions.preview.note.text')).toContainText(
     '– every step is the reset of a window or a release.',
   );
+  await page.getByTestId('subscriptions.preview.note.close').click();
   // the milestones are folded behind their line (owner, 2026-12-11)
   await expect(history.getByTestId('subscriptions.preview.line')).toHaveCount(0);
   await history.getByTestId('subscriptions.preview.milestones.toggle').click();
@@ -339,7 +345,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
     // the axis, at the right end the preview 24 hours later, marked as such (the 5 hours free again: 50 %)
     const canvas = history.getByTestId('monitoring.chart.canvas');
     await expect(canvas).toBeVisible();
-    await expect(canvas).toContainText('DFX Workspace · Claude · preview');
+    // the legend names every line once, without values
+    await expect(canvas.locator('.u-legend')).toHaveText('DFX Workspace · Claude');
     const over = canvas.locator('.u-over');
     // the charts stand above the list (owner, 2026-12-11), on a phone and a short window partly below the fold: the
     // mouse reaches only what is in the window
@@ -391,7 +398,7 @@ test('"net free" over time stands at the top: a line per category and provider, 
     ['1h', 12],
     ['5h', 60],
   ] as const) {
-    await history.getByTestId(`subscriptions.history.range.${range}`).click();
+    await page.getByTestId(`subscriptions.history.range.${range}`).click();
     await expect(history).toHaveAttribute('data-range', range);
     await history.getByTestId('monitoring.chart.table-toggle').click();
     await expect(rows).toHaveCount(steps);
@@ -400,7 +407,7 @@ test('"net free" over time stands at the top: a line per category and provider, 
     await expect(page.getByTestId('subscriptions.load-failed')).toHaveCount(0);
   }
   // the range switch: the week in half-hour steps
-  await history.getByTestId('subscriptions.history.range.7d').click();
+  await page.getByTestId('subscriptions.history.range.7d').click();
   await expect(history).toHaveAttribute('data-range', '7d');
   // the chart of the new range opens with its table closed
   await history.getByTestId('monitoring.chart.table-toggle').click();
