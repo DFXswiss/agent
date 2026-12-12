@@ -65,6 +65,8 @@ SPA_ROUTES = (
     "/o/{org}/github",
     "/o/{org}/billing",
     "/o/{org}/skills",
+    "/monitors",
+    "/monitors/all",
     "/notifications",
     "/orchestrator",
     "/community",

@@ -1286,8 +1286,9 @@ after a reconnect; without a switch, or when the task cannot be read, nothing is
 
 The page "Monitors" shows the monitors of the tasks the user reads (`ui/screens/monitors/`, a calm page of §12.3c,
 ADR-796), all from `GET /v1/monitors`: at most 100 monitors, newest change first, with the hub's `total`, its number
-per state (`by_state`) and `truncated`, figures and items from one snapshot of the hub. The client counts, sorts into
-figures and derives nothing (rule E-58); an answer without the figures is read as `unavailable`. A failed read is
+per state (`by_state`) and `truncated`, figures and items from one snapshot of the hub. The client computes no figure
+of its own (rule E-58): it shows the hub's figures, and the open hits as the number of digests the hub answers (the
+complete set of the last report, at most 50); an answer without the figures is read as `unavailable`. A failed read is
 "The monitor could not be loaded: <reason>" with "Try again".
 
 - **Landing** (`/monitors`): six figures, "All" and one per state (Running, Degraded, Silent, Paused, Off), each the
@@ -2022,7 +2023,7 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - Toasts for live notifications (auto-dismiss 6 s, accessible live region).
 - `prompt.waiting_for_device` (KOR-46): "Your instruction in task Y waits for the device of its session", opening the
   task.
-- `monitor.alert` (ADR-940 §8), one text per event of the detail, opening the task: `degraded` "The monitor of task Y
+- `monitor.alert` (ADR-940 §7), one text per event of the detail, opening the task: `degraded` "The monitor of task Y
   is degraded: its check failed", `stale` "The monitor of task Y has reported no run for a while", `wake_cap` "The
   monitor of task Y was paused: too many wake-ups within one hour", `cost_cap` "The monitor of task Y was paused: the
   daily cost cap is reached", `recovered` "The monitor of task Y runs again"; an event the client does not know reads
