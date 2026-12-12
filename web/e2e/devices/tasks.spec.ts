@@ -1,24 +1,11 @@
 // Task list of a workgroup (06-web.md section 5.1) against the real hub: newest first with decrypted titles, state,
 // owner and last activity; the state filter; endless scrolling over more than one page; a reader sees no composer;
 // an unknown workgroup is "not found".
-import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
+import { showTile } from '../helpers/home.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
-
-/**
- * Opens "New task" of the start page unless the composer is shown: it stands open only while the organization has no
- * task yet (ADR-796).
- */
-async function openNewTask(page: Page): Promise<void> {
-  const composer = page.getByTestId('composer.prompt');
-  await expect(page.getByTestId('home.new')).toBeVisible();
-  await expect(async () => {
-    if (!(await composer.isVisible())) await page.getByTestId('home.new.toggle').click();
-    await expect(composer).toBeVisible({ timeout: 1000 });
-  }).toPass();
-}
 
 test('lists the tasks newest first with title, state, owner and activity, filters by state', async ({
   page,
@@ -29,14 +16,12 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   const session = await mainSession(first);
   await walk(session.session_id, [...START_STEPS, 'working']);
   await page.getByTestId('shell.nav.home').click();
-  // the organization has a task now: the composer stands behind "New task"
+  // the organization has a task now: the composer stands behind "New task" (`sendPrompt` opens it)
   await expect(page.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
-  await openNewTask(page);
   await sendPrompt(page, 'Second question');
   await page.getByTestId('shell.nav.home').click();
   // "Finished today" of the start page (behind "More situations") links the default workgroup's task list
-  await page.getByTestId('overview.more.toggle').click();
-  await page.getByTestId('overview.count.done').click();
+  await showTile(page, 'done');
   await page.getByTestId('home.all-tasks').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/w/[0-9a-f-]{36}$`));
   const landing = page.url();

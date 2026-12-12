@@ -138,13 +138,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   const requested: string[] = [];
   page.on('request', (request) => requested.push(new URL(request.url()).pathname));
   await visit(page, `/o/${ada.org}`);
-  // Ada's organization has tasks: the composer of the start page stands behind "New task" (ADR-796)
-  const composer = page.getByTestId('composer.prompt');
-  await expect(page.getByTestId('home.new')).toBeVisible();
-  await expect(async () => {
-    if (!(await composer.isVisible())) await page.getByTestId('home.new.toggle').click();
-    await expect(composer).toBeVisible({ timeout: 1000 });
-  }).toPass();
+  // Ada's organization has tasks: the composer of the start page stands behind "New task" (`sendPrompt` opens it)
   await sendPrompt(page, 'Weekly report for the team');
   await openTasks(page);
   const rows = page.getByTestId('tasks.row');
