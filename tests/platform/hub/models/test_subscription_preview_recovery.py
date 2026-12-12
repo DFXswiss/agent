@@ -18,6 +18,7 @@ of 24 hours and of 30 days, with the switch "Fable" off and on. The rules one by
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 from dataclasses import dataclass
 from typing import Any
@@ -34,6 +35,7 @@ H = 60 * MINUTE
 D = 24 * H
 LINES = [(WORKSPACE, "claude"), (VIEW, "claude")]
 WORKSPACE_LINE = 0
+ID_DEFERRED = "0193002d-0000-7000-8000-0000000000d1"
 
 
 Planned = tuple[tuple[str, float, int], ...]
@@ -294,6 +296,30 @@ def test_a_token_file_the_hub_defers_is_usable_again_when_the_deferral_ends() ->
     assert summary.outlook(blocked, NOW) == summary.Outlook(
         summary.HELD_BLOCKED, None, (Window(summary.FULLEST, 30, NOW + 2 * H),)
     )
+
+
+@pytest.mark.parametrize("fable", [False, True])
+def test_a_record_named_like_a_deferred_token_file_recovers_when_the_deferral_ends(fable: bool) -> None:
+    """A record without a reading of its own takes the reading, the states and the deferral of the token file named
+    like it (`subscription_rows`) - never the file's entry, which the answer shows for a token file only."""
+    until = NOW + 4 * MINUTE
+    entry = file_entry("seat-deferred", "deferred", 30, NOW + 2 * H, until=summary.when(until))
+    unread = record(ID_DEFERRED, (), measured=False)
+    named = dataclasses.replace(unread, name=summary.name_key("seat-deferred"), usage=None, fable_usage=None)
+    [row] = summary.subscription_rows([named], [entry])
+    file = summary.file_row(entry)
+    assert (row.key, row.source, row.name, row.entry) == (ID_DEFERRED, "record", named.name, None)
+    # every field the file's row has from its entry is the record's too
+    for field in dataclasses.fields(Row):
+        if field.name not in ("key", "source", "category", "verdict", "name", "entry"):
+            assert getattr(row, field.name) == getattr(file, field.name), field.name
+    shown = summary.for_fable([row], fable)
+    assert summary.outlook(shown[0], NOW) == summary.Outlook(None, until, (Window(summary.FULLEST, 30, NOW + 2 * H),))
+    found = summary.preview(shown, LINES[:1], NOW)
+    line = found["lines"][0]
+    assert [summary.ms_text(at) for at in found["x"]] == [NOW, until, NOW + 2 * H, NOW + summary.PREVIEW_MS]
+    assert line["values"] == [0.0, pytest.approx(70.0), 100.0, 100.0]
+    assert line["held"] == []
 
 
 def test_a_used_up_token_file_without_a_release_recovers_at_the_reset_of_its_window() -> None:

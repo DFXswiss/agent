@@ -236,6 +236,9 @@ class Row:
     """The provider refused it (`401`/`403`: a `blocked` limit of `agent_hub.models.limits`, a token file in the state
     `blocked`): it is usable again only after a new login or reading, never by a reset - the preview names it apart
     (`HELD_BLOCKED`)."""
+    deferred_until: int | None = None
+    """The end of the hub's deferral of a token file in the state `deferred` (its `until`), also on a record that takes
+    the file's reading: the preview counts it from then on (`outlook`); None otherwise."""
 
 
 def _order(window: Window) -> tuple[int, str]:
@@ -303,6 +306,7 @@ def file_row(entry: dict[str, Any]) -> Row:
         entry=entry,
         by_file=True,
         blocked=state == limits.BLOCKED,
+        deferred_until=until if state == limits.DEFERRED else None,
     )
 
 
@@ -674,7 +678,7 @@ def outlook(row: Row, now: int) -> Outlook | None:
     if row.blocked:
         return Outlook(HELD_BLOCKED, None, windows)
     if usage.state == "other":
-        until = None if row.entry is None or row.entry.get("state") != limits.DEFERRED else ms(row.entry.get("until"))
+        until = row.deferred_until
         return Outlook(HELD_UNKNOWN, None, windows) if until is None else Outlook(None, _due(until, now), windows)
     if usage.release is not None:
         return Outlook(None, _due(usage.release, now), windows)
@@ -1234,6 +1238,7 @@ def subscription_rows(records: list[Row], files: Sequence[dict[str, Any]], share
                 fable_windows=file.fable_windows,
                 by_file=True,
                 blocked=records[index].blocked or file.blocked,
+                deferred_until=file.deferred_until,
             )
     return [*records, *listed, *shared]
 
