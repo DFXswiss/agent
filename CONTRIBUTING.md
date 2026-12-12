@@ -119,8 +119,8 @@ section 7, phase 3). Until the gate has posted `agent/approval` on this
 repository's pull requests into `develop` (not yet on 2026-12-12), nothing
 judges these rules there: the person who merges checks the review comments
 valid for the head and its light checks by hand (ADR-871, phase-3 addendum).
-Draft and Ready are the author's: no guard leaves draft here. The configuration is
-[`.github/a38.json`](.github/a38.json) and
+Draft and Ready are the author's: no guard leaves draft here. The
+configuration is [`.github/a38.json`](.github/a38.json) and
 [`.github/pr-guard.json`](.github/pr-guard.json); the gate reads both from the
 tip of the base branch. A change of either file is a policy migration that a
 person decides. The guard guide [docs/a38-guard.md](docs/a38-guard.md) and the
