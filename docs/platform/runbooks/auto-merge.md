@@ -20,7 +20,7 @@ below fails closed: until all of them are done, nothing merges and the pull requ
 2. **Register it on agent.dfx.swiss** as a company account of the organization (organization settings, GitHub
    accounts; ADR-681). Note its identity ID (`agent-platform` lists it with the organization's GitHub accounts).
 3. **Let it merge into `develop` only.** In the repository's rulesets, allow the merge account to merge pull requests
-   into `develop` under the rules that already gate it (the required check `agent/approval` of ADR-871, the A38 guard's
+   into `develop` under the rules that already gate it (the required check `agent/approval` of ADR-871 once section 8 step 4 adds it, the A38 guard's
    status; a repository in `a38.guard_removed` of the approval policy runs no guard, and auto-merge takes the gate's
    `agent/approval` from the App `check_app_id` there, ADR-871 second addendum of 2026-12-11). Keep `staging` and `main` merged by people: the merge account must not be able to bypass their rules. A
    rule that requires a person's approving review on `develop` makes every automatic merge fail with "refused"
