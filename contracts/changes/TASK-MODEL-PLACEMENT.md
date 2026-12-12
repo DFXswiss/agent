@@ -23,9 +23,13 @@ code, which it never meets: the hub sets it and lists no ended session in a devi
   that runs the model (a successor with a new session ID, also for a start without a prompt); only when a person
   stopped or interrupted the waiting start does it continue with the next prompt. A subagent accepted before the model
   was chosen that still waits to start on such a device is ended with the same reason (`failed` at the hub) and not
-  continued: the parent's device stops it at its next reconcile, at the earliest 60 s after the child was created
+  continued; what its parent sees depends on where the child was placed. A child on the parent's own device: that
+  device stops it at its next reconcile, at the earliest 60 s after the child was created
   (`agent_runner.subagents.controller.FRESH_S`; a start the device already began may run there on the access default
-  until then), and the parent sees it ended (`stopped`, read from its device's store) and may ask again. It is no
+  until then), and the parent reads it `stopped` (from its device's store). A child placed on another device (ADR-631
+  section 7, with `AGENT_HUB_CAPACITY_MOVE` on): the parent's device holds only its remote record, which takes the
+  hub's `failed`, so the parent's waiting `subagent.request` fails with `upstream_error` and a read of the child
+  answers `failed` (`agent_runner.subagents.remote`). Either way the parent may ask again. It is no
   start failure of the device (`agent_hub.scheduler.health` does not count it)
   and no failure the platform answers with an automatic attempt (`agent_hub.sessions.recovery`). The guest's contracts
   reference the list, so the guest gets a contract change file (`src/agent_guest/contract_changes/MODEL-OUTDATED.json`);

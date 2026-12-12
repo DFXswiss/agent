@@ -172,13 +172,16 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
 
     A subagent the hub accepted before the model was chosen and that still waits to start (`requested`) on a device
     without `task.model` is ended the same way (`OUTDATED_CHILDREN`), but nothing continues it: a child is no task of
-    its own and has no instruction queue to carry over. The parent's device, which answers `get_subagent_result`
-    from its own store, stops the child at its next reconcile once the hub no longer lists it - at the earliest
-    `FRESH_S` (60 s) after the child was created (`agent_runner.subagents.controller`; a start it already began may
-    run on the access default until then) -, so the parent sees it ended (`stopped`) and may ask again, and its next
-    `subagent.request` follows the rule of the registration (refused while the parent's own device does not run the
-    model, `agent_hub.operations.children.child_device`). A child that started keeps running on the model it is bound
-    to, like a main session."""
+    its own and has no instruction queue to carry over. What the parent sees depends on where the child was placed:
+    on the parent's own device, that device (which answers `get_subagent_result` from its own store) stops the child
+    at its next reconcile once the hub no longer lists it - at the earliest `FRESH_S` (60 s) after the child was
+    created (`agent_runner.subagents.controller`; a start it already began may run on the access default until
+    then) -, so the parent reads it `stopped`; on another device (ADR-631 section 7, `AGENT_HUB_CAPACITY_MOVE` on) the
+    parent's device holds only its remote record, which takes this `failed` (`agent_runner.subagents.remote`), so the
+    parent's waiting `subagent.request` fails with `upstream_error` and a read answers `failed`. Either way the parent
+    may ask again, and its next `subagent.request` follows the rule of the registration (refused while the parent's
+    own device does not run the model, `agent_hub.operations.children.child_device`). A child that started keeps
+    running on the model it is bound to, like a main session."""
     ended_children = connection.execute(OUTDATED_CHILDREN, (task.id, TASK_MODEL)).fetchall()
     for session_id, device in ended_children:
         row = transitions.SessionRow(session_id, task.id, device, WAS)
