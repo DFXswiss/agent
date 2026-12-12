@@ -46,7 +46,7 @@ process of the host that holds the keys (ADR-538 §2, ADR-100 §3). The login VM
 `login`; they need no setting of their own.
 
 Every runner of this release announces the central functions it can take (`central.requests`,
-`central.measurement`); the hub uses them only for a device a valid central certificate names, so the announcement
+`central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
 alone changes nothing.
 
 Never name a host that provides VMs for sessions in a central certificate (step 4).

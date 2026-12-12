@@ -1995,6 +1995,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "repo_watch.remove": {"properties": {}, "required": []},
     "repo_watch.add": {"properties": {}, "required": []},
     "read.platform.github_hooks": {"properties": {}, "required": []},
+    "read.platform.github_budgets": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
@@ -2292,6 +2293,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.key": {"properties": {}, "required": []},
     "read.device.platform_key": {"properties": {}, "required": []},
     "read.platform.central": {"properties": {}, "required": []},
+    "read.platform.central_secrets": {"properties": {}, "required": []},
+    "read.device.central_secrets": {"properties": {}, "required": []},
     "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
@@ -2854,6 +2857,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "replaced": [{"type": "boolean"}],
         },
         "required": ["seq", "replaced"],
+    },
+    "relay_grant.put": {
+        "properties": {
+            "stored": [{"type": "integer", "minimum": 0, "maximum": 500}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 500}],
+        },
+        "required": ["stored", "refused"],
+    },
+    "central_secret.put": {
+        "properties": {
+            "stored": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "kept": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 100}],
+        },
+        "required": ["stored", "kept", "refused"],
     },
     "renewal_handover.put": {
         "properties": {
