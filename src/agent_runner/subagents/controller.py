@@ -225,10 +225,12 @@ def child_desired(
     without an order gets no access (`access_order_missing`). The model is the requested one - then required: the
     hub decided the access for it (`child_model` of the registration), and the runner's check refuses an ordered
     access that does not serve it (`Desired.model_required`) -, else the model the hub decided the child's access
-    for (`decided`: `child_model` of the registration answer, `orders.model_pref`): the task's model as a required
-    model (ADR-641 section 2: every session of the task runs it, also a subagent that names none), or the owner's
-    default as a preference. Only without either - an answer that names no model - it is the model its parent runs
-    on, a preference. The access preference only fills the entry: the parent's recorded access."""
+    for (`decided`: `child_model` of the registration answer, `orders.model_pref`): the model of the task owner's
+    setting for subagents as a required model (ADR-1032 section 2: before the task's), else the task's model as a
+    required model (ADR-641 section 2: every session of the task runs it, also a subagent that names none, while
+    that setting is null), or the owner's default as a preference. Only without any of them - an answer that names
+    no model - it is the model its parent runs on, a preference. The access preference only fills the entry: the
+    parent's recorded access."""
     assert parent.owner_id is not None
     assert parent.model_access is not None
     model, required = orders.model_pref(decided, parent.model_id)

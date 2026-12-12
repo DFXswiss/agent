@@ -129,6 +129,8 @@ export function ModelSection() {
           data-testid="model.subagents"
         >
           <option value={DEFAULT}>{t('model.model.subagents.like-main')}</option>
+          {/* a stored model the preference does not offer is shown as it is: the hub holds and runs it */}
+          {subagents !== null && !choices.includes(subagents) && <option value={subagents}>{subagents}</option>}
           {choices.map((id) => (
             <option key={id} value={id}>
               {id}

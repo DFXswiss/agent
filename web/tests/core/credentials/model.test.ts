@@ -125,7 +125,7 @@ describe('the model of the subagents (ADR-1032)', () => {
     ...extra,
   });
 
-  it('reads the stored model, "like the main agent" without one, and one the preference does not allow as none', async () => {
+  it('reads the stored model as the hub holds it, and "like the main agent" without one', async () => {
     const t = await credWorld();
     setConfig(t.store, CONFIG);
     setProfile(t.store, { settings: stored() });
@@ -137,10 +137,39 @@ describe('the model of the subagents (ADR-1032)', () => {
       modelId: 'claude-opus-4-1',
       subagentModelId: 'claude-sonnet-4-5',
     });
-    for (const other of [null, 5, 'deepseek/deepseek-v4.1-flash-1017', 'claude-unknown']) {
+    for (const other of [null, 5]) {
       setProfile(t.store, { settings: stored({ subagent_model_id: other }) });
       expect('subagentModelId' in modelSettings(t.store)).toBe(false);
     }
+    // a stored model the preference does not offer is what the hub holds and runs: read as it is, never as none
+    for (const held of ['deepseek/deepseek-v4.1-flash-1017', 'claude-unknown']) {
+      setProfile(t.store, { settings: stored({ subagent_model_id: held }) });
+      expect(modelSettings(t.store).subagentModelId).toBe(held);
+    }
+  });
+
+  it('keeps a stored model the preference does not offer until the person clears it', async () => {
+    const t = await credWorld();
+    setConfig(t.store, CONFIG);
+    const held = 'deepseek/deepseek-v4.1-flash-1017';
+    // the hub answers the stored model with every save that does not name the field
+    t.client.on('PUT /v1/me/settings', (body) => ({ subagent_model_id: held, ...(body as object) }));
+    const sent = () => t.client.of('PUT /v1/me/settings').at(-1)!.body;
+    setProfile(t.store, { settings: stored({ subagent_model_id: held }) });
+    // unchanged: saved without the field and without a refusal, and still shown afterwards
+    const unchanged = { access: 'api_key' as const, modelId: null, subagentModelId: held };
+    expect(await saveModelSettings(t.context, unchanged, 'de')).toEqual(unchanged);
+    expect(sent()).toEqual({ model_access: 'api_key', model_id: null, locale: 'de' });
+    expect(modelSettings(t.store).subagentModelId).toBe(held);
+    // "like the main agent": null clears it at the hub
+    await saveModelSettings(t.context, { access: 'api_key', modelId: null }, 'de');
+    expect(sent()).toEqual({ model_access: 'api_key', model_id: null, locale: 'de', subagent_model_id: null });
+    expect('subagentModelId' in modelSettings(t.store)).toBe(false);
+    // another model outside the list is still refused before anything is sent
+    const before = t.client.of('PUT /v1/me/settings').length;
+    const other = { access: 'api_key' as const, modelId: null, subagentModelId: held };
+    expect(await codeOf(() => saveModelSettings(t.context, other, 'de'))).toBe('params_invalid');
+    expect(t.client.of('PUT /v1/me/settings')).toHaveLength(before);
   });
 
   it('names the model in the request only when the person changed it, and null to clear it', async () => {

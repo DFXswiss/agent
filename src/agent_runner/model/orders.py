@@ -184,9 +184,10 @@ def obeys(desired: Mapping[str, Any] | None) -> bool:
 @dataclass(frozen=True)
 class ChildModel:
     """The model the hub decided the access of a child session for (`child_model` of the registration answer of its
-    `subagent.request`, next to `child_access`): `model_id` - the model the request named, else the task's, else the
-    owner's default; None when none of them names one - and whether it is a required model (the request's and the
-    task's are, ADR-641 section 2). `from_setting`: the hub named the model as the one of the task owner's setting
+    `subagent.request`, next to `child_access`): `model_id` - the model the request named, else the one of the task
+    owner's setting for subagents (ADR-1032 section 2), else the task's, else the owner's default; None when none of
+    them names one - and whether it is a required model (the request's, the setting's and the task's are, ADR-641
+    section 2). `from_setting`: the hub named the model as the one of the task owner's setting
     for subagents (`source` `subagent_setting`, ADR-1032 section 3) - a required model like the others, and what the
     failure of the child's request says when no access serves it (`setting_failure`)."""
 
@@ -234,8 +235,9 @@ def setting_failure(decided: ChildModel | None, order: Order | None, state: str 
 
 def model_pref(decided: ChildModel | None, fallback: str | None) -> tuple[str | None, bool]:
     """`(model_id_pref, model_required)` of a child the device state does not list (yet): the model the hub decided
-    its access for and whether it is required (`decided`), so the child runs the task's model as a required model
-    also when its request named none (ADR-641 section 2); without a decided model `fallback` as a preference."""
+    its access for and whether it is required (`decided`), so the child runs the model of its task owner's setting
+    for subagents (ADR-1032 section 2), else the task's model, as a required model also when its request named none
+    (ADR-641 section 2); without a decided model `fallback` as a preference."""
     if decided is None or decided.model_id is None:
         return fallback, False
     return decided.model_id, decided.required

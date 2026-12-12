@@ -257,6 +257,40 @@ describe('the model of the subagents (ADR-1032)', () => {
   });
 });
 
+describe('a stored model of the subagents outside the list (ADR-1032)', () => {
+  it('is shown as the hub holds it and cleared with "Like the main agent"', async () => {
+    const t = await taskWorld();
+    // "Automatic" offers no model here, but the hub holds one (set with the agent tool)
+    setConfig(t.store, {
+      models: { platform: ['deepseek/deepseek-v4.1-flash-1017'], api_key: ['claude-opus-4-1'], subscription: [] },
+      defaults: { platform: 'deepseek/deepseek-v4.1-flash-1017' },
+    } as unknown as PlatformConfig);
+    t.client.on('PUT /v1/me/settings', (body) => body);
+    setProfile(t.store, {
+      settings: { model_access: 'auto', model_id: null, locale: 'en', subagent_model_id: 'claude-opus-4-1' },
+    });
+    mount(t, [{ path: '/settings', element: <ModelSection /> }], '/settings');
+    const subagents = screen.getByTestId('model.subagents');
+    expect(subagents).toHaveValue('claude-opus-4-1');
+    expect(
+      within(subagents)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Like the main agent', 'claude-opus-4-1']);
+    fireEvent.change(subagents, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('model.save'));
+    expect(await screen.findByTestId('model.saved')).toBeVisible();
+    expect(t.client.of('PUT /v1/me/settings').at(-1)!.body).toEqual({
+      model_access: 'auto',
+      model_id: null,
+      locale: 'en',
+      subagent_model_id: null,
+    });
+    // cleared: only the list of the preference is left
+    expect(within(screen.getByTestId('model.subagents')).getAllByRole('option')).toHaveLength(1);
+  });
+});
+
 describe('model access and quotas', () => {
   it('registers the section on the page "Model access" (ADR-642)', () => {
     expect(section).toMatchObject({ id: 'model-quotas', page: 'access', order: 65, titleKey: 'model.org.title' });

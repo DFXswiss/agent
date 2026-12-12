@@ -17,7 +17,8 @@
 // The model of the person's subagents (ADR-1032) is stored with them as well (`subagent_model_id`): a child session a
 // main agent starts without naming a model runs it. The settings carry the field only while one is set; without it the
 // subagents run like the main agent, the default. Its choices are the list of the main agent's model, with the same
-// per-access availability. The body names the field only when the person changed it (`null` clears it): the hub keeps
+// per-access availability; a stored model outside that list (set with the agent tool, or kept by the hub after a change
+// of the preference) is still read and shown, because the hub runs it. The body names the field only when the person changed it (`null` clears it): the hub keeps
 // the stored value otherwise, and a hub of an older release, which does not take the field, keeps taking every other
 // save.
 import type { PlatformConfig } from '../config/check';
@@ -86,8 +87,9 @@ export const fallbackBody = (fallback: FallbackSettings): FallbackBody => ({
 
 /**
  * The stored settings of `GET /v1/me` (`auto` and the default model when absent or malformed; a stored model the
- * configuration no longer allows for the preference reads as the default, and so does a stored model of the subagents,
- * which reads as "like the main agent").
+ * configuration no longer allows for the preference reads as the default). The stored model of the subagents is read
+ * as it is, also one the configuration does not offer for the preference - the hub keeps and runs it, so the page
+ * shows it and the person can clear it.
  */
 export function modelSettings(store: Store): ModelSettings {
   const profile = store.getState().me.profile;
@@ -97,7 +99,7 @@ export function modelSettings(store: Store): ModelSettings {
   const offered = (value: unknown): string | null =>
     typeof value === 'string' && choices.includes(value) ? value : null;
   const fallback = fallbackOf(settings);
-  const subagents = offered(settings.subagent_model_id);
+  const subagents = typeof settings.subagent_model_id === 'string' ? settings.subagent_model_id : null;
   return {
     access,
     modelId: offered(settings.model_id),
@@ -126,7 +128,7 @@ export function platformDefault(config: PlatformConfig | null): string | null {
 
 /** `PUT /v1/me/settings` with the new preference and model and, when the person changed it, the model of the subagents
  * (module comment; `null` for "like the main agent"); the locale stays. `params_invalid` for a model the configuration
- * does not allow for the preference. */
+ * does not allow for the preference - a stored model of the subagents that stays as it is is not sent and not judged. */
 export async function saveModelSettings(
   context: RequestsContext,
   settings: ModelSettings,
@@ -134,11 +136,11 @@ export async function saveModelSettings(
 ): Promise<ModelSettings> {
   const choices = modelChoices(context.store.getState().config.config, settings.access);
   const subagents = settings.subagentModelId ?? null;
-  for (const model of [settings.modelId, subagents]) {
+  // the model the hub holds: the request names the field only when the person changed it
+  const shown = modelSettings(context.store).subagentModelId ?? null;
+  for (const model of [settings.modelId, subagents === shown ? null : subagents]) {
     if (model !== null && !choices.includes(model)) throw new RequestError('params_invalid');
   }
-  // what the section showed before the person's change: the stored settings as this client reads them
-  const shown = modelSettings(context.store).subagentModelId ?? null;
   const body: SettingsBody = {
     model_access: settings.access,
     model_id: settings.modelId,
