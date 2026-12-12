@@ -48,7 +48,11 @@ PATH = Path(__file__).with_name("features.json")
 LOCAL = "local"
 ENVIRONMENTS = ("dev", "stg", "prd", LOCAL)
 WORK_MANAGEMENT = "work_management"
-FEATURES = (WORK_MANAGEMENT,)
+MULTI_AGENT = "multi_agent"
+"""The agent programs, provider families and access kinds of a task (ADR-1027, `agent_hub.agents.combinations`): while
+it is off every task runs as before - no combination is stored or answered, its routes do not exist and its request
+fields are refused."""
+FEATURES = (WORK_MANAGEMENT, MULTI_AGENT)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType({"filter.profile": WORK_MANAGEMENT})
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

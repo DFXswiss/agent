@@ -158,6 +158,10 @@
       "properties": {
         "work_management": {
           "type": "boolean"
+        },
+        "multi_agent": {
+          "type": "boolean",
+          "description": "ADR-1027: the agent programs, provider families and access kinds of a task; absent from a hub before that feature, which has only the first agent program"
         }
       },
       "required": [
