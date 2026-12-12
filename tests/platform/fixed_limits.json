@@ -1891,6 +1891,9 @@
   "src/agent_hub/central/secretformat.py": {
    "MAX_VERSION": "integer"
   },
+  "src/agent_runner/crypto/centralsecrets/secretformat.py": {
+   "MAX_VERSION": "integer"
+  },
   "src/agent_runner/relay/book.py": {
    "MAX_REPORTS": "rate"
   },

@@ -135,6 +135,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "queries",
         "quota",
         "reconcile",
+        "relay",
         "requests",
         "retention",
         "reviews",

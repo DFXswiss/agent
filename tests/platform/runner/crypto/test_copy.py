@@ -33,6 +33,10 @@ RUNNER_ONLY = {
     "src/agent_runner/crypto/contexts/__init__.py",
     "src/agent_runner/crypto/methods/__init__.py",
     "src/agent_runner/crypto/vaultitems/__init__.py",
+    "src/agent_runner/crypto/centralsecrets/__init__.py",
+    # ADR-538 section 3a: the runner seals the session grant; its vector section has no hub reference
+    "src/agent_runner/crypto/relaygrant/__init__.py",
+    "src/agent_runner/crypto/relaygrant/vectors.py",
 }
 RUNNER_ONLY_TESTS = {
     f"tests/platform/runner/crypto/{name}"

@@ -1014,6 +1014,9 @@ covers that.
 | `src/agent_runner/crypto/browserframe.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/bundle.py` | none - format only |
 | `src/agent_runner/crypto/central.py` | none - crypto: byte copy of the hub's central-certificate check and of the seal of a handed-over renewal (ADR-538 P1 and P2; 04-crypto.md sections 4.15a and 4.15c), called by central/role.py and central/renewals.py |
+| `src/agent_runner/crypto/centralsecrets/__init__.py` | none - docstring only (package marker) |
+| `src/agent_runner/crypto/centralsecrets/secretformat.py` | none - byte copy of the hub's central secret format, used by the vector section only (format, crypto) |
+| `src/agent_runner/crypto/centralsecrets/vectors.py` | none - test vectors only (copy of the hub's central secret vector section, crypto) |
 | `src/agent_runner/crypto/context.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/contexts/__init__.py` | none - empty package marker |
 | `src/agent_runner/crypto/contexts/vectors.py` | none - test vectors only |
@@ -1048,6 +1051,8 @@ covers that.
 | `src/agent_runner/crypto/platformkey.py` | CR-52, CR-53 |
 | `src/agent_runner/crypto/prnotice.py` | none - sealed notice format |
 | `src/agent_runner/crypto/recovery.py` | none - code and proof format |
+| `src/agent_runner/crypto/relaygrant/__init__.py` | none - docstring only (package marker) |
+| `src/agent_runner/crypto/relaygrant/vectors.py` | none - test vectors only (the session grant the runner seals, crypto) |
 | `src/agent_runner/crypto/repos.py` | none - sealed format of the repository overview (ADR-1035) |
 | `src/agent_runner/crypto/request.py` | none - envelope format |
 | `src/agent_runner/crypto/runlog.py` | none - format, contract bounds |

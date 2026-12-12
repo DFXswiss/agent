@@ -89,6 +89,12 @@ BOUNDS: dict[str, str] = {
     "/v1/device/platform-key": "capped:500",
     # ADR-538: the central certificates - one per central executor, complete by design like the certificates above
     "/v1/platform/central": KEYS,
+    # ADR-538 section 5: the newest version of every central secret, each stored by the operator (root) one by one
+    "/v1/platform/central-secrets": "structural: the operator's central secrets, metadata only (administrative set)",
+    "/v1/device/central-secrets": (
+        "structural: the newest version of each central secret sealed to the asking central executor (administrative"
+        " set of the operator)"
+    ),
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
     "/v1/mailboxes/{id}": ONE,
