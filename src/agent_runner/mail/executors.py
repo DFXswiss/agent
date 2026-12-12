@@ -30,6 +30,7 @@ import ssl
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from email.errors import MessageError
 from email.message import EmailMessage
 from typing import Any
 
@@ -311,12 +312,14 @@ async def _allowed(ctx: OperationContext, mailbox: mailboxes.Mailbox) -> None:
 
 
 def _composed(email: str, asked: writer.Draft, now: float, *, bcc: bool) -> EmailMessage:
-    """The mail of a draft, serialised once so that a text a mail header refuses fails here, before anything is asked
-    or sent (`params_invalid`)."""
+    """The mail of a draft, serialised once so that an address or a text a mail header refuses fails here, before
+    anything is asked or sent (`params_invalid`, audited as `mail.write`): also the mailbox's own address, which its
+    record may hold in a form `Address` cannot parse (`email.errors.HeaderParseError`, a `MessageError` that is no
+    `ValueError`; Review 2 of #967)."""
     try:
         mail = writer.compose(email, asked, now, bcc=bcc)
         mail.as_bytes()
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, MessageError):
         raise OperationFailed("params_invalid", message=NOT_COMPOSED) from None
     return mail
 

@@ -100,7 +100,9 @@ class Draft:
 def _addresses(found: Sequence[str]) -> list[Address]:
     """Each address as an `Address` of its addr-spec: a header is built from these objects and never parsed from text,
     so nothing in an address is decoded (an RFC 2047 encoded word) into a display name or another address; an
-    addr-spec a header does not accept raises `ValueError` (Review 2 of #967)."""
+    addr-spec a header does not accept raises `ValueError` (a defect such as a bad local part) or
+    `email.errors.HeaderParseError` (one that starts with a special such as `(`, `:` or `<`), both `MessageError` or
+    `ValueError`, which `executors._composed` turns into `params_invalid` (Review 2 of #967)."""
     return [Address(addr_spec=address) for address in found]
 
 

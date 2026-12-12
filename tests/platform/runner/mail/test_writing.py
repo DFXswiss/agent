@@ -186,6 +186,27 @@ def test_a_header_is_built_from_the_addresses_never_parsed_from_text() -> None:
             writer.compose(OWNER, writer.Draft(to=(probe,)), 0.0, bcc=False)
 
 
+@pytest.mark.parametrize("email", ["(a@example.com", ":a@example.com", "<a@example.com"])
+def test_a_mailbox_address_a_header_cannot_parse_is_refused_before_anything_is_asked(
+    store_dsn: str, mail: Callable[[], MailDouble], email: str
+) -> None:
+    """Review 2 of #967 (D5): the record's own address may start with a special (`(`, `:`, `<`) the record contract
+    allows but `Address` cannot parse (`email.errors.HeaderParseError`, no `ValueError`): the draft and the send end
+    `params_invalid` with `NOT_COMPOSED` and their `mail.write` audit, before the hub is asked and nothing is sent."""
+    double = _double(mail)
+
+    async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:
+        hub.add({**mailbox_body(double, OWNER, name="odd", wgs=[WG], smtp=True), "email": email})
+        for executor in (executors.draft, executors.send):
+            failed = await _fails(executor, env, op_env, {"mailbox": "odd", **MESSAGE})
+            assert (failed.code, failed.message, failed.retryable) == ("params_invalid", executors.NOT_COMPOSED, False)
+        assert [row[3] for row in _audit(op_env)] == ["params_invalid", "params_invalid"]
+        assert hub.write_uses == []
+        assert _stored(double, TO, "INBOX") == _stored(double, OWNER, "Drafts") == []
+
+    run(store_dsn, body)
+
+
 def test_a_send_that_fails_is_never_retried_and_says_what_to_check(
     store_dsn: str, mail: Callable[[], MailDouble], monkeypatch: pytest.MonkeyPatch
 ) -> None:
