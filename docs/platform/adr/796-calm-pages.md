@@ -1,11 +1,11 @@
 # ADR-796: Calm pages: every page opens with a compact overview, the full list only on request on its own sub-page
 
 Status: Accepted (2026-12-08); amended 2026-12-11 by the owner for `/subscriptions` (section 8: the charts open at
-the top, the list closed; C6 and the row of section 5)
+the top, the list closed; C6, C2 and the row of section 5)
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
-- Summary: A page of the web client opens with a compact overview that answers its main question: at most six figures, then lists of at most ten items, within one and a half screens on a desktop and three on a phone. A full list exists only on request, on a sub-page with its own address, search, sort and discreet filters. Nothing is removed: details, IDs and commands move behind a disclosure, a sub-page or a copy control. Fourteen measurable criteria (C1–C14) define it; shared building blocks in `web/src/ui/calm/` implement it; a guard in the volume suite enforces six of the criteria on every route, with an allow-list that only shrinks. Four pages are converted here, every other route is planned in eight work packages.
+- Summary: A page of the web client opens with a compact overview that answers its main question: at most six figures, then lists of at most ten items, within one and a half screens on a desktop and three on a phone. A full list exists only on request, on a sub-page with its own address, search, sort and discreet filters. Nothing is removed: details, IDs and commands move behind a disclosure, a sub-page or a copy control. Fourteen measurable criteria (C1–C14) define it; shared building blocks in `web/src/ui/calm/` implement it; a guard in the volume suite enforces six of the criteria on every route (C2 not on `/subscriptions`, section 8), with an allow-list that only shrinks. Four pages are converted here, every other route is planned in eight work packages.
 
 The owner, 2026-12-08 (quoted in [E-70](../KONZEPT.md#e-70)): "Jede Seite soll grundsätzlich, wenn man sie aufruft, nur
 Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt sind. Alles, was nicht diesem Grundsatz
@@ -115,7 +115,8 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size
   (3 screens). *Reason:* a person sees the whole page with at most one scroll gesture, so "what is here?" is answered
   before anything is searched for. The phone gets three screens because the same content stacks into one column. The
-  value includes the shell, because that is what a person scrolls.
+  value includes the shell, because that is what a person scrolls. *Exception (owner, 2026-12-11, section 8 point 6):*
+  `/subscriptions` may be higher, its two charts stand one below the other in the full width.
 - **C3 – At most 10 items per list on a landing page.** Counted are the direct items of each `ul`, `ol`, `tbody`,
   `[role=list]` and `[role=rowgroup]` inside `main`. A list with more shows its first ten in the page's main order and
   the link "Alle {n} anzeigen" / "Show all {n}" to its sub-page. *Reason:* ten rows can be read without losing one's

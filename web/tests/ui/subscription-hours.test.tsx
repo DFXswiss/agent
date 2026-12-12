@@ -209,6 +209,37 @@ describe('the token use per hour', () => {
     expect(chart).not.toHaveAttribute('data-ahead');
   });
 
+  it('keeps the axis of its own bars below a course of the lead step alone', async () => {
+    const t = await world();
+    const day = historyRange('24h');
+    const from = NOW - day.step * 1000;
+    const line = { category: 'workspace', provider: 'claude' };
+    const figures = variant(NOW, [account(SUB)], {
+      sections: [section('workspace', [part(SUB, null, 'unmeasured')])],
+      ahead: preview(
+        NOW,
+        [{ ...line, values: [50, 50], milestones: null }],
+        [NOW, NOW + day.seconds * 1000],
+        day.seconds * 1000,
+      ),
+      history: {
+        since: iso(from),
+        until: iso(NOW),
+        step: day.step,
+        x: [iso(from)],
+        lines: [{ ...line, values: [50] }],
+      },
+    });
+    t.client.on(SUMMARY, () => answer(NOW, figures));
+    t.client.on(HOURS, () => hours());
+    page(t);
+    const chart = await within(await screen.findByTestId('subscriptions.hours')).findByTestId('uplot');
+    await waitFor(() => expect(chart).toHaveAttribute('data-ahead'));
+    // off: the course has no step of the range yet, so the bars span their own hours
+    fireEvent.click(screen.getByTestId('subscriptions.preview.switch'));
+    expect(chart).not.toHaveAttribute('data-span');
+  });
+
   it('stands alone with its own range switch for a person without a subscription of their own', async () => {
     const t = await world();
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
