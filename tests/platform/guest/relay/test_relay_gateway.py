@@ -126,8 +126,8 @@ def test_a_responses_request_reaches_only_the_relay_with_the_grant_instead_of_th
     status, headers, raw = post(api_port, OPENAI, RESPONSES)
     assert (status, headers["Content-Type"], raw) == (200, "text/event-stream", b'data: {"ok":true}\n\n')
     [(path, sent, body)] = fake_relay.seen
-    assert path == "/relay/openai/v1/responses"
-    assert sent["authorization"] == f"Bearer {GRANT}" and sent["x-agent-relay-family"] == "openai"
+    assert path == "/relay/openai-responses/v1/responses"
+    assert sent["authorization"] == f"Bearer {GRANT}"
     assert SESSION_TOKEN not in json.dumps(sent) and json.loads(body) == RESPONSES
     assert sent["accept-encoding"] == "identity"
 
@@ -139,7 +139,7 @@ def test_a_google_request_takes_the_model_from_the_path_and_passes_only_alt(
     status, _, _ = post(api_port, GOOGLE, {"contents": []}, {"x-goog-api-key": SESSION_TOKEN})
     assert status == 200
     [(path, sent, _)] = fake_relay.seen
-    assert path == "/relay/google/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse"
+    assert path == "/relay/gemini/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse"
     assert "x-goog-api-key" not in sent and sent["authorization"] == f"Bearer {GRANT}"
 
 

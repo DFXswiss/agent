@@ -132,13 +132,14 @@ def test_a_program_that_ends_fails_the_session(fake: Any) -> None:
     assert error.value.code == "agent_exited"
 
 
-@pytest.mark.parametrize("model", ["gemini-3-pro", "gemini-4-neon-ultra", "gpt-6", ""])
+@pytest.mark.parametrize("model", ["gemini-3-pro", "gemini-4-neon-max", "gemini-4-neon-", "gpt-6", ""])
 def test_only_the_neon_model_with_a_known_effort_is_accepted(model: str) -> None:
     with pytest.raises(rt.RuntimeFailure) as error:
         rt.split_model(model)
     assert error.value.code == "model_not_allowed"
     assert rt.split_model("gemini-4-neon") == ("gemini-4-neon", None)
-    assert rt.split_model("gemini-4-neon-max") == ("gemini-4-neon", "max")
+    for effort in ("low", "medium", "high", "xhigh"):
+        assert rt.split_model(f"gemini-4-neon-{effort}") == ("gemini-4-neon", effort)
 
 
 def test_command_line_environment_and_settings_carry_no_login_and_only_the_gateway() -> None:

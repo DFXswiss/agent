@@ -181,7 +181,6 @@ def test_upstream_headers_drop_every_session_credential_and_add_only_the_grant()
         ("Cookie", "a=b"),
         ("Connection", "keep-alive, X-Hop"),
         ("X-Hop", "1"),
-        ("x-agent-relay-family", "openai"),
         ("X-Smuggled", "a\r\nAuthorization: Bearer evil"),
         ("Content-Type", "application/json"),
         ("Accept", "text/event-stream"),
@@ -189,6 +188,7 @@ def test_upstream_headers_drop_every_session_credential_and_add_only_the_grant()
     assert credential.upstream_headers(incoming) == [
         ("Content-Type", "application/json"),
         ("Accept", "text/event-stream"),
-        ("x-agent-relay-family", "google"),
         ("Authorization", f"Bearer {GRANT}"),
     ]
+    assert credential.wire == "gemini"
+    assert relay.parse_relay(body(), "openai", SESSION, Opener()).wire == "openai-responses"

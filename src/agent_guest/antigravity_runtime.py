@@ -49,7 +49,8 @@ BINARY = "/opt/agy/agy"
 PROTOCOL_VERSION = 1
 GATEWAY_BASE = "http://127.0.0.1:7700/model/google"
 MCP_URL = "http://127.0.0.1:7700/mcp"
-MODEL_RE = re.compile(r"(gemini-4-neon)(?:-(low|medium|high|max))?")
+MODEL_RE = re.compile(r"(gemini-4-neon)(?:-(low|medium|high|xhigh))?")
+"""The family's models (ADR-1027 section 12 e): ``gemini-4-neon`` with an effort; without one the program's default."""
 PERMITTED_KINDS = frozenset({"read", "search", "think", "edit"})
 ALLOW_KINDS = ("allow_once",)
 REJECT_KINDS = ("reject_once", "reject_always")

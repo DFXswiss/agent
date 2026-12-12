@@ -21,7 +21,8 @@ Each request goes through these steps; the first that fails answers:
 4. **Body and model** - as above; a model outside the session's allow-list ``400 model_not_allowed``.
 5. **Turn** - only inside a turn the platform confirmed (op ``turn.check``, as for the first program, ADR-064): else
    ``403 turn_unconfirmed``. A failing op confirms nothing.
-6. **Forward** - to ``<relay base>/<family><path>`` with the credential's headers (every session credential removed,
+6. **Forward** - to ``<relay base>/<wire><path>`` (wire ``openai-responses`` or ``gemini``, ADR-1027 section 7) with
+   the credential's headers (every session credential removed,
    the grant added) and ``Accept-Encoding: identity``; the relay's status, content type and body stream back unchanged.
    A relay that cannot be reached is ``502 relay_unreachable``.
 
@@ -201,7 +202,7 @@ class RelayGateway:
 
     def _send(self, request: Request, credential: RelayCredential, family: str, path: str, data: bytes) -> Response:
         query = {name: value for name, value in request.query.items() if name in FORWARDED_QUERY[family]}
-        target = f"{credential.base_path}/{family}{path}" + (f"?{urlencode(query)}" if query else "")
+        target = f"{credential.base_path}/{credential.wire}{path}" + (f"?{urlencode(query)}" if query else "")
         connection: http.client.HTTPConnection | None = None
         try:
             connection = self._connect(credential)

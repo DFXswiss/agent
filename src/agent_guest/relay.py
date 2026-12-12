@@ -19,9 +19,12 @@ This module holds that rule and nothing that could weaken it:
   detail "relay")``.
 * ``RelayCredential`` - an opened grant: the relay's address and the grant; ``upstream_headers`` removes everything
   the session sent that could carry a credential (``Authorization``, ``x-api-key``, ``x-goog-api-key``, cookies,
-  hop-by-hop headers) and adds only ``Authorization: Bearer <grant>`` and the family; ``repr`` never shows the grant.
+  hop-by-hop headers) and adds only ``Authorization: Bearer <grant>``; ``repr`` never shows the grant. ``wire`` is the
+  family's wire of the relay's registry (ADR-1027 section 7: ``openai-responses``, ``gemini``); the gateway reaches the
+  relay at ``<relay>/<wire><route>``.
 * ``GrantOpener`` - the protocol of P3's boot key (``open(sealed, session_id) -> grant``); this module has none and
-  creates none (pull request #945 brings the boot key). ``install_opener`` is the one place P3 hands it over.
+  creates none (P3 part 1, pull request #1029, brings the boot key). ``install_opener`` is the one place P3 hands it
+  over.
 
 Pure module, standard library only: no network, no files, no clock.
 """
@@ -71,10 +74,10 @@ STRIPPED_HEADERS = frozenset(
         "proxy-authorization",
         "proxy-connection",
         "expect",
-        "x-agent-relay-family",
     }
 )
-FAMILY_HEADER = "x-agent-relay-family"
+WIRES: Mapping[str, str] = {"openai": "openai-responses", "google": "gemini"}
+"""Family -> wire of the central relay's registry (ADR-1027 section 7, ADR-538 section 3a)."""
 
 
 class RelayError(ValueError):
@@ -150,6 +153,10 @@ class RelayCredential:
     def __repr__(self) -> str:
         return f"RelayCredential(family={self.family!r}, relay={self.scheme}://{self.host}, grant=<redacted>)"
 
+    @property
+    def wire(self) -> str:
+        return WIRES[self.family]
+
     def upstream_headers(self, incoming: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
         pairs = list(incoming)
         hop = {
@@ -163,7 +170,6 @@ class RelayCredential:
             and "\r" not in value
             and "\n" not in value
         ]
-        out.append((FAMILY_HEADER, self.family))
         out.append(("Authorization", f"Bearer {self.grant}"))
         return out
 
