@@ -490,7 +490,8 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   `url` (the check run) or `note`, and say in your answer which checks passed on which head.
 - Checks that fail are fixed in the change; checks that stay `pending` because the repository holds the runs of a pull
   request from a fork wait for the repository's approval. Never run them in a work VM instead. A heavy suite of
-  DFXswiss/agent that did not run is no failure of the change (section "The full test suite runs only after Review 1").
+  DFXswiss/agent that did not run is no failure of the change (section "The full test suite runs only after Review 1"),
+  unless the change touches it: then it must pass on the head before the merge (`docs/a38.md` of DFXswiss/agent, "Test and review protocol").
 - Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure), and
   re-run a run of your pull request with `github.rerun` (for example after a failure that is not your change's): the
   logs and the re-run need a sign-in at GitHub, so never ask a person for them. Never re-run a run held for Review 1:
@@ -545,9 +546,13 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment. A pull request becomes ready on its light checks alone;
   that a heavy suite did not run is no failure and no defect of the change, and checks that wait for Review 1 are no
-  defect either. Never merge or ask for the merge of a pull request whose light checks did not pass on its head. Never
+  defect either. The merge needs more (`docs/a38.md` of DFXswiss/agent, "Test and review protocol"): every heavy suite the change touches green on the
+  head after its Review 1 comment, and on the release pull request `staging` -> `main` every heavy suite, a release
+  review and the Cloudflare security review. Never merge or ask for the merge of a pull request whose light checks did not pass on its head. Never
   set a label to start a heavy suite, and never start one yourself: start it by hand, or post the platform command,
-  only when a person asks you to.
+  only when a person asks you to. The A38 test and review protocol is such a standing order for the heavy checks your
+  own pull request touches: post `/agent-ci run <head sha> <check> ...` for them once the Review 1 comment of that head
+  exists.
 - A pull request that changes only markdown files runs no suite at all.
 
 ## A task that changes a repository

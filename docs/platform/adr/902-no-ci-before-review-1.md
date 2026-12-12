@@ -8,7 +8,11 @@ and amends [ADR-655](655-full-suite-after-review-1.md) (the CI controller holds 
 comment again, like the heavy ones)
 where they conflict with it; everything else of them stays. Amended by [ADR-957](957-fewer-ci-runs-per-head.md) (section
 1 points 1, 3 and 4: the release pull requests take the light results of their head's push run, the guard follows only
-the runs it reads, one canceller run per push)
+the runs it reads, one canceller run per push). Amended by [ADR-1065](1065-a38-test-and-review-protocol.md): "heavy suites only by hand" stays the
+way they start, and the A38 test and review protocol says when they are due (the touched ones of a feature pull
+request after its Review 1 comment, all of them on the head of the release pull request `staging` -> `main`); the
+release pull request `staging` -> `main` keeps its light checks without Review 1 but is no longer mergeable on them
+alone
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

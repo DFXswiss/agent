@@ -10,7 +10,10 @@ while it is not a draft or carries it, leaving draft starts nothing; the label `
 the platform CI controller follows the same rule; its start parts are superseded by
 [ADR-902](902-no-ci-before-review-1.md) (2026-12-10): no light check and no signal or guard job starts on a pull request
 before a Review 1 comment names its current head, the gate `ci after review 1` dispatches the light checks, and the
-guard no longer runs once per pull request event
+guard no longer runs once per pull request event; amended by [ADR-1065](1065-a38-test-and-review-protocol.md) (2026-12-12): a
+heavy suite that a feature pull request touches must pass on its head after Review 1 before the merge, and every heavy
+suite on the head of the release pull request `staging` -> `main`; that a heavy suite did not run is no defect only
+where the change does not touch it (Consequences)
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
