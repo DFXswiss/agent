@@ -427,6 +427,18 @@ Operation types and parameter examples:
   `{"type": "monitor.mute", "params": {"key": "buy-147851", "hours": 24}}`
 - `monitor.configure` – set the interval of this task's monitor in seconds (at least 60):
   `{"type": "monitor.configure", "params": {"interval_s": 300}}`
+- `mail.draft` – store a plain-text draft (`to`, `cc`, `bcc`, `subject`, `body`; no attachments) in the drafts folder
+  of a mailbox released to this workgroup, for its owner to finish:
+  `{"type": "mail.draft", "params": {"mailbox": "office", "to": ["alice@example.com"], "subject": "Notes", "body": "Hello"}}`
+- `mail.send` – send a plain-text mail as the mailbox's owner (at most 50 addresses in `to`, `cc` and `bcc`; no
+  attachments). A personal mailbox writes only in its owner's own tasks; a mailbox whose owner asked to confirm every
+  message answers `pending` until the owner confirmed it (within 15 minutes; the owner sees and decides it with the
+  held Telegram messages, `agent-platform vault held` and `vault decide`): tell the person and do not request it
+  again. Give every send an `idempotency_key`, so a repetition never sends twice:
+  `{"type": "mail.send", "params": {"mailbox": "office", "to": ["alice@example.com"], "subject": "Notes", "body": "Hello"}}`
+- `mail.label` – set or clear flags of one mail of a `mail.find` answer (`add`, `remove`: `seen`, `flagged`,
+  `answered` or a keyword) and/or move it (`move`: `inbox`, `spam`, `archive`, `trash`):
+  `{"type": "mail.label", "params": {"mailbox": "office", "id": "inbox:12", "add": ["seen"], "move": "archive"}}`
 - `telegram.find` – read the task owner's own Telegram chats with the owner's account, an item of the agent vault
   (kind `telegram_account`) that you never see: without `chat` the newest dialogs with their IDs; with `chat` (`me`,
   `@username` or an ID of that list) its newest messages, older than `before_id`, containing `query`; `limit` at most

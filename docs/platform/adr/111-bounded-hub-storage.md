@@ -180,7 +180,13 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
   `request_nonce` is moved into its typed archive twin `hub.<table>_removed` (migration `20261210092541_removed_archives`). No API reads an archive.
 - **Every other delete or overwrite is kept by a trigger.** `hub.keep_row()` copies the old row into the append-only
   table `hub.row_history` before a delete or update of a kept table loses it (migration `20261210092540_row_history`), also for
-  older hub code during a rollout and for `ON DELETE CASCADE` children. A removed passkey, credential, agent or link
+  older hub code during a rollout and for `ON DELETE CASCADE` children. An update writes a row only when a kept column
+  changed; an optional seventh trigger argument names bump columns, a time the writer sets anew with every write, whose
+  change alone keeps nothing (migration `20261212095639_row_history_bumps`, task 01a2699c: only
+  `dfx_issuer.announced_at` and `personal_rules_use.set_at`). Where such a time carries information it is no bump
+  column: `vm.state_at` (when a VM entered its state), and `set_at` of `subscription_use` and `mailbox_use` (no insert
+  is kept, so the first update's version keeps when a release began) - their writers update the row only when a value
+  other than `set_at` changed (`set_use`), so a mirror sent again with the same value writes nothing. A removed passkey, credential, agent or link
   stays unusable; only its data stays. Secret columns are never copied. The triggers are named `<table>_history` and
   `<table>_removed`; their functions run `SECURITY DEFINER`, and the writer holds only `SELECT` on the keep tables, so
   the hub code cannot write or forge a kept row (`02-data-model.md` §2.10).

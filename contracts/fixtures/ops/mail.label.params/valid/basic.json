@@ -1,0 +1,11 @@
+{
+  "mailbox": "office",
+  "id": "inbox:12",
+  "add": [
+    "seen",
+    "$label1"
+  ],
+  "remove": [
+    "flagged"
+  ]
+}

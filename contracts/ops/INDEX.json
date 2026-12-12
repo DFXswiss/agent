@@ -321,6 +321,24 @@
       "dedupe": false
     },
     {
+      "type": "mail.draft",
+      "params": "ops/mail.draft.params.json",
+      "result": "ops/mail.draft.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "mail.send",
+      "params": "ops/mail.send.params.json",
+      "result": "ops/mail.send.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "mail.label",
+      "params": "ops/mail.label.params.json",
+      "result": "ops/mail.label.result.json",
+      "dedupe": false
+    },
+    {
       "type": "telegram.find",
       "params": "ops/telegram.find.params.json",
       "result": "ops/telegram.find.result.json",
