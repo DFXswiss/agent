@@ -4,8 +4,9 @@
 // on every visit and on every change of the period, then again as every page that reads once on mount
 // (`useFreshReload`): as often as the credit badge reads the balance the real costs are charged from, when the page
 // becomes visible again and after the live channel reconnects. An answer is held only by the page that shows it and
-// only for the request it was read for: one that arrives after the period changed or the page was left is dropped;
-// nothing is kept between two visits (CONTRIBUTING.md "The frontend shows what the database holds").
+// only for the request it was read for: one that arrives after the period or order changed, after "Reload", after a
+// newer one or after the page was left is dropped; nothing is kept between two visits (CONTRIBUTING.md "The frontend
+// shows what the database holds").
 //
 // The order of the answers is safe by construction (`reduce`): every read of a page - its first page, an automatic
 // re-read, "Reload", a further page - takes the next number of one counter of the page; a change of the request or
@@ -108,7 +109,7 @@ export function useCostPeriod(): CostPeriodState {
 }
 
 export interface CostRead<T> {
-  /** The answer for the period, null until it is read (and while another period's answer is the newest). */
+  /** The answer for the period, null until the current request is read (the overview's "Reload" keeps it shown). */
   readonly answer: T | null;
   /** The code of the failed read of the period, null without one. */
   readonly error: string | null;
@@ -206,7 +207,7 @@ function reduce<T>(state: Reads<T>, action: Action<T>): Reads<T> {
 type Context = Parameters<typeof readPerson>[0];
 
 /** The reads of one page (module comment): their state, and the first page read on every start of a generation (a
- *  visit, a change of the request, "Reload" - a new `round`), then again on each call of the answered `again` while the
+ *  visit, a change of the request, "Reload" - a new `round`), then again on each call of the returned `again` while the
  *  page shows that request. The generation starts before the page is painted: no figure of the former request is
  *  shown with the new one. `keep`: the value of the same request stays shown until the new one is read. */
 function useReads<T>(

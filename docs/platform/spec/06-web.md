@@ -2826,7 +2826,11 @@ kind, for the organization. Every figure, share, order and bucket is the hub's (
 an answer across loads and reads it on every visit and period change, then again as every page that reads once on
 mount (`useFreshReload` of `web/src/ui/hooks/`): every 60 s while the page is visible - the interval of the credit
 badge, which reads the balance the real costs are charged from -, when the page becomes visible again and after the
-live channel reconnects; one person's page only while it shows no more than the first page of tasks. Money is
+live channel reconnects; one person's page is not read again by itself while a further page of tasks ("Load more") is
+on its way or more than the first page is shown. An answer is applied only if it is the newest of the current request
+(period, order) since its last "Reload": late answers and failures of earlier reads - a former period or order, before
+"Reload", an older re-read, a first page asked before the viewer's "Load more" - are dropped, and a further page only
+continues the first page it was asked for (`web/src/ui/screens/costs/useCosts.ts`). Money is
 shown in USD from the hub's micro-USD (presentation only), people by the organization's member list (`NameWithId`), a
 task by its number and, where the caller reads it, its title.
 
