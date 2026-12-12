@@ -885,7 +885,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("asked_at", TS),
         ("asked_event", U),  # 20261212065926_monitor_turn_end
+        ("asked_session", U),
         ("asked_ended_at", TS),
+        ("asked_end_reason", T),
     ],
     "monitor_check": [
         ("task_id", U),
@@ -945,7 +947,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("delivered_at", TS),
         ("delivered_by", U),
         ("cancelled_at", TS),
-        ("turn_ended_at", TS),  # 20261212065926_monitor_turn_end
+        ("turn_session", U),  # 20261212065926_monitor_turn_end
+        ("turn_ended_at", TS),
+        ("turn_end_reason", T),
     ],
     "monitor_tell": [
         ("wake_id", U),

@@ -3346,12 +3346,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "ref": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
+            "reason": [{"type": "string", "enum": ["reported", "session_ended"]}],
             "notice_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
         },
-        "required": ["kind", "ref", "notice_id"],
+        "required": ["kind", "ref", "reason", "notice_id"],
     },
     "read.device.monitor.check": {"properties": {}, "required": []},
     "read.device.monitor.run": {"properties": {}, "required": []},

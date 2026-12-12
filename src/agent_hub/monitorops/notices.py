@@ -15,13 +15,17 @@ the owner's only channel, and nothing piles up for an orchestrator that may neve
   agent of the task owner's own hosted orchestrator session wrote to the task, `hub.monitor.asked_event`; another
   member's orchestrator never counts), each orders one notice `turn_end` at its own end. The hub never sees which
   prompt a turn of the guest started - a prompt can wait behind another one, whose turn ends first - so the device
-  that serves the task's main session tells it: the section `monitor` lists the watched turns of its tasks
-  (`turns`: a delivered wake whose turn end is not reported, the newest asked prompt whose turn end is not
-  reported), and the device reports the end of exactly the turn that prompt started
-  (`PUT /v1/device/tasks/{task}/monitor/turns/{ref}`, `ref` the wake or the prompt). The first report sets
-  `turn_ended_at` or `asked_ended_at` under the monitor's row lock and orders the notice (audited `monitor.turn`); a
-  repeat changes nothing.
-  Until the report the turn stays listed, so its notice is never lost.
+  that serves the session the prompt went to tells it. A watch belongs to that one session (`turn_session` of the
+  wake, set with its delivery; `asked_session` of the asked prompt, set by `asked_to` when the prompt is routed): the
+  section `monitor` lists a watched turn (`turns`: a delivered wake, the newest asked prompt, each whose end is not
+  told) only to the device of that session and only while that session is live, and the device reports the end of
+  exactly the turn that prompt started (`PUT /v1/device/tasks/{task}/monitor/turns/{ref}`, `ref` the wake or the
+  prompt). The first report sets `turn_ended_at` or `asked_ended_at` (reason `reported`) under the monitor's row lock
+  and orders the notice (audited `monitor.turn`); a repeat changes nothing. A session that is no longer live without
+  a report (stopped, failed, moved, its VM lost; a later session never gets the prompt of a wake) can never report:
+  the sweep of the monitor (`close_ended`, under the task's and the monitor's lock) ends its watches with the reason
+  `session_ended` and still orders the notice - told rather than lost; the orchestrator reads the task's last answer.
+  So the list holds only watches of live sessions, and no watch is ever lost or keeps another task's place.
 - **Delivery** (`listed`, `delivered`): the section `monitor` of the device state lists, for every owner whose hosted
   orchestrator's newest main session is live on the requesting device (the owners are taken from the hosted
   orchestrator sessions on that device, never from a scan of all notices), the newest undelivered notice of each of
@@ -95,70 +99,122 @@ def asked(connection: Connection, task_id: UUID, prompt_id: UUID, now: datetime)
     if owned is None:
         return False
     changed = connection.execute(
-        "UPDATE hub.monitor m SET asked_at = %s, asked_event = %s, asked_ended_at = NULL FROM hub.task t"
-        f" WHERE m.task_id = %s AND t.id = m.task_id AND {ACTIVE}",
+        "UPDATE hub.monitor m SET asked_at = %s, asked_event = %s, asked_session = NULL, asked_ended_at = NULL,"
+        f" asked_end_reason = NULL FROM hub.task t WHERE m.task_id = %s AND t.id = m.task_id AND {ACTIVE}",
         (now, prompt_id, task_id),
     ).rowcount
     return changed == 1
 
 
-_SERVED = (
-    "(SELECT s.device_id FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0 AND s.device_id IS NOT NULL"
-    " AND s.state = ANY(%s) ORDER BY s.created_at DESC, s.id DESC LIMIT 1) = %s"
-)
-"""The task's newest live main session is on the device (as the wakes of the section)."""
+def asked_to(connection: Connection, task_id: UUID, prompt_id: UUID, session_id: UUID) -> None:
+    """The stored prompt `prompt_id` goes to the main session `session_id` (`agent_hub.tasks.service.add_prompt`): when
+    it is the monitor's asked prompt, its turn is watched in that session (module docstring)."""
+    connection.execute(
+        "UPDATE hub.monitor SET asked_session = %s WHERE task_id = %s AND asked_event = %s AND asked_session IS NULL",
+        (session_id, task_id, prompt_id),
+    )
+
+
+_LIVE_HERE = "EXISTS (SELECT 1 FROM hub.session s WHERE s.id = {column} AND s.device_id = %s AND s.state = ANY(%s))"
+"""The session of a watch is live on the device."""
 _WATCHED = (
     "SELECT task_id, kind, ref FROM (SELECT w.task_id, 'wake' AS kind, w.id AS ref, w.delivered_at AS since"
     " FROM hub.monitor_wake w JOIN hub.task t ON t.id = w.task_id WHERE w.delivered_at IS NOT NULL"
     f" AND w.cancelled_at IS NULL AND w.turn_ended_at IS NULL AND t.wg_id = ANY(%s::uuid[]) AND {ACTIVE}"
-    f" AND {_SERVED} UNION ALL SELECT m.task_id, 'asked', m.asked_event, m.asked_at FROM hub.monitor m"
+    f" AND {_LIVE_HERE.format(column='w.turn_session')}"
+    " UNION ALL SELECT m.task_id, 'asked', m.asked_event, m.asked_at FROM hub.monitor m"
     " JOIN hub.task t ON t.id = m.task_id WHERE m.asked_event IS NOT NULL AND m.asked_ended_at IS NULL"
-    f" AND t.wg_id = ANY(%s::uuid[]) AND {ACTIVE} AND {_SERVED}) w ORDER BY since, ref LIMIT %s"
+    f" AND t.wg_id = ANY(%s::uuid[]) AND {ACTIVE} AND {_LIVE_HERE.format(column='m.asked_session')})"
+    " w ORDER BY since, ref LIMIT %s"
 )
 
 
 def watched(connection: Connection, device: UUID, wgs: list[str], live: list[str]) -> list[dict[str, Any]]:
     """The turns whose end the device is to report, oldest first (module docstring): `{task_id, kind, ref}`, `kind`
-    `wake` (`ref` the wake) or `asked` (`ref` the orchestrator's prompt), for tasks of the workgroups `wgs` whose newest
-    main session in a state of `live` is on the device."""
-    rows = connection.execute(_WATCHED, (wgs, live, device, wgs, live, device, LIST_MAX)).fetchall()
+    `wake` (`ref` the wake) or `asked` (`ref` the orchestrator's prompt), of tasks of the workgroups `wgs`, each only
+    while the session it went to is in a state of `live` on the device (a watch of a session that ended is closed by
+    `close_ended`, so it never holds a place of the list)."""
+    rows = connection.execute(_WATCHED, (wgs, device, live, wgs, device, live, LIST_MAX)).fetchall()
     return [{"task_id": str(task), "kind": kind, "ref": str(ref)} for task, kind, ref in rows]
+
+
+def _ended(
+    connection: Connection, task: TaskRow, watch: tuple[str, UUID], *, reason: str, actor: Actor, now: datetime
+) -> UUID | None:
+    """End the watch `(kind, ref)` with `reason`: the notice `turn_end`, audited `monitor.turn`; its ID."""
+    kind, ref = watch
+    if kind == "asked":
+        connection.execute(
+            "UPDATE hub.monitor SET asked_ended_at = %s, asked_end_reason = %s WHERE task_id = %s",
+            (now, reason, task.id),
+        )
+    else:
+        connection.execute(
+            "UPDATE hub.monitor_wake SET turn_ended_at = %s, turn_end_reason = %s WHERE id = %s", (now, reason, ref)
+        )
+    notice = order(connection, task, TURN_END, now)
+    detail = {"kind": kind, "ref": str(ref), "reason": reason, "notice_id": None if notice is None else str(notice)}
+    device = actor.id if actor.kind == "device" else None
+    audit(connection, actor, "monitor.turn", task, now, detail=detail, device_id=device)
+    return notice
 
 
 def turn_reported(connection: Connection, task: TaskRow, ref: UUID, device: UUID, now: datetime) -> UUID | None:
     """The device reported the end of the turn the wake or the orchestrator's prompt `ref` started (module docstring):
     the notice `turn_end` once, its ID (None for a repeat, or without an orchestrator), audited `monitor.turn`;
     `404 not_found` for a task that is no active monitor and for a `ref` that is neither a delivered wake of the task
-    nor its newest asked prompt."""
+    nor its newest asked prompt, and from a device other than the one of the session the watch belongs to."""
     found = connection.execute(
-        "SELECT m.asked_event, m.asked_ended_at FROM hub.monitor m JOIN hub.task t ON t.id = m.task_id"
+        "SELECT m.asked_event, m.asked_ended_at, m.asked_session FROM hub.monitor m JOIN hub.task t ON t.id = m.task_id"
         f" WHERE m.task_id = %s AND {ACTIVE} FOR UPDATE OF m",
         (task.id,),
     ).fetchone()
     if found is None:
         raise HubError("not_found")
     wake = connection.execute(
-        "SELECT turn_ended_at FROM hub.monitor_wake WHERE id = %s AND task_id = %s AND delivered_at IS NOT NULL"
-        " AND cancelled_at IS NULL FOR UPDATE",
+        "SELECT turn_ended_at, turn_session FROM hub.monitor_wake WHERE id = %s AND task_id = %s"
+        " AND delivered_at IS NOT NULL AND cancelled_at IS NULL FOR UPDATE",
         (ref, task.id),
     ).fetchone()
     if wake is None and found[0] != ref:
         raise HubError("not_found")
+    session = found[2] if wake is None else wake[1]
+    served = connection.execute("SELECT device_id FROM hub.session WHERE id = %s", (session,)).fetchone()
+    if served is None or served[0] != device:
+        raise HubError("not_found")
     if (found[1] if wake is None else wake[0]) is not None:
         unchanged()
         return None
-    if wake is None:
-        connection.execute("UPDATE hub.monitor SET asked_ended_at = %s WHERE task_id = %s", (now, task.id))
-    else:
-        connection.execute("UPDATE hub.monitor_wake SET turn_ended_at = %s WHERE id = %s", (now, ref))
-    notice = order(connection, task, TURN_END, now)
-    detail = {
-        "kind": "asked" if wake is None else "wake",
-        "ref": str(ref),
-        "notice_id": None if notice is None else str(notice),
-    }
-    audit(connection, Actor("device", device), "monitor.turn", task, now, detail=detail, device_id=device)
-    return notice
+    kind = "asked" if wake is None else "wake"
+    return _ended(connection, task, (kind, ref), reason=REPORTED, actor=Actor("device", device), now=now)
+
+
+REPORTED = "reported"
+SESSION_ENDED = "session_ended"
+_NOT_LIVE = "NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.id = {column} AND s.state = ANY(%s))"
+"""The session of a watch is not live any more (stopped, failed, moved, its VM lost) or unknown."""
+
+
+def close_ended(connection: Connection, task: TaskRow, now: datetime) -> list[UUID]:
+    """The sweep of the task's monitor (`agent_hub.monitor.store.sweep`, the task and the monitor locked): close every
+    watch whose session is no longer live without a report - no device can report it any more - with the reason
+    `session_ended`, and still order its notice `turn_end` (module docstring); the notices ordered."""
+    wakes = connection.execute(
+        "SELECT id FROM hub.monitor_wake WHERE task_id = %s AND delivered_at IS NOT NULL AND cancelled_at IS NULL"
+        f" AND turn_ended_at IS NULL AND {_NOT_LIVE.format(column='turn_session')} ORDER BY delivered_at, id"
+        " FOR UPDATE",
+        (task.id, list(LIVE)),
+    ).fetchall()
+    watches = [("wake", row[0]) for row in wakes]
+    asked_row = connection.execute(
+        "SELECT asked_event FROM hub.monitor WHERE task_id = %s AND asked_event IS NOT NULL AND asked_ended_at IS NULL"
+        f" AND asked_session IS NOT NULL AND {_NOT_LIVE.format(column='asked_session')}",
+        (task.id, list(LIVE)),
+    ).fetchone()
+    if asked_row is not None:
+        watches.append(("asked", asked_row[0]))
+    ordered = [_ended(connection, task, watch, reason=SESSION_ENDED, actor=Actor("hub"), now=now) for watch in watches]
+    return [notice for notice in ordered if notice is not None]
 
 
 _ON_DEVICE = (

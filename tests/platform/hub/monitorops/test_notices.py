@@ -11,7 +11,7 @@ from typing import Any
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.crypto.ids import uuid7
 from agent_hub.monitorops import notices
-from tests.platform.hub.monitor.test_monitor import _alerts, _checked, _now, _on, _report, _run, _section
+from tests.platform.hub.monitor.test_monitor import _alerts, _checked, _now, _on, _report, _run, _section, _sweep
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -173,7 +173,8 @@ def test_a_wake_s_turn_is_told_at_its_own_end_once(ops: Ops) -> None:
     [listed] = _section(ops)["notices"]
     assert (listed["task_id"], listed["event"]) == (task, "turn_end")
     [row] = audit_rows(ops.desk, "monitor.turn")
-    assert (row[0], row[3]) == ("device", {"kind": "wake", "ref": wake, "notice_id": listed["notice_id"]})
+    detail = {"kind": "wake", "ref": wake, "reason": "reported", "notice_id": listed["notice_id"]}
+    assert (row[0], row[3]) == ("device", detail)
     assert _turns(ops) == []
     assert _turn(ops, task, wake) == 200  # a repeat changes nothing
     assert _events(ops, task) == ["turn_end"]
@@ -221,20 +222,44 @@ def _agent(ops: Ops, user: str, session: str | None) -> str:
     return created
 
 
-def _asked(ops: Ops, task: str, acting: str | None, prompt: str | None = None) -> tuple[bool, str]:
-    """A prompt (`prompt`, else a new ID) stored for the task with `acting` as the request's acting agent."""
+def _asked(
+    ops: Ops, task: str, acting: str | None, to: str | None = None, prompt: str | None = None
+) -> tuple[bool, str]:
+    """A prompt (`prompt`, else a new ID) stored for the task with `acting` as the request's acting agent, and routed to
+    the main session `to` (as `agent_hub.tasks.service.add_prompt` does both)."""
     prompt = prompt or new_id()
     token = None if acting is None else ACTING_AGENT.set(uuid.UUID(acting))
     try:
         with ops.hub.pool.connection() as connection, connection.transaction():
-            return notices.asked(connection, uuid.UUID(task), uuid.UUID(prompt), _now(ops)), prompt
+            asked = notices.asked(connection, uuid.UUID(task), uuid.UUID(prompt), _now(ops))
+            if to is not None:
+                notices.asked_to(connection, uuid.UUID(task), uuid.UUID(prompt), uuid.UUID(to))
+            return asked, prompt
     finally:
         if token is not None:
             ACTING_AGENT.reset(token)
 
 
+def _stopped(ops: Ops, session: str) -> None:
+    """The session is no longer live (stopped; failed, moved or a lost VM end it the same way)."""
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+
+
+def _successor(ops: Ops, session: str) -> str:
+    """A newer main session of the same task, live on the same device (it takes the task over)."""
+    created = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.session SELECT (jsonb_populate_record(NULL::hub.session, to_jsonb(s)"
+        " || jsonb_build_object('id', %s::uuid, 'created_at', s.created_at + interval '1 second', 'state',"
+        " 'working'))).* FROM hub.session s WHERE s.id = %s",
+        created,
+        session,
+    )
+    return created
+
+
 def test_the_orchestrator_s_prompt_is_told_at_the_end_of_its_own_turn(ops: Ops) -> None:
-    task, _session = _on(ops)
+    task, session = _on(ops)
     _checked(ops, task)
     orchestrator = _orchestrator(ops)
     agent = _agent(ops, ops.scene.writer.id, orchestrator)
@@ -254,8 +279,12 @@ def test_the_orchestrator_s_prompt_is_told_at_the_end_of_its_own_turn(ops: Ops) 
     assert _asked(ops, new_id(), agent)[0] is False  # no monitor
     asked, first = _asked(ops, task, agent)
     assert asked
+    assert _turns(ops) == []  # not routed to a session yet: nothing to watch
+    assert _turn(ops, task, first) == 404
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        notices.asked_to(connection, uuid.UUID(task), uuid.UUID(first), uuid.UUID(session))
     assert _turns(ops) == [(task, "asked", first)]
-    _asked_again, newest = _asked(ops, task, agent)  # a newer prompt of the orchestrator replaces the first
+    _asked_again, newest = _asked(ops, task, agent, session)  # a newer prompt of the orchestrator replaces the first
     assert _turns(ops) == [(task, "asked", newest)]
     assert _turn(ops, task, first) == 404
     assert _events(ops, task) == []  # another turn's end tells nothing
@@ -270,10 +299,10 @@ def test_a_wake_queued_behind_the_orchestrator_s_prompt_is_told_at_its_own_end(o
     """The orchestrator asks, a wake's prompt waits behind that prompt: the end of the orchestrator's turn is told for
     it, the wake's own end once more - one notice per turn, each at the end of its own turn."""
     now = _now(ops)
-    task, _session = _on(ops)
+    task, session = _on(ops)
     _checked(ops, task)
     agent = _agent(ops, ops.scene.writer.id, _orchestrator(ops))
-    _asked_now, prompt = _asked(ops, task, agent)
+    _asked_now, prompt = _asked(ops, task, agent, session)
     wake = _wake(ops, task, now)
     assert _delivered(ops, task, wake) == 200
     assert sorted(_turns(ops)) == sorted([(task, "asked", prompt), (task, "wake", wake)])
@@ -296,6 +325,84 @@ def test_a_turn_without_an_orchestrator_ends_without_a_notice(ops: Ops) -> None:
     assert _turns(ops) == []
     plain, _plain_session = ops.session()  # a task served by the device that is no monitor
     assert _turn(ops, plain, wake) == 404
+
+
+def _ends(ops: Ops) -> list[tuple[str, str, Any]]:
+    return [(row[0], row[3]["reason"], row[3]["notice_id"]) for row in audit_rows(ops.desk, "monitor.turn")]
+
+
+def test_a_session_that_ends_mid_turn_closes_its_watch_once(ops: Ops) -> None:
+    """The session a wake went to ends before the turn the wake started ended: no device can report that turn any
+    more, so it is not listed; the sweep closes the watch once (`session_ended`) and still orders the notice, and a
+    newer session that takes the task over never gets the old watch."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _checked(ops, task)
+    _orchestrator(ops)
+    wake = _wake(ops, task, now)
+    assert _delivered(ops, task, wake) == 200
+    [row] = ops.desk.rows("SELECT turn_session FROM hub.monitor_wake WHERE id = %s", wake)
+    assert str(row[0]) == session
+    assert _turns(ops) == [(task, "wake", wake)]
+    _stopped(ops, session)
+    _successor(ops, session)
+    assert _turns(ops) == []  # neither the ended session's device nor the new session gets the old watch
+    _sweep(ops, now + timedelta(seconds=1))
+    assert _events(ops, task) == ["turn_end"]
+    [ended] = ops.desk.rows("SELECT turn_ended_at, turn_end_reason FROM hub.monitor_wake WHERE id = %s", wake)
+    assert ended[0] is not None
+    assert ended[1] == "session_ended"
+    [(actor, reason, notice)] = _ends(ops)
+    assert (actor, reason) == ("hub", "session_ended")
+    assert notice is not None
+    _sweep(ops, now + timedelta(seconds=2))  # closed once
+    assert _events(ops, task) == ["turn_end"]
+    assert _turn(ops, task, wake) == 200  # a late report of the old session's device changes nothing
+    assert len(_ends(ops)) == 1
+    assert _turns(ops) == []
+
+
+def test_an_asked_prompt_whose_session_ends_is_closed_once(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    _checked(ops, task)
+    agent = _agent(ops, ops.scene.writer.id, _orchestrator(ops))
+    _asked_now, prompt = _asked(ops, task, agent, session)
+    assert _turns(ops) == [(task, "asked", prompt)]
+    _sweep(ops, now)  # its session is live: nothing to close
+    assert _events(ops, task) == []
+    _stopped(ops, session)
+    _successor(ops, session)
+    assert _turns(ops) == []
+    _sweep(ops, now + timedelta(seconds=1))
+    assert _events(ops, task) == ["turn_end"]
+    [row] = ops.desk.rows("SELECT asked_ended_at, asked_end_reason FROM hub.monitor WHERE task_id = %s", task)
+    assert row[0] is not None
+    assert row[1] == "session_ended"
+    _sweep(ops, now + timedelta(seconds=2))
+    assert _events(ops, task) == ["turn_end"]
+
+
+def test_a_stuck_watch_never_takes_another_task_s_place(ops: Ops, monkeypatch: Any) -> None:
+    """Even with one place in the list, the watch of a task whose session ended never stands before a live one."""
+    monkeypatch.setattr(notices, "LIST_MAX", 1)
+    now = _now(ops)
+    first, first_session = _on(ops)
+    second, _second_session = _on(ops)
+    for task in (first, second):
+        _checked(ops, task)
+    stuck = _wake(ops, first, now)
+    assert _delivered(ops, first, stuck) == 200
+    live = _wake(ops, second, now + timedelta(seconds=200))
+    assert _delivered(ops, second, live) == 200
+    assert _turns(ops) == [(first, "wake", stuck)]  # the older one first while both sessions are live
+    _stopped(ops, first_session)
+    assert _turns(ops) == [(second, "wake", live)]  # the stuck one gives its place up at once
+    _sweep(ops, now + timedelta(seconds=201))
+    assert _turns(ops) == [(second, "wake", live)]
+    assert _events(ops, first) == []  # no orchestrator: closed without a notice
+    [row] = ops.desk.rows("SELECT turn_end_reason FROM hub.monitor_wake WHERE id = %s", stuck)
+    assert row[0] == "session_ended"
 
 
 def test_devices_of_a_notice(ops: Ops) -> None:

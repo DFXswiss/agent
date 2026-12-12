@@ -190,16 +190,18 @@ class Estate:
     def _monitor(self, now: datetime) -> list[tuple[str, tuple[object, ...]]]:
         """The task's monitor (ADR-940, migration 20261211161207_monitor): its record, a sealed check version, a run
         that opened a hit, the wake that told it and that telling, and a notice to the owner's hosted orchestrator
-        (20261211195311_monitor_notice)."""
+        (20261211195311_monitor_notice), with the ended watches of the wake's and the orchestrator's turn
+        (20261212065926_monitor_turn_end)."""
         scene, run, hit, wake = self.scene, new_id(), new_id(), new_id()
         digest = "D" * 43
         return [
             (
                 "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
                 " daily_cost_cap_micro_usd, check_version, last_started_at, last_ok_at, cost_day, cost_base_micro_usd,"
-                " state_at, created_at, updated_at, asked_at) VALUES (%s, %s, %s, 'running', 180, 6, 10000000, 1, %s,"
-                " %s, %s, 0, %s, %s, %s, %s)",
-                (self.task, scene.org, scene.wg, now, now, now.date(), now, now, now, now),
+                " state_at, created_at, updated_at, asked_at, asked_event, asked_session, asked_ended_at,"
+                " asked_end_reason) VALUES (%s, %s, %s, 'running', 180, 6, 10000000, 1, %s, %s, %s, 0, %s, %s, %s, %s,"
+                " %s, %s, %s, 'reported')",
+                (self.task, scene.org, scene.wg, now, now, now.date(), now, now, now, now, new_id(), self.session, now),
             ),
             (
                 "INSERT INTO hub.monitor_check (task_id, version, sealed, sha256, size, set_by_session, set_at)"
@@ -219,8 +221,9 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.monitor_wake (id, task_id, run_id, kind, new_hits, changed_hits, cleared_hits,"
-                " ordered_at) VALUES (%s, %s, %s, 'hits', 1, 0, 0, %s)",
-                (wake, self.task, run, now),
+                " ordered_at, delivered_at, delivered_by, turn_session, turn_ended_at, turn_end_reason)"
+                " VALUES (%s, %s, %s, 'hits', 1, 0, 0, %s, %s, %s, %s, %s, 'session_ended')",
+                (wake, self.task, run, now, now, scene.device.id, self.session, now),
             ),
             (
                 "INSERT INTO hub.monitor_tell (wake_id, hit_id, task_id, before_at, before_wake, told_at)"

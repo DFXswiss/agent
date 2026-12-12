@@ -627,6 +627,14 @@ def _lock_prompted(connection: Connection, task_id: UUID, prompt_id: UUID, now: 
     return task
 
 
+def _routed(connection: Connection, task_id: UUID, item: StoredEvent, session_id: str) -> dict[str, Any]:
+    """The answer of a stored prompt routed to the main session `session_id`; a prompt of the owner's hosted
+    orchestrator to a monitor is watched in that session (`agent_hub.monitorops.notices.asked_to`, ADR-940 section
+    7)."""
+    monitor_notices.asked_to(connection, task_id, UUID(str(item.id)), UUID(session_id))
+    return {"scope_seq": item.scope_seq, "session_id": session_id}
+
+
 def add_prompt(
     context: HubContext,
     user: UUID,
@@ -725,7 +733,7 @@ def add_prompt(
             refresh_task(connection, task, now, actor, outcome.effects)
         if waiting:
             outcome.notices.extend(notify_waiting(connection, item.id, now))
-        outcome.body = {"scope_seq": item.scope_seq, "session_id": session_id}
+        outcome.body = _routed(connection, task_id, item, session_id)
     return outcome
 
 

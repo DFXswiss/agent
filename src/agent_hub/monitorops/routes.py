@@ -33,7 +33,6 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.monitor import rules
-from agent_hub.monitor import store as monitor_store
 from agent_hub.monitorops import notices, store
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
@@ -207,14 +206,12 @@ async def put_notice(context: Context, principal: ActiveDevice, notice: str, bod
 @router.put("/v1/device/tasks/{task}/monitor/turns/{ref}", auth="device", right="device:wg")
 async def put_turn(context: Context, principal: ActiveDevice, task: str, ref: str, _body: Empty) -> dict[str, Any]:
     """The turn the wake or the orchestrator's prompt `ref` started ended (`agent_hub.monitorops.notices.turn_reported`;
-    `404 not_found` from a device that does not serve the task's main session); the device of the owner's
-    orchestrator is told of the notice after the commit."""
+    `404 not_found` from a device other than the one of the watch's session); the device of the owner's orchestrator
+    is told of the notice after the commit."""
     device, task_id, turn, now = device_id(principal), path_id(task), path_id(ref), context.clock()
 
     def work(connection: Any) -> Effects:
         row = _task(connection, context, device, task_id)
-        if monitor_store.wake_device(connection, task_id) != device:
-            raise HubError("not_found")
         effects = Effects()
         ordered = notices.turn_reported(connection, row, turn, device, now)
         for serving in [] if ordered is None else notices.devices_of(connection, ordered):

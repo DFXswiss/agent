@@ -425,18 +425,21 @@ class Swept:
 
 def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     """One sweep of the task's monitor, the task locked first (the lock order of the tasks area): the daily cost cap,
-    a lost run, a stale monitor and the next run (module docstring)."""
+    a lost run, a stale monitor, the watched turns of sessions that ended (`notices.close_ended`, their notices' device
+    told) and the next run (module docstring)."""
     swept = Swept([], [])
     task = lock_task(connection, task_id)
     monitor = load(connection, task_id, lock=True)
     if task is None or monitor is None or not _active(connection, task):
         return swept
     swept.notices += _cost(connection, task, monitor, now)
-    wake, notices = _lose_overdue(connection, task, now)
-    swept.notices += notices
+    wake, lost = _lose_overdue(connection, task, now)
+    swept.notices += lost
     if wake is not None:
         swept.devices += [device for device in [wake_device(connection, task_id)] if device is not None]
     swept.notices += _stale(connection, task, now)
+    for notice in notices.close_ended(connection, task, now):
+        swept.devices += notices.devices_of(connection, notice)
     ordered = _order_due(connection, task, now)
     if ordered is not None:
         swept.devices.append(ordered)
@@ -702,18 +705,20 @@ def _mutes(connection: Connection, task_id: UUID, digests: list[str]) -> dict[st
 
 def delivered(connection: Connection, task: TaskRow, wake_id: UUID, device: UUID, now: datetime) -> None:
     """The device that serves the task's main session delivered the wake (`404 not_found` for a wake of another task,
-    a cancelled one or another device); a repeat changes nothing. The end of the turn the wake's prompt starts is
-    reported apart (`agent_hub.monitorops.notices.turn_reported`)."""
+    a cancelled one or another device); a repeat changes nothing. The wake's turn is watched in the session it went to
+    (`turn_session`), whose end is reported apart (`agent_hub.monitorops.notices.turn_reported`)."""
     found = connection.execute(
         "SELECT task_id, delivered_at, cancelled_at FROM hub.monitor_wake WHERE id = %s FOR UPDATE", (wake_id,)
     ).fetchone()
-    if found is None or found[0] != task.id or found[2] is not None or wake_device(connection, task.id) != device:
+    live = live_main_session(connection, task.id)
+    if found is None or found[0] != task.id or found[2] is not None or live is None or live[1] != device:
         raise HubError("not_found")
     if found[1] is not None:
         unchanged()
         return
     connection.execute(
-        "UPDATE hub.monitor_wake SET delivered_at = %s, delivered_by = %s WHERE id = %s", (now, device, wake_id)
+        "UPDATE hub.monitor_wake SET delivered_at = %s, delivered_by = %s, turn_session = %s WHERE id = %s",
+        (now, device, live[0], wake_id),
     )
     audit(
         connection,
