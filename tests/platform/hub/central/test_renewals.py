@@ -18,6 +18,7 @@ from agent_hub.crypto import central as crypto
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
+from agent_hub.platformjoin import store as join_store
 from agent_hub.usage import polling
 from tests.platform.hub.central.test_central import central_state, certificate, features, join, post, root_public
 from tests.platform.hub.conftest import contracts_registry
@@ -85,8 +86,15 @@ def name(desk: Desk, executor: Actor) -> None:
     features(desk, executor, MEASUREMENT)
 
 
-def sealed(sender: Actor, recipient: Actor, record: Json, base_version: int = 1, **changes: Any) -> Json:
-    """One item of a hand-over: the sender's renewal of `record` for one executor."""
+def certification(desk: Desk, device: Actor) -> int:
+    """The `platform_seq` of the device's certification (`hub.device.certified_seq`, -1 for a device without one)."""
+    row = desk.world.rows("SELECT coalesce(certified_seq, -1) FROM hub.device WHERE id = %s", device.id)
+    return int(row[0][0])
+
+
+def sealed(desk: Desk, sender: Actor, recipient: Actor, record: Json, base_version: int = 1, **changes: Any) -> Json:
+    """One item of a hand-over: the sender's renewal of `record` for one executor, sealed to the keys of its current
+    certification (or `seq`)."""
     fields = crypto.renewal_fields(
         sender=sender.id,
         recipient=recipient.id,
@@ -98,7 +106,8 @@ def sealed(sender: Actor, recipient: Actor, record: Json, base_version: int = 1,
     made = crypto.seal_renewal(
         recipient.identity.kem_public(), signer, fields, base_record=record, record={"next": True}
     )
-    return {"device": recipient.id, **made}
+    seq = changes.get("seq", certification(desk, recipient))
+    return {"device": recipient.id, "seq": max(seq, 0), **made}
 
 
 def hand(desk: Desk, sender: Actor, record: Json, items: list[Json], base_version: int = 1) -> Any:
@@ -282,7 +291,7 @@ def test_a_runner_device_hands_its_renewal_to_the_central_executor(
     runner, executor = pair
     writer = desk.scene.writer
     record = further(desk, writer)
-    item = sealed(runner, executor, record)
+    item = sealed(desk, runner, executor, record)
     # the measurement is not central yet: nothing is stored, the device writes the renewal itself
     answer = hand(desk, runner, record, [item])
     assert answer.json() == {"handed": False, "confirmed": False, "outcome": None}, answer.text
@@ -297,7 +306,7 @@ def test_a_runner_device_hands_its_renewal_to_the_central_executor(
     put = {"subscription": record["header"]["id"], "base_version": 1, "executors": 1}
     assert [(str(row[1]), row[5]) for row in desk.audit("renewal_handover.put")] == [(runner.id, put)]
     # the same again, also sealed anew, changes nothing
-    assert hand(desk, runner, record, [sealed(runner, executor, record)]).json()["handed"] is True
+    assert hand(desk, runner, record, [sealed(desk, runner, executor, record)]).json()["handed"] is True
     assert len(stored(desk)) == 1
     assert len(desk.audit("renewal_handover.put")) == 1
     # the executor reads it in its desired state and opens it with its device key
@@ -342,13 +351,13 @@ def test_every_executor_of_the_owner_gets_its_copy_and_one_confirmation_ends_all
     outside, _ = desk.fleet.platform_device()  # an executor that has not joined the owner's organization
     for device in (executor, second, outside):
         name(desk, device)
-    items = [sealed(runner, device, record) for device in (executor, second, outside)]
+    items = [sealed(desk, runner, device, record) for device in (executor, second, outside)]
     assert hand(desk, runner, record, items).json() == {"handed": True, "confirmed": False, "outcome": None}
     assert sorted(row[1] for row in stored(desk)) == sorted([executor.id, second.id])
     for device in (executor, second):
         assert len(central_state(desk, device)["renewals"]) == 1
     # a renewal of another version of the record is a hand-over of its own
-    assert hand(desk, runner, record, [sealed(runner, executor, record, 2)], 2).json()["handed"] is True
+    assert hand(desk, runner, record, [sealed(desk, runner, executor, record, 2)], 2).json()["handed"] is True
     mine = central_state(desk, second)["renewals"][0]["handover_id"]
     body = {"handover_id": mine, "outcome": "superseded"}
     assert desk.client(executor).post(f"{HANDOVERS}/confirm", json=body).status_code == 404  # addressed to `second`
@@ -366,7 +375,7 @@ def test_every_executor_of_the_owner_gets_its_copy_and_one_confirmation_ends_all
     other = central_state(desk, executor)["renewals"][0]["handover_id"]
     refused = {"handover_id": other, "outcome": "refused"}
     assert desk.client(executor).post(f"{HANDOVERS}/confirm", json=refused).status_code == 200
-    answer = hand(desk, runner, record, [sealed(runner, executor, record, 2)], 2).json()
+    answer = hand(desk, runner, record, [sealed(desk, runner, executor, record, 2)], 2).json()
     assert answer == {"handed": True, "confirmed": True, "outcome": "refused"}
 
 
@@ -381,7 +390,7 @@ def test_a_refusal_closes_only_the_refusing_executors_copy(desk: Desk, pair: tup
     join(desk, second)
     for device in (executor, second):
         name(desk, device)
-    items = [sealed(runner, device, record) for device in (executor, second)]
+    items = [sealed(desk, runner, device, record) for device in (executor, second)]
     waiting = {"handed": True, "confirmed": False, "outcome": None}
     assert hand(desk, runner, record, items).json() == waiting
     mine = central_state(desk, executor)["renewals"][0]["handover_id"]
@@ -401,7 +410,7 @@ def test_a_refusal_closes_only_the_refusing_executors_copy(desk: Desk, pair: tup
     assert sorted(row[4] for row in stored(desk)) == ["refused", "written"]
     assert hand(desk, runner, record, items).json() == {"handed": True, "confirmed": True, "outcome": "written"}
     # every copy refused: the sender is told so
-    items = [sealed(runner, device, record, 2) for device in (executor, second)]
+    items = [sealed(desk, runner, device, record, 2) for device in (executor, second)]
     assert hand(desk, runner, record, items, 2).json() == waiting
     for device in (executor, second):
         found = central_state(desk, device)["renewals"][0]["handover_id"]
@@ -410,6 +419,98 @@ def test_a_refusal_closes_only_the_refusing_executors_copy(desk: Desk, pair: tup
         assert hand(desk, runner, record, items, 2).json() == (
             waiting if device is executor else {"handed": True, "confirmed": True, "outcome": "refused"}
         )
+
+
+def test_an_executor_certified_again_gets_a_new_copy(
+    desk: Desk, pair: tuple[Actor, Actor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of PR 1028: an executor certified again under the same device ID with new keys can only refuse the copy
+    sealed to its old keys. The sender's copy for its new certification is stored next to it (one per certification,
+    `executor_seq`), the old copy is no longer listed or confirmable there, and the sender is told `refused` only once
+    the newest copy of every executor is refused - with one executor it keeps its only copy of the new refresh
+    token."""
+    runner, executor = pair
+    record = further(desk, desk.scene.writer)
+    name(desk, executor)
+    first = certification(desk, executor)
+    old = sealed(desk, runner, executor, record)
+    waiting = {"handed": True, "confirmed": False, "outcome": None}
+    assert hand(desk, runner, record, [old]).json() == waiting
+    [copy] = central_state(desk, executor)["renewals"]
+    # the executor is certified again: the hub judges its valid certification at a later `seq`
+    later = first + 5
+
+    def certified(connection: Any, device: UUID, root: bytes) -> int | None:
+        return later if str(device) == executor.id else join_store.certified_seq(connection, device, root)
+
+    monkeypatch.setattr(renewals, "certified_seq", certified)
+    # its old copy no longer shows up there and it cannot confirm it any more (it does not hold that copy)
+    assert central_state(desk, executor)["renewals"] == []
+    body = {"handover_id": copy["handover_id"], "outcome": "refused"}
+    assert desk.client(executor).post(f"{HANDOVERS}/confirm", json=body).status_code == 404
+    # an item sealed to the old certification is passed over: nothing new for it
+    answer = hand(desk, runner, record, [sealed(desk, runner, executor, record, seq=first)])
+    assert (answer.status_code, answer.json()["error"]) == (400, "params_invalid")
+    # the copy for the new certification is stored next to the old one, and listed there
+    assert hand(desk, runner, record, [sealed(desk, runner, executor, record, seq=later)]).json() == waiting
+    rows = desk.world.rows("SELECT executor_seq, coalesce(outcome, '') FROM hub.renewal_handover ORDER BY executor_seq")
+    assert [(int(row[0]), row[1]) for row in rows] == [(first, ""), (later, "")]
+    assert hand(desk, runner, record, [sealed(desk, runner, executor, record, seq=later)]).json() == waiting
+    assert len(desk.world.rows("SELECT id FROM hub.renewal_handover")) == 2  # the same again changes nothing
+    [new] = central_state(desk, executor)["renewals"]
+    assert new["handover_id"] != copy["handover_id"]
+    # the old copy refused (as the executor's former certification would): the newest copy is open, nothing ends
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.renewal_handover SET confirmed_at = %s, confirmed_by = %s, outcome = 'refused' WHERE id = %s",
+            (desk.hub.clock(), executor.id, copy["handover_id"]),
+        )
+    assert hand(desk, runner, record, [sealed(desk, runner, executor, record, seq=later)]).json() == waiting
+    # the new copy refused as well: now every newest copy is refused
+    refusal = {"handover_id": new["handover_id"], "outcome": "refused"}
+    assert desk.client(executor).post(f"{HANDOVERS}/confirm", json=refusal).status_code == 200
+    final = hand(desk, runner, record, [sealed(desk, runner, executor, record, seq=later)]).json()
+    assert final == {"handed": True, "confirmed": True, "outcome": "refused"}
+
+
+def test_the_newest_copy_of_an_executor_decides_its_refusal(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    """`_settled` on rows: an older refused copy and a newer open one of the same executor are no refusal; an older
+    open copy and a newer refused one are (the older one can no longer be opened there)."""
+    runner, executor = pair
+    record = further(desk, desk.scene.writer)
+    subscription = record["header"]["id"]
+
+    def row(seq: int, outcome: str | None) -> None:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
+                " base_version, sealed, sig, created_at, confirmed_at, confirmed_by, outcome)"
+                " VALUES (%s, %s, %s, %s, %s, %s, 4, %s, %s, %s, %s, %s, %s)",
+                (
+                    uuid7(),
+                    runner.id,
+                    executor.id,
+                    seq,
+                    subscription,
+                    desk.scene.writer.id,
+                    b"\x00" * 64,
+                    b"\x00" * 64,
+                    desk.hub.clock(),
+                    None if outcome is None else desk.hub.clock(),
+                    None if outcome is None else executor.id,
+                    outcome,
+                ),
+            )
+
+    def settled() -> dict[str, bool | str | None]:
+        with desk.hub.pool.connection() as connection:
+            return renewals._settled(connection, UUID(runner.id), UUID(subscription), 4)
+
+    row(3, "refused")
+    row(7, None)
+    assert settled() == {"confirmed": False, "outcome": None}
+    row(9, "refused")
+    assert settled() == {"confirmed": True, "outcome": "refused"}
 
 
 def test_the_executor_learns_the_hubs_platform_log_head(desk: Desk, pair: tuple[Actor, Actor]) -> None:
@@ -435,18 +536,18 @@ def test_a_hand_over_is_refused(desk: Desk, pair: tuple[Actor, Actor]) -> None:
     writer = desk.scene.writer
     record = further(desk, writer)
     name(desk, executor)
-    good = sealed(runner, executor, record)
+    good = sealed(desk, runner, executor, record)
     # a device of an organization hands nothing over (nothing is central for it), nor does a device that may not
     # read the owner's records
-    assert hand(desk, desk.scene.device, record, [sealed(desk.scene.device, executor, record)]).status_code == 403
+    assert hand(desk, desk.scene.device, record, [sealed(desk, desk.scene.device, executor, record)]).status_code == 403
     stranger, _ = desk.fleet.platform_device()
-    assert hand(desk, stranger, record, [sealed(stranger, executor, record)]).status_code == 403
+    assert hand(desk, stranger, record, [sealed(desk, stranger, executor, record)]).status_code == 403
     # no item for a central executor of the owner: the sender reads the certificates again
     other, _ = desk.fleet.platform_device()
-    answer = hand(desk, runner, record, [sealed(runner, other, record), sealed(runner, runner, record)])
+    answer = hand(desk, runner, record, [sealed(desk, runner, other, record), sealed(desk, runner, runner, record)])
     assert (answer.status_code, answer.json()["error"]) == (400, "params_invalid")
     # a signature of another key, and a signature over other fields
-    forged = sealed(runner, executor, record, signer=Ed25519PrivateKey.generate())
+    forged = sealed(desk, runner, executor, record, signer=Ed25519PrivateKey.generate())
     assert hand(desk, runner, record, [forged]).json()["error"] == "signature_invalid"
     assert hand(desk, runner, record, [good], 2).json()["error"] == "signature_invalid"
     assert stored(desk) == []
@@ -480,10 +581,10 @@ def test_a_record_that_cannot_be_renewed_is_not_handed_over(desk: Desk, pair: tu
     assert desk.put(writer, primary, 0).status_code == 200
     gone = desk.record(writer, KIND, record_id=uuid7())
     not_central = {"handed": False, "confirmed": False, "outcome": None}
-    assert hand(desk, runner, primary, [sealed(runner, executor, primary)]).json() == not_central
-    assert hand(desk, runner, gone, [sealed(runner, executor, gone)]).json() == not_central
+    assert hand(desk, runner, primary, [sealed(desk, runner, executor, primary)]).json() == not_central
+    assert hand(desk, runner, gone, [sealed(desk, runner, executor, gone)]).json() == not_central
     foreign = {**record, "header": {**record["header"], "owner": reader.id}}
-    assert hand(desk, runner, foreign, [sealed(runner, executor, foreign)]).json() == not_central
+    assert hand(desk, runner, foreign, [sealed(desk, runner, executor, foreign)]).json() == not_central
     assert stored(desk) == []
 
 
@@ -494,7 +595,7 @@ def test_the_executor_reads_at_most_a_page_oldest_first(desk: Desk, pair: tuple[
     name(desk, executor)
     for version in range(1, renewals.PAGE + 3):
         desk.hub.clock.advance(1)
-        assert hand(desk, runner, record, [sealed(runner, executor, record, version)], version).json()["handed"]
+        assert hand(desk, runner, record, [sealed(desk, runner, executor, record, version)], version).json()["handed"]
     listed = central_state(desk, executor)["renewals"]
     assert [found["base_version"] for found in listed] == list(range(1, renewals.PAGE + 1))
 
@@ -504,7 +605,7 @@ def test_nothing_of_a_hand_over_is_changed_or_deleted(desk: Desk, pair: tuple[Ac
     runner, executor = pair
     record = further(desk, desk.scene.writer)
     name(desk, executor)
-    assert hand(desk, runner, record, [sealed(runner, executor, record)]).json()["handed"] is True
+    assert hand(desk, runner, record, [sealed(desk, runner, executor, record)]).json()["handed"] is True
     with desk.hub.pool.connection() as connection:
         with pytest.raises(psycopg.errors.InsufficientPrivilege), connection.transaction():
             connection.execute("DELETE FROM hub.renewal_handover")
@@ -513,5 +614,10 @@ def test_nothing_of_a_hand_over_is_changed_or_deleted(desk: Desk, pair: tuple[Ac
             connection.execute("UPDATE hub.renewal_handover SET outcome = 'written'")
         with connection.transaction(), pytest.raises(HubError, match="not_found"):
             renewals.confirm(
-                connection, executor=UUID(runner.id), handover=UUID(uuid7()), outcome="written", now=desk.hub.clock()
+                connection,
+                executor=UUID(runner.id),
+                root_key=root_public(),
+                handover=UUID(uuid7()),
+                outcome="written",
+                now=desk.hub.clock(),
             )

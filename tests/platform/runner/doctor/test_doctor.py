@@ -44,6 +44,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.sync import outbox
 from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import golden as golden_module
+from agent_runner.workvm.records import GRANTED_KEY
 
 from ..assignments.orgkit import cluster_tools
 from ..conftest import ROOT_KEY, runner_env
@@ -229,14 +230,19 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
 
 def test_doctor_fails_while_a_work_vm_request_waits_longer_than_a_minute(case: Case) -> None:
     """Owner, 2026-12-03 (the release's operational check): a work VM request that has waited longer than 60 s fails
-    `workvm_queue`; a younger one is `moving`; the holds of refused sessions do not count."""
+    `workvm_queue`; a younger one is `moving`; the holds of refused sessions do not count. With `stuck` the doctor
+    reports `granted_s`, the time since the queue's last grant (ADR-953: a fact; the release's preflight judges it; the
+    age of a VM row says nothing - a resume creates none)."""
     case.enroll()
     case.golden()
 
-    def queue(out: str) -> tuple[str, str, int, int]:
+    def numbers(out: str) -> tuple[str, str, dict[str, str]]:
         [(result, detail, value)] = check_map(out)["workvm_queue"]
-        waiting, oldest = (int(part.split("=")[1]) for part in str(value).split(","))
-        return result, detail, waiting, oldest
+        return result, detail, dict(part.split("=") for part in str(value).split(","))
+
+    def queue(out: str) -> tuple[str, str, int, int]:
+        result, detail, found = numbers(out)
+        return result, detail, int(found["waiting"]), int(found["oldest_s"])
 
     with psycopg.connect(case.dsn, autocommit=True) as conn:
         conn.execute(
@@ -257,7 +263,55 @@ def test_doctor_fails_while_a_work_vm_request_waits_longer_than_a_minute(case: C
     result, detail, waiting, oldest = queue(out)
     assert (code, result, detail, waiting) == (1, "fail", "stuck", 2)
     assert oldest >= 377
+    assert numbers(out)[2]["granted_s"] == "none"  # the queue never granted a request
     assert out.splitlines()[-1] == "runner.doctor result=fail"
+
+    def granted(seconds: int) -> None:
+        """The daemon's record of its newest grant from the queue, `seconds` ago (`records.granted`)."""
+        with psycopg.connect(case.dsn, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO runner.sync_state (key, value) VALUES (%s, (EXTRACT(EPOCH FROM now())::bigint - %s)::text)"
+                " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                (GRANTED_KEY, seconds),
+            )
+
+    with psycopg.connect(case.dsn, autocommit=True) as conn:
+        # a VM created just now that no grant of the queue recorded, and a broken record: neither proves a grant
+        conn.execute(
+            "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, requested_by, org_id, wg_id, size,"
+            " cpus, memory_mib, disk_gib, image, state, created_at, last_used_at) VALUES ('wvm-00000001', 'wq-1', 1,"
+            " 'task', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'standard', 4, 8192,"
+            " 50, 'img', 'running', now(), now())"
+        )
+        conn.execute("INSERT INTO runner.sync_state (key, value) VALUES (%s, 'soon')", (GRANTED_KEY,))
+    code, out, _err = case.cli("doctor")
+    assert numbers(out)[2]["granted_s"] == "none"
+    granted(120)  # a grant two minutes ago (a resume counts as one): reported, the verdict stays the device's alarm
+    code, out, _err = case.cli("doctor")
+    result, detail, found = numbers(out)
+    assert (code, result, detail) == (1, "fail", "stuck")
+    assert (int(found["waiting"]), 120 <= int(found["granted_s"]) < 180) == (2, True)
+
+
+@pytest.mark.parametrize(
+    ("waiting", "granted", "expected"),
+    [
+        ((0, 0), 5, ("ok", "empty", "waiting=0,oldest_s=0")),
+        ((3, 60), 5, ("ok", "moving", "waiting=3,oldest_s=60")),
+        ((3, 61), None, ("fail", "stuck", "waiting=3,oldest_s=61,granted_s=none")),
+        ((8, 1798), 0, ("fail", "stuck", "waiting=8,oldest_s=1798,granted_s=0")),
+        ((8, 1798), 4000, ("fail", "stuck", "waiting=8,oldest_s=1798,granted_s=4000")),
+    ],
+)
+def test_the_queue_verdict_is_the_alarm_bound_and_the_grant_only_a_fact(
+    waiting: tuple[int, int], granted: int | None, expected: tuple[str, str, str]
+) -> None:
+    """Review 2 of f55d826a (E-76): the doctor decides nothing new - `stuck` beyond the runner's alarm bound, whatever
+    the time since the last grant, which it only reports with `stuck`."""
+    found = checks.check_workvm_queue(
+        checks.StoreFacts(reachable=True, workvm_waiting=waiting, workvm_granted_s=granted)
+    )
+    assert (found.result, found.detail, found.value) == expected
 
 
 def test_the_work_vm_queue_check_without_the_store() -> None:

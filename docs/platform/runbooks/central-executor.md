@@ -144,6 +144,18 @@ subscriptions without a valid token until it returns. Plan a second executor bef
 - Hand-overs nobody confirmed stay stored at the hub (ciphertext sealed to the executor's device key). After the way
   back the runner device that holds the row asks the hub again, is told that the owner is not measured centrally
   (`handed: false`) and writes the renewal itself.
+- **Certify an executor again** (new keys under the same device ID, ADR-471): first check that no open hand-over is
+  addressed to it, on the hub host:
+
+  ```sql
+  SELECT count(*) FROM hub.renewal_handover WHERE executor_id = '<device id>' AND confirmed_at IS NULL;
+  ```
+
+  Wait until it is 0 (the executor writes and confirms what it holds within a few minutes while it runs), then certify
+  it and store its new central certificate (step 4). Should a copy sealed to its old keys still be open, nothing is
+  lost: the hub no longer lists it to the executor, stores the runner device's copy for the new certification next to
+  it (`executor_seq`), and tells the runner device `refused` only once the newest copy of every executor is refused -
+  but the renewal waits until the runner devices' copies of the platform log show the new certification.
 
 ## 8. What P2 does not move yet
 

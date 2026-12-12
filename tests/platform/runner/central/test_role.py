@@ -90,6 +90,7 @@ def test_only_a_certificate_this_device_confirms_names_an_executor(store_dsn: st
             executor = found[pid(OTHER)]
             keys = v.identity(OTHER)
             assert (executor.device, executor.kem, executor.sig) == (pid(OTHER), keys.kem_public(), keys.sig_public())
+            assert executor.seq == book_for(env.context).platform_state.devices[pid(OTHER)]  # type: ignore[union-attr]
             # another signer, a certificate from before the device's certification, one out of form, an unknown device
             certified = book_for(env.context).platform_state.devices[pid(OTHER)]  # type: ignore[union-attr]
             refused = [

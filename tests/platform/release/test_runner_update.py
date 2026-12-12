@@ -30,6 +30,7 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import os
@@ -1537,6 +1538,55 @@ def test_preflight_counts_warnings_and_stops_on_a_failed_check(device: FakeDevic
     assert main(device, "preflight", "--commit", NEW) == 1
     assert "release.preflight doctor_fail=hub" in device.lines
     assert device.lines[-1] == "release.red phase=preflight reason=doctor_failed exit=1"
+
+
+def queue(value: str) -> dict[str, Any]:
+    return {"fact": "runner.doctor.check", "name": "workvm_queue", "result": "fail", "detail": "stuck", "value": value}
+
+
+@pytest.mark.parametrize(
+    ("value", "passes"),
+    [
+        ("waiting=8,oldest_s=1798,granted_s=0", True),
+        (f"waiting=8,oldest_s=1798,granted_s={ru.QUEUE_MOVES_S}", True),
+        (f"waiting=8,oldest_s=1798,granted_s={ru.QUEUE_MOVES_S + 1}", False),
+        ("waiting=8,oldest_s=1798,granted_s=none", False),
+        ("waiting=8,oldest_s=1798", False),  # an older runner reports no grant: as before
+    ],
+)
+def test_preflight_lets_a_busy_work_vm_queue_pass(device: FakeDevice, value: str, passes: bool) -> None:
+    """ADR-953: the doctor reports the queue's facts (`stuck` beyond the runner's alarm bound, and the time since the
+    queue's last grant); the preflight judges: a queue that granted a request its VM within `QUEUE_MOVES_S` moves -
+    normal load, counted as a warning, no red release; one that granted nothing in that time stops it as before."""
+    device.doctor.append(queue(value))
+    assert main(device, "preflight", "--commit", NEW) == (0 if passes else 1)
+    if passes:
+        assert f"release.preflight workvm_queue_busy {value}" in device.lines
+        assert line(device, "release.preflight active").startswith(f"release.preflight active={OLD[:12]} doctor_warn=1")
+    else:
+        assert "release.preflight doctor_fail=workvm_queue" in device.lines
+
+
+def test_the_queue_bounds_are_the_runners_default_queue_time_out() -> None:
+    """Review 2 of 1032fa5c: the preflight's `QUEUE_MOVES_S` and the hub's `stuck.QUEUE_TIMEOUT_SECONDS` (from which
+    the stuck bound of 600 s is derived) are the runner's default request time-out (`WORKVM_QUEUE_SECONDS`): a change
+    of the runner's default fails here until both follow it."""
+    from agent_hub.capacity import stuck  # noqa: PLC0415 - the hub's rule, for the check
+    from agent_runner import config  # noqa: PLC0415 - the runner's default, for the check
+
+    default = next(field.default for field in dataclasses.fields(config.Config) if field.name == "workvm_queue_seconds")
+    assert default == config._INTEGERS["WORKVM_QUEUE_SECONDS"][0] == 900
+    assert ru.QUEUE_MOVES_S == stuck.QUEUE_TIMEOUT_SECONDS == default
+
+
+def test_preflight_judges_only_a_stuck_work_vm_queue(device: FakeDevice) -> None:
+    """Another failed check with a value of the same shape, or the queue's `unknown`, is never let through."""
+    device.doctor.append({**queue("granted_s=0"), "name": "hub"})
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert "release.preflight doctor_fail=hub" in device.lines
+    device.doctor[-1] = {**queue("granted_s=0"), "detail": "unknown"}
+    assert main(device, "preflight", "--commit", NEW) == 1
+    assert "release.preflight doctor_fail=workvm_queue" in device.lines
 
 
 def test_preflight_runs_the_doctor_with_the_home_launchd_gives_the_daemon(device: FakeDevice) -> None:

@@ -34,11 +34,13 @@ MEASUREMENT = "measurement"
 
 @dataclass(frozen=True)
 class Executor:
-    """A central executor this device verified, with its keys from the verified platform log."""
+    """A central executor this device verified, with its keys and the `seq` of their certification from the verified
+    platform log."""
 
     device: str
     kem: bytes
     sig: bytes
+    seq: int
 
 
 def section(desired: Mapping[str, Any] | None) -> Mapping[str, Any]:
@@ -69,8 +71,9 @@ def confirmed(root: str, state: PlatformState | None, desired: Mapping[str, Any]
         device, seq = cast(str, body["device"]), cast(int, body["seq"])
         if state.status(device) != CERTIFIED or state.devices[device] > seq:
             continue
-        certified = state.certifications[state.devices[device]]
-        found[device] = Executor(device, b64u_decode(certified.kem, 32), b64u_decode(certified.sig, 32))
+        at = state.devices[device]
+        certified = state.certifications[at]
+        found[device] = Executor(device, b64u_decode(certified.kem, 32), b64u_decode(certified.sig, 32), at)
     return found
 
 

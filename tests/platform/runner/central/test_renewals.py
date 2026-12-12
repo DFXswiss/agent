@@ -138,6 +138,8 @@ def test_a_runner_device_hands_its_renewal_over_and_deletes_it_when_confirmed(st
         assert (post["subscription_id"], post["owner_id"], post["base_version"]) == (record, ALICE, 1)
         [item] = post["items"]
         assert item["device"] == pid(OTHER)
+        # the certification whose keys it is sealed to, from this device's verified platform log
+        assert item["seq"] == book_for(rig.env.context).platform_state.devices[pid(OTHER)]  # type: ignore[union-attr]
         # sealed to the executor's device key and signed by this device; the tokens stay sealed under the owner's key
         named = fields(DEVICE, OTHER, record)
         crypto.verify_renewal(v.identity(DEVICE).sig_public(), named, sealed=item["sealed"], sig=item["sig"])

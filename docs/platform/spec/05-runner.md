@@ -121,7 +121,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner enroll --hub URL (--code CODE \| --code-file PATH) [--platform]` | §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16) |
 | `agent-runner run` | foreground daemon (development, tests, launchd target) |
 | `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs (per VM `cordoned=no|cordon|replace|cordon,replace`: closed for new sessions, §3.3), sessions, pool, capacity; per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9) |
-| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6: ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program in the daemon's `PATH`, the `login` extra, the Chromium of the login, each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value; it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time (`clock`: how far the `hub_time` of the signed state answer lies outside the round trip of its request, so the time the hub takes to build and send the answer is no skew; a clock that is off counts with its skew less at most the round trip; fail `skew_seconds`), the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`; the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
+| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), what of a credential function is left on the device (`hardware_only`, rule E-62, ADR-538 §6: ok `clean`, warn `credential_functions` naming each credential setting set in the environment or the installed plist, each login program in the daemon's `PATH`, the `login` extra, the Chromium of the login, each credential table of the store with a row and `store:unknown` for a store that exists but cannot be read; never a value; it stays a warning until the strip, ADR-538 P6, removes `login_cli`), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time (`clock`: how far the `hub_time` of the signed state answer lies outside the round trip of its request, so the time the hub takes to build and send the answer is no skew; a clock that is off counts with its skew less at most the round trip; fail `skew_seconds`), the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`, for `stuck` also `,granted_s=<s>` - the seconds since the queue last granted a request its VM, `none` before the first, a fact the runner release's preflight judges (ADR-953); the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
 | `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION` | §3.1 |
 | `agent-runner pool status` | pool VMs and refill state |
 | `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5); from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon` |
@@ -801,7 +801,8 @@ This follows the golden switch (ADR-093, §3.6): the old VM keeps what runs on i
 
 The real host is the only limit; there is no count of VM slots (ADR-364, `agent_runner/vm/capacity.py`).
 `budget_mib = physical RAM − base need` (4 GiB, or `MEMORY_RESERVE_MIB` when set, §1.3.1); every VM is promised its
-memory plus its host share of 208 MiB; the host's real use is read with `vm_stat` (active + wired + compressor):
+memory plus its host share of 208 MiB; the host's real use is read with `vm_stat` as macOS counts it (anonymous less
+purgeable + wired + compressor pages; the file cache is free memory the OS gives back, ADR-953):
 
     real room    = physical RAM − real use − base need − VMs admitted but not yet measured   (hard floor)
     promise room = MEMORY_OVERCOMMIT (2) × budget_mib − memory promised to every VM not stopped
@@ -864,7 +865,8 @@ frames only the first frame carries the measurement (`sync.ws.split_heartbeat`).
   difference is taken modulo 2^32). Linux: the first line of `/proc/stat`, idle is `idle + iowait`. The first
   heartbeat after the runner starts has no previous reading and carries no measurement; so does one whose counters
   cannot be read, went backwards or did not move.
-- **RAM use**: `100 x (total - available) / total` of the host. macOS: active + wired + compressor pages of `vm_stat`
+- **RAM use**: `100 x (total - available) / total` of the host. macOS: anonymous less purgeable + wired + compressor
+  pages of `vm_stat` (ADR-953)
   (the reading the admission takes for the capacity, `vm.capacity.measured_used_mib`) over the installed RAM, only
   when the newest probe succeeded (`vm.capacity.fresh_used_mib`): the stand-in of `VM_STAT_HOLD_S` for a failed probe
   is an old figure and no measurement, and a reading that cannot be true gives none. Linux: `MemTotal` and
@@ -1096,7 +1098,11 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   Every slot, RAM or place in the queue that becomes free
   (a deletion, a stop, a pool entry dropped, a request leaving) wakes the waiting requests at once; the 2 s poll stays.
   The waiting requests are mirrored in `runner.workvm_wait` (ticket, order, own slot of a stopped VM, since) for the
-  status; the mirror is display only.
+  status; the mirror is display only. Every grant from the queue - a new VM, a pool entry, a stopped VM started again -
+  writes its time to `runner.sync_state` key `workvm_granted` (`records.granted`, best effort), which the doctor's
+  `workvm_queue` reports with `stuck` (`granted_s`) for the runner release's preflight (ADR-953 decision 2). A request
+  that is stuck in the queue is the hub's to move (ADR-953 decision 4): the runner answers the release request of a hub that sends `queue_move` or
+  `capacity_move` (`prompts.release.answers`, §6.7) and reports nothing new.
 - **Reconciliation at start** (task `workvm`, before the first pass, and only after the test runs' reconciliation
   `TestRuns.reconcile`, 13 §12.2; both wait while the volume of the slot homes is away, 13 §6.1, HOT-25): the work VMs of the sessions left over from
   before the restart go on (HOT-42, `runner.workvm adopted workvm_id= state=`): a running VM whose instance runs stays
@@ -1991,7 +1997,9 @@ Until ADR-631 everything of a task stayed on the device of its main session exce
 The hub now also moves a task off a device that works but is short of room while another device has room (03-api.md
 §4.6.2, §4.6.3, §4.6.5). Only while the hub sends `capacity_move` in the device state (it does so behind
 `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged); before that the runner answers
-nothing and sends nothing of this section. The decision is `agent_runner.prompts.release`, reconcile step 62; the
+nothing and sends nothing of this section - except that it answers the release request of a hub that sends
+`queue_move` (every hub from ADR-953 on: it asks only for the move of a task whose work VM start is stuck, decision
+4; nothing else of this section). The decision is `agent_runner.prompts.release`, reconcile step 62; the
 registry of what a move closes is `agent_runner.sessions.moving`.
 
 - **The request.** `release {reason: "device_short", within_s, cut, prompt_event_id?, requested_at}` on a main session
@@ -3875,6 +3883,32 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
 - **Audit**: the outbox item `audit` `vault.telegram` (target the item) with `{operation_id, scope, action, count,
   result}` for every outcome after the item was opened - never a chat, a name, a username, a phone number or a text.
 
+### 12.3f `host.exec` and `host.file`: the owner's laptop bridge (ADR-904 section 4, stage S4a)
+
+`agent_runner.hostbridge`, class `run`. The owner's laptop bridge - a part of the task owner's agent tool on the
+owner's own computer (`agent-platform host on`, 11-agent-access.md section 8.4) - carries the operation out, never this
+device and never a VM. The device decides nothing (rule E-76); the hub decides every use.
+- **Checks**: the formal checks of `operations.checks` (step 1; `host.file` writes with `content` and reads without).
+  No pre-check: whether the task may use the bridge is the hub's decision at the execution.
+- **Execution** (`hostbridge.executors`): `POST /v1/device/host/request` `{operation_id, session_id, attempt,
+  wait_seconds}` - never the parameters, which the bridge reads from the sealed `operation.params` event of the
+  session and verifies as this device's. While the hub answers `pending` (it holds each request up to 20 s) the device
+  asks again with the same body; how long the request lives is the hub's (30 s for the bridge to take it, or the
+  session's `wait_seconds`; 900 s for its answer). `failed` is the operation's failure with the hub's code and sentence;
+  `ok` carries the bridge's sealed answer.
+- **The answer** (`hostbridge.answer`): an envelope in the event format of `04-crypto.md` section 4.3, kind
+  `host.answer`, workgroup scope, the operation's organization, workgroup, task, session and the operation as `ref`.
+  It is used only when its `lh` lies within the verified log, its author is - at `lh` and now - the task owner or an
+  agent of the task owner (`OrgState.acting`), the signature verifies under that key, the ciphertext opens with the
+  workgroup key of its epoch and the body is the result of the type's contract; anything else is `upstream_error`.
+- **Nothing is retried**: a host operation runs at most once (a command run twice may do harm), so a hub that cannot be
+  reached or refuses fails it (`hub_unreachable`, `upstream_error`) without `retryable`; the hub refuses a second
+  attempt of an operation that has a request.
+- **Content**: until package P7 of ADR-538 this runner process sees the parameters and the result in plaintext, as it
+  sees a work VM's jobs; ADR-904 decision 5 therefore admits the bridge only for sessions on an own device of the
+  owner's private organization (the hub refuses every other device). Nothing of the parameters or the result is logged
+  here; the hub audits `host.use` without content.
+
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
 `agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:
@@ -4369,7 +4403,9 @@ back polling, sending and linking until the central executor exists and ship onl
 **Client** (`agent_runner.telegram.client`): only eight Bot API methods - `getMe`, `getUpdates` (long polling; never a
 webhook – the runner has no inbound port; it asks only for the update kinds `message` and `edited_message` - a
 `channel_post` would only be refused, and one that arrives anyway is), `sendMessage` (plain text, or for the mirror
-`parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`), `sendChatAction` (`typing` only, item 4), `setMessageReaction` (the receipt, ADR-706 §12),
+`parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`; a fixed text that
+settles a prompt, a voice message or a file as a reply to it: `reply_parameters` `{"message_id": ...,
+"allow_sending_without_reply": true}`, ADR-706 §6), `sendChatAction` (`typing` only, item 4), `setMessageReaction` (the receipt, ADR-706 §12),
 `setMyCommands` (the command menu, ADR-706 §12),
 `deleteWebhook` (`drop_pending_updates` false: only to remove
 a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835) or a picture or a
@@ -4593,7 +4629,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      hub named a live pairing that is not the row read before, the row is read again first: a registration whose answer
      came meanwhile writes it only then. Each such text is logged once settled (`not_connected`, `not_approved`,
      `first_message`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
-     as its owed text, without that line). A session waiting in its terminal (`prompt_delivering` without a prompt on
+     as its owed text, which logs that line once it went). A session waiting in its terminal (`prompt_delivering` without a prompt on
      its way, KONZEPT E-56: it started without a prompt) → `texts.FIRST_MESSAGE` at once (reason
      `waiting_in_terminal`; `/status` the same): its orchestrator cannot be connected before it runs (§17.1, the hub's
      `not_running`) and only a prompt of the web client makes it run; one whose first prompt is on its way - open in the

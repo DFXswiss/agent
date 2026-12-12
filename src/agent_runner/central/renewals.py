@@ -104,12 +104,12 @@ def hands(context: Any, desired: Mapping[str, Any] | None) -> bool:
     return role.MEASUREMENT in role.functions(desired) and not role.acting(context, desired)
 
 
-def _items(context: Any, desired: Mapping[str, Any] | None, item: renewal.Pending) -> list[dict[str, str]]:
+def _items(context: Any, desired: Mapping[str, Any] | None, item: renewal.Pending) -> list[dict[str, Any]]:
     """The row sealed for every confirmed central executor but this device, at most `COPIES`, by device."""
     identity = context.identity
     own = identity.device.device_id
     found = [executor for device, executor in sorted(role.executors(context, desired).items()) if device != own]
-    items: list[dict[str, str]] = []
+    items: list[dict[str, Any]] = []
     for executor in found[:COPIES]:
         fields = crypto.renewal_fields(
             sender=own,
@@ -125,7 +125,7 @@ def _items(context: Any, desired: Mapping[str, Any] | None, item: renewal.Pendin
             base_record=dict(item.base_record),
             record=dict(item.record),
         )
-        items.append({"device": executor.device, **sealed})
+        items.append({"device": executor.device, "seq": executor.seq, **sealed})
     return items
 
 

@@ -111,7 +111,7 @@ audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time
 browser_session: auth | key_id:code user_id:uuid@ids credential_id:bytes public_key:bytes statement:lines
   created_at:time expires_at:time ended_at:time pairing_id:uuid@agents
 central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
-renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid subscription_id:uuid owner_id:uuid
+renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid owner_id:uuid
   base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time confirmed_by:uuid
   outcome:code
 ceremony: auth | id:uuid kind:code challenge:bytes user_id:uuid@ids invite_id:code@logs hub_value:bytes

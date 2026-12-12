@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-host-request.request.json",
+  "title": "POST /v1/device/host/request request",
+  "description": "Body of POST /v1/device/host/request (03-api.md section 6.1, ADR-904 section 4): one attempt of an accepted host.exec or host.file of a session on the device and the session's wait_seconds - never the parameters, which stay sealed in the operation.params event; the hub decides the use and holds the request for the bridge's answer.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4
+    },
+    "wait_seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 300
+    }
+  },
+  "required": [
+    "operation_id",
+    "session_id",
+    "attempt",
+    "wait_seconds"
+  ],
+  "additionalProperties": false
+}

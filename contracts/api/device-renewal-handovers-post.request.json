@@ -24,6 +24,10 @@
           "device": {
             "$ref": "../common.json#/$defs/uuid"
           },
+          "seq": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "the platform_seq of the executor's certification (device_certify) whose keys the copy is sealed to, from the sender's verified platform log; the hub stores the copy only for the executor's valid certification, one per certification"
+          },
           "sealed": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]+$",
@@ -37,6 +41,7 @@
         },
         "required": [
           "device",
+          "seq",
           "sealed",
           "sig"
         ],

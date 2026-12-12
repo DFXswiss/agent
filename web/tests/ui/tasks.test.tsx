@@ -25,7 +25,6 @@ import { ACCENT } from '../../src/ui/task-tabs/terminal/theme';
 import { MOVE_ACTION } from '../../src/core/sessions/moves';
 import { FROM, moveRow, TO } from '../core/sessions/move-rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
-import derived from '../../../contracts/fixtures/api/workgroup-get.response/valid/derived.json';
 
 afterEach(() => vi.useRealTimers());
 
@@ -103,169 +102,25 @@ describe('composer', () => {
     expect(first!.body).not.toHaveProperty('placement');
   });
 
-  it('prepares a new request after a failure when the device choice changed', async () => {
+  it('offers no device choice and sends no placement, also with devices and an old default (E-78, E-79)', async () => {
     const t = await taskWorld();
     const d1 = '0190f000-0000-7000-8000-0000000000d1';
+    // an old default the hub no longer applies, and devices it could have offered
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
-      devices: [{ device_id: d1, kind: 'platform', online: true, vms: [] }],
-      placement: null,
-      effective_placement: null,
-      default_stale: false,
-    }));
-    let posts = 0;
-    t.client.on('POST /v1/tasks', (body) => {
-      posts += 1;
-      if (posts === 1) throw new HubError('unavailable', 503);
-      return created(t, body);
-    });
-    const router = mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
-    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue('auto'));
-    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Hello' } });
-    fireEvent.click(screen.getByTestId('composer.send'));
-    await waitFor(() => expect(screen.getByTestId('composer.error')).toHaveAttribute('data-code', 'unavailable'));
-    fireEvent.change(screen.getByTestId('home.device'), { target: { value: d1 } });
-    fireEvent.click(screen.getByTestId('composer.send'));
-    await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
-    const [first, second] = t.client.of('POST /v1/tasks') as { body: { task_id: string } }[];
-    expect(first!.body).toMatchObject({ placement: 'automatic' });
-    expect(second!.body).toMatchObject({ placement: { device_id: d1 } });
-    expect(second!.body.task_id).not.toBe(first!.body.task_id);
-    // the shown "Automatic" without a default the hub would apply: named in the one request, nothing follows it
-    await act(() => router.navigate('/'));
-    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue('auto'));
-    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Again' } });
-    fireEvent.click(screen.getByTestId('composer.send'));
-    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(3));
-    await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
-    expect(t.client.of('POST /v1/tasks')[2]!.body).toMatchObject({ placement: 'automatic' });
-    expect(t.client.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
-  });
-
-  it('chooses device and VM, preselects the workgroup default and applies "Automatic" over a default', async () => {
-    const t = await taskWorld();
-    const d1 = '0190f000-0000-7000-8000-0000000000d1';
-    const d2 = '0190f000-0000-7000-8000-0000000000d2';
-    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
-      devices: [
-        {
-          device_id: d1,
-          kind: 'platform',
-          online: true,
-          capacity: {
-            vm_memory_budget_mib: 1,
-            vm_memory_used_mib: 0,
-            vm_slots_total: 1,
-            vm_slots_free: 1,
-            pool_ready: 0,
-            sessions_per_vm: 16,
-          },
-          // the hub's session limit per VM of that capacity
-          session_limit: 16,
-          vms: [{ vm_id: 'vm-1a2b3c4d', state: 'running', sessions: 3 }],
-        },
-        {
-          device_id: d2,
-          kind: 'org',
-          online: false,
-          vms: [{ vm_id: 'vm-5e6f7a8b', state: 'running', sessions: 1 }],
-          name_hint: 'Mac Studio M5 Ultra',
-        },
-      ],
+      devices: [{ device_id: d1, kind: 'platform', online: true, vms: [{ vm_id: 'vm-1a2b3c4d', sessions: 1 }] }],
       placement: { device_id: d1, vm_id: null },
-      effective_placement: { device_id: d1, vm_id: null },
-      default_stale: false,
-    }));
-    t.client.on('POST /v1/tasks', (body) => created(t, body));
-    const puts = () => t.client.calls.filter((call) => call.method === 'PUT');
-    const router = mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
-    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue(d1));
-    const device = screen.getByTestId('home.device');
-    expect(device).toHaveTextContent('Automatic');
-    // a device without a label is named by the hardware name its runner proposed
-    expect(device).toHaveTextContent('Mac Studio M5 Ultra (offline)');
-    expect(device).toHaveTextContent('Device without a name');
-    expect(screen.getByTestId('home.vm')).toHaveValue('any');
-    expect(screen.getByTestId('home.vm')).toHaveTextContent('vm-1a2b3c4d · 3 of 16 sessions');
-    fireEvent.change(device, { target: { value: d2 } });
-    expect(screen.getByTestId('home.vm')).toHaveTextContent('vm-5e6f7a8b · 1 sessions');
-    fireEvent.change(screen.getByTestId('home.vm'), { target: { value: 'vm-5e6f7a8b' } });
-    fireEvent.change(screen.getByTestId('home.vm'), { target: { value: 'any' } });
-    fireEvent.change(screen.getByTestId('home.vm'), { target: { value: 'vm-5e6f7a8b' } });
-    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Hello' } });
-    fireEvent.click(screen.getByTestId('composer.send'));
-    await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
-    expect(t.client.of('POST /v1/tasks')[0]!.body).toMatchObject({
-      placement: { device_id: d2, vm_id: 'vm-5e6f7a8b' },
-    });
-    expect(puts()).toHaveLength(0);
-    await act(() => router.navigate('/'));
-    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue(d1));
-    fireEvent.change(screen.getByTestId('home.device'), { target: { value: 'auto' } });
-    expect(screen.queryByTestId('home.vm')).toBeNull();
-    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Again' } });
-    fireEvent.click(screen.getByTestId('composer.send'));
-    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
-    await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
-    // "Automatic" over the default goes with the request itself: one request, no follow-up (KONZEPT E-58)
-    expect(t.client.of('POST /v1/tasks')[1]!.body).toMatchObject({ placement: 'automatic' });
-    expect(puts()).toHaveLength(0);
-  });
-
-  it('names "Automatic" over a stale stored default, so a default that holds again never pins the task', async () => {
-    const t = await taskWorld();
-    const d1 = '0190f000-0000-7000-8000-0000000000d1';
-    // the stored default's device is no longer a candidate: the hub serves automatic, the composer shows it
-    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
-      devices: [{ device_id: d1, kind: 'platform', online: true, vms: [] }],
-      placement: { device_id: 'gone', vm_id: null },
       effective_placement: null,
       default_stale: true,
     }));
     t.client.on('POST /v1/tasks', (body) => created(t, body));
     const router = mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
-    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue('auto'));
     fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Hello' } });
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
-    expect(t.client.of('POST /v1/tasks')[0]!.body).toMatchObject({ placement: 'automatic' });
-    expect(t.client.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
-  });
-
-  it('preselects the default as the hub applies it, not as stored (KONZEPT E-58)', async () => {
-    const t = await taskWorld();
-    // the shared fixture (the hub tests produce it, the agent tool prints it): the stored VM is gone
-    t.client.on(`GET /v1/workgroups/${t.wg}`, () => derived);
-    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
-    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue(derived.effective_placement.device_id));
-    expect(screen.getByTestId('home.vm')).toHaveValue('any');
-  });
-
-  it('sends no placement for an untouched preselected default, so the hub applies it (ADR-075 addendum 11)', async () => {
-    const t = await taskWorld();
-    const d1 = '0190f000-0000-7000-8000-0000000000d1';
-    // the default's device may be closed for new sessions: named anew the hub refuses it, left out the task waits
-    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({
-      devices: [{ device_id: d1, kind: 'platform', online: true, vms: [] }],
-      placement: { device_id: d1, vm_id: null },
-      effective_placement: { device_id: d1, vm_id: null },
-      default_stale: false,
-    }));
-    t.client.on('POST /v1/tasks', (body) => created(t, body));
-    const router = mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
-    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue(d1));
-    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Hello' } });
-    fireEvent.click(screen.getByTestId('composer.send'));
-    await waitFor(() => expect(router.state.location.pathname).toMatch(/\/t\//));
+    expect(screen.queryByTestId('home.device')).toBeNull();
+    expect(screen.queryByTestId('home.vm')).toBeNull();
     expect(t.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('placement');
-    // the same device picked by the person is a choice of its own and goes with the request
-    await act(() => router.navigate('/'));
-    await waitFor(() => expect(screen.getByTestId('home.device')).toHaveValue(d1));
-    fireEvent.change(screen.getByTestId('home.device'), { target: { value: 'auto' } });
-    fireEvent.change(screen.getByTestId('home.device'), { target: { value: d1 } });
-    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Again' } });
-    fireEvent.click(screen.getByTestId('composer.send'));
-    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
-    expect(t.client.of('POST /v1/tasks')[1]!.body).toMatchObject({ placement: { device_id: d1 } });
+    expect(t.client.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
   });
 
   it('prepares a new request when the prompt changed, shows the countdown while sending, says Offline offline', async () => {
@@ -1050,13 +905,9 @@ describe('task page', () => {
       state: 'scheduling',
       state_reason: 'device_failed',
       placement,
-      waiting_action: 'automatic',
     }) as TaskRow;
     putTasks(t.store, [row]);
     const put = `PUT /v1/tasks/${row.task_id}/placement`;
-    // the hub's answer: the task chooses automatically, so it offers no step any more
-    const { waiting_action: _step, ...released } = row;
-    t.client.on(put, () => ({ task: { ...released, placement: null } }));
     // an older hub sends neither field: nothing is shown
     putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
@@ -1068,10 +919,9 @@ describe('task page', () => {
     expect(notice).toHaveAttribute('role', 'status');
     expect(notice).toHaveTextContent('Interrupted – the device has been unreachable since');
     expect(notice).toHaveTextContent('continues once the device is back or another suitable device');
-    // pinned to the failed device: the way out is the automatic choice (ADR-087 section 3, E-05)
-    fireEvent.click(within(notice).getByTestId('countdown.choose-automatic'));
-    await waitFor(() => expect(screen.queryByTestId('countdown.choose-automatic')).toBeNull());
-    expect(t.client.of(put)[0]!.body).toEqual({ device_id: null, vm_id: null });
+    // no task is tied to a chosen device (rule E-78): the box offers no action and nothing is sent
+    expect(within(notice).queryByTestId('countdown.choose-automatic')).toBeNull();
+    expect(t.client.of(put)).toHaveLength(0);
     // the hub moved the task: the successor continues the lost session
     act(() =>
       putSession(

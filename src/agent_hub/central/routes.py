@@ -65,6 +65,7 @@ class HandoverItem(Closed):
     """One central executor's copy of a handed-over renewal (04-crypto.md section 4.15b)."""
 
     device: Id
+    seq: Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]
     sealed: Annotated[StrictStr, Field(pattern=SEALED_PATTERN, min_length=SEALED_MIN, max_length=SEALED_MAX)]
     sig: Annotated[StrictStr, Field(pattern=SIG_PATTERN)]
 
@@ -140,11 +141,16 @@ async def post_handover(context: Context, principal: ActiveDevice, body: Handove
 
 @router.post("/v1/device/renewal-handovers/confirm", auth="device", right="device")
 async def post_confirm(context: Context, principal: ActiveDevice, body: ConfirmRequest) -> dict[str, Any]:
-    executor, now = device_id(principal), context.clock()
+    executor, now, root = device_id(principal), context.clock(), context.config.platform_root_key
     sender = await _run(
         context,
         lambda connection: renewals.confirm(
-            connection, executor=executor, handover=UUID(body.handover_id), outcome=body.outcome, now=now
+            connection,
+            executor=executor,
+            root_key=root,
+            handover=UUID(body.handover_id),
+            outcome=body.outcome,
+            now=now,
         ),
     )
     hint(sender, "reconcile")
