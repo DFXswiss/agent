@@ -4,11 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { actionErrorCode } from '../../../src/core/org/batch';
 import type { SessionRow, TaskRow } from '../../../src/core/store/slices/tasks';
 import {
-  AUTOMATIC_PLACEMENT,
   loadWorkgroupDevices,
   placementBody,
   placementOf,
-  samePlacement,
   sessionVm,
   setTaskPlacement,
   setWorkgroupPlacement,
@@ -64,7 +62,9 @@ describe('the devices of a workgroup', () => {
       default_stale: true,
     }));
     const found = await loadWorkgroupDevices(t.context, t.wg);
-    // the hub's effective default, never the stored one (KONZEPT E-58)
+    // the hub's `default_stale`, never derived from the stored default (KONZEPT E-58)
+    expect(found.stale).toBe(true);
+    // the hub's `effective_placement` as served (KONZEPT E-58)
     expect(found.effective).toEqual({ device_id: 'd1', vm_id: null });
     expect(found.devices).toEqual([
       {
@@ -95,25 +95,19 @@ describe('the devices of a workgroup', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [], vm_per_task: true }));
     expect((await loadWorkgroupDevices(t.context, t.wg)).vmPerTask).toBe(true);
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [] }));
-    // without a well-formed `effective_placement`: automatic
-    expect((await loadWorkgroupDevices(t.context, t.wg)).effective).toBeNull();
-    // the shared fixture (the hub tests produce it, the agent tool prints it): a default whose VM is gone
+    // without `default_stale`: nothing stored that is not applied
+    expect((await loadWorkgroupDevices(t.context, t.wg)).stale).toBe(false);
+    // the shared fixture (the hub tests produce it, the agent tool prints it): a stored default, never applied
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => derived);
-    expect((await loadWorkgroupDevices(t.context, t.wg)).effective).toEqual(derived.effective_placement);
+    expect((await loadWorkgroupDevices(t.context, t.wg)).stale).toBe(derived.default_stale);
+    expect((await loadWorkgroupDevices(t.context, t.wg)).effective).toBe(derived.effective_placement);
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: 'x' }));
     expect(await refusal(loadWorkgroupDevices(t.context, t.wg))).toBe('unavailable');
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => null);
     expect(await refusal(loadWorkgroupDevices(t.context, t.wg))).toBe('unavailable');
   });
 
-  it('compares placements', () => {
-    expect(samePlacement(null, null)).toBe(true);
-    expect(samePlacement(AUTOMATIC_PLACEMENT, AUTOMATIC_PLACEMENT)).toBe(true);
-    expect(samePlacement(AUTOMATIC_PLACEMENT, null)).toBe(false);
-    expect(samePlacement({ device_id: 'd1', vm_id: null }, AUTOMATIC_PLACEMENT)).toBe(false);
-    expect(samePlacement({ device_id: 'd1', vm_id: null }, null)).toBe(false);
-    expect(samePlacement({ device_id: 'd1', vm_id: null }, { device_id: 'd1', vm_id: 'vm-aaaaaaaa' })).toBe(false);
-    expect(samePlacement({ device_id: 'd1', vm_id: 'vm-a' }, { device_id: 'd1', vm_id: 'vm-a' })).toBe(true);
+  it('reads and writes placements', () => {
     expect(placementOf({ device_id: 'd1' })).toEqual({ device_id: 'd1', vm_id: null });
     expect(placementOf({ device_id: 1 })).toBeNull();
     expect(placementBody(null)).toEqual({ device_id: null, vm_id: null });
@@ -122,25 +116,21 @@ describe('the devices of a workgroup', () => {
 });
 
 describe('the placement routes', () => {
-  it('stores the workgroup default and refuses malformed answers', async () => {
+  it('sends no workgroup device, only clears one, and refuses malformed answers', async () => {
     const t = await taskWorld();
     const route = `PUT /v1/workgroups/${t.wg}/placement`;
-    t.client.on(route, (body) => ({
-      placement: (body as { device_id: string | null }).device_id === null ? null : body,
-    }));
-    expect(await setWorkgroupPlacement(t.context, t.wg, { device_id: 'd1', vm_id: null })).toEqual({
-      device_id: 'd1',
-      vm_id: null,
-    });
-    expect(t.client.of(route)[0]!.body).toEqual({ device_id: 'd1', vm_id: null });
-    expect(await setWorkgroupPlacement(t.context, t.wg, null)).toBeNull();
+    t.client.on(route, () => ({ placement: null }));
+    expect(await setWorkgroupPlacement(t.context, t.wg)).toBeNull();
+    expect(t.client.of(route)[0]!.body).toEqual({ device_id: null, vm_id: null });
     // ADR-112: the test workgroup's "a VM of its own per task" goes along only when given
-    expect(await setWorkgroupPlacement(t.context, t.wg, null, true)).toBeNull();
-    expect(t.client.of(route)[2]!.body).toEqual({ device_id: null, vm_id: null, vm_per_task: true });
+    expect(await setWorkgroupPlacement(t.context, t.wg, true)).toBeNull();
+    expect(t.client.of(route)[1]!.body).toEqual({ device_id: null, vm_id: null, vm_per_task: true });
+    t.client.on(route, () => ({ placement: { device_id: 'd1', vm_id: 'vm-a' } }));
+    expect(await setWorkgroupPlacement(t.context, t.wg)).toEqual({ device_id: 'd1', vm_id: 'vm-a' });
     t.client.on(route, () => ({}));
-    expect(await refusal(setWorkgroupPlacement(t.context, t.wg, null))).toBe('unavailable');
+    expect(await refusal(setWorkgroupPlacement(t.context, t.wg))).toBe('unavailable');
     t.client.on(route, () => null);
-    expect(await refusal(setWorkgroupPlacement(t.context, t.wg, null))).toBe('unavailable');
+    expect(await refusal(setWorkgroupPlacement(t.context, t.wg))).toBe('unavailable');
   });
 
   it('changes the choice of a task and stores the answered row', async () => {

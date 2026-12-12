@@ -80,10 +80,9 @@ operator and reason - to change the reason, resume and pause again). Each change
 
 **What changes.** The scheduler reads the switch on every placement (every hub, also after a restart) and counts the
 device exactly as an offline device: no new task, no follow-up after a stop, no next attempt after a refusal, no
-waiting session re-placed onto it, no move of a failed device's tasks onto it. A task whose chosen device (its own, or
-the workgroup default) is the closed device waits with `placement_offline`, as for a chosen device that is offline,
-until the device is opened or a person chooses "Automatic"; choosing the closed device anew is refused
-(`placement_invalid`). When every device of a workgroup is closed, its new tasks wait with `device_offline`, as when
+waiting session re-placed onto it, no move of a failed device's tasks onto it. A task whose chosen device is the closed device goes to
+another device (a chosen device is a preference, changed by rule E-78 point 6, pull request #960); a workgroup default is
+never applied; choosing the closed device anew is refused (`placement_invalid`). When every device of a workgroup is closed, its new tasks wait with `device_offline`, as when
 every device is offline.
 
 **What does not change.** Sessions that run there go on, take prompts and resume on their own VM; a new subagent starts

@@ -760,8 +760,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   opens the model settings (§8.2); `credit_empty` says that DFX sets the balance and offers "Continue";
   `session_failed`, `guest_error`, `device_unreachable`, `no_capacity` offer "Try again" (a follow-up prompt starts a
   new main session); `device_failed` ("Interrupted – the computer failed" / "Unterbrochen – der Rechner ist
-  ausgefallen", `blocked`, ADR-087) offers "Choose a computer automatically" (`PUT /v1/tasks/{task}/placement` with
-  nulls) only for a task pinned to the failed computer, otherwise nothing (the task moves by itself); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
+  ausgefallen", `blocked`, ADR-087) offers nothing: the task moves by itself, also one pinned to the failed computer (rule E-78
+  point 6); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
@@ -835,15 +835,9 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   (e.g. "Summarize the current state of …"), "GitHub pull request: …" (if GitHub is not connected the chip first
   offers "Connect GitHub", §8.1), "Explain this repository: …", "Write a short plan for …".
 - Free-text prompt field (multi-line; send with button; `Ctrl/⌘+Enter` on desktop).
-- **Device choice** (ADR-075 §6): a compact selector "Device: Automatic" listing the devices assigned to the chosen
-  workgroup and, per device, "Any VM" and its live VMs with their sessions ("vm-1a2b3c4d · 3 of 16 sessions");
-  preselected with the workgroup's default as the hub applies it (`effective_placement` of `GET /v1/workgroups/{wg}`;
-  the client never checks a stored default itself, KONZEPT E-58). A device the person chose goes into
-  `POST /v1/tasks` as `placement`; "Automatic" as `placement: "automatic"`, so a workgroup default does not apply (one
-  request). A preselected default device the person left untouched sends no `placement`: the hub applies its default
-  itself, also one on a device closed for new sessions since, which waits as offline (ADR-075 addendum 11) instead of
-  the `409 placement_invalid` of a new choice. The stored default device picked explicitly goes into `placement` and
-  is kept as well: on a closed device the task waits as offline instead of the `409`.
+- **No device choice** (rules E-78 and E-79, ADR-075 §6 as changed): a customer orders compute, never a device. The
+  composer shows no device or VM and sends no `placement`; the platform chooses. Only a platform operator places a
+  single task by hand, with the agent tool.
 - **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
@@ -904,10 +898,10 @@ workgroup uploads nothing again and re-sends the identical prompt.
   – the task starts as soon as it is back"), `no_device` ("No execution device is assigned to this workgroup" with
   the button "Assign a device" for admins, which assigns the first candidate as in §4.3 step 1, else "An admin of the
   organization can assign one"), `platform_access_required` ("This organization has no execution device yet – DFX
-  has been notified"). A chosen device that is busy or offline says so with its name. **Interrupted**
+  has been notified"). A task that still waits for a device chosen before rule E-78 (`placement_full`, `placement_offline`, no longer given) says so with its name. **Interrupted**
   (category `interrupted`, ADR-087) – `device_failed` ("Interrupted: the device failed – the task continues once the
-  device is back or another suitable device can take it over"); "Choose automatically" only while the task is
-  pinned to the failed device.
+  device is back or another suitable device can take it over"); no action: it moves by itself, also when a
+  device was chosen for it (rule E-78 point 6).
 - The task header and the sessions tab name device and VM of the running session ("on <device> · vm-…").
 - `working` reached: panel collapses into a one-line summary "Ready in 4.2 s" (kept in the chat timeline).
 - `failed`: error from the catalog (`state_reason`) and "Retry" (sends the same prompt as a follow-up, §5.2).
@@ -1224,7 +1218,7 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 
 | Field | Shown (en / de) |
 |---|---|
-| `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
+| `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", without an action (rule E-78 point 6: it moves by itself, also when pinned to the failed device) |
 | `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
 | `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
 
@@ -2132,16 +2126,16 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   workgroups created later. To run them it receives the keys of every workgroup: whoever controls the device can read
   their tasks, chats and whiteboards and the access data of their members. To keep a workgroup off the device, assign
   it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch; not for a platform device that joined by itself, which would join again: for it "Unpair" alone, ADR-471).
-- **Default device of a workgroup** (`PUT /v1/workgroups/{wg}/placement`, writers): "Automatic" or a device and
-  optionally a VM; shown in the workgroup list as the hub's `effective_placement` (a default whose device is no
-  longer a candidate reads "Automatic", one whose VM is gone the device alone).
+- **Where the tasks of a workgroup run** (`PUT /v1/workgroups/{wg}/placement`, writers): always "Automatic" (rule
+  E-78: a workgroup has no default device); the dialog offers only the test workgroup's "a VM of its own per task"
+  (ADR-112), and saving sends no device, which clears a default stored before.
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
 - Rename (admin, `device.profile`).
 - **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
   host name). Wherever a hub list names the device – this list (the one card of a device, ADR-760; the monitoring pages name
-  no device), the "Device" choice of the composer and the default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  no device) – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known. An admin's client writes the proposal once as the label of every device without one
   when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person

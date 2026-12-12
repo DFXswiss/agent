@@ -44,11 +44,11 @@ accepted again and the task stays; a `busy` to a cut sets `move_after_turn`, so 
 the next request of the session replaces. Every request, answer, cut and clearing is kept for good as a row of
 `hub.session_release` [AO] with the mark as it is after the change (`prompts.release_history`).
 
-**What keeps a task on its device** (sections 2 and 5, as far as the hub knows it): `bound_to_device` (pinned, a
-dedicated Mac, the main orchestrator's session) and `busy` (a subagent's turn runs, a child of the task on another
-device works, has a running job or a routed instruction not yet accepted - `remote_child_busy` -, an operation is
-`accepted` or `executing`, a mark is open). The device checks the rest when it decides (05-runner.md, ADR-631
-section 3 step 2).
+**What keeps a task on its device** (sections 2 and 5, as far as the hub knows it): `bound_to_device` (a
+dedicated Mac, the main orchestrator's session; a device chosen by hand no longer binds, rule E-78) and `busy` (a
+subagent's turn runs, a child of the task on another device works, has a running job or a routed instruction not
+yet accepted - `remote_child_busy` -, an operation is `accepted` or `executing`, a mark is open). The device checks
+the rest when it decides (05-runner.md, ADR-631 section 3 step 2).
 
 **The hub's pre-filter of a cut** (`cut_prompt`, section 6 step 2). It is not the guarantee of the bound: an operation
 is registered by a direct call while the transition to `working` reaches the hub through the device's outbox, so an
@@ -83,7 +83,6 @@ from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import SessionReleaseBody
 from agent_hub.profiles.model import CLASSES
-from agent_hub.scheduler import load
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
@@ -367,11 +366,10 @@ def overdue(connection: Connection, now: datetime) -> list[UUID]:
 
 
 def bound_to_device(connection: Connection, task_id: UUID | str, session_id: UUID | str) -> str | None:
-    """Why the task stays on its device whatever happens (section 5), None when it may move: `pinned` (ADR-075 section
-    6), `mac` (a dedicated Mac: a succeeded `mac.request` without a later succeeded `mac.release`, ADR-325) or
-    `orchestrator` (the hosted orchestrator's task, or a session with a main orchestrator that is not revoked)."""
-    if load.task_pin(connection, task_id) is not None:
-        return "pinned"
+    """Why the task stays on its device whatever happens (section 5), None when it may move: `mac` (a dedicated Mac: a
+    succeeded `mac.request` without a later succeeded `mac.release`, ADR-325) or `orchestrator` (the hosted
+    orchestrator's task, or a session with a main orchestrator that is not revoked). A device chosen for the task by
+    hand binds nothing (rule E-78 point 6: no work hangs on a device); both bonds left are open deviations of E-78."""
     row = cast(
         tuple[bool, bool],
         connection.execute(

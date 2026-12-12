@@ -150,7 +150,7 @@ what stays bound to its device is section 5:
 - no operation of the task is `accepted` or `executing` (a `test.run`, a `subagent.request`, a `human.question`,
   ...); no work VM job or tool call of the task runs - only the device knows this and checks it when it decides
   (section 3);
-- it is not pinned (ADR-075 section 6), holds no dedicated Mac (ADR-325), and its main session is not the main
+- it holds no dedicated Mac (ADR-325) - a device chosen by hand no longer binds (changed by rule E-78 point 6, pull request #960: a chosen device is a preference, never a bond) -, and its main session is not the main
   orchestrator's (the exclusions of `suspend_idle`, `agent_runner/prompts/deliver.py:761`);
 - the runner does not hold a continuation of the session: a credit or model pause, or a due turn retry, keeps a
   suspended main session to be continued by the runner (`kept_parents`, `agent_runner/subagents/turns.py:90`,
@@ -282,7 +282,7 @@ still wait while another device has room. Each case names why; nothing else wait
   between turns after that;
 - **a task with a dedicated Mac:** the box is in the stock of that device and is steered by its runner (ADR-325); the
   task moves after `mac.release`;
-- **a pinned task:** a person bound it to that device (ADR-075 section 6);
+- *(a pinned task: removed (changed by rule E-78 point 6, pull request #960: a chosen device is a preference, never a bond))*
 - **a task of an organization with its own devices** when none of them has room: its tasks run only on its own devices
   (the scheduler's candidates);
 - **a turn that had an effect outside the platform** (section 6): cutting it could do that effect twice; it runs to its

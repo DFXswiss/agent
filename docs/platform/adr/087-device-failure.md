@@ -61,7 +61,8 @@ ADR-083 (ordered prompt queue) and ADR-049 (the hub's next attempt after a refus
   (scheduling category **`interrupted`**, `contracts/enums/task-states.json`); an interrupted session never counts as
   `working`. Attention (ADR-076): `blocked/device_failed`, a workgroup-wide reason (one notification per owner,
   workgroup and reason - a failed device with many tasks sends one). The web offers the next steps that exist
-  (assign a device, choose "Automatic"), E-05.
+  (assign a device, choose "Automatic"), E-05 (changed by rule E-78 point 6, pull request #960: a `device_failed`
+  task offers no step, it moves by itself).
 - **Back in time.** When the device is online again before the task moved, the sweep clears `interrupted_at` (audit
   `session.interruption_ended`) and the task derives as before: the session simply goes on there.
 
@@ -70,11 +71,13 @@ For every task whose newest main session is live on a failed device (interrupted
 
 1. **Candidates** are the scheduler's for a new session of the task (ADR-075: devices assigned to the workgroup,
    never a device a central certificate names (ADR-538 step P1), online - a device a platform operator closed for new sessions counts as offline, ADR-075 addendum 11 -, keys, the
-   owner's credential key, credit, the task's chosen device and VM - the pin is applied first)
+   owner's credential key, credit, the task's chosen device and VM - the pin is applied first; changed by rule E-78
+   point 6, pull request #960: the chosen device is only a preference among them, and none when it is the failed one)
    **without the failed device**. When the failed device belongs to an organization (`device.kind = 'org'`), only
    other devices of **that organization** qualify: a session on own hardware moves only to the organization's further
    own devices, never to DFX devices. A session on a DFX device moves to any candidate. A task pinned to the failed
-   device has no candidate: it waits for that device (choosing "Automatic" moves it at the next sweep). The rule binds
+   device moves as well (changed by rule [E-78](../KONZEPT.md#e-78) point 6, pull request #960: a chosen device is a
+   preference, and when the work fails there the hub gives it to another device; before, such a task waited). The rule binds
    the hub's own move; a later follow-up is placed by the scheduler as any new session.
 2. `choose` of ADR-075 decides. **No placement** (only one device, others full or offline): nothing changes; the task
    stays `scheduling/device_failed` (active session) or `idle` (idle session: a follow-up waits for the device as
@@ -164,7 +167,8 @@ For every task whose newest main session is live on a failed device (interrupted
   scheduling reason `device_failed` with category `interrupted`, attention reason `device_failed`, operation error code
   `device_failed`. Device state: `failover_seconds` and `failovers`. Migration `0031_device_failure`.
 - Web and `agent-platform task show` show the interruption and the continuation. No new action: the move needs none,
-  and "Automatic" placement and device assignment (ADR-075) are the existing ways out.
+  and "Automatic" placement and device assignment (ADR-075) are the existing ways out (changed by rule E-78 point 6,
+  pull request #960: a `device_failed` task offers no step, it moves by itself).
 
 ## Consequences
 - **One execution device (today):** a device away beyond the deadline shows "interrupted - device failed" on every
