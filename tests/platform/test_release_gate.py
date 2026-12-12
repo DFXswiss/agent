@@ -79,6 +79,12 @@ if path == "repos/DFXswiss/agent/pulls?state=open&base=main&head=DFXswiss:stagin
         )
         if release or state.get("unfiltered_pulls"):
             print(json.dumps(pull))
+elif path.startswith("repos/DFXswiss/agent/pulls/") and path.rsplit("/", 1)[1].isdigit():
+    found = [pull for pull in state["pulls"] if str(pull.get("number")) == path.rsplit("/", 1)[1]]
+    if not found:
+        sys.stderr.write("gh: Not Found (HTTP 404)\n")
+        sys.exit(1)
+    print(json.dumps(found[0]))
 elif "/actions/workflows/" in path:
     name, _, query = path.split("/actions/workflows/", 1)[1].partition("/runs?")
     params = dict(item.split("=", 1) for item in query.split("&"))
@@ -200,13 +206,20 @@ def run_release_gate(
     unfiltered_pulls: bool = False,
     event: str = "pull_request",
     ref: str = "refs/pull/7/merge",
-    ok: bool = True,
+    event_pr: str = "7",
+    event_head: str = HEAD,
+    ok: bool | None = None,
     output: list[str] | None = None,
     calls: list[list[str]] | None = None,
     script: str | None = None,
 ) -> list[dict[str, str]]:
     """The statuses the gate posts, in order (`path`, `state`, `context`, `description`, `target_url`); `recorders`
-    None leaves A38_RELEASE_RECORDERS unset; `comments` as a list are those of pull request 7."""
+    None leaves A38_RELEASE_RECORDERS unset; `comments` as a list are those of pull request 7; `event_pr` and
+    `event_head` are the event's pull request and head (only a `pull_request` event has them).
+
+    The exit code is checked on every run: `ok` None expects the job to end green exactly when every head it posted
+    ends `success` and it judged something or the event is no `pull_request` (a judged pull request that did not pass,
+    and a `pull_request` run that judged nothing, end red); `ok` True or False overrides that."""
     default_runs, default_jobs = green_runs()
     (tmp_path / "gate.py").write_text(committed_script() if script is None else script, encoding="utf-8")
     bin_dir = tmp_path / "bin"
@@ -235,6 +248,8 @@ def run_release_gate(
         "REPO": REPO,
         "EVENT": event,
         "REF": ref,
+        "EVENT_PR": event_pr if event == "pull_request" else "",
+        "EVENT_HEAD": event_head if event == "pull_request" else "",
         "RUN_URL": "https://github.com/DFXswiss/agent/actions/runs/1",
     }
     if recorders is not None:
@@ -242,12 +257,15 @@ def run_release_gate(
     done = subprocess.run(
         [sys.executable, "-I", str(tmp_path / "gate.py")], env=env, capture_output=True, text=True, check=False
     )
-    assert (done.returncode == 0) is ok, done.stdout + done.stderr
+    statuses = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    finals = {status["path"]: status["state"] for status in statuses}
+    green = all(state == "success" for state in finals.values()) and (bool(finals) or event != "pull_request")
+    assert (done.returncode == 0) is (green if ok is None else ok), done.stdout + done.stderr
     if output is not None:
         output.append(done.stdout + done.stderr)
     if calls is not None and call_log.exists():
         calls.extend(json.loads(line) for line in call_log.read_text().splitlines())
-    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return statuses
 
 
 def final(statuses: list[dict[str, str]], head: str = HEAD) -> str:
@@ -290,9 +308,10 @@ def test_a_dispatch_outside_main_is_refused_and_posts_nothing(tmp_path: Path, re
     assert "a dispatch runs only on refs/heads/main" in output[0]
 
 
-def test_no_open_release_pull_request_posts_nothing(tmp_path: Path) -> None:
+@pytest.mark.parametrize("event", ["issue_comment", "workflow_run"])
+def test_no_open_release_pull_request_posts_nothing_and_ends_green(tmp_path: Path, event: str) -> None:
     output: list[str] = []
-    assert run_release_gate(tmp_path, pulls=[], output=output) == []
+    assert run_release_gate(tmp_path, pulls=[], event=event, ok=True, output=output) == []
     assert "no open release pull request staging -> main; nothing posted" in output[0]
 
 
@@ -306,10 +325,15 @@ def test_no_open_release_pull_request_posts_nothing(tmp_path: Path) -> None:
     ],
 )
 def test_a_pull_request_that_is_not_open_into_main_gets_no_status(tmp_path: Path, pull: dict[str, Any]) -> None:
-    """Also when the API ignored the query's filter, the script keeps only open pull requests into main."""
-    assert run_release_gate(tmp_path, pulls=[pull], unfiltered_pulls=True) == []
+    """Also when the API ignored the query's filter, the lookup keeps only open pull requests into main and ends green;
+    the `pull_request` run of such a pull request judged nothing and ends red."""
+    assert run_release_gate(tmp_path, pulls=[pull], unfiltered_pulls=True, event="issue_comment", ok=True) == []
+    output: list[str] = []
+    assert run_release_gate(tmp_path / "pr", pulls=[pull], ok=False, output=output) == []
+    assert "pull request 7 is not open into main; nothing posted" in output[0]
 
 
+@pytest.mark.parametrize("event", ["pull_request", "issue_comment"])
 @pytest.mark.parametrize(
     "head",
     [
@@ -319,22 +343,61 @@ def test_a_pull_request_that_is_not_open_into_main_gets_no_status(tmp_path: Path
         {"sha": HEAD, "ref": "staging", "repo": None},
     ],
 )
-def test_a_pull_request_into_main_that_is_no_release_pull_request_fails(tmp_path: Path, head: dict[str, Any]) -> None:
-    """When the API ignored the head filter, the script still fails a pull request into main that is not staging of
-    this repository."""
+def test_a_pull_request_into_main_that_is_no_release_pull_request_fails(
+    tmp_path: Path, head: dict[str, Any], event: str
+) -> None:
+    """The event's own pull request, or a lookup whose head filter the API ignored: a pull request into main that is
+    not staging of this repository fails, and the job ends red."""
     output: list[str] = []
-    statuses = run_release_gate(tmp_path, pulls=[release_pull(head=head)], unfiltered_pulls=True, output=output)
+    pulls = [release_pull(head=head)]
+    statuses = run_release_gate(tmp_path, pulls=pulls, unfiltered_pulls=True, event=event, ok=False, output=output)
     assert final(statuses) == "failure"
     assert "the head is not staging of this repository" in output[0]
 
 
-def test_every_open_release_pull_request_is_judged_on_its_own(tmp_path: Path) -> None:
+def _two_release_pulls() -> dict[str, Any]:
     runs, jobs = green_runs(HEAD, OTHER)
     pulls = [release_pull(), release_pull(number=8, head={"sha": OTHER, "ref": "staging", "repo": {"full_name": REPO}})]
-    comments = {"7": passing_records(), "8": passing_records(OTHER)[:1]}
-    statuses = run_release_gate(tmp_path, pulls=pulls, runs=runs, jobs=jobs, comments=comments)
-    assert final(statuses, HEAD) == "success"
-    assert final(statuses, OTHER) == "failure"
+    comments = {"7": passing_records()[:1], "8": passing_records(OTHER)}
+    return {"pulls": pulls, "runs": runs, "jobs": jobs, "comments": comments}
+
+
+def test_every_open_release_pull_request_is_judged_on_its_own(tmp_path: Path) -> None:
+    statuses = run_release_gate(tmp_path, event="issue_comment", ok=False, **_two_release_pulls())
+    assert final(statuses, HEAD) == "failure"
+    assert final(statuses, OTHER) == "success"
+
+
+def test_a_pull_request_run_judges_exactly_its_own_pull_request(tmp_path: Path) -> None:
+    """The required run judges the pull request and head of its event, not every release pull request: pull request
+    7 fails, but the run of pull request 8 posts only on 8's head and ends green."""
+    statuses = run_release_gate(tmp_path, event_pr="8", event_head=OTHER, ok=True, **_two_release_pulls())
+    assert final(statuses, OTHER) == "success"
+    assert final(statuses, HEAD) == "missing"
+
+
+def test_a_pull_request_run_whose_head_moved_ends_red_without_a_status(tmp_path: Path) -> None:
+    """The event names an older head than the pull request has now: the run judges nothing and ends red; the newer
+    head's own run judges it."""
+    output: list[str] = []
+    assert run_release_gate(tmp_path, event_head=OLDER, ok=False, output=output) == []
+    assert f"pull request 7 moved from {OLDER} to {HEAD}; the newer run judges" in output[0]
+
+
+@pytest.mark.parametrize(("event_pr", "event_head"), [("", HEAD), ("x", HEAD), ("7", ""), ("7", HEAD[:12])])
+def test_a_pull_request_run_without_its_pull_request_and_head_ends_red(
+    tmp_path: Path, event_pr: str, event_head: str
+) -> None:
+    assert run_release_gate(tmp_path, event_pr=event_pr, event_head=event_head, ok=False) == []
+
+
+@pytest.mark.parametrize("event", ["pull_request", "issue_comment", "workflow_run", "workflow_dispatch"])
+def test_a_judgement_that_did_not_pass_ends_red(tmp_path: Path, event: str) -> None:
+    """Exit 1 whenever a judged pull request has reasons: the run main's ruleset requires is red, not only the
+    status."""
+    ref = "refs/heads/main" if event == "workflow_dispatch" else "refs/pull/7/merge"
+    statuses = run_release_gate(tmp_path, comments=[], event=event, ref=ref, ok=False)
+    assert final(statuses) == "failure"
 
 
 # --- the suites -----------------------------------------------------------------------------------------------------
@@ -540,31 +603,67 @@ def test_no_file_on_any_branch_is_read_for_the_recorders(tmp_path: Path) -> None
     assert env["RECORDERS"] == "${{ vars.A38_RELEASE_RECORDERS }}"
 
 
-@pytest.mark.parametrize("taint", ["edited", "app"])
-def test_an_edited_or_app_record_makes_its_kind_fail(tmp_path: Path, taint: str) -> None:
-    """A correction is a new comment: a listed recorder's record of the head that was edited or posted through an App
-    makes its kind fail, so an edited newer `fail` never lets an older `pass` count."""
-    changes: dict[str, Any] = {"updated": EDITED_AT} if taint == "edited" else {"app": {"id": 1, "slug": "some-app"}}
-    reason = "edited record" if taint == "edited" else "record posted through an App"
-    edited_pass = comment(record_body("release-review"), ident=101, **changes)
+TAINTS: dict[str, dict[str, Any]] = {"edited": {"updated": EDITED_AT}, "app": {"app": {"id": 1, "slug": "some-app"}}}
+TAINT_REASONS = {"edited": "edited record", "app": "record posted through an App"}
+
+
+@pytest.mark.parametrize("taint", sorted(TAINTS))
+def test_an_edited_or_app_record_taints_both_kinds(tmp_path: Path, taint: str) -> None:
+    """A correction is a new comment: a listed recorder's comment that was edited or posted through an App taints the
+    records before it, of both kinds, so an edited newer `fail` never lets an older `pass` count."""
+    edited_fail = comment(record_body("release-review", result="fail"), ident=200, **TAINTS[taint])
     output: list[str] = []
-    comments = [edited_pass, comment(record_body("cloudflare-security-review"), ident=102)]
-    assert final(run_release_gate(tmp_path, comments=comments, output=output)) == "failure"
-    assert f"the release-review: {reason} - post a new record comment (comment 101)" in output[0]
-    # an edited newer `fail` after an older `pass`
-    edited_fail = comment(record_body("release-review", result="fail"), ident=200, **changes)
-    assert final(run_release_gate(tmp_path / "fail", comments=[*passing_records(), edited_fail])) == "failure"
-    # also an edited `pass` before a new `pass`: the kind does not pass until the edited one is deleted
-    later = comment(record_body("release-review"), ident=300)
-    assert final(run_release_gate(tmp_path / "later", comments=[edited_pass, *passing_records()[1:], later])) == (
-        "failure"
+    statuses = run_release_gate(tmp_path, comments=[*passing_records(), edited_fail], output=output)
+    assert final(statuses) == "failure"
+    for kind in ("release-review", "cloudflare-security-review"):
+        assert f"the {kind}: {TAINT_REASONS[taint]} - post a new record comment (comment 200)" in output[0]
+
+
+@pytest.mark.parametrize("taint", sorted(TAINTS))
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Release record withdrawn.",  # the marker edited out of a newer `fail`
+        record_body("release-review", result="fail").replace(" -->", "-->"),  # the marker broken
+        record_body("release-review", head=OLDER, result="fail"),  # another head
+        "Looks good.",  # any comment of a recorder
+    ],
+)
+def test_any_tainted_comment_of_a_recorder_blocks_both_kinds(tmp_path: Path, taint: str, body: str) -> None:
+    """The API does not show the body before an edit: an edited or App-posted comment of a listed recorder blocks both
+    kinds whatever it holds now, also when the edit removed or broke the marker of a newer `fail`."""
+    tainted = comment(body, ident=200, **TAINTS[taint])
+    assert final(run_release_gate(tmp_path, comments=[*passing_records(), tainted])) == "failure"
+
+
+@pytest.mark.parametrize("taint", sorted(TAINTS))
+def test_a_newer_clean_record_clears_its_kind(tmp_path: Path, taint: str) -> None:
+    """`post a new record comment` works: a newer clean, counting record of a kind after the tainted comment clears that
+    kind; a kind without one stays failed with the same message."""
+    tainted = comment("Looks good.", ident=200, **TAINTS[taint])
+    renewed = comment(record_body("release-review"), ident=300)
+    output: list[str] = []
+    statuses = run_release_gate(tmp_path, comments=[*passing_records(), tainted, renewed], output=output)
+    assert final(statuses) == "failure"
+    assert "the release-review:" not in output[0]
+    assert (
+        f"the cloudflare-security-review: {TAINT_REASONS[taint]} - post a new record comment (comment 200)"
+        in (output[0])
     )
+    both = [*passing_records(), tainted, renewed, comment(record_body("cloudflare-security-review"), ident=301)]
+    assert final(run_release_gate(tmp_path / "both", comments=both)) == "success"
+    # a newer record that does not count (an unlisted poster, a reader) does not clear the kind
+    stranger = comment(record_body("cloudflare-security-review"), ident=302, login="unlisted")
+    reader = comment(record_body("cloudflare-security-review"), ident=303, login="reader")
+    stays = [*passing_records(), tainted, renewed, stranger, reader]
+    assert final(run_release_gate(tmp_path / "stays", comments=stays)) == "failure"
 
 
 def test_an_edited_record_of_an_unlisted_poster_blocks_nothing(tmp_path: Path) -> None:
-    """Anyone can comment on a public repository: only a listed recorder's edited record makes a kind fail."""
+    """Anyone can comment on a public repository: only a listed recorder's edited comment taints the records."""
     stranger = comment(record_body("release-review", result="fail"), ident=200, login="unlisted", updated=EDITED_AT)
-    assert final(run_release_gate(tmp_path, comments=[*passing_records(), stranger])) == "success"
+    bot = comment("Looks good.", ident=201, login="renovate[bot]", user_type="Bot", app={"id": 2})
+    assert final(run_release_gate(tmp_path, comments=[*passing_records(), stranger, bot])) == "success"
 
 
 def test_a_fail_record_of_a_poster_without_write_access_changes_nothing(tmp_path: Path) -> None:
@@ -603,6 +702,7 @@ def test_a_malformed_record_does_not_count(tmp_path: Path, label: str) -> None:
     "path",
     [
         "pulls?state=open",
+        "pulls/7",
         "/actions/workflows/platform-web.yml/runs",
         "/actions/runs/1003/jobs",
         "/issues/7/comments",
@@ -611,8 +711,10 @@ def test_a_malformed_record_does_not_count(tmp_path: Path, label: str) -> None:
 )
 def test_a_read_error_fails_the_run_and_leaves_the_status_pending(tmp_path: Path, path: str) -> None:
     """Fail closed: the run breaks after `pending` (or before any status), which blocks the merge."""
-    statuses = run_release_gate(tmp_path, fail=[path], ok=False)
-    assert final(statuses) == ("missing" if path == "pulls?state=open" else "pending")
+    before = path in ("pulls?state=open", "pulls/7")
+    event = "issue_comment" if path == "pulls?state=open" else "pull_request"
+    statuses = run_release_gate(tmp_path, fail=[path], event=event, ok=False)
+    assert final(statuses) == ("missing" if before else "pending")
 
 
 def test_a_failed_post_of_pending_posts_no_verdict(tmp_path: Path) -> None:
@@ -741,16 +843,23 @@ def test_the_gate_runs_on_every_new_head_of_the_release_pull_request() -> None:
     assert "pull_requests" not in condition
 
 
-def test_every_judging_run_shares_one_group() -> None:
-    """Every judging run judges the open release pull request as it is now and is in the group `release`, so the
-    newest judges last; every skipped run has a group of its own and cancels nothing. The group's choice is the job
-    condition itself (the marker removed by an edit included)."""
+def test_the_required_run_has_its_own_group_and_the_others_share_one() -> None:
+    """The `pull_request` runs of a pull request (the run main's ruleset requires) are in `pr-<number>`: a newer head
+    cancels the older head's run, and no comment or suite run can cancel it. Every other judging run judges the open
+    release pull request as it is now and is in `release`, where the newest judges last. Every skipped run has a group
+    of its own and cancels nothing. The group's choice is the job condition itself."""
     data = workflows()["platform-release-gate.yml"]
     group = normal(data["concurrency"]["group"])
     condition = normal(data["jobs"]["gate"]["if"])
-    want = "${{ github.workflow }}-${{ (" + condition + ") && 'release' || format('none-{0}', github.run_id) }}"
+    want = (
+        "${{ github.workflow }}-${{ (" + condition + ") && (github.event_name == 'pull_request' && "
+        "format('pr-{0}', github.event.pull_request.number) || 'release') || format('none-{0}', github.run_id) }}"
+    )
     assert group == want
     assert data["concurrency"]["cancel-in-progress"] is True
+    env = data["jobs"]["gate"]["steps"][0]["env"]
+    assert env["EVENT_PR"] == "${{ github.event.pull_request.number }}"
+    assert env["EVENT_HEAD"] == "${{ github.event.pull_request.head.sha }}"
 
 
 # --- mutation proof: each change of one rule of the script makes a test of this file fail -------------------------
@@ -774,15 +883,32 @@ MUTATIONS = (
     ("bot-by-permission", 'if user.get("type") != "User":', "if False:"),
     ("edited-counts", 'if comment.get("updated_at") != comment.get("created_at"):', "if False:"),
     ("app-counts", 'if comment.get("performed_via_github_app") is not None:', "if False:"),
-    ("taint-only-ignores", "if kind in blocked:", "if False:"),
-    ("no-recorder-check", "login.lower() not in allowed:", "False:"),
+    (
+        "taint-ignored",
+        "if taints and (kind not in newest or newest[kind][0] < taints[0]):",
+        "if False:",
+    ),
+    (
+        "taint-records-only",
+        "tainted = taint(comment) if listed else None",
+        "tainted = taint(comment) if found else None",
+    ),
+    (
+        "taint-never-cleared",
+        "if taints and (kind not in newest or newest[kind][0] < taints[0]):",
+        "if taints:",
+    ),
+    ("no-failure-exit", "if not all(passed):", "if False:"),
+    ("event-pr-ignored", 'if event == "pull_request":', "if False:"),
+    ("no-moved-head-check", 'if pull["head"]["sha"] != event_head:', "if False:"),
+    ("no-recorder-check", "if not listed:", "if False:"),
     (
         "default-recorder",
         'raw = os.environ.get("RECORDERS", "").strip()',
         'raw = os.environ.get("RECORDERS", "releaser")',
     ),
     ("loose-logins", "isinstance(name, str) and LOGIN.fullmatch(name)", "isinstance(name, str)"),
-    ("dispatch-any-ref", 'if os.environ.get("EVENT") == "workflow_dispatch" and', "if False and"),
+    ("dispatch-any-ref", 'if event == "workflow_dispatch" and', "if False and"),
     (
         "first-record",
         'newest[found[0]] = (comment["id"], found[2])',
@@ -953,7 +1079,43 @@ def fail_record_only(tmp_path: Path, script: str) -> bool:
 @scenario
 def base_develop_unfiltered(tmp_path: Path, script: str) -> bool:
     pulls = [release_pull(base={"ref": "develop"})]
-    return run_release_gate(tmp_path, pulls=pulls, unfiltered_pulls=True, script=script) == []
+    return run_release_gate(tmp_path, pulls=pulls, unfiltered_pulls=True, event="issue_comment", script=script) == []
+
+
+@scenario
+def failure_ends_red(tmp_path: Path, script: str) -> bool:
+    """A judgement that did not pass ends the job red (the harness checks the exit code)."""
+    return final(run_release_gate(tmp_path, comments=[], ok=False, script=script)) == "failure"
+
+
+@scenario
+def only_the_event_pull_request(tmp_path: Path, script: str) -> bool:
+    statuses = run_release_gate(tmp_path, event_pr="8", event_head=OTHER, script=script, **_two_release_pulls())
+    return final(statuses, HEAD) == "missing" and final(statuses, OTHER) == "success"
+
+
+@scenario
+def moved_head(tmp_path: Path, script: str) -> bool:
+    return run_release_gate(tmp_path, event_head=OLDER, ok=False, script=script) == []
+
+
+@scenario
+def marker_edited_out(tmp_path: Path, script: str) -> bool:
+    """A listed recorder edited the marker out of a newer `fail`: the older `pass` records must not count."""
+    edited = comment("Release record withdrawn.", ident=200, updated=EDITED_AT)
+    return final(run_release_gate(tmp_path, comments=[*passing_records(), edited], script=script)) == "failure"
+
+
+@scenario
+def renewed_after_taint(tmp_path: Path, script: str) -> bool:
+    """Newer clean records of both kinds after a tainted comment clear the taint."""
+    tainted = comment("Looks good.", ident=200, updated=EDITED_AT)
+    renewed = [
+        comment(record_body(kind), ident=300 + n)
+        for n, kind in enumerate(["release-review", "cloudflare-security-review"])
+    ]
+    comments = [*passing_records(), tainted, *renewed]
+    return final(run_release_gate(tmp_path, comments=comments, script=script)) == "success"
 
 
 @scenario
@@ -988,7 +1150,12 @@ MUTATION_SCENARIO = {
     "bot-by-permission": "listed_bot_record",
     "edited-counts": "edited_record",
     "app-counts": "app_posted_record",
-    "taint-only-ignores": "edited_newer_fail",
+    "taint-ignored": "edited_newer_fail",
+    "taint-records-only": "marker_edited_out",
+    "taint-never-cleared": "renewed_after_taint",
+    "no-failure-exit": "failure_ends_red",
+    "event-pr-ignored": "only_the_event_pull_request",
+    "no-moved-head-check": "moved_head",
     "no-recorder-check": "unlisted_admin_record",
     "default-recorder": "recorders_unset",
     "loose-logins": "bot_login_in_recorders",
