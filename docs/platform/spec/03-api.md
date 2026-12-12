@@ -1129,6 +1129,88 @@ vcpu|memory|disk|egress|mac, unit, price_usd (exact decimal string), source: {pr
 read_on, valid_from, created_at}], in_force: {vcpu, memory, disk, egress, mac: price_id|null}}`, newest valid-from
 first. The operator adds entries (`agent-hub consumption price add`); `404 not_found` for anyone who is no admin of the
 organization.
+
+#### 4.11b Cost monitoring
+
+**(new, [ADR-1010](../adr/1010-cost-monitoring.md); feature `cost_monitoring`, contract change COST-MON.)** Both
+routes exist only while the hub has the feature on (ADR-906 §11); off, their paths answer like unknown paths. Right
+`org:member` (an active member of the organization sees the whole organization's figures, ADR-1010 §5); anyone else,
+an unknown or a malformed organization `404 not_found` alike. Read logs `read.org.costs` and `read.org.costs.person`.
+Every figure is summed by the hub in SQL from one snapshot (`REPEATABLE READ`); money in micro-USD (integers), shares
+as numbers 0..1 computed by the hub (0 when the whole is 0), times in the header format (§1).
+
+**Period parameters** (both routes):
+
+| Parameter | Values | Meaning |
+|---|---|---|
+| `period` | `today` (default), `7d`, `30d`, `range` | `today`: from the start of the caller's day in `tz` to now; `7d` / `30d`: now minus 7 / 30 days to now; `range`: `from` to `to` |
+| `from`, `to` | header times | only with `range` (`400 request_invalid` with the pointer otherwise); `to` default now; at most 92 days (`/to`) |
+| `bucket` | `hour`, `day` | default `hour` for `today`, else `day`; `hour` only for a span of at most 7 days (`/bucket`) |
+| `tz` | `UTC` or a zone name | the caller's time zone for `today` and the `day` buckets (`agent_hub.tasks.days.zone_of`); default `UTC` |
+
+The hub widens `from` down to the start of its first hour (the hour table's unit) and names the span it summed in
+`from` and `to` of the answer. A `day` bucket holds the hours whose start lies in that calendar day of `tz` (a zone
+with a half-hour offset shifts its days by that half hour).
+
+`GET /v1/orgs/{org}/costs` → the overview:
+
+```text
+{ org_id, currency: "USD", at, period, from, to, bucket, time_zone,
+  recorded_since,                 # the first exact hour; earlier hours are an even spread (ADR-1010 §4)
+  egress_through,                 # the fold cursor: egress after it is not in the figures yet
+  totals: {
+    real_micro_usd, computed_micro_usd,
+    real:     { tokens_micro_usd, runtime_micro_usd },
+    computed: { tokens_micro_usd, vcpu_micro_usd, memory_micro_usd, disk_micro_usd, mac_micro_usd, egress_micro_usd,
+                spread_micro_usd },   # the part of computed_micro_usd from back-filled hours
+    held_ms, tokens,                  # quantities beside the amounts
+    unpriced: [vcpu|memory|disk|mac|egress],
+    tasks, people,                    # how many tasks and people have any cost in the span
+    without_task: { real_micro_usd, charges } },   # charges without a task (ADR-1010 §3)
+  by_type: {
+    computed: [ { type: tokens|vcpu|memory|disk|mac|egress, amount_micro_usd, share, quantity, unit,
+                  unpriced_quantity } ],             # largest amount first; unit as market_price, tokens: "tokens"
+    real:     [ { type: tokens|runtime, amount_micro_usd, share, quantity, unit } ] },   # tokens / "hour"
+  models: [ { model_id|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # most computed first, null last
+  by_person: [ { user_id, real_micro_usd, computed_micro_usd, real_share, computed_share, tasks,
+                 computed: { tokens, vcpu, memory, disk, mac, egress },   # micro-USD each
+                 real: { tokens, runtime } } ],                           # at most 10 (PEOPLE_OVERVIEW)
+  people_more,                                      # how many people the overview left out (the full list: below)
+  series: { buckets: [start time, …],               # every bucket of the span, oldest first, gaps as 0
+            computed: { tokens: [n…], vcpu: [n…], memory: [n…], disk: [n…], mac: [n…], egress: [n…] },
+            real:     { tokens: [n…], runtime: [n…] } },
+  top_tasks: [ { task_id, number, wg_id, readable, responsible_id, real_micro_usd, computed_micro_usd } ],   # 10
+  tasks_more,
+  rates: { market_prices: [ …the entries of §4.11a in force in the span… ],
+           token_bases: [provider|list_price|subscription_equivalent],   # the cost bases of the span's token values
+           price_list_versions: [n…] } }                                   # the charges' price list versions
+```
+
+`by_person` and `top_tasks` are ordered by `computed_micro_usd` (descending), then `real_micro_usd` (descending), then
+the ID; `models` by `computed_micro_usd`. With `?people=all` the answer carries every person (at most 10 000,
+`people_truncated` beyond) for the sub-page "every person"; with `?tasks=all` up to 1000 tasks (`tasks_truncated`).
+The shares of a person are over the organization's real and computed totals of the span; `real_share` counts the
+charges without a task in the whole.
+
+`GET /v1/orgs/{org}/costs/people/{user}` → one person's tasks, for the drill-down; `user` any user ID (a person without
+costs in the span answers zeros, not `404`):
+
+```text
+{ org_id, user_id, currency: "USD", at, period, from, to, bucket, time_zone, recorded_since, egress_through,
+  totals: { …as above, without people and without_task… },
+  by_type: { …as above… }, models: [ …as above… ], series: { …as above… },
+  tasks: [ { task_id, number, wg_id, readable, state, status, real_micro_usd, computed_micro_usd,
+             computed: { tokens, vcpu, memory, disk, mac, egress }, real: { tokens, runtime },
+             held_ms, tokens } ],              # ordered as top_tasks, at most 50 per page
+  next }                                       # cursor for `?before=` (null at the end)
+```
+
+A task of a workgroup the caller does not read has `readable: false` and no further fields than its ID, number,
+workgroup and figures. Errors: `400 request_invalid` (pointer of the parameter) for a malformed or contradictory
+period, `404 not_found` as above. CLI: `agent-platform costs overview --org <org> [--period] [--from] [--to] [--bucket]
+[--tz] [--all-people] [--all-tasks]`, `agent-platform costs person --org <org> --user <user> [same period options]
+[--before]`; both end as `hub_refused` with `reason` `cost_monitoring_off` while the hub has the feature off.
+
 ### 4.12 Community
 
 The endpoints of the community (`/v1/community…`), its error codes and the audience `all` with the frame `community` are

@@ -2639,6 +2639,60 @@ value" has no command (no plain value in the tool's output, ADR-101 decision 5).
   the loaded rows and read, like agent names, with one selector per list; rows are memoized and never subscribe to
   the store themselves.
 
+### 9.3 Cost monitoring (`/o/:org/costs`)
+
+**(new, [ADR-1010](../adr/1010-cost-monitoring.md); feature `cost_monitoring`.)** Who causes which costs, and of what
+kind, for the organization. Every figure, share, order and bucket is the hub's (`GET /v1/orgs/{org}/costs`, `GET
+/v1/orgs/{org}/costs/people/{user}`, 03-api.md §4.11b); the client sums, divides and orders nothing, keeps no copy of
+an answer across loads and reloads on every visit, period change and every 60 s while the page is visible. Money is
+shown in USD from the hub's micro-USD (presentation only), people by the organization's member list (`NameWithId`), a
+task by its number and, where the caller reads it, its title.
+
+- **Feature switch.** The four routes carry `handle: { feature: 'cost_monitoring' }` (`web/src/core/work/features.ts`,
+  `COST_ROUTE`); the router leaves them out and the navigation entry "Costs" (below "Monitoring") is hidden while the
+  hub has the feature off.
+- **Period.** One `FilterBar` with the switch Today / 7 days / 30 days / Custom (two date-time fields, sent as
+  `from`/`to`), and for spans of up to 7 days Hour / Day; the choice is part of the address (`?period=&from=&to=&bucket=`)
+  so a link reopens the same view; the viewer's time zone goes as `tz`. Where the span reaches back before
+  `recorded_since` one quiet line says "Before <time> the course is spread evenly over each session's lifetime".
+- **Overview** (`/o/:org/costs`, calm building blocks of `web/src/ui/calm/`, criteria C1–C14 of §12.3c), from top to
+  bottom:
+  1. Two headline figures side by side, never added: "Real costs (charged)" and "Computed costs (equivalent at market
+     prices)", each with an (i) (`ChartInfo`) that names its formula and rates (below), and the hub's
+     `without_task.real_micro_usd` as one quiet line under the real figure when it is not 0 ("Charged without a task").
+  2. "By cost type": two compact rows of `UsageBar` segments - computed: tokens, vCPU, memory, disk, Mac, egress; real:
+     tokens, runtime - each segment the hub's `share`, with amount and percent in a `ResponsiveTable` below (type,
+     amount, share, quantity with unit; "without a price" for `unpriced_quantity`). Tokens open "By model" in a
+     `Disclosure` (the hub's `models`, at most 10 rows, then the link to the full list).
+  3. "Course": one stacked bar chart of the computed costs per bucket, one series per type in the type colours,
+     and below it one of the real costs (tokens, runtime) - the chart conventions of the subscription charts (`Chart`
+     with legend, tooltip, data table toggle and sparkline on a phone, `RangeSwitch`-like period above,
+     `formatCompact` value axis, the hub's buckets as the time axis; `HoursChart` of
+     `web/src/ui/subscriptions/` is the model, ADR-103, ADR-896).
+  4. "By person": at most 10 people (`by_person`), each with name, real and computed amount, their shares as a
+     `UsageBar`, the number of tasks; a row opens the person's page. "Show all {people + people_more}" leads to
+     `/o/:org/costs/people` (`FullListPage`).
+  5. "Most expensive tasks": the hub's `top_tasks` (10), each with number, title where readable, the responsible
+     person, real and computed amount, linking to the task's tab Consumption (`/o/:org/t/:task?tab=consumption`) when
+     `readable`; "Show all" leads to `/o/:org/costs/tasks`.
+- **Every person** (`/o/:org/costs/people`, `?people=all`): `FullListPage` with the same columns as 4, the period of the
+  overview kept in the address, the hub's order.
+- **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, split by type, course and the
+  person's tasks (50 per page, "Load more" with the hub's `next`), each linking to the task's tab Consumption; this is
+  the drill-down person -> tasks -> task consumption.
+- **Every task** (`/o/:org/costs/tasks`, `?tasks=all`): `FullListPage` of the tasks of the period by cost.
+- **The formulas** (the (i) of each headline figure and of each type, texts of the client, figures of the hub's
+  `rates`): computed tokens - the comparison value of the usage counters with its bases (`token_bases`); vCPU, memory,
+  disk, Mac - reserved capacity x the time it was held x the market price in force then; egress - bytes x the GiB price;
+  each market price with provider, product, region, the price list's address and the day it was read
+  (`rates.market_prices`); real tokens - tokens x the price list's price per million tokens x the factor of the access
+  kind; real runtime - VM hours x the price per hour of its size (`price_list_versions`).
+- **Empty, loading, failure** as the subscription charts show them; a period without costs shows "No costs in this
+  period" and the headline figures at 0.
+- Volume: every list of the overview is bounded by the hub (10 rows); the full lists are windowed like the task list
+  (100 rows at first, 50 per move, at most 200 rendered). View types of the UI health report: `costs`,
+  `costs.people`, `costs.person`, `costs.tasks`.
+
 ## 10. Build, reproducibility, CSP, SRI, security page
 
 ### 10.1 Build output

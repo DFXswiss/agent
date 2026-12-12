@@ -1,0 +1,195 @@
+# ADR-1010: Cost monitoring - who causes which costs, and of what kind
+
+Status: Accepted (2026-12-12, the owner's order of the same day)
+
+- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-70](../KONZEPT.md#e-70), [E-66](../KONZEPT.md#e-66), [E-50](../KONZEPT.md#e-50), [E-75](../KONZEPT.md#e-75)
+- Deviates from DESIGN.md: no
+- Summary: An organization gets one cost monitoring, in the web client (`/o/:org/costs`) and in the agent tool (`costs overview`, `costs person`), for today, 7 days, 30 days or a chosen span: the real costs (the charges booked to the organization's credit) and the computed costs (the USD equivalent at market prices of ADR-477 §7) side by side and clearly apart, per responsible person (the assignee, else the person who opened the task; an agent resolved to its person), per cost type (tokens per model, vCPU, memory, disk, dedicated Mac, network egress; runtime and tokens for the charges), as a course per hour or day stacked by type, the top tasks, and the drill-down person -> tasks -> task consumption; the hub sums every figure in SQL from stored data and records the computed costs per hour from now on (`hub.cost_hour`), because the counters of ADR-477 carry no time; the function is behind the feature switch `cost_monitoring`.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner's order (2026-12-12, verbatim):
+
+> "Ich will eine komplette Übersicht über die generierten Kosten, inklusive der berechneten Kosten, die nicht wirklich
+> angefallen sind, aber für Tasks berechnet werden. Heute sehe ich bei jedem Task, was er theoretisch gekostet hat, in
+> CPU, RAM und so weiter. Für all das will ich eine saubere Übersicht, ein richtiges Monitoring: welche Mitarbeiter
+> generieren wie viele Kosten, wie teilen sich die Kosten auf - ist es mehr CPU, mehr RAM und so weiter."
+
+ADR-477 answers "what did this one task consume" (`GET /v1/tasks/{task}/consumption`, the tab "Consumption", `task
+usage`). Nothing answers it for an organization over a period, per person or per cost type. Three facts of the stored
+data decide the design:
+
+1. The token counters (`usage_counter`, `usage_model_counter`) and the reservations (`reservation_counter`) are
+   **running totals per session without a time**: they say how much a session consumed, never when. A course per hour
+   or day, and a period of "the last 7 days" of a long session, cannot be read from them.
+2. The real charges (`hub.charge`) carry their time (`at`), organization, workgroup, task and session, and are indexed
+   by `(org_id, at)`: they can be summed per period and bucket as they are.
+3. The person a task belongs to is stored: `task.assignee_id`, the author of the task's first `task.meta` event
+   (`hub.event`, the creator rule of ADR-715), `task.owner_id` (never null), and the person of an agent
+   (`hub.agent.user_id`, `agent_hub.agents.store.acting_user`).
+
+## Decision
+
+### 1. Two kinds of cost, never added together
+
+| Kind | What it is | Where it is stored |
+|---|---|---|
+| **Real** (`real`) | Money booked to the organization's prepaid credit: the charges of DFX model access (tokens) and of VM runtime on platform devices (12-billing.md, ADR-062). | `hub.charge` (one row per booking, `at`, `kind` `tokens` / `runtime`, `amount_micro_usd`) |
+| **Computed** (`computed`) | The USD equivalent of ADR-477 §7: what the consumption would cost at market prices - a comparison value, never money spent. | `hub.cost_hour` (new, §4), priced with `hub.market_price` |
+
+The two overlap (a charged platform session also has an equivalent), so the hub never adds them into one figure. The
+page and the tool show them as two headline figures, each with its own split, and label them "Real costs (charged)" and
+"Computed costs (equivalent at market prices)".
+
+### 2. The cost sources and their formulas
+
+| Type | Kind | Formula and rate | Recorded in |
+|---|---|---|---|
+| `tokens` per model | computed | the `cost_micro_usd` delta of each `usage` item: the provider's reported cost (`cost_basis` `provider`), else the model catalog's list price (`list_price`) or the subscription equivalent (`subscription_equivalent`) of the tokens (input, output, cache read, cache write) | `usage_counter`, `usage_model_counter` (totals); `cost_hour` (per hour, new) |
+| `vcpu` | computed | vCPUs the VM reserved x the session's share of the time it was held (vCPU-ms) / 3 600 000 x the vCPU-hour price | `reservation_counter` (totals); `cost_hour` (new) |
+| `memory` | computed | MiB reserved x held ms / (1024 x 3 600 000) x the GiB-hour price | as `vcpu` |
+| `disk` | computed | GiB reserved x held ms / (730 x 3 600 000) x the GiB-month price | as `vcpu` |
+| `mac` | computed | held ms of a dedicated Mac / 3 600 000 x the hour price | as `vcpu` |
+| `egress` | computed | bytes of network egress of a session or work VM (increase of `net_tx_bytes`, folded when its 5-minute bucket becomes final) / 2^30 x the GiB price | `reservation_counter` (totals, by the rollup fold); `cost_hour` (new) |
+| `tokens` | real | tokens x the price list's USD per million tokens of the model (default entry without one) x the factor of the access kind (`platform`, `operator`; `own` is free), rounded once, half-even | `hub.charge` (`kind` `tokens`, `quantity.model`) |
+| `runtime` | real | runtime ms x the price list's USD per VM hour of the size (`session`, `standard`, `large`, `xlarge`, `mac`) / 3 600 000, rounded once, half-even; only platform devices | `hub.charge` (`kind` `runtime`) |
+
+Each market price applies from its `valid_from` on and keeps its source (provider, product, region, price list
+address, day read; `GET /v1/orgs/{org}/market-prices`); consumption keeps the price of its time (`price_id`). A quantity
+for which no price was in force is named "without a price" and left out of the amounts, as in ADR-477.
+
+Not priced and therefore no cost type: the **measured** CPU and memory use (`metric_total`: the equivalent prices the
+reservation, ADR-477 §2), the runtime itself (`held` ms is shown as a quantity beside the amounts), and the hub's own
+storage (`agent_hub.storage`: sizes per table, not per task, no price). The subscription quota estimates of ADR-103 are
+shares of a flat fee, not costs; the page links "Who used how much" for them.
+
+### 3. The responsible person
+
+Every task belongs to exactly one person, computed by the hub at read time from stored data (a change of the assignee
+moves the task's costs at the next read; nothing is copied):
+
+```sql
+-- acting(x): the person of an agent, else x itself (agent_hub.agents.store.acting_user)
+-- acting(x) = COALESCE((SELECT a.user_id FROM hub.agent a WHERE a.id = x), x)
+responsible(t) = COALESCE(
+  acting(t.assignee_id),                                   -- 1. the assignee
+  CASE WHEN t.request_operation_id IS NOT NULL             -- 2. the person who opened the task:
+       THEN acting(t.owner_id)                             --    a task captured by person.request: its owner
+       ELSE acting(first_meta_author(t)) END,              --    else the author of its first task.meta by a user or
+                                                           --    an agent (scope_seq order, as ADR-715)
+  acting(t.owner_id))                                      -- 3. the task's owner (NOT NULL)
+```
+
+`task.owner_id` is never null, so every task has a person and there is **no group "unknown"**. An assignee that is an
+account of an agent alone (ADR-071, no person behind it) stays that account: it is a member of the organization with
+its own name in the member list.
+
+Real charges without a task (the share of a per-device DFX key no session reported, 12-billing.md; `charge.task_id`
+null) belong to no person. They count in the organization's totals, its split by type and its course, and are shown
+once as "Charged without a task" beside the people - never as a person and never as "unknown".
+
+### 4. The new recording: computed costs per hour (`hub.cost_hour`)
+
+A new table (hub migration `<UTC timestamp>_cost_hour`, created with `scripts/new_migration.py hub cost_hour`):
+
+| Column | Type | Meaning |
+|---|---|---|
+| `hour` | timestamptz, CHECK `extract(epoch FROM hour) % 3600 = 0` | the UTC hour |
+| `session_id`, `task_id`, `org_id`, `wg_id` | uuid NOT NULL | the session and, copied from it, its task, organization and workgroup (a session never moves) |
+| `source` | text CHECK IN (`tokens`, `held`, `vcpu`, `memory`, `disk`, `mac`, `egress`) | the type |
+| `model_id` | text NOT NULL DEFAULT `''` | `tokens`: the model (the item's, else the session's; `''` when neither is known); else `''` |
+| `price_id` | bigint NOT NULL DEFAULT 0 | the market price in force (0: none, or `tokens`/`held`) |
+| `quantity` | bigint NOT NULL DEFAULT 0, ≥ 0 | `tokens`: input + output + cache read + cache write; the others the unit of `reservation_counter` (ms, vCPU-ms, MiB-ms, GiB-ms, bytes) |
+| `value_micro_usd` | bigint NOT NULL DEFAULT 0, ≥ 0 | `tokens`: the summed `cost_micro_usd` deltas; else 0 (priced at read with `market_price`) |
+| `spread` | boolean NOT NULL DEFAULT false | true for the rows the migration back-filled (below) |
+
+Primary key (`hour`, `session_id`, `source`, `model_id`, `price_id`, `spread`); index (`org_id`, `hour`). Additive (an
+update only adds, `02-data-model.md` §2.10); never deleted (E-66); exported by the backup with the session rows.
+
+The rows are written in the same transaction as the counters they mirror, so the hour table and the totals of ADR-477
+always agree:
+
+- the `usage` item (`agent_hub.usage.outbox.handle_usage`): its token delta and `cost_micro_usd` delta to the hour of
+  the hub's receive time (`item.now`, as `usage_daily`);
+- the `runtime` item (`agent_hub.consumption.outbox.record_reservation`): every row it adds to `reservation_counter`,
+  split over the UTC hours `[from, to)` covers in proportion to their length (largest remainder, as
+  `prices.shares`), so the parts add up to the item's quantity;
+- the egress fold (`agent_hub.monitoring.rollup`, `EGRESS_FOLD`): the bytes of each folded bucket to the hour of the
+  bucket's start, at the price of that start. Egress therefore reaches the hour table when its bucket becomes final,
+  up to 7 hours late; the answer names `egress_through` (the fold cursor).
+
+The amount of a resource row is `prices.AMOUNT_SQL` over that row, rounded once per row. The task's figures of ADR-477
+round once per `reservation_counter` row, so an organization's sum can differ from the sum of its tasks' equivalents by
+at most one micro-USD per hour row; the page of a task stays that task's figure.
+
+**History before the migration.** The migration back-fills every session's existing totals once, with `spread = true`:
+the `usage_model_counter` rows (and the rest of `usage_counter` no model was reported for, as `model_id` `''`) and the
+`reservation_counter` rows, each spread evenly over the UTC hours of the session's life (`created_at` to `ended_at`,
+for a running session to `usage_counter.updated_at` or the migration time; the remainder to the last hour). Totals are
+then complete for every period; the course before `recorded_since` (the migration time) is an even spread, and the page
+and the tool say so where a period reaches back before it.
+
+### 5. The answers
+
+`GET /v1/orgs/{org}/costs` (the overview) and `GET /v1/orgs/{org}/costs/people/{user}` (one person's tasks), right
+`org:member`, read-logged (`read.org.costs`, `read.org.costs.person`), only while the feature `cost_monitoring` is on;
+contract in [03-api.md §4.11b](../spec/03-api.md#411b-cost-monitoring). Every figure, share and order is the hub's,
+summed in SQL over `cost_hour`, `charge`, `market_price`, `task`, `event` and `agent` of one snapshot (`REPEATABLE
+READ`); the clients compute nothing (CONTRIBUTING "The frontend shows what the database holds", E-58).
+
+**Who sees what.** Every active member of the organization sees the whole organization's figures, every person with
+their figures, as ADR-896 gives every member of a workspace its whole use. A task of a workgroup the caller does not
+read is listed with its figures and number, `readable: false`, without a link to it (the client opens no title it
+cannot read). The hub sends user IDs, never names (ADR-073); the clients name people from the organization's member
+list.
+
+### 6. The feature switch
+
+`cost_monitoring` in `src/agent_hub/features.json` (ADR-906 §11): on in `dev` and `local`, off in `stg` and `prd`.
+While it is off the hub is built without both routes (their paths answer like unknown paths), the web client leaves the
+routes `/o/:org/costs…` out of its router and hides the navigation entry, and the agent tool's `costs` commands ask
+`GET /v1/config` first and end as `hub_refused` with `reason` `cost_monitoring_off`. The recording of §4 is **not**
+behind the switch: it only adds rows, and a period switched on later must already have its history.
+
+### 7. Web and agent tool
+
+- Web: `/o/:org/costs` (overview), `/o/:org/costs/people` (every person), `/o/:org/costs/people/:user` (one person's
+  tasks), `/o/:org/costs/tasks` (every task of the period by cost); [06-web.md §9.3](../spec/06-web.md#93-cost-monitoring-oorgcosts).
+- Agent tool: `agent-platform costs overview --org <org> [--period today|7d|30d|range] [--from] [--to] [--bucket
+  hour|day] [--tz]` and `agent-platform costs person --org <org> --user <user> [same period options] [--before]`;
+  the hub's answer as it is, each person with the name the organization's member list gives where the tool opens it.
+
+## Consequences
+
+- One hour row per session, type, model and price for every hour a session consumed: about 10 rows per active session
+  hour. The reads filter by (`org_id`, `hour`) and stay bounded by the period (at most 92 days).
+- The course before the migration is an even spread and says so; from the migration on it is exact to the hour (egress
+  to the final 5-minute bucket).
+- A change of a task's assignee moves its whole cost to the new person at the next read - also costs of earlier days.
+  That is the owner's rule "assignee, else opener"; who prompted a session is a different question (`triggered_by`,
+  ADR-083; `charge_person_daily`), not used here.
+- Contract change COST-MON: two new routes, the feature `cost_monitoring` in `features` of `GET /v1/config`.
+
+## Open points for the owner
+
+1. Real and computed costs are shown side by side and never added (§1). Should one "total" figure exist, and if so,
+   which (for example real where charged, else computed)?
+2. Charges without a task (§3) are shown as "Charged without a task" and belong to no person. Alternative: attribute
+   them to the organization's founder or an admin.
+3. Costs follow the current assignee (consequence 3). Alternative: freeze the person per hour at recording time.
+
+## Alternatives considered
+
+- **Sum the per-session counters at read time and place them at the session's start or end.** No new table, but a
+  session that runs for days lands on one day, and "today" misses the consumption of sessions started yesterday. The
+  owner asked for a real course; rejected.
+- **Use `metric_rollup` for vCPU and memory.** The rollups hold the measured use, not the reservation the equivalent
+  prices, they are not per task beyond 7 hours and leave the live tables after 90 days.
+- **Sum in the browser from `task overview` pages.** Forbidden by CONTRIBUTING and E-58, and page-capped.
+- **Attribute by `triggered_by`.** Answers "who prompted", not "whose task"; the owner named assignee and opener.
+
+## Deviation from DESIGN.md
+
+None.
