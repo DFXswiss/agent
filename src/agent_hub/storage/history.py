@@ -35,7 +35,11 @@ Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for no
 2. the key columns (`row_history.row_key`);
 3. the excluded columns (secrets): never written;
 4. the watched columns: an update writes a row only when one of them changed (empty: every column);
-5. the digested columns: written as `<column>_sha256`, the hex SHA-256 of the UTF-8 text, instead of the value.
+5. the digested columns: written as `<column>_sha256`, the hex SHA-256 of the UTF-8 text, instead of the value;
+6. optional (migration `20261212095639_row_history_bumps`, task 01a2699c): the bump columns, a time the writer sets
+   anew with every write - an update whose changed kept columns are all bump columns writes no row (the same values
+   written again); any other change keeps the bump columns' old values with the rest. Only a trigger with bump columns
+   passes this seventh argument.
 """
 
 from __future__ import annotations
@@ -60,6 +64,8 @@ class Kept:
     excluded: tuple[str, ...] = ()
     watched: tuple[str, ...] = ()
     digested: tuple[str, ...] = ()
+    bumped: tuple[str, ...] = ()
+    """Bump columns (module docstring, argument 6): a change of these alone keeps nothing."""
     events: str = "UPDATE OR DELETE"
     timing: str = "AFTER"
     """`BEFORE` only where a cascade child must find the row's history (`credential`); the row is changed alike."""
@@ -69,8 +75,8 @@ class Kept:
     """The trigger is named `<table>_<suffix>`."""
 
     def arguments(self) -> tuple[str, ...]:
-        """The six trigger arguments (module docstring)."""
-        return (
+        """The trigger arguments (module docstring): six, and the bump columns as a seventh where there are some."""
+        found = (
             ",".join(kind for kind, _ in self.sel),
             ",".join(column for _, column in self.sel),
             ",".join(self.keys),
@@ -78,11 +84,13 @@ class Kept:
             ",".join(self.watched),
             ",".join(self.digested),
         )
+        return (*found, ",".join(self.bumped)) if self.bumped else found
 
     def columns(self) -> frozenset[str]:
         """Every column the arguments name (the catalog test checks that each exists)."""
         named = {column for _, column in self.sel if column}
         named |= {kind[1:] for kind, _ in self.sel if kind.startswith("=")}
+        named |= set(self.bumped)
         return frozenset(named | set(self.keys) | set(self.excluded) | set(self.watched) | set(self.digested))
 
     def covers_update(self) -> bool:
@@ -189,7 +197,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "quota_limit": (Kept(_user("owner_id"), ("owner_id",), watched=("until", "readable")),),
         "operator_quota": (Kept(DEVICE, ("device_id",), watched=("snapshot",)),),
         "subscription_quota": (Kept(_user("owner_id"), ("credential_id",), watched=("windows", "unreadable")),),
-        "subscription_use": (Kept(_user("owner_id"), ("credential_id",)),),
+        # the use mirrors are set again with the same value and a new `set_at` (subscriptions/store.py `set_use`,
+        # mailboxes/store.py `set_use`, credentials/personal_rules.py): a new time alone keeps nothing
+        "subscription_use": (Kept(_user("owner_id"), ("credential_id",), bumped=("set_at",)),),
         "subscription_account": (Kept(_user("owner_id"), ("credential_id",), watched=("account_ref", "source")),),
         "subscription_need": (Kept(_user("owner_id"), ("credential_id",), watched=("cause", "blocker", "device_id")),),
         # tokens per person and slot: an update only adds to the counters, so it keeps only a changed attribution
@@ -279,8 +289,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "invite": (Kept((("=scope", "org_id"),), ("id",), excluded=("package_ct",)),),
-        "mailbox_use": (Kept(_user("owner_id"), ("credential_id",)),),
-        "personal_rules_use": (Kept(_user("owner_id"), ("credential_id",)),),
+        "mailbox_use": (Kept(_user("owner_id"), ("credential_id",), bumped=("set_at",)),),
+        "personal_rules_use": (Kept(_user("owner_id"), ("credential_id",), bumped=("set_at",)),),
         # an item of the agent vault belongs to its collection (`cred`: the owner), its sealed body is a secret
         "vault_item": (Kept((("=scope", "scope_id"),), ("id",), excluded=("ct",)),),
         # ADR-904 stage S2b: a telegram.send the hub was asked about (held or not) belongs to its operation's workgroup
@@ -290,7 +300,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "github_default": (Kept((("=scope", "scope_id"),), ("scope", "scope_id")),),
         "github_enablement": (Kept(WG, ("identity_id", "wg_id")),),
         "agent_profile": (Kept(ORG, ("scope", "scope_id", "name")),),
-        "dfx_issuer": (Kept(DEVICE, ("device_id",)),),
+        # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
+        "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
         # --- devices, VMs, placement ---
         "device": (
@@ -305,7 +316,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 suffix="history_platform",
             ),
         ),
-        "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
+        # a repeated `vm_state` of the same VM only moves `state_at` (outbox/handlers_vm.py)
+        "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",), bumped=("state_at",)),),
         "session": (
             Kept((("session", "id"),), ("id",), watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM),
         ),
