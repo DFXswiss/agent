@@ -21,8 +21,9 @@ direction}`; `widths` column key -> 20-2000 pixels; `titles` column key -> displ
   older one.
 - **Private or shared:** `shared: false` lists it only for its owner, `shared: true` for every member. Private means
   "not listed for others": it is sealed under the organization key, so hidden from the hub, not from a member.
-- **Apply** runs the dashboard (`task overview`) with the view's filters (status, urgency, person and topic at the hub;
-  organizations, workgroups, repository, labels, custom fields, ranges, search and "only mine" here) and answers its
+- **Apply** runs the dashboard (`task overview`) with the view's filters (status, urgency, person, topic and `mine` -
+  "My tasks", the tasks the user created or is assigned to - at the hub;
+  organizations, workgroups, repository, labels, custom fields, ranges and search here) and answers its
   rows projected to the view's columns (people, labels and fields named by the organization of each row), sorted by
   its sort column (a hub order where there is one, else here; empty values last). `complete` and `read` say whether
   every workgroup's list was read to its end and how many rows the hub listed; a cut list with filters or a sort
@@ -106,7 +107,6 @@ LOCAL_FILTERS = (
     "github_repo",
     "labels",
     "fields",
-    "mine",
     "search",
     "title",
     "not_unique",
@@ -114,7 +114,8 @@ LOCAL_FILTERS = (
     "created",
     "activity",
 )
-"""The filters applied here to the rows the hub listed (the others narrow the hub's list itself)."""
+"""The filters applied here to the rows the hub listed (the others narrow the hub's list itself - `mine`, "My tasks",
+among them: the hub lists the tasks the user created or is assigned to)."""
 RANGES = {"number": ("min", "max"), "created": ("from", "to"), "activity": ("from", "to")}
 """The range filters of a view and their bounds (`view_number_range`, `view_date_range`)."""
 RANGE_COLUMNS = {"created": "created_at", "activity": "last_activity_at"}
@@ -986,7 +987,7 @@ def register(tree: Tree) -> None:
         metavar="NAME=SPEC",
         help="a custom field: min..max, from..to, option;option, yes|no|empty or a text; repeatable",
     )
-    sub.add_argument("--mine", action="store_true", help="only tasks the user created")
+    sub.add_argument("--mine", action="store_true", help="only tasks the user created or is assigned to")
     sub.add_argument("--search", help="part of the title: the view's one title filter")
     sub.add_argument(
         "--not-unique", action="store_true", help="only tasks whose unique field's value another task holds too"

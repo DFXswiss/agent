@@ -82,7 +82,7 @@ from email.message import Message
 from functools import partial
 from typing import Any, Literal, cast
 
-from agent_guest import capacity, peer, registry
+from agent_guest import capacity, contentfree, peer, registry
 from agent_guest.apisock import NOT_SENT, SENT, ApiClient, ApiSockError, AuthLimited
 from agent_guest.config import GuestConfig
 from agent_guest.fault import fault_mode, guard_suppressed
@@ -135,8 +135,6 @@ HOOK_MAX_BODY = 16 * 1024 * 1024
 DRAIN_MAX_BODY = 64 * 1024 * 1024
 ROUTE_MAX_BODY = 10**16 - 1
 MAX_POLICY_INPUT = 1024 * 1024
-MAX_TOOL_TEXT = 65536
-MAX_SUMMARY = 256
 MAX_COUNT = 9007199254740991
 FAULT_STATUS = 500
 FAULT_REASON = "fault injected"
@@ -327,27 +325,25 @@ def _user_prompt_submit(
     return {"decision": "block", "reason": BLOCK_REASON}, "block"
 
 
-def _text(value: object) -> str:
-    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, ensure_ascii=False)
-    return text[:MAX_TOOL_TEXT]
-
-
 def _written(context: ApiContext, session_id: str, workspace: str, body: dict[str, Any]) -> None:
-    """PostToolUse of Write/Edit: ``session.tool`` and the file hint (05 section 5.5)."""
+    """PostToolUse of Write/Edit: ``session.tool`` and the file hint (05 section 5.5). The record carries the facts of
+    the call only (``contentfree.tool_record``): the path and line counts, never the written text."""
     tool_input = body["tool_input"]
     file_path = tool_input.get("file_path")
     tool_use_id = body.get("tool_use_id")
     if isinstance(tool_use_id, str) and len(tool_use_id) <= 128 and set(tool_use_id) <= _TOOL_USE_ID_CHARS:
         duration = body.get("duration_ms")
-        record = {
-            "tool_use_id": tool_use_id,
-            "name": body["tool_name"],
-            "input_summary": file_path[:MAX_SUMMARY] if isinstance(file_path, str) else "",
-            "input": _text(tool_input),
-            "result_summary": _text(body.get("tool_response", "")),
-            "is_error": False,
-            "duration_ms": duration if type(duration) is int and 0 <= duration <= MAX_COUNT else 0,
-        }
+        response = body.get("tool_response", "")
+        # Counted as the transcript counts the same call (contentfree.response_lines), never on its JSON text.
+        record = contentfree.tool_record(
+            tool_use_id,
+            body["tool_name"],
+            tool_input,
+            contentfree.result_text(response),
+            is_error=False,
+            duration_ms=duration if type(duration) is int and 0 <= duration <= MAX_COUNT else 0,
+            result_lines=contentfree.response_lines(response),
+        )
         context.control.call("hook.post_tool_use", {"session_id": session_id, "body": record})
     if isinstance(file_path, str) and file_path and "\x00" not in file_path:
         absolute = file_path if file_path.startswith("/") else f"{workspace}/{file_path}"

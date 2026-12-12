@@ -1536,9 +1536,15 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
 
 ### 5.5 Other hook handling
 
-- `PostToolUse` for `Write`/`Edit`: journal `session.file` (path, sha256 of the new content read by control,
-  size, patch ≤ 64 KiB) at once and `session.tool`; the file hint of the same call is checked by control within 5 s
-  without waiting for a walk of the workspace (§6.4).
+- `PostToolUse` for `Write`/`Edit`: journal `session.file` (path, sha256 of the new content read by control, size;
+  no patch, no content) at once and `session.tool` (the path and the line counts of the written text, never the
+  text); the file hint of the same call is checked by control within 5 s without waiting for a walk of the workspace
+  (§6.4). Owner decision of 2026-12-12 (ADR-025 addendum): the hub stores no copy of code or file contents, git does.
+  `agent_guest.contentfree` is the one definition of what a `session.tool` and a `session.file` record may carry
+  (03-api.md §7.2); the guest's journal applies it to every such record it writes, and the runner applies it again
+  to every such record before it seals the event (§6.4, "Runner"), so a record of an older guest image that still carries
+  content loses it before it leaves the device and the session goes on. The runner marks such an event with the
+  header `ref` `content-free:1`; the hub refuses the kinds without it (`409 client_outdated`, 03-api.md §10).
 - `Stop`: main session → state `idle`; subagent session → completion (§13). `StopFailure` → `session.status`
   with error.
 - `PermissionRequest`, `PermissionDenied`: journal only (mode `dontAsk` never asks).
@@ -1851,8 +1857,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
 ### 6.4 Capture
 
 - Transcript: control tails `…/home/.claude/projects/<cwd-key>/<claude_session_id>.jsonl` as root; `assistant`
-  text blocks → `session.output` (one record per message), `tool_use`/`tool_result` pairs → `session.tool`.
-  The transcript is display content only; usage comes from the gateway (§10.4).
+  text blocks → `session.output` (one record per message), `tool_use`/`tool_result` pairs → `session.tool` with the
+  facts of the input and the line count of the result only (`agent_guest.contentfree`, §5.5; the file a `Read`
+  returned, the lines a `Grep` found and a command's output stay in the transcript). The transcript is display
+  content only; usage comes from the gateway (§10.4).
 - Threads (HOT-55): the transcripts of all sessions are followed by one thread, woken by inotify on the project
   directory (a line written is read at once, at most every 0.2 s); the workspaces of all sessions are walked by one
   scan worker, their file hints are checked by one further thread, and the agents of all sessions are watched by
@@ -1861,8 +1869,9 @@ null only for such a session resolved before the label was stored. Deltas of dif
 - Files (ADR-468): a file the agent writes with `Write`/`Edit` is reported at once by `PostToolUse` (and its file
   hint is checked within 5 s, never behind the walk of another session; while its own workspace is walked or imported,
   at the next 5 s tick after that); a tree the platform imports is the baseline (below). The full walk
-  of the workspace (mtime/size, sha256 for changed files ≤ 10 MiB) → `session.file` for changes not already reported
-  is the control process's own reconciliation: at the start from the index file (a restart of `agent-guest-control`
+  of the workspace (mtime/size, sha256 for changed files ≤ 10 MiB) → `session.file` (path, operation, digest, size; no
+  patch, and the scanner keeps no file contents) for changes not already reported is the control process's own
+  reconciliation: at the start from the index file (a restart of `agent-guest-control`
   or a resume: 5 s after it), every `AGENT_GUEST_RECONCILE_SECONDS` (guest configuration, default 300, 5–86400) and
   once more when the agent ends. So a change that bypasses `Write`/`Edit` and imports (a background job of the agent,
   a tool of a later Claude Code) is reported within the reconciliation interval or at the session's end, no longer
@@ -1877,8 +1886,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   work VM) becomes the scanner's baseline and is never reported file by file (pending changes are reported before
   the move, under the scanner lock). Dependency, virtual-environment, build and cache directories (`node_modules`,
   `.venv`, `dist`, `target`, …) are not scanned. A pass with more than 100 changed files, and the part beyond 1 000
-  records or 8 MiB of patches per session in 10 minutes, becomes one `op: "summary"` record (HOT-06, ADR-057).
-- Runner: journal → events (`session.*` kinds), encrypted with the current WK, signed by the device, outbox.
+  records per session in 10 minutes, becomes one `op: "summary"` record (HOT-06, ADR-057).
+- Runner: journal → events (`session.*` kinds), encrypted with the current WK, signed by the device, outbox. A
+  `session.tool` or `session.file` record is reduced first (`agent_guest.contentfree.record_body`, §5.5) and its event
+  carries the header `ref` `content-free:1`.
 
 ### 6.5 Task title
 
@@ -1959,9 +1970,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
   such failures it is never used again (a start refused before it got a VM does not count as the previous start). The
   hub keeps the rule for every device of the workgroup (`agent_hub.contexts.start_failures`, migration
-  `0073_context_start_failures`); as the previous start it skips only a session refused for lack of capacity before
-  it worked (`capacity_exhausted`, as for `resume_from`), so a start that failed otherwise before its restore may let
-  the hub offer the checkpoint once more - two failures from it still retire it for good. The `failed` transition of such a start names the checkpoint it had restored
+  `0073_context_start_failures`); as the previous start it skips a session that ended before it worked with a reason
+  meaning no agent ran (`capacity_exhausted`, `model_outdated`, `device_failed`;
+  `agent_hub.sessions.derive.ran_no_agent_sql`, as for `resume_from`), so a start that failed otherwise before its
+  restore may let the hub offer the checkpoint once more - two failures from it still retire it for good. The `failed` transition of such a start names the checkpoint it had restored
   (`restored_object`, only to a hub whose device state sends `restore_reports`), and the hub then does not offer it as
   `context` but names it in `context_refused {object_id}`; the runner takes the emergency path at once, without
   waiting for a final checkpoint and without a checkpoint the hub holds or an older one - unless its cache holds a
@@ -3459,7 +3471,13 @@ Pipeline for every `request_operation`:
    `push.workflows_between` and opened with `ops.widened_client`, and a commit or a replayed tree of a rebase whose
    tree entries reach there, `app.touches_workflows`, since GitHub refuses such a `POST /git/trees` without it; never
    for any other commit or tree),
-   narrowed to what the installation grants; a `403 Resource not accessible by integration` of such a token is a
+   narrowed to what the installation grants. These permissions decide what the operation writes; it reads (every
+   `GET`, GraphQL query and download of its client) with the read token of the installation and repository
+   (ADR-1052 section 1, `app.AppTokens.reader`, type `app.READER_TYPE`): every repository permission an operation
+   type reads with (`app.READ_ALL`) at `read`, narrowed to what the installation grants, never a write permission,
+   never an organization permission (`organization_*`: `repositories: [<name>]` does not narrow it) and never
+   `actions_variables` (`app.OWN_READS`); a scope without repository, or one that asks for a permission outside
+   `app.READ_ALL` (`github.approval_gate`), reads with its own token. A `403 Resource not accessible by integration` of such a token is a
    missing permission (`reach.permission_refusal`: `upstream_error` naming what the token lacks), never the step to
    install the App - in the repository check, in a later read of a pre-check (`reach.forbidden` in `access.client`
    and the merge's gates) and in an executor alike, never the general "The repository could not be checked at
@@ -3480,7 +3498,7 @@ Pipeline for every `request_operation`:
    version. An App record counts as a signer (FIX-03): `keyed` lists it, `may_write` is its installation's
    `contents: write`, and the pre-check data's `signing` is `"github"`. The runner announces the feature `github.app`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.
-5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the person of the turn, for the audit only, and, for
+5. Encrypted `operation.params` event, its `params` in the stored form without file contents (`operations.contentfree`, 03-api.md §10 "Stored forms", owner decision of 2026-12-12); `POST /v1/device/operations` (with `triggered_by` = the person of the turn, for the audit only, and, for
    `github.*` types, `github_identity` = the resolved identity; KOR-47) (retry with backoff while the hub is
    unreachable; 10 min in `received` → `expired`, `hub_unreachable`).
 6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed` - unless a drain holds it
@@ -3503,7 +3521,7 @@ Pipeline for every `request_operation`:
 | `github.list_repositories` | `GET /user/installations` → `GET /user/installations/{id}/repositories` (paginated); a token without the GitHub App (`403` on `/user/installations`, ADR-053) lists `GET /user/repos` (paginated, same limits) instead - the same for a connection with an existing token (§11.4); mark `allowed` from settings (every entry when the workgroup sets no list, ADR-054); a company account's GitHub App (ADR-681) lists `GET /installation/repositories` (paginated) of every installation (the record's `installations` and `GET /app/installations`), each with its own read token, a repository once |
 | `github.checkout` | resolve ref (`GET /repos/{r}/commits/{ref}`) → `GET /repos/{r}/tarball/{sha}` streamed to scratch → safe extraction (regular files/dirs only; reject absolute, `..`, links, devices; strip the top directory; size limits) → re-tar (files `0600`, `0700` for `100755`: the execute bit survives, HOT-62) → `files/import?dir=repos/<owner>/<name>&replace=true` (`<owner>/<name>` in lower case: GitHub names, the allow-list and the dedupe are case-insensitive; the result's `dir` names the path, KOR-10); remember base sha per (session, repo). The tree has no `.git` (files `0600`, `0700` for `100755`, HOT-62): for real Git a session uses `github.bundle` |
 | `github.bundle` | HOT-58. Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect, the only exception to "REST only"; still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and the trailer of the repository's object format, SHA-1 or SHA-256; the objects are not parsed) → v2 bundle (a v3 bundle with `@object-format=sha256` for a SHA-256 repository; `refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`. GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository. In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit: the input of `agent a38 run` (`docs/a38.md`). No credential reaches the workspace or the work VM; the protected names of a checkout stay packed in the bundle |
-| `github.get_pull_request` | `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48); brief by default (HOT-52) the head's check runs and statuses (as `github.get_checks`); only with `brief: false` `/files` (paginated) and `/issues/{n}/comments` |
+| `github.get_pull_request` | brief by default (HOT-52): one GraphQL query (`query BriefPull`, on the `graphql` budget, ADR-1052 section 2) for the pull request and the state of its head's check runs and statuses, asked again after 1 s and 2 s while `mergeable` is unknown; REST is the fallback - for the whole read when the query cannot answer or the `graphql` budget is used up (no wait for it, ADR-1052 section 6), for the checks alone (as `github.get_checks`) when the query cannot name their state as REST does. REST reads `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48); only with `brief: false` (REST only) `/files` (paginated) and `/issues/{n}/comments` |
 | `github.create_branch` | `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`; with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2) |
 | `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance UTF-8 texts without NUL inline as `content` (up to 2 MiB, ADR-798), `POST /git/blobs` for every other changed file → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (with inline texts: on a difference or a non-retryable refusal the texts as blobs, each content once, and the tree again; then `tree_mismatch`) → `POST /git/commits` (parent as determined); a company account's GitHub App (ADR-681 §4) sends only `message` (with the `Co-authored-by` trailers), `tree` and `parents` - no `author`, `committer`, `signature` - so GitHub makes `<slug>[bot]` author and committer and signs it; a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2) |
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48); with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2) |
@@ -3533,9 +3551,13 @@ even part of the window (a session's own operation requests; background work for
 is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again - (held
 or waited by the pipeline, §12 step 3). The repository and the checks of a commit named by its SHA are answered from
 the kept answer for 5 min and 60 s (never for the gates of `github.merge`, never a repository answer without push
-permission), any write of the daemon to the repository ends that, and a `GET` already on its way for the same key and
-URL is joined; the key of the kept answers is the token's digest, for a GitHub App's installation tokens the App, the
-installation, the repository and the permission set every token of that key shares (ADR-809 section 1). The branch
+permission - except a GitHub App's, which writes what its installation grants, never by that answer, so its read
+token's answer is kept whatever its `permissions.push` says: `quota.keeps` with `app`, ADR-1052 section 1), any write
+of the daemon to the repository ends that, and a `GET` already on its way for the same key and URL is joined; the key
+of the kept answers is the token's digest, for a GitHub App's installation tokens the App, the installation, the
+repository and the permission set every token of that key shares (ADR-809 section 1) - for the reads of every
+operation type the one permission set of the read token, so they share one key per installation and repository
+(ADR-1052 section 1). The branch
 keeper's and the conflict watch's rounds read their pull requests and the tips of their branches with one GraphQL query
 per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
 section 3).
@@ -3891,8 +3913,10 @@ device and never a VM. The device decides nothing (rule E-76); the hub decides e
 - **Checks**: the formal checks of `operations.checks` (step 1; `host.file` writes with `content` and reads without).
   No pre-check: whether the task may use the bridge is the hub's decision at the execution.
 - **Execution** (`hostbridge.executors`): `POST /v1/device/host/request` `{operation_id, session_id, attempt,
-  wait_seconds}` - never the parameters, which the bridge reads from the sealed `operation.params` event of the
-  session and verifies as this device's. While the hub answers `pending` (it holds each request up to 20 s) the device
+  wait_seconds}`, the first ask with `params`: the whole parameters sealed under the workgroup key and signed by
+  this device (kind `host.params`, `sealed_params`; `upstream_error` while the device holds no workgroup key),
+  which the hub holds only in memory and hands to the bridge - the `operation.params` event holds only their
+  stored form (owner decision of 2026-12-12); the bridge runs them only when their stored form is the event's. While the hub answers `pending` (it holds each request up to 20 s) the device
   asks again with the same body; how long the request lives is the hub's (30 s for the bridge to take it, or the
   session's `wait_seconds`; 900 s for its answer). `failed` is the operation's failure with the hub's code and sentence;
   `ok` carries the bridge's sealed answer.
@@ -3904,7 +3928,9 @@ device and never a VM. The device decides nothing (rule E-76); the hub decides e
 - **Nothing is retried**: a host operation runs at most once (a command run twice may do harm), so a hub that cannot be
   reached or refuses fails it (`hub_unreachable`, `upstream_error`) without `retryable`; the hub refuses a second
   attempt of an operation that has a request.
-- **Content**: until package P7 of ADR-538 this runner process sees the parameters and the result in plaintext, as it
+- **Content**: the `operation.result` event holds the stored form (sizes and SHA-256 of the output or the
+  content, `operations.contentfree`); the session's answer the whole result. Until package P7 of ADR-538 this runner
+  process sees the parameters and the result in plaintext, as it
   sees a work VM's jobs; ADR-904 decision 5 therefore admits the bridge only for sessions on an own device of the
   owner's private organization (the hub refuses every other device). Nothing of the parameters or the result is logged
   here; the hub audits `host.use` without content.
