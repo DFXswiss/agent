@@ -4209,10 +4209,13 @@ end (`03-api.md` §4 and §6); this section is the runner's, the guest's and the
 ### 17.1 Flow
 
 1. The hub hints the runner (`session.orchestrator`, content-free); the hint wakes the reconcile run (§2.2), and
-   `GET /v1/device/state` lists the work as `orchestrators:[{session_id, step:"keys"|"handover"|"revoked",
+   `GET /v1/device/state` lists the work as `orchestrators:[{session_id, step:"keys"|"handover"|"revoked"|"restore",
    pairing_id}]` (`keys` only while the session has no live pairing at the hub: every such item gets fresh keys from
    the guest; `revoked` with the pairing the hub revoked while the session goes on: the runner ends its row, so the
-   relay stops, and asks the guest to end the orchestrator, `POST /v1/sessions/{id}/orchestrator/end`).
+   relay stops, and asks the guest to end the orchestrator, `POST /v1/sessions/{id}/orchestrator/end`; `restore` with
+   the active pairing whose claim this device reported `missing` while it keeps the orchestrator's state (outbox item
+   `orchestrator_claim`): the runner puts the kept state into the session's VM, carried out by `moves.restore_ordered`,
+   see §17.7).
    The reconcile step `orchestrator` takes each session that runs here, is a main session (`depth` 0) that has not
    ended, whose organization is private in the verified log and whose device is a platform device; anything else is
    skipped with a log line.
@@ -4351,19 +4354,46 @@ a billing pause, a runner release). The VM is stopped and kept: the guest keeps 
 `suspended` or `resuming` when its control process starts again and serves the tool once the session runs, then reloads
 the agent with the second MCP server between turns.
 
-For a VM switch (ADR-093) the runner keeps the claimed orchestrator's state (`orchestrator.moves`, table
-`runner.orchestrator_state`, migration `0049`): at every reconcile after the claim and before a running VM is stopped or
-deleted (retire hook `orchestrator.state`), it reads the state (`.../orchestrator/export`) and seals it as
-`nonce ‖ AES-256-GCM(CK_epoch, canonical({pairing_id, files}))` under the task owner's newest credential key it holds,
-AAD `P‖"orchestrator-state\0"‖canonical({"epoch","owner","pairing","session"})`; without a `CK` nothing is kept
-(`cred_key_missing`). The row never leaves the device. The retire hook vouches for a paused orchestrator session whose
-state is kept for the pairing it holds, so the golden switch moves it although it has no context checkpoint. Before the
-move the golden switch pauses such a session itself (`Deliverer.pause`: an idle main session the hub marks
-`orchestrator_kept` in the desired state, `hosted.keeps_on_suspend`, whose state is kept here), the one exception to §17.6's rule that an orchestrator session is never suspended:
-without it the VM of the hosted orchestrator stayed on the old golden after a runner release (2026-12-10, its old guest
-without the route `orchestrator/telegram`). Once the session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
-session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another
-device does not carry the state (the user's next click on "Orchestrator" sets it up again in the background).
+For a VM switch (ADR-093), a VM made anew after a failed restart (HOT-34) or a move for lack of room (HOT-48) the
+runner keeps the claimed orchestrator's state (`orchestrator.moves`, table `runner.orchestrator_state`, migration
+`0049`): at every reconcile while the session runs, before the golden switch pauses its idle sessions (retire hook
+`orchestrator.state`, `pause`) and before a running VM is stopped or deleted (`flush`), it reads the state
+(`.../orchestrator/export`) and seals it as `nonce ‖ AES-256-GCM(CK_epoch, canonical({pairing_id, files}))` under the
+task owner's newest credential key it holds, AAD `P‖"orchestrator-state\0"‖canonical({"epoch","owner","pairing","session"})`;
+without a `CK` nothing is kept (`cred_key_missing`). The state is kept again whenever the read differs from the kept one
+(another VM, another pairing, other bytes: `state_sha256`, migration `20261212103501_orchestrator_claim`), so a move
+never restores the state of the claim's time. The row never leaves the device. The retire hook vouches for a paused
+orchestrator session whose state is kept for the pairing it holds, so the golden switch moves it although it has no
+context checkpoint; every other session with a handed-over orchestrator it holds with `checkpoint_missing`, a hold that
+binds (`RetireHook.binds`): no other hook's vouch moves it, and neither a switch by hand nor that of an outgrown guest
+covers it. Before the move the golden switch pauses such a session itself (`Deliverer.pause`: an idle main session the
+hub marks `orchestrator_kept` in the desired state, `hosted.keeps_on_suspend`, whose state is kept here), the one
+exception to §17.6's rule that an orchestrator session is never suspended: without it the VM of the hosted orchestrator
+stayed on the old golden after a runner release (2026-12-10, its old guest without the route `orchestrator/telegram`).
+
+The runner measures the claim and the hub decides (ADR-820): at every reconcile the read of a handed-over orchestrator
+whose session runs is its claim in the session's VM. A change goes to the hub as the outbox item `orchestrator_claim`
+(`{session_id, pairing_id, claim, kept, outcome, at}`, once per change of `runner.orchestrator.claim` and
+`claim_outcome`): `claimed`, or `missing` - not claimed although this device saw the claim (it reported `claimed`, or
+keeps a state of the pairing), as on a new VM - with `kept`, whether a state of the pairing is kept here. While the
+hub holds the claim `missing` (`hub.agent.vm_claim`) it lists the item `restore` in `orchestrators` (and hints the
+device, `session.orchestrator`, when a report makes it list one, so the restore does not wait for the next reconcile);
+the runner opens the kept state and the guest of the session's VM takes it (`.../orchestrator/import`: it serves the tool's MCP server and
+reloads the session's agent with it between turns, so the orchestrator's tools are back), then reports `claimed` with
+the outcome `restored`. The hosted orchestrator's status is `connecting`, not `running`, while the claim is `missing`.
+No state of the pairing here (`state_missing`), one that does not open (`state_invalid`) or one sealed under a
+credential key epoch this device does not hold (`cred_key_missing`: it cannot be opened here either) is reported
+`missing` with nothing kept (`moves.UNKEPT`): the hub calls the claim `lost` and revokes the agent (`session_ended`), so
+the page "Orchestrator" connects the session anew; any other failure of the restore is reported with the claim still
+`missing` and kept, and the hub orders it again - within its own bound: a claim still `missing` after 1800 s of ordered
+restore (`RESTORE_BOUND_SECONDS`, counted only while the session is `working` or `idle`, from the later of the hub's
+time of its first `missing` report and the session's last resume, `hub.agent.vm_claim_missing_since`) becomes `lost`
+and revokes the agent, at the next report or by the hub's job `agents.restore_bound`; a paused session keeps its agent
+and its kept state, and gets a further full bound after its resume. The device keeps no bound or count of
+its own. The device view `GET /v1/device/sessions/{id}/orchestrator` names the hub's stored claim (`pairing.claim`:
+`claimed`, `missing` or null); §17.8 answers a text "reconnecting" only for an `active` pairing with `claim` `missing`. The session's conversation continues from the task's messages; the agent is the same, no new
+approval. A move to another device does not carry the state: that runner keeps no row of the pairing and measures
+nothing (the residual of ADR-320 §4).
 
 ### 17.8 The hosted orchestrator over Telegram (ADR-706)
 
@@ -4611,7 +4641,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      without its ID or with another state, `no_runtime`); the row's pairing `active` goes on to the hand-over. When the
      hub named a live pairing that is not the row read before, the row is read again first: a registration whose answer
      came meanwhile writes it only then. Each such text is logged once settled (`not_connected`, `not_approved`,
-     `first_message`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
+     `first_message`, `reconnecting`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
      as its owed text, which logs that line once it went). A session waiting in its terminal (`prompt_delivering` without a prompt on
      its way, KONZEPT E-56: it started without a prompt) → `texts.FIRST_MESSAGE` at once (reason
      `waiting_in_terminal`; `/status` the same): its orchestrator cannot be connected before it runs (§17.1, the hub's
@@ -4641,11 +4671,15 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      device that served the bot) →
      `accepted` with that ID, nothing sent; a refusal `not_orchestrator` (`409
      state_conflict` with `detail.cause` `not_orchestrator`) → the fixed "not running" text at once; a `409
-     state_conflict` without a cause (its orchestrator is not claimed in the VM) → the hub is asked as above
-     (`inbound._unclaimed`), and where waiting cannot claim it - the row's pairing expired unclaimed, or a live pairing
-     that is not the row's - the fixed text goes at once; any other `409
-     state_conflict` or `404 not_found` (the session is not, or not yet, the claimed running orchestrator, for example
-     during a paused or connecting transition) → `held` and offered again up to the hold limit; `400 request_invalid` (no prompt was sent
+     state_conflict` without a cause or a `404 not_found` (its orchestrator is not claimed in the VM) → the hub is
+     asked as above (`inbound._unclaimed`), and where waiting cannot claim it - the row's pairing expired unclaimed, or
+     a live pairing that is not the row's - the fixed text goes at once; where the hub names the row's pairing `active`
+     with its claim `missing` (`pairing.claim` of the device view: the hub's own measurement that the session's VM lost
+     the claim after a move, which it restores, §17.7) → `texts.RECONNECTING` at once (reason `pairing_claim_missing`, logged
+     `reconnecting`);
+     an `active` pairing without that measurement (the first connection while the guest still claims, a claim that
+     failed in the guest, a hub before the field), any other answer of the hub and any other `409 state_conflict` →
+     `held` and offered again up to the hold limit - the device does not decide that the VM was switched (ADR-820); `400 request_invalid` (no prompt was sent
      and this text never will be) → the fixed text that the message was not delivered; anything else - a timeout, an
      unreachable guest, `503 unavailable` - → `held` and handed over again at the next pass with the same event ID
      (the hub refuses a repeat: `prompt_taken` → `accepted`, so the text arrives at most once but for the residual risk of ADR-706 §4). An

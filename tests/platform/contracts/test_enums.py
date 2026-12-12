@@ -135,6 +135,7 @@ SPEC_OUTBOX_KINDS = (
     " access_observation"  # ADR-818 section 6 (contracts/changes/ADR-818.md)
     " access_refused"  # ADR-818 section 5 (contracts/changes/ADR-818.md)
     " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
+    " orchestrator_claim"  # ADR-320 section 4, 05-runner.md section 17.7
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"

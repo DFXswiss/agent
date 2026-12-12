@@ -1,0 +1,12 @@
+{
+  "origin_seq": 16,
+  "item_kind": "orchestrator_claim",
+  "body": {
+    "session_id": "01930028-0000-7000-8000-000000000028",
+    "pairing_id": "01930028-0000-7000-8000-000000000029",
+    "claim": "missing",
+    "kept": true,
+    "outcome": null,
+    "at": "2026-12-12T10:35:00.000Z"
+  }
+}
