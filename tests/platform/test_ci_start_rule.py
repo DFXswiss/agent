@@ -231,32 +231,32 @@ RELEASE_GATE_CONDITION = (
     "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
     "github.head_ref == 'staging' && github.base_ref == 'main') || "
     "(github.event_name == 'issue_comment' && github.event.issue.pull_request && "
-    "contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ')) || "
+    "(contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || "
+    "contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 '))) || "
     "(github.event_name == 'workflow_run' && "
     "github.event.workflow_run.head_repository.full_name == github.repository && "
-    "github.event.workflow_run.head_branch == 'staging' && github.event.workflow_run.pull_requests[0].number)"
+    "github.event.workflow_run.head_branch == 'staging')"
 )
 """The exact job condition of the release gate: a person's dispatch on main, the release pull request staging -> main of
-this repository, a comment with the release-record marker on a pull request, or a completed run of a light workflow or
-heavy suite on staging that names its pull request. Any other pull request into main gets a skipped job, which posts
-no status, so the status main requires stays missing (fail closed). A comment with the record marker on a pull request
-into develop takes a runner for seconds: the script reads the pull request through the API and posts nothing for a
-base other than main (a stated deviation of ADR-902 like the gate's own review comments: it reads, builds nothing)."""
+this repository, a comment on a pull request whose body holds the release-record marker or held it before the edit, or
+a completed run of a light workflow or heavy suite on staging. Any other pull request into main gets a skipped job,
+which posts no status, so the status main requires stays missing (fail closed). A record comment on a pull request into
+develop takes a runner for seconds: the script judges the open release pull request again through the API (a stated
+deviation of ADR-902 like the gate's own review comments: it reads, builds nothing)."""
 RELEASE_GATE_GROUP = (
     "${{ github.workflow }}-${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || "
     "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
     "github.head_ref == 'staging' && github.base_ref == 'main') || "
     "(github.event_name == 'issue_comment' && github.event.issue.pull_request && "
-    "contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ')) || "
+    "(contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || "
+    "contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 '))) || "
     "(github.event_name == 'workflow_run' && "
     "github.event.workflow_run.head_repository.full_name == github.repository && "
-    "github.event.workflow_run.head_branch == 'staging' && github.event.workflow_run.pull_requests[0].number)) && "
-    "format('pr-{0}', github.event.pull_request.number || github.event.issue.number || inputs.pr || "
-    "github.event.workflow_run.pull_requests[0].number) || format('none-{0}', github.run_id) }}"
+    "github.event.workflow_run.head_branch == 'staging')) && 'release' || format('none-{0}', github.run_id) }}"
 )
-"""The release gate's exact group: every judging run of one pull request in `pr-<number>`, whatever its event, so they
-serialize and the newest judges last (`cancel-in-progress: true`); every run whose job is skipped in a group of its own,
-so it never cancels a judgement."""
+"""The release gate's exact group: every judging run in the one group `release` (each judges the open release pull
+request staging -> main as it is now, so the newest judges last with `cancel-in-progress: true`, also for a pull
+request's own newer commit); every run whose job is skipped in a group of its own, so it never cancels a judgement."""
 RELEASE_GATE_FOLLOWS = [
     "platform-static",
     "platform-pr-check",
@@ -381,7 +381,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         "pull_request": {"branches": ["main"], "types": SIGNAL_TYPES},
         "issue_comment": {"types": ["created", "edited", "deleted"]},
         "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": ["completed"]},
-        "workflow_dispatch": {"inputs": ["pr"]},
+        "workflow_dispatch": {},
     },
     "platform-runner.yml": MANUAL_ONLY,
     "platform-static.yml": LIGHT_TRIGGER_SET,
@@ -673,7 +673,13 @@ def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer
     assert not {"paths", "paths-ignore"} & set(trigger)
     assert "synchronize" in trigger["types"]
     group = _group(data) or ""
-    assert "github.event.pull_request.number" in group or group == normal(light_group(data))
+    # the release gate keys every judging run by the constant `release` (each judges the open release pull request as
+    # it is now), which is the same for every commit as well
+    assert (
+        "github.event.pull_request.number" in group
+        or group == normal(light_group(data))
+        or (name == RELEASE_GATE_FILE and group == normal(RELEASE_GATE_GROUP))
+    )
     assert "github.sha" not in group
     assert "head.sha" not in group
     assert data["concurrency"]["cancel-in-progress"] is True
