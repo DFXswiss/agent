@@ -320,9 +320,16 @@ describe('a title under an epoch the browser holds no key for', () => {
       task: TASK,
       ref: '',
     });
-    const event = await sealEvent(newer, header, bodyJson({ title: 'Sealed under epoch 2' }), t.ada.identity.sig.privateKey);
+    const event = await sealEvent(
+      newer,
+      header,
+      bodyJson({ title: 'Sealed under epoch 2' }),
+      t.ada.identity.sig.privateKey,
+    );
     const title = { scope_seq: counter, received_at: AT, event };
-    answer(t, link.tag, link, rows, [taskRow(t, TASK, { title, assignee_id: null, opened: [await meta(t, TASK, 'x')] })]);
+    answer(t, link.tag, link, rows, [
+      taskRow(t, TASK, { title, assignee_id: null, opened: [await meta(t, TASK, 'x')] }),
+    ]);
     const found = await readResponsible(t.context, t.org, REF);
     expect(found.task).toMatchObject({ taskId: TASK, title: null });
     expect(found.task!.person).toEqual({ userId: t.ada.id, rule: 'opener', via: null });

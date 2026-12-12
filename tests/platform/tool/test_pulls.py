@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import stat
 from datetime import UTC, datetime
@@ -15,7 +16,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import devicereq, pulls, pullstate
+from agent_platform import devicereq, involvement, pulls, pullstate
 from agent_platform import state as tool_state
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import context as crypto
@@ -561,13 +562,13 @@ def test_the_listed_tasks_are_named_from_the_hubs_titles_each_verified_once(
     device_link(hub, account, task, "Octo/Repo", 5)
     device_link(hub, account, other, "Octo/Repo", 6)
     opened: list[str] = []
-    real = pulls.involvement.open_title
+    real = involvement.open_title
 
-    def counted(account_: Any, place: Any, task_id: str, item: object) -> str | None:
+    def counted(account_: Any, place: tuple[str, str], task_id: str, item: object) -> str | None:
         opened.append(task_id)
         return real(account_, place, task_id, item)
 
-    monkeypatch.setattr(pulls.involvement, "open_title", counted)
+    monkeypatch.setattr(involvement, "open_title", counted)
     reads = len([r for r in hub.requests if r.path == f"/v1/scopes/{wg}/events"])
     names = {i["number"]: i["title"] for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
     assert names == {5: "Fix the login bug", 6: "Other work"}
@@ -634,14 +635,14 @@ def test_a_cache_that_cannot_be_written_never_fails_the_list(
     home.save_titles({"a": "one", "b": "two"})
     assert home.load_titles() == {"a": "one", "b": "two"}
     names: list[str] = []
-    real = tool_state.os.replace
+    real = os.replace
 
     def failing(source: str, target: Any) -> None:
         names.append(Path(source).name)
         raise OSError("busy")
 
     with monkeypatch.context() as patched:
-        patched.setattr(tool_state.os, "replace", failing)
+        patched.setattr(os, "replace", failing)
         for _ in range(2):
             with pytest.raises(OSError, match="busy"):
                 home.save_titles({"c": "three"})
@@ -649,7 +650,7 @@ def test_a_cache_that_cannot_be_written_never_fails_the_list(
     assert all(name.startswith(".titles.json.") and name.endswith(".tmp") for name in names)
     assert sorted(path.name for path in home.path.iterdir() if path.name.startswith(".titles")) == []
     assert home.load_titles() == {"a": "one", "b": "two"}
-    assert real is tool_state.os.replace
+    assert real is os.replace
 
 
 def test_a_failed_batch_names_only_its_own_links(tool: Tool, hub: HubFake, account: User) -> None:
