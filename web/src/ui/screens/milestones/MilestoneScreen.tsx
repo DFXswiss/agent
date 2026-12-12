@@ -349,7 +349,11 @@ const itemAttributes = (item: ChecklistItem) => ({
 /** Whether the milestone holds the pull request `ref` already under another link row than `link` (repository and
  *  number compared as GitHub does, the repository without case); the same link row again is no duplicate (the hub
  *  answers it with `created` false). */
-export function heldElsewhere(rows: readonly PrRow[], ref: PullRef, link: PullLink): boolean {
+export function heldElsewhere(
+  rows: readonly PrRow[],
+  ref: PullRef,
+  link: Pick<PullLink, 'wg' | 'epoch' | 'tag'>,
+): boolean {
   return rows.some((row) => {
     const pull = row.link?.pull ?? null;
     const same = row.pr.wg_id === link.wg && row.pr.epoch === link.epoch && row.pr.tag === link.tag;
