@@ -1178,11 +1178,14 @@ the time the bridge was last seen; with `wait_seconds` (at most 300) it waits th
 never queued for later. One-time setup on a Mac: a LaunchAgent in your login session (AppleScript, Chrome and your
 files are reachable only from there), for example `~/Library/LaunchAgents/<label>.plist` with `ProgramArguments`
 `agent-platform host on --respect-off`, `RunAtLoad` and `KeepAlive` true, loaded with `launchctl load`. Switching the
-bridge off - `host off` here, or at the hub from another computer or the web - stops a running command or question
-and leaves the off marker on this computer: at once for `host off` here, within seconds for a switch at the hub once
-the hub answers (it is asked in the background, so a hub that is slow or out of reach never delays `host off` here or
-the command's own timeout; while it does not answer, the command runs to its own timeout unless you run `host off`
-here); while the marker is there, every start with `--respect-off` ends at once and switches nothing on. Only your own `host on` (without `--respect-off`) switches it on again.
+bridge off - `host off` here, or `host off` with the agent tool on another computer (the hub's switch; a browser
+cannot switch it) - stops a running command or question and leaves the off marker on this computer: at once for
+`host off` here, within seconds for a switch at the hub once the hub answers (it is asked in the background, so a hub
+that is slow or out of reach never delays `host off` here or the command's own timeout; while it does not answer, the
+command runs to its own timeout unless you run `host off` here). A start with `--respect-off` never switches the
+bridge on: it ends at once while the marker is there, and otherwise asks the hub first - off there (also a `host off`
+on another computer while this one was asleep) writes the marker and ends, and while the hub cannot be asked it serves
+nothing and asks again. Only your own `host on` (without `--respect-off`) switches it on again.
 
 What the question shows is what runs: the whole command and directory, the size and the first 2000 characters of
 standard input or of a file's new content, with every newline, tab, control, invisible or direction-changing character
