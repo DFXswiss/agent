@@ -11,6 +11,8 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -22,6 +24,7 @@ from agent_doubles.mail.oauth import ProviderDouble
 from agent_doubles.mail.testca import DoubleCA
 from agent_platform import credentials, creds, devicereq, mailsignin, pairing
 from agent_platform.errors import PlatformError
+from agent_platform.state import Home
 
 from .conftest import Tool
 from .fakes import mailboxes as fake
@@ -389,6 +392,148 @@ def test_the_loopback_listener_without_an_ipv6_loopback_serves_ipv4(monkeypatch:
         )
     assert expired.value.code == "pairing_timeout"
     assert ports
+
+
+def _ipv6_loopback() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6) as probe:
+            probe.bind(("::1", 0))
+    except OSError:
+        return False
+    return True
+
+
+IPV6 = pytest.mark.skipif(not _ipv6_loopback(), reason="this computer has no IPv6 loopback (::1)")
+
+
+def test_the_ipv6_probe_says_no_where_there_is_no_ipv6_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_args: Any) -> socket.socket:
+        raise OSError("no IPv6")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    assert _ipv6_loopback() is False
+
+
+def _preset(provider: ProviderDouble, monkeypatch: pytest.MonkeyPatch, name: str = "microsoft") -> list[str]:
+    real = mailsignin.PROVIDERS[name]
+    double = mailsignin.Provider(
+        provider.authorize_url, provider.token_url, "imap.example.org", "imap", real.extra, real.redirect_host
+    )
+    monkeypatch.setitem(mailsignin.PROVIDERS, name, double)
+    return ["--provider", name, "--client-id", provider.client_id, "--client-secret-stdin"]
+
+
+@IPV6
+def test_the_microsoft_redirect_is_served_over_the_ipv6_loopback(  # noqa: PLR0917 - fixtures
+    tool: Tool, hub: HubFake, account: User, provider: ProviderDouble, ca: DoubleCA, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pass 2 of Review 2 of #997: a browser that resolves `localhost` to `::1` reaches the listener - the callback is
+    sent explicitly to `[::1]:<port>` and the sign-in completes."""
+    served: list[Any] = []
+    visitors: list[threading.Thread] = []
+
+    def over_ipv6(_environ: Any, url: str, _fallback: str) -> None:
+        def visit() -> None:
+            with httpx.Client(verify=ca.client_context()) as client:
+                location = urlsplit(client.get(url).headers["location"])
+                served.append(location.hostname)
+                served.append(client.get(f"http://[::1]:{location.port}/?{location.query}").status_code)
+
+        visitors.append(threading.Thread(target=visit, daemon=True))
+        visitors[0].start()
+
+    argv = _preset(provider, monkeypatch)
+    monkeypatch.setattr(mailsignin, "open_browser", over_ipv6)
+    code, done = tool.run(
+        "mailbox", "signin", *argv, "--name", "work", "--email", "owner@example.org", stdin=SECRET
+    )  # fmt: skip
+    assert code == 0, done
+    visitors[0].join(timeout=10)
+    assert served == ["localhost", 200]
+    assert provider.valid(stored(hub, account, done["mailbox_id"])["oauth"]["refresh_token"])
+
+
+@IPV6
+def test_the_listener_serves_a_request_over_the_ipv6_loopback() -> None:
+    """`pairing.serve_loopback(ipv6=True)` answers a request sent to `[::1]:<port>` (the twin listener is served)."""
+    answered: list[int] = []
+
+    def handler_for(_port: int, done: Callable[[], None]) -> type[http.server.BaseHTTPRequestHandler]:
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:
+                """Quiet."""
+
+            def do_GET(self) -> None:
+                self.send_response(204)
+                self.end_headers()
+                done()
+
+        return Handler
+
+    visitors: list[threading.Thread] = []
+
+    def ready(port: int) -> None:
+        def visit() -> None:
+            with httpx.Client() as client:
+                answered.append(client.get(f"http://[::1]:{port}/").status_code)
+
+        visitors.append(threading.Thread(target=visit, daemon=True))
+        visitors[0].start()
+
+    pairing.serve_loopback(handler_for, ready, 10.0, PlatformError("pairing_timeout"), ipv6=True)
+    visitors[0].join(timeout=10)
+    assert answered == [204]
+
+
+def _always_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`select` reports every listener readable although no connection waits (a connection that went away before
+    `accept`, as BSD and macOS drop an aborted one from the accept queue)."""
+    monkeypatch.setattr(pairing, "select", SimpleNamespace(select=lambda ready, _w, _x, _t: (list(ready), [], [])))
+
+
+def _within(seconds: float, call: Callable[[], Any]) -> list[Any]:
+    """Run `call` in a thread; it must end within `seconds` (a blocked listener would not)."""
+    outcome: list[Any] = []
+
+    def run() -> None:
+        try:
+            outcome.append(call())
+        except PlatformError as error:
+            outcome.append(error.fields.get("reason", error.code))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    assert not thread.is_alive(), "the loopback listener did not end by its deadline"
+    return outcome
+
+
+def test_a_reported_connection_that_is_gone_never_holds_the_sign_in(
+    tool: Tool, account: User, provider: ProviderDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pass 2 of Review 2 of #997: with both listeners (`localhost`) reported readable and no connection pending, the
+    sign-in still ends by its deadline (before, `handle_request` waited without a bound)."""
+    argv = _preset(provider, monkeypatch)
+    monkeypatch.setattr(mailsignin, "SIGN_IN_TIMEOUT_S", 1.0)
+    monkeypatch.setattr(mailsignin, "open_browser", lambda *_args: None)
+    _always_ready(monkeypatch)
+
+    def sign_in() -> Any:
+        return tool.run(
+            "mailbox", "signin", *argv, "--name", "work", "--email", "owner@example.org", stdin=SECRET
+        )  # fmt: skip
+
+    ((code, failed),) = _within(8, sign_in)
+    assert (code, failed["error"], failed["reason"]) == (1, "sign_in_failed", "timeout")
+
+
+def test_a_reported_connection_that_is_gone_never_holds_the_pairing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same for the pairing's listener (`pairing.listen`, one listener on `127.0.0.1`)."""
+    pair = pairing.Pairing(Home(tmp_path / "h", "/nonexistent", False), "http://127.0.0.1:1", "n", "h")
+    _always_ready(monkeypatch)
+    assert _within(8, lambda: pairing.listen(pair, lambda _port: None, timeout=1.0)) == ["pairing_timeout"]
 
 
 def test_set_mailbox_never_replaces_a_provider_sign_in() -> None:

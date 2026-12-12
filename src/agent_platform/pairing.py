@@ -518,7 +518,9 @@ def serve_loopback(
     `localhost`, which a browser may resolve to either - until the handler calls `done` or `timeout` seconds passed
     (`expired` is raised). Only loopback addresses are bound. Every accepted connection gets at most the time that is
     left (the handler's socket timeout, `StreamRequestHandler.timeout`), so a connection that sends nothing never holds
-    the loop past the deadline. Used by the pairing (`listen`) and the mailbox sign-in (`mailsignin`)."""
+    the loop past the deadline, and every listener waits for a connection at most `POLL_S` (`server.timeout`), also
+    when `select` reported one that is gone before it is accepted. Used by the pairing (`listen`) and the mailbox
+    sign-in (`mailsignin`)."""
     finished: list[bool] = []
     servers = [HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)]
     port = servers[0].server_address[1]
@@ -537,6 +539,9 @@ def serve_loopback(
             handler.timeout = left
             ready, _, _ = select.select(servers, [], [], min(POLL_S, left))
             for server in ready:
+                # bounded as well: a connection `select` reported may be gone before `accept` (BSD and macOS
+                # drop an aborted connection from the accept queue); `handle_request` would wait for the next
+                server.timeout = min(POLL_S, left)
                 server.handle_request()
     finally:
         for server in servers:
