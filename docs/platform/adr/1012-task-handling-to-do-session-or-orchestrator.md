@@ -57,7 +57,12 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
   how the agent will work before the first prompt; `todo` is accepted only for a task that never had a main session
   (`409 conflict`, `detail.reason: "started"`): a task that had an agent is never a to-do again, so its next prompt
   always runs with a handling of `session` or `orchestrator`. The hosted orchestrator's task and an analysis keep `session` (`403 forbidden`, `detail.reason`
-  `orchestrator` / `analysis`). Audit `task.handling {handling}` (none for an unchanged value), the `task` frame.
+  `orchestrator` / `analysis`). Audit `task.handling {handling}` (none for an unchanged value), the `task` frame. A
+  change between `session` and `orchestrator` of a task whose model the hub stored as a role model
+  (`hub.task.model_by_role`) stores the new role's model in the same transaction (audit `task.model`, section 4).
+- **Every task gets its handling explicitly**: `POST /v1/tasks` and the task a `person.request` captures (ADR-351,
+  `todo`) name it in their insert; the column's default `session` stays only so that the previous hub code, which
+  does not know the column, can still write tasks during a rolling deploy.
 - **The first agent of a to-do**: the first prompt of a `todo` task (or `start_agent`) starts it as `session`, with
   the role model of section 4 when it has no model - the person chooses `orchestrator` with the change above before,
   in the web on the task page and in the tool with `task handling`. The change is part of the start's transaction and
@@ -149,6 +154,11 @@ orchestrator session delegates to a subagent.
     a task with a prompt that names none (`todo` preselects to-do in the web; the hub then takes `session`). A client
     that has not read it, and the agent tool without `--handling`, send no handling and leave the choice to the hub.
   The setting applies at the moment named; a change never changes an existing task or a running session (ADR-791).
+- **Whose model it is.** `hub.task.model_by_role` is true while the task's model is one the hub stored as a role model.
+  A change of the handling between `session` and `orchestrator` (section 1) then stores the new role's model, with the
+  feature on and the gate passed, else the model stays; `PUT /v1/tasks/{task}/model` (the person's choice, also of the
+  same model) clears the mark, and `model_id` of `POST /v1/tasks` never sets it, so a model a person chose always
+  stays.
 - **The model gate.** A role model is stored on a task only when the organization passes the feature gate
   `task.model` (ADR-641 §1, `agent_hub.models.allowed.require_feature`); while it does not, the task keeps the owner's
   default and no error is raised, since the person chose no model. This change does not touch that gate (pull request

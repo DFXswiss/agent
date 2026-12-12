@@ -357,18 +357,18 @@ def _handling(
     *,
     captured: bool,
     special: bool,
-) -> tuple[str, str | None]:
-    """The handling a new task is stored with and its model (ADR-1012 sections 1 and 4): a task that gets its main
-    session now (its prompt or `start`) and has no chosen model gets the organization's role model of its handling -
-    the one named or the organization's preselection; a captured task gets it with its first agent
-    (`handling_task.on_first_start`), the hosted orchestrator's task and an analysis never."""
+) -> tuple[str, str | None, bool]:
+    """The handling a new task is stored with, its model and whether the hub chose that model (ADR-1012 sections 1
+    and 4): a task that gets its main session now (its prompt or `start`) and has no chosen model gets the
+    organization's role model of its handling - the one named or the organization's preselection; a captured task gets
+    it with its first agent (`handling_task.on_first_start`), the hosted orchestrator's task and an analysis never."""
     switches = context.config.features
     stored = handling_task.for_new_task(
         connection, org_id, named, captured=captured, special=special, switches=switches
     )
     if captured or special:
-        return stored, model_id
-    return stored, handling_task.start_model(
+        return stored, model_id, False
+    model = handling_task.start_model(
         connection,
         org_id,
         stored,
@@ -376,6 +376,7 @@ def _handling(
         switches=switches,
         root_key=context.config.platform_root_key,
     )
+    return stored, model, model != model_id
 
 
 def _captured(
@@ -496,13 +497,13 @@ def create_task(
                 raise HubError("id_conflict")
             return Outcome(body=_replayed_create(connection, user, task_id, wg_id, events, given=given))
         state = IDLE if captured else SCHEDULING
-        stored_handling, model_id = _handling(
+        stored_handling, model_id, by_role = _handling(
             context, connection, org_id, named, model_id, captured=captured, special=special
         )
         inserted = connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
-            " github_identity, analysis, agent_profile, status, urgency, assignee_id, topic_id, model_id, handling)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " github_identity, analysis, agent_profile, status, urgency, assignee_id, topic_id, model_id, handling,"
+            " model_by_role) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (id) DO NOTHING RETURNING id",
             (
                 task_id,
@@ -522,6 +523,7 @@ def create_task(
                 *fields_given.stored(),
                 model_id,
                 stored_handling,
+                by_role,
             ),
         ).fetchone()
         if inserted is None:  # a concurrent create of the same task_id with other events committed first

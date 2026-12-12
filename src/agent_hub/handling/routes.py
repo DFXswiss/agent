@@ -53,7 +53,14 @@ def put_task_handling(context: HubContext, user: UUID, task_id: UUID, handling: 
     with transaction(context.pool) as connection:
         locked = task_for_write(connection, user, task_id)
         body = task.change(
-            connection, locked, handling, actor=Actor("user", user), now=context.clock(), effects=effects
+            connection,
+            locked,
+            handling,
+            actor=Actor("user", user),
+            now=context.clock(),
+            effects=effects,
+            switches=context.config.features,
+            root_key=context.config.platform_root_key,
         )
     return body, effects
 

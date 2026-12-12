@@ -5,7 +5,9 @@
 -- nothing starts), `session` (one session works on it) or `orchestrator` (its main session works with the computed
 -- built-in profile `task_orchestrator`, which writes no code itself, section 2). A task that never had a session is a
 -- captured task (ADR-107) and becomes `todo`; every other task `session`. The previous hub code ignores the column and
--- writes its default `session`.
+-- writes its default `session`. `hub.task.model_by_role` marks a task's model that the hub stored as the role model of
+-- its handling (ADR-1012 section 4), not a person: a change between `session` and `orchestrator` replaces only such a
+-- model by the new role's; a person's choice of a model clears the mark.
 --
 -- `hub.org_task_handling` is the organization's setting (ADR-1012 section 4): the models of the three roles and the
 -- handling the clients preselect. No row exists by default (the hub then applies DFX's defaults); an admin's change
@@ -13,6 +15,7 @@
 
 ALTER TABLE hub.task ADD COLUMN handling text NOT NULL DEFAULT 'session'
   CHECK (handling IN ('todo', 'session', 'orchestrator'));
+ALTER TABLE hub.task ADD COLUMN model_by_role boolean NOT NULL DEFAULT false;
 UPDATE hub.task t SET handling = 'todo' WHERE NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id);
 
 CREATE TABLE hub.org_task_handling (

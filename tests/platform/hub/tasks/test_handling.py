@@ -196,6 +196,41 @@ def test_the_first_prompt_of_a_to_do_starts_one_session_with_its_role_model(desk
     assert len(audit_rows(desk, "task.handling")) == 1
 
 
+def test_a_change_of_the_role_brings_its_model_unless_a_person_chose_one(desk: Desk) -> None:
+    """ADR-1012 section 4: a model the hub stored as a role model follows a change between `session` and
+    `orchestrator`; a model the person chose stays."""
+    _announce(desk)
+    writer = desk.scene.writer
+    _captured, body = _create(desk, captured=True)
+    task = body["task_id"]
+    assert desk.prompt(writer, task).status_code == 200
+    desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE task_id = %s", task)
+    assert _stored(desk, task) == ("session", OPUS)
+    assert _put(writer, task, "orchestrator").status_code == 200
+    assert _stored(desk, task) == ("orchestrator", FABLE)
+    assert [row[3] for row in audit_rows(desk, "task.model")] == [{"model_id": FABLE}]
+    assert _put(writer, task, "session").status_code == 200
+    assert _stored(desk, task) == ("session", OPUS)
+    # the person's model stays through every change
+    chosen = writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": "claude-sonnet-5-5"})
+    assert chosen.status_code == 200, chosen.text
+    assert _put(writer, task, "orchestrator").status_code == 200
+    assert _stored(desk, task) == ("orchestrator", "claude-sonnet-5-5")
+    # a task created with the person's model keeps it too; one created with the hub's role model follows
+    _response, body = _create(desk, model_id="claude-sonnet-5-5")
+    desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE task_id = %s", body["task_id"])
+    assert _put(writer, body["task_id"], "orchestrator").status_code == 200
+    assert _stored(desk, body["task_id"]) == ("orchestrator", "claude-sonnet-5-5")
+    _response, body = _create(desk)
+    desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE task_id = %s", body["task_id"])
+    assert _put(writer, body["task_id"], "orchestrator").status_code == 200
+    assert _stored(desk, body["task_id"]) == ("orchestrator", FABLE)
+    # without the model gate the role model cannot apply: the model stays
+    desk.execute("UPDATE hub.device SET features = '{}'")
+    assert _put(writer, body["task_id"], "session").status_code == 200
+    assert _stored(desk, body["task_id"]) == ("session", FABLE)
+
+
 def test_a_task_that_had_an_agent_never_becomes_a_to_do_again(desk: Desk) -> None:
     writer = desk.scene.writer
     _captured, body = _create(desk, captured=True)

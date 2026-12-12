@@ -328,6 +328,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("moved_at", TS),  # ADR-631, migration 0103_task_move_marks: the cooldown of capacity.rebalance
         ("move_after_turn", TS),
         ("handling", T),  # ADR-1012, migration 20261212092241_task_handling: todo, session or orchestrator
+        ("model_by_role", BOOL),  # the same migration: the hub stored the role model as the task's model
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],

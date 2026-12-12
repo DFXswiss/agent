@@ -108,6 +108,8 @@ def set_task_model(
     current = cast(
         tuple[Any, ...], connection.execute("SELECT model_id FROM hub.task WHERE id = %s", (task.id,)).fetchone()
     )
+    # the person's choice: the model is no longer the role model the hub stored (ADR-1012 section 4)
+    connection.execute("UPDATE hub.task SET model_by_role = false WHERE id = %s AND model_by_role", (task.id,))
     if current[0] == model_id:
         unchanged()
         return effects

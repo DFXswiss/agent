@@ -123,7 +123,7 @@ def on_first_start(
         audit(connection, actor, AUDIT, task, now, detail={"handling": handling})
     model = start_model(connection, task.org_id, handling, stored[1], switches=switches, root_key=root_key)
     if model != stored[1]:
-        connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model, task.id))
+        connection.execute("UPDATE hub.task SET model_id = %s, model_by_role = true WHERE id = %s", (model, task.id))
 
 
 def _refusal(connection: Connection, task: TaskRow, handling: str) -> HubError | None:
@@ -157,12 +157,46 @@ def _refusal(connection: Connection, task: TaskRow, handling: str) -> HubError |
     return None
 
 
+def _role_switch(
+    connection: Connection,
+    task: TaskRow,
+    handling: str,
+    by_role: bool,
+    *,
+    actor: Actor,
+    now: datetime,
+    switches: Switches,
+    root_key: bytes,
+) -> None:
+    """A model the hub stored as the role model of the old handling becomes the new handling's role model (ADR-1012
+    section 4); a model a person chose, and every model while the role model cannot apply, stays."""
+    if not by_role:
+        return
+    model = start_model(connection, task.org_id, handling, None, switches=switches, root_key=root_key)
+    if model is None:
+        return
+    connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model, task.id))
+    audit(connection, actor, "task.model", task, now, detail={"model_id": model})
+
+
 def change(
-    connection: Connection, task: TaskRow, handling: str, *, actor: Actor, now: datetime, effects: Effects
+    connection: Connection,
+    task: TaskRow,
+    handling: str,
+    *,
+    actor: Actor,
+    now: datetime,
+    effects: Effects,
+    switches: Switches,
+    root_key: bytes,
 ) -> dict[str, Any]:
     """`PUT /v1/tasks/{task}/handling` on a locked writable task (module docstring; the route's body allows only the
-    three values); the answer `{task}`."""
-    stored = cast(tuple[str], connection.execute("SELECT handling FROM hub.task WHERE id = %s", (task.id,)).fetchone())
+    three values); the answer `{task}`. A change between `session` and `orchestrator` of a task whose model the hub
+    stored as a role model stores the new role's model (`_role_switch`)."""
+    stored = cast(
+        tuple[str, bool],
+        connection.execute("SELECT handling, model_by_role FROM hub.task WHERE id = %s", (task.id,)).fetchone(),
+    )
     if stored[0] == handling:
         unchanged()
         return {"task": rows.task_json(connection, task.id)}
@@ -171,6 +205,7 @@ def change(
         raise refused
     connection.execute("UPDATE hub.task SET handling = %s WHERE id = %s", (handling, task.id))
     audit(connection, actor, AUDIT, task, now, detail={"handling": handling})
+    _role_switch(connection, task, handling, stored[1], actor=actor, now=now, switches=switches, root_key=root_key)
     row = rows.task_json(connection, task.id) or {}
     effects.org_frame(task.org_id, "task", row)
     return {"task": row}
