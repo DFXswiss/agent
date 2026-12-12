@@ -19,6 +19,7 @@ The rules (ADR-1040 section 2 states them; the functions below are their exact d
   sentence after an abbreviation of `ABBREVIATIONS`, after a single letter (`z. B.`, initials) or after a number of one
   or two digits that a German month of `MONTHS` follows (a date, `12. Dezember`) or that opens the text in emphasis
   (a numbering, `**2. Title**`); an escaped `\\.` never does.
+  A closing quote may also be the German one, U+201C, which closes a German quotation.
   Headings, table rows, HTML blocks, code, front matter and link reference definitions are no prose lines.
 - `table-prose`: a table holds short facts only: no cell has more than `CELL_BOUND` characters or a sentence boundary.
 - `data-table`: an entry of `DATA_TABLES` names a table its file does not have.
@@ -148,8 +149,9 @@ TAG_RE = re.compile(
     re.S,
 )
 BACKTICKS_RE = re.compile(r"`+")
-# Closing and opening quotes, brackets and emphasis around a sentence boundary (typographic quotes as escapes).
-CLOSERS = frozenset(")]\"'\u201d\u2019\u00bb*_")
+# Closing and opening quotes, brackets and emphasis around a sentence boundary (typographic quotes as escapes). U+201C
+# closes a German quotation and opens an English one, so it counts on both sides.
+CLOSERS = frozenset(")]\"'\u201c\u201d\u2019\u00bb*_")
 OPENERS = frozenset("*_\"'([\u201c\u201e\u2018\u00ab")
 # What separates the word before a `.` from the text before it: whitespace, opening brackets, quotes and emphasis.
 WORD_SPLIT_RE = re.compile("[\\s(\\[\"'\u201c\u201e\u2018\u00ab*_]")

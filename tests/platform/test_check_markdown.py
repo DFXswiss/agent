@@ -101,6 +101,8 @@ def test_a_good_file_has_no_findings() -> None:
         ("exit\n0. Installation defaults\n", "a.md:2: one-sentence-per-line: a new sentence starts at column 4"),
         ("Step **2. Next** one\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 11"),
         ("Im Jahr 2026. Dezember folgt\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 15"),
+        # the German closing quote U+201C after the point
+        ("Er sagte „Ja.“ Dann ging er.\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 16"),
         (
             "| A | B |\n|---|---|\n| " + "c" * 121 + " | d |\n",
             "a.md:3: table-prose: cell 1 has 121 characters (at most 120)",
@@ -155,6 +157,7 @@ def test_boundaries_of_a_text() -> None:
     assert TOOL.boundaries("One. Two! Three? (Four.) Five") == [(4, 5), (9, 10), (16, 17), (24, 25)]
     assert TOOL.boundaries("End. ") == []
     assert TOOL.boundaries("End. (") == []
+    assert TOOL.boundaries("„Ja.“ Nein") == [(5, 6)]
     # a German date is no boundary, a number before another word is one, also behind opening quotes or brackets
     assert TOOL.boundaries("Am 1. Dezember. Section 2. (The") == [(15, 16), (26, 27)]
     assert TOOL.boundaries("Step 3. `x`") == [(7, 8)]
