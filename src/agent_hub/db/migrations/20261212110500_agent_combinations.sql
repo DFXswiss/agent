@@ -11,15 +11,13 @@
 --
 -- `wg_agent_default` is the default combination of a workgroup, which a new task takes at its creation and keeps
 -- (the owner's decision 7 of 2026-12-12); an admin of the workgroup's organization changes it (the workgroup's
--- `agent-default` route, audit `workgroup.agent_default`). `model_id` null is the program's default model; `set_by`
--- null marks the row this migration wrote.
+-- `agent-default` route, audit `workgroup.agent_default`). `model_id` null is the program's default model.
 --
--- **Backfill rule** (the one rule `agent_hub.agents.defaults.DERIVED` also applies to a workgroup created later, until
--- an admin stores a default): every existing workgroup gets the first agent program on the family `claude` with the
--- access kind its people use today - `api_key` when an active user member of its organization holds an own API key
--- record (`anthropic_api_key`) and none holds an own subscription record (`claude_subscription`), else
--- `subscription` (an own subscription, or the organization's subscriptions, which every walk of an `auto` preference
--- tries first); the model null.
+-- **No backfill** (ADR-1027 section 5): a workgroup without a row has the migrated default - the first agent program
+-- with the creator's current access, which the hub resolves for each new task at its creation with the rules of
+-- ADR-818 section 2 and stores with the task (`agent_hub.agents.defaults.current_access`). One access kind per
+-- workgroup would take from a member the access they run on today (their own API key, DFX access); so this migration
+-- writes no row, and only an admin's default names an explicit access kind.
 --
 -- Both tables are new and additive: the previous hub code starts on this schema and ignores them. The hub deletes no
 -- row (rule E-66); an overwritten default stays in `hub.row_history`.
@@ -69,18 +67,6 @@ CREATE TABLE hub.wg_agent_default (
     ('antigravity-cli', 'google', 'api_key')))
 );
 CREATE INDEX wg_agent_default_org ON hub.wg_agent_default (org_id);
-
-INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind, model_id, set_by, set_at)
-SELECT w.id, w.org_id, 'claude-code', 'claude',
-       CASE WHEN EXISTS (SELECT 1 FROM hub.org_member m JOIN hub.credential c ON c.owner_id = m.principal_id
-                          WHERE m.org_id = w.org_id AND m.kind = 'user' AND m.removed_seq IS NULL
-                            AND c.kind = 'anthropic_api_key' AND c.is_primary)
-             AND NOT EXISTS (SELECT 1 FROM hub.org_member m JOIN hub.credential c ON c.owner_id = m.principal_id
-                              WHERE m.org_id = w.org_id AND m.kind = 'user' AND m.removed_seq IS NULL
-                                AND c.kind = 'claude_subscription' AND c.is_primary)
-            THEN 'api_key' ELSE 'subscription' END,
-       NULL, NULL, now()
-  FROM hub.wg w;
 
 CREATE TRIGGER task_combination_history AFTER UPDATE OR DELETE ON hub.task_combination
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'task_id', '', '', '');

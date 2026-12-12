@@ -18,6 +18,8 @@ the workgroup default (`agent_hub.agents.defaults`), the placement (`agent_hub.s
 - `UNAVAILABLE` with the details of `DETAILS`: the failure of a session whose combination cannot run - no device with
   the program's runtime, no credential of the combination, no relay, or the feature switched off. Nothing falls back to
   another combination (the owner's decision 6 of 2026-12-12): the session fails visibly.
+- `OPEN`: the subscription combinations of the relayed families, refused until the owner decides (`refuse_open`,
+  `409 combination_unavailable` with the reason `owner_decision_open`, ADR-1027 section 12).
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from typing import Any
 
 from agent_hub.config import ModelCatalog
 from agent_hub.device.features import AGENT_ANTIGRAVITY, AGENT_CODEX
+from agent_hub.errors import HubError
 
 CLAUDE_CODE, CODEX, ANTIGRAVITY = "claude-code", "codex-app-server", "antigravity-cli"
 PROGRAMS = (CLAUDE_CODE, CODEX, ANTIGRAVITY)
@@ -87,8 +90,14 @@ ALLOWED = (
     Combination(ANTIGRAVITY, GOOGLE, API_KEY),
 )
 """Every allowed combination (ADR-1027, the owner's decisions 2 to 5 of 2026-12-12), in the order clients list them."""
-DEFAULT = ALLOWED[0]
-"""The combination of a workgroup without a stored default whose people hold no record (`agent_hub.agents.defaults`)."""
+OPEN = frozenset(item for item in ALLOWED if item.relayed and item.kind == SUBSCRIPTION)
+"""The combinations whose use waits for the owner (ADR-1027 section 12 b and c: a subscription login of a relayed
+family cannot reach its model through the relay without its token reaching the VM): a task pin, a workgroup default,
+a record and a login of them are refused with `UNAVAILABLE` and the reason `OWNER_DECISION_OPEN` (`refuse_open`)."""
+OWNER_DECISION_OPEN = "owner_decision_open"
+REASON = "reason"
+"""The one key of the detail of an error `409 combination_unavailable` of the hub's API (03-api.md section 4.6.7):
+`{"reason": "feature_off" | "owner_decision_open"}`; a session names its detail in `combination_detail`."""
 FIELDS = ("agent_program", "provider_family", "access_kind")
 """The request fields of a combination, in the order of `Combination`."""
 
@@ -96,6 +105,17 @@ FIELDS = ("agent_program", "provider_family", "access_kind")
 def find(program: object, family: object, kind: object) -> Combination | None:
     """The allowed combination of the three values, None for any other."""
     return next((item for item in ALLOWED if (item.program, item.family, item.kind) == (program, family, kind)), None)
+
+
+def unavailable(reason: str) -> HubError:
+    """The error `409 combination_unavailable` with its detail (`REASON`)."""
+    return HubError(UNAVAILABLE, detail={REASON: reason})
+
+
+def refuse_open(combination: Combination) -> None:
+    """`409 combination_unavailable` with the reason `owner_decision_open` for a combination of `OPEN`."""
+    if combination in OPEN:
+        raise unavailable(OWNER_DECISION_OPEN)
 
 
 def pointers(program: object, family: object, kind: object, prefix: str = "") -> list[str]:

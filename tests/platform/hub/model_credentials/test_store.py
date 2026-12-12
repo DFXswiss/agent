@@ -285,10 +285,9 @@ def send(desk: Desk, user: Actor, device: Actor, kind: str, body: Json) -> httpx
     return desk.send(user, desk.request(user, device, kind, body=body))
 
 
-@pytest.mark.parametrize("kind", ["model.check", "model.login"])
-def test_the_check_and_the_login_go_to_a_central_executor_only(desk: Desk, kind: str, monkeypatch: Any) -> None:
-    user, device = desk.scene.writer, runner(desk)
-    body = {"kind": KIND} if kind == "model.check" else {"kind": sealed.OPENAI_SUBSCRIPTION}
+def test_the_check_goes_to_a_central_executor_only(desk: Desk, monkeypatch: Any) -> None:
+    user, device, kind = desk.scene.writer, runner(desk), "model.check"
+    body = {"kind": KIND}
     # no central executor at all: the clear refusal
     assert error(send(desk, user, device, kind, body)) == (409, "conflict", {"reason": "central_unavailable"})
     central = executor(desk)
@@ -313,12 +312,18 @@ def test_the_check_and_the_login_go_to_a_central_executor_only(desk: Desk, kind:
     assert desk.state(request_id) == "answered"
 
 
-def test_the_executor_stores_the_login_it_answers(desk: Desk) -> None:
+OWNER_DECISION_OPEN = (409, "combination_unavailable", {"reason": "owner_decision_open"})
+
+
+@pytest.mark.parametrize("kind", [sealed.OPENAI_SUBSCRIPTION, sealed.GOOGLE_SUBSCRIPTION])
+def test_no_subscription_login_or_record_is_taken_until_the_owner_decides(desk: Desk, kind: str) -> None:
+    """ADR-1027 section 12 b and c: a `model.login` and a record of a subscription kind of the relayed families are
+    `409 combination_unavailable` with the reason `owner_decision_open`; nothing is stored, nothing is sent."""
     user, central, device = desk.scene.writer, executor(desk), runner(desk)
-    kind = sealed.OPENAI_SUBSCRIPTION
-    login = send(desk, user, central, "model.login", {"kind": kind}).json()["request_id"]
+    assert error(send(desk, user, central, "model.login", {"kind": kind})) == OWNER_DECISION_OPEN
+    assert error(put(user, record(desk, user, [central], kind=kind), 0, kind)) == OWNER_DECISION_OPEN
+    assert desk.world.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", user.id) == [(0,)]
     check = send(desk, user, central, "model.check", {"kind": kind}).json()["request_id"]
-    path = f"/v1/device/model-credentials/{user.id}/{kind}"
 
     def write(writer: Actor, request_id: str, found_kind: str = kind) -> httpx.Response:
         body = record(desk, user, [central], kind=found_kind, author=writer)
@@ -327,20 +332,15 @@ def test_the_executor_stores_the_login_it_answers(desk: Desk) -> None:
             json={"record": body, "expected_version": 0, "request_id": request_id},
         )
 
-    # a runner device, a check request, another kind, an unknown kind: refused
-    assert error(write(device, login))[:2] == (403, "forbidden")
+    # no login request can exist, so no device writes one: a runner device, a check request, an unknown kind or owner
+    assert error(write(device, check))[:2] == (403, "forbidden")
     assert error(write(central, check))[:2] == (403, "forbidden")
-    assert error(write(central, login, sealed.OPENAI_API_KEY))[:2] == (403, "forbidden")
-    body = {
-        "record": record(desk, user, [central], kind=kind, author=central),
-        "expected_version": 0,
-        "request_id": login,
-    }
+    body = {"record": record(desk, user, [central], kind=kind, author=central), "expected_version": 0}
+    body["request_id"] = check
     assert desk.client(central).put(f"/v1/device/model-credentials/{user.id}/github", json=body).status_code == 403
     assert desk.client(central).put(f"/v1/device/model-credentials/nobody/{kind}", json=body).status_code == 403
-    assert write(central, login).json() == {"version": 1}
-    assert central_read(desk, central, user, kind)["header"]["author"] == central.id
-    assert desk.client(device).get(path).status_code == 403
+    assert rows(desk, user) == []
+    assert desk.client(device).get(f"/v1/device/model-credentials/{user.id}/{kind}").status_code == 403
 
 
 def test_the_model_access_purpose_names_central_executors_only() -> None:

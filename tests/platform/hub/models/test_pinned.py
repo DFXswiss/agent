@@ -12,6 +12,7 @@ could open. A program not every runner runs is placed only on a device that anno
 from __future__ import annotations
 
 import dataclasses
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -22,7 +23,9 @@ from agent_hub.agents import combinations, defaults, orchestrator, pinning, rela
 from agent_hub.agents.combinations import ALLOWED, Combination
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.errors import HubError
+from agent_hub.failover import sweep as sweep_module
 from agent_hub.features import MULTI_AGENT, OFF, Switches
+from agent_hub.handover import target as handover_target
 from agent_hub.model_credentials import store as credential_store
 from agent_hub.models.access import SHARED, Order
 from agent_hub.operations import placement as child_placement
@@ -86,6 +89,11 @@ def _row(keys: Keys, session: str) -> dict[str, Any]:
     return found
 
 
+def _programs(keys: Keys) -> dict[str, str | None]:
+    """`agent_program` of each session of `GET /v1/device/state` of the scene's org device (None: left out)."""
+    return {item["session_id"]: item.get("agent_program") for item in keys.state(keys.device)["sessions"]}
+
+
 def _obeying(keys: Keys, *features: str) -> None:
     """The scene's org device is online and carries the hub's orders out (and announces `features`)."""
     keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, *features], keys.device.id)
@@ -109,17 +117,19 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
     desk, scene = _desk(keys), keys.bill.scene
     _obeying(keys)
     found = _workgroup(keys)
-    # the rule of the migration for a workgroup without a stored row: nobody holds a record, so `subscription`
+    # the migrated default (ADR-1027 section 5): the first program with the creator's current access
     assert found["agent_default"] == {
         "agent_program": "claude-code",
-        "provider_family": "claude",
-        "access_kind": "subscription",
+        "provider_family": None,
+        "access_kind": None,
         "model_id": None,
         "set_by": None,
         "set_at": None,
     }
     assert found["agent_combinations"] == combinations.published()
+    assert keys.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]  # the migration wrote no row
     first, _session = desk.started()
+    # the creator holds no record and the organization no subscription nor DFX access: `auto` starts on `subscription`
     assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(None)}
     # an admin changes the default: audited, and the task created before keeps its combination
     response = _put(keys, CODEX_KEY)
@@ -174,36 +184,76 @@ def test_only_an_admin_changes_the_default_and_only_to_an_allowed_combination(ke
     assert keys.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]
 
 
-def test_the_derived_default_follows_the_records_of_the_organizations_people(keys: Keys) -> None:
-    """The rule of the migration (`defaults.DERIVED`): `api_key` only when a person of the organization holds an own
-    API key record and nobody an own subscription record."""
-    hub, wg = keys.hub, UUID(keys.bill.scene.wg)
-    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+def _record(keys: Keys, owner: str, kind: str) -> None:
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, true)",
+        new_id(),
+        owner,
+        kind,
+        b"ct",
+        bytes(64),
+        T0,
+        T0,
+    )
 
-    def record(owner: str, kind: str) -> None:
-        keys.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, true)",
-            new_id(),
-            owner,
-            kind,
-            b"ct",
-            bytes(64),
-            T0,
-            T0,
-        )
 
-    def derived() -> str:
+def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1027 section 5 (the reading of owner requirement 7): no member loses the access they run on today - each
+    new task stores its creator's current access by the rules of ADR-818 section 2, and keeps it."""
+    desk, scene = _desk(keys), keys.bill.scene
+    hub, wg, org = keys.hub, UUID(scene.wg), UUID(desk.org)
+    writer, reader = scene.writer, scene.reader
+
+    def current(user: str) -> Combination:
         with hub.pool.connection() as connection:
-            return defaults.of(connection, wg)[0].kind
+            return defaults.current_access(connection, UUID(user), org, hub.config.platform_root_key)
 
-    assert derived() == "subscription"
-    record(writer, "anthropic_api_key")
-    assert derived() == "api_key"
-    record(reader, "claude_subscription")
-    assert derived() == "subscription"
+    platform = Combination("claude-code", "openrouter", "platform")
+    # nothing at all: `auto` starts on the subscription step
+    assert current(writer.id) == ALLOWED[0]
+    # the organization holds DFX access (a live DFX key) and no subscription: `auto` runs on DFX access
+    _dfx(keys)
+    assert current(writer.id) == platform
+    # ... unless the organization's subscriptions serve it (released for it, or the operator's)
+    monkeypatch.setattr(defaults, "released_in", lambda *_args: ["a release"])
+    assert current(writer.id) == ALLOWED[0]
+    monkeypatch.setattr(defaults, "released_in", lambda *_args: [])
+
+    class Granted:
+        @staticmethod
+        def operator_subscribed(found: str) -> bool:
+            return found == str(org)
+
+    monkeypatch.setattr(defaults, "platform_state", lambda *_args: Granted())
+    assert current(writer.id) == ALLOWED[0]
+    monkeypatch.undo()
+    assert current(writer.id) == platform
+    # an own API key, then an own subscription come first (the walk of `auto`)
+    _record(keys, writer.id, "anthropic_api_key")
+    assert current(writer.id) == ALLOWED[1]
+    _record(keys, writer.id, "claude_subscription")
+    assert current(writer.id) == ALLOWED[0]
+    # another member of the same workgroup keeps their own access: DFX access
+    assert current(reader.id) == platform
+    # an explicit preference is the kind itself
+    for preference, expected in (("api_key", ALLOWED[1]), ("subscription", ALLOWED[0]), ("platform", platform)):
+        _settings(keys, preference)
+        assert current(writer.id) == expected, preference
+    # a new task stores it at its creation and keeps it: the writer on DFX access by preference
+    response = desk.create(writer)
+    assert response.status_code == 200, response.text
+    task = response.json()["task"]["task_id"]
+    assert response.json()["task"]["combination"] == {**platform.as_json(None)}
+    _settings(keys, "api_key")
+    assert _pinned(keys, task) == [("claude-code", "openrouter", "platform")]
     with hub.pool.connection() as connection:
-        assert defaults.of(connection, UUID(new_id())) == (ALLOWED[0], None)
+        assert defaults.for_creator(connection, wg, UUID(writer.id), hub.config.platform_root_key) == (ALLOWED[1], None)
+        assert defaults.of(connection, wg) == (None, None)
+    # an admin-set default names an explicit kind and wins over the creator's access
+    assert _put(keys, CLAUDE_KEY).status_code == 200
+    with hub.pool.connection() as connection:
+        assert defaults.for_creator(connection, wg, UUID(reader.id), hub.config.platform_root_key) == (ALLOWED[1], None)
 
 
 # --- the request of a task ---
@@ -273,8 +323,8 @@ def test_the_combination_never_changes_and_the_model_stays_inside_it(keys: Keys)
 def test_the_pinned_access_kind_holds_whatever_the_settings_and_the_consent_say(keys: Keys) -> None:
     desk = _desk(keys)
     pooled = _pooled(keys)
+    task, session = desk.started()  # pinned to the creator's current access at its creation: the subscriptions
     _settings(keys, "platform", own_to_dfx=True)
-    task, session = desk.started()
     assert _order(keys, session)[:3] == ("subscription", SHARED, pooled)
     keys.execute("UPDATE hub.task SET model_consent = true WHERE id = %s", task)
     assert _decide(keys, session, T0, again=True) == Order("subscription", SHARED, pooled)
@@ -282,13 +332,15 @@ def test_the_pinned_access_kind_holds_whatever_the_settings_and_the_consent_say(
     unpinned = keys.bill.scene.start_session()[1]
     keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], keys.device.id)
     assert _decide(keys, str(unpinned), T0) == Order("platform")
+    assert _programs(keys).get(str(unpinned)) is None  # a task without a pin names no program
 
 
 def test_the_pin_holds_for_the_successor_a_subagent_and_the_next_main_session(keys: Keys) -> None:
     desk = _desk(keys)
     pooled = _pooled(keys)
-    _settings(keys, "platform", own_to_dfx=True)
     task, first = desk.started()
+    _settings(keys, "platform", own_to_dfx=True)  # after the creation: the pin holds whatever the settings say
+    assert _programs(keys)[first] == "claude-code"  # the device state names the pinned program (ADR-1027)
     # the next main session after the first one ended
     desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle")
     desk.transition(first, "stopped")
@@ -296,12 +348,14 @@ def test_the_pin_holds_for_the_successor_a_subagent_and_the_next_main_session(ke
     session = mains(desk, task)[-1][0]
     assert session != first
     assert _order(keys, session)[:3] == ("subscription", SHARED, pooled)
+    assert _programs(keys)[session] == "claude-code"
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     # a subagent on the same task
     keys.bill.scene.sessions[session] = (task, desk.wg)
     ops = keys.bill.meter.ops
     child = ops.decide(session, "subagent.request")[1]["child_session_id"]
     assert _order(keys, child)[:3] == ("subscription", SHARED, pooled)
+    assert _programs(keys)[child] == "claude-code"
     # a subagent may name a model of the pinned combination, never one of another family (H4b)
     for model, answer in ((DEEPSEEK, ("rejected", "params_invalid")), (SUBSCRIPTION_MODEL, ("accepted", None))):
         body = {**ops.request(session, "subagent.request"), "child_model": model}
@@ -316,6 +370,7 @@ def test_the_pin_holds_for_the_successor_a_subagent_and_the_next_main_session(ke
     successor = mains(desk, task)[-1][0]
     assert successor not in (first, session)
     assert _order(keys, successor)[:3] == ("subscription", SHARED, pooled)
+    assert _programs(keys)[successor] == "claude-code"  # the failover successor names it too
     assert all(row[2] == "subscription" for row in _log(keys, successor))
 
 
@@ -360,6 +415,7 @@ def test_a_relayed_family_fails_with_relay_and_its_order_holds_nothing_a_runner_
     found = keys.state(keys.device)
     [entry] = [item for item in found["sessions"] if item["session_id"] == session]
     assert entry["access"] == {"seq": 1, "kind": None, "wait": None, "cause": RELAY_FAILED}
+    assert entry["agent_program"] == "codex-app-server"  # the runner names it to the guest (ADR-1027)
     assert "relay" not in entry  # no sealed grant of the relay either: none is deployed
     assert ALLOWED[4] == Combination("codex-app-server", "openai", "api_key")
     assert not relay.deployed(ALLOWED[4])
@@ -371,7 +427,7 @@ def test_a_relayed_family_without_a_record_of_its_kind_fails_with_credential(key
     desk = _desk(keys)
     pooled = _pooled(keys)
     _obeying(keys, "agent.antigravity-cli")
-    google = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "subscription"}
+    google = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
     assert _put(keys, google).status_code == 200
     _task, session = desk.started()
     failed = {"trigger": "start", "reason": "combination_unavailable", "detail": "credential"}
@@ -384,6 +440,54 @@ def test_a_relayed_family_without_a_record_of_its_kind_fails_with_credential(key
     # the same owner's unpinned task takes the organization's subscription
     unpinned = keys.bill.scene.start_session()[1]
     assert _decide(keys, str(unpinned), T0) == Order("subscription", SHARED, pooled)
+
+
+OPEN_BODIES = (
+    {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"},
+    {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "subscription"},
+)
+OWNER_DECISION_OPEN = {"reason": "owner_decision_open"}
+
+
+def test_a_subscription_of_a_relayed_family_waits_for_the_owner(keys: Keys) -> None:
+    """ADR-1027 section 12 b and c: a task pin and a workgroup default with access kind `subscription` of `openai` or
+    `google` are `409 combination_unavailable` with the reason `owner_decision_open` (the one key of the detail)."""
+    desk, writer, hub = _desk(keys), keys.bill.scene.writer, keys.hub
+    assert {ALLOWED[3], ALLOWED[5]} == combinations.OPEN
+    for body in OPEN_BODIES:
+        refused = _put(keys, body)
+        assert (refused.status_code, refused.json()) == (
+            409,
+            {"error": "combination_unavailable", "detail": OWNER_DECISION_OPEN},
+        )
+        task = new_id()
+        named = writer.browser.post(
+            "/v1/tasks", json={"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task), **body}
+        )
+        assert (named.status_code, named.json()["detail"]) == (409, OWNER_DECISION_OPEN)
+    assert keys.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]
+    assert keys.rows("SELECT count(*) FROM hub.task_combination") == [(0,)]
+    # a default stored before (the table admits the row) gives a new task the same refusal
+    keys.execute(
+        "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind, set_by, set_at)"
+        " VALUES (%s, %s, 'codex-app-server', 'openai', 'subscription', %s, %s)",
+        desk.wg,
+        desk.org,
+        keys.bill.scene.admin.id,
+        T0,
+    )
+    response = desk.create(writer)
+    assert (response.status_code, response.json()["detail"]) == (409, OWNER_DECISION_OPEN)
+    with hub.pool.connection() as connection:
+        combinations.refuse_open(ALLOWED[4])  # the API key of the same family is the path of the first relay
+        catalog = hub.config.model_catalog
+        with pytest.raises(HubError) as error:
+            pinning.for_new_task(connection, UUID(desk.wg), pinning.NONE, None, catalog, creator=_creator(keys))
+    assert (error.value.code, error.value.detail) == ("combination_unavailable", OWNER_DECISION_OPEN)
+
+
+def _creator(keys: Keys) -> pinning.Creator:
+    return pinning.Creator(UUID(keys.bill.scene.writer.id), keys.hub.config.platform_root_key)
 
 
 def test_while_the_feature_is_off_a_pin_to_another_program_fails_and_the_first_program_runs_as_before(
@@ -467,7 +571,7 @@ def test_a_program_waits_for_a_device_that_announces_its_runtime(keys: Keys) -> 
 
 
 def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its_devices(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The pin holds where a session of the task is placed anew: the next attempt after a capacity refusal (restart),
     the devices a task may move to off its device (re-placement, `load.elsewhere`) and the device of a subagent on
@@ -511,6 +615,10 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
             online_seconds=60,
         )
         assert moved.candidates == []
+        assert moved.runtime == "agent.codex-app-server"  # the feature that left none (failover reports it)
+        _failover_and_handover(
+            keys, connection, task, source=source(keys.device), monkeypatch=monkeypatch, caplog=caplog
+        )
         # off the other device, the program's device is the one it moves to
         back = load.elsewhere(
             connection,
@@ -544,6 +652,52 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
         settings.bind(hub.config)
 
 
+def _failover_and_handover(
+    keys: Keys,
+    connection: Any,
+    task: str,
+    *,
+    source: load.Source,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Off the program's device (`source`, the only one that runs it): a test run or CI check handed off it runs no
+    agent program, so its candidates are asked without the runtime filter (`session=False`); the failover sweep waits
+    and says why in the placement log (ADR-1027 section 6)."""
+    desk, now = _desk(keys), _desk(keys).hub.clock()
+    owner = keys.bill.scene.writer.id
+    handed = load.elsewhere(
+        connection, desk.wg, source, now, task_id=task, owner=owner, online_seconds=60, session=False
+    )
+    assert ([item.device_id for item in handed.candidates], handed.runtime) == ([keys.issuer.id], None)
+    failed = sweep_module.Failed(source.device_id, source.kind, source.owner_org, now)
+    row = lock_task(connection, task)
+    assert row is not None
+    with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
+        assert sweep_module.target(connection, row, failed, now, 60) is None
+    assert (
+        f"scheduler.waiting task={task} reason=combination_unavailable detail=device_runtime"
+        " runtime=agent.codex-app-server"
+    ) in caplog.text
+    caplog.clear()
+    with monkeypatch.context() as patched, caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
+        patched.setattr(load, "elsewhere", lambda *_args, **_kwargs: load.Inputs([]))
+        assert sweep_module.target(connection, row, failed, now, 60) is None
+    assert "scheduler.waiting" not in caplog.text  # no candidate for another reason: nothing of the program
+    asked: list[dict[str, Any]] = []
+
+    def spy(*_args: Any, **kwargs: Any) -> load.Inputs:
+        asked.append(kwargs)
+        return handed
+
+    with monkeypatch.context() as patched:
+        patched.setattr(handover_target, "short", lambda *_args, **_kwargs: True)
+        patched.setattr(load, "elsewhere", spy)
+        plan = handover_target.plan(connection, row, UUID(source.device_id), need_mib=1, now=now, online_seconds=60)
+    assert plan is not None
+    assert [item["session"] for item in asked] == [False]
+
+
 def access_inputs(connection: Any, desk: Desk, task: str) -> list[Any]:
     return load.inputs(connection, desk.wg, desk.hub.clock(), 60, task=task).candidates
 
@@ -570,7 +724,7 @@ def test_effective_and_the_request_rules() -> None:
 
 def test_a_captured_task_and_an_analysis_run_only_the_first_program(keys: Keys) -> None:
     """ADR-1027 section 13: another program a captured task names is refused at `/agent_program`, and a workgroup
-    default of another program gives it the first program with the workgroup's `claude` access."""
+    default of another program gives it the first program with the creator's current access."""
     desk, writer = _desk(keys), keys.bill.scene.writer
     assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
 
@@ -591,17 +745,35 @@ def test_a_captured_task_and_an_analysis_run_only_the_first_program(keys: Keys) 
     # a task that is started takes the default's program as before
     started = desk.create(writer)
     assert started.json()["task"]["combination"] == {**CODEX_KEY, "model_id": None}
+    # a window of the agent tool (`start`, E-56, ADR-544: the first program's terminal) takes the same rule
+    window = new_id()
+    events = desk.task_events(writer, window)[:1]
+    body = {"task_id": window, "wg_id": desk.wg, "events": events, "start": True}
+    opened = writer.browser.post("/v1/tasks", json=body)
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(None)}
+    fresh = new_id()
+    named_window = writer.browser.post(
+        "/v1/tasks",
+        json={"task_id": fresh, "wg_id": desk.wg, "events": desk.task_events(writer, fresh)[:1], "start": True}
+        | CODEX_KEY,
+    )
+    assert (named_window.status_code, named_window.json()["detail"]) == (400, {"pointers": ["/agent_program"]})
     # an analysis takes the same rule (`first_only`, `defaults.first_program`)
     hub, wg, catalog = keys.hub, UUID(desk.wg), keys.hub.config.model_catalog
     named_codex = pinning.Requested(dict(CODEX_KEY), frozenset(CODEX_KEY))
+    creator, user, root = _creator(keys), UUID(writer.id), hub.config.platform_root_key
     with hub.pool.connection() as connection:
-        assert pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, first_only=True) == (ALLOWED[0], None)
+        assert pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, creator=creator, first_only=True) == (
+            ALLOWED[0],
+            None,
+        )
         with pytest.raises(HubError) as error:
-            pinning.for_new_task(connection, wg, named_codex, None, catalog, first_only=True)
+            pinning.for_new_task(connection, wg, named_codex, None, catalog, creator=creator, first_only=True)
         assert error.value.detail == {"pointers": ["/agent_program"]}
         # a default of the first program applies as it is, with its model
         assert _put(keys, {**CLAUDE_KEY, "model_id": None}).status_code == 200
-        assert defaults.first_program(connection, wg) == (ALLOWED[1], None)
+        assert defaults.first_program(connection, wg, user, root) == (ALLOWED[1], None)
 
 
 def test_a_session_of_another_program_never_becomes_the_main_orchestrator(keys: Keys) -> None:
@@ -630,10 +802,12 @@ def test_the_hosted_orchestrator_is_never_pinned(keys: Keys) -> None:
     hub, wg = keys.hub, UUID(keys.bill.scene.wg)
     catalog = hub.config.model_catalog
     named = pinning.Requested(dict(CODEX_KEY), frozenset(CODEX_KEY))
+    creator = _creator(keys)
     with hub.pool.connection() as connection:
-        assert pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, orchestrator=True) == (None, None)
+        hosted = pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, creator=creator, orchestrator=True)
+        assert hosted == (None, None)
         with pytest.raises(HubError) as error:
-            pinning.for_new_task(connection, wg, named, None, catalog, orchestrator=True)
+            pinning.for_new_task(connection, wg, named, None, catalog, creator=creator, orchestrator=True)
         assert error.value.detail == {"pointers": ["/agent_program"]}
         assert pinning.of_task(connection, new_id()) is None
         pinning.check_model(connection, UUID(new_id()), catalog, DEEPSEEK)  # a task without a pin: any model

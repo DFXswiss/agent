@@ -39,8 +39,8 @@
   "default_stale": false,
   "agent_default": {
     "agent_program": "claude-code",
-    "provider_family": "claude",
-    "access_kind": "subscription",
+    "provider_family": null,
+    "access_kind": null,
     "model_id": null,
     "set_by": null,
     "set_at": null

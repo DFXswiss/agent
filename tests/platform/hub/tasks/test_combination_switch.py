@@ -17,7 +17,7 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 
 NO_CONTRACT = {"extensions": {"contract": False}}
-CODEX = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
+CODEX = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
 CLAUDE = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
 
 

@@ -333,3 +333,9 @@ def test_the_route_runs_the_named_program_only(
     assert manager.agent_kind(SESSION) == "agy"
     again = control_client.request("POST", "/v1/sessions", {**agy_request(), "agent_program": "claude-code"})
     assert (again.status, again.json()["error"]) == (409, "id_conflict")
+    # a resume or restart that leaves the program out (the guest's absent is the first program) is refused as well:
+    # the session never continues on another program (ADR-1027 owner decision 6)
+    missing = {key: value for key, value in agy_request().items() if key != "agent_program"}
+    left_out = control_client.request("POST", "/v1/sessions", missing)
+    assert (left_out.status, left_out.json()["error"]) == (409, "id_conflict")
+    assert manager.agent_kind(SESSION) == "agy"

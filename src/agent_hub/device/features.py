@@ -147,10 +147,11 @@ AGENT_CODEX = "agent.codex-app-server"
 AGENT_ANTIGRAVITY = "agent.antigravity-cli"
 """The device runs the program `antigravity-cli` (ADR-1027 section 6)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 28 since `telegram`, ADR-706, and `orchestrator.lookups`, ADR-912,
-after a CI area, ADR-631: the 24 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and some
-more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full
-announcement whole."""
+"""Room for every token a runner announces (at most 30 since `agent.codex-app-server` and `agent.antigravity-cli`,
+ADR-1027: the 24 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, and `orchestrator.lookups`, ADR-912, the
+three GitHub ways and `ci.checks` after a CI area, ADR-631, and the two runtime features of an attested golden) and
+some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the
+runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

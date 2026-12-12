@@ -14,8 +14,10 @@ key path. A record sealed to another set is `409 conflict` with reason `recipien
 executors again and seals anew). `executor_keys` gives the client the devices with their certificates and key IDs to
 seal to; the client checks them itself against the verified platform log (zero trust).
 
-**Writes** (`put`) check, in this order: the record form and the author's signature (the owner's identity or the
-owner's own-identity agent for a browser write; a valid central executor answering the owner's active `model.login`
+**Writes** (`put`) refuse the subscription kinds until the owner decides (`OPEN_KINDS`: `409 combination_unavailable`
+with the reason `owner_decision_open`, ADR-1027 section 12), then check, in this order: the record form and the
+author's signature (the owner's identity or the owner's own-identity agent for a browser write; a valid central
+executor answering the owner's active `model.login`
 for a login's result, `agent_hub.requests.store.authorizes_write`), the header naming the owner, kind and author, the
 recipients, `version = expected_version + 1`, and under a lock of the owner the stored version (`409
 version_conflict` with `expected`); a repeat of the stored bytes answers the stored version. One live record per owner
@@ -45,6 +47,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import combinations
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
@@ -63,6 +66,9 @@ session through the relay without its token reaching the session's VM (the agent
 VM, or talks to the provider directly) - an open point of the owner. Until it is decided a session with access kind
 `subscription` of these families fails with `combination_unavailable` detail `relay` (`relay_serves`); the token never
 goes into a VM or onto a runner device."""
+OPEN_KINDS = KINDS - RELAY_KINDS
+"""The subscription logins of the relayed families: no record of them is taken until the owner decides (ADR-1027
+section 12 b and c; `409 combination_unavailable` with the reason `owner_decision_open`, `put`)."""
 CENTRAL_UNAVAILABLE = "central_unavailable"
 RECIPIENTS_STALE = "recipients_stale"
 _LIVE = "removed_at IS NULL"
@@ -174,6 +180,8 @@ def put(
     """Store a new version of the owner's record of `kind` (module docstring, `Writes`); the version now stored."""
     if kind not in KINDS:
         raise HubError("not_found")
+    if kind in OPEN_KINDS:
+        raise combinations.unavailable(combinations.OWNER_DECISION_OPEN)
     header = _verify(record, owner=owner, kind=kind, author=author)
     if header["version"] != expected_version + 1:
         raise HubError("request_invalid", detail={"pointers": ["/record/header/version"]})

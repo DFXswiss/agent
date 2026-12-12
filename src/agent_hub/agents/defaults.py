@@ -3,21 +3,34 @@
 Each workgroup has a default combination of agent program, provider family, access kind and model
 (`agent_hub.agents.combinations`) that a new task takes at its creation and keeps (`agent_hub.agents.pinning`).
 
-- `of(connection, wg)`: the stored default (`hub.wg_agent_default`), else the derived one (`DERIVED`) - the rule of the
-  migration `20261212110500_agent_combinations`, which gave every workgroup that existed then its row: the first agent
-  program on `claude` with `api_key` when an active user member of the organization holds an own API key record and none
-  holds an own subscription record, else `subscription`; the model null. A workgroup created later takes the same rule
-  until an admin stores a default; nothing writes a row for it on the side.
-- `view(connection, wg)`: `agent_default` (the combination with `model_id`, `set_by` and `set_at` - both null for the
-  derived default and the migration's row) and `agent_combinations` (the table, `combinations.published`) of
-  `GET /v1/workgroups/{wg}`, only while the feature `multi_agent` is on (the route asks).
+- `of(connection, wg)`: the stored default (`hub.wg_agent_default`, set by an admin), else None - the **migrated
+  default**: the first agent program with **the creator's current access** (ADR-1027 section 5, the main session's
+  reading of the owner's "their current access": no member loses the access they run on today). The migration
+  `20261212110500_agent_combinations` writes no row, so every workgroup that has no admin-set default has this one.
+- `current_access(connection, user, org, root_key)`: the creator's current access, resolved at the task's creation
+  with the rules of ADR-818 section 2 (`agent_hub.models.access.plan`) - the kind the walk of the creator's access
+  preference (`hub.user_settings.model_access`, default `auto`) starts on now: `platform` is DFX access (family
+  `openrouter`), `subscription` and `api_key` themselves; `auto` the own subscription when the creator holds one, else
+  the own API key when they hold one, else the organization's subscriptions when the one rule releases one for the
+  organization or the verified platform log grants it the operator's (`subscriptions.shared.released_in`), else DFX
+  access when the organization holds a live DFX key (`hub.dfx_key`), else `subscription`. The task stores that kind
+  and keeps it (the owner's decision 6 holds per task); a DFX access user's task is `claude-code`/`openrouter`/
+  `platform`.
+- `for_creator(...)`: the combination and model a new task of the creator takes (`of`, the migrated default resolved
+  by `current_access`); `first_program(...)` the same for a task that runs only the first agent program (ADR-1027
+  section 13): an admin-set default of the first program as it is, else the creator's current access.
+- `view(connection, wg)`: `agent_default` (the combination with `model_id`, `set_by` and `set_at`; for the migrated
+  default `provider_family` and `access_kind` null - "the creator's current access" - and `model_id`, `set_by` and
+  `set_at` null) and `agent_combinations` (the table, `combinations.published`) of `GET /v1/workgroups/{wg}`, only
+  while the feature `multi_agent` is on (the route asks).
 - `set_default(...)`: `PUT /v1/workgroups/{wg}/agent-default` in the caller's transaction - an admin of the workgroup's
   organization who also writes in the workgroup (`org:admin` and `wg:write`, ADR-1027 section 4: the hub has no
   workgroup admin of its own; the inherited read of an admin does not suffice), never on an archived workgroup
-  (`403 forbidden`), an allowed combination (`400 request_invalid` with the pointers of `combinations.pointers`) and
-  a model of it (`combinations.model_allowed`, pointer `/model_id`). The audit row `workgroup.agent_default` names
-  the new values; the same values again change nothing (`unchanged`). A new default changes no existing task: each
-  keeps the combination it was created with.
+  (`403 forbidden`), an allowed combination (`400 request_invalid` with the pointers of `combinations.pointers`) with
+  an explicit access kind, a model of it (`combinations.model_allowed`, pointer `/model_id`), and none whose use waits
+  for the owner (`combinations.refuse_open`, `409 combination_unavailable`). The audit row `workgroup.agent_default`
+  names the new values; the same values again change nothing (`unchanged`). A new default changes no existing task:
+  each keeps the combination it was created with.
 """
 
 from __future__ import annotations
@@ -36,62 +49,111 @@ from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.orgs.logs import platform_state
+from agent_hub.subscriptions.shared import released_in
 
 Connection = psycopg.Connection[Any]
 STORED = (
     "SELECT agent_program, provider_family, access_kind, model_id, set_by, set_at FROM hub.wg_agent_default"
     " WHERE wg_id = %s"
 )
-DERIVED = (
-    "SELECT CASE WHEN EXISTS (SELECT 1 FROM hub.org_member m JOIN hub.credential c ON c.owner_id = m.principal_id"
-    " WHERE m.org_id = w.org_id AND m.kind = 'user' AND m.removed_seq IS NULL AND c.kind = 'anthropic_api_key'"
-    " AND c.is_primary) AND NOT EXISTS (SELECT 1 FROM hub.org_member m JOIN hub.credential c"
-    " ON c.owner_id = m.principal_id WHERE m.org_id = w.org_id AND m.kind = 'user' AND m.removed_seq IS NULL"
-    " AND c.kind = 'claude_subscription' AND c.is_primary) THEN 'api_key' ELSE 'subscription' END"
-    " FROM hub.wg w WHERE w.id = %s"
+CREATOR = (
+    "SELECT COALESCE((SELECT u.model_access FROM hub.user_settings u WHERE u.user_id = %(user)s), 'auto'),"
+    " EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = %(user)s AND c.kind = 'claude_subscription'"
+    " AND c.is_primary),"
+    " EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = %(user)s AND c.kind = 'anthropic_api_key'"
+    " AND c.is_primary),"
+    " EXISTS (SELECT 1 FROM hub.dfx_key k WHERE k.org_id = %(org)s AND k.revoked_at IS NULL)"
 )
-"""The access kind of the derived default of a workgroup (module docstring): the rule of the migration."""
+"""The facts of the creator's current access (module docstring): the preference, an own subscription record, an own
+API key record, and a live DFX key of the organization."""
 
 
-def of(connection: Connection, wg: UUID) -> tuple[Combination, str | None]:
-    """The workgroup's default combination and model (module docstring); the derived one without a stored row."""
+def of(connection: Connection, wg: UUID) -> tuple[Combination | None, str | None]:
+    """The workgroup's admin-set combination and model; `(None, None)` for the migrated default - the first agent
+    program with the creator's current access (module docstring)."""
     row = connection.execute(STORED, (wg,)).fetchone()
-    if row is not None:
-        found = combinations.find(row[0], row[1], row[2])
-        assert found is not None  # the table's check admits only allowed combinations
-        return found, row[3]
-    return claude(connection, wg), None
+    if row is None:
+        return None, None
+    found = combinations.find(row[0], row[1], row[2])
+    assert found is not None  # the table's check admits only allowed combinations
+    return found, row[3]
 
 
-def claude(connection: Connection, wg: UUID) -> Combination:
-    """The first agent program on `claude` with the access kind of the derived default (`DERIVED`): the default of a
-    workgroup without a stored row, and the combination of a task of the first program only (`first_program`) when the
-    workgroup's default names another program."""
-    derived = connection.execute(DERIVED, (wg,)).fetchone()
-    kind = combinations.SUBSCRIPTION if derived is None else derived[0]
-    found = combinations.find(combinations.CLAUDE_CODE, combinations.CLAUDE, kind)
-    assert found is not None  # both kinds of the rule are rows of the table
+def _pooled(connection: Connection, org: UUID, root_key: bytes) -> bool:
+    """The organization's subscriptions serve its sessions now: the one rule releases one for it, or the verified
+    platform log grants it the operator's (ADR-818 section 3, the candidates of `agent_hub.models.access`)."""
+    platform = platform_state(connection, root_key)
+    if platform is not None and platform.operator_subscribed(str(org)):
+        return True
+    return bool(released_in(connection, [str(org)], platform))
+
+
+def _kind(connection: Connection, user: UUID, org: UUID, root_key: bytes) -> str:
+    """The access kind the walk of the creator's preference starts on now (module docstring)."""
+    row = connection.execute(CREATOR, {"user": user, "org": org}).fetchone()
+    assert row is not None  # a query without FROM answers one row
+    preference, own_subscription, own_key, dfx_key = row
+    if preference != "auto":
+        return str(preference)
+    if own_subscription:
+        return combinations.SUBSCRIPTION
+    if own_key:
+        return combinations.API_KEY
+    if not _pooled(connection, org, root_key) and dfx_key:
+        return combinations.PLATFORM
+    return combinations.SUBSCRIPTION
+
+
+def current_access(connection: Connection, user: UUID, org: UUID, root_key: bytes) -> Combination:
+    """The first agent program with the creator's current access (module docstring)."""
+    kind = _kind(connection, user, org, root_key)
+    family = combinations.OPENROUTER if kind == combinations.PLATFORM else combinations.CLAUDE
+    found = combinations.find(combinations.CLAUDE_CODE, family, kind)
+    assert found is not None  # each kind of the first program is a row of the table
     return found
 
 
-def first_program(connection: Connection, wg: UUID) -> tuple[Combination, str | None]:
-    """The default of a task that runs only the first agent program (ADR-1027 section 13: a captured task, an analysis;
-    `agent_hub.agents.pinning.for_new_task`): the workgroup's default while it names the first program, else the first
-    program with the workgroup's `claude` access (`claude`) and the program's default model."""
+def for_creator(connection: Connection, wg: UUID, user: UUID, root_key: bytes) -> tuple[Combination, str | None]:
+    """The combination and model a new task of `user` in `wg` takes without a choice of its own (module docstring)."""
     combination, model = of(connection, wg)
-    if combination.program == combinations.CLAUDE_CODE:
+    if combination is not None:
         return combination, model
-    return claude(connection, wg), None
+    org = rights.wg_org(connection, wg)
+    assert org is not None  # the caller checked the creator's write in the workgroup
+    return current_access(connection, user, org, root_key), None
+
+
+def first_program(connection: Connection, wg: UUID, user: UUID, root_key: bytes) -> tuple[Combination, str | None]:
+    """The combination and model of a new task that runs only the first agent program (ADR-1027 section 13): an
+    admin-set default of the first program as it is, else the creator's current access with the program's default
+    model (module docstring)."""
+    combination, model = of(connection, wg)
+    if combination is not None and combination.program == combinations.CLAUDE_CODE:
+        return combination, model
+    org = rights.wg_org(connection, wg)
+    assert org is not None  # the caller checked the creator's write in the workgroup
+    return current_access(connection, user, org, root_key), None
+
+
+MIGRATED = {
+    "agent_program": combinations.CLAUDE_CODE,
+    "provider_family": None,
+    "access_kind": None,
+    "model_id": None,
+}
+"""`agent_default` of the migrated default without `set_by` and `set_at` (module docstring)."""
 
 
 def view(connection: Connection, wg: UUID) -> dict[str, Any]:
     """`agent_default` and `agent_combinations` of `GET /v1/workgroups/{wg}` (module docstring)."""
     row = connection.execute(STORED, (wg,)).fetchone()
     combination, model = of(connection, wg)
-    set_by = None if row is None or row[4] is None else str(row[4])
-    set_at = None if row is None or row[4] is None else format_time(row[5])
+    found = dict(MIGRATED) if combination is None else combination.as_json(model)
+    set_by = None if row is None else str(row[4])  # only an admin writes a row (`set_default`)
+    set_at = None if row is None else format_time(row[5])
     return {
-        "agent_default": {**combination.as_json(model), "set_by": set_by, "set_at": set_at},
+        "agent_default": {**found, "set_by": set_by, "set_at": set_at},
         "agent_combinations": combinations.published(),
     }
 
@@ -128,6 +190,7 @@ def set_default(
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     # `wg:write` holds on no archived workgroup (`rights.require` answers `403 forbidden` there)
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    combinations.refuse_open(combination)
     current = connection.execute(
         "SELECT agent_program, provider_family, access_kind, model_id FROM hub.wg_agent_default WHERE wg_id = %s"
         " FOR UPDATE",

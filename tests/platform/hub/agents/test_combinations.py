@@ -8,6 +8,7 @@ import pytest
 from agent_hub.agents import combinations
 from agent_hub.agents.combinations import ALLOWED, Combination
 from agent_hub.config import ModelCatalog
+from agent_hub.errors import HubError
 
 CATALOG = ModelCatalog(
     platform_default="vendor/platform-model",
@@ -27,12 +28,26 @@ def test_the_table_holds_exactly_the_owners_combinations() -> None:
         ("antigravity-cli", "google", "subscription"),
         ("antigravity-cli", "google", "api_key"),
     ]
-    assert Combination("claude-code", "claude", "subscription") == combinations.DEFAULT
+    assert not hasattr(combinations, "DEFAULT")  # the migrated default is the creator's current access (defaults)
     assert {"openai", "google"} == combinations.RELAYED_FAMILIES
+    # the subscriptions of the relayed families wait for the owner (ADR-1027 section 12 b and c)
+    assert {ALLOWED[3], ALLOWED[5]} == combinations.OPEN
     assert combinations.RUNTIME_FEATURES == {
         "codex-app-server": "agent.codex-app-server",
         "antigravity-cli": "agent.antigravity-cli",
     }
+
+
+def test_a_combination_that_waits_for_the_owner_is_refused_with_the_one_detail_key() -> None:
+    for item in ALLOWED:
+        if item in combinations.OPEN:
+            with pytest.raises(HubError) as error:
+                combinations.refuse_open(item)
+            found = (error.value.code, error.value.detail)
+            assert found == ("combination_unavailable", {"reason": "owner_decision_open"})
+        else:
+            combinations.refuse_open(item)
+    assert combinations.unavailable("feature_off").detail == {"reason": "feature_off"}
 
 
 def test_find_names_only_rows_of_the_table() -> None:

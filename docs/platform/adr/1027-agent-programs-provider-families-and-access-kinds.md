@@ -91,29 +91,42 @@ Every other triple is refused (`400 request_invalid`).
   only to a central executor** (ADR-538 §2, as `credential.check` and `claude.login`). A runner device never receives
   them.
 - The subscription logins run in the login VMs of the central executor (ADR-538 §2); the login of `agy` and of Codex
-  takes the program's own headless or device-code flow where the provider offers one (sources, section 11).
+  takes the program's own headless or device-code flow where the provider offers one (sources, section 11). Until the
+  owner decides section 12 b and c, the hub takes no record of `openai_subscription` or `google_subscription` and no
+  `model.login` (`409 combination_unavailable`, `detail.reason` `owner_decision_open`).
 
 ### 4. Contract: API and CLI
 
-- `POST /v1/tasks` takes the optional fields `agent_program`, `provider_family`, `access_kind` and `model_id`. Absent:
-  the workgroup's default (section 5) is taken at creation. A triple outside the table of section 2, or a model that
-  does not belong to the family: `400 request_invalid`.
-- Every task answer carries `combination {agent_program, provider_family, access_kind, model_id}`.
+- `POST /v1/tasks` takes the optional fields `agent_program`, `provider_family`, `access_kind` - all three or none -
+  and `model_id`. Absent: the workgroup's default (section 5) is taken at creation. A triple outside the table of
+  section 2, a partial triple, or a model that does not belong to the combination: `400 request_invalid` with the
+  pointers. The detail of every `409 combination_unavailable` of the API has the one key `reason`.
+- Every task answer of a pinned task carries `combination {agent_program, provider_family, access_kind, model_id}`;
+  a task without a pin (created before the migration or while the switch was off) carries none.
 - `agent_program`, `provider_family` and `access_kind` never change after creation: a write that would change one is
-  refused with `409 combination_fixed`. The model may change only inside the pinned family (ADR-791 §8: it serves the
-  next main session).
-- `GET /v1/workgroups/{wg}` carries `agent_default {agent_program, provider_family, access_kind, model_id}` and
-  `agent_combinations` (the rows of the table of section 2).
+  refused with `409 combination_fixed`. The model may change only inside the pinned combination, else `409
+  combination_fixed` (ADR-791 §8: it serves the next main session).
+- `GET /v1/workgroups/{wg}` carries, while the switch is on, `agent_default {agent_program, provider_family,
+  access_kind, model_id, set_by, set_at}` and `agent_combinations` (the rows of the table of section 2).
 - `PUT /v1/workgroups/{wg}/agent-default` sets the default; only a workgroup admin - in the rights vocabulary of
   03-api.md §3, which has no right of its own for a workgroup admin, `wg:write` together with `org:admin`; audited.
 - Agent tool: `agent-platform workgroup agent-default show|set --program <p> --family <f> --access <k> [--model <m>]`.
 
 ### 5. The workgroup default and its migration
 
-- Every workgroup has exactly one default combination. A hub migration adds it and sets every existing workgroup to
-  `claude-code` / `claude` / the access kind it runs on today / model null, so the behaviour of existing workgroups
-  does not change. A new workgroup gets the same default.
-- A task takes the default at its creation and stores it; a later change of the default changes no existing task.
+- Every workgroup has exactly one default combination. **The reading of owner requirement 7, "their current access"
+  (decision of the main session of this task, 12.12.2026):** no existing member may lose the access they run on
+  today. One access kind per workgroup would do that (a member on their own API key, or on DFX access, in a workgroup
+  whose others hold subscriptions). So the hub migration writes no row: the **migrated default** pins the program
+  `claude-code`, and its access is **the creator's current access** - at a task's creation the hub resolves the
+  creator's current access with today's rules of ADR-818 §2 (their access preference; for `auto` the own subscription,
+  the own API key, the organization's subscriptions and DFX access, in this order) and stores that kind with the task,
+  which then never changes it (requirement 6 holds per task). A creator on DFX access gets `claude-code` /
+  `openrouter` / `platform`, every other `claude-code` / `claude` / their kind. `GET /v1/workgroups/{wg}` shows the
+  migrated default as `claude-code` with `provider_family`, `access_kind` and `model_id` null. A new workgroup has the
+  same default.
+- An admin-set default names an explicit combination with its access kind; a task takes it at its creation and stores
+  it. A later change of the default changes no existing task.
 
 ### 6. Pinned for the task's whole life, and placement
 
@@ -122,10 +135,19 @@ Every other triple is refused (`400 request_invalid`).
   family or access kind is refused; a model of the pinned family is allowed (ADR-791 §2).
 - ADR-791's binding holds as before; the pinned family is the family it binds to, and the hub's decision of ADR-818
   walks only the pinned access kind.
+- **The program reaches the guest.** `GET /v1/device/state` names the pinned program of every session of the task
+  (`sessions[].agent_program`); the runner names it to the guest on every start and resume, also of a restart, a
+  failover successor and a subagent (the guest's `agent_program`, left out for `claude-code`, which is the guest's
+  absent). The guest runs exactly that program or refuses with `combination_unavailable` (the runner ends the session
+  with that reason); a resume whose program differs from the one the sandbox was created with is refused
+  (`id_conflict`). A golden from before this decision refuses the unknown field: nothing falls back to the first
+  program.
 - **Placement rule.** A session of a task whose program is not `claude-code` is placed only on a device that announces
   the runtime feature of that program (`agent.codex-app-server`, `agent.antigravity-cli`). This holds at every place
-  that places a session: creation, retry, follow-up prompt, transition, reschedule, wake, the failover sweep and
-  subagents. A device announces the feature only with an attested golden that contains the program.
+  that places a session: creation, retry, follow-up prompt, transition, reschedule, wake, a capacity move, the failover
+  sweep (which then waits and logs `combination_unavailable` `device_runtime`) and subagents. A test run or CI check
+  handed off a device runs no agent program and is handed without the rule. A device announces the feature only with
+  an attested golden that contains the program.
 - **No fallback.** When the combination cannot run, the session fails with `combination_unavailable` and its `detail`:
   `feature_off` (the switch `multi_agent` is off), `device_runtime` (no device announces the program's runtime
   feature), `credential` (the owner has no record of the pinned kind for the family), `relay` (the relay of section 7
@@ -218,19 +240,21 @@ the owner's and are not decided here; each is applied in its most restrictive re
 | | Question | Applied until decided |
 |---|---|---|
 | a | May a Google AI Pro/Ultra login (`google` / `subscription`) serve sessions of the platform at all? Google's FAQ permits the unmodified `agy` through its supported interfaces - the Agent Client Protocol (`agy acp`, the mode of section 9), headless mode, as a tool or subagent of another harness - but forbids repurposing the harness as a raw model proxy and sharing or pooling individual entitlements across users. | A login serves only its owner's own tasks; no pooling, no organization subscription of this family. |
-| b | Can the relay carry a Google AI Pro/Ultra login technically? `GOOGLE_GEMINI_BASE_URL` redirects only the Gemini API path (`modelProvider` `gemini`, API key); a signed-in `agy` sends its requests with the account session to Google's own service. Carrying the login through the relay would need the token in the VM (against decision 1) or a relay that speaks that service's protocol. The row `google` of ADR-538 §3a (#1030) injects a Google access token on the `gemini` wire to `MODEL_UPSTREAM_GOOGLE_SUBSCRIPTION`; whether a Google AI Pro/Ultra login is served there is not documented by Google. | `google` / `subscription` fails with `combination_unavailable` `relay` until the relay supports it; `google` / `api_key` is the path of the first relay. |
-| c | May a ChatGPT plan login (`openai` / `subscription`) be used through a central relay under OpenAI's terms? The documents allow ChatGPT sign-in through an LLM proxy (`requires_openai_auth`), but then Codex itself sends the ChatGPT token, which would put it in the VM. A relay that injects it must hold the login and call the ChatGPT-side service for Codex, as the row `openai` of ADR-538 §3a (#1030) foresees with `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`. | As (b): `openai` / `subscription` waits for a relay that supports it; `openai` / `api_key` is the path of the first relay. |
+| b | Can the relay carry a Google AI Pro/Ultra login technically? `GOOGLE_GEMINI_BASE_URL` redirects only the Gemini API path (`modelProvider` `gemini`, API key); a signed-in `agy` sends its requests with the account session to Google's own service. Carrying the login through the relay would need the token in the VM (against decision 1) or a relay that speaks that service's protocol. The row `google` of ADR-538 §3a (#1030) injects a Google access token on the `gemini` wire to `MODEL_UPSTREAM_GOOGLE_SUBSCRIPTION`; whether a Google AI Pro/Ultra login is served there is not documented by Google. | Refused until the owner decides: a task pin or workgroup default `google` / `subscription`, `PUT /v1/me/model-credentials/google_subscription` and a `model.login` are `409 combination_unavailable` with `detail.reason` `owner_decision_open`; a task pinned before fails with `combination_unavailable` `relay`. `google` / `api_key` is the path of the first relay. |
+| c | May a ChatGPT plan login (`openai` / `subscription`) be used through a central relay under OpenAI's terms? The documents allow ChatGPT sign-in through an LLM proxy (`requires_openai_auth`), but then Codex itself sends the ChatGPT token, which would put it in the VM. A relay that injects it must hold the login and call the ChatGPT-side service for Codex, as the row `openai` of ADR-538 §3a (#1030) foresees with `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`. | As (b): `openai` / `subscription` and `openai_subscription` are refused with `owner_decision_open`; `openai` / `api_key` is the path of the first relay. |
 | d | Are the logins of both programs (`agy` interactive sign-in, `codex login --device-auth`) allowed from the central executor's login VMs on behalf of the owner? | Built as device requests of the central executor (section 3); used only after the owner's decision. |
 | e | Gemini 4 Neon's effort: which of `gemini-4-neon-low`, `-medium`, `-high`, `-xhigh` is the family's default model? | `model_id` null: the program's own default (Medium, `gemini-4-neon-medium`, by Google's model page). |
 | f | Does `agy acp` of the pinned binary honour the effort setting (the `-low` … `-xhigh` model IDs or `--effort`), the switch-off of its automatic update and the telemetry setting (`--disable-telemetry`), and does it support `session/set_model` for a change of model inside the pinned family? Google's ACP page lists the flags, but not how they act in an ACP session. | To be checked against the pinned binary before a device announces `agent.antigravity-cli` (part of the sandbox acceptance of ADR-021); where one is not honoured, the driver ends the ACP session and starts a new one with the new model, and the golden blocks the update and telemetry endpoints by its egress rule (only port 7700). |
+
 ### 13. Tasks that run only the first agent program for now
 
-The hosted orchestrator, a captured task, an analysis and a session that becomes the main orchestrator run only
-`claude-code` for now: the orchestrator's second MCP server is wired for the first program only. A request that names
-another program for such a task is `400 request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator is
-never pinned at all. A workgroup default of another program does not apply to a captured task or an analysis: it takes
-`claude-code` with the workgroup's `claude` access (the derived default's access kind) and the program's default model
-(`agent_hub.agents.defaults.first_program`). A session of a task pinned to another program never becomes the main
+The hosted orchestrator, a captured task, an analysis, a window of the agent tool (`start: true`, KONZEPT E-56 and
+ADR-544: the person attaches to the first program's terminal and types) and a session that becomes the main
+orchestrator run only `claude-code` for now: the orchestrator's second MCP server is wired for the first program only,
+and a window is that program's terminal. A request that names another program for such a task is `400
+request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator is never pinned at all. A workgroup
+default of another program does not apply to a captured task, an analysis or a window: it takes `claude-code` with
+the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.first_program`). A session of a task pinned to another program never becomes the main
 orchestrator (`409 orchestrator_unavailable`, reason `program`).
 
 ## Sources

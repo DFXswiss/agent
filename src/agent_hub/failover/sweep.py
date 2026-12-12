@@ -31,6 +31,7 @@ Every transaction sends its effects after the commit. The function answers the n
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -38,6 +39,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.combinations import DEVICE_RUNTIME, UNAVAILABLE
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import room
 from agent_hub.crypto.encoding import format_time
@@ -55,6 +57,9 @@ from agent_hub.sessions.taskstate import HUB, TaskRow, audit, refresh_task
 from agent_hub.sessions.transitions import SessionRow, record
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.scheduler")
+"""The logger of the placement log (`agent_hub.cli.PLACEMENT_LOGGER`): a move that waits for a device that runs the
+task's program (`target`)."""
 ACTIVE = frozenset({*STARTUP, WORKING, RESUMING, STOPPING})
 """Session states in which a session does something: these are interrupted (ADR-087 section 2)."""
 INTERRUPTED = "session.interrupted"
@@ -209,12 +214,22 @@ def target(
 ) -> Placement | None:
     """The device the task moves to, None while there is none (ADR-087 section 3, points 1-2): the scheduler's
     candidates for the task without the failed device, only devices of the same organization when the failed one is
-    an organization's own (`load.elsewhere`), decided by `choose`."""
+    an organization's own (`load.elsewhere`), decided by `choose`. A task pinned to a program no other candidate runs
+    (`Inputs.runtime`, ADR-1027) waits and says so in the placement log: `scheduler.waiting task= reason=
+    combination_unavailable detail=device_runtime runtime=` - it never moves to a device that runs another program."""
     source = load.Source(failed.device_id, failed.kind, failed.owner_org)
     found = load.elsewhere(
         connection, task.wg_id, source, now, task_id=task.id, owner=task.owner_id, online_seconds=online_seconds
     )
     if not found.candidates:
+        if found.runtime is not None:
+            LOG.info(
+                "scheduler.waiting task=%s reason=%s detail=%s runtime=%s",
+                task.id,
+                UNAVAILABLE,
+                DEVICE_RUNTIME,
+                found.runtime,
+            )
         return None
     decision = choose(found.candidates, now=now, pinned=found.pinned)
     return decision if isinstance(decision, Placement) else None

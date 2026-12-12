@@ -12,7 +12,9 @@ decided for it, parsed by `model.orders.parse`; a malformed order fails the list
 `binding` (ADR-791, optional) is the provider family and model the hub bound the session to (with its decision,
 ADR-818 section 11); a malformed one fails the step like any other malformed field. A bound session is read with the
 model of its binding as its required model (`model_id_pref`, `model_required`), whatever the entry's own fields say:
-the runner executes the binding and decides nothing about it.
+the runner executes the binding and decides nothing about it. `agent_program` (ADR-1027, optional) is the program the
+session's task is pinned to; every start and resume names it to the guest (`program_fields`), an unknown name fails
+the list.
 """
 
 from __future__ import annotations
@@ -74,9 +76,26 @@ class Desired:
     the hub orders only an access of that family, and the runner's check refuses any other (`model.access.serves`)."""
     bound_model_id: str | None = None
     """The model the session is bound to (`binding.model_id`), None for the family's default model."""
+    agent_program: str | None = None
+    """The agent program the session's task is pinned to (the hub's `agent_program`, ADR-1027 owner decision 6), None
+    for a task that is not pinned: every start and resume of the session names it to the guest (`program_fields`),
+    which runs exactly that program or refuses - never another one."""
 
 
 FAMILIES = frozenset({"claude", "openrouter"})
+FIRST_PROGRAM = "claude-code"
+PROGRAMS = frozenset({FIRST_PROGRAM, "codex-app-server", "antigravity-cli"})
+"""The agent programs of ADR-1027 (`agent_hub.agents.combinations.PROGRAMS`); any other name fails the list."""
+
+
+def program_fields(desired: Desired) -> dict[str, str]:
+    """The field of a guest start or resume request that names the session's agent program (ADR-1027): `agent_program`
+    for a task pinned to another program than the first one; none for the first program and for a task that is not
+    pinned - the guest's absent is the first program (`guest/sessions-create.request.json`), so a golden from before
+    ADR-1027, whose closed request schema does not know the field, keeps starting the first program's sessions."""
+    if desired.agent_program is None or desired.agent_program == FIRST_PROGRAM:
+        return {}
+    return {"agent_program": desired.agent_program}
 
 
 def _binding(value: object) -> tuple[str | None, str | None]:
@@ -116,6 +135,7 @@ def parse(item: object) -> Desired:
     except ValueError:
         raise wire.ResponseInvalid("sessions") from None
     family, bound = _binding(data.get("binding"))
+    program = data.get("agent_program")
     if family is not None:
         # a bound session runs the model it is bound to, as a required model - the family's default for none -,
         # whatever the task and the owner name now (ADR-791; the hub decided its access for that model, ADR-818)
@@ -138,6 +158,7 @@ def parse(item: object) -> Desired:
         access=order,
         bound_family=family,
         bound_model_id=bound,
+        agent_program=None if program is None else _text(program, "sessions", PROGRAMS),
     )
 
 

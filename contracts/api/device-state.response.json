@@ -233,6 +233,15 @@
                 "type": "boolean",
                 "description": "the main session of a hosted orchestrator's task (ADR-320 section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM to a new golden; absent means false"
               },
+              "agent_program": {
+                "type": "string",
+                "enum": [
+                  "claude-code",
+                  "codex-app-server",
+                  "antigravity-cli"
+                ],
+                "description": "the agent program the session's task is pinned to (hub.task_combination, ADR-1027 owner decision 6): every start and resume of the session names it to the guest, which runs exactly it or refuses; absent for a task that is not pinned (the first program, as before)"
+              },
               "logs_read": {
                 "type": "boolean",
                 "description": "the hub ran a production log query for a session of the task that answered or has not finished (hub.log_query, ADR-775 section 3): no session of the task is started, resumed or moved to a model access outside Anthropic; kept after the task's close, the runner's wipe and a move to another device; absent means false"

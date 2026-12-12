@@ -192,6 +192,7 @@ def plan(
         task_id=task.id,
         owner=task.owner_id,
         online_seconds=online_seconds,
+        session=False,  # a test run or CI check runs no agent program (ADR-1027: no runtime filter)
     )
     return Plan(need_mib, tuple(_with_room(connection, found, need_mib, feature, now)))
 

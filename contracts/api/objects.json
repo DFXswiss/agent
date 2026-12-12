@@ -538,16 +538,30 @@
     },
     "agent_default": {
       "type": "object",
-      "description": "ADR-1027: the default combination of a workgroup that its new tasks take at their creation, with who set it and when (both null for the default the migration or the hub's rule gave)",
+      "description": "ADR-1027: the default combination of a workgroup that its new tasks take at their creation, with who set it and when. The migrated default (no admin set one, ADR-1027 section 5) is agent_program claude-code with provider_family, access_kind, model_id, set_by and set_at null: the creator's current access, which the hub resolves at each task's creation and stores with the task",
       "properties": {
         "agent_program": {
           "$ref": "#/$defs/agent_program"
         },
         "provider_family": {
-          "$ref": "#/$defs/provider_family"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/provider_family"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "access_kind": {
-          "$ref": "#/$defs/access_kind"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/access_kind"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "model_id": {
           "$ref": "#/$defs/agent_model"

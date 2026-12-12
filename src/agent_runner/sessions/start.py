@@ -34,6 +34,8 @@ device time. Failures end the session `failed` with the reason of `session-failu
   log line and the chat's `session.status` event; a start that restored a checkpoint marks it (`sessions.events`), so
   the next start of the task goes without it (`contexts.restore`). The request is sent once more without the sender
   line only when the refusal names no field or one of the initial prompt (`without_speaker`);
+- the guest cannot run the agent program the session's task is pinned to (`Desired.agent_program`, named in the
+  request by `program_fields`; ADR-1027): `combination_unavailable` (`refusal_reason`) - never another program;
 - the organization's skill source could not be used (the amender `skills.org`, ADR-433): `skills_unavailable`;
 - guest reports that the agent did not start: `agent_start_failed` (from the journal).
 
@@ -70,7 +72,7 @@ from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
 from agent_runner.sessions import failure, harness, profiles, records
-from agent_runner.sessions.desired import Desired, vm_choice
+from agent_runner.sessions.desired import Desired, program_fields, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.extensions import InitialPrompt
@@ -121,6 +123,18 @@ def without_speaker(request: Mapping[str, Any], refused: GuestRefused) -> dict[s
     ):
         return None
     return {**request, "initial_prompt": {key: value for key, value in prompt.items() if key != "speaker"}}
+
+
+COMBINATION_UNAVAILABLE = "combination_unavailable"
+
+
+def refusal_reason(error: GuestError) -> str:
+    """The session failure reason of a guest that refused `POST /v1/sessions`: `combination_unavailable` when it cannot
+    run the session's agent program as it is (ADR-1027: `detail.cause` names why, in the details; nothing else runs
+    instead), else `sandbox_failed`."""
+    if isinstance(error, GuestRefused) and error.error == COMBINATION_UNAVAILABLE:
+        return COMBINATION_UNAVAILABLE
+    return "sandbox_failed"
 
 
 class Ended(Exception):
@@ -575,6 +589,7 @@ class Starter:
             "harness": {"context_markdown": await self._context(desired)},
             "model": {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)},
             "limits": harness.MAIN_LIMITS.body(),
+            **program_fields(desired),
         }
         if prompt is not None:
             request["initial_prompt"] = prompt.body()
@@ -596,7 +611,7 @@ class Starter:
             raise StartFailed("guest_unreachable") from None
         except GuestError as error:
             details = failure.guest_details("create_session", error, restore=failure.restored_object(request))
-            raise StartFailed("sandbox_failed", details) from None
+            raise StartFailed(refusal_reason(error), details) from None
         if answer.get("state") != "sandbox_ready":
             raise StartFailed("sandbox_failed")
 

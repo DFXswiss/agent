@@ -355,11 +355,24 @@ def elsewhere(
     task_id: UUID | str,
     owner: UUID | str,
     online_seconds: int,
+    session: bool = True,
 ) -> Inputs:
     """The scheduler's candidates for a task of `owner` without the `source` device (with the task's chosen device),
     only devices of the same organization when the source is an organization's own: the devices a task may move to
-    off a failed device (ADR-087 section 3, points 1-2) or off a device short of room (ADR-631 section 1)."""
-    found = inputs(connection, wg_id, now, online_seconds, pin=task_pin(connection, task_id), owner=owner, task=task_id)
+    off a failed device (ADR-087 section 3, points 1-2) or off a device short of room (ADR-631 section 1). `session`:
+    the candidates take a session of the task, so only the devices that run its program count (`runtime_of`;
+    without a candidate left `Inputs.runtime` names the feature of a task that needs one: no other device runs its
+    program, which the failover sweep reports); false for a test run or CI check handed off the device
+    (`agent_hub.handover.target`), which runs no agent program."""
+    found = inputs(
+        connection,
+        wg_id,
+        now,
+        online_seconds,
+        pin=task_pin(connection, task_id),
+        owner=owner,
+        task=task_id if session else None,
+    )
     rest = [item for item in found.candidates if item.device_id != source.device_id]
     if source.kind == "org" and rest:
         own = {
@@ -370,7 +383,9 @@ def elsewhere(
             )
         }
         rest = [item for item in rest if item.device_id in own]
-    return Inputs(rest, found.pinned)
+    # a task whose program not every runner runs and that has no candidate left: no other device runs the program
+    runtime = runtime_of(connection, task_id) if session and not rest else None
+    return Inputs(rest, found.pinned, runtime)
 
 
 def without_device(connection: Connection, wg_id: UUID | str) -> NoPlacement:

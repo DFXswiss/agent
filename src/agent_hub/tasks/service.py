@@ -464,8 +464,11 @@ def create_task(
                 combination,
                 model_id,
                 context.config.model_catalog,
+                creator=pinning.Creator(user, context.config.platform_root_key),
                 orchestrator=orchestrator,
-                first_only=captured or analysis is not None,
+                # a captured task, an analysis and a window of the agent tool (E-56, ADR-544: the person types into
+                # the first program's terminal) run only the first program for now (ADR-1027 section 13)
+                first_only=captured or start or analysis is not None,
             )
         if github_identity is not None:
             identities.require_choice(

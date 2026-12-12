@@ -66,7 +66,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import hosted
+from agent_hub.agents import combinations, hosted
 from agent_hub.agents.store import PAIRING_SECONDS, agent_author_key
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
@@ -90,7 +90,9 @@ MODEL_CHECK, MODEL_LOGIN = "model.check", "model.login"
 CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN})
 """The kinds the hub offers only to a valid central executor (ADR-1027, ADR-538 section 2: "The hub offers these
 device requests only to a central executor"): the check and the subscription login of the model-access records that
-never go through a runner device (`agent_hub.model_credentials.store`)."""
+never go through a runner device (`agent_hub.model_credentials.store`). Until the owner decides ADR-1027 section 12 b
+and c, a `model.login` is refused at once with `409 combination_unavailable` and the reason `owner_decision_open`
+(`create_request`): its only purpose is a subscription login of a relayed family."""
 TTL_BY_KIND = {"terminal.attach": timedelta(hours=12), TELEGRAM_LINK: timedelta(seconds=PAIRING_SECONDS)}
 """A kind that lives longer or shorter than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56,
 ADR-544); a Telegram link lives the existing window of a one-time code a person carries to another place, the pairing
@@ -362,6 +364,15 @@ def require_central(connection: Connection, device_id: UUID, root_key: bytes) ->
     raise HubError("device_not_assigned")
 
 
+def _central_only(connection: Connection, header: dict[str, object], root_key: bytes) -> None:
+    """A request of a kind of `CENTRAL_ONLY`: a `model.login` waits for the owner (the subscription logins of the
+    relayed families, ADR-1027 section 12 b and c: `409 combination_unavailable`, reason `owner_decision_open`); a
+    `model.check` goes to a valid central executor only (`require_central`)."""
+    if header["kind"] == MODEL_LOGIN:
+        raise combinations.unavailable(combinations.OWNER_DECISION_OPEN)
+    require_central(connection, UUID(cast(str, header["device"])), root_key)
+
+
 def create_request(
     connection: Connection,
     user_id: UUID,
@@ -379,7 +390,7 @@ def create_request(
     certificates of a kind of `CENTRAL_ONLY`."""
     header = _checked_header(connection, user_id, envelope, org_id, sender or user_id)
     if header["kind"] in CENTRAL_ONLY:
-        require_central(connection, UUID(cast(str, header["device"])), root_key)
+        _central_only(connection, header, root_key)
     text = canonical(envelope).decode("ascii")
     _lock_user(connection, user_id)
     request_id = UUID(cast(str, header["id"]))

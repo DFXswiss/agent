@@ -47,6 +47,9 @@
   finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3): the runner never starts, resumes or moves a
   session of that task outside Anthropic. The record is never deleted (rule E-66), so the mark outlives the task's
   close, the runner's wipe of a closed task and a move to another device.
+  `agent_program` while the session's task is pinned to a combination (`hub.task_combination`, ADR-1027 owner decision
+  6): every session of the task - a start, a resume, a restart, a failover successor, a subagent - names that program,
+  and the runner names it to the guest, which runs exactly it or refuses (`agent_runner.sessions.desired`).
   `vm_new_allowed` is no longer sent: no fixed number of VMs per workgroup exists (ADR-075 addendum 2; absent means
   true). `vm_dedicated: true` for every session of a test workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the
   runner runs the task in a fresh VM of its own and deletes it after the task) - such a session gets no `vm_id_pref`
@@ -207,6 +210,8 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
         item["task_closed"] = True
     if row[22]:
         item["logs_read"] = True  # the task's production logs stay with Anthropic (ADR-775 section 3)
+    # the program the task is pinned to (ADR-1027 owner decision 6), left out for a task without a pin
+    item.update({} if row[23] is None else {"agent_program": row[23]})
     if row[6] == 0:
         if hosted.keeps_on_suspend(request.connection, row[0]):
             # a suspend keeps its orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM
@@ -237,7 +242,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
         " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL,"
         f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
-        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s))"
+        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
+        " (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id)"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
