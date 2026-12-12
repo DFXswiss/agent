@@ -117,7 +117,8 @@ described that workflow and no longer apply here: no completed run of this repos
 release pull request `release source branch` is the only `pull_request` run that takes a runner. The first reason of
 "Why no gate becomes weaker" named the guard's lifecycle, which this repository no longer runs or pins; here the push
 run of the head's commit is read by branch protection, which matches the required check by its name on that commit,
-and by auto-merge, which reads the runs of the head's commit (`/actions/runs?head_sha=`). Points 1, 3 and 4 stand
-unchanged. The consumer example
+and by the approval gate; auto-merge merges no release pull request (ADR-695). In the Consequences, the conflict limit
+of `a38 pr event` and the reason for keeping the six old canceller paths in `ignored_workflows` (a guard that no
+longer runs here) no longer apply either. Points 1, 3 and 4 stand unchanged. The consumer example
 `examples/a38-guard.yml`, which the other repositories of the rule install, keeps taking the signal's `pull_request`
 run alone and has no `branches-ignore`; an adopter that wants point 2 adapts its own copy.
