@@ -1,6 +1,8 @@
 // Hooks of the pull-request rows (KOR-48): the status of a linked pull request – read lazily by the device request
 // once a row is shown (`core/pulls/status.ts` batches the rows of a view into one request), never for a link the hub
-// knows as merged or closed (its outcome, contracts/changes/PR-LINKS.md) – the fix feedback and the
+// knows as merged or closed (its outcome, contracts/changes/PR-LINKS.md) nor for one whose kept state the hub calls
+// current other than a conflict (`readsByItself`, PR-LIST-OPEN); the kept state shows while a read runs – the fix
+// feedback and the
 // review verdict from the task's operation events (pulled once per task while the pull request is open) with the fresh
 // read after a fix, and the title of a linked task (its row loaded once when the browser does not hold it).
 import { useEffect, useMemo } from 'react';
@@ -10,8 +12,9 @@ import { type PullRef, pullKey } from '../../core/pulls/address';
 import { type Fixed, selectFixed } from '../../core/pulls/fixed';
 import { checkPulls, refreshAfterFix, type StatusTarget } from '../../core/pulls/status';
 import { selectVerdict, type Verdict } from '../../core/pulls/verdict';
-import { displayOf, type Ended, type PullDisplay } from '../../core/pulls/view';
+import { displayOf, type Ended, type PullDisplay, readsByItself } from '../../core/pulls/view';
 import { lastState, pullStatus, type PullStatus } from '../../core/pulls/state';
+import type { PullWatch } from '../../core/store/slices/pulls';
 import { selectTitle, type Title } from '../../core/tasks/directory';
 import { pullOnce } from '../../core/tasks/pull';
 import { useStore } from '../hooks/useStore';
@@ -30,11 +33,14 @@ export interface PullView {
 const MISSING: Title = { status: 'missing' };
 
 /** The status, display and fix of a pull request linked to `target.task` (module comment); null: nothing is read.
- *  `ended`: the hub's outcome of the link - such a pull request is shown with it and not read by itself. */
+ *  `ended`: the hub's outcome of the link - such a pull request is shown with it and not read by itself. `kept`: the
+ *  merge state the platform keeps (`watch`) - shown at once, and read by itself only when `readsByItself` says so,
+ *  in the background (PR-LIST-OPEN). */
 export function usePull(
   target: StatusTarget & { readonly task: string },
   pull: PullRef | null,
   ended: Ended | null = null,
+  kept: PullWatch | null = null,
 ): PullView {
   const { app } = useAppEnv();
   const { org, wg, task } = target;
@@ -43,8 +49,8 @@ export function usePull(
   // one object per pull request, whatever object the caller passes
   const ref = useMemo(() => (repo === null ? null : { repo, number }), [repo, number]);
   const status = useStore((state) => (ref === null ? null : pullStatus(state.pulls, wg, pullKey(ref))), app.store);
-  const display = ref === null ? ({ kind: 'unchecked' } as const) : displayOf(ref, status, ended);
-  const known = ended !== null;
+  const display = ref === null ? ({ kind: 'unchecked' } as const) : displayOf(ref, status, ended, kept);
+  const known = !readsByItself(ended, kept);
   // the head branch of the newest checked state: the fix feedback stays while the state is read again
   const last = lastState(status);
   const headRef = last?.found === true ? last.head_ref : null;

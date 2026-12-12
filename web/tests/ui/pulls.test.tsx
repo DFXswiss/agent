@@ -18,7 +18,7 @@ import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import type { PullState } from '../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
-import { type PullStatus, setStatuses } from '../../src/core/pulls/state';
+import { type PullStatus, pullStatus, setStatuses } from '../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -256,7 +256,7 @@ describe('Pull requests screen', () => {
     expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
     fireEvent.click(screen.getByTestId('pulls.reload'));
-    expect(await screen.findByTestId('pulls.empty')).toHaveTextContent('No pull request is linked');
+    expect(await screen.findByTestId('pulls.empty')).toHaveTextContent('No open pull request is linked');
     act(() => names(t as never, {}, { [t.wg]: 'Main' }));
     const levels = screen.getAllByTestId('pulls.level');
     expect(levels.map((node) => node.dataset.wg)).toEqual([t.wg, one]);
@@ -358,6 +358,51 @@ describe('row variants', () => {
     await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
     await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'merged'));
     expect(within(item(A)).getByTestId('pulls.state')).toHaveAttribute('data-at', ENDED_AT);
+  });
+
+  it('shows the state the platform keeps at once and lets a device read replace it when it arrives', async () => {
+    // PR-LIST-OPEN: the row never waits for a device - the kept state (`watch`) shows at once; only a state the hub does
+    // not call current, a missing one and a kept conflict are read through a device, in the background
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const C: PullRef = { repo: 'Org/Cli', number: 9 };
+    const D: PullRef = { repo: 'Org/Doc', number: 10 };
+    const watch = (value: string, current: boolean) => ({
+      state: value,
+      checked_at: ENDED_AT,
+      conflict_since: null,
+      told_at: null,
+      current,
+    });
+    const items = [
+      { ...(await sealedRow(t, { task: TASK, ref: A })), watch: watch('clean', true) },
+      { ...(await sealedRow(t, { task: TASK, ref: B })), watch: watch('clean', false) },
+      { ...(await sealedRow(t, { task: TASK, ref: C })), watch: watch('conflict', true) },
+      { ...(await sealedRow(t, { task: TASK, ref: D })), watch: null },
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(4));
+    const shown = (ref: PullRef) => [item(ref).dataset.state, item(ref).dataset.conflict, item(ref).dataset.source];
+    const marked = (ref: PullRef, id: string) => within(item(ref)).queryByTestId(id) !== null;
+    expect(shown(A)).toEqual(['open', 'clean', 'platform']);
+    expect(shown(B)).toEqual(['open', 'clean', 'platform']);
+    expect(shown(C)).toEqual(['open', 'conflict', 'platform']);
+    expect(within(item(A)).getByTestId('pulls.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/7');
+    expect([marked(A, 'pulls.kept-updating'), marked(A, 'pulls.kept-failed')]).toEqual([false, false]);
+    // the current clean state is not read again; the others are queued for one device request
+    const pulls = () => t.store.getState().pulls;
+    expect(pullStatus(pulls(), t.wg, pullKey(A))).toBeNull();
+    for (const ref of [B, C, D]) expect(pullStatus(pulls(), t.wg, pullKey(ref))).not.toBeNull();
+    // a state the hub does not call current says it is being read; a read that fails (no device here) leaves it
+    expect(marked(B, 'pulls.kept-updating') || marked(B, 'pulls.kept-failed')).toBe(true);
+    await waitFor(() => expect(marked(B, 'pulls.kept-failed')).toBe(true));
+    expect(shown(B)).toEqual(['open', 'clean', 'platform']);
+    expect(marked(C, 'pulls.kept-updating')).toBe(false);
+    // the device's answer replaces the kept state in the row, live
+    act(() => statuses(t, [[B, ready(B, { mergeable: false })]]));
+    await waitFor(() => expect(shown(B)).toEqual(['open', 'conflict', 'device']));
+    expect(shown(A)).toEqual(['open', 'clean', 'platform']);
   });
 
   it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {

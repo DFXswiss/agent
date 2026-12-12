@@ -20,7 +20,23 @@ and a `checking` one ten seconds more, before it printed anything. `--limit` cut
 - Migration `20261212090638_pr_link_open`: the partial index `pr_link_open` of the rows without an outcome in the order
   of the list. `tests/platform/hub/contexts/test_pr_links_timing.py` (marked `timing`) holds the whole open list of a
   workgroup of 6000 links with 400 open ones to 100 ms at the 95th percentile.
+- Measured on a work VM (4 CPU, PostgreSQL 16, in-process hub, 6000 links of which 400 open): every link page by page
+  (what the clients read before) p50 325.8 ms / p95 360.0 ms; the open list p50 20.7 ms / p95 26.9 ms; the query
+  itself 0.56 ms on `pr_link_open`.
+
+## Clients
+- `agent-platform pr list` lists the open links (`state=open`); `--all` lists every link as before. It answers from
+  the hub's stored state alone: the state the platform keeps (`watch`) is printed as it is, with `state_current` (the
+  hub's `watch.current`; true for a link with an outcome and after a device read), and a link without one has
+  `merge_state` null. Only `--fresh` reads the state through a device (`--wait` applies to it alone). `--task` reads
+  only that task's title events. `pr show` and `pr fix-conflicts` are unchanged.
+- The web client's workgroup view (`/o/:org/pulls`, `/o/:org/w/:wg/pulls`) lists the open links (`state=open`); the
+  task tab and the situation view keep the task's own list. Every row shows the kept state at once (`watch`,
+  `core/pulls/view.ts` `kept`); a device reads only a link whose kept state is not current, one without one and a kept
+  conflict, in the background, and its answer replaces the kept state in the row as it arrives (a failed read leaves
+  it, with the reason). A row whose `watch` is not of the `pr_watch` form is refused like a malformed outcome.
 
 ## Rollout
-The hub is released before the clients that send `state=open`; an older hub refuses the unknown parameter
-(`request_invalid`), which the clients report as the hub's refusal.
+The hub is released before the clients that send `state=open` (the web client comes with the hub). An older hub
+refuses the unknown parameter without a pointer (`request_invalid`, 03-api.md section 1): `agent-platform` then lists
+every link as before.

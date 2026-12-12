@@ -744,7 +744,7 @@ first.
 **Pull requests** (the pull requests your user's tasks created, and those linked to a task by their address):
 
 ```sh
-agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status, --fresh
+agent-platform pr list --wg <wg_id>                    # the open ones with the kept state, at once; or --task, --org; --all, --fresh (slow: asks a device)
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>

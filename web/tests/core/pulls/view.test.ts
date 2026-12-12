@@ -18,8 +18,10 @@ import {
   isMigrationId,
   levelCurrent,
   migrationNumber,
+  readsByItself,
   stateOf,
 } from '../../../src/core/pulls/view';
+import type { PullWatch } from '../../../src/core/store/slices/pulls';
 import type { PullState } from '../../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import type { OperationRow } from '../../../src/core/store/slices/operations';
@@ -72,6 +74,50 @@ const ready = (extra: Partial<Record<string, unknown>> = {}) => ({
 });
 
 describe('displayOf', () => {
+  it('shows the state the platform keeps until a device read answers (PR-LIST-OPEN)', () => {
+    const at = '2026-12-12T09:00:00.000Z';
+    const url = 'https://github.com/Org/Repo/pull/4';
+    const kept = (value: PullWatch['state'], current = true): PullWatch => ({ state: value, checkedAt: at, current });
+    expect(displayOf(REF, null, null, kept('clean'))).toEqual({
+      kind: 'kept',
+      state: 'open',
+      conflict: 'clean',
+      current: true,
+      at,
+      url,
+      failed: null,
+    });
+    expect(displayOf(REF, { status: 'checking' }, null, kept('conflict', false))).toMatchObject({
+      kind: 'kept',
+      conflict: 'conflict',
+      current: false,
+    });
+    expect(displayOf(REF, null, null, kept('checking'))).toMatchObject({ state: 'open', conflict: 'checking' });
+    for (const value of ['merged', 'closed'] as const)
+      expect(displayOf(REF, null, null, kept(value))).toMatchObject({ kind: 'kept', state: value, conflict: null });
+    expect(stateOf(displayOf(REF, null, null, kept('merged')))).toBe('merged');
+    // a device read replaces it, a failed one leaves it with its code; the hub's outcome stands above both
+    expect(displayOf(REF, ready(), null, kept('clean'))).toMatchObject({ kind: 'found', conflict: 'conflict' });
+    expect(displayOf(REF, { status: 'failed', code: 'timeout' }, null, kept('clean'))).toMatchObject({
+      kind: 'kept',
+      conflict: 'clean',
+      failed: 'timeout',
+    });
+    expect(displayOf(REF, null, { outcome: 'merged', at }, kept('clean'))).toMatchObject({ kind: 'ended' });
+  });
+
+  it('reads through a device by itself only what the hub does not keep as current, and a kept conflict', () => {
+    const at = '2026-12-12T09:00:00.000Z';
+    const kept = (value: PullWatch['state'], current: boolean): PullWatch => ({ state: value, checkedAt: at, current });
+    expect(readsByItself(null, null)).toBe(true);
+    expect(readsByItself(null, kept('clean', false))).toBe(true);
+    expect(readsByItself(null, kept('conflict', true))).toBe(true);
+    expect(readsByItself(null, kept('clean', true))).toBe(false);
+    expect(readsByItself(null, kept('merged', true))).toBe(false);
+    expect(readsByItself({ outcome: 'closed', at }, null)).toBe(false);
+    expect(readsByItself({ outcome: 'closed', at }, kept('conflict', false))).toBe(false);
+  });
+
   it('shows the states of the status', () => {
     expect(displayOf(REF, null)).toEqual({ kind: 'unchecked' });
     expect(displayOf(REF, { status: 'checking' })).toEqual({ kind: 'checking' });

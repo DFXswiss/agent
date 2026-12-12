@@ -42,6 +42,17 @@ export interface PullLink {
   /** The link's auto-merge as the hub decided it (ADR-695 §10, `core/pulls/autoMerge.ts`); absent from a hub before
    *  it. The client computes none of it (E-58). */
   readonly autoMerge?: AutoMerge;
+  /** The merge state the platform keeps for the link (ADR-608, the row's `watch`); absent before the first report
+   *  and from a form of the row without it. Shown at once; a device read replaces it when it arrives (PR-LIST-OPEN). */
+  readonly watch?: PullWatch;
+}
+
+/** `pr_watch` of contracts/api/objects.json as a row shows it: the kept state, the hub's time of the read, and the
+ *  hub's decision whether the state may be shown without a fresh read (`current`, E-58). */
+export interface PullWatch {
+  readonly state: 'clean' | 'conflict' | 'checking' | 'merged' | 'closed';
+  readonly checkedAt: string;
+  readonly current: boolean;
 }
 
 /** The auto-merge setting of a link: on, off, or as the task's working mode (`inherit`, the default). */

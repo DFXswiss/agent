@@ -1,7 +1,9 @@
 """The pull-request index of the hub fake as the hub runs it (KOR-48, ADR-084 section 1, 03-api.md section 4.4,
 `contracts/changes/KOR-48.md`):
 
-- `GET /v1/workgroups/{wg}/pr-links?task&cursor&limit` (`wg:read`; `limit` 1-200, default 100, else `400`): the rows
+- `GET /v1/workgroups/{wg}/pr-links?task&cursor&limit&state` (`wg:read`; `limit` 1-200, default 100, else `400`;
+  `state=open` only the rows without an outcome and without a kept `merged` or `closed`, PR-LIST-OPEN, refused like an
+  older hub with `Index.older_list`): the rows
   `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at, watch}` newest first
   (`watch`: the merge state the platform keeps, ADR-608, set by a test on the row), `next_cursor` an opaque position;
 - `POST /v1/workgroups/{wg}/pr-links {epoch, tag, sealed, task_id}` (`wg:write`, `403 forbidden` otherwise; the task
@@ -69,6 +71,10 @@ class Index:
     """How often `GET /v1/me/pr-involvement` was asked."""
     who_edit: Callable[[Json], Json] | None = None
     """Changes the answer of `GET /v1/me/pr-involvement` (a hub that answers other forms)."""
+    older_list: bool = False
+    """A hub before PR-LIST-OPEN: the list refuses the query parameter `state` (`400 request_invalid`)."""
+    list_queries: list[Json] = field(default_factory=list)
+    """The query of every answered list read, in order."""
 
 
 def index(hub: HubFake) -> Index:
@@ -176,6 +182,23 @@ def listed(row: Json) -> Json:
     return {**public(row), "watch": row.get("watch"), **merge}
 
 
+def selected(found: Index, query: dict[str, str], wg: str) -> list[Json] | tuple[int, Json]:
+    """The rows of a list read newest first (`state=open`: the links the hub keeps as open, PR-LIST-OPEN), or the
+    refusal of a malformed query (`Index.older_list`: `state` is unknown, as to a hub before PR-LIST-OPEN)."""
+    limit = int(query.get("limit", "100"))
+    known = {"limit", "task", "cursor"} if found.older_list else {"limit", "task", "cursor", "state"}
+    if not 1 <= limit <= 200 or set(query) - known:
+        return 400, {"error": "request_invalid"}
+    if query.get("state", "open") != "open":
+        return 400, {"error": "request_invalid", "detail": {"pointers": ["/state"]}}
+    task = query.get("task")
+    rows = [r for r in reversed(found.rows) if r["wg"] == wg and (task is None or r["task_id"] == task)]
+    if "state" in query:
+        ended = ("merged", "closed")
+        rows = [r for r in rows if r["outcome"] is None and (r.get("watch") or {}).get("state") not in ended]
+    return rows
+
+
 def install(hub: HubFake) -> None:
     found = index(hub)
 
@@ -195,12 +218,11 @@ def install(hub: HubFake) -> None:
         refused = place(request, wg, False)
         if refused is not None:
             return refused
-        limit = int(request.query.get("limit", "100"))
-        if not 1 <= limit <= 200 or set(request.query) - {"limit", "task", "cursor"}:
-            return 400, {"error": "request_invalid"}
-        task = request.query.get("task")
-        rows = [r for r in reversed(found.rows) if r["wg"] == wg and (task is None or r["task_id"] == task)]
-        start = int(request.query.get("cursor", "0"))
+        rows = selected(found, request.query, wg)
+        if isinstance(rows, tuple):
+            return rows
+        found.list_queries.append(dict(request.query))
+        start, limit = int(request.query.get("cursor", "0")), int(request.query.get("limit", "100"))
         page = rows[start : start + limit]
         following = str(start + limit) if start + limit < len(rows) else None
         return 200, {"items": [listed(r) for r in page], "next_cursor": following}

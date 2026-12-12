@@ -5,6 +5,11 @@
 //   hub's time and the pull request's address (`ended`): the browser never asks a device about it by itself. A device
 //   read shows instead only while it runs ("Check again") or when it found the pull request merged or closed as
 //   well; an earlier read that still saw it open, or a failed one, never hides the hub's outcome;
+// - a link with a merge state the platform keeps (`watch`, ADR-608) shows that state at once (`kept`, with the hub's
+//   `current`) until a device read answers, which then replaces it (a failed read leaves it, with the failure's code);
+//   the row never waits for a device
+//   (contracts/changes/PR-LIST-OPEN.md). It reads by itself only a link whose kept state the hub does not call current,
+//   one without a kept state, and a kept conflict (`readsByItself`);
 // - the state: `open`, `draft`, `merged` or `closed` (a merged pull request is closed at GitHub; it shows "merged");
 // - for an open or draft pull request the conflict state: `conflict` (GitHub's `mergeable: false` – alone; a draft
 //   reports `mergeable_state: "draft"` even with a conflict, so `mergeable_state` is never used), `checking`
@@ -24,7 +29,7 @@
 //   IDs as a hint; null for a closed or merged one and without a check.
 import { httpsUrl } from '../operations/view';
 import { FIRST_MIGRATION_ID, type MigrationCheck, type PullCode } from './checks';
-import type { PullOutcome } from '../store/slices/pulls';
+import type { PullOutcome, PullWatch } from '../store/slices/pulls';
 import type { PullStatus } from './state';
 import { type PullRef, pullUrl } from './address';
 
@@ -37,6 +42,17 @@ export interface Ended {
 export type PullDisplay =
   | { readonly kind: 'unchecked' }
   | { readonly kind: 'ended'; readonly state: PullOutcome; readonly at: string; readonly url: string }
+  | {
+      readonly kind: 'kept';
+      readonly state: 'open' | 'merged' | 'closed';
+      readonly conflict: 'conflict' | 'checking' | 'clean' | null;
+      /** The hub's `watch.current`: false while a device reads the pull request again in the background. */
+      readonly current: boolean;
+      readonly at: string;
+      readonly url: string;
+      /** The code of a device read that failed; the kept state stays shown. */
+      readonly failed: string | null;
+    }
   | { readonly kind: 'checking' }
   | { readonly kind: 'failed'; readonly code: string }
   | { readonly kind: 'missing'; readonly code: PullCode }
@@ -57,10 +73,34 @@ const readsEnd = (status: PullStatus | null): boolean =>
   status?.status === 'checking' ||
   (status?.status === 'ready' && status.state.found && (status.state.merged || status.state.state === 'closed'));
 
-/** The display of a pull request from its status, or from the hub's outcome (module comment). */
-export function displayOf(ref: PullRef, status: PullStatus | null, ended: Ended | null = null): PullDisplay {
+/** The display of the state the platform keeps (`watch`): `merged`/`closed` as such, any other state as an open pull
+ *  request with that conflict state. */
+function keptOf(ref: PullRef, watch: PullWatch, failed: string | null): PullDisplay {
+  const ended = watch.state === 'merged' || watch.state === 'closed';
+  return {
+    kind: 'kept',
+    state: ended ? (watch.state as 'merged' | 'closed') : 'open',
+    conflict: ended ? null : (watch.state as 'conflict' | 'checking' | 'clean'),
+    current: watch.current,
+    at: watch.checkedAt,
+    url: pullUrl(ref),
+    failed,
+  };
+}
+
+/** The display of a pull request from its status, or from the hub's outcome or kept state (module comment). */
+export function displayOf(
+  ref: PullRef,
+  status: PullStatus | null,
+  ended: Ended | null = null,
+  kept: PullWatch | null = null,
+): PullDisplay {
   if (ended !== null && !readsEnd(status))
     return { kind: 'ended', state: ended.outcome, at: ended.at, url: pullUrl(ref) };
+  // the kept state shows until a device read answered, and stays when the read failed: the list never waits for a
+  // device (PR-LIST-OPEN)
+  if (kept !== null && status?.status !== 'ready')
+    return keptOf(ref, kept, status?.status === 'failed' ? status.code : null);
   if (status === null) return { kind: 'unchecked' };
   if (status.status === 'checking') return { kind: 'checking' };
   if (status.status === 'failed') return { kind: 'failed', code: status.code };
@@ -90,7 +130,13 @@ export function displayOf(ref: PullRef, status: PullStatus | null, ended: Ended 
 
 /** The state a row names: the pull request's state when it is known (read or from the hub), else the display's kind. */
 export const stateOf = (display: PullDisplay): string =>
-  display.kind === 'found' || display.kind === 'ended' ? display.state : display.kind;
+  display.kind === 'found' || display.kind === 'ended' || display.kind === 'kept' ? display.state : display.kind;
+
+/** Whether a row reads its pull request through a device by itself (`ui/pulls/hooks.ts` `usePull`): never for a link
+ *  the hub knows as ended or whose kept state the hub calls current - except a kept conflict, since "Fix conflicts"
+ *  needs the pull request itself (a fork is not fixable), as `agent-platform pr show` does. */
+export const readsByItself = (ended: Ended | null, kept: PullWatch | null): boolean =>
+  ended === null && (kept === null || !kept.current || kept.state === 'conflict');
 
 /** The outcome of a link as `displayOf` takes it, null while the hub knows none (`outcomeAt` is set with it). */
 export const endedOf = (link: {
