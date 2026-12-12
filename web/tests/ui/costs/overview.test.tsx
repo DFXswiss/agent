@@ -4,15 +4,16 @@
 // spread before the exact recording; the split by type with the hub's shares as bars, the formula of each type, by
 // model and the quantities on request; the course per bucket; the people and the most expensive tasks with their
 // links (person's page, the task's tab "Consumption" only where readable) and "Show all"; the period in the address,
-// every change read again from the hub, and every 60 s while the page is visible; loading, failure, the feature off,
+// every change read again from the hub, and again as `useFreshReload` says (the credit badge's interval while visible,
+// when visible again, after a reconnect of the live channel); loading, failure, the feature off,
 // a refusal, and the empty period.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { localTimeZone } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { REFRESH_MS } from '../../../src/ui/screens/costs/useCosts';
+import { REFRESH_MS as CREDIT_REFRESH_MS } from '../../../src/ui/shell/header/billing';
 import { ADA, BOB, FROM, ORG, overview, person, TASK_A, TASK_B, topTask } from '../../core/costs/fixtures';
-import { open, paramsOf } from './world';
+import { open, paramsOf, reconnect, showPage } from './world';
 
 // the canvas chart is drawn in the browser specs; here it names its series
 vi.mock('../../../src/ui/charts/UPlotChart', () => ({
@@ -43,6 +44,7 @@ const text = (id: string) => screen.getByTestId(id).textContent;
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  showPage('visible');
 });
 
 describe('the overview of the costs', () => {
@@ -430,16 +432,56 @@ describe('the overview of the costs', () => {
     expect(targets()).toEqual([]);
   });
 
-  it('reads again every 60 s while the page is visible, and not while it is hidden', async () => {
+  it('reads again on the interval while visible, when visible again and after a reconnect, never while hidden', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { targets, store, view } = open(COSTS, () => overview());
+    await waitFor(() => expect(targets()).toHaveLength(1));
+    // the interval of the credit badge (`useFreshReload`)
+    act(() => void vi.advanceTimersByTime(CREDIT_REFRESH_MS - 1));
+    expect(targets()).toHaveLength(1);
+    act(() => void vi.advanceTimersByTime(1));
+    await waitFor(() => expect(targets()).toHaveLength(2));
+    // hidden: neither the interval nor the change of visibility reads
+    act(() => showPage('hidden'));
+    act(() => void vi.advanceTimersByTime(CREDIT_REFRESH_MS));
+    expect(targets()).toHaveLength(2);
+    // visible again: at once
+    act(() => showPage('visible'));
+    await waitFor(() => expect(targets()).toHaveLength(3));
+    // a reconnect of the live channel
+    act(() => reconnect(store));
+    await waitFor(() => expect(targets()).toHaveLength(4));
+    // each again for the period the page shows
+    expect(new Set(targets()).size).toBe(1);
+    // left: nothing reads any more
+    view.unmount();
+    act(() => void vi.advanceTimersByTime(CREDIT_REFRESH_MS));
+    act(() => showPage('visible'));
+    expect(targets()).toHaveLength(4);
+  });
+
+  it('reads the newly chosen period again, not the former one', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const { targets } = open(COSTS, () => overview());
     await waitFor(() => expect(targets()).toHaveLength(1));
-    act(() => void vi.advanceTimersByTime(REFRESH_MS));
+    fireEvent.click(screen.getByTestId('costs.period.7d'));
     await waitFor(() => expect(targets()).toHaveLength(2));
-    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-    act(() => void vi.advanceTimersByTime(REFRESH_MS));
-    expect(targets()).toHaveLength(2);
-    visibility.mockRestore();
+    act(() => void vi.advanceTimersByTime(CREDIT_REFRESH_MS));
+    await waitFor(() => expect(targets()).toHaveLength(3));
+    expect(paramsOf(targets()[2]!)).toMatchObject({ period: '7d' });
+  });
+
+  it('asks nothing again while a chosen span holds no times, not even the period read before', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { targets, store, router } = open(`${COSTS}?period=range`, () => overview());
+    await waitFor(() => expect(targets()).toHaveLength(1));
+    // a link to a chosen span whose start is no time
+    await act(() => router.navigate(`${COSTS}?period=range&from=soon&to=2026-12-02T20:00`));
+    await screen.findByTestId('costs.range-invalid');
+    act(() => void vi.advanceTimersByTime(CREDIT_REFRESH_MS));
+    act(() => showPage('visible'));
+    act(() => reconnect(store));
+    expect(targets()).toHaveLength(1);
   });
 
   it('shows the loading line, then a failure with its reason, and reads again on request', async () => {
@@ -510,6 +552,16 @@ describe('the overview of the costs', () => {
     expect(screen.queryByTestId('costs.spread')).toBeNull();
     expect(screen.getByTestId('costs.people.none')).toHaveTextContent('Nobody has costs in this period.');
     expect(screen.getByTestId('costs.tasks.none')).toHaveTextContent('No task has costs in this period.');
+  });
+
+  it.each([
+    ['no real costs but computed ones', 0, 5_000_000, '$0.00', '$5.00'],
+    ['no computed costs but real ones', 5_000_000, 0, '$5.00', '$0.00'],
+  ])('does not call a period empty that has %s', async (_case, real, computed, realText, computedText) => {
+    open(COSTS, () => overview({ real, computed }));
+    await waitFor(() => expect(text('costs.computed.value')).toBe(computedText));
+    expect(text('costs.real.value')).toBe(realText);
+    expect(screen.queryByTestId('costs.empty')).toBeNull();
   });
 
   it('shows the first five people, and points to the quotas of the subscriptions', async () => {

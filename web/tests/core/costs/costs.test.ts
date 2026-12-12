@@ -1,17 +1,17 @@
 // U-WEB-costs (ADR-1010, 03-api.md section 4.11b): the client's check of the hub's cost monitoring answers - every
 // field named as the hub sends it, real and computed apart, the hub's shares, counts, orders and buckets as they are;
 // a malformed answer as a whole is `unavailable`, a malformed row of a list is left out; the request targets of every
-// period, scope and page; and the loads over the client, which pass a refusal of the hub (the feature off: `404
+// period, scope and page; and the reads over the client, which pass a refusal of the hub (the feature off: `404
 // not_found`; no member: `403`) through as it is.
 import { describe, expect, it, vi } from 'vitest';
 import {
-  loadOverview,
-  loadPerson,
   overviewTarget,
   parseOverview,
   parsePerson,
   PEOPLE_SORTS,
   personTarget,
+  readOverview,
+  readPerson,
   sortOf,
   TASK_SORTS,
 } from '../../../src/core/costs/costs';
@@ -429,24 +429,29 @@ describe('the requests', () => {
     );
   });
 
-  it('load over the client and pass a refusal of the hub through as it is', async () => {
+  it('read over the client and pass a refusal of the hub through as it is', async () => {
     const request = vi.fn(async (_method: string, target: string): Promise<unknown> => {
       if (target.includes('/people/')) return personAnswer(BOB, [], null);
       return overview();
     });
     const context = { client: { request } } as never;
-    expect((await loadOverview(context, ORG, WEEK)).people).toHaveLength(2);
-    expect((await loadPerson(context, ORG, BOB, WEEK, 'c1')).userId).toBe(BOB);
+    expect((await readOverview(context, overviewTarget(ORG, WEEK))).people).toHaveLength(2);
+    expect((await readPerson(context, personTarget(ORG, BOB, WEEK, 'c1'))).userId).toBe(BOB);
     expect(request.mock.calls.map((call) => call.slice(0, 2))).toEqual([
       ['GET', overviewTarget(ORG, WEEK)],
       ['GET', personTarget(ORG, BOB, WEEK, 'c1')],
     ]);
     // the feature off (the paths answer like unknown paths) and a caller who is no member
     request.mockRejectedValueOnce(new HubError('not_found', 404));
-    await expect(loadOverview(context, ORG, WEEK)).rejects.toMatchObject({ code: 'not_found', status: 404 });
+    await expect(readOverview(context, overviewTarget(ORG, WEEK))).rejects.toMatchObject({
+      code: 'not_found',
+      status: 404,
+    });
     request.mockRejectedValueOnce(new HubError('forbidden', 403));
-    await expect(loadPerson(context, ORG, ADA, WEEK)).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(readPerson(context, personTarget(ORG, ADA, WEEK))).rejects.toMatchObject({ code: 'forbidden' });
     request.mockResolvedValueOnce({ totals: {} });
-    await expect(loadOverview(context, ORG, WEEK, 'people')).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(readOverview(context, overviewTarget(ORG, WEEK, 'people'))).rejects.toMatchObject({
+      code: 'unavailable',
+    });
   });
 });

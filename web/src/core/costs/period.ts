@@ -4,8 +4,10 @@
 // viewer's time zone goes to the hub as `tz`. Which span and which buckets that means is the hub's decision: it names
 // the span it summed and its bucket in its answer, and refuses a contradictory or too long one (`400
 // request_invalid`). The client only turns the fields of a chosen span into the header time format.
+import { withAddress } from '../calm/query';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import { dayOf } from '../subscriptions/usage';
 
 export const PERIODS = ['today', '7d', '30d', 'range'] as const;
 export type CostPeriod = (typeof PERIODS)[number];
@@ -67,14 +69,12 @@ export function fieldTime(value: string): string | null {
   return at.getDate() === day && at.getMonth() === month - 1 ? at.toISOString() : null;
 }
 
-/** A time as the value of a local date-time field. */
+/** A time as the value of a local date-time field: its local day as the subscription usage writes it (`dayOf`), then
+ *  its local time of day. */
 export function fieldValue(at: number): string {
   const date = new Date(at);
   const pad = (value: number) => String(value).padStart(2, '0');
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}`
-  );
+  return `${dayOf(at)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 const WEEK_MS = 7 * 86_400_000;
@@ -107,13 +107,9 @@ export function queryParams(query: CostQuery): URLSearchParams {
   return params;
 }
 
-/** The query of an address that keeps the period of `values` on another page ('' for the default period). */
+/** The query of an address that keeps the period of `values` on another page ('' for the default period), written as
+ *  every calm sub-page writes its address (`withAddress`: a key without a value is left out). */
 export function periodSearch(values: Readonly<Record<string, string>>): string {
-  const params = new URLSearchParams();
-  for (const key of PERIOD_KEYS) {
-    const value = values[key] ?? '';
-    if (value !== '') params.set(key, value);
-  }
-  const text = params.toString();
-  return text === '' ? '' : `?${text}`;
+  const changes = Object.fromEntries(PERIOD_KEYS.map((key) => [key, values[key] ?? '']));
+  return withAddress({ search: '', hash: '' }, changes).search;
 }

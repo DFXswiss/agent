@@ -1,5 +1,6 @@
 // U-WEB-ui-costs (ADR-1010, 06-web.md sections 9.3 and 12.3a): the stacked course tells every cost type apart - the
-// six computed types and the two real ones each get a theme token of their own whose colours differ from the others'
+// six computed types and the two real ones each get a chart series token of the theme of their own (no status token)
+// whose colours differ from the others'
 // in the light and in the dark theme, and whose light fallback is the token's light value; a chart draws its series
 // with the tokens it names, read from the stylesheet (an RGB triple as `rgb(…)`, a raw token as it stands).
 import { renderHook } from '@testing-library/react';
@@ -28,6 +29,10 @@ describe('the colours of the cost types', () => {
     expect(REAL_PALETTE).toHaveLength(REAL_TYPES.length);
   });
 
+  it('are chart series tokens, never a token of a status family (06-web.md section 12.3a)', () => {
+    expect(COMPUTED_PALETTE.map((token) => token.name)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `chart-series-${n}`));
+  });
+
   it.each(['light', 'dark'] as const)('are six distinct colours in the %s theme', (theme) => {
     const computed = COMPUTED_PALETTE.map((token) => valueOf(theme, token.name));
     expect(computed.every((value) => value !== undefined)).toBe(true);
@@ -51,9 +56,9 @@ describe('the series colours a chart names', () => {
   });
 
   it('draws the series with the tokens of the chart, the others with the chart tokens', () => {
-    document.documentElement.style.setProperty('--theme-text-subtle', '151 164 184');
+    document.documentElement.style.setProperty('--theme-chart-series-6', '#f472b6');
     const named = renderHook(() => useChartColors(COMPUTED_PALETTE)).result.current;
-    expect(named.series).toEqual(['#1d4ed8', '#b45309', '#047857', '#7c3aed', '#b91c1c', 'rgb(151 164 184)']);
+    expect(named.series).toEqual(['#1d4ed8', '#b45309', '#047857', '#7c3aed', '#0e7490', '#f472b6']);
     expect(renderHook(() => useChartColors()).result.current.series).toHaveLength(4);
   });
 });

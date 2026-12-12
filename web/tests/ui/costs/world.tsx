@@ -64,7 +64,18 @@ export function open(path: string, answer: Answer, locale: 'en' | 'de' = 'en') {
   );
   const targets = () => request.mock.calls.map((call) => call[1]);
   const address = () => `${router.state.location.pathname}${router.state.location.search}`;
-  return { router, request, targets, address, view };
+  return { router, request, targets, address, view, store };
+}
+
+/** Sets what `document.visibilityState` answers and tells the page (`visibilitychange`). */
+export function showPage(state: 'visible' | 'hidden'): void {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+/** A reconnect of the live channel: the store counts a new `connection.round`. */
+export function reconnect(store: ReturnType<typeof createStore>): void {
+  store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 }));
 }
 
 /** The parameters of a recorded request target. */

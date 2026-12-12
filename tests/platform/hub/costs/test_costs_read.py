@@ -673,3 +673,15 @@ def test_a_price_replaced_at_the_start_of_the_span_is_not_listed(costs: Costs) -
     listed = {entry["price_id"] for entry in body["rates"]["market_prices"]}
     assert listed == {current, memory}
     assert replaced not in listed
+
+
+def test_a_price_replaced_inside_the_span_is_listed_with_its_successor(costs: Costs) -> None:
+    """`rates.market_prices` (Review 1 at 194ec56, defect 2): the price in force at the span's start stays listed when
+    its successor starts inside the span; a price that starts after the span's end is not; newest start first."""
+    start = datetime(2026, 11, 21, 9, tzinfo=UTC)
+    end = start + timedelta(hours=2)
+    at_start = costs.price("vcpu", "0.036", start - timedelta(hours=1))
+    inside = costs.price("vcpu", "0.072", start + timedelta(hours=1))
+    costs.price("vcpu", "0.144", end + timedelta(hours=1))  # after the end: never in force in the span
+    body = costs.overview(period="range", **{"from": format_time(start), "to": format_time(end)})  # an admin
+    assert [entry["price_id"] for entry in body["rates"]["market_prices"]] == [inside, at_start]

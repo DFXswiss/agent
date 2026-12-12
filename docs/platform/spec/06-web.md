@@ -2823,7 +2823,10 @@ value" has no command (no plain value in the tool's output, ADR-101 decision 5).
 **(new, [ADR-1010](../adr/1010-cost-monitoring.md); feature `cost_monitoring`.)** Who causes which costs, and of what
 kind, for the organization. Every figure, share, order and bucket is the hub's (`GET /v1/orgs/{org}/costs`, `GET
 /v1/orgs/{org}/costs/people/{user}`, 03-api.md §4.11b); the client sums, divides and orders nothing, keeps no copy of
-an answer across loads and reloads on every visit, period change and every 60 s while the page is visible. Money is
+an answer across loads and reads it on every visit and period change, then again as every page that reads once on
+mount (`useFreshReload` of `web/src/ui/hooks/`): every 60 s while the page is visible - the interval of the credit
+badge, which reads the balance the real costs are charged from -, when the page becomes visible again and after the
+live channel reconnects; one person's page only while it shows no more than the first page of tasks. Money is
 shown in USD from the hub's micro-USD (presentation only), people by the organization's member list (`NameWithId`), a
 task by its number and, where the caller reads it, its title.
 
@@ -2873,8 +2876,8 @@ task by its number and, where the caller reads it, its title.
      `models_count`, to `/o/:org/costs/people/:user/models`) and "Quantities" (`?quantities=1`; a `ResponsiveTable`
      of every type of both kinds with the columns type - "{type} (computed)" / "{type} (real)" -, amount and quantity
      with its unit, under it "{quantity} {unit} without a price" where `unpriced_quantity` is above 0; no share).
-  3. "Course": one stacked bar chart of the computed costs per bucket, one series per type in the type colours,
-     and below it one of the real costs (tokens, runtime), each with the (i) of its headline figure - the chart
+  3. "Course": one stacked bar chart of the computed costs per bucket, one series per type in the type colours (the
+     chart series tokens `chart-series-1` to `chart-series-6` of §12.3a, never a status colour), and below it one of the real costs (tokens, runtime), each with the (i) of its headline figure - the chart
      conventions of the subscription charts (`Chart` with legend, tooltip, data table toggle and sparkline on a phone,
      `formatCompact` value axis, the hub's buckets as the time axis; `HoursChart` of `web/src/ui/subscriptions/` is the
      model, ADR-103, ADR-896); the period is the page's switch above.

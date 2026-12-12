@@ -1,11 +1,12 @@
 // What the pages of the cost monitoring share (ADR-1010, 06-web.md section 9.3): the period in the address
 // (`?period=&from=&to=&bucket=`, the default period leaves the address as it is), so a link and a reload lead to the
 // same figures and the sub-pages keep the period of the page they were opened from; and the hub's answer for it, read
-// on every visit, on every change of the period and every `REFRESH_MS` while the page is visible. An answer is held
-// only by the page that shows it and only for the request it was read for: one that arrives after the period changed
-// or the page was left is dropped; nothing is kept between two visits (CONTRIBUTING.md "The frontend shows what the
-// database holds").
-import { useEffect, useState } from 'react';
+// on every visit and on every change of the period, then again as every page that reads once on mount
+// (`useFreshReload`): as often as the credit badge reads the balance the real costs are charged from, when the page
+// becomes visible again and after the live channel reconnects. An answer is held only by the page that shows it and
+// only for the request it was read for: one that arrives after the period changed or the page was left is dropped;
+// nothing is kept between two visits (CONTRIBUTING.md "The frontend shows what the database holds").
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { readAddress, withAddress } from '../../../core/calm/query';
 import {
@@ -41,10 +42,9 @@ import {
 } from '../../../core/costs/period';
 import { localTimeZone } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
+import { useFreshReload } from '../../hooks/useFreshReload';
+import { REFRESH_MS as CREDIT_REFRESH_MS } from '../../shell/header/billing';
 import { useAppEnv } from '../../shell/context';
-
-/** How often an open page reads the hub again (06-web.md section 9.3: every 60 s while the page is visible). */
-export const REFRESH_MS = 60_000;
 
 /** The fields of a chosen span (local date-time values). */
 export interface FieldSpan {
@@ -126,14 +126,6 @@ const failed = (failure: Failure | null): Pick<CostRead<unknown>, 'error' | 'ref
   refused: failure?.refused ?? null,
 });
 
-/** Calls `read` every `REFRESH_MS` while the document is visible; returns the stop. */
-function every(read: () => void): () => void {
-  const timer = setInterval(() => {
-    if (document.visibilityState === 'visible') read();
-  }, REFRESH_MS);
-  return () => clearInterval(timer);
-}
-
 /** A value of the request `key` (an answer, or the code of a failed read). */
 interface Keyed<T> {
   readonly key: string;
@@ -156,6 +148,8 @@ export function useCostOverview(
   const [found, setFound] = useState<Keyed<CostOverview> | null>(null);
   const [error, setError] = useState<Keyed<Failure> | null>(null);
   const [round, setRound] = useState(0);
+  // the read of the current request, for `useFreshReload`; none while no request is asked or after the page was left
+  const again = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (target === null) return;
     let live = true;
@@ -169,12 +163,13 @@ export function useCostOverview(
         (failure: unknown) => live && setError({ key: target, value: failureOf(failure) }),
       );
     read();
-    const stop = every(read);
+    again.current = read;
     return () => {
       live = false;
-      stop();
+      again.current = null;
     };
   }, [app, target, round]);
+  useFreshReload(app.store, () => again.current?.(), CREDIT_REFRESH_MS);
   const reload = () => {
     setError(null);
     setRound(round + 1);
@@ -234,22 +229,29 @@ export function useCostPerson(
   const [round, setRound] = useState(0);
   const current = ofKey(pages, target);
   const paged = current !== null && current.tasks.length > current.first.tasks.length;
-  // the first page: on every visit, change of the period and "Reload", then every `REFRESH_MS` while it is the only one
+  // the read of the first page of the current request, for `useFreshReload`; none after the page was left
+  const again = useRef<(() => void) | null>(null);
+  // the first page: on every visit, change of the period and "Reload", then as `useFreshReload` says while it is the
+  // only one
   useEffect(() => {
     if (target === null) return;
     let live = true;
-    readFirst(app.tasks, target, () => live, setPages, setError);
-    return () => void (live = false);
-  }, [app, target, round]);
-  useEffect(() => {
-    if (target === null || paged) return;
-    let live = true;
-    const stop = every(() => readFirst(app.tasks, target, () => live, setPages, setError));
+    const read = () => readFirst(app.tasks, target, () => live, setPages, setError);
+    read();
+    again.current = read;
     return () => {
       live = false;
-      stop();
+      again.current = null;
     };
-  }, [app, target, paged]);
+  }, [app, target, round]);
+  useFreshReload(
+    app.store,
+    () => {
+      // more than the first page shown: reading the first page again would drop the pages the viewer asked for
+      if (!paged) again.current?.();
+    },
+    CREDIT_REFRESH_MS,
+  );
   const before = current?.next ?? null;
   // the next page in the same order: a cursor belongs to the order it was read in
   const more = query === null || before === null ? null : personTarget(org, user, query, before, sort, modelsSort);

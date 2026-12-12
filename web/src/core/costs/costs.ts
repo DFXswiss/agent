@@ -512,25 +512,3 @@ export async function readOverview(context: Reader, target: string): Promise<Cos
 export async function readPerson(context: Reader, target: string): Promise<PersonView> {
   return parsePerson(await context.client.request('GET', target));
 }
-
-export function loadOverview(
-  context: Reader,
-  org: string,
-  query: CostQuery,
-  scope: OverviewScope = 'top',
-  sort: PeopleSort | TaskSort | ModelSort | null = null,
-): Promise<CostOverview> {
-  return readOverview(context, overviewTarget(org, query, scope, sort));
-}
-
-export function loadPerson(
-  context: Reader,
-  org: string,
-  user: string,
-  query: CostQuery,
-  before: string | null = null,
-  sort: TaskSort | null = null,
-  modelsSort: ModelSort | null = null,
-): Promise<PersonView> {
-  return readPerson(context, personTarget(org, user, query, before, sort, modelsSort));
-}

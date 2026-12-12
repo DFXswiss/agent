@@ -7,9 +7,9 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { REFRESH_MS } from '../../../src/ui/screens/costs/useCosts';
+import { REFRESH_MS } from '../../../src/ui/shell/header/billing';
 import { ADA, BOB, ORG, overview, personAnswer, personTask, TASK_A, TASK_B, topTask } from '../../core/costs/fixtures';
-import { open, paramsOf } from './world';
+import { open, paramsOf, reconnect, showPage } from './world';
 
 vi.mock('../../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
 vi.mock('../../../src/ui/pulls/hooks', () => ({ useTaskTitle: () => ({ status: 'missing' }) }));
@@ -20,6 +20,7 @@ const task = (index: number) => `0190f000-0000-7000-8000-0000000002${String(inde
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  showPage('visible');
 });
 
 describe('every person', () => {
@@ -178,22 +179,35 @@ describe("one person's page", () => {
 
   it('loads further tasks with the hub cursor and then reads no more by itself', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const { targets } = open(`${COSTS}/people/${BOB}`, (target) =>
+    const { targets, store } = open(`${COSTS}/people/${BOB}`, (target) =>
       paramsOf(target).before === 'c2'
         ? personAnswer(BOB, [personTask(task(2), 2, true)], null)
         : personAnswer(BOB, [personTask(task(1), 1, true)], 'c2'),
     );
     await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1));
-    // the first page alone is read again every 60 s
+    // the first page alone is read again: on the credit badge's interval while visible, never while hidden, when
+    // visible again and after a reconnect of the live channel (`useFreshReload`)
     act(() => void vi.advanceTimersByTime(REFRESH_MS));
     await waitFor(() => expect(targets()).toHaveLength(2));
+    act(() => showPage('hidden'));
+    act(() => void vi.advanceTimersByTime(REFRESH_MS));
+    expect(targets()).toHaveLength(2);
+    act(() => showPage('visible'));
+    await waitFor(() => expect(targets()).toHaveLength(3));
+    act(() => reconnect(store));
+    await waitFor(() => expect(targets()).toHaveLength(4));
+    expect(targets().every((target) => paramsOf(target).before === undefined)).toBe(true);
     fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
     await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
-    expect(paramsOf(targets()[2]!).before).toBe('c2');
+    expect(paramsOf(targets()[4]!).before).toBe('c2');
     expect(screen.queryByTestId('costs.person.page.rows.load-more')).toBeNull();
-    // two pages shown: the page is not read again by itself
+    // two pages shown: the page is not read again by itself - not on the interval, not when visible again, not after
+    // a reconnect
     act(() => void vi.advanceTimersByTime(REFRESH_MS));
-    expect(targets()).toHaveLength(3);
+    act(() => showPage('visible'));
+    act(() => reconnect(store));
+    expect(targets()).toHaveLength(5);
+    expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2);
   });
 
   it('shows a failed further page with "Reload", which starts again at the first page', async () => {
