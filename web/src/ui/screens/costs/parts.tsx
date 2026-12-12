@@ -108,7 +108,8 @@ function SpanField(props: {
 }
 
 /** The period switch (`RangeSwitch`: a radio group, arrow keys, one tab stop): Today, 7 days, 30 days, a chosen span
- *  with its two date-time fields, and Hour or Day for the spans of up to 7 days. `bucket`: the bucket of the hub's
+ *  with its two date-time fields, and Hour or Day for every period but 30 days (the hub refuses Hour for a chosen span
+ *  longer than 7 days, said at the group). `bucket`: the bucket of the hub's
  *  answer, checked while the address names none; `refused`: the field the hub's pointer names in its refusal of the
  *  period (`400 request_invalid`), said at that field. */
 export function PeriodBar({

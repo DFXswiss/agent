@@ -1,6 +1,6 @@
 // The period of the cost monitoring (ADR-1010; 03-api.md section 4.11b; 06-web.md section 9.3): Today, 7 days,
-// 30 days or a chosen span (two date-time fields), and for spans of up to 7 days the bucket Hour or Day. The choice is
-// part of the address (`?period=&from=&to=&bucket=`), so a link reopens the same view and the sub-pages keep it; the
+// 30 days or a chosen span (two date-time fields), and for every period but 30 days the bucket Hour or Day (the hub
+// refuses Hour for a chosen span longer than 7 days, pointer `/bucket`). The choice is part of the address (`?period=&from=&to=&bucket=`), so a link reopens the same view and the sub-pages keep it; the
 // viewer's time zone goes to the hub as `tz`. Which span and which buckets that means is the hub's decision: it names
 // the span it summed and its bucket in its answer, and refuses a contradictory or too long one (`400
 // request_invalid`). The client only turns the fields of a chosen span into the header time format.
