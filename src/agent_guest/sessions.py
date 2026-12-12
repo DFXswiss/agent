@@ -46,7 +46,9 @@ stays waiting. ``agent_ended`` of the old run and ``agent_starting`` of the new 
 
 ``reload`` (05-runner.md section 17.5) does the same for an ``idle`` session with a conversation: the agent runs again
 with ``--resume`` of its conversation and further MCP configurations (the main orchestrator's second server once its
-agent tool claimed), and the session notice of the resumed conversation carries the given sentence once.
+agent tool claimed), and the session notice of the resumed conversation carries the given sentence once. Every other
+launch of the claimed orchestrator's session - a resume after a pause in this VM above all - carries that second server
+as well (``orchestrator.launch_configs``): the claim outlives the suspend, and nothing else would reload the agent.
 
 A watcher per started session - a job on the one watchers' thread of the process (``ticker.py``, HOT-55), woken when
 the launch directory changes - reads the exit status of the pane command (``tmux.py``, one status file per run), and
@@ -149,6 +151,7 @@ from agent_guest import (
     fscrypt,
     harness,
     journalseal,
+    orchestrator,
     profiles,
     registry,
     relay,
@@ -968,7 +971,9 @@ class SessionManager:
                 resume_claude_session_id=start.resume,
                 model_id=start.model_id,
                 access=start.access,
-                mcp_configs=start.mcp_configs,
+                # the orchestrator's second server also on a resume after a pause in this VM
+                # (`orchestrator.launch_configs`)
+                mcp_configs=start.mcp_configs or orchestrator.launch_configs(self.context, session_id),
                 disallowed=profiles.disallowed_tools(start.profile),
             )
             command = unit.launcher_command(spec, self.driver.argv(launch))
