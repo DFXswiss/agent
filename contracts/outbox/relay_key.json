@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/outbox/relay_key.json",
+  "title": "outbox body relay_key",
+  "description": "Body of the outbox item kind relay_key (03-api.md section 6.1, ADR-538 section 3a).",
+  "$ref": "objects.json#/$defs/body_relay_key"
+}
