@@ -117,6 +117,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the tasks of one pull request, one row each (at most 100, the bound of the hub, ADR-650), only on request',
   },
+  'src/ui/pulls/Responsible.tsx': {
+    count: 1,
+    reason:
+      'the tasks of other workgroups that worked on one pull request (at most PLACES_MAX, 200, core/pulls/responsible.ts), only on request',
+  },
   'src/ui/pulls/PullRow.tsx': {
     count: 3,
     reason:
