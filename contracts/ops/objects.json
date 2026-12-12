@@ -5969,6 +5969,34 @@
       ],
       "additionalProperties": false
     },
+    "stored_params_workvm_request": {
+      "type": "object",
+      "properties": {
+        "size": {
+          "$ref": "#/$defs/workvm_size"
+        },
+        "scope": {
+          "$ref": "#/$defs/workvm_scope"
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^/[^\u0000]*$",
+          "maxLength": 4096,
+          "description": "the working directory of command in the VM (default /workspace)"
+        },
+        "command": {
+          "$ref": "#/$defs/stored_command"
+        },
+        "command_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "command_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        }
+      },
+      "additionalProperties": false,
+      "description": "workvm.request as the operation.params event stores it (owner decision of 2026-12-12): the first line of the script the VM is for with the whole script's size and SHA-256"
+    },
     "stored_actions_job": {
       "type": "object",
       "description": "a failed job of a GitHub Actions run as the operation.result event stores it (owner decision of 2026-12-12): its steps and conclusion and how many log excerpts the session got, never the excerpts",

@@ -476,7 +476,7 @@ code or of a file's content in any form, also not sealed. What the hub needs to 
    (`agent_runner.operations.contentfree`, 03-api.md section 10 "Stored forms"): a standard input, a content to write, a
    request body, an output, a content read, a response body by its size and SHA-256; a command by its first line (at
    most 120 characters, ` ...` when anything was left out - a heredoc's body and every later line are content) with
-   the whole command's size and SHA-256; the patches of `github.get_pull_request` and the log excerpts of
+   the whole command's size and SHA-256 (`host.exec`, `test.run`, and `workvm.request`, whose script sizes the VM); the patches of `github.get_pull_request` and the log excerpts of
    `github.get_job_logs` are left out (with the number of excerpts). The session gets the whole result with its
    answer from the device that ran the operation, which keeps it only in its own store sealed with the task's key.
 2. **Runs.** `test.run` and `workvm.run` events carry no output (`tail`, `output`), only its size, and the command's

@@ -133,7 +133,7 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
   - when it restarts (no resume);
   - and always on a boundary failure (a watcher that is only missing: after 3 minutes, HOT-57).
 
-  Every run is a `workvm.run` event of the session (command, exit code, duration, output tail).
+  Every run is a `workvm.run` event of the session (the command's first line, exit code, duration, the output's size; no output since the owner decision of 2026-12-12: the session reads it with `workvm_output`).
 - Monitoring: device → VM → session → work VM (CPU, RAM, disk, network, runtime). With slot accounts, the host
   values may be empty without root (decision MON-3); size, state and runtime are always there.
 - **Operational check of every release** (owner, 2026-12-03: no session waits minutes for a work VM): on every

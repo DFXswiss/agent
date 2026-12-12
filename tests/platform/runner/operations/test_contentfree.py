@@ -118,6 +118,22 @@ def test_test_run_and_web_request_params() -> None:
     contract("stored_params_web_request").check(web)
 
 
+def test_workvm_request_params_keep_the_first_line_of_the_script() -> None:
+    """`workvm.request` names the script whose resource declaration sizes the VM: a script is content."""
+    command = "cat > ci.sh <<'EOF'\n# agent-resources: cpus=8 memory=16GiB\n" + SECRET + "EOF"
+    found = contentfree.params("workvm.request", {"command": command, "cwd": "/workspace", "size": "large"})
+    assert found == {
+        "command": "cat > ci.sh <<'EOF' ...",
+        "command_bytes": len(command.encode()),
+        "command_sha256": sha(command),
+        "cwd": "/workspace",
+        "size": "large",
+    }
+    contract("stored_params_workvm_request").check(found)
+    assert "file content" not in json.dumps(found)
+    assert contentfree.params("workvm.request", {"scope": "session"}) == {"scope": "session"}
+
+
 def test_malformed_content_fields_are_left_out_and_other_types_kept() -> None:
     # a request the guest refused may name anything: a value that is no text is left out, never kept
     assert contentfree.params("host.exec", {"command": 5, "stdin": ["x"]}) == {}

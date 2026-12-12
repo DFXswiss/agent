@@ -7,12 +7,12 @@ whole result with its answer from the device that ran the operation. Events writ
 every changed body still accepts the old form.
 
 - `ops/objects.json`: new `stored_digest`, `stored_command`, `stored_params_host_exec`, `stored_params_host_file`,
-  `stored_params_test_run`, `stored_params_web_request`, `stored_actions_job`, `stored_result_github_get_pull_request`,
+  `stored_params_test_run`, `stored_params_workvm_request`, `stored_params_web_request`, `stored_actions_job`, `stored_result_github_get_pull_request`,
   `stored_result_github_get_job_logs`, `stored_result_host_exec`, `stored_result_host_file`,
   `stored_result_web_request`, `stored_result_test_run` and `stored_result` (the stored forms or, for every other type
   and for older events, `result`). The guest's contracts (`result`, `params_*`) are unchanged.
 - `events/objects.json`: `body_operation_result` takes `stored_result`; `body_operation_params` takes the stored form
-  or the whole parameters for `host.exec`, `host.file`, `test.run` and `web.request`; `body_test_run.tail` and
+  or the whole parameters for `host.exec`, `host.file`, `test.run`, `workvm.request` and `web.request`; `body_test_run.tail` and
   `body_workvm_run.output` are optional (only in events written before 2026-12-12), and `command` holds the
   `stored_command`.
 - `api/device-host-request.request.json`: optional `params`, the whole parameters sealed by the session's device (kind

@@ -21,6 +21,12 @@ device that ran the operation (`pipeline._deliver`) and kept only in the device'
 (`records`) - never in an event. The size and the SHA-256 tell what the session got and let a person compare it with
 git. Every function returns a new value and keeps unknown or malformed fields out rather than in: a value that is not
 a text where text is expected is left out.
+
+Not file contents, and so kept: texts a person or a session writes for a reader - the body of a pull request, an
+issue, a comment or a review, a commit message, a prompt of a subagent, the text of a mail, a Telegram message or a
+`person.request` - and the queries of `loki.query` and `telegram.find`. The scripts and inputs of a command
+(`host.exec`, `test.run`, `workvm.request`), contents written or read (`host.file`, `web.request`), patches, log
+excerpts and outputs are file contents.
 """
 
 from __future__ import annotations
@@ -101,6 +107,7 @@ CONTENT_PARAMS: Mapping[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "host.exec": _host_exec_params,
     "host.file": _host_file_params,
     "test.run": _test_run_params,
+    "workvm.request": _test_run_params,
     "web.request": _web_request_params,
 }
 """The types whose parameters carry content, with the function that keeps their metadata."""
