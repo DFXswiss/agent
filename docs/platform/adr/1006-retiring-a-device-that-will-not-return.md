@@ -488,6 +488,11 @@ Reused:
 - The org's removal: "Unpair" `unpairPlan` (`web/src/core/org/devices.ts:546`) and `agent-platform member remove`
   `member_remove` (`src/agent_platform/membership.py:307`); the platform's: `agent-hub platform decertify` and `key`
   (`src/agent_hub/platform/cli.py:749`, `:746`).
+- The web's operator role: `OPERATOR_ROLE` (`web/src/core/platform/admin.ts:11`, its one definition, moved there from
+  `web/src/core/subscriptions/subscriptions.ts`, which re-exports it at `:46`; also used at
+  `web/src/core/platform/fleet.ts:35`).
+- The web's confirmation dialog: `ActionDialog` (`web/src/ui/screens/members/ActionDialog.tsx:59`), which gained the
+  optional prop `errorText` (`:56`) for the sentences of a caller's own refusals.
 
 Added, each because nothing does its job:
 
@@ -505,17 +510,31 @@ Added, each because nothing does its job:
 - The signal `device.retired`: `on_retired` and `retired` (`src/agent_hub/scheduler/signals.py:79`, `:66`), registered
   at `:103`; the sweep's rule for a retired device (`src/agent_hub/failover/sweep.py:94`, `end_all` `:177`, the branch
   at `:312`) - no signal starts the sweep for one device, and the sweep waited for every device.
-- The CLI command `agent-platform device retire`: `retire` and `_retire` (`src/agent_platform/deviceretire.py:124`,
-  `:154`), registered at `:158`; the helpers that read the mark from the hub's org device list: `retirement` (`:57`),
-  `org_rows` (`:74`) and `retired_devices` (`:82`).
+- The CLI command `agent-platform device retire` (`src/agent_platform/deviceretire.py`): `retire` (`:124`), `_retire`
+  (`:154`) and `register` (`:158`); the helpers `enabled` (`:38`, the feature of `GET /v1/config`), `remove_command`
+  (`:46`), `decertify_command` (`:52`), `retirement` (`:57`), `org_rows` (`:74`), `retired_devices` (`:82`),
+  `_retirement` (`:88`) and `_valid` (`:100`, the form of the answer); its registration
+  (`src/agent_platform/registry.py:86`); the error texts `device_retirement_off` and `device_online`
+  (`src/agent_platform/errors.py:430`, `:435`).
 - The CLI's lists leave a retired device out: `agent-platform device list` through `_hub_rows`
-  (`src/agent_platform/devices.py:127`), `agent-platform org show` (`org_show`, `src/agent_platform/orgs.py:148`, the
-  filter at `:167`) - in no list or count although the log still names it - and the device rule of a new task
-  (`ensure_device`, `src/agent_platform/tasks.py:212`, the rule at `:221`: a retired device counts as none).
-- The web action of the operator: `RetireSection` and `RetireDialog`
-  (`web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx:1225`, `:1121`); the org list's filter
-  `retiredDeviceIds` (`web/src/core/org/devices.ts:207`) and `useRetiredDevices`
-  (`web/src/ui/screens/devices/retired.ts:12`).
+  (`src/agent_platform/devices.py:127`); `agent-platform org show` (`org_show`, `src/agent_platform/orgs.py:148`, the
+  filters at `:154`, `:166`, `:168`, `:179` and `:204-205`: in no member list, device list or count although the log
+  still names it); the device rule of a new task (`ensure_device`, `src/agent_platform/tasks.py:212`, the rule at
+  `:221`: a retired device counts as none).
+- The web's operator check: `isPlatformOperator` (`web/src/core/platform/admin.ts:20`, now also used by
+  `operatorOrgs`, `web/src/core/subscriptions/subscriptions.ts:487`, and by
+  `web/src/ui/subscriptions/UseEditor.tsx:93`) and `usePlatformOperator`
+  (`web/src/ui/screens/platform-fleet/usePlatformAdmin.ts:16`).
+- The web action of the operator (`web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx`): `RetireSection`
+  (`:1215`), `RetireDialog` (`:1155`, on `ActionDialog` at `:1167`), `RetireError` (`:1139`), `RetiredNotice`
+  (`:576`, with its Copy control at `:602` and its Close control at `:620`) and `useRetiredNotice` (`:634`, takes the
+  answer handed to the overview once and clears the history entry); the calls `readRetired` and `retireDevice`
+  (`web/src/core/platform/fleet.ts:353`, `:373`); the sentences `platform-fleet.retire.error.*`
+  (`web/src/core/i18n/lazy/platform-fleet.en.json:106-110`, `web/src/core/i18n/lazy/platform-fleet.de.json:106-110`).
+- The org list of the web leaves a retired device out: `retiredDeviceIds` (`web/src/core/org/devices.ts:207`) and
+  `useRetiredDevices` (`web/src/ui/screens/devices/retired.ts:12`); its admins see `RetiredNotices`
+  (`web/src/ui/screens/devices/DevicesScreen.tsx:233`) with "Remove from the organization" (`:270`), the existing
+  "Unpair".
 
 ## Consequences
 

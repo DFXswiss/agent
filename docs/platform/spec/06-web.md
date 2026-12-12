@@ -2058,7 +2058,8 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   its sessions and VMs are not repeated, the details above name them). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
   name, and "Load more" reads the next page; once the hub's list is complete every device of the log is shown (one
-  the hub did not send with "status unknown"). The presence poll (every 15 s while visible) and a log change read
+  the hub did not send with "status unknown") except one whose hub row carries `retired` (ADR-1006: in no list, count
+  or choice; its admins see the owed removal instead). The presence poll (every 15 s while visible) and a log change read
   the loaded pages again (one request per page) and re-render only rows whose presence changed.
 - **Add org device** (admin): choose workgroups → code + instructions block:
   `agent-runner enroll --hub <origin> --code <code>` (copy button), expiry 24 h default; the device appears live when
