@@ -201,11 +201,31 @@ describe('the repository overview', () => {
 
   it('names the branch of each CI state and formats the counts outside the table', async () => {
     const t = await taskWorld();
-    await serve(t);
-    mount(t, `/o/${t.org}/repos/all`);
-    const row = await screen.findByTestId('repos.all.row');
-    expect(row.querySelector('[data-testid="repos.branches"]')).toHaveTextContent('develop red');
-    expect(row.querySelector('[data-testid="repos.branches"]')).toHaveTextContent('staging green');
+    const large = { ...COUNTS, open: 1234, conflict: 2048, red: 4096, open_issues: 5678 };
+    const row = {
+      ...(await watchRow(t)),
+      private: false,
+      blocked: true,
+      branches: { develop: 'failure', staging: 'success', main: null },
+      counts: large,
+    };
+    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, (_body, target) => {
+      const pulls = new URLSearchParams(target.split('?')[1] ?? '').get('pulls') === '1';
+      return { repos: [pulls ? { ...row, pulls: [] } : row], totals: large, blocked: 1 };
+    });
+    const all = mount(t, `/o/${t.org}/repos/all`);
+    const line = await screen.findByTestId('repos.all.row');
+    expect(line.querySelector('[data-testid="repos.branches"]')).toHaveTextContent('develop red');
+    expect(line.querySelector('[data-testid="repos.branches"]')).toHaveTextContent('staging green');
+    expect(line).toHaveTextContent('Open 1,234');
+    expect(line).toHaveTextContent('Conflicts 2,048');
+    expect(line).toHaveTextContent('Red CI 4,096');
+    all.unmount();
+    mount(t, `/o/${t.org}/repos/${WATCH}`);
+    const facts = await screen.findByTestId('repos.repo.facts');
+    expect(facts).toHaveTextContent('Open 1,234');
+    expect(facts).toHaveTextContent('Issues 5,678');
+    expect(facts).toHaveTextContent('develop red');
   });
 
   it('shows the empty landing page and a row whose key the user does not hold', async () => {
@@ -310,7 +330,7 @@ describe('the repository overview', () => {
     expect(screen.getByTestId('repos.read-never')).toHaveTextContent('not read yet');
   });
 
-  it('drops the answer of a read that a newer one replaced', async () => {
+  it('keeps the newer answer when an older read fails later (the success: repos-hooks.test.tsx)', async () => {
     const t = await taskWorld();
     let release: (value: unknown) => void = () => undefined;
     const pending = new Promise((resolve) => {

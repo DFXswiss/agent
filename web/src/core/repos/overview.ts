@@ -115,8 +115,7 @@ function keyOf(store: Store, org: string, wg: string, epoch: number): Secret | n
   return orgEntry(store.getState().orgs, org).keys.get(epochKey(WG, wg, epoch)) ?? null;
 }
 
-async function keysOf(store: Store, org: string, wg: string, epoch: unknown): Promise<RepoKeys | null> {
-  if (typeof epoch !== 'number') return null;
+async function keysOf(store: Store, org: string, wg: string, epoch: number): Promise<RepoKeys | null> {
   const key = keyOf(store, org, wg, epoch);
   return key === null ? null : repoKeys(key);
 }
