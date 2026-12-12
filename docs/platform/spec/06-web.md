@@ -3049,7 +3049,8 @@ texts of the task model placement (#1011: `device_outdated`, `model_outdated`, 2
 (the stored credentials, their forms and checks, the credential fields of the Telegram, GitHub, personal rules and
 subscription sections), is lazily added as well, and the names of the credential kinds and the rotation notice of the
 header stay in the first load as the area `credentials-shell`, which brings it to 223.3 KiB (measured on 8e3af63e with
-this change).
+this change). The central repository overview (#1035) took it to 223.7 KiB (measured with `npm run build:check` on the
+merge of this change with develop bb586b23).
 
 ### 12.3 Accessibility
 
