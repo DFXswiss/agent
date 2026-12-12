@@ -248,6 +248,15 @@ def test_holds_and_counts_are_kept_for_the_next_report() -> None:
     )
     assert budget.drained() == ({}, {}, {})
     assert budget.spent == {"s": 2}
+    budget.waited("read", 0.4)  # a hold shorter than a second is kept as it was
+    assert budget.drained()[2] == {"read": 0.4}
+
+
+def test_a_single_session_s_even_part_is_the_limit_without_the_write_reserve() -> None:
+    alone = local(4000)
+    alone.spend("github.get_checks", "s", "read")
+    assert alone.fair() == LIMIT * 0.85
+    assert quota.Budget().fair() == 0.0  # nothing named: no part
 
 
 # -- the client ------------------------------------------------------------------------------------------------------
@@ -312,10 +321,13 @@ def test_a_read_waits_out_a_gate_closed_for_at_most_the_longest_wait(github: Git
     run(body)
 
 
-def test_a_gate_that_opens_this_moment_holds_nothing(github: GitHub) -> None:
+@pytest.mark.parametrize(("closed", "slept"), [(0.0, []), (0.5, [0.5])])
+def test_a_gate_that_opens_this_moment_holds_nothing_one_closed_for_a_moment_is_waited_out(
+    github: GitHub, closed: float, slept: list[float]
+) -> None:
     async def body() -> None:
         gate = RateGate()
-        gate.blocked_until = github.clock()
+        gate.blocked_until = github.clock() + closed
         client, sleeps = make(github, gate=gate)
         token = quota.CALLER.set(("github.get_pull_request", "s"))
         try:
@@ -324,7 +336,7 @@ def test_a_gate_that_opens_this_moment_holds_nothing(github: GitHub) -> None:
         finally:
             quota.CALLER.reset(token)
         assert answer.status == 200
-        assert sleeps.calls == []
+        assert sleeps.calls == [pytest.approx(seconds) for seconds in slept]
 
     run(body)
 
