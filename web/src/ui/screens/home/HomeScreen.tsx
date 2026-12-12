@@ -16,7 +16,10 @@
 //   with "Show all {n}" to the sub-page of every person (`/o/:org/people`, `people/PeopleScreen.tsx`).
 // - The list of the tile "Needs a decision" (`decision`) starts with the user's subscriptions that need a login or a check for
 //   humans (`SubscriptionRequests`, 2026-12-01), counted in the number of that tile (not in the sum of the open tasks:
-//   they are no task); they stay until the hub no longer names the need.
+//   they are no task); they stay until the hub no longer names the need. The landing page shows at most
+//   `REQUESTS_LIMIT` of them, the longest waiting first, and a link to all of them at their one place, "My
+//   subscriptions" (ADR-796 section 8 point 3, C3); "Show all {n}" of the list names the tasks alone, which is what
+//   its sub-page lists.
 // - Then a compact composer (section 4.1): the context line with the organization and the workgroup selector
 //   (preselected with the default workgroup; only workgroups with `wg:write`) and the prompt field. The suggestion
 //   chips are shown while the organization has no task yet, otherwise behind "Suggestions". A user without write
@@ -32,6 +35,7 @@ import { refreshAcross } from '../../../core/attention/load';
 import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
+import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { Disclosure } from '../../calm/Disclosure';
@@ -50,6 +54,9 @@ import { type GroupBy, Overview } from './Overview';
 import { PeopleView } from './people/PeopleView';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
+
+/** The most subscriptions that need their owner the landing page shows above the tasks of "Needs a decision". */
+export const REQUESTS_LIMIT = 3;
 
 /** The tile whose tasks are shown (`?show=`; anything else: the first tile). */
 /** The tiles of before HOT-53 that an old address or bookmark may name, and the tile that holds their tasks now. */
@@ -122,6 +129,10 @@ export function HomeScreen() {
   // the tile counts every org, the list only this one: where they differ the list names the split right at its head
   // (the subscriptions stand in both, so they count on both sides)
   const split = tileSplit(show, org, across, show === 'decision' ? requests : 0);
+  // the hub's number of the list's tasks in this organization: what "Show all {n}" names and its sub-page lists
+  const tasks = tileSplit(show, org, across)?.here ?? null;
+  // the subscriptions that need their owner, the longest waiting first: the first ones stand above the tasks
+  const asking = owned === null ? [] : ownerRequests(owned);
   // below the heading of the list: what the shown situation means (its hint), and the split where it differs
   const scope = [
     t(`attention.overview.hint.${show}`),
@@ -242,10 +253,25 @@ export function HomeScreen() {
           // the first ten entries of the shown situation; all of them on its sub-page (C3, C4)
           limit={OVERVIEW_LIMIT}
           allTo={`/o/${encodeURIComponent(org)}/situation?show=${show}`}
-          total={split?.here ?? null}
+          total={tasks}
           {...(show === 'done' && { extra: allTasks })}
           {...(show === 'decision' && {
-            lead: <SubscriptionRequests rows={owned} now={now} />,
+            lead: (
+              <>
+                <SubscriptionRequests rows={asking.slice(0, REQUESTS_LIMIT)} now={now} />
+                {/* the others at their one place (rule E-61), with the hub's number of them all */}
+                {requests > REQUESTS_LIMIT && (
+                  <Link
+                    className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+                    to="/subscriptions"
+                    data-testid="attention.subscriptions.all"
+                    data-total={requests}
+                  >
+                    {t('attention.subscriptions.all', { count: formatNumber(requests, locale) })}
+                  </Link>
+                )}
+              </>
+            ),
             leading: requests,
           })}
         />

@@ -37,7 +37,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { arrange } from '../../src/ui/screens/home/AttentionGroup';
 import { AttentionBadge } from '../../src/ui/screens/home/Badge';
-import { HomeScreen, HomeSituationScreen, shownTile } from '../../src/ui/screens/home/HomeScreen';
+import { HomeScreen, HomeSituationScreen, REQUESTS_LIMIT, shownTile } from '../../src/ui/screens/home/HomeScreen';
 import { nav } from '../../src/ui/screens/home/nav';
 import { OTHER_ORGS_MS } from '../../src/ui/screens/home/Overview';
 import { NotificationText } from '../../src/ui/screens/notifications/text';
@@ -508,6 +508,98 @@ describe('situation view', () => {
     cleanupAll();
     mount(differs, `/o/${differs.org}?show=decision`);
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '3'));
+  });
+
+  it('shows at most three subscriptions above the tasks of "Needs a decision" and counts only tasks in "Show all"', async () => {
+    const at = (day: number) => `2026-11-${String(day).padStart(2, '0')}T00:00:00.000Z`;
+    const sub = (index: number) => `0190f000-0000-7000-8000-0000000006b${index}`;
+    /** A world whose user has `subs` subscriptions that need a check, the first one waiting longest, and `tasks` tasks
+     *  that need a decision, as the hub counts them for the organization. */
+    const scene = async (subs: number, tasks: number) => {
+      const w = await world((t) => ({
+        needs_decision: Array.from({ length: tasks }, (_, index) =>
+          item(t, `d${String(index).padStart(2, '0')}`, { reason: 'credit_empty' }),
+        ),
+      }));
+      serve(w, () => ({ ...SUMMARY, open_decision: tasks }));
+      const across = w.client.routes.get('GET /v1/me/attention/summary')!;
+      w.client.on('GET /v1/me/attention/summary', async (body, target) => ({
+        ...((await across(body, target)) as object),
+        subscription_requests: subs,
+      }));
+      w.client.on('GET /v1/wraps', () => ({ wraps: [{ ...w.credWrap, created_at: at(1) }] }));
+      const ids = Array.from({ length: subs }, (_, index) => sub(index));
+      w.client.on('GET /v1/me/subscriptions', () => ({
+        // listed newest first: the page orders them, the longest waiting first
+        subscriptions: [...ids].reverse().map((id) => ({
+          id,
+          owner_id: 'x',
+          primary: false,
+          version: 1,
+          epoch: 1,
+          created_at: at(1),
+          updated_at: at(1),
+          reading: { fetched_at: at(1), device_id: null, unreadable: true, windows: [] },
+          need: { cause: 'token_expired', blocker: 'human_check', since: at(ids.indexOf(id) + 1) },
+        })),
+      }));
+      for (const id of ids) {
+        const sealed = await storedRecord(
+          w as unknown as CredWorld,
+          'claude_subscription',
+          { kind: 'setup_token', email: null },
+          { id },
+        );
+        w.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
+      }
+      cleanupAll();
+      mount(w, `/o/${w.org}?show=decision`);
+      const group = screen.getByTestId('attention.group.situation:decision');
+      await waitFor(() =>
+        expect(within(group).getAllByTestId('attention.subscription')).toHaveLength(Math.min(subs, REQUESTS_LIMIT)),
+      );
+      if (tasks > 0) await within(group).findByTestId('attention.list');
+      return { w, group };
+    };
+    const shown = (group: HTMLElement) =>
+      within(group)
+        .getAllByTestId('attention.subscription')
+        .map((node) => node.dataset.key);
+    const tile = () => screen.getByTestId('overview.count.decision');
+    expect(REQUESTS_LIMIT).toBe(3);
+
+    // five subscriptions and no task: the three that wait longest, and the way to all of them at their one place,
+    // with the hub's number; the list of tasks is not empty in words, and "Show all" of the tasks is not offered
+    const many = await scene(5, 0);
+    expect(shown(many.group)).toEqual([sub(0), sub(1), sub(2)]);
+    const all = within(many.group).getByTestId('attention.subscriptions.all');
+    expect(all).toHaveTextContent(/^Show all 5 subscriptions that need you$/);
+    expect(all).toHaveAttribute('href', '/subscriptions');
+    expect(all).toHaveAttribute('data-total', '5');
+    expect(within(many.group).queryByTestId('attention.empty')).toBeNull();
+    expect(within(many.group).queryByTestId('attention.overview.show-all')).toBeNull();
+    // the tile keeps counting the tasks and the subscriptions
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '5'));
+
+    // nine tasks and three subscriptions: everything is shown, so neither link is offered (twelve entries of the
+    // tile, but nine tasks of the list)
+    const nine = await scene(3, 9);
+    expect(shown(nine.group)).toEqual([sub(0), sub(1), sub(2)]);
+    expect(within(nine.group).queryByTestId('attention.subscriptions.all')).toBeNull();
+    expect(within(nine.group).getAllByTestId('attention.item')).toHaveLength(9);
+    expect(within(nine.group).queryByTestId('attention.overview.show-all')).toBeNull();
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '12'));
+
+    // twelve tasks and three subscriptions: the first ten tasks, and "Show all" names the tasks alone – what the
+    // sub-page lists
+    const twelve = await scene(3, 12);
+    expect(within(twelve.group).getAllByTestId('attention.subscription')).toHaveLength(3);
+    expect(within(twelve.group).getAllByTestId('attention.item')).toHaveLength(10);
+    const showAll = within(twelve.group).getByTestId('attention.overview.show-all');
+    expect(showAll).toHaveTextContent(/^Show all 12$/);
+    expect(showAll).toHaveAttribute('data-total', '12');
+    expect(showAll).toHaveAttribute('href', `/o/${twelve.w.org}/situation?show=decision`);
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '15'));
   });
 
   it('answers a question from the view and reports a failed send', async () => {

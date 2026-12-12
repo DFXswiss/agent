@@ -145,6 +145,7 @@
   "item.next": "Next step",
   "item.since": "Since {time}",
   "show-all": "Show all",
+  "subscriptions.all": "Show all {count} subscriptions that need you",
   "search": "Search title",
   "search.none": "No loaded task matches the search.",
   "sort.hub": "Order of the situation",

@@ -145,6 +145,7 @@
   "item.next": "Nächster Schritt",
   "item.since": "Seit {time}",
   "show-all": "Alle anzeigen",
+  "subscriptions.all": "Alle {count} Abos anzeigen, die dich brauchen",
   "search": "Titel suchen",
   "search.none": "Kein geladener Task passt zur Suche.",
   "sort.hub": "Reihenfolge der Situation",

@@ -54,12 +54,13 @@ export interface AttentionGroupProps {
   readonly scope?: string | undefined;
   /** Entries before the tasks (the subscriptions that need their owner in "Needs a decision"). */
   readonly lead?: ReactNode;
-  /** How many entries `lead` shows: the list is not empty while it shows any. */
+  /** How many entries `lead` stands for: the list is not empty while there is any. They are no entries of the list
+   *  itself: "Show all {n}" never counts them (its sub-page lists the tasks). */
   readonly leading?: number;
   /**
    * The list on a landing page (ADR-796 C3): only its first `limit` entries, without a window and without paging, in
    * the overview of the calm building blocks with the link "Show all {n}" to the sub-page `allTo`. `total` is the
-   * hub's number of the list's entries where the caller has one; without it the link names the number of entries once
+   * hub's number of the list's tasks where the caller has one; without it the link names the number of tasks once
    * the hub delivered them all, and reads "Show all" before that (rule E-58: no number of the client's own).
    */
   readonly limit?: number;
@@ -169,8 +170,8 @@ export function AttentionGroup({
       ))}
     </ul>
   );
-  // the number the link "Show all {n}" names: the hub's, or the number of entries once the hub delivered them all
-  const count = total ?? (group.nextBefore === null ? group.ids.length + leading : null);
+  // the number the link "Show all {n}" names: the hub's, or the number of tasks once the hub delivered them all
+  const count = total ?? (group.nextBefore === null ? group.ids.length : null);
   return (
     <section
       className="flex flex-col gap-2"
