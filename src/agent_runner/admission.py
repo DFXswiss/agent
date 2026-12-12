@@ -81,6 +81,7 @@ from typing import Any
 
 from agent_runner import spawner
 from agent_runner.crypto.encoding import format_time
+from agent_runner.install.system import utc_now
 from agent_runner.metrics.parsers import ProbeError, parse_top_idle
 from agent_runner.vm.capacity import cpu_load_per_core, host_cpu_ratio
 
@@ -237,11 +238,6 @@ def _nothing() -> int:
     return 0
 
 
-def wall_now() -> datetime:
-    """The wall time (UTC) a new ticket stores as `since_wall`."""
-    return datetime.now(UTC)
-
-
 class Admission:
     def __init__(
         self,
@@ -250,7 +246,7 @@ class Admission:
         cpu_load_max: float = 1.0,
         clock: Callable[[], float] = time.monotonic,
         cpu_sample: Callable[[], Awaitable[CpuSample]] | None = None,
-        wall: Callable[[], datetime] = wall_now,
+        wall: Callable[[], datetime] = utc_now,
     ) -> None:
         self.lock = asyncio.Lock()
         """The one transaction of the device: held from a check to its claim by every area."""

@@ -24,6 +24,7 @@ from agent_runner.admission import (
     Device,
     Verdict,
 )
+from agent_runner.install.system import utc_now
 from agent_runner.metrics import sampler
 
 VM = 8192
@@ -274,8 +275,13 @@ def test_a_kept_place_reports_its_earlier_start_and_one_ahead_of_the_clock_never
     assert asyncio.run(body()) == ["2026-12-02T11:59:57.000Z", "2026-12-02T12:00:00.000Z"]
 
 
-def test_the_default_wall_clock_is_utc_now() -> None:
+def test_the_default_wall_clock_is_the_runners_utc_now() -> None:
+    """The admission reads the runner's one wall clock (`agent_runner.install.system.utc_now`), none of its own."""
+    assert Admission().wall is utc_now
     before = datetime.now(UTC)
-    found = admission.wall_now()
-    assert found.tzinfo is UTC
-    assert before <= found <= datetime.now(UTC)
+
+    async def body() -> datetime:
+        async with Admission(clock=lambda: 7.0).waits(WORK, VM) as ticket:
+            return ticket.since_wall
+
+    assert before <= asyncio.run(body()) <= datetime.now(UTC)
