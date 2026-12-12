@@ -93,7 +93,9 @@ sentence names devices of an organization itself, that sentence holds.
   §6).
 - **Central executor.** A principal of the platform that runs on a host the platform operates – never on a runner
   device; its host must run the login VMs of section 2 (virtualization, the work image, room for parallel logins);
-  which host is open decision D-538-2 (recommendation: a host of its own, not the hub host). It is the only holder of the
+  by decision D-538-2 of the owner (2026-12-12, section 9) it runs on a host of its own - neither the hub host nor any
+  runner device - that runs these login VMs; which machine that is, is not named yet, and no central executor is
+  installed in production before it is. It is the only holder of the
   central platform key (section 5), the only holder of any platform key after the strip (P6), and runs every
   function of section 2. It is enrolled and certified in the platform log exactly as a
   platform device today (`device_certify`, [04-crypto.md](../spec/04-crypto.md) §4.8), so every existing verifier and
@@ -663,13 +665,14 @@ path is removed only after every running session moved over by itself.
   (section 4a). Mitigation: decertification of the central executor (its certificate, a new epoch of the central
   platform key, rotation of the organization and workgroup keys by their holders and of every person's `CK` and every
   organization's `cred` scope by the clients as in P6, and re-issue of the operator's secrets at their providers),
-  the hardening of its host and D-538-2.
+  the hardening of its host and, by D-538-2, a host of its own that is neither the hub host nor a runner device, so
+  that it shares no host with the hub application or with session VMs.
 - *Hub application*: unchanged; it never holds the platform key, `CK` or a credential.
 - *Compromised hub host*: today it yields ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003). A central
   executor on the hub host – as a process or in a service VM, which does not protect against the host's root – would
   give whoever controls the host the platform key, every `CK` and the keys of every organization with platform access.
-  That would deviate from §5 and is why D-538-2 recommends a host of its own; if the owner chooses the hub host, the
-  deviation goes into [KONZEPT part D](../KONZEPT.md#d-offen) with that decision.
+  That would deviate from §5. D-538-2 (2026-12-12) rules the hub host out: the central executor runs on a host of its
+  own, so no deviation from §5 arises from it, and none goes into [KONZEPT part D](../KONZEPT.md#d-offen).
 
 ### 9. Open decisions
 
