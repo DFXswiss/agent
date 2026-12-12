@@ -84,7 +84,8 @@ def test_each_tool_keeps_its_facts_and_no_content(name: str, tool_input: dict[st
                                                           is_error=False, duration_ms=5)):  # fmt: skip
         reduced = cf.tool_body(body)
         assert json.loads(reduced["input"]) == facts
-        assert (reduced["result_summary"], reduced["result_lines"]) == ("", 2)
+        # the built record counts its whole result; an older record has no count, and none is made from its text
+        assert (reduced["result_summary"], reduced.get("result_lines")) == ("", 2 if "result_lines" in body else None)
         assert SECRET not in json.dumps(reduced)
         assert cf.tool_body(reduced) == reduced  # idempotent: the guest's journal and the runner both reduce
 
@@ -103,7 +104,8 @@ def test_the_record_of_a_call_and_the_reduction_of_an_older_record_agree() -> No
         "duration_ms": 12,
     }
     older = {**record("Write", tool_input, "File created"), "tool_use_id": "toolu_9", "duration_ms": 12}
-    assert cf.tool_body(older) == built
+    # the same facts; the older record has no count, so its reduction leaves the optional `result_lines` out
+    assert cf.tool_body(older) == {key: value for key, value in built.items() if key != "result_lines"}
 
 
 def test_every_reduced_record_matches_the_journal_contract(context: ControlContext) -> None:
@@ -249,8 +251,8 @@ def test_a_body_of_another_form_stays_of_its_form() -> None:
     """A key the body lacks stays missing and a value of another type is reduced to nothing, so a body that breaks the
     contract still breaks it (the journal's schema check and the runner's checks decide as before)."""
     partial = {"tool_use_id": "t", "name": 5, "result_summary": 3, "extra": SECRET}
-    assert cf.tool_body(partial) == {"tool_use_id": "t", "name": 5, "result_summary": "", "result_lines": 0}
-    assert cf.tool_body({"name": "Read"}) == {"name": "Read", "result_lines": 0}
+    assert cf.tool_body(partial) == {"tool_use_id": "t", "name": 5, "result_summary": ""}
+    assert cf.tool_body({"name": "Read"}) == {"name": "Read"}
     unparsable = {**record("Read", {}), "input": '{"file_path": "a.py", "content": "' + SECRET}  # cut at 64 KiB
     assert json.loads(cf.tool_body(unparsable)["input"]) == {}
     deep = {**record("Read", {}), "input": "[" * 100000}
@@ -260,7 +262,9 @@ def test_a_body_of_another_form_stays_of_its_form() -> None:
     counted = {**record("Read", {"file_path": "a"}), "result_lines": 12}
     assert cf.tool_body(counted)["result_lines"] == 12
     invalid = {**record("Read", {"file_path": "a"}), "result_lines": -1}
-    assert cf.tool_body(invalid)["result_lines"] == 2  # counted anew from the text
+    assert "result_lines" not in cf.tool_body(invalid)  # no valid count: left out, never counted from the text
+    cut_older = record("Read", {"file_path": "a"}, "line\n" * 13107)  # an older guest's result cut at 64 KiB
+    assert "result_lines" not in cf.tool_body(cut_older)
 
 
 def test_a_file_record_keeps_its_metadata_only() -> None:

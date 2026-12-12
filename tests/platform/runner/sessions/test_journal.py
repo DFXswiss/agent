@@ -247,8 +247,7 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
             "name": "Read",
             "input_summary": "a.txt",
             "input": '{"file_path":"a.txt"}',
-            "result_summary": "",
-            "result_lines": 2,
+            "result_summary": "",  # an older guest's record has no count: `result_lines` stays out
             "is_error": False,
             "duration_ms": 3,
         }

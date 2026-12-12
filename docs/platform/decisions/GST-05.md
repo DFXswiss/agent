@@ -96,6 +96,9 @@ Small decisions of the capture package (05-runner.md sections 4.6 nos. 5 and 6, 
     contents per session in memory) and only if the patch has at most 64 KiB. After a control restart the previous
     content is unknown and the patch is left out. Walk limits: 100 000 entries, depth 64; deletions are only reported
     after a complete walk.
+    *Status 2026-12-12:* a `session.file` carries no patch any more and the scanner keeps no file contents
+    ([ADR-025](../adr/025-interactive-tui-with-gateway-metrics.md) addendum, as noted in ADR-057 and HOT-06): the patch
+    rules of this point describe the decision as it was; the walk limits and the rule on deletions still hold.
 
 ## Session user names (open point of ACC-M0)
 18. **Collision fixed.** The user name was `s-` plus the first 12 hex digits of the UUIDv7 session ID, which are its

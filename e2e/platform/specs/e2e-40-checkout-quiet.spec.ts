@@ -132,7 +132,7 @@ test('@E2E-40 @R-6.3 @R-P.5 @needs-vm a checkout of 3000 files adds no file chan
   await expect(item).toHaveAttribute('data-op', 'write');
   await expect(page.getByTestId('chat.file.path')).toHaveText([`${DIR}/NOTES.md`]);
   await expect(page.getByTestId('chat.file.path').filter({ hasText: /src\/pkg-/ })).toHaveCount(0);
-  await expect(page.getByTestId('chat.file.size')).toHaveText(`${NOTES.length} bytes`);
+  await expect(page.getByTestId('chat.file.size')).toHaveText(`${NOTES.length} B`); // formatBytes of the monitoring
   await expect(page.getByTestId('chat.file.patch')).toHaveCount(0);
   await expect(item).not.toContainText('kz40-file-r5t9w2b6');
 

@@ -29,7 +29,8 @@ The keys stay; their content changes:
   for every other tool; `interrupted` for a call without result. `maxLength` 256 (65536 before).
 - new optional `result_lines` (a count): the number of lines of the whole result, whose text is not kept; a successful
   `Write`/`Edit` counts the lines of the patch of its structured response, so the hook and the transcript give the same
-  count.
+  count. A record of an older guest has none and keeps none after its reduction: its result text (cut at 64 KiB, or the
+  one-line JSON of a hook's response) is not counted.
 
 Fixtures: `valid/basic.json` (empty `result_summary`, `result_lines`), `valid/failed.json` (a failed shell command),
 `invalid/result-text.json` (257 characters), `invalid/negative-result-lines.json` (guest journal and event).

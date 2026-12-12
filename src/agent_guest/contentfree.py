@@ -38,7 +38,10 @@ counts and paths of a summary (``files``, ``deleted``, ``bytes``, ``paths``, ``r
   without result; nothing for every other tool (``Task``/``Agent``, ``WebFetch``, ``BashOutput``, unknown tools).
 * ``result_lines`` - the number of lines of the whole result (never of a cut of it), a count instead of the text. A
   successful ``Write``/``Edit``, which the PostToolUse hook and the transcript can both record, counts its structured
-  response in both (``response_lines``: the lines of its ``structuredPatch``), so both give the same count.
+  response in both (``response_lines``: the lines of its ``structuredPatch``), so both give the same count. The
+  reduction of a record (``tool_body``) keeps a valid count and otherwise leaves the optional field out - a record of
+  an older guest has none, and its result text (cut at 64 KiB, or the one-line JSON of a hook's response) cannot give
+  a right one.
 
 The reduction is idempotent - a reduced record reduces to itself - so the guest, its journal and the runner can each
 apply it. A count already in a record as a valid count is kept (a reduced record: its source is gone, already a count
@@ -395,7 +398,8 @@ def tool_record(
 
 def tool_body(body: Mapping[str, Any]) -> dict[str, Any]:
     """A ``session.tool`` body reduced (module docstring); a reduced body comes back unchanged. A key the body lacks
-    stays missing, so a body that breaks its contract still breaks it."""
+    stays missing, so a body that breaks its contract still breaks it; ``result_lines`` is kept only as a valid count
+    and is never counted from ``result_summary`` (optional, left out otherwise)."""
     raw_name = body.get("name")
     name = raw_name if isinstance(raw_name, str) else ""
     result = body.get("result_summary")
@@ -409,7 +413,10 @@ def tool_body(body: Mapping[str, Any]) -> dict[str, Any]:
     if "result_summary" in body:
         out["result_summary"] = error_text(name, text, body.get("is_error") is True)
     known = body.get("result_lines")
-    out["result_lines"] = known if _count(known) else lines(text)
+    if _count(known):
+        out["result_lines"] = known
+    # Without a valid count (a record of an older guest) the field stays out: its result text may be cut at 64 KiB or
+    # be the one-line JSON of a hook's response, so a count of it would be wrong.
     return out
 
 

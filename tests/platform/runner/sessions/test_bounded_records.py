@@ -102,9 +102,10 @@ def test_oversized_records_arrive_clipped_instead_of_skipped(rig: Rig) -> None:
         assert reader.skipped == 0
         events = {header["kind"]: body for header, body in await found.pushed_events()}
         # since the owner's decision of 2026-12-12 a tool call keeps its facts only (`agent_guest.contentfree`): an
-        # input that is no JSON object keeps none, a successful result only its line count
+        # input that is no JSON object keeps none, a successful result no text, and a record without a count (an older
+        # guest's) no line count either
         tool = events["session.tool"]
-        assert (tool["input"], tool["result_summary"], tool["result_lines"]) == ("{}", "", 1)
+        assert (tool["input"], tool["result_summary"], "result_lines" in tool) == ("{}", "", False)
         assert events["session.output"]["truncated"] is True  # the conversation is only clipped at the event bound
 
     run(rig, scenario)

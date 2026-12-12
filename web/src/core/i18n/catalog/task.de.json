@@ -63,8 +63,6 @@
   "chat.file.write": "Geändert",
   "chat.file.edit": "Geändert",
   "chat.file.delete": "Gelöscht",
-  "chat.file.bytes.one": "{count} Byte",
-  "chat.file.bytes.other": "{count} Bytes",
   "chat.file.patch": "Änderungen anzeigen",
   "chat.hook.blocked": "Blockiert: {tool}",
   "chat.hook.blocked.reason": "Blockiert: {tool} ({reason})",

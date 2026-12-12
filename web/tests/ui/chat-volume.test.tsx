@@ -68,8 +68,8 @@ describe('file groups', () => {
     // while open and at most CLIP_CHARS characters at a time (the frontend shows what the database holds)
     const sizes = screen.getAllByTestId('chat.file.size').map((size) => size.textContent);
     expect(sizes).toHaveLength(FILES_PAGE + 3);
-    expect(sizes).toContain('1 byte');
-    expect(sizes).toContain('59 bytes');
+    expect(sizes).toContain('1 B');
+    expect(sizes).toContain('59 B');
     expect(screen.queryByTestId('chat.file.patch')).toBeNull();
     expect(document.body.textContent).not.toContain(long);
     const [stored] = screen.getAllByTestId('chat.file.toggle');

@@ -217,7 +217,10 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   is a labelled region a keyboard reaches, so it scrolls also without a control in it, and as such a touch target at
   least 44 pixels high: while it holds only the spinner line, the input stands 4 pixels lower than Claude Code's line
   grid would put it; Claude Code's header line "◐ medium · /effort" and its tips are left
-  out. The text of a queued message comes from the loaded part of the timeline: while
+  out. Since the owner's decision of 2026-12-12 (ADR-025 addendum: the hub stores no copy of code, git does) a new
+  event keeps no result text and no patch, so below a successful call the tab shows "N lines of output" (for `Read`
+  "Read N lines") instead of the output, and a written or edited file `⎿ Wrote path` / `⎿ Updated path` instead of the
+  diff rows; an event stored before that decision shows its output and diff as stored. The text of a queued message comes from the loaded part of the timeline: while
   its prompt is not loaded yet (a long queue, the first load), the bar shows `❯` without text above its line
   `⎿ Queued · <sender> · <state>`. An edit's file change is never folded into a run of file changes, also when two
   edits follow without text between them (`editedFiles`): each edit call is paired with its own file item, the first

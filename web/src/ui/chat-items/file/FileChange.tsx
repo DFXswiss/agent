@@ -3,7 +3,7 @@
 // 2026-12-12, ADR-025 addendum: the hub stores no copy of code, git holds the change). The frontend shows what the
 // database holds: an event stored before that decision that holds a patch shows it behind a button (`FilePatch`), as
 // stored.
-import { formatNumber } from '../../../core/i18n';
+import { formatBytes } from '../../../core/monitoring/units';
 import { isRecord } from '../../../core/registry';
 import type { TimelineItem } from '../../../core/chat/timeline';
 import { useI18n } from '../../i18n';
@@ -12,7 +12,8 @@ import { FilePatch } from './FilePatch';
 
 const OPS = new Set(['write', 'edit', 'delete']);
 
-/** The size of a written or changed file, else null (a deletion, a summary of many files, an invalid value). */
+/** The size of a written or changed file, else null (a deletion, a summary of many files, an invalid value); shown
+ * in binary units by the monitoring's `formatBytes` (`12 B`, `1.2 KiB`). */
 function sizeOf(body: unknown, op: string): number | null {
   if (op === 'delete' || !isRecord(body)) return null;
   const { size } = body;
@@ -25,7 +26,6 @@ export function FileChange({ item }: { readonly item: TimelineItem }) {
   const path = isRecord(body) && typeof body.path === 'string' ? body.path : '';
   const op = isRecord(body) && typeof body.op === 'string' && OPS.has(body.op) ? body.op : 'edit';
   const size = sizeOf(body, op);
-  const form = size !== null && new Intl.PluralRules(locale).select(size) === 'one' ? 'one' : 'other';
   const patch = isRecord(body) && typeof body.patch === 'string' ? body.patch : null;
   return (
     <div className="flex flex-col gap-1 text-sm" data-testid="chat.file" data-op={op}>
@@ -36,7 +36,7 @@ export function FileChange({ item }: { readonly item: TimelineItem }) {
         </code>
         {size !== null && (
           <span className="text-xs text-gray-500" data-testid="chat.file.size">
-            {t(`task.chat.file.bytes.${form}`, { count: formatNumber(size, locale) })}
+            {formatBytes(size, locale)}
           </span>
         )}
         <EventTime at={at} />

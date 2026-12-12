@@ -208,7 +208,7 @@
         },
         "result_lines": {
           "$ref": "../../common.json#/$defs/count",
-          "description": "the number of lines of the whole result (its text is not kept); a successful Write/Edit the lines of the patch of its structured response, the same from the hook and the transcript; missing in a record of an older guest"
+          "description": "the number of lines of the whole result (its text is not kept); a successful Write/Edit the lines of the patch of its structured response, the same from the hook and the transcript; missing in a record of an older guest, also after its reduction (never counted from its result text)"
         },
         "is_error": {
           "type": "boolean"

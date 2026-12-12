@@ -1218,7 +1218,7 @@ describe('every branch of the renderers, rendered on their own', () => {
       </>,
     );
     expect(screen.getAllByTestId('chat.file')).toHaveLength(7);
-    expect(screen.getAllByTestId('chat.file.size').map((size) => size.textContent)).toEqual(['1 byte', '1,234 bytes']);
+    expect(screen.getAllByTestId('chat.file.size').map((size) => size.textContent)).toEqual(['1 B', '1.2 KiB']);
     // only the stored older event has a patch: one button, its text in the DOM only once opened
     expect(screen.getAllByTestId('chat.file.toggle')).toHaveLength(1);
     expect(screen.queryByTestId('chat.file.patch')).toBeNull();

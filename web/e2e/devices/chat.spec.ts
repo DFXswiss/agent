@@ -78,7 +78,7 @@ test('shows every base item of the timeline in order', async ({ page, baseURL })
   await expect(tool).toContainText('1.2 s');
   // file change: path and size, no patch (the event carries none since the owner's decision of 2026-12-12)
   await expect(page.getByTestId('chat.file.path')).toHaveText('src/app.py');
-  await expect(page.getByTestId('chat.file.size')).toHaveText('12 bytes');
+  await expect(page.getByTestId('chat.file.size')).toHaveText('12 B');
   await expect(page.getByTestId('chat.file.toggle')).toHaveCount(0);
   await expect(page.getByTestId('chat.file.patch')).toHaveCount(0);
   await expect(page.getByTestId('chat.hook')).toContainText('Blocked: Bash (network)');

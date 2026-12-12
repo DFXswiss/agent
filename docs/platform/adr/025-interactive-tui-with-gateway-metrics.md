@@ -80,7 +80,9 @@ companion change for ADR-072 and ADR-111 §1.
   - `result_lines`: the number of lines of the whole result (counted before any cut, none is needed for a count). A
     successful `Write`/`Edit`, which the PostToolUse hook and the transcript can both record, counts the lines of the
     `structuredPatch` of its structured response (the hook's `tool_response`, the transcript's `toolUseResult`; 0 for a
-    new file), so both records give the same count.
+    new file), so both records give the same count. The field is optional: the reduction of a record of an older guest
+    (guest journal, runner) keeps a valid count and otherwise leaves it out, since that record's result text may be
+    cut at 64 KiB or be the one-line JSON of a hook's response; the web then shows such an event by its stored text.
 
 **Shell commands.** A command can carry code: a heredoc body, a `python -c` script, `echo … > file`, a pipe. Owner
 rule: no code in any form, no exceptions. So `Bash` and `mcp__platform__workvm_exec` keep only the **program name** -
