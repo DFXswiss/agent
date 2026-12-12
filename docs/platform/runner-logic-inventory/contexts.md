@@ -111,10 +111,10 @@
 - risk: low
 
 ### CT-03  Size limits of a checkpoint (workspace, transcript, entries)
-- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._export` (368), `_checkpoint` (251); `src/agent_runner/contexts/restore.py` `Restorer._limits` (712); `src/agent_runner/contexts/archive.py` `limits_for` (144)
+- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._export` (480), `_checkpoint` (292); `src/agent_runner/contexts/restore.py` `Restorer._limits` (903); `src/agent_runner/contexts/archive.py` `limits_for` (181)
 - names: `agent_runner.contexts.env:ContextEnv.workspace_bytes`, `agent_runner.contexts.env:ContextEnv.transcript_bytes`, `agent_runner.config:context_workspace_mib`, `agent_runner.config:context_transcript_mib`, `agent_runner.contexts.archive:MAX_ENTRIES`, `agent_runner.contexts.archive:limits_for`, `agent_runner.contexts.archive:archive_bytes`
 - kind: threshold, local-state, admit
-- decides: up to which size a workspace is saved (else `omitted_too_large`), up to which transcript size a session can be saved at all (else `impossible`), and which archive a restore accepts.
+- decides: up to which transcript size a session can be saved at all (else `impossible`) and which archive a restore accepts. No workspace is saved at any size since the ADR-072 addendum of 2026-12-12: the workspace limit only bounds the export of an older guest, which `strip` removes, and decides whether its unsaved files are counted (within it) or not (`omitted_too_large`, `git_unsaved` uncounted); until then it decided up to which size a workspace was saved.
 - inputs: `AGENT_RUNNER_CONTEXT_WORKSPACE_MIB`, `AGENT_RUNNER_CONTEXT_TRANSCRIPT_MIB` (both default 4096), the constant 200 000 entries.
 - hub knows today: nothing of the limits; it has its own quota at upload (`quota_exceeded`, `size_exceeded` in `src/agent_hub/contexts/store.py`).
 - two devices differ: a checkpoint taken on a device with larger limits is refused on a device with smaller ones (`size_exceeded` becomes `context_invalid`), so the session starts without its state.
@@ -384,7 +384,7 @@
 - risk: high
 
 ### CT-24  Device-local record of what git holds, and its retention
-- where: `src/agent_runner/contexts/gittree.py` `record_checkout` (76), `record_commit` (82), `record_push` (112), `bases` (122), `tips` (146), `adopt_references` (172), `touch` (186), `prune` (201); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._trees` (368), `Checkpointer._readopt` (400); `src/agent_runner/contexts/store.py` `checkpoint_references` (228) (since the ADR-072 addendum of 2026-12-12)
+- where: `src/agent_runner/contexts/gittree.py` `record_checkout` (76), `record_commit` (82), `record_push` (112), `bases` (122), `tips` (146), `adopt_references` (172), `touch` (186), `prune` (201); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._trees` (370), `Checkpointer._readopt` (402); `src/agent_runner/contexts/store.py` `checkpoint_references` (232) (since the ADR-072 addendum of 2026-12-12)
 - names: `agent_runner.contexts.gittree:record_checkout`, `agent_runner.contexts.gittree:record_commit`, `agent_runner.contexts.gittree:record_push`, `agent_runner.contexts.gittree:bases`, `agent_runner.contexts.gittree:tips`, `agent_runner.contexts.gittree:adopt`, `agent_runner.contexts.gittree:adopt_references`, `agent_runner.contexts.gittree:touch`, `agent_runner.contexts.gittree:KEEP_DAYS`, `agent_runner.contexts.gittree:prune`, `agent_runner.contexts.checkpoint:Checkpointer._readopt`, `agent_runner.contexts.store:checkpoint_references`
 - kind: local-state, schedule
 - decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded) and which unpushed commit after it a checkpoint names (`tips`, the reference a checkpoint carries instead of the workspace), and that the record of a session that ended or that the runner no longer has is deleted after 30 days untouched - never the record of a session that has not ended, however long it is idle or suspended; every checkpoint refreshes the rows it names (`touch`), and a session whose rows are still gone adopts the references of its newest checkpoint again (`Checkpointer._readopt`, `context_session.checkpoint_refs`).
