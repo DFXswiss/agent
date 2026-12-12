@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-08; rule E-73 of the owner). Amends ADR-052 §4 and §6, ADR-081 §2 to §5, ADR-090 §3,
 ADR-091 §3b, ADR-092 §5, ADR-538 §3, ADR-641 §2 and §6, ADR-703 §1, ADR-775 §3 and ADR-788 §1, §3, §4 and §5;
 section 12 lists each part. Built in the six steps of section 14, all of them built.
+Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): §2 - the
+access order of the provider families `openai` and `google` is the route `relay` only.
 
 - [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -80,6 +82,14 @@ organization's subscriptions → DFX platform access, with
 - the required model (only kinds whose catalog allows the model, never another model, ADR-641 §2 and §6), and
 - the hosted orchestrator (only the subscriptions of an organization of its owner, never an own access and never
   platform access, [ADR-320](320-hosted-orchestrator.md)).
+
+*Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): for a
+session of the provider families `openai` and `google` the order has exactly one route, `relay`: the task's pinned
+access kind (`subscription` or `api_key`) with the owner's own credential record of the matching kind
+(`openai_subscription`, `openai_api_key`, `google_subscription`, `google_api_key`), executed by the central model
+relay of ADR-538 §3. No organization subscription, no operator pool, no platform access, no other kind; the
+preference and the crossing rules do not apply. While the relay is not deployed, or the record is missing, the hub
+fails the start with `combination_unavailable` (detail `relay` or `credential`) instead of ordering anything else.*
 
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**. The model picker (`agent_hub.models.choice`) stops

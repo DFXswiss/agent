@@ -918,6 +918,49 @@ stays.
   state both that old; not a model-quota wait or a credit or budget stop) is ended the same way, and the attempt takes
   the prompt at once, without the wait.
 
+#### 4.6.7 Agent combination of a task **(new, ADR-1027; amended by ADR-1027, owner decision 12.12.2026)**
+
+Behind the feature switch `multi_agent` (`src/agent_hub/features.json`: `dev` and `local` on, `stg` and `prd` off).
+Off: the fields below are still answered, the workgroup default is `claude-code` / `claude`, and a request that names a
+combination of another program is `409 combination_unavailable` with `detail` `feature_off`.
+
+- **Values.** `agent_program`: `claude-code`, `codex-app-server`, `antigravity-cli`. `provider_family`: `claude`,
+  `openrouter`, `openai`, `google`. `access_kind`: `subscription`, `api_key`, `platform`. The allowed triples are the
+  single table `agent_hub.agents.combinations`: `claude-code`/`claude`/`subscription`|`api_key`,
+  `claude-code`/`openrouter`/`platform`, `codex-app-server`/`openai`/`subscription`|`api_key`,
+  `antigravity-cli`/`google`/`subscription`|`api_key`.
+- **`POST /v1/tasks`** takes the optional `agent_program`, `provider_family`, `access_kind` and `model_id`. Absent: the
+  workgroup's `agent_default` is copied into the task at creation. A triple outside the table, a partial triple that
+  the default does not complete to an allowed one, or a model outside the family: `400 request_invalid`.
+- **Task answers** (`POST /v1/tasks`, `GET /v1/tasks/{task}`, the task rows of the lists and frames) carry
+  `combination {agent_program, provider_family, access_kind, model_id}`.
+- **Fixed.** `agent_program`, `provider_family` and `access_kind` never change: a write that would change one is
+  `409 combination_fixed`. `model_id` may change only to a model of the pinned family (else `400 request_invalid`); it
+  serves the task's next main session (ADR-791 §8).
+- **Every session of the task** - main sessions, resumes, restarts, re-placements, failover successors, subagents
+  (`subagent.request` naming another program, family or kind is refused `params_invalid`) - runs the task's
+  combination. No fallback: the settings `fallback_own_to_dfx`, `fallback_operator_to_platform` and `model_consent` do
+  not apply to it.
+- **Placement** (§4.6.2). A session whose program is not `claude-code` is placed only on a device that announces
+  `agent.codex-app-server` respectively `agent.antigravity-cli` (only with an attested golden), at creation, retry,
+  follow-up, transition, reschedule, wake, the failover sweep (§4.6.5) and for subagents.
+- **Access** (ADR-818 §2). For `openai` and `google` the only route is `relay` with the pinned access kind and the
+  owner's credential of kind `openai_api_key`, `openai_subscription`, `google_api_key` or `google_subscription`
+  (§4.8; sealed only to the central executor; check, login and renewal are device requests offered only to a central
+  executor, §4.10).
+- **Failure.** A combination that cannot run fails the session visibly with the reason `combination_unavailable` and
+  `detail` `relay` (the central model relay of ADR-538 §3 is not deployed), `device_runtime` (no device announces the
+  runtime feature), `credential` (no record of the pinned kind) or `feature_off`.
+
+| Endpoint | Right | Body / answer |
+|---|---|---|
+| `GET /v1/workgroups/{wg}` | wg:read | carries in addition `agent_default {agent_program, provider_family, access_kind, model_id}` and `agent_combinations` (the rows of the table) |
+| `PUT /v1/workgroups/{wg}/agent-default` | wg:write + org:admin (the workgroup's admins; the vocabulary of §3 has no right of its own for them) | `{agent_program, provider_family, access_kind, model_id?}` → `agent_default`; an invalid combination `400 request_invalid`; audit `workgroup.agent_default`; changes no existing task |
+
+Agent tool: `agent-platform workgroup agent-default show|set --program <p> --family <f> --access <k> [--model <m>]`.
+The hub migration that adds the default sets every existing workgroup to `claude-code` / `claude` / its current access
+kind / `model_id` null.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation

@@ -90,6 +90,14 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 
 ### 4. KI-Laufzeit und Modellzugang
 - <a id="k-4-b1"></a>In Version 1 wird **Claude Code** als einzige Agentensoftware verwendet.
+  *Amended by [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026):
+  Neben Claude Code sind **Codex** (OpenAI, Agentenprogramm `codex-app-server`, Providerfamilie `openai`) und die
+  **Antigravity CLI `agy`** (Google, Modell Gemini 4 Neon, Agentenprogramm `antigravity-cli`, Providerfamilie
+  `google`) erlaubte Agentenprogramme, je mit Abo-Login (ChatGPT-Plan bzw. Google AI Pro/Ultra) oder API-Key des
+  Owners. Ein Task behält seine Kombination aus Programm, Familie und Zugangsart für sein ganzes Leben, ohne Fallback;
+  jede Arbeitsgruppe hat eine Standardkombination. Schlüssel und Logins der neuen Familien laufen nie über ein
+  Runner-Gerät, sondern über das zentrale Modell-Relay von ADR-538 §3 (keine Ausnahme von [E-62](#e-62)). Hinter dem
+  Feature-Schalter `multi_agent`; lauffähig erst mit dem Relay-Teil von ADR-538 P3.*
 - <a id="k-4-b2"></a>Nutzer können eigene Claude-Abonnement-Zugangsdaten oder einen Anthropic-API-Key hinterlegen.
 - <a id="k-4-b3"></a>Bestehende SMTP-E-Mail-Login-Automatisierung aus `DFXswiss/agent` soll für Claude-Authentifizierung wiederverwendet werden.
 - <a id="k-4-b4"></a>Ohne eigene Zugangsdaten und ohne eigene Hardware verwendet das System DFX-Server sowie DFX-Modellzugang über **OpenRouter**; initiales Default-Modell: **DeepSeek**.

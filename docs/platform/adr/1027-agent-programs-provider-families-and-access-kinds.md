@@ -100,7 +100,8 @@ Every other triple is refused (`400 request_invalid`).
   next main session).
 - `GET /v1/workgroups/{wg}` carries `agent_default {agent_program, provider_family, access_kind, model_id}` and
   `agent_combinations` (the rows of the table of section 2).
-- `PUT /v1/workgroups/{wg}/agent-default` sets the default; only a workgroup admin; audited.
+- `PUT /v1/workgroups/{wg}/agent-default` sets the default; only a workgroup admin - in the rights vocabulary of
+  03-api.md §3, which has no right of its own for a workgroup admin, `wg:write` together with `org:admin`; audited.
 - Agent tool: `agent-platform workgroup agent-default show|set --program <p> --family <f> --access <k> [--model <m>]`.
 
 ### 5. The workgroup default and its migration
@@ -132,6 +133,7 @@ Every other triple is refused (`400 request_invalid`).
 - For `openai` and `google` the access order of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 has
   exactly one route: `relay`, with the pinned access kind and the owner's credential record of the matching kind. No
   own key on a device, no organization subscription, no operator pool, no platform access.
+- The fields and the route are part of the API contract in [03-api.md](../spec/03-api.md) §4.6.7.
 - **The relay is not in `develop`.** The central model relay with session grants (ADR-538 §3) is part of package P3.
   Pull request #944 builds package P2 and pull request #945 the first part of P3; neither carries the relay of a model
   key. The relay part of ADR-538 P3 that carries a model key must land before this feature can run a session of the
@@ -142,33 +144,96 @@ Every other triple is refused (`400 request_invalid`).
 
 `multi_agent` in `src/agent_hub/features.json` (`dev` true, `local` true, `stg` false, `prd` false). Off: everything
 behaves as before this decision: a request that names a combination other than `claude-code` with `claude` or
-`openrouter` is refused with `combination_unavailable` `feature_off` (never silently changed), a task of such a
+`openrouter` is refused with `409 combination_unavailable` `feature_off` (never silently changed), a task of such a
 combination that exists already fails its next start the same way, and no device is asked for a runtime feature.
 
 ### 9. The runtimes in the guest
 
-- Codex runs as its app server (`codex app-server`), `agy` in its non-interactive mode, each in the session sandbox of
-  [ADR-021](021-single-agent-software-v1.md) under the same acceptance as Claude Code (amended there): its own Linux
-  account, no root, the work VM's network rules, the session's workspace only, no credential in the VM.
+- Codex runs as its app server (`codex app-server`), `agy` in its headless mode (`agy -p`), each pinned per golden
+  image with its automatic update switched off, inside the session sandbox of
+  [ADR-008](008-session-isolation-in-shared-vm.md) under the acceptance [ADR-021](021-single-agent-software-v1.md)
+  requires of every agent program (amended there): both layers of ADR-008 (the program's own tool restriction and
+  hooks or an equivalent the guest enforces, and the OS sandbox: own UID, systemd hardening, Landlock with exec of the
+  program's binary only, egress only to the guest's port 7700), its own run of the attack suite (ATK) as a gate for
+  the program and for every upgrade of it, an `AgentDriver` implementation of its own, and no credential in the VM.
 - Each program's model endpoint is the session gateway of the guest (05-runner.md §10.2), whose upstream is the
-  central model relay; the gateway's allow-list holds the pinned family's models only.
+  central model relay; the gateway's allow-list holds the pinned family's models only. Codex is pointed at it by a
+  user-level model provider (`model_provider`, `[model_providers.<id>] base_url`), `agy` by `GOOGLE_GEMINI_BASE_URL`
+  with `modelProvider` `gemini` (sources below); the credential the program sends is the session's gateway token, never
+  a provider key.
 
 ### 10. Carried over from #431
 
 Pull request #431 by joshuakrueger-dfx (head `7848aa0893e97a51454bbd44c1b212715333da0a`) is closed by #1027. Its draft
 ADR-431 never landed and is superseded by this decision. Carried over, each named in its commit ("Carried over from
-#431 by joshuakrueger-dfx."): the guest-side adapters that drive the Codex app server and the Gemini runtime and map
-their events onto the session's event stream, and their tests. Not carried over: the provisioning of provider keys on
-the runner device (against E-62), the fallback between programs, and the Gemini CLI as the Google runtime (section 11).
+#431 by joshuakrueger-dfx."): the guest-side parts that drive the Codex app server and map its events onto the
+session's event stream, the driver structure for a further program, and their tests, where they fit this decision; the
+commits name each part. Not carried over: the provisioning of provider keys on the runner device (against E-62), any
+fallback between programs, and the Gemini CLI as the Google runtime (it no longer serves consumer plans, sources).
 
 ### 11. Sources and open points
 
-The official sources and what they say are recorded in the section "Sources" below; the open points are the owner's
-and are not decided here.
+The official sources and what they say are recorded in the section "Sources" below. The open points of section 12 are
+the owner's and are not decided here; each is applied in its most restrictive reading until the owner decides.
+
+### 12. Open points for the owner
+
+| | Question | Applied until decided |
+|---|---|---|
+| a | May a Google AI Pro/Ultra login (`google` / `subscription`) serve sessions of the platform at all? Google's FAQ permits the unmodified `agy` in headless mode, also as a tool or subagent of another harness, but forbids repurposing the harness as a raw model proxy and sharing or pooling individual entitlements across users. | A login serves only its owner's own tasks; no pooling, no organization subscription of this family. |
+| b | Can the relay carry a Google AI Pro/Ultra login technically? `GOOGLE_GEMINI_BASE_URL` redirects only the Gemini API path (`modelProvider` `gemini`, API key); a signed-in `agy` sends its requests with the account session to Google's own service. Carrying the login through the relay would need the token in the VM (against decision 1) or a relay that speaks that service's protocol. | `google` / `subscription` fails with `combination_unavailable` `relay` until the relay supports it; `google` / `api_key` is the path of the first relay. |
+| c | May a ChatGPT plan login (`openai` / `subscription`) be used through a central relay under OpenAI's terms? The documents allow ChatGPT sign-in through an LLM proxy (`requires_openai_auth`), but then Codex itself sends the ChatGPT token, which would put it in the VM. A relay that injects it must hold the login and call the ChatGPT-side service for Codex. | As (b): `openai` / `subscription` waits for a relay that supports it; `openai` / `api_key` is the path of the first relay. |
+| d | Are the logins of both programs (`agy` interactive sign-in, `codex login --device-auth`) allowed from the central executor's login VMs on behalf of the owner? | Built as device requests of the central executor (section 3); used only after the owner's decision. |
+| e | Gemini 4 Neon's effort: which of `gemini-4-neon-low`, `-medium`, `-high`, `-xhigh` is the family's default model? | `model_id` null: the program's own default. |
 
 ## Sources
 
-Collected 2026-12-12 from the providers' official pages; see the amendment of this section in the same pull request.
+Read 2026-12-12; official pages of the providers only.
+
+**Google (Antigravity, `agy`)**
+
+- [Gemini 4 Neon in Google Antigravity](https://antigravity.google/blog/gemini-4-neon-in-google-antigravity/) (blog,
+  2026-11-18): Gemini 4 Neon in the Antigravity app, the Antigravity CLI `agy` and the IDE extensions; for Google AI
+  Pro and Ultra.
+- [Choose a model](https://antigravity.google/docs/models/): model IDs by effort, `gemini-4-neon-low`,
+  `gemini-4-neon-medium`, `gemini-4-neon-high`, `gemini-4-neon-xhigh` (`--model` or `--effort`); `agy models` lists
+  the IDs an account may use.
+- [Changelog](https://antigravity.google/docs/changelog/): CLI 1.5.12 added Gemini 4 Neon for a `GEMINI_API_KEY`;
+  CLI 1.5.13 added it for Application Default Credentials (`AGY_ADC_AUTH`) and enterprise model gateways (gateway URLs
+  must be `https://` unless on the same machine). The golden pins `agy` 1.5.13 or later.
+- [Choose your Antigravity](https://antigravity.google/docs/overview/) and
+  [Authenticate](https://antigravity.google/docs/install/): sign-in with a Google account (Google AI Pro/Ultra), a
+  Gemini API key (`{"modelProvider": "gemini"}` in `~/.gemini/antigravity-cli/settings.json` plus `GEMINI_API_KEY` in
+  the environment; the variable alone has no effect; requests then go directly to the Gemini API without an account
+  session) or ADC.
+- [Headless mode](https://antigravity.google/docs/cli/headless/): `agy -p` runs once and exits, `--output-format`
+  `text`/`json`/`stream-json`; it uses cached credentials and exits with an error instead of a prompt when not signed
+  in.
+- [Settings](https://antigravity.google/docs/settings/): `GOOGLE_GEMINI_BASE_URL` sends model requests to another
+  Gemini-compatible endpoint, in the CLI only.
+- [FAQ](https://antigravity.google/docs/faq/): running the unmodified harness headless, also as a tool or subagent of
+  another harness, is permitted; repurposing it as a raw model proxy for an external agent loop and sharing, pooling or
+  reselling individual entitlements across users are not (open point a).
+- Gemini CLI: Google's announcement [Transitioning Gemini CLI to Antigravity
+  CLI](https://github.com/google-gemini/gemini-cli/discussions/27274) and the notice of 18.06.2026 [Gemini CLI has
+  stopped serving requests for individual accounts](https://github.com/google-gemini/gemini-cli/discussions/28017):
+  since 18.06.2026 the Gemini CLI no longer serves Google AI Pro, Ultra and free individual accounts; those plans are
+  served through the Antigravity CLI. So the Google family runs on `agy`, not on the Gemini CLI.
+
+**OpenAI (Codex)**
+
+- [Authentication](https://developers.openai.com/codex/auth): sign-in with ChatGPT (plan access) or with an API key
+  (usage-based); `codex login --device-auth` for a machine without a browser; `codex login --with-api-key` reads the
+  key from stdin; credentials are cached in `~/.codex/auth.json` or the OS store (`cli_auth_credentials_store`,
+  `ephemeral` possible); ChatGPT tokens are refreshed by Codex itself.
+- [Codex App Server](https://developers.openai.com/codex/app-server): the JSON-RPC interface the platform drives; login
+  types `chatgpt`, `chatgptDeviceCode` and `apiKey`; `modelProvider/list` and the active provider's
+  `requiresOpenaiAuth`.
+- [Configuration Reference](https://developers.openai.com/codex/config-reference) and [Advanced
+  Configuration](https://developers.openai.com/codex/config-advanced): `model_provider` and
+  `[model_providers.<id>]` with `base_url`, `env_key`, `wire_api = "responses"`; `requires_openai_auth = true` lets a
+  proxy provider use the ChatGPT or API-key sign-in (open point c); `openai_base_url` points the built-in provider at a
+  proxy; these keys are read only from the user-level `~/.codex/config.toml`, never from a project's.
 
 ## Alternatives
 
