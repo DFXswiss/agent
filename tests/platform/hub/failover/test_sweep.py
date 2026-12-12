@@ -195,6 +195,9 @@ def test_a_working_task_moves_with_its_interrupted_instruction_first(
     ]
     first = desk_reason(two, successor)
     assert first == "device_failed"
+    # its audit says so as well (a successor for the task's model says `model_outdated`, test_model.py)
+    requested = [row for row in audit_rows(two, "session.requested") if row[2] == successor]
+    assert [(row[0], row[3]["reason"]) for row in requested] == [("hub", "device_failed")]
     assert hints(published, other, "session.start") == [{"type": "session.start", "session_id": successor}]
     assert two.task(task)["state"] == "starting"
     # the stored mark stays (failover and audit read it); the ended session's row no longer names it

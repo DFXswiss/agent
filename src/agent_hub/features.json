@@ -17,6 +17,14 @@
         "local": true
       }
     },
+    "workspace_usage": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "milestones": {
       "environments": {
         "dev": true,

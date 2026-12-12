@@ -770,6 +770,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "too_large",
                         "failed",
                         "hub_error",
+                        "upstream_error",
+                        "outdated",
+                        "params_lost",
                     ],
                 }
             ],
@@ -2369,6 +2372,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.tasks.counts": {"properties": {}, "required": []},
     "read.org.topic.work": {"properties": {}, "required": []},
     "read.org.topics.work": {"properties": {}, "required": []},
+    "read.org.usage.hours": {"properties": {}, "required": []},
     "read.org.workflow": {"properties": {}, "required": []},
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
@@ -2847,6 +2851,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2972,6 +2977,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -3023,6 +3029,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],

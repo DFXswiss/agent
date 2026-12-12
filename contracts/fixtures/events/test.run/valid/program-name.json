@@ -1,0 +1,25 @@
+{
+  "run_id": "tr-0123456789ab",
+  "operation_id": "0193000a-0000-7000-8000-0000000000c2",
+  "kind": "unit",
+  "command": "pytest",
+  "command_bytes": 20,
+  "command_sha256": "a20ff484e4b43a57b65e56d45a896906edc3e5e892f334f39a8c68b1cb8445f1",
+  "command_lines": 1,
+  "cwd": "/workspace",
+  "size": "standard",
+  "state": "passed",
+  "exit_code": 0,
+  "started_at": "2026-12-12T10:00:00.000Z",
+  "ended_at": "2026-12-12T10:00:04.200Z",
+  "duration_ms": 4200,
+  "ready_ms": 1900,
+  "summary": {
+    "passed": 15,
+    "failed": 0,
+    "skipped": 1,
+    "errors": null
+  },
+  "log": null,
+  "reason": null
+}
