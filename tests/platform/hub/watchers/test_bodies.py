@@ -118,11 +118,14 @@ def test_a_cursor_of_another_shape_is_refused_on_every_list(
     monkeypatch.setattr(limits.RateLimiter, "hit", lambda _self, _kind, _identity: None)
     writer = board.scene.writer
     task = capture(board, writer)
+    # a JSON text nested deeper than the JSON reader descends (a RecursionError, no ValueError) - within the 64 KiB a
+    # query of the client holds - is refused by its length before it is read
+    deep = b64u_encode(b"[" * 20_000 + b"]" * 20_000)
     with caplog.at_level(logging.ERROR):
-        for value in BROKEN:
+        for cursor in (*map(_cursor, BROKEN), deep):
             for path in (f"/v1/tasks/{task}/watchers", "/v1/notifications"):
-                answer = writer.browser.get(path, params={"before": _cursor(value)}, **FREE)
-                assert (answer.status_code, answer.json()) == (400, REFUSED_CURSOR), (path, value)
+                answer = writer.browser.get(path, params={"before": cursor}, **FREE)
+                assert (answer.status_code, answer.json()) == (400, REFUSED_CURSOR), (path, cursor)
     assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
     # the hub's own cursor still pages
     own = encode_cursor(EPOCH, UUID(task))

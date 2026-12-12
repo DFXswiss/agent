@@ -19,6 +19,7 @@ import agent_hub
 from agent_hub.app import create_app
 from agent_hub.config import HubConfig
 from agent_hub.features import WORK_MANAGEMENT
+from agent_hub.me import routes as me_routes
 from agent_hub.notifications import kinds, preferences, view, work
 from agent_hub.notifications.kinds import NotificationKind
 from agent_hub.registry import RegistryError
@@ -265,6 +266,21 @@ def test_preferences_out_of_form_are_refused(board: Board, value: Any) -> None:
     assert refused.json() == {"error": "request_invalid", "detail": {"pointers": ["/work_notifications"]}}
     assert _settings(reader)["work_notifications"] == ALL_ON
     assert board.rows("SELECT count(*) FROM hub.audit WHERE action = 'settings.put'") == [(0,)]
+
+
+@pytest.mark.parametrize(
+    "value", [{"Status": True}, {"x" * 40: True}, {f"k{index}": True for index in range(65)}, {"status": 1}, None]
+)
+def test_the_body_check_refuses_preferences_out_of_form_before_the_route(value: Any) -> None:
+    """The model of the body refuses a key out of form, more keys than `PREFERENCES_MAX`, a value that is no boolean
+    and `null` itself, at the field - before the route asks which keys the hub knows."""
+    from pydantic import ValidationError  # noqa: PLC0415 - only this test reads the model's errors
+
+    with pytest.raises(ValidationError) as refused:
+        me_routes.Settings.model_validate({**SETTINGS, "work_notifications": value})
+    assert [error["loc"] for error in refused.value.errors()] == [("work_notifications",)]
+    taken = me_routes.Settings.model_validate({**SETTINGS, "work_notifications": {"status": False, "due": True}})
+    assert taken.work_notifications == {"status": False, "due": True}
 
 
 @switched_off
