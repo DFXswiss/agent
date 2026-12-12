@@ -582,8 +582,8 @@ export function OverviewScreen() {
       ? [
           {
             key: 'open',
-            label: t('tickets.field.status'),
-            value: t('tasks.filter.open'),
+            label: t('tasks.filter.open'),
+            value: t('ticketing.bool.yes'),
             onClear: () => setOpen(false),
           },
         ]
@@ -626,7 +626,9 @@ export function OverviewScreen() {
         ]
       : []),
   ];
-  const barActive = search !== '' || mine;
+  // the search the bar holds: none while the title column's header is the search (named there only)
+  const barSearch = inHeader.has('title') ? '' : search;
+  const barActive = barSearch !== '' || mine;
   return (
     <FullListPage
       {...shell}
@@ -648,7 +650,7 @@ export function OverviewScreen() {
               search: { label: t('tasks.search.label'), placeholder: t('tasks.search.placeholder') },
             })}
             filters={filterDefs}
-            values={{ q: search, [MINE]: mine ? YES : '' }}
+            values={{ q: barSearch, [MINE]: mine ? YES : '' }}
             onChange={barChange}
             onReset={reset}
             testId="tasks.bar"

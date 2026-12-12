@@ -72,8 +72,9 @@ export function useTicketChips(
   const orgList = useMemo(() => orgs ?? [org], [orgs, org]);
   const people = usePeopleOf(orgList);
   const topicsBy = useTopicsOf(orgList);
-  const named = (found: { readonly name: string } | undefined, none: string, value: string) =>
-    value === NONE ? none : (found?.name ?? value);
+  // a person or topic the page cannot name (a view that names one that is gone) is said in words, never as its ID
+  const named = (found: { readonly name: string } | undefined, none: string, unknown: string, value: string) =>
+    value === NONE ? none : (found?.name ?? unknown);
   const words: Readonly<Record<keyof TicketFilterValues, readonly [string, (value: string) => string]>> = {
     overview: [t('tickets.field.overview'), (value) => t(`tickets.overview.${value}`)],
     status: [t('tickets.field.status'), (value) => t(`tickets.status.${value}`)],
@@ -84,6 +85,7 @@ export function useTicketChips(
         named(
           people.find((person) => person.id === value),
           t('tickets.filter.none-person'),
+          t('tickets.filter.unknown-person'),
           value,
         ),
     ],
@@ -93,6 +95,7 @@ export function useTicketChips(
         named(
           [...topicsBy.values()].flat().find((topic) => topic.id === value),
           t('tickets.filter.none-topic'),
+          t('tickets.filter.unknown-topic'),
           value,
         ),
     ],
