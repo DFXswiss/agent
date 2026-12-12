@@ -120,15 +120,28 @@ def encode_cursor(at: datetime, task: UUID) -> str:
     return b64u_encode(canonical({"at": micros, "id": str(task)}))
 
 
+CURSOR_MAX = 256
+"""The longest text taken as a cursor: one the hub writes is about 80 characters."""
+
+
 def decode_cursor(text: str) -> tuple[datetime, UUID]:
-    """`(created_at, id)` of a cursor; anything else is `400 request_invalid`."""
+    """`(created_at, id)` of a cursor; anything else is `400 request_invalid` at `/before`. Its shape is checked
+    before anything of it is used - an object of exactly `at` (an integer) and `id` (a text) -, so a cursor of any
+    other JSON value is refused, never a failure."""
     try:
+        if not isinstance(text, str) or len(text) > CURSOR_MAX:
+            raise ValueError("not a cursor")
         data = json.loads(b64u_decode(text))
-        at = EPOCH + timedelta(microseconds=data["at"])
-        task = UUID(data["id"])
+        if not isinstance(data, dict) or set(data) != {"at", "id"}:
+            raise ValueError("not a cursor")
+        micros, written = data["at"], data["id"]
+        if not isinstance(micros, int) or isinstance(micros, bool) or not isinstance(written, str):
+            raise ValueError("not a cursor")
+        at = EPOCH + timedelta(microseconds=micros)
+        task = UUID(written)
         if encode_cursor(at, task) != text:
             raise ValueError("not a cursor")
-    except (CryptoError, ValueError, TypeError, KeyError, OverflowError):
+    except (CryptoError, ValueError, OverflowError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
     return at, task
 

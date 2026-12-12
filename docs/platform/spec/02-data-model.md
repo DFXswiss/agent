@@ -59,7 +59,9 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: identity public keys; `id_sig` = the identity proof of a registration through the platform invitation at `id_invite_seq` (ADR-060)
 - Table: `user_settings`
   - Columns: `user_id` PK, `model_access` text CHECK in (`auto`,`subscription`,`api_key`,`platform`) default `auto`, `model_id` text NULL, `locale` text CHECK in (`de`,`en`) default `en`, `fallback_own_to_dfx` bool default false, `fallback_operator_to_platform` bool default true (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1),
-    `theme` text NOT NULL CHECK in (`system`,`light`,`dark`) default `system` (WM-04, hub migration `20261211172650_user_theme`, [ADR-906](../adr/906-work-management.md) §10: the theme of the web client, `system` follows the device; the column and its check exist in every environment, the field of `PUT /v1/me/settings` only while the feature `work_management` is on), `updated_at`
+    `theme` text NOT NULL CHECK in (`system`,`light`,`dark`) default `system` (WM-04, hub migration `20261211172650_user_theme`, [ADR-906](../adr/906-work-management.md) §10: the theme of the web client, `system` follows the device;
+    the column and its check exist in every environment, the field of `PUT /v1/me/settings` only while the feature `work_management` is on), `work_notifications` jsonb NOT NULL default `{}` CHECK a JSON object (ADR-906 §9, hub migration `20261211180947_work_watchers`: the person's preference per notification kind of work management, an object from the preference key of a kind to a boolean;
+    an absent key counts as true, so existing rows notify until the person says otherwise), `updated_at`
   - Notes: plaintext preferences
 - Table: `identity_bundle`
   - Columns: (`user_id`,`slot`) PK, `ct` bytea, `updated_at`
@@ -213,6 +215,15 @@ Size limits from `04-crypto.md` E8.
   - Columns: `id` PK (UUIDv7), `user_id`, `task_id`, `org_id`, `pinned_at`, `unpinned_at` (null while open; user, task and organization without a foreign key); unique `task_pin_open` (`user_id`,`task_id`) WHERE `unpinned_at` IS NULL, indexes `task_pin_user` (`user_id`,`org_id`,`pinned_at` DESC) WHERE `unpinned_at` IS NULL and `task_pin_task` (`task_id`);
     writer grants SELECT, INSERT, UPDATE (hub migration `0096_task_pins`, ADR-715)
   - Notes: a pin of a task by a person to the top of "Who started whom": IDs and times only, stored centrally (rule E-50) so the same order holds in every browser and the agent tool; an unpin sets `unpinned_at` and keeps the row, a new pin adds a row (the hub does not delete, E-66); only open pins count; written only by `agent_hub.sessions.starts`; exported with the org
+- Table: `task_watcher`
+  - Columns: `id` PK (UUIDv7), `task_id`, `org_id`, `user_id`, `since`, `source` CHECK in (`manual`,`creator`,`assignee`,`mention`,`rule`), `ended_at` NULL, `ended_by` NULL (task, organization and users without a foreign key, like `task_pin`); CHECK `ended_at` and `ended_by` both or neither, CHECK `ended_at` >= `since`;
+    unique `task_watcher_open` (`task_id`,`user_id`) WHERE `ended_at` IS NULL, indexes `task_watcher_list` (`task_id`,`since` DESC,`id` DESC) WHERE `ended_at` IS NULL and `task_watcher_user` (`user_id`,`task_id`); writer grants SELECT, INSERT, UPDATE (hub migration `20261211180947_work_watchers`, ADR-906 §9)
+  - Notes: who watches a task, since when and why: by choice or added by another person (`manual`), as its creator, as an assignee, as a mentioned person, by a rule's action (`rule`, ADR-906 §8) – IDs, a code and times only.
+    Ending a watch sets `ended_at` and `ended_by` and keeps the row, watching again adds a row (the hub does not delete, E-66); at most 200 open rows per task, decided under the task's row lock; a list, a count and a notification take only a watcher who reads the task at that moment (ADR-906 §12, invariant 2);
+    written only by `agent_hub.watchers.store`, and only while the feature `work_management` is on; exported with the org
+- Table: `task_mention`
+  - Columns: `id` PK (UUIDv7), `org_id`, `task_id`, `event_id`, `user_id`, `by_id`, `at` (all without a foreign key); unique `task_mention_once` (`event_id`,`user_id`), index `task_mention_task` (`task_id`); writer grants SELECT, INSERT only, so the table is append-only by its grant (hub migration `20261211180947_work_watchers`, ADR-906 §9)
+  - Notes: whom the client that stored an event of a task named as mentioned in it (`POST /v1/tasks/{task}/mentions`, 03-api.md §4.6): the hub cannot read the sealed text, so it keeps who (`user_id`) was named by whom (`by_id`) for which event, once per event and person, so a repetition notifies nobody twice; written only by `agent_hub.watchers.mentions`; exported with the org
 - Table: `session`
   - Columns: `id` PK, `task_id`, `org_id`, `wg_id`, `owner_id` (task owner), `github_identity` NULL (KOR-47), `device_id` NULL, `vm_id` NULL, `parent_session_id` NULL, `origin_operation_id` NULL, `depth` int (0 = main), `state` (§2.4.1), `state_reason` NULL, `model_access` CHECK in (`subscription`,`api_key`,`platform`) NULL, `model_id` NULL, `agent_kind` default `claude-code`,
     `agent_version` NULL, `estimate_ms` int NULL, `created_at`, `ready_at` NULL, `first_working_at` NULL, `ended_at` NULL, `context_restore` CHECK in (`restored`,`fallback`) NULL, `context_reason` NULL (closed list `contracts/common.json#/$defs/context_reason`), `interrupted_at` NULL, `interruption_ended_at` NULL, `failover_of` NULL, `redeliver_event_id` NULL, `restore_object` NULL (KOR-58),
@@ -335,6 +346,9 @@ read three tables and no other: the columns of `task` (every field but two), the
 `task_attention` (the fields `overview` and `situation`) and the links of a task in `task_link` (the list function
 `linkedTasks`, which reads `task` once more for the task it names); a saved filter is a sealed event
 (`filter.profile`, `04-crypto.md` §4.3), removed from the lists by a mark in a newer version of it.
+The list function
+`watchedBy` of WM-16a (ADR-906 §9) reads, beside those, the open rows of `task_watcher` with their task and the
+person's access to its workgroup (`wg_access`, `wg`, `org_member`); it adds no table, column or index either.
 
 Tasks the system books as completed (HOT-53, migration `0058_task_completion`): `task.completed_by` text NULL (`user`,
 `system`, `agent`) names who closed a task as completed - a person, the system after the pull requests the task opened
@@ -615,7 +629,9 @@ time of the transaction.
   - Notes: durable content-free pings; undelivered rows are returned in `GET /v1/device/state`; set delivered by the outbox audit item `ping.delivered`; the hub writes only `whiteboard.entry` rows (runner pings live in the runner's `ping` table, KOR-07)
 - Table: `notification`
   - Columns: `id` PK, `recipient_id`, `kind` CHECK in (`whiteboard.entry`,`task.idle`,`task.failed`,`task.attention`,`invite.accepted`,`rotation.required`,`agent.account_change`,`org.admitted`,`operator.request`,`device.needed`,`prompt.waiting_for_device`,`support.release`,`support.access`,`support.people`,`subscription.attention`,`task.reply` (ADR-351),`skills.failed` (ADR-433,
-    hub migration `0098_skill_sets`),`monitor.alert` (ADR-940, hub migration `20261211141501_monitor`)), `org_id` (NULL only for `agent.account_change`, `operator.request` (ADR-079) and `subscription.attention` (SUB-NEED, hub migration 0052)), `wg_id` NULL, `task_id` NULL, `ref` NULL, `created_at`, `read_at` NULL
+    hub migration `0098_skill_sets`),`monitor.alert` (ADR-940, hub migration `20261211141501_monitor`), and the kinds of work management (ADR-906 §9, hub migration `20261211180947_work_watchers`):
+    `task.assigned`,`task.status`,`task.changed`,`task.mentioned`, written since work package WM-16a, and `task.due`,`sprint.state`,`task.agent_offer`,`automation.notice`, admitted for the packages of their data, which write no row of them before they register the kind (`agent_hub/<area>/notification_kinds.py`)), `org_id` (NULL only for `agent.account_change`,
+    `operator.request` (ADR-079) and `subscription.attention` (SUB-NEED, hub migration 0052)), `wg_id` NULL, `task_id` NULL, `ref` NULL, `created_at`, `read_at` NULL
   - Notes: content-free
 - Table: `push_key`
   - Columns: `id` PK CHECK = 1, `private_key` (32 bytes), `public_key` (65 bytes), `created_at`
@@ -1047,7 +1063,8 @@ turns a delete of the previous hub code into nothing.
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
   - Tables: `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `support_access`, `task_pin` (an unpin sets `unpinned_at`, pinning again adds a row;
-    not append-only, `0096_task_pins`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`; every change of state, claim, device or counters is audited as `telegram.status` with the values it replaced; `0099_telegram_bot`), `github_hook` (`retired_at` is set by a retire or a rotation, both audited; `0100_github_webhooks`), `github_delivery` (the writer may only insert;
+    not append-only, `0096_task_pins`), `task_watcher` (ending a watch sets `ended_at` and `ended_by` once, watching again adds a row; every opened and ended watch is audited as `task.watch` / `task.unwatch`; `20261211180947_work_watchers`), `task_mention` (the writer may only insert; a repeated mention changes nothing;
+    `20261211180947_work_watchers`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`; every change of state, claim, device or counters is audited as `telegram.status` with the values it replaced; `0099_telegram_bot`), `github_hook` (`retired_at` is set by a retire or a rotation, both audited; `0100_github_webhooks`), `github_delivery` (the writer may only insert;
     `0100_github_webhooks`), `child_prompt` (`accepted_at` or `refusal` set once, `0104_child_prompts`), `child_jobs` (`ended_at` set once, a new run adds a row, `0104_child_prompts`), `ci_handover` (the state only moves forward, `started_at`, the outcome and the cancel set once, every step of a device audited;
     `0105_handed_runs`), `central_certificate` (the writer may only insert, a new certificate adds a row; `20261210111730_central_executor`), `monitor_run` (the outcome, times, counts and sealed parts set once by the report or the sweep, `woke` once; `20261211141501_monitor`), `monitor_wake` (`delivered_at`, `delivered_by` or `cancelled_at` set once, the order audited as `monitor.wake`;
     `20261211141501_monitor`), `log_query` (`outcome`, `entries`, `finished_at` set once when the query ends, every attempt audited as `loki.read`; `0106_production_logs`), `job_memory` (the writer may only read and insert, a repeated item of the same job changes nothing, no job prunes a row;

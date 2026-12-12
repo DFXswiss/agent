@@ -254,7 +254,11 @@ The hub is operated as exactly one process
   - Right: user
   - Request → Response: `{model_access,model_id,locale,fallback?:{own_to_dfx,operator_to_platform},theme?}` → settings; without `fallback` the stored fallback settings stay; `settings` (also in `GET /v1/me`) always carries `fallback` (defaults `own_to_dfx: false`, `operator_to_platform: true`; KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1).
     `theme` (`system` | `light` | `dark`; WM-04, [ADR-906](../adr/906-work-management.md) §10) is the theme the person chose for the web client, `system` – follow the device – being the value of a person who chose nothing: without it the stored theme stays, and while the feature `work_management` is on, `settings` (also in `GET /v1/me`) and the audit row `settings.put` carry it.
-    While the feature is off, `theme` in the request is `400 request_invalid` with the pointer `/theme` and no answer and no audit row carries it (ADR-906 §11, §12 invariants 10 and 11)
+    While the feature is off, `theme` in the request is `400 request_invalid` with the pointer `/theme` and no answer and no audit row carries it (ADR-906 §11, §12 invariants 10 and 11).
+    **(ADR-906 §9, WM-16a)** While the feature `work_management` is on, `settings` also carries `work_notifications`, the person's preference per notification kind of work management (§4.9): one boolean per preference key (`assigned`, `status`, `changed`, `mentioned`; a later package adds the key of its kind), true unless the person switched it off;
+    stored centrally (rule E-50, `hub.user_settings.work_notifications`).
+    The PUT takes it optionally (`work_notifications?:{<key>:bool}`, at least one key): the named keys are set, the others stay, and a request without the field keeps every preference;
+    a key the hub does not know and an empty object are `400 request_invalid` at `/work_notifications`, and while the feature is off the field is refused exactly like a field the PUT does not take (the same status, body and pointers); the audit row `settings.put` names each preference the request changed (`notify_<key>`)
 - Endpoint: `GET /v1/me/devices`
   - Right: user
   - Request → Response: → devices eligible for device requests of this user (assigned to a wg in which the user is a member), with presence, announced `features` and the purposes each `can` serve (computed by the hub:
@@ -582,6 +586,7 @@ New audit actions: `auth.method_add`,
     a client shows a task's links from them and the task's own list (`pr-links?task=`), never by filtering the links of the workgroup (contracts/changes/PR-LINKS.md).
     While the feature `work_management` is on (§4.1), the answer carries `readers`: per task of the page, in the order of `tasks`, the `task_reader` `{task_id, …}` – what the answer holds for the caller alone (ADR-906, contracts/changes/WM-01.md).
     A task row is the same for every reader and is sent as a frame, so nothing that depends on the caller stands in it; the reader object is answered only beside the rows of the caller's own answer and never in a frame.
+    Its fields, each added by the package of its data: `watching` (boolean: whether the caller watches the task; ADR-906 §9, WM-16a, contracts/changes/WM-16a.md).
     Its fields are an extension point of the hub (`agent_hub/<area>/task_reader.py:FIELDS`); until a package registers one it holds `task_id` alone.
     Absent while the feature is off
 - Endpoint: `GET /v1/tasks/{task}`
@@ -708,6 +713,31 @@ New audit actions: `auth.method_add`,
     `creator` (`{kind: user|agent, id, session}`) of a task a session captured with `person.request` is the person it acted for (the task's owner, `user`) with the asking session, else the author of the task's first `task.meta` written by a user or an agent with, for an agent, the orchestrator session it is bound to; `session` only when the caller reads its workgroup, else null;
     null without either, looked up for the listed tasks only; the sessions of the listed tasks oldest first, at most 5000, taken task by task in the list's order, so a cut (`sessions_cut`) leaves out the last tasks' sessions.
     Structure only, no content; read log `read.org.session_starts`
+- Endpoint: `PUT /v1/tasks/{task}/watch` / `DELETE /v1/tasks/{task}/watch` **(new, ADR-906 §9, WM-16a; feature `work_management`)**
+  - Right: task:read
+  - Request → Response: `{}` / – → `{task_id,watching}`: the caller watches a task it reads, or stops (`404 not_found` for a task the caller cannot read, as for an unknown one); stored on the hub (`hub.task_watcher`); a repetition changes nothing; stopping ends the watch (`ended_at`, `ended_by`, the row stays, E-66), watching again adds a row.
+    Watching is for the members of the workgroup: a caller who reads the task without being an active member with access to its workgroup (a support person, ADR-096) is `403 forbidden`.
+    A task has at most 200 open watches: one more is `413 quota_exceeded` with `detail.quota {scope: task, limit, used}`.
+    Audit `task.watch {user_id, source: manual}` / `task.unwatch {user_id}` on the task.
+    **Automatic watchers** (the same table, `source` `creator`, `assignee`, `mention`): the creator of a task, each person a task is assigned to (at its creation by `POST /v1/tasks` or by an accepted `person.request` of a session, §9, and by `PUT /v1/tasks/{task}/fields`) and each person named as mentioned watch it from that moment,
+    with the audit row `task.watch` of the act's actor (for `person.request` the asking session; the task's owner counts as its creator) – only a person who reads the task, never a person who stopped watching it themselves (watching again by choice lifts that), and beyond the bound the automatic watch is left out, so the act that caused it never fails.
+    While the feature is off no watcher row is written for anybody
+- Endpoint: `GET /v1/tasks/{task}/watchers?before&limit` **(new, ADR-906 §9, WM-16a; feature `work_management`)**
+  - Right: task:read
+  - Request → Response: → `{watchers:[{user_id,since,source}],next_before,total}`: the open watchers who read the task at that moment (ADR-906 §12, invariant 2: a watcher who lost access is neither listed nor counted, and counts again with the access), newest first (`since`, then the row's ID, both descending), `limit` 1–200 (default 50) with the cursor of the other lists;
+    `total` is the hub's count of the whole list, the same on every page; `source` one of `manual`, `creator`, `assignee`, `mention`, `rule`; read log `read.task.watchers`
+- Endpoint: `POST /v1/tasks/{task}/watchers` **(new, ADR-906 §9, WM-16a; feature `work_management`)**
+  - Right: task:write
+  - Request → Response: `{user_id}` → `{task_id,user_id,watching:true}`: another person watches the task (`source` `manual`, audit `task.watch` with the caller as actor); the person is an active member with access to the task's workgroup, else `400 request_invalid` at `/user_id`; a repetition changes nothing; the bound of 200 as above;
+    `404 not_found` for a task the caller cannot read, `403 forbidden` for a reader without `task:write`
+- Endpoint: `POST /v1/tasks/{task}/mentions` **(new, ADR-906 §9, WM-16a; feature `work_management`)**
+  - Right: task:write
+  - Request → Response: `{event_id,user_ids:[…]}` (1–20) → `{mentioned,skipped}`: the client that stored a text of the task names whom it mentions, because the hub cannot read the sealed text.
+    `event_id` is an event of this task that the caller wrote (the person of an agent author is its user, ADR-082) of the kind `prompt`, `whiteboard.entry` or `whiteboard.edit`; anything else is `400 request_invalid` at `/event_id`.
+    A named person who reads the task is stored once per event (`hub.task_mention`, audit `task.mention {event_id,user_id}`), watches the task (`source` `mention`) and is told `task.mentioned` once (§4.9) – a repetition stores and tells nothing again; a named person who does not read the task is answered in `skipped` and gets nothing.
+    Both lists are in the order of the request.
+    In the sealed text a mention is written `@[<name>](user:<user id>)`; the hub never sees it.
+    `404 not_found` for a task the caller cannot read, `403 forbidden` for a reader without `task:write`
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
@@ -822,14 +852,21 @@ The list function `linkedTasks(task[, kind])`
 (`kind` `relates`, `blocks` or `duplicates`) stands after `in` and `not_in` of `task` and answers the tasks linked to
 the named one in either direction; a task the caller cannot read is answered like one that does not exist (an empty
 list).
+The list function `watchedBy(user)` (work package WM-16a; ADR-906 §9) stands there too and answers the tasks
+of the person's open watches, a task only while the person reads its workgroup - what the watcher list of each task
+answers (§4.6); `task in watchedBy(currentUser())` is the caller's own watching.
+It selects only among the tasks of
+the request, which the caller reads, so an unknown user, a user of another organization and a member without
+watches all select nothing.
 An argument of a function is a duration, a task, a code of the function's list or a person: a user ID, or
 a function that answers a person and is given no arguments (`currentUser`), written like every function of a
 tree - `{fn, args: []}`, `args` may be left out when empty - and resolved for the reader; nothing nests deeper.
 The
 sub-select of a list function names no task of the row and is run once per request; `overview` and `situation` are
 read from the attention record of a task (`hub.task_attention`) once, whatever the number of clauses; every other
-field is a column of `hub.task`, and `linkedTasks` reads `hub.task_link` and `hub.task` - no field or function reads
-another table.
+field is a column of `hub.task`, `linkedTasks` reads `hub.task_link` and `hub.task`, and `watchedBy` reads
+`hub.task_watcher`, `hub.task` and the person's access (`hub.wg_access`, `hub.wg`, `hub.org_member`) - no field or
+function reads another table.
 A clause over a field without a value is false, also `!=` and `not_in`; `not` is the plain negation; `empty`
 asks for the missing value.
 A time compared with a calendar day is compared with that day of the reader: `=` on it,
@@ -1697,9 +1734,10 @@ A status that
 stays archived may be sent back with its stored `move_to` (the body is the whole workflow); another `move_to` is
 `400`.
 Each moved task gets one audit row `task.fields` `{status_id, from_status_id, cause}` (`cause`
-`status_archived` or `workflow_change`) with the admin of the change as its actor, and its `task` frame.
-The answer
-names no task and no number of tasks.
+`status_archived` or `workflow_change`) with the admin of the change as its actor, and its `task` frame; a move tells
+no watcher (unlike a status change through the fields route, which tells `task.status`: the notifications of work
+management below).
+The answer names no task and no number of tasks.
 A task's category never changes by configuration.
 
 **Bounds.** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization
@@ -1904,7 +1942,8 @@ kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{
 `model.switched` `{from,to,until}`, `agent.account_change` `{action,agent,target}`, `operator.request` `{reason,org}`,
 `support.release` `{change}`, `support.people` `{change,user}`, `subscription.attention` `{blocker,subscription,cause}`,
 `task.reply` `{completed,entry?}`, `skills.failed` `{setting,error}` (ADR-433), `monitor.alert` `{event}` (ADR-940), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
-`{}` without a reference; null for a `ref` of another form), and `target`, where opening it leads (`{kind,org?,wg?,
+`{}` without a reference; the kinds of work management below: `task.assigned` `{by}`, `task.status` and `task.changed`
+`{by,fields}`, `task.mentioned` `{by,event}`; null for a `ref` of another form), and `target`, where opening it leads (`{kind,org?,wg?,
 task?,level?,subscription?}`, kinds `board`, `task`, `org`, `members`, `devices`, `workgroups`, `workgroup_settings`,
 `settings`, `subscriptions` and `org_skills` (`{kind,org}`: the page "Organization skills" `/o/:org/skills`, which
 shows the active organization, so the client makes `org` the active one first, ADR-433 §6)).
@@ -1938,6 +1977,77 @@ workgroup-wide causes `device_missing`, `device_unreachable`, `no_capacity` once
 `subscription.attention` (SUB-NEED, account level, `org_id` null) to the owner of a subscription whose measuring device reports a new `blocker` in `quota.need` – only a person can go on (a check for humans, a login in the subscription's own way, a mailbox) – `ref` = `<blocker>:<subscription record ID>:<cause>`, not again while the same one is unread;
 the web client opens the subscription's login with one click.
 `rotation.required` is no longer created (KOR-34, ADR-058: owed rotations run silently in the admins' browsers); existing rows stay valid and render neutrally.
+
+Notifications of work management **(new, ADR-906 §9, work package WM-16a; feature `work_management`, §4.6)**.
+Four
+kinds tell of a task, each to people who read it; every row names its task, and its target is that task (`{kind:
+task}`).
+`ref` is `<by>:<what>`: `<by>` the person who made the change, empty when no person did (the hub itself, an
+agent's session, a rule), which `detail.by` gives as null.
+
+- Kind: `task.assigned`
+  - To: the person a task was assigned to, at its creation or by a change of its person
+  - `ref`: `<by>:`
+  - `detail`: `{by}`
+  - Preference key: `assigned`
+- Kind: `task.status`
+  - To: the watchers of the task: a field that holds a status changed (`status`, or `status_id`, the own status in the workflow of the task's topic, also within one category), the hub moved the status on a prompt (todo or completed to inProgress), or the task was closed by whomever
+  - `ref`: `<by>:<fields>`
+  - `detail`: `{by, fields}`
+  - Preference key: `status`
+- Kind: `task.changed`
+  - To: the watchers: another registered field changed (urgency, person, topic, resolution)
+  - `ref`: `<by>:<fields>`
+  - `detail`: `{by, fields}`
+  - Preference key: `changed`
+- Kind: `task.mentioned`
+  - To: a person named as mentioned in a text of the task (`POST /v1/tasks/{task}/mentions`)
+  - `ref`: `<by>:<event>`
+  - `detail`: `{by, event}`
+  - Preference key: `mentioned`
+
+`<fields>` are the names of the changed task fields of `PUT /v1/tasks/{task}/fields` – codes of the hub, at most 32,
+separated by commas, in the order of the field registry –, never a value; a close names `status`.
+Which field tells
+the watchers, and with which of the two kinds, is part of the field registry (`TaskField.notifies`, `notify_kind` of
+`agent_hub.tasks.fields`), so a package that adds a field decides it with the field.
+The rules, the same for every
+kind (`agent_hub.notifications.work`):
+
+1. never the acting person (the person of the request; a change no person made leaves nobody out);
+2. only a recipient who reads the task at that moment as an active member with access to its workgroup (ADR-906 §12,
+   invariant 2) – a watcher or assignee who does not gets nothing, and a support person is never a recipient;
+3. not a recipient who switched the kind's preference off (`work_notifications`, §4.1);
+4. `task.status` and `task.changed` not while the recipient has an unread row of the same kind about the task (a task
+   that changes often rings once until it is read);
+5. one write tells a person once: the new assignee gets `task.assigned` and not also the watchers' row, and the
+   watchers get one row per write – `task.status` when a changed field names that kind, else `task.changed`, with
+   every changed field;
+6. nobody is told twice beside the existing kinds: a person a write makes the one the task waits for
+   (`task.attention` with the reason `assigned`, ADR-351) is told by that kind alone; the owner and the assignee of a
+   task assigned to another person hear of its close by `task.reply` and get no `task.status` for it; a person a
+   whiteboard entry already reached as `whiteboard.entry` or `task.reply` is not told `task.mentioned` for a mention
+   in that entry; an edit of an entry (`whiteboard.edit`) tells a person it newly mentions once, and not one an
+   earlier event of the same entry mentioned already; a task captured with `person.request` tells its person by
+   `task.attention` alone; a write that closes a task, by whichever field, tells of the close and not of an
+   assignment or another change in the same write.
+
+A status change that is refused (`409 conflict` with `transition` or `condition`, a `400`) or changes nothing tells
+nobody.
+The moves of a status that goes or of a topic given another workflow ("A status that goes" above: the
+request's share and the job `workflows.moves`) tell no watcher: they are an administrative repoint of up to 2000 tasks per step,
+audited per task, not a status change of a person.
+
+Rows written inside a request are published after its commit (`notification` frames with the recipient's unread
+count, as every other kind); the close of a task tells its watchers after the commit of the close, whichever route,
+job or agent closed it.
+None of the four kinds is pushed to installed apps.
+A later package adds a kind of its own
+data through the same mechanism: an entry of `agent_hub/<area>/notification_kinds.py` with its preference key and the
+split of its `ref`, and a call of `agent_hub.notifications.work.notify` with the recipients its data names
+([ADR-906](../adr/906-work-management.md) §9, "Built by WM-16a").
+While the feature is off no row of these kinds is
+written; rows stored before stay listed with their `detail`.
 
 Push notifications (installable web app, extends ADR-020): after the commit, every published row of the kinds
 `task.idle`, `task.failed`, `task.attention` (categories `needs_decision` and `blocked`) and `task.reply` is also sent

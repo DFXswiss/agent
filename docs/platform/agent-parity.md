@@ -1052,6 +1052,18 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
     the time of the data and the sessions per model; pin a task to the top, stored on the hub; ADR-715)
   - Command: `session starts --org --task`, `task pin --task`, `task unpin --task`
   - State: done
+- Action: task-watchers
+  - Screen: – (agent only until the web package WM-17 builds them on the task page: watch a task and stop watching it, the list of its watchers with the hub's total, add another person as a watcher; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
+  - State: done
+- Action: task-mentions
+  - Screen: – (agent only until the web package WM-17 builds the mention picker: name to the hub whom a text of a task mentions – a prompt sent with the command, or a prompt or whiteboard entry written before –, so that the person watches the task and is notified; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Command: `task mention --task --user --text|--event`
+  - State: done
+- Action: notification-preferences
+  - Screen: – (agent only until the web package WM-17 builds the preferences page: the user's switch per notification kind of work management, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Command: `notifications settings --set`
+  - State: done
 - Action: task-import
   - Screen: – (agent only: the bulk import of a CSV or JSON file, dry run by default, idempotent on a unique field; the web client has no import, ADR-455 §7)
   - Command: `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map`
@@ -1170,7 +1182,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `DELETE /v1/me/registration`
   - Actions: register
 - Route: `PUT /v1/me/settings`
-  - Actions: settings-language, settings-appearance, settings-model, attention-model-always
+  - Actions: settings-language, settings-appearance, settings-model, attention-model-always, notification-preferences
 - Route: `GET /v1/monitoring/overview`
   - Actions: monitoring
 - Route: `GET /v1/monitoring/series`
@@ -1239,6 +1251,16 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: agents-by-person
 - Route: `GET /v1/orgs/{org}/session-starts`
   - Actions: session-starts
+- Route: `PUT /v1/tasks/{task}/watch`
+  - Actions: task-watchers
+- Route: `DELETE /v1/tasks/{task}/watch`
+  - Actions: task-watchers
+- Route: `GET /v1/tasks/{task}/watchers`
+  - Actions: task-watchers
+- Route: `POST /v1/tasks/{task}/watchers`
+  - Actions: task-watchers
+- Route: `POST /v1/tasks/{task}/mentions`
+  - Actions: task-mentions
 - Route: `PUT /v1/tasks/{task}/pin`
   - Actions: session-starts
 - Route: `DELETE /v1/tasks/{task}/pin`

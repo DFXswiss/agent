@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-watchers-post.request.json",
+  "title": "POST /v1/tasks/{task}/watchers request",
+  "description": "Body of POST /v1/tasks/{task}/watchers (ADR-906 section 9): the person who watches the task from now on - an active member with access to the task's workgroup, 400 request_invalid at /user_id otherwise.",
+  "type": "object",
+  "properties": {
+    "user_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "user_id"
+  ],
+  "additionalProperties": false
+}

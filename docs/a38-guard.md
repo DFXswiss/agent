@@ -16,6 +16,7 @@ Until the repository is also in `a38.guard_removed`, the guard's status `A38 / r
 **`DFXswiss/agent` itself is in `a38.guard_removed`** (ADR-871 section 7, phase 3): it runs neither `a38-guard.yml` nor `a38-pr-event.yml` any more, and no guard status is required there.
 The platform's own assessment is the A38 judgment of its pull requests, and a report may name the tip of the base branch or the recorded base.
 This guard posts no status there, moves no pull request between Draft and Ready and writes no comment; Draft and Ready are the author's ([pull request lifecycle](pull-request-lifecycle.md), without auto-ready), and auto-merge (ADR-695) takes the platform's `agent/approval` from its App (`check_app_id` of the approval policy) where it took the guard's status.
+Until the gate has posted `agent/approval` on that repository's pull requests into `develop` (not yet on 2026-12-12), nothing judges these rules there: the person who merges checks the review comments valid for the head and its light checks by hand, and auto-merge waits (ADR-871, phase-3 addendum).
 The composite action `.github/actions/a38-guard`, the examples and this guide stay unchanged for the repositories that still run the guard.
 
 ## Installation
