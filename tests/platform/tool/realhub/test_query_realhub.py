@@ -376,22 +376,71 @@ def test_a_filter_is_named_in_either_unicode_writing(real: RealHub) -> None:
     assert (renamed["filter_id"], renamed["name"]) == (saved["filter_id"], composed)
 
 
+def test_a_ticket_is_read_field_by_field_and_a_locked_event_locks_what_it_could_hold() -> None:
+    """`ticket_fields`: each field of a ticket from the newest event that carries a text for it; an event under a
+    key the reader lacks locks every field until a newer readable event carries a text for it; an event that does
+    not verify is passed over; a field no event could carry is absent."""
+    locked = queryplan.LOCKED
+
+    def event(task: str, **body: Any) -> dict[str, Any]:
+        return {"task": task, "body": body}
+
+    older = {"task": "a", "locked": True}
+    found = tasksearch.ticket_fields(
+        [
+            older,  # the review's case: E1 with title and description under an older key, E2 a readable title
+            event("a", title="New title"),
+            event("b", title="B", description="d", github_repo="o/r"),
+            {"task": "b", "locked": True},  # the newest one locked: the whole ticket
+            event("c", title="C", description=7, github_org=""),
+            None,
+            {"task": "d", "locked": True},
+            event("d", title="D1", description="first"),
+            {"task": "d", "locked": True},
+            event("d", description="second", nope="x"),
+            {"task": "e", "body": "no object"},
+        ]
+    )
+    assert found == {
+        "a": {"title": "New title", "description": locked, "github_repo": locked, "github_org": locked},
+        "b": dict.fromkeys(tasksearch.TICKET_KEYS, locked),
+        "c": {"title": "C", "github_org": ""},
+        "d": {"title": locked, "description": "second", "github_repo": locked, "github_org": locked},
+        "e": {},
+    }
+    assert tuple(tasksearch.TICKET_KEYS) == tickets.META_FIELDS[:2] + tickets.META_FIELDS[:1:-1]
+    assert set(tasksearch.TICKET_KEYS.values()) == set(queryplan.TICKET_FIELDS)
+
+
 def test_what_cannot_be_opened_is_locked_never_empty(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A task whose ticket cannot be opened (`tickets.meta_state` names it: its newest `task.meta` is under a key
-    the reader lacks) passes no clause over title, description, `text`, repository or GitHub organization - not
-    even `IS EMPTY` -, is ordered after every title, and its row says `meta_locked` with a null title instead of
-    looking like a task without one; its labels and custom fields are read as they are. The same for a task whose
-    labels and values cannot be opened (`fields_locked`), whose ticket is read as it is."""
+    """A field of a ticket that the reader cannot open passes no clause - not even `IS EMPTY` -, is ordered after
+    every title, and its row says `meta_locked` instead of looking like a task without that field; the labels and
+    custom fields of the task are read as they are. First the whole ticket (its newest `task.meta` is under a key
+    the reader lacks), then the case of a member granted after a key rotation: the older event with title and
+    description is locked and a newer readable one carries the title only - the title is read, the description,
+    the repository and the GitHub organization are locked, and `text` passes only what is certain. The same for a
+    task whose labels and values cannot be opened (`fields_locked`), whose ticket is read as it is."""
     ada, org, _wg, tasks = _scene(real)
     every = ["Fix the login", "Old keys", "Quarterly report", "Rotate the keys", "zeta"]
     assert sorted(_titles(_search(ada, org, "title IS NOT EMPTY"))) == every
-    read_meta = tickets.meta_state
+    read_tickets = tasksearch._opened_tickets
+    newer: list[dict[str, Any]] = []
 
     def unread(*args: Any, **kwargs: Any) -> Any:
-        found, locked = read_meta(*args, **kwargs)
-        return found, {*locked, tasks["keys"]}
+        opened = read_tickets(*args, **kwargs)
+        mine = [event for event in opened if event is not None and event["task"] == tasks["keys"]]
+        if not mine:
+            return opened  # another workgroup of the organization
+        assert all("body" in event for event in mine)
+        hidden = [
+            {key: value for key, value in event.items() if key != "body"} | {"locked": True}
+            if event is not None and event["task"] == tasks["keys"]
+            else event
+            for event in opened
+        ]
+        return [*hidden, *({**mine[-1], "body": body} for body in newer)]
 
-    monkeypatch.setattr(tickets, "meta_state", unread)
+    monkeypatch.setattr(tasksearch, "_opened_tickets", unread)
     others = [title for title in every if title != "Rotate the keys"]
     for query in (
         "title IS EMPTY",
@@ -423,7 +472,48 @@ def test_what_cannot_be_opened_is_locked_never_empty(real: RealHub, monkeypatch:
     # a query the hub evaluates whole shows the same row
     whole = _search(ada, org, "number = 1")["tasks"]
     assert [(row["title"], row["meta_locked"]) for row in whole] == [(None, True)]
-    monkeypatch.setattr(tickets, "meta_state", read_meta)
+    # the older event locked, a newer readable one with the title only: locked per field
+    newer.append({"title": "Rotate the keys"})
+    one = " AND number = 1"
+    for query in (
+        "description IS EMPTY",
+        "description IS NOT EMPTY",
+        "description ~ signing",
+        "description !~ secret",
+        'description != "x"',
+        "description NOT IN (x)",
+        "repository IS EMPTY",
+        "github_org IS EMPTY",
+        "text ~ signing",  # the description held it: unknown now
+        "text !~ secret",
+        "text != x",
+        "text NOT IN (x)",
+        "text IS EMPTY",
+        'text = "every signing key"',
+    ):
+        assert _search(ada, org, query + one)["tasks"] == [], query
+    for query in (
+        "title ~ rotate",
+        "title IS NOT EMPTY",
+        'title = "rotate the keys"',
+        "title !~ zeta",
+        "text ~ rotate",  # a match of the readable part is certain
+        'text = "rotate the keys"',
+        'text IN (x, "Rotate the keys")',
+        "text IS NOT EMPTY",
+        "NOT text !~ secret",  # the plain negation of a clause that is not passed
+        "NOT description IS EMPTY",
+    ):
+        found = _search(ada, org, query + one)["tasks"]
+        assert [(row["title"], row["meta_locked"]) for row in found] == [("Rotate the keys", True)], query
+    assert [row["title"] for row in _search(ada, org, "ORDER BY title ASC")["tasks"]] == every
+    by_text = _search(ada, org, "text ~ keys")["tasks"]
+    assert sorted(row["title"] for row in by_text) == ["Old keys", "Rotate the keys"]
+    # a later readable description ends its lock; the repository stays locked
+    newer.append({"description": "All of them"})
+    assert len(_search(ada, org, "description ~ them AND text !~ secret" + one)["tasks"]) == 1
+    assert _search(ada, org, "repository IS EMPTY" + one)["tasks"] == []
+    monkeypatch.setattr(tasksearch, "_opened_tickets", read_tickets)
     read_values = customfields.Values.of
 
     def unread_fields(self: Any, wanted: Any) -> Any:

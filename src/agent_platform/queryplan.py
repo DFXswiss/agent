@@ -17,8 +17,8 @@
    a comparison with a missing value is false, also `!=` and `NOT IN`; `NOT` is the plain negation - and, for a time
    compared with a day or a function of the reader's day, the same time zone the client sends to the hub
    (`agent_platform.querydays`; invariant 15 of ADR-906 section 12). A sealed value is read by the type of its
-   field through one step (`usable`): one that is not of that type is no value, like a missing one. A field whose
-   sealed object the reader cannot open is locked: it passes no clause, not even `IS EMPTY` (`_sealed_value`).
+   field through one step (`usable`): one that is not of that type is no value, like a missing one. A field the
+   reader cannot open is locked: it passes no clause, not even `IS EMPTY` (`_sealed_value`).
 
 The field lists are `HUB_FIELDS` - the twin of the hub's registry (`agent_hub.tasks.query`), kept equal through
 `contracts/query/fields.json` - and `CLIENT_FIELDS`, the sealed values only a client opens: `title`, `description`,
@@ -27,7 +27,7 @@ a field to tasks adds it here, to the contract file and to the hub's registry in
 
 A row the evaluator reads is `{"row": <task_row of the hub>, "sealed": {title, description, labels, repository,
 github_org, values, locked, meta_locked}}` (`locked`: the labels and the values could not be opened;
-`meta_locked`: the ticket with title, description, repository and GitHub organization could not); the shared vectors
+`meta_locked`: the keys among title, description, repository and github_org that are locked); the shared vectors
 `contracts/vectors/query/split.json` and `evaluate.json` are in the forms of this module; the web client's twin
 reads them as well (work package WM-11).
 """
@@ -662,8 +662,6 @@ def _texts_of(held: Any) -> list[str] | None:
 
 
 def _an_integer(held: Any) -> int | None:
-    if type(held) is float and held.is_integer():
-        held = int(held)  # `5.0` and `5` are one number of JSON, and one number in a browser
     return held if type(held) is int and abs(held) <= NUMBER_MAX else None
 
 
@@ -693,9 +691,9 @@ TYPED: Mapping[str, Callable[[Any], Any]] = {
 """What a sealed value is by the type of its field - the kind of a sealed field of `CLIENT_FIELDS`, or the type of a
 custom field; the custom type `text` is the kind `TEXT`. A text (a title, a description, a repository, a text field,
 the option of a single choice): a text of at least one character. A set (labels, a multiple choice): a list, of which
-the texts of at least one character count and everything else is left out. An integer: a number without a fraction
-of at most 2^53 - 1 in either direction, never a boolean. A date: a calendar day `YYYY-MM-DD` of the years 0001 to
-9999. A boolean: true or false."""
+the texts of at least one character count and everything else is left out. An integer: an integer of at most
+2^53 - 1 in either direction, never a boolean and never a number the JSON reader took as one with a fraction. A
+date: a calendar day `YYYY-MM-DD` of the years 0001 to 9999. A boolean: true or false."""
 
 
 def usable(kind: str, held: Any) -> Any:
@@ -769,29 +767,50 @@ class _Locked:
 
 
 LOCKED = _Locked()
-"""What a task holds of a sealed field whose sealed object the reader cannot open: unknown - neither a value nor
-no value (ADR-455: shown as locked, never as empty)."""
-LOCKS: Mapping[str, str] = {TEXT: "meta_locked", LABELS: "locked", CUSTOM: "locked"}
-"""The key of `sealed` that says that the sealed object of a field could not be opened, by the kind of the field:
-the ticket (`task.meta`: title, description - and so `text` -, repository, GitHub organization) and the fields of
-the task (`task.fields`: the labels and the custom field values)."""
+"""What a task holds of a sealed field that the reader cannot open: unknown - neither a value nor no value
+(ADR-455: shown as locked, never as empty)."""
+TICKET_FIELDS = ("title", "description", "repository", "github_org")
+"""The keys of `sealed` that the ticket of a task holds (`task.meta`); each is locked on its own
+(`sealed.meta_locked` lists the locked ones), while the labels and the custom field values of a task (`task.fields`)
+are locked together (`sealed.locked`)."""
+
+
+@dataclass(frozen=True)
+class Partly:
+    """What a task holds of the field `text` when one of title and description is a text and the other is locked:
+    the readable texts. Only what is certain passes: a match of a readable text."""
+
+    texts: tuple[str, ...]
+
+
+def _ticket_field(key: str, sealed: Mapping[str, Any]) -> Any:
+    """One field of the ticket: `LOCKED` when `sealed.meta_locked` names it, else its text or None."""
+    locked = sealed.get("meta_locked")
+    return LOCKED if isinstance(locked, list) and key in locked else usable(TEXT, sealed.get(key))
 
 
 def _sealed_value(written: Any, sealed: Mapping[str, Any]) -> Any:
     """What a task holds of a sealed field - the one place every clause and every order reads it, with three
-    answers: `LOCKED` when the sealed object that holds the field could not be opened (`LOCKS`), else the value as
-    the type of the field reads it (`usable`), None for no value. The field `text` holds the title and the
-    description: those of the two that are a text, None when neither is."""
-    if sealed.get(LOCKS[CUSTOM if isinstance(written, dict) else FIELDS[written].kind]):
-        return LOCKED
-    if isinstance(written, dict):
+    answers: `LOCKED` when the reader could not open what holds the field (a label or a custom field: the fields of
+    the task, `sealed.locked`; a field of the ticket: that field, `sealed.meta_locked`), else the value as the type
+    of the field reads it (`usable`), None for no value. The field `text` holds the title and the description:
+    those of the two that are a text, None when neither is; `LOCKED` when one is locked and the other no text, and
+    `Partly` when one is locked and the other a text."""
+    if isinstance(written, dict) or FIELDS[written].kind == LABELS:
+        if sealed.get("locked"):
+            return LOCKED
+        if not isinstance(written, dict):
+            return usable(LABELS, sealed.get("labels"))
         values = sealed.get("values")
         return usable(_kind(written), values.get(written["cf"]) if isinstance(values, dict) else None)
-    entry = FIELDS[written]
-    if entry.row == "text":
-        both = [usable(TEXT, sealed.get(key)) for key in ("title", "description")]
-        return [text for text in both if text is not None] or None
-    return usable(entry.kind, sealed.get(str(entry.row)))
+    key = str(FIELDS[written].row)
+    if key != "text":
+        return _ticket_field(key, sealed)
+    both = [_ticket_field(part, sealed) for part in ("title", "description")]
+    texts = tuple(part for part in both if isinstance(part, str))
+    if any(part is LOCKED for part in both):
+        return Partly(texts) if texts else LOCKED
+    return list(texts) or None
 
 
 def _sealed_matches(kind: str, held: Any, leaf: Mapping[str, Any], reader: Reader) -> bool:
@@ -813,11 +832,17 @@ def _sealed_matches(kind: str, held: Any, leaf: Mapping[str, Any], reader: Reade
 def _client_matches(leaf: Mapping[str, Any], sealed: Mapping[str, Any], reader: Reader) -> bool:
     """A clause over a sealed field. Every operator reads the field through `_sealed_value`: a locked one passes no
     clause, not even the question for an empty value - what it holds is unknown -, and no operator can read a value
-    that is not of the field's type."""
+    that is not of the field's type. Of `text` with one part locked (`Partly`) only what is certain passes: `~`,
+    `=` and `IN` when a readable part matches, and `IS NOT EMPTY`; `!~`, `!=`, `NOT IN` and `IS EMPTY` would need
+    the locked part and are not passed."""
     written, op = leaf["field"], str(leaf["op"])
     held = _sealed_value(written, sealed)
     if held is LOCKED:
         return False
+    if isinstance(held, Partly):
+        if op in (LIKE, EQ, IN):
+            return _sealed_matches(TEXT, list(held.texts), leaf, reader)
+        return op == NOT_EMPTY
     if op in (EMPTY, NOT_EMPTY):
         return (held is None) == (op == EMPTY)
     return held is not None and _sealed_matches(_kind(written), held, leaf, reader)

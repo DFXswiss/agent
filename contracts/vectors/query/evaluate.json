@@ -1,5 +1,5 @@
 {
-  "description": "Shared vectors of evaluating a query (ADR-906 section 6). `rows` are task rows as the hub answers them, reduced to what the query fields read, each with the sealed values a client opened (`sealed`); `scene` is how the hub's tests create exactly these rows (the fields written through the hub, the times set in the table with `micros`, the microseconds a stored time has beyond the millisecond of its row: created, last activity, closed). A time of a row has the millisecond resolution of the API, and an instant in a condition is its millisecond; two rows are created inside one millisecond, so an order by time is decided by the task ID there. A case is a query text, the time zone of the request and its resolved condition; `matches` are the indexes of the rows it selects for the reader (`reader.user` at `reader.now`). `hub` true: the condition is a hub part, and the hub must select the same rows from its tables; `client` true: a client must select them from `rows` (false for a list function, which only the hub evaluates). `orders` are orders with the row indexes in that order; `hub` true: the hub's list is in that order. The workgroup and the two people are placeholders the hub's tests replace. `clauses` hold one clause each - every pair of a field and an operator the field lists allow (`contracts/query/fields.json`; a custom field by its type) - with its resolved condition and `items`: single rows (`row`, the hub's task row, and `sealed`, each reduced to what the clause reads; a part left out is empty) for the reader in UTC, each with `held`, what the item holds of the field, and `match`, whether it passes the clause. `held` names the rule of the answer: `matching` and `other` hold a value of the field's type for which the comparison holds or does not; `value` holds one, for `empty` and `not_empty`; `missing` holds none; `wrong_type` holds a sealed value that is not of the type of its field, which is no value - every comparison false, also `!=`, `not_in` and `!~`, `empty` true, `not_empty` false; of a set (labels, a multiple choice) the elements that are no text are left out and the rest counts, so such an item is `matching`, `other` or `value`; `locked` is a task whose sealed object of the field could not be opened - `sealed.meta_locked` for the ticket (title, description and so `text`, repository, GitHub organization), `sealed.locked` for the labels and the custom field values -, which passes no clause over a field of that object, not even `empty`, while a field of the other object is read as it is; `unknown_code` holds a code the client does not know (a newer hub), which passes no comparison, also not `!=` and `not_in`, and counts as a value. A `wrong_type` item of a hub field has no `match` but `problem`, the field a client names when it refuses the row unread (the agent tool: `response_invalid`). Only the clients evaluate the clauses: the hub stores no such rows. Hand-maintained data, consumed by the hub's tests, the agent tool (agent_platform.queryplan) and, with work package WM-11, the web client.",
+  "description": "Shared vectors of evaluating a query (ADR-906 section 6). `rows` are task rows as the hub answers them, reduced to what the query fields read, each with the sealed values a client opened (`sealed`); `scene` is how the hub's tests create exactly these rows (the fields written through the hub, the times set in the table with `micros`, the microseconds a stored time has beyond the millisecond of its row: created, last activity, closed). A time of a row has the millisecond resolution of the API, and an instant in a condition is its millisecond; two rows are created inside one millisecond, so an order by time is decided by the task ID there. A case is a query text, the time zone of the request and its resolved condition; `matches` are the indexes of the rows it selects for the reader (`reader.user` at `reader.now`). `hub` true: the condition is a hub part, and the hub must select the same rows from its tables; `client` true: a client must select them from `rows` (false for a list function, which only the hub evaluates). `orders` are orders with the row indexes in that order; `hub` true: the hub's list is in that order. The workgroup and the two people are placeholders the hub's tests replace. `clauses` hold one clause each - every pair of a field and an operator the field lists allow (`contracts/query/fields.json`; a custom field by its type) - with its resolved condition and `items`: single rows (`row`, the hub's task row, and `sealed`, each reduced to what the clause reads; a part left out is empty) for the reader in UTC, each with `held`, what the item holds of the field, and `match`, whether it passes the clause. `held` names the rule of the answer: `matching` and `other` hold a value of the field's type for which the comparison holds or does not; `value` holds one, for `empty` and `not_empty`; `missing` holds none; `wrong_type` holds a sealed value that is not of the type of its field, which is no value - every comparison false, also `!=`, `not_in` and `!~`, `empty` true, `not_empty` false; of a set (labels, a multiple choice) the elements that are no text are left out and the rest counts, so such an item is `matching`, `other` or `value`; `locked` is a task that holds the field in what the reader could not open - `sealed.locked` true for the labels and the custom field values together, `sealed.meta_locked` naming the key for a field of the ticket (title, description, repository, github_org; each on its own: a locked older event with a readable newer one locks only the fields the newer one does not carry) -, which passes no clause over that field, not even `empty`; `beside_locked` holds a matching value of the field while other fields of the task are locked, and is read as it is; of `text`, the title and the description, `locked` is both parts locked or one locked and the other no text, and with one part locked and the other a text only what is certain passes: `part_locked_hit` (the readable text is found: `~`, `=`, `in` true, `!~`, `!=`, `not_in` false) and `part_locked_miss` (it is not found: every comparison false, the locked part could hold it), `empty` false and `not_empty` true for both; `unknown_code` holds a code the client does not know (a newer hub), which passes no comparison, also not `!=` and `not_in`, and counts as a value. A `wrong_type` item of a hub field has no `match` but `problem`, the field a client names when it refuses the row unread (the agent tool: `response_invalid`). Only the clients evaluate the clauses: the hub stores no such rows. Hand-maintained data, consumed by the hub's tests, the agent tool (agent_platform.queryplan) and, with work package WM-11, the web client.",
   "reader": {
     "user": "0193a000-0000-7000-8000-0000000000b1",
     "now": "2026-11-21T12:00:00.123Z"
@@ -12754,12 +12754,26 @@
           "held": "locked",
           "sealed": {
             "title": "Fix Login bug",
-            "meta_locked": true
+            "meta_locked": [
+              "title"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "title": "Fix Login bug",
+            "meta_locked": [
+              "description",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "title": "Fix Login bug",
             "locked": true
@@ -12855,12 +12869,26 @@
           "held": "locked",
           "sealed": {
             "title": "Quarterly report",
-            "meta_locked": true
+            "meta_locked": [
+              "title"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "title": "Quarterly report",
+            "meta_locked": [
+              "description",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "title": "Quarterly report",
             "locked": true
@@ -12963,12 +12991,26 @@
           "held": "locked",
           "sealed": {
             "title": "Old Task",
-            "meta_locked": true
+            "meta_locked": [
+              "title"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "title": "Old Task",
+            "meta_locked": [
+              "description",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "title": "Old Task",
             "locked": true
@@ -13064,12 +13106,26 @@
           "held": "locked",
           "sealed": {
             "title": "Old tasks",
-            "meta_locked": true
+            "meta_locked": [
+              "title"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "title": "Old tasks",
+            "meta_locked": [
+              "description",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "title": "Old tasks",
             "locked": true
@@ -13175,12 +13231,26 @@
           "held": "locked",
           "sealed": {
             "title": "ZETA",
-            "meta_locked": true
+            "meta_locked": [
+              "title"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "title": "ZETA",
+            "meta_locked": [
+              "description",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "title": "ZETA",
             "locked": true
@@ -13279,12 +13349,26 @@
           "held": "locked",
           "sealed": {
             "title": "eta",
-            "meta_locked": true
+            "meta_locked": [
+              "title"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "title": "eta",
+            "meta_locked": [
+              "description",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "title": "eta",
             "locked": true
@@ -13372,12 +13456,26 @@
           "held": "locked",
           "sealed": {
             "title": "Old task",
-            "meta_locked": true
+            "meta_locked": [
+              "title"
+            ]
           },
           "match": false
         },
         {
-          "held": "value",
+          "held": "beside_locked",
+          "sealed": {
+            "title": "Old task",
+            "meta_locked": [
+              "description",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "title": "Old task",
             "locked": true
@@ -13465,12 +13563,26 @@
           "held": "locked",
           "sealed": {
             "title": "Old task",
-            "meta_locked": true
+            "meta_locked": [
+              "title"
+            ]
           },
           "match": false
         },
         {
-          "held": "value",
+          "held": "beside_locked",
+          "sealed": {
+            "title": "Old task",
+            "meta_locked": [
+              "description",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "title": "Old task",
             "locked": true
@@ -13573,12 +13685,26 @@
           "held": "locked",
           "sealed": {
             "description": "Fix Login bug",
-            "meta_locked": true
+            "meta_locked": [
+              "description"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "description": "Fix Login bug",
+            "meta_locked": [
+              "title",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "description": "Fix Login bug",
             "locked": true
@@ -13674,12 +13800,26 @@
           "held": "locked",
           "sealed": {
             "description": "Quarterly report",
-            "meta_locked": true
+            "meta_locked": [
+              "description"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "description": "Quarterly report",
+            "meta_locked": [
+              "title",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "description": "Quarterly report",
             "locked": true
@@ -13782,12 +13922,26 @@
           "held": "locked",
           "sealed": {
             "description": "Old Task",
-            "meta_locked": true
+            "meta_locked": [
+              "description"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "description": "Old Task",
+            "meta_locked": [
+              "title",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "description": "Old Task",
             "locked": true
@@ -13883,12 +14037,26 @@
           "held": "locked",
           "sealed": {
             "description": "Old tasks",
-            "meta_locked": true
+            "meta_locked": [
+              "description"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "description": "Old tasks",
+            "meta_locked": [
+              "title",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "description": "Old tasks",
             "locked": true
@@ -13994,12 +14162,26 @@
           "held": "locked",
           "sealed": {
             "description": "ZETA",
-            "meta_locked": true
+            "meta_locked": [
+              "description"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "description": "ZETA",
+            "meta_locked": [
+              "title",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "description": "ZETA",
             "locked": true
@@ -14098,12 +14280,26 @@
           "held": "locked",
           "sealed": {
             "description": "eta",
-            "meta_locked": true
+            "meta_locked": [
+              "description"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "description": "eta",
+            "meta_locked": [
+              "title",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "description": "eta",
             "locked": true
@@ -14191,12 +14387,26 @@
           "held": "locked",
           "sealed": {
             "description": "Old task",
-            "meta_locked": true
+            "meta_locked": [
+              "description"
+            ]
           },
           "match": false
         },
         {
-          "held": "value",
+          "held": "beside_locked",
+          "sealed": {
+            "description": "Old task",
+            "meta_locked": [
+              "title",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "description": "Old task",
             "locked": true
@@ -14284,12 +14494,26 @@
           "held": "locked",
           "sealed": {
             "description": "Old task",
-            "meta_locked": true
+            "meta_locked": [
+              "description"
+            ]
           },
           "match": false
         },
         {
-          "held": "value",
+          "held": "beside_locked",
+          "sealed": {
+            "description": "Old task",
+            "meta_locked": [
+              "title",
+              "repository",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "description": "Old task",
             "locked": true
@@ -14392,12 +14616,26 @@
           "held": "locked",
           "sealed": {
             "repository": "Fix Login bug",
-            "meta_locked": true
+            "meta_locked": [
+              "repository"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "repository": "Fix Login bug",
+            "meta_locked": [
+              "title",
+              "description",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "repository": "Fix Login bug",
             "locked": true
@@ -14493,12 +14731,26 @@
           "held": "locked",
           "sealed": {
             "repository": "Quarterly report",
-            "meta_locked": true
+            "meta_locked": [
+              "repository"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "repository": "Quarterly report",
+            "meta_locked": [
+              "title",
+              "description",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "repository": "Quarterly report",
             "locked": true
@@ -14601,12 +14853,26 @@
           "held": "locked",
           "sealed": {
             "repository": "Old Task",
-            "meta_locked": true
+            "meta_locked": [
+              "repository"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "repository": "Old Task",
+            "meta_locked": [
+              "title",
+              "description",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "repository": "Old Task",
             "locked": true
@@ -14702,12 +14968,26 @@
           "held": "locked",
           "sealed": {
             "repository": "Old tasks",
-            "meta_locked": true
+            "meta_locked": [
+              "repository"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "repository": "Old tasks",
+            "meta_locked": [
+              "title",
+              "description",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "repository": "Old tasks",
             "locked": true
@@ -14813,12 +15093,26 @@
           "held": "locked",
           "sealed": {
             "repository": "ZETA",
-            "meta_locked": true
+            "meta_locked": [
+              "repository"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "repository": "ZETA",
+            "meta_locked": [
+              "title",
+              "description",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "repository": "ZETA",
             "locked": true
@@ -14917,12 +15211,26 @@
           "held": "locked",
           "sealed": {
             "repository": "eta",
-            "meta_locked": true
+            "meta_locked": [
+              "repository"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "repository": "eta",
+            "meta_locked": [
+              "title",
+              "description",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "repository": "eta",
             "locked": true
@@ -15010,12 +15318,26 @@
           "held": "locked",
           "sealed": {
             "repository": "Old task",
-            "meta_locked": true
+            "meta_locked": [
+              "repository"
+            ]
           },
           "match": false
         },
         {
-          "held": "value",
+          "held": "beside_locked",
+          "sealed": {
+            "repository": "Old task",
+            "meta_locked": [
+              "title",
+              "description",
+              "github_org"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "repository": "Old task",
             "locked": true
@@ -15103,12 +15425,26 @@
           "held": "locked",
           "sealed": {
             "repository": "Old task",
-            "meta_locked": true
+            "meta_locked": [
+              "repository"
+            ]
           },
           "match": false
         },
         {
-          "held": "value",
+          "held": "beside_locked",
+          "sealed": {
+            "repository": "Old task",
+            "meta_locked": [
+              "title",
+              "description",
+              "github_org"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "repository": "Old task",
             "locked": true
@@ -15211,12 +15547,26 @@
           "held": "locked",
           "sealed": {
             "github_org": "Fix Login bug",
-            "meta_locked": true
+            "meta_locked": [
+              "github_org"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "github_org": "Fix Login bug",
+            "meta_locked": [
+              "title",
+              "description",
+              "repository"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "github_org": "Fix Login bug",
             "locked": true
@@ -15312,12 +15662,26 @@
           "held": "locked",
           "sealed": {
             "github_org": "Quarterly report",
-            "meta_locked": true
+            "meta_locked": [
+              "github_org"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "github_org": "Quarterly report",
+            "meta_locked": [
+              "title",
+              "description",
+              "repository"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "github_org": "Quarterly report",
             "locked": true
@@ -15420,12 +15784,26 @@
           "held": "locked",
           "sealed": {
             "github_org": "Old Task",
-            "meta_locked": true
+            "meta_locked": [
+              "github_org"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "github_org": "Old Task",
+            "meta_locked": [
+              "title",
+              "description",
+              "repository"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "github_org": "Old Task",
             "locked": true
@@ -15521,12 +15899,26 @@
           "held": "locked",
           "sealed": {
             "github_org": "Old tasks",
-            "meta_locked": true
+            "meta_locked": [
+              "github_org"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "github_org": "Old tasks",
+            "meta_locked": [
+              "title",
+              "description",
+              "repository"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "github_org": "Old tasks",
             "locked": true
@@ -15632,12 +16024,26 @@
           "held": "locked",
           "sealed": {
             "github_org": "ZETA",
-            "meta_locked": true
+            "meta_locked": [
+              "github_org"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "github_org": "ZETA",
+            "meta_locked": [
+              "title",
+              "description",
+              "repository"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "github_org": "ZETA",
             "locked": true
@@ -15736,12 +16142,26 @@
           "held": "locked",
           "sealed": {
             "github_org": "eta",
-            "meta_locked": true
+            "meta_locked": [
+              "github_org"
+            ]
           },
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
+          "sealed": {
+            "github_org": "eta",
+            "meta_locked": [
+              "title",
+              "description",
+              "repository"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "github_org": "eta",
             "locked": true
@@ -15829,12 +16249,26 @@
           "held": "locked",
           "sealed": {
             "github_org": "Old task",
-            "meta_locked": true
+            "meta_locked": [
+              "github_org"
+            ]
           },
           "match": false
         },
         {
-          "held": "value",
+          "held": "beside_locked",
+          "sealed": {
+            "github_org": "Old task",
+            "meta_locked": [
+              "title",
+              "description",
+              "repository"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "github_org": "Old task",
             "locked": true
@@ -15922,12 +16356,26 @@
           "held": "locked",
           "sealed": {
             "github_org": "Old task",
-            "meta_locked": true
+            "meta_locked": [
+              "github_org"
+            ]
           },
           "match": false
         },
         {
-          "held": "value",
+          "held": "beside_locked",
+          "sealed": {
+            "github_org": "Old task",
+            "meta_locked": [
+              "title",
+              "description",
+              "repository"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "beside_locked",
           "sealed": {
             "github_org": "Old task",
             "locked": true
@@ -16062,12 +16510,17 @@
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
           "sealed": {
             "values": {
               "0193a000-0000-7000-8000-0000000000e3": "Fix Login bug"
             },
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description",
+              "repository",
+              "github_org"
+            ]
           },
           "match": true
         }
@@ -16190,12 +16643,17 @@
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
           "sealed": {
             "values": {
               "0193a000-0000-7000-8000-0000000000e3": "Quarterly report"
             },
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description",
+              "repository",
+              "github_org"
+            ]
           },
           "match": true
         }
@@ -16327,12 +16785,17 @@
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
           "sealed": {
             "values": {
               "0193a000-0000-7000-8000-0000000000e3": "Old Task"
             },
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description",
+              "repository",
+              "github_org"
+            ]
           },
           "match": true
         }
@@ -16455,12 +16918,17 @@
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
           "sealed": {
             "values": {
               "0193a000-0000-7000-8000-0000000000e3": "Old tasks"
             },
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description",
+              "repository",
+              "github_org"
+            ]
           },
           "match": true
         }
@@ -16595,12 +17063,17 @@
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
           "sealed": {
             "values": {
               "0193a000-0000-7000-8000-0000000000e3": "ZETA"
             },
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description",
+              "repository",
+              "github_org"
+            ]
           },
           "match": true
         }
@@ -16726,12 +17199,17 @@
           "match": false
         },
         {
-          "held": "matching",
+          "held": "beside_locked",
           "sealed": {
             "values": {
               "0193a000-0000-7000-8000-0000000000e3": "eta"
             },
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description",
+              "repository",
+              "github_org"
+            ]
           },
           "match": true
         }
@@ -16844,12 +17322,17 @@
           "match": false
         },
         {
-          "held": "value",
+          "held": "beside_locked",
           "sealed": {
             "values": {
               "0193a000-0000-7000-8000-0000000000e3": "Old task"
             },
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description",
+              "repository",
+              "github_org"
+            ]
           },
           "match": false
         }
@@ -16962,12 +17445,17 @@
           "match": false
         },
         {
-          "held": "value",
+          "held": "beside_locked",
           "sealed": {
             "values": {
               "0193a000-0000-7000-8000-0000000000e3": "Old task"
             },
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description",
+              "repository",
+              "github_org"
+            ]
           },
           "match": true
         }
@@ -17138,7 +17626,111 @@
           "sealed": {
             "title": "Fix Login bug",
             "description": "Fix Login bug",
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": null,
+            "description": "Fix Login bug",
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Fix Login bug",
+            "description": null,
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": 7,
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "Fix Login bug",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": null,
+            "description": "Fix Login bug",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "Fix Login bug",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Quarterly report",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": null,
+            "description": "Quarterly report",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Quarterly report",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
           },
           "match": false
         }
@@ -17291,7 +17883,111 @@
           "sealed": {
             "title": "Quarterly report",
             "description": "Quarterly report",
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": null,
+            "description": "Quarterly report",
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Quarterly report",
+            "description": null,
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": 7,
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "Fix Login bug",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": null,
+            "description": "Fix Login bug",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "Fix Login bug",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Quarterly report",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": null,
+            "description": "Quarterly report",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Quarterly report",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
           },
           "match": false
         }
@@ -17462,7 +18158,111 @@
           "sealed": {
             "title": "Old Task",
             "description": "Old Task",
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": null,
+            "description": "Old Task",
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old Task",
+            "description": null,
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": 7,
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "Old Task",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": null,
+            "description": "Old Task",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "Old Task",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Old tasks",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": null,
+            "description": "Old tasks",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Old tasks",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
           },
           "match": false
         }
@@ -17615,7 +18415,111 @@
           "sealed": {
             "title": "Old tasks",
             "description": "Old tasks",
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": null,
+            "description": "Old tasks",
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old tasks",
+            "description": null,
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": 7,
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "Old Task",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": null,
+            "description": "Old Task",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "Old Task",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Old tasks",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": null,
+            "description": "Old tasks",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Old tasks",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
           },
           "match": false
         }
@@ -17789,7 +18693,111 @@
           "sealed": {
             "title": "ZETA",
             "description": "ZETA",
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": null,
+            "description": "ZETA",
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "ZETA",
+            "description": null,
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": 7,
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "ZETA",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": null,
+            "description": "ZETA",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "ZETA",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "eta",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": null,
+            "description": "eta",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "eta",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
           },
           "match": false
         }
@@ -17945,7 +18953,111 @@
           "sealed": {
             "title": "eta",
             "description": "eta",
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": null,
+            "description": "eta",
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "eta",
+            "description": null,
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": 7,
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "ZETA",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": null,
+            "description": "ZETA",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_hit",
+          "sealed": {
+            "title": "ZETA",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "eta",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": null,
+            "description": "eta",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "eta",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
           },
           "match": false
         }
@@ -18047,7 +19159,77 @@
           "sealed": {
             "title": "Old task",
             "description": "Old task",
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": null,
+            "description": "Old task",
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old task",
+            "description": null,
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": 7,
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Old task",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": null,
+            "description": "Old task",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Old task",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
           },
           "match": false
         }
@@ -18149,9 +19331,79 @@
           "sealed": {
             "title": "Old task",
             "description": "Old task",
-            "meta_locked": true
+            "meta_locked": [
+              "title",
+              "description"
+            ]
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": null,
+            "description": "Old task",
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old task",
+            "description": null,
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": 7,
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": false
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Old task",
+            "description": null,
+            "meta_locked": [
+              "description"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": null,
+            "description": "Old task",
+            "meta_locked": [
+              "title"
+            ]
+          },
+          "match": true
+        },
+        {
+          "held": "part_locked_miss",
+          "sealed": {
+            "title": "Old task",
+            "description": "zz",
+            "meta_locked": [
+              "description",
+              "repository"
+            ]
+          },
+          "match": true
         }
       ]
     },
@@ -20103,15 +21355,6 @@
           "sealed": {
             "values": {
               "0193a000-0000-7000-8000-0000000000e1": 5
-            }
-          },
-          "match": true
-        },
-        {
-          "held": "matching",
-          "sealed": {
-            "values": {
-              "0193a000-0000-7000-8000-0000000000e1": 5.0
             }
           },
           "match": true

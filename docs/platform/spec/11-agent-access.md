@@ -516,16 +516,20 @@ task row of the hub whose value is of another kind than its field ends the searc
 the part the tool evaluates it passes no comparison of its field - also `!=` and `NOT IN`, which the newer hub
 passes for the same task in a hub part -, counts as a value for `IS EMPTY` and is ordered last. A sealed value is
 read by the type of its field (`agent_platform.queryplan.usable`; ADR-906 §6): a text is a text of at least one
-character, a set (labels, a multiple choice) a list of which the texts count, an integer a number without a
-fraction within ±(2^53 − 1), a date a calendar day, a boolean true or false. One that is not of the type of its
+character, a set (labels, a multiple choice) a list of which the texts count, an integer an integer within
+±(2^53 − 1), a date a calendar day, a boolean true or false. One that is not of the type of its
 field is no value, like a missing one: every comparison with it is false, also `!=`, `NOT IN` and `!~`,
-`IS EMPTY` is true and `IS NOT EMPTY` false, and an order puts the task last. A sealed object the reader
-cannot open is locked, never empty (ADR-906 §6): the ticket (`task.meta`: title, description, `text`, repository,
-GitHub organization) when its newest verified event is under a key the reader does not hold (`tickets.meta_state`),
-the labels and custom field values (`task.fields`) when the newest one is under such a key or does not fit the
-contract. A locked field passes no clause, not even `IS EMPTY`, and is ordered last with the tasks without a value;
-a lock hides the fields of its own object only. A row of the answer carries `meta_locked` and `fields_locked`: a
-task with `meta_locked: true` has `title: null` because the title is unknown, not because it has none. Saved filters are
+`IS EMPTY` is true and `IS NOT EMPTY` false, and an order puts the task last. What the reader cannot open is locked,
+never empty (ADR-906 §6). The labels and custom field values (`task.fields`, one full set that the newest event
+replaces whole) are locked together when the newest one is under a key the reader does not hold or does not fit the
+contract. The ticket (`task.meta`) is built field by field, so title, description, repository and GitHub
+organization are locked each on its own: when an event the reader cannot open is newer than the newest readable
+event that carries a text for the field (`agent_platform.tasksearch.ticket_fields`). A locked field passes no
+clause, not even `IS EMPTY`, and is ordered last with the tasks without a value; `NOT` is the plain negation also
+over a locked field (`NOT title IS EMPTY` selects a task whose title is locked). Of `text` with one of title and
+description locked only what is certain passes: `~`, `=`, `IN` when the readable part matches, and `IS NOT EMPTY`.
+A row of the answer carries `meta_locked` (a field of the ticket is locked: a null `title` is then unknown or
+missing) and `fields_locked`. Saved filters are
 `task filter save|list|rename|share|delete` (`agent_platform.tasksearch`): sealed `filter.profile` events of the
 organization, owned by their author, private or shared, removed from the lists by a mark in a newer version; a
 name names the user's own filter before a shared one of another member, and a name of several shared ones only

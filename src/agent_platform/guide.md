@@ -521,10 +521,12 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 #   inside a function; now is taken once per search here, and by the hub at each of its requests
 # a sealed value that is not of the type of its field (a number where a text stands, a text that names no day) is
 #   no value, like a missing one: every comparison with it is false, also != , NOT IN and !~ ; IS EMPTY finds it.
-#   What you cannot open is locked, never empty: a task whose ticket (title, description, text, repository,
-#   github_org) or whose labels and custom fields are sealed under a key you do not hold passes no clause over
-#   those fields, not even IS EMPTY. Its row says meta_locked: true (title is then null: unknown, not empty) or
-#   fields_locked: true (labels then [])
+#   What you cannot open is locked, never empty: a field of a ticket (title, description, repository, github_org)
+#   whose newest text may lie in an event sealed under a key you do not hold, and the labels and custom fields of
+#   such a task, pass no clause, not even IS EMPTY; NOT is the plain negation also there (NOT title IS EMPTY
+#   selects a locked title). text with one of title and description locked passes ~ = IN only on a match of the
+#   readable part. A row says meta_locked: true (a field of the ticket is locked; a null title is then unknown or
+#   missing) or fields_locked: true (labels then [])
 # plan: what went to the hub (hub: IDs, codes, numbers and days, never a name or the text) and whether a part was evaluated
 #   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
 #   those scanned (source scan, with scanned and complete - never a figure of the hub)

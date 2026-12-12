@@ -47,6 +47,7 @@ from agent_platform.eventio import open_item, rows_of, seal, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.queryplan import folded
+from agent_platform.reader import scope_events
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ORG, WG
 
@@ -145,42 +146,75 @@ def _wg_rows(
     return rows
 
 
+TICKET_KEYS = {"title": "title", "description": "description", "github_repo": "repository", "github_org": "github_org"}
+"""The fields of a ticket (`tickets.META_FIELDS`) and the keys the evaluator reads them by."""
+
+
+def ticket_fields(events: Iterable[Mapping[str, Any] | None]) -> dict[str, dict[str, Any]]:
+    """Task ID -> per field of its ticket the text or `queryplan.LOCKED`, from opened `task.meta` events in scope
+    order - the reading of a query, which must not take an unknown field for an empty one. A ticket is built field
+    by field: each field from the newest event that carries a text for it (`tickets.newest_meta`). An event sealed
+    under a key this user does not hold could carry any field, so from it on every field is locked until a newer
+    readable event carries a text for it; a field no event of the task could carry is absent (no value). An event
+    that does not verify (None) is no event of the task."""
+    found: dict[str, dict[str, Any]] = {}
+    for opened in events:
+        if opened is None:
+            continue
+        held = found.setdefault(str(opened["task"]), {})
+        if opened.get("locked") is True:
+            held.update(dict.fromkeys(TICKET_KEYS, queryplan.LOCKED))
+            continue
+        body = opened.get("body")
+        carried = body if isinstance(body, dict) else {}
+        held.update({name: carried[name] for name in TICKET_KEYS if isinstance(carried.get(name), str)})
+    return found
+
+
+def _opened_tickets(account: Account, org: str, wg: str) -> list[dict[str, Any] | None]:
+    """The opened `task.meta` events of the workgroup in scope order (None: one that does not verify)."""
+    ring = account.keys(org)
+    items = scope_events(account, wg, {"kinds": "task.meta"})
+    return [open_item(account, org, (WG, wg), item, ring=ring) for item in items]
+
+
 def _items(account: Account, org: str, wg: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The rows of a workgroup as the evaluator reads them: each with its opened sealed values, and with what
-    could not be opened named as locked, never left empty: `meta_locked` for the ticket (`tickets.meta_state`: the
-    newest verified `task.meta` of the task is sealed under a key this user does not hold - its title, description,
-    repository and GitHub organization are then unknown, also where an older event could be read) and `locked` for
-    the labels and custom field values (`customfields.Values`: the newest `task.fields` under such a key, or one
-    whose body does not fit the contract). An event that does not verify is no event of the task, in both."""
-    metas, unread = tickets.meta_state(account, org, wg)
+    could not be opened named as locked, never left empty: `meta_locked` lists the fields of the ticket that are
+    locked (`ticket_fields`: a `task.meta` under a key this user does not hold is newer than the newest readable
+    text of the field) and `locked` says it of the labels and custom field values together (`customfields.Values`:
+    the newest `task.fields`, which replaces the earlier ones whole, is under such a key or does not fit the
+    contract). An event that does not verify is no event of the task, in both."""
+    tickets_of = ticket_fields(_opened_tickets(account, org, wg))
     stored = customfields.Values(account, org, wg, bulk=True).of(str(row.get("task_id")) for row in rows)
     found = []
     for row in rows:
         task = str(row.get("task_id"))
-        meta, held = ({} if task in unread else metas.get(task, {})), stored[task]
+        ticket, held = tickets_of.get(task, {}), stored[task]
         sealed = {
-            "title": meta.get("title") or None,
-            "description": meta.get("description") or None,
-            "repository": meta.get("github_repo") or None,
-            "github_org": meta.get("github_org") or None,
+            **{
+                key: (ticket.get(name) if isinstance(ticket.get(name), str) else None) or None
+                for name, key in TICKET_KEYS.items()
+            },
             "labels": held.labels,
             "values": held.values,
             "locked": held.locked,
-            "meta_locked": task in unread,
+            "meta_locked": sorted(key for name, key in TICKET_KEYS.items() if ticket.get(name) is queryplan.LOCKED),
         }
         found.append({"row": row, "sealed": sealed})
     return found
 
 
 def _shown(item: Mapping[str, Any]) -> dict[str, Any]:
-    """A task of the answer. `meta_locked` true says that the ticket could not be opened: `title` is then null
-    because it is unknown, not because the task has none; `fields_locked` says the same of `labels` (the key of the
-    other task lists)."""
+    """A task of the answer. `meta_locked` true says that a field of the ticket - title, description, repository
+    or GitHub organization - is locked: a null `title` is then unknown or missing, and a search over those fields
+    may have passed the task over; `fields_locked` says that the labels and custom field values are locked (the key
+    of the other task lists), `labels` is then empty because they are unknown."""
     row, sealed = item["row"], item["sealed"]
     return {
         **{key: row.get(key) for key in SHOWN},
         "title": sealed["title"],
-        "meta_locked": sealed["meta_locked"],
+        "meta_locked": bool(sealed["meta_locked"]),
         "labels": sealed["labels"],
         "fields_locked": sealed["locked"],
         **{key: row.get(key) for key in TIMES},

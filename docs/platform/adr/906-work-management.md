@@ -544,8 +544,11 @@ their routes, commands and options, tests.
     text, and the option of a single choice - is a text of at least one character;
   - a set - the labels, a multiple choice - is a list, of which the texts of at least one character count and
     every other element is left out; a list of which nothing is left is no value;
-  - an integer is a number without a fraction of at most 2^53 - 1 in either direction (`5.0` is `5`, as in a
-    browser), never a boolean;
+  - an integer is an integer of at most 2^53 - 1 in either direction, never a boolean. A known limit of the base
+    for the parity of WM-11: the JSON number `5.0` is `5` for a browser, while the agent tool's check of a
+    `task.fields` body (`customfields.stored_value`, ADR-455, not changed here) takes only what its JSON reader
+    gives as an integer - a body that holds `5.0` does not fit for the tool and locks the labels and values of the
+    task. The vectors hold no such number;
   - a date is a calendar day `YYYY-MM-DD` of the years 0001 to 9999 - a stored day is not bound to the years a
     query names;
   - a boolean is true or false.
@@ -559,27 +562,39 @@ their routes, commands and options, tests.
   neither does, and it has no value when neither is a text. `evaluate.json` holds every pair of a field and an
   operator with a value that matches, one that does not, a missing one and values of other types (`clauses`), and
   a test fails when a pair of the field lists has none.
-- **A sealed object the reader cannot open is locked, never empty.** The sealed fields of a task lie in two sealed
-  objects: the ticket (`task.meta`: title, description - and so `text` -, repository, GitHub organization) and the
-  fields of the task (`task.fields`: the labels and the custom field values). What a task holds of a sealed field
-  has three answers, given in the one place every operator and every order reads a sealed field
-  (`agent_platform.queryplan._sealed_value`): a value, no value, or **locked** when the object that holds the field
-  cannot be opened. A locked field passes no clause - no comparison, and neither `IS EMPTY` nor `IS NOT EMPTY`,
-  because what it holds is unknown (ADR-455: shown as locked, never as empty); `NOT` stays the plain negation. A
-  field that is simply not set is no value, and `IS EMPTY` finds it. A lock hides the fields of its own object
-  only: a task whose ticket is locked is still found by its labels and custom fields, and the other way round. An
-  order by a sealed field puts a locked task and a task without a value together after those with one, in either
-  direction, among themselves by the task ID descending. What "cannot be opened" is in the agent tool: for the
-  ticket, that the newest verified `task.meta` of the task is sealed under a key the reader does not hold
-  (`tickets.meta_state`) - the whole ticket is then locked, also where an older event could be read, as an edit
-  of it is refused (`meta_locked`); for the fields, that the newest `task.fields` is under such a key or that its
-  body does not fit the contract (`customfields.Values`, ADR-455). An event that does not verify is no event of
-  the task and is passed over, in both. The ticket has no state "does not fit": its fields are read one by one,
-  each from the newest event that carries it, and one that is no text is no value. `task search` shows such a
-  task with `meta_locked: true` and `title: null`, or with `fields_locked: true` and `labels: []` (every row
-  carries both flags): the flag says that the value is unknown, not empty. The web client of WM-11 shows it as
-  locked, as its lists do (ADR-455). `clauses` of `evaluate.json` hold a locked row for every pair of a sealed
-  field and an operator.
+- **What the reader cannot open is locked, never empty.** The sealed fields of a task lie in two sealed objects,
+  and each is built in its own way. The fields of the task (`task.fields`: the labels and the custom field values)
+  are one full set: the newest verified event replaces the earlier ones whole (ADR-455), so they are locked
+  together - when that newest event is sealed under a key the reader does not hold, or when its body does not fit
+  the contract (`customfields.Values`). The ticket (`task.meta`: title, description, repository, GitHub
+  organization) is built field by field, each from the newest event that carries a text for it (an event may carry
+  the title alone), so it is locked **per field**: a field of the ticket is locked when an event of the task that
+  the reader cannot open is newer than the newest readable event that carries a text for it - the locked event
+  could hold the field's current value -, also when no readable event carries it; otherwise it is the readable
+  text, or no value when no event of the task, readable or locked, could carry it
+  (`agent_platform.tasksearch.ticket_fields`). So for a member granted after a key rotation, who holds only the key
+  of the current epoch (04-crypto.md §5.10): an older event with title and description that is locked and a newer
+  readable one with the title only give the title as a value and the description, the repository and the GitHub
+  organization as locked. An event that does not verify is no event of the task and is passed over, in both
+  objects. What a task holds of a sealed field therefore has three answers, given in the one place every operator
+  and every order reads a sealed field (`agent_platform.queryplan._sealed_value`): a value, no value, or
+  **locked**. A locked field passes no clause - no comparison, and neither `IS EMPTY` nor `IS NOT EMPTY`, because
+  what it holds is unknown (ADR-455: shown as locked, never as empty); `NOT` stays the plain negation, so
+  `NOT title IS EMPTY` selects a task whose title is locked. A field that is simply not set is no value, and
+  `IS EMPTY` finds it. A lock hides nothing else: a task with locked fields of its ticket is still found by the
+  readable ones, by its labels and by its custom fields, and the other way round. **The field `text` is the one
+  field over two parts, and with one part a text and the other locked only what is certain passes:** `~`, `=` and
+  `IN` hold when the readable part matches - a match is certain - and are not passed when it does not, because the
+  locked part could match; `!~`, `!=` and `NOT IN` need both parts not to match and are not passed; `IS NOT EMPTY`
+  holds, and `IS EMPTY` is not passed. With one part locked and the other no text, or with both locked, `text` is
+  locked. An order by a sealed field puts a locked task and a task without a value together after those with one,
+  in either direction, among themselves by the task ID descending. `task search` shows `meta_locked: true` on a
+  row when any field of its ticket is locked - a null `title` is then unknown or missing, and a search over the
+  fields of the ticket may have passed the task over - and `fields_locked: true` when its labels and custom field
+  values are, with `labels: []`; every row carries both flags. The web client of WM-11 shows it as locked, as its
+  lists do (ADR-455). `clauses` of `evaluate.json` hold, for every pair of a sealed field and an operator, a
+  locked row; for a field of the ticket also a row that is readable beside locked ones, and for `text` its rows
+  with one part locked. The edit of a ticket (`tickets.editable_meta`) is not changed by this package.
 - **A code a client does not know** - a hub newer than the client added it to a closed list - is a text of the
   row and no problem of it. In the part a client evaluates it passes no comparison of its field - also `!=` and
   `NOT IN`, which the newer hub passes for the same task where the clause stands in a hub part -, it is a value
