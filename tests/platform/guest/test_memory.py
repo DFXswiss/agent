@@ -1,10 +1,9 @@
-"""U-GST-memory (HOT-55): ``agent_guest/memory.py`` (trimmer, service memory) and the scanners' ``TextBudget``."""
+"""U-GST-memory (HOT-55): ``agent_guest/memory.py`` (trimmer, service memory); the scanner keeps no file contents."""
 
 from __future__ import annotations
 
 import ctypes
 import ctypes.util
-import gc
 import json
 import os
 import sys
@@ -13,12 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from agent_guest import memory, routing, scanner
+from agent_guest import memory, routing
 from agent_guest.control import ControlContext
-from agent_guest.scanner import TextBudget, WorkspaceScanner
+from agent_guest.scanner import WorkspaceScanner
 
 SID = "01a1ee56-5e00-7003-8f1b-340691d99f03"
-OTHER = "01a1ee56-5e00-7003-8f1b-340691d99f04"
 
 # -- trimmer ------------------------------------------------------------------------------------------------------
 
@@ -136,40 +134,6 @@ def test_process_memory_of_this_process() -> None:
     assert found[1] >= 1
 
 
-# -- text budget ----------------------------------------------------------------------------------------------------
-
-
-def test_the_budget_takes_and_gives() -> None:
-    budget = TextBudget(limit=10)
-    assert budget.take(6)
-    assert not budget.take(5)
-    assert budget.take(4)
-    assert budget.used == 10
-    budget.give(7)
-    assert budget.used == 3
-    budget.give(-20)  # a restored state takes its bytes back even beyond the limit
-    assert budget.used == 23
-    budget.give(100)
-    assert budget.used == 0
-
-
-def test_each_member_takes_at_most_an_equal_share() -> None:
-    budget = TextBudget(limit=12)
-    assert budget.share() == 12  # no member yet: the whole limit
-    for _ in range(3):
-        budget.join()
-    assert budget.share() == 4
-    assert budget.take(4, held=0)
-    assert not budget.take(1, held=4)  # its share is used up, the budget is not
-    assert budget.take(4, held=0)
-    budget.leave()
-    assert budget.share() == 6
-    assert budget.take(2, held=4)
-    for _ in range(3):
-        budget.leave()
-    assert budget.members == 0  # never below zero
-
-
 def test_large_bodies_wait_for_the_parse_gate_but_hook_bodies_never_do() -> None:
     """Model bodies above ``LARGE_JSON`` take one of ``LARGE_PARSES`` slots; a hook body (``gated=False``) is parsed
     at once even while every slot is taken, so its decision never waits behind model requests."""
@@ -195,54 +159,18 @@ def test_large_bodies_wait_for_the_parse_gate_but_hook_bodies_never_do() -> None
     waiting.join(5)
 
 
-def make(context: ControlContext, base: Path, session_id: str, budget: TextBudget) -> WorkspaceScanner:
-    (base / "work").mkdir(parents=True, exist_ok=True)
-    return WorkspaceScanner(context.journal, session_id, str(base), os.getuid(), budget=budget)
-
-
-def test_scanners_share_the_budget_and_release_gives_it_back(context: ControlContext, tmp_path: Path) -> None:
-    budget = TextBudget(limit=10)
-    first, second = make(context, tmp_path / "a", SID, budget), make(context, tmp_path / "b", OTHER, budget)
-    assert budget.members == 2
-    (tmp_path / "a" / "work" / "f.txt").write_text("aaaa")
-    (tmp_path / "b" / "work" / "b.txt").write_text("bbb")
-    (tmp_path / "b" / "work" / "c.txt").write_text("ccc")
-    first.start()
-    second.start()
-    assert first._texts == {"f.txt": b"aaaa"}
-    # the second session keeps no more than its half, although the budget would have room
-    assert second._texts == {"b.txt": b"bbb"}
-    assert budget.used == 7
-    first.release()
-    first.release()  # a second release changes nothing
-    assert (budget.used, budget.members, budget.share()) == (3, 1, 10)
-    assert first._texts == {}
-    (tmp_path / "b" / "work" / "c.txt").write_text("cccc")
-    second.scan()
-    # the edit could not be diffed (nothing was known), its new content is kept now
-    assert second._texts == {"b.txt": b"bbb", "c.txt": b"cccc"}
-    assert budget.used == 7
-
-
-def test_a_dropped_scanner_gives_its_share_back(context: ControlContext, tmp_path: Path) -> None:
-    budget = TextBudget(limit=100)
-    found = make(context, tmp_path / "a", SID, budget)
-    (tmp_path / "a" / "work" / "f.txt").write_text("abc")
-    found.start()
-    assert (budget.used, budget.members) == (3, 1)
-    del found
-    gc.collect()
-    assert (budget.used, budget.members) == (0, 0)
-
-
-def test_a_failed_journal_write_restores_texts_and_budget(
+def test_a_scanner_keeps_no_file_contents_and_a_failed_write_restores_its_known_state(
     context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    budget = TextBudget(limit=100)
-    found = make(context, tmp_path / "a", SID, budget)
+    """HOT-55 measured 235 MB of workspace file contents in the control process, kept for patches; since the owner's
+    decision of 2026-12-12 a record carries no patch, so the scanner keeps no content at all: its state is the known
+    mtime, size and digest of each file, restored as a whole when the journal write fails."""
     work = tmp_path / "a" / "work"
+    work.mkdir(parents=True)
+    found = WorkspaceScanner(context.journal, SID, str(tmp_path / "a"), os.getuid())
     (work / "f.txt").write_text("abc")
     found.start()
+    before = dict(found.known)
     (work / "f.txt").write_text("abcdef")
     (work / "g.txt").write_text("gg")
 
@@ -252,15 +180,7 @@ def test_a_failed_journal_write_restores_texts_and_budget(
     monkeypatch.setattr(found, "_report", refuse)
     with pytest.raises(OSError, match="disk full"):
         found.scan()
-    assert found._texts == {"f.txt": b"abc"}
-    assert budget.used == 3
+    assert found.known == before
     monkeypatch.undo()
     assert found.scan() == 2
-    assert budget.used == 8
-
-
-def test_the_default_budget_is_the_process_wide_one(context: ControlContext, tmp_path: Path) -> None:
-    (tmp_path / "work").mkdir()
-    assert WorkspaceScanner(context.journal, SID, str(tmp_path), os.getuid()).budget is scanner.TEXT_BUDGET
-    assert scanner.TEXT_BUDGET.limit == scanner.TEXT_CACHE_BUDGET == 32 * 1024 * 1024
-    assert scanner.TEXT_CACHE_TOTAL == 4 * 1024 * 1024
+    assert not any(isinstance(value, (bytes, bytearray)) for value in vars(found).values())

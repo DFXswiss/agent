@@ -1,7 +1,8 @@
 """Routes of the laptop bridge (ADR-904 section 4, stage S4a; 03-api.md sections 4.1, 4.5 and 6.1; `service`).
 
 - `POST /v1/device/host/request` (`device:session`): the runner asks the hub to carry out one attempt of a host
-  operation (`service.TYPES`) of a session on the device. The hub admits it (`service.admit`) and then holds the
+  operation (`service.TYPES`) of a session on the device; its first ask carries the sealed parameters, which the hub holds only in
+  memory (`relay`). The hub admits it (`service.admit`) and then holds the
   request up to `HOLD` seconds for the bridge's answer: `{outcome: "ok", answer}` (the bridge's sealed envelope, which
   the device verifies and opens), `{outcome: "failed", code, message}`, or `{outcome: "pending"}` - the device asks
   again with the same body (the hub, not the device, decides how long the request lives: `service.TAKE`,
@@ -9,8 +10,10 @@
 - `GET /v1/me/host` (`user`): the caller's bridge (switch, last poll, connected, releases).
 - `PUT /v1/me/host` (`user`, the user's personal agent): `agent-platform host on|off`.
 - `POST /v1/me/host/poll` (`user`, the user's personal agent): the bridge's long poll; it holds up to `HOLD` seconds
-  until a request of the user waits and hands it over (`service.poll`).
-- `POST /v1/me/host/answer` (`user`, the user's personal agent): the bridge's answer to a request it took.
+  until a request of the user waits and hands it over with its sealed parameters (`service.poll`; `relay: true` names
+  a bridge that takes them).
+- `POST /v1/me/host/answer` (`user`, the user's personal agent): the bridge's answer to a request it took, held only
+  in memory until the device takes it (`relay`).
 - `PUT /v1/workgroups/{wg}/host` (`wg:write`, the person or the user's personal agent): the owner releases the bridge
   to a workgroup or takes it back.
 
@@ -61,6 +64,9 @@ class DeviceRequest(BaseModel):
     session_id: Uuid7
     attempt: int = Field(ge=1, le=4)
     wait_seconds: int = Field(ge=0, le=service.MAX_WAIT_SECONDS)
+    params: dict[str, Any] | None = None
+    """The first ask of an attempt: the whole parameters, sealed by the device (`service.PARAMS_KIND`), held only in
+    the hub's memory (`relay`)."""
 
 
 class SwitchRequest(BaseModel):
@@ -71,9 +77,11 @@ class SwitchRequest(BaseModel):
 
 
 class PollRequest(BaseModel):
-    """Body of `POST /v1/me/host/poll`."""
+    """Body of `POST /v1/me/host/poll`: `relay` true from a bridge that takes the sealed parameters with the request
+    (`service.poll`); an older bridge sends an empty body and gets no request."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
+    relay: Literal[True] | None = None
 
 
 class AnswerRequest(BaseModel):
@@ -133,9 +141,11 @@ def _settle(context: HubContext, request: service.Request) -> dict[str, Any] | N
         return service.settle(connection, request, context.clock())
 
 
-@router.post("/v1/device/host/request", auth="device", right="device:session")
+@router.post("/v1/device/host/request", auth="device", right="device:session", max_body=MAX_ANSWER_BODY)
 async def post_request(context: Context, principal: ActiveDevice, body: DeviceRequest) -> dict[str, Any]:
-    request = service.Request(UUID(body.operation_id), UUID(body.session_id), body.attempt, body.wait_seconds)
+    request = service.Request(
+        UUID(body.operation_id), UUID(body.session_id), body.attempt, body.wait_seconds, body.params
+    )
     # a repeat that finds the request still open or already ended writes nothing; every change writes `host.use`
     recorder.unchanged()
     refused = await asyncio.to_thread(_admit, context, device_id(principal), request)
@@ -173,10 +183,13 @@ async def put_host(context: Context, principal: CurrentPrincipal, body: SwitchRe
     return await asyncio.to_thread(_switch, context, user, agent, body.enabled)
 
 
-def _poll(context: HubContext, user: UUID, agent: UUID) -> dict[str, Any]:
-    with context.pool.connection() as connection, connection.transaction():
-        service.require_personal(connection, user, agent)
-        return service.poll(connection, user, agent, context.clock())
+def _poll(context: HubContext, user: UUID, agent: UUID, relayed: bool) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        with connection.transaction():
+            service.require_personal(connection, user, agent)
+            found = service.poll(connection, user, agent, context.clock(), relayed=relayed)
+        service.handed(found)  # only once the request is marked taken and audited for good
+    return found
 
 
 @router.post("/v1/me/host/poll", auth="browser", right="user")
@@ -184,7 +197,7 @@ async def post_poll(context: Context, principal: CurrentPrincipal, body: PollReq
     user, agent = _agent(principal)
     until = time.monotonic() + HOLD
     while True:
-        found = await asyncio.to_thread(_poll, context, user, agent)
+        found = await asyncio.to_thread(_poll, context, user, agent, body.relay is True)
         if found["request"] is not None or not found["enabled"] or time.monotonic() >= until:
             return found
         await asyncio.sleep(STEP)

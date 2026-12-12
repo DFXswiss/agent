@@ -8,7 +8,8 @@
 //   müssen nach oben."; one below the other in the full width on one time axis, below one row with the range and the
 //   preview), the course of "net x% free" over time (`FreeChart`, ADR-091
 //   section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use per hour
-//   as bars over the range of its switch (`HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
+//   as bars over the range of its switch (`TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8;
+//   else `HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
 //   owner for a login or a check (as "Action needed" counts them, at most three), and the list itself closed behind
 //   one line "Show subscriptions (n)" (`?list=1` opens it: at most ten subscriptions, the least free first – the hub's
 //   order –, one line each, `OverviewRow`: name, usable or not, the share left as a bar, the time to its reset) with
@@ -68,13 +69,13 @@ import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { ChartControls, FreeChart, useCourse } from '../../subscriptions/FreeChart';
-import { HoursChart, type HoursState, useHours } from '../../subscriptions/HoursChart';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList, useOwnerNames } from '../../subscriptions/ProviderList';
 import { overviewAttributes, type OverviewEntry, overviewKey, OverviewRow } from '../../subscriptions/SubscriptionRows';
 import { OwnerNames, TICK_MS, useTexts } from '../../subscriptions/texts';
 import { useNamedSummary, useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
+import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import '../../../core/i18n/lazy/subscription-login';
 
 const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
@@ -382,13 +383,13 @@ function Charts({
   variant,
   rangeId,
   onRange,
-  hours,
+  use,
 }: {
   readonly state: PageState;
   readonly variant: Variant;
   readonly rangeId: string;
   readonly onRange: (id: string) => void;
-  readonly hours: HoursState;
+  readonly use: TokenUse;
 }) {
   const { t } = useTexts();
   // the preview (ADR-091 section 3d): on by default, off the chart is the course alone
@@ -412,11 +413,12 @@ function Charts({
         now={state.now}
       />
       {/* the bars in the positions and colours of the course's lines (ADR-896) */}
-      <HoursChart
+      <TokenUseChart
         range={range}
         course={variant.history?.series.map((series) => series.metric)}
         axis={course.axis}
-        hours={hours}
+        hours={use.hours}
+        workspace={use.workspace}
       />
     </section>
   );
@@ -428,7 +430,8 @@ export function SubscriptionsScreen() {
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
   const state = useSubscriptionsPage(rangeId);
   // the token use per hour is read with the list and the figures, not once the charts stand (owner rule 2026-12-12)
-  const hours = useHours(historyRange(rangeId));
+  // (the whole workspace's with `workspace_usage`, else the listed subscriptions' - `useTokenUse`)
+  const use = useTokenUse(historyRange(rangeId));
   const { page, rows } = state;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
@@ -457,7 +460,12 @@ export function SubscriptionsScreen() {
             aria-label={t('subscriptions.hours.title')}
             data-testid="subscriptions.charts"
           >
-            <HoursChart range={historyRange(rangeId)} onRange={setRangeId} hours={hours} />
+            <TokenUseChart
+              range={historyRange(rangeId)}
+              onRange={setRangeId}
+              hours={use.hours}
+              workspace={use.workspace}
+            />
           </section>
         </>
       )}
@@ -467,7 +475,7 @@ export function SubscriptionsScreen() {
         <>
           <LoginSection state={state} />
           <Figures state={state} variant={page.variant} found={page.entries} />
-          <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} hours={hours} />
+          <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} use={use} />
           <Rows state={state} variant={page.variant} found={page.entries} />
         </>
       )}

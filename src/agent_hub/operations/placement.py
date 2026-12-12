@@ -17,6 +17,16 @@ global audit lock (`agent_hub.operations.register`), so two registrations never 
   warning is on has no room;
 - else the first other candidate with room; with none, the parent's device as today.
 
+**The task's model** (ADR-641 section 2 as amended 2026-12-12), independent of the switch: when the task's model is
+chosen and the parent's device has not announced `task.model` (`outdated_parent`; its runner would run the access
+default instead of the model), a subagent of such a parent is refused until the device is updated or the model
+cleared: `device_for` answers None, and `agent_hub.operations.children.child_device` does so before it, also with the
+switch off, so the registration denies the `subagent.request` (`model_not_allowed`). The child is never placed on
+another device for it: such a runner predates the remote-child machinery of ADR-631 section 7, and the other device
+starts a child whose parent is elsewhere only while the switch is on. For a parent whose device runs the model, the
+candidates are judged for the model (`load.for_model`), so a child placed elsewhere goes only to a device that runs
+it.
+
 The terms are those of ADR-631 section 1 as ADR-819 amended it (`agent_hub.capacity.room`), never judged a second
 time here:
 
@@ -38,6 +48,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.capacity import room as capacity_room
+from agent_hub.device.features import TASK_MODEL, announced
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate
 from agent_hub.sessions.taskstate import TaskRow
@@ -83,11 +94,27 @@ def _bound(connection: Connection, task: TaskRow) -> bool:
     return bool(row is not None and (row[0] or row[1]))
 
 
-def device_for(connection: Connection, task: TaskRow, parent_device: UUID, now: datetime, online_seconds: int) -> UUID:
-    """The device of the child of the locked task whose parent runs on `parent_device` (module docstring)."""
+def outdated_parent(connection: Connection, task: TaskRow, parent_device: UUID) -> bool:
+    """The task's model is chosen and the parent's device has not announced `task.model` (module docstring): a subagent
+    of such a parent is refused - an older runner would run the access default instead of the model, and it cannot
+    take part in a child placed on another device."""
+    return load.task_model(connection, task.id) and not announced(connection, parent_device, TASK_MODEL)
+
+
+def device_for(
+    connection: Connection, task: TaskRow, parent_device: UUID, now: datetime, online_seconds: int
+) -> UUID | None:
+    """The device of the child of the locked task whose parent runs on `parent_device` (module docstring); None
+    whenever the parent's device does not run the task's chosen model (`outdated_parent`): the request is refused."""
+    if outdated_parent(connection, task, parent_device):
+        return None
     if _bound(connection, task):
         return parent_device
-    found = load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id)
+    found = load.for_model(
+        connection,
+        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id),
+        load.task_model(connection, task.id),
+    )
     ordered = [item for item, _fit in capacity_room.eligible(found.candidates, now)]
     own = str(parent_device)
     for item in ordered:

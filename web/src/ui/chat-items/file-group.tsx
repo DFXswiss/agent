@@ -1,7 +1,7 @@
 // Chat item `file-group` (06-web.md section 5.2, HOT-05): a run of file changes of one session as one row – "483 files
 // changed" with the time span. "Show files" opens the list of paths, a `WindowedList` (ADR-086 section 1) of
-// `FILES_PAGE` files at a time ("Show more files", at most `FILES_MAX` rendered); each file's patch opens on its own.
-// Nothing of the list is in the DOM while the group is closed.
+// `FILES_PAGE` files at a time ("Show more files", at most `FILES_MAX` rendered), each with its size. Nothing of the
+// list is in the DOM while the group is closed.
 import '../../core/i18n/lazy/chat-list';
 import { useId, useState } from 'react';
 import type { FileGroupBody } from '../../core/chat/files';
