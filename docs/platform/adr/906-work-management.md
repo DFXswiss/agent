@@ -202,9 +202,12 @@ the contract changes `contracts/changes/WM-02.md`).
   successor and every mapping value of a topic of its workflow that named it; a topic's new `mapping` is carried
   forward for every status its tasks still hold, through their final status under the old configuration; the
   request's own move of an archive takes only the tasks of topics that use the workflow. Every move - the
-  request's, the job's (which takes the organization's lock of the configuration first, the first lock of every
-  configuration write, then workflow rows, then task rows) - moves a task to its final status, and a status change
-  and the answer of the moves a task may take start from it. Two changes have no clean rule while tasks wait, and
+  request's, the job's (which takes the organization's lock of the configuration, the first lock of every
+  configuration write, and after it only task rows, no workflow or topic row) - moves a task to its final status, and
+  a status change and the answer of the moves a task may take start from it. Such a move tells no watcher, on
+  purpose: it is no change a person made to the task; the notification of WM-16a is called only by the write of a
+  task's fields (`agent_hub.tasks.fields.put_fields`), which neither move goes through, and it stays so when
+  `notify_kind` goes onto `status_id`. Two changes have no clean rule while tasks wait, and
   are refused with `409 conflict`, `detail.reason` `moving`, until the job has moved them: taking back the archive of
   a status whose tasks wait (back, they would stay where a move in one go had taken them away), and giving a topic
   back a workflow some of its tasks still wait to leave (their status would read as their own again). A seeded
