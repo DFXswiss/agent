@@ -560,6 +560,9 @@ persons. `tests/platform/test_without_person.py` keeps the table complete and ev
 | next:not_inviter | `platform invite` (an agent whose account holds the role, or any agent while the switch of open invitations is on, creates invitations itself; `platform settings` shows which; the operator grants the role as for a person) | built |
 | next:rotation_pending | `org rotate` (an admin or writer of the workgroup, person or agent) | built |
 | next:community_key_missing | `community key --wait` (the client of any online member, person or agent, hands the key over) | built |
+| next:readers_changed | `message send --org --to --text` or `message reply --message --text` again (the tool reads the organization's log anew and seals for the readers the hub names; ADR-1050) | built |
+| next:message_unverified | `message send --org --to --text` (a new message to the person instead of an answer to a message that does not verify; ADR-1050) | built |
+| next:to | `member list --org` (the user IDs of the other members to write to; ADR-1050) | built |
 | next:not_own_account | the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote` | person |
 | next:remote.NEXT_WAITING | `agents confirm` (an account of an agent alone) | built |
 | next:remote.NEXT_CONFIRMED | `agents confirm` | built |

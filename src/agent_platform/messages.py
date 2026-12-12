@@ -51,6 +51,7 @@ UNVERIFIED = "message_unverified"
 ROUTE = "/v1/direct-messages"
 CONVERSATIONS_KEYS = frozenset({"org", "unread", "total", "complete", "next_before", "conversations"})
 CONVERSATION_KEYS = frozenset({"with", "last_id", "last_at", "unread", "messages"})
+READ_KEYS = frozenset({"org", "with", "unread", "marked"})
 MAX_PAGE = 100
 ROW_KEYS = frozenset({"id", "org", "from", "author", "to", "reply_to", "thread", "created_at", "read_at", "message"})
 
@@ -300,10 +301,12 @@ def reply(account: Account, message_id: str, text: str) -> dict[str, Any]:
 
 
 def mark_read(account: Account, org: str, other: str, until: str) -> dict[str, Any]:
-    """Mark the messages from `other` as read up to `until`; `unread` and `marked` of the answer are counts."""
+    """Mark the messages from `other` as read up to `until`; the answer has exactly `READ_KEYS`, the org and the other
+    person asked for, and counts for `unread` and `marked`."""
     answer = account.call("PUT", f"{ROUTE}/read", {"org": org, "with": other, "until": until})
     if not (
-        answer.get("org") == org
+        set(answer) == READ_KEYS
+        and answer.get("org") == org
         and answer.get("with") == other
         and is_count(answer.get("marked"))
         and is_count(answer.get("unread"))

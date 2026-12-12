@@ -434,6 +434,7 @@ ANSWER_CHANGES: tuple[tuple[tuple[str, ...], str, Callable[[dict[str, Any]], Any
     (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "marked": -1}),
     (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "unread": -1}),
     (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "unread": True}),
+    (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "extra": 1}),
     (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "marked": None}),
     (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "org": uuid7()}),
 )

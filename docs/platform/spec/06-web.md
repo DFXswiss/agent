@@ -134,6 +134,10 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5); below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure "net free" the hub decided with, written as "My subscriptions" writes it; "the most" only when the hub says so (`most_free`) and the starts in flight did not decide; when they did (`in_flight`: another subscription had the higher figure and the sessions started on it since its reading put it behind) "Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it"; else "It keeps the subscription it runs on while that stays usable"; a session that waits on a subscription says why instead of "Runs on" ("The subscription it waits on, <name>, is used up" / "does not cover its model right now" / "cannot be used right now"); the owner's own subscription or API key, DFX platform access and "Waits for model quota until <time>" with their own sentences - a session that waits on its owner's own subscription or on DFX access says why it waits on that access, never that it runs on it: DFX access is used up, and the own subscription "is used up or does not cover its model right now" ("The owner's own subscription, which it waits on, is used up or does not cover its model right now" - the hub orders that wait for both, and its decision names no cause for an own access, so the sentence never says "used up" alone); a session without an access says the text of the error catalog for the hub's reason (the `body` of `model_access_unavailable` or `model_quota_exhausted`, §2.5 - no second wording), for a reason the catalog does not know "No model access: no subscription was eligible"; then how many other subscriptions it may use are usable and not usable, a note when the session's device does not carry out the hub's choice yet, when it was chosen, and the link "Go to your AI subscriptions" (`shell.link.subscriptions`, the link the home screen and the settings section of the model quotas have - no second wording). The other subscriptions are counted, never listed: their list is `/subscriptions` (E-61; `one-place.test.tsx` holds the link). The chosen one is named as the reader may read it - a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization". The client computes and compares no figure (E-58). Nothing is shown for a session the hub never decided for | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
+| `/o/:org/messages` | direct messages: the newest ten conversations, the hub's counts, writing to another member (§6.3, ADR-1050; feature `direct_messages`) | org:member |
+| `/o/:org/messages/all` | its full list: every conversation, read page by page from the hub (§6.3) | org:member |
+| `/o/:org/messages/:member` | one conversation: the newest ten messages and the composer (§6.3) | org:member |
+| `/o/:org/messages/:member/all` | its full list: every message of the conversation, newest first (§6.3) | org:member |
 | `/o/:org/workgroups` | workgroups (§7.2) | org:member (edit: admin) |
 | `/o/:org/pulls` and `/o/:org/w/:wg/pulls` | pull requests of the default / a workgroup, "Fix conflicts" (§5.6, KOR-48) | wg:read (link, fix: wg:write) |
 | `/o/:org/starts` | who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715) | org:member (only readable workgroups) |
@@ -2058,6 +2062,30 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - Toasts for live notifications (auto-dismiss 6 s, accessible live region).
 - `prompt.waiting_for_device` (KOR-46): "Your instruction in task Y waits for the device of its session", opening the
   task.
+
+### 6.3 Direct messages (`/o/:org/messages`, ADR-1050)
+
+Two members of an organization write to each other end-to-end encrypted (the format: `04-crypto.md` §4.19). The pages
+exist only while the hub has the feature `direct_messages` switched on (`GET /v1/config`); otherwise neither the routes
+nor the navigation entry nor the link in the member list exist, and a `message.direct` notification only marks itself
+read. Both pages are calm pages (ADR-796): a landing page with the newest ten and "Show all {n}", and a full list.
+
+- **Conversations** (`/o/:org/messages`): the hub's figures (unread messages, conversations), the newest ten
+  conversations (the other person's name, the hub's unread count, the number of messages, the time of the newest one,
+  each a link to the conversation), "Show all {n}" with the hub's `total`, and the control to write to another member
+  of the organization. The full list (`/o/:org/messages/all`) reads every page from the hub with "Load more" and has a
+  search by name and an order.
+- **One conversation** (`/o/:org/messages/:member`): the hub's unread count and the time of the newest message, the
+  newest ten messages in the order of a chat, "Show all {n}", and the composer (the shared text composer: Enter sends,
+  Shift+Enter breaks the line, a counter near the limit, "Reply" on a message answers it). A message shows who wrote it
+  ("You" or the other person's name, marked when an agent of the person signed it), "New" while the signed-in person has
+  not read it, its time, the message it answers and its text; a long text shows its beginning in the line of its
+  sender and opens whole on request. Every message is verified before it is opened (§5 of ADR-1050); one that fails
+  shows "Message could not be verified", never its content. While the page is visible, the read position moves to the
+  newest unread message of the other person among the ten shown; the hub marks it and every older one as read. A
+  refused send keeps the text; a repeat after an unknown outcome sends the same sealed message again. The full list
+  (`/o/:org/messages/:member/all`) shows every message, newest first, whole, with a search in the texts, the order and
+  "Load more".
 
 ## 7. Organization management
 
