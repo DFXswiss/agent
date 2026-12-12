@@ -1,5 +1,6 @@
 -- 20261212130515_relay_grant: the session grants a central executor issued for the central model relay, and the outbox item `relay_key` (ADR-538 section 3a)
 -- requires: 20261211125621_auto_merge_attempt
+-- requires: 20261212103501_orchestrator_claim
 --
 -- `relay_grant` exists only in use on a central executor (`agent_runner.relay.grants`): one row per issued grant with
 -- the SHA-256 of its token - never the token - the session, the boot key it was sealed to and the times. A grant ends
@@ -23,6 +24,6 @@ ALTER TABLE runner.outbox ADD CONSTRAINT outbox_item_kind_check CHECK (
         'event', 'session_transition', 'vm_state', 'operation_transition', 'usage', 'quota', 'metrics',
         'audit', 'wrap', 'runtime', 'operator_quota', 'dfx_key_state', 'dfx_key_issued', 'dfx_key_usage',
         'session_wait', 'session_release', 'child_prompt', 'job_memory', 'access_observation', 'access_refused',
-        'relay_key'
+        'orchestrator_claim', 'relay_key'
     )
 );
