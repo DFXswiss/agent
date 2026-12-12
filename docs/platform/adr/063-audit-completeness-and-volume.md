@@ -86,7 +86,9 @@ pairing). The contracts change additively (`contracts/changes/KOR-40.md`).
   `{action, repeats, first_seq, window_s}`; `first_seq` links it to the first row. Distinct keys are bounded
   (`MAX_KEYS`, 50 000): beyond that the oldest windows are closed early – nothing is dropped.
 - What can still be lost: the repeat count of windows open when the process is killed (not stopped). The fact that the
-  actor read that target in that window is durable; documented as accepted.
+  actor read that target in that window is durable; documented as accepted. Also lost: a repeat of an outbox read
+  whose window ended before the push committed and whose own row (the fallback `ReadLog.admit` of `ReadLog.count`)
+  then fails to write; the failure is logged (`Outcome.follow`) and the count dropped, the key's first row stays.
 - The reads a session's runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`)
   use the same keys and windows (addendum of 2026-12-12, task 01a2699c): the first read of a key is appended in the
   push's transaction, an identical read while its window is open is counted after the push's commit. Before, every
