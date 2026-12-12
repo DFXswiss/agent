@@ -1114,9 +1114,12 @@ bounds, pages and their routes, commands and options, tests.
   test reads and what it does not, is 06-web.md §12.3a. New parts (WM-06 and later) draw with the namespace
   `theme` (`bg-theme-surface`).
 - *What keeps its look.* The landing page, the page "Claude Code" with its text protocol, and whatever names the
-  class `theme-base` carry the light set themselves. While the landing page or the page "Claude Code" is shown, no
-  look is applied to the document at all – no `data-theme` on the root, so the canvas, the root's scroll bar and the
-  browser's `theme-color` are those of before the theme, also on a navigation inside the app to and from the page.
+  class `theme-base` carry the light set themselves. While the landing page, or the page "Claude Code" in full screen,
+  is shown, no look is applied to the document at all – no `data-theme` on the root, so the canvas, the root's scroll
+  bar and the browser's `theme-color` are those of before the theme, also on a navigation inside the app to and from
+  the page. Changed 2026-12-12 by pull request #1014: the page "Claude Code" stands in the app's frame by default, the
+  frame keeps the person's theme and only the protocol is dark; it applies its own look to the document only in full
+  screen (06-web.md §12.3a).
   Toasts, tooltips and command blocks stay dark in both themes.
 - *The page.* The section "Appearance" of the existing page "Preferences" (`/settings/preferences`), built from the
   existing switch of a few values (`ToggleGroup`); no new page, no new route of the web client, no navigation entry.
