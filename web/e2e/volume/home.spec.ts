@@ -13,8 +13,7 @@ test('route:/o/:org', async ({ volume }, info) => {
     // answer", holds none)
     path: orgPath(volume.data, '?show=todo'),
     ready: (page) => page.getByTestId('attention.item').first(),
-    // "New task": the one control that opens the composer
-    primary: (page) => page.getByTestId('home.new.toggle'),
+    primary: (page) => page.getByTestId('composer.prompt'),
   });
 });
 

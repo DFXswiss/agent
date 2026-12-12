@@ -396,7 +396,26 @@ settings (§3.6). Steps and endpoints: `04-crypto.md` §5.14, `03-api.md` §4.1a
 
 The home of an organization shows ONE overview of all tasks, across every organization of the user and every
 workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei"). In this order: the
-overview with the list of its chosen tile, the composer, the subscriptions.
+overview with the link to the subscriptions in its head, the composer, the list of the chosen tile.
+
+- **A calm page** (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c; work package WP-1 of
+  [calm-pages-work-packages.md](../calm-pages-work-packages.md)). The summary shows six figures, the situations that
+  need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`), each with its hint; the number is the
+  switch of its list. The other situations (`paused`, `todo`, `working`) and "Finished today" stand behind the quiet
+  control "More situations" (`overview.more`, open while one of them is shown), each a line with its number, name and
+  hint; none is removed. The other organizations a number counts stand behind "In other organizations"
+  (`overview.elsewhere`). The composer of §4.1 with its context line, the suggestions and "Optimize processes" stands
+  right below the summary, reachable without scrolling. The list shows the first ten entries of the chosen tile and
+  the link "Show all {n}" with the hub's number of this organization to the sub-page
+  `/o/:org/situation?show=<tile>`: every task of the tile in the sub-page shell (`FullListPage`) with the way back, a
+  search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or
+  by title, `?sort=title`) and the windowed list that loads the hub's next page on request. An entry is one line: the
+  title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never
+  milliseconds, C7). Its detail, closed until it is asked for (its control reads "Next step" when the entry has one,
+  else "Details"): the other columns of a task row (the agent's handle – its name only when a person gave it one, the
+  automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the
+  exact time, the pull requests with "Fix conflicts", the next step and the agent tree. `?by=person` stays a view of
+  the same page; an agent of a person is the same kind of line.
 
 - **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
@@ -921,8 +940,23 @@ workgroup uploads nothing again and re-sends the identical prompt.
 
 Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, status mark
 (the hub situation and mark of §5.1a; the ticket status beside it reads "Ticket: …"), owner display name, last activity; filter by
-state. Composer at the top (same as §4.1) for users with `wg:write`. Task creation is possible in any workgroup with
+state. Composer (same as §4.1) for users with `wg:write`. Task creation is possible in any workgroup with
 write access.
+
+**A calm page** (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c; WP-1). The landing page
+`/o/:org/w/:wg` has the heading "Tasks of <workgroup>" and the links to the workgroup's pull requests, whiteboard and
+settings. Its summary shows the hub's counters of the workgroup (`GET /v1/orgs/{org}/tasks/counts` with `wg`): all
+tasks and one figure per ticket status. For users with `wg:write`, "New task" (`tasks.new`, `?new=1`) is one control
+that opens the composer and "Capture task", and "Process analysis" (`tasks.analysis`) a labelled disclosure with one
+sentence of what it is and "Optimize processes" (§4.0b). Then the ten tasks with the newest activity and "Show all {n}"
+(the hub's total) to the sub-page `/o/:org/w/:wg/all`: every task in the sub-page shell (`FullListPage`, heading "All
+tasks of <workgroup>", the way back) with three visible filter controls – the title search (the bounded search of
+§5.1a), the state and the ticket status –, the other ticket filters (situation of the open tasks, urgency, person,
+topic, GitHub organisation and repository) behind "More filters" (`?filters=1`) with the number of active ones, every
+active filter a chip that removes it, and "Reset" (C5). The filters live in the page's state as before; whether they
+move into the address is open decision D-796-4. A row shows its title once: below it the agent's handle (its name only
+when a person gave it one) with the working modes, the ticket fields and the badges in one line; the last activity is a
+relative time, the exact local time the cell's title (C7).
 
 **Volume (ADR-086 §1).** The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
 with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 200 rows rendered;
@@ -946,12 +980,31 @@ line appears only once the org's job queue has run and is idle (`core/org/unlock
 
 Navigation entry "Tasks" directly below Home (sidebar, navigation row, phone bottom bar). All tasks of the workgroups
 the user can read (from the verified log; others are never requested), newest activity first: the lists of §5.1 per
-workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). The page head
-has "Tasks", its introduction and "Capture task" (the form is collapsed initially). The one view switch of ADR-455
-offers List, Table and Board; `?view=<id>` names an applied saved view, never a presentation mode. The first white card
-has title search, organization where applicable, workgroup, "Only my tasks" and reset. The closed
-"More filters and figures" card contains the counters, situation, task state and order plus status, urgency, person,
-topic, GitHub organization and repository.
+workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it).
+
+**A calm page with its full list** (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c;
+WP-1). The landing page `/o/:org/tasks` has "Tasks", its introduction and "Capture task" (a link to the capture form
+of the full list, `?capture=1`). Its summary shows five figures, each the hub's counter over every organization of the
+user (below): all tasks, the three ticket statuses and the urgent tasks; a figure is a link to the full list with that
+filter set (`?status=`, `?urgency=`, read once when the full list opens). One quiet control, "Situation"
+(`?situation=`, below), then the ten tasks with the newest activity – with a situation chosen, the first ten entries of
+its list – and "Show all {n}" with the hub's total ("Show all" for a situation whose number the hub has not delivered
+yet). An address of the landing page that names a saved view or the grouping by responsible person (`?view=`,
+`?group=person`) opens the full list, so older links keep working.
+
+The full list is the sub-page `/o/:org/tasks/all` (`FullListPage`: heading "All tasks", the way back): everything the
+rest of this section describes. Its head has the introduction and "Capture task" (the form is collapsed initially).
+Three filter controls are visible (C5): the title search, "Situation" and "My tasks" (the tasks of the reader, the
+filter "Only my tasks" as a choice). Every other filter stands behind "More filters" (`tasks.filters.more`,
+`?filters=1`, a disclosure that names the number of active ones): organization where applicable, workgroup, "Only open
+tasks", the counters, task state, labels, status, urgency, person, topic, GitHub organization and repository. Every
+active filter is a chip that removes it – the bar's own, and below it the ones of "More filters" and of the table's
+columns that are not shown (`tasks.active-filters`) – and "Reset" is offered while any is active. The one view switch
+of ADR-455 offers List, Table and Board, beside it "Group by", the order of the list ("Sort"; the table orders by its
+columns) and the saved views; `?view=<id>` names an applied saved view, never a presentation mode. The filters live in
+the page's state as before, the situation and the applied view in the address; whether the others move there is open
+decision D-796-4 of ADR-796. In a list ordered by a consumption figure a row names that one figure, and "All figures"
+opens the six of them (C6).
 
 **List.** From `md` it is one table-like white card with a gray 1 px border, shared header and row separators: Title,
 Workgroup, Status, Owner and Last activity. The title cell keeps every secondary fact of §5.1; Status is the mark
@@ -976,7 +1029,7 @@ amber half-ring and dot for answer/person/merge/decision, blue quarter-ring for 
 green outlined check for result, red filled cross for stuck, and dark filled check for closed. A missing attention
 record says "Loading…" without a mark. Empty state explains how to create a task. Details: `decisions/KOR-32.md`.
 
-**Situation filter.** In the "More filters and figures" card, "Situation" offers four lists of the attention records
+**Situation filter.** On the landing page and in the filter bar of the full list, "Situation" offers four lists of the attention records
 ("Waiting for me", "Stuck", "Running", "Finished today"); it is kept in the address
 (`?situation=mine|blocked|working|done`; an unknown value is ignored). The start page has no counters for them: its
 one overview (§4.0) lists a tile's tasks itself

@@ -100,6 +100,8 @@ export function TaskList({ org, wg }: TaskListProps) {
       <Disclosure
         summary={t('tasks.filters.more')}
         {...(hidden.length > 0 && { hint: t('tasks.filters.active', { count: formatNumber(hidden.length, locale) }) })}
+        // `?filters=1` names the opened filters in the address (C6)
+        urlKey="filters"
         testId="tasks.filters.more"
       >
         <TicketFilters org={org} values={tickets} onChange={setTickets} hidden={BAR_FILTERS} />

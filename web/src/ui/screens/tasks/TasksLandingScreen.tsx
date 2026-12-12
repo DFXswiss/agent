@@ -101,7 +101,7 @@ export function TasksLandingScreen() {
   ];
   const list = situation === null ? null : situationList(situation, userId, now);
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 p-4" data-testid="tasks.landing">
+    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4" data-testid="tasks.landing">
       <div className="flex flex-col justify-between gap-x-4 gap-y-2 md:flex-row md:items-start">
         <div className="flex min-w-0 flex-col gap-1">
           <h1 className="text-xl font-semibold" data-testid="tasks.landing.title">

@@ -404,10 +404,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the fixed expiry choices (EXPIRY_HOURS)' },
   'src/ui/screens/home/Overview.tsx': {
-    count: 2,
+    count: 3,
     reason:
-      'the three tiles of the open tasks (closed list) and the other organisations of the user with tasks in the ' +
-      'shown tile (a handful); the two groupings are a ToggleGroup',
+      'the six situations of the summary as figures of the calm overview (closed list), the four other situations ' +
+      'behind "More situations" (closed list) and the other organisations of the user with tasks in the shown tile ' +
+      '(a handful, behind a disclosure); the two groupings are a ToggleGroup',
   },
   'src/ui/screens/home/HomeScreen.tsx': {
     count: 1,
@@ -438,12 +439,18 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 5,
+    count: 3,
     reason:
-      'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
-      'the readable workgroups and the orders (closed list) – the labels are a Picker (LabelFilter), the three modes ' +
-      'of the view switch a ToggleGroup –, and the active filters of the table in the list (at most one per column: ' +
-      'the twelve built-ins and the fields of one topic, at most 50)',
+      'native <option>s of the dashboard filters: the organizations of the user, the readable workgroups and the ' +
+      'orders (closed list) – the situations and "My tasks" are choices of the calm filter bar, the labels a Picker ' +
+      '(LabelFilter), the three modes of the view switch a ToggleGroup',
+  },
+  'src/ui/screens/tasks/FilterChips.tsx': {
+    count: 1,
+    reason:
+      'the chips of the active filters behind "More filters" (ADR-796 C5): at most one per filter – the ticket ' +
+      'filters (seven), organization, workgroup, state, labels, "Only open tasks", "Only not unique" and one per ' +
+      'column of the table (the twelve built-ins and the fields of one topic, at most 50)',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,

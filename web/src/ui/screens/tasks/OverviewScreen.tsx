@@ -660,6 +660,8 @@ export function OverviewScreen() {
             {...(hiddenChips.length > 0 && {
               hint: t('tasks.filters.active', { count: formatNumber(hiddenChips.length, locale) }),
             })}
+            // `?filters=1` names the opened filters in the address (C6)
+            urlKey="filters"
             testId="tasks.filters.more"
           >
             <div className="flex min-w-0 flex-col gap-4">

@@ -1,7 +1,7 @@
 // Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`), a calm landing page
-// (rule E-70, ADR-796): the summary of all tasks, "New task" (the composer behind one control, reachable without
-// scrolling), the first ten entries of the shown situation with "Show all {n}" to its sub-page
-// (`/o/:org/situation?show=…`, `HomeSituationScreen`), then the link to the user's AI subscriptions.
+// (rule E-70, ADR-796): the summary of all tasks with the link to the user's AI subscriptions in its head, the
+// composer (reachable without scrolling), then the first ten entries of the shown situation with "Show all {n}" to
+// its sub-page (`/o/:org/situation?show=…`, `HomeSituationScreen`).
 //
 // - First the overview (`Overview.tsx`, `core/attention/tiles.ts`): one set of tiles over every org and workgroup the
 //   user reads – one per situation of the open tasks (HOT-53: "Waiting for an answer", "With a person", "Waiting for
@@ -32,7 +32,6 @@ import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
-import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useNow } from '../../countdown/useNow';
@@ -186,12 +185,25 @@ export function HomeScreen() {
   );
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 p-4" data-testid="home.screen">
-      <Overview org={org} show={show} onShow={choose} by={by} onBy={group} requests={requests} />
-      {/* "New task" right below the summary, reachable without scrolling (ADR-796): one control that opens the
-          composer; open by itself while the organization has no task yet (`?new=1` names it in the address) */}
-      <Disclosure summary={t('attention.new')} defaultOpen={empty} urlKey="new" testId="home.new">
-        {compose}
-      </Disclosure>
+      <Overview
+        org={org}
+        show={show}
+        onShow={choose}
+        by={by}
+        onBy={group}
+        requests={requests}
+        links={
+          <Link
+            className="flex min-h-11 items-center text-sm text-blue-800 underline"
+            to="/subscriptions"
+            data-testid="home.subscriptions"
+          >
+            {t('shell.link.subscriptions')}
+          </Link>
+        }
+      />
+      {/* the composer right below the summary, reachable without scrolling (ADR-796) */}
+      {compose}
       {by === 'person' ? (
         <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
       ) : (
@@ -218,13 +230,6 @@ export function HomeScreen() {
           })}
         />
       )}
-      <Link
-        className="flex min-h-11 items-center self-start text-sm underline"
-        to="/subscriptions"
-        data-testid="home.subscriptions"
-      >
-        {t('shell.link.subscriptions')}
-      </Link>
     </main>
   );
 }

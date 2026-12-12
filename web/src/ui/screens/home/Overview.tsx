@@ -15,7 +15,7 @@
 // They are loaded when shown, after every batch of `attention` frames of the shown org's live channel, after every
 // reconnect and every `OTHER_ORGS_MS` for the other orgs (the live channel runs for one org at a time, 03-api.md
 // section 5) – at most once a second (`refreshAcross`).
-import { useEffect } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { refreshAcross } from '../../../core/attention/load';
 import { TILE_FIELD, TILES, type Tile } from '../../../core/attention/tiles';
@@ -119,9 +119,11 @@ export interface OverviewProps {
   readonly onBy: (by: GroupBy) => void;
   /** The user's subscriptions that need their owner: counted in "Needs a decision", not in the sum of the open tasks. */
   readonly requests?: number;
+  /** Further links of the head (the page's link to the user's AI subscriptions). */
+  readonly links?: ReactNode;
 }
 
-export function Overview({ org, show, onShow, by, onBy, requests = 0 }: OverviewProps) {
+export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: OverviewProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const across = useStore((state) => state.attention.across, app.store);
@@ -161,7 +163,7 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0 }: Overview
               : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
           </p>
         </div>
-        <div className="flex flex-col items-start">
+        <div className="flex min-w-0 flex-wrap items-start gap-x-4">
           {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
           <Link
             className="flex min-h-11 items-center text-sm text-blue-800 underline"
@@ -180,6 +182,7 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0 }: Overview
               {t('home.dashboard.people')}
             </Link>
           )}
+          {links}
         </div>
       </div>
       {/* the summary (ADR-796 C14): the six situations that need a person, each number the switch of its list; the
@@ -195,20 +198,23 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0 }: Overview
           }))}
         />
       </div>
-      <Disclosure
-        key={String(MORE_TILES.some(pressed))}
-        summary={t('attention.overview.more')}
-        hint={formatNumber(MORE_TILES.length, locale)}
-        defaultOpen={MORE_TILES.some(pressed)}
-        testId="overview.more"
-      >
-        <ul className="flex min-w-0 flex-col" aria-label={t('attention.overview.more')}>
-          {MORE_TILES.map((name) => (
-            <TileLine key={name} {...tile(name)} />
-          ))}
-        </ul>
-      </Disclosure>
-      <GroupSwitch by={by} onChange={onBy} />
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+        <GroupSwitch by={by} onChange={onBy} />
+        <Disclosure
+          key={String(MORE_TILES.some(pressed))}
+          inline
+          summary={t('attention.overview.more')}
+          hint={formatNumber(MORE_TILES.length, locale)}
+          defaultOpen={MORE_TILES.some(pressed)}
+          testId="overview.more"
+        >
+          <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2" aria-label={t('attention.overview.more')}>
+            {MORE_TILES.map((name) => (
+              <TileLine key={name} {...tile(name)} />
+            ))}
+          </ul>
+        </Disclosure>
+      </div>
       {/* the other organizations whose tasks the numbers count: a detail of the summary (C6) */}
       {elsewhere.length > 0 && (
         <Disclosure
