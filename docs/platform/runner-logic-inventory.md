@@ -63,7 +63,7 @@ added what the first reading missed (the `additions-*` files):
 | low | 92 | 22 | 78 | 192 |
 | total | 433 | 54 | 95 | 582 |
 
-582 items in 815 modules; 347 modules decide nothing (their line in the module table names why).
+582 items in 816 modules; 348 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -589,7 +589,7 @@ covers that.
 | GA-27 | low | moves | retry-policy, threshold, schedule | `src/agent_runner/github/device_flow.py` `start` (168), `poll` (220), `_device_code` (193), constants (120-128) | three attempts for the device code (2 s, 8 s), five unreachable polls in a row, the poll interval and its growth, the flow's end. | WP-26 |
 | GA-35 | low | moves | policy-check, local-state | `src/agent_runner/github/identity.py` `check_account` (717), `same_account` (751), `CHECKED` (164) | that a token must name the record's account (`GET /user`, or `GET /app` for an App) and that a passed check is not repeated for the record version in this daemon. | WP-26 |
 | GA-36 | low | moves | measure-decide | `src/agent_runner/github/identity.py` `foreign` (266), `foreign_counts` (253) | nothing beyond the refusal of GA-31; it counts and logs per daemon (the exemption for `own_read` is a rule). | WP-26 |
-| GA-37 | low | moves | threshold, policy-check, fallback | `src/agent_runner/github/issues.py` `list_issues` (154), `update_issue` (253-258), constants (49-53) | defaults (`open`, `created`, `desc`, 30), at most 10 GitHub pages per operation, what is cut, and that `update_issue` never edits a pull request. | WP-27 |
+| GA-37 | low | moves | threshold, policy-check, fallback | `src/agent_runner/github/issues.py` `list_issues` (154), `update_issue` (259-268), constants (49-53) | defaults (`open`, `created`, `desc`, 30), at most 10 GitHub pages per operation, what is cut, and that `update_issue` changes nothing of a pull request but its state (closes or reopens it). | WP-27 |
 | GA-53 | low | moves | threshold, choose | `src/agent_runner/github/merge_base.py` `fill` (598), `_merge` (770), `_read_blobs` (582), constants (91-97) | a merge fails after 600 s, after more than 1000 single reads; archives instead of blobs above 20 missing contents; 8 reads at once. | WP-27 |
 | GB-06 | low | moves | threshold, local-state, retry-policy | `src/agent_runner/github/moved_target.py` `MAX_ANSWERS`, `store`, `stored`, `settled`, `turn_start`, `answer_id` (98, 454-509, 626) | that a session gets at most 2 answers in a row, that a turn end is judged once, and that an unfinished check is repeated every tick. | WP-28 |
 | GB-16 | low | moves | policy-check | `src/agent_runner/github/ops.py` `text`, `integer`, `obj`, `flag` and the patterns (48-57, 318-343) | that an answer outside the result contract is `upstream_error` instead of being passed on. | WP-26 |
@@ -1221,6 +1221,7 @@ covers that.
 | `src/agent_runner/mail/__init__.py` | none - docstring only |
 | `src/agent_runner/mail/executors.py` | CR-42 |
 | `src/agent_runner/mail/mailboxes.py` | CR-40, CR-41 |
+| `src/agent_runner/mail/oauth.py` | none - carries out what the hub decides (ADR-904 S2c): the hub decides each use of a mailbox's provider sign-in (`POST /v1/device/mailboxes/{id}/use`, rule E-62: never a platform runner device) and the write-back of a rotated refresh token; the device writes once and never retries (a failed write keeps the documented residual), caches and schedules nothing; the public-address check protects the device (zero trust), the token timeout is transport; the device classifies a failure as retryable or not like every executor (CR-42), it repeats nothing itself |
 | `src/agent_runner/mail/reader.py` | CR-42 |
 | `src/agent_runner/metrics/__init__.py` | none - empty file |
 | `src/agent_runner/metrics/counters.py` | CT-37 |
@@ -1515,6 +1516,7 @@ covers that.
 | `src/agent_runner/telegram/bridge.py` | EC-03, TG-01, TG-02, TG-03, TG-04, TG-05, TG-06, TG-07, TG-10 |
 | `src/agent_runner/telegram/client.py` | TG-06, TG-10 |
 | `src/agent_runner/telegram/forms.py` | TG-04, TG-11 |
+| `src/agent_runner/telegram/forwarded.py` | none - the text of a prompt with forwarded messages (format); its only bound is the agent tool's prompt length |
 | `src/agent_runner/telegram/inbound.py` | EC-03, TG-06, TG-07, TG-08, TG-09 |
 | `src/agent_runner/telegram/linking.py` | TG-11, TG-12 |
 | `src/agent_runner/telegram/markup.py` | none - a format: Markdown as Telegram HTML and its parts within Telegram's bound of a message, no rule of its own |

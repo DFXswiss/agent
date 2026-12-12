@@ -167,11 +167,13 @@ async def app_installation_lists(
 
 
 READ_PULL_STATUS, READ_PULLS, READ_CONTENTS = "github.read_pull_status", "github.read_pulls", "github.read_contents"
+READ_REFS = "github.read_refs"
 """The types of the background readers (`app.WANTED`), each exactly what its path reads: the pull status with its
 migration check (contents and pull requests), the outcomes and the moved-target check (`GET /pulls/{n}`: pull requests),
-the keeper's watch of a pull request from a fork and an upstream's tip, and the central conflict watch of every
-linked pull request (`github.watch`, ADR-608) (`GET /pulls/{n}` and a git ref: contents). No
-operation of these types exists, only clients opened for them (`on_repo`; `github.` opens the GitHub credential)."""
+the keeper's watch of a pull request from a fork and the central conflict watch of every linked pull request
+(`github.watch`, ADR-608) (`GET /pulls/{n}` and a git ref: pull requests and contents), and an upstream's tip (a git
+ref: contents). No operation of these types exists, only clients opened for them (`on_repo`; `github.` opens the GitHub
+credential)."""
 
 
 class OnRepo:
@@ -324,10 +326,7 @@ def _refused(client: GitHubClient | None, ctx: OperationContext, error: GitHubEr
     """`repo_not_accessible` with the one next step for a `403` access refusal at execution time (`reach`, KOR-65);
     a permission a company account's App token lacks is `upstream_error` with its own sentence
     (`reach.permission_refusal`)."""
-    repo = ctx.params.get("repo")
-    if client is None or error.kind != "forbidden" or not isinstance(repo, str):
-        return None
-    refused = reach.refusal(client, repo, error)
+    refused = reach.forbidden(client, ctx.params.get("repo"), error)
     return None if refused is None else OperationFailed(refused.code, message=refused.message)
 
 

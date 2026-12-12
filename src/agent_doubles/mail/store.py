@@ -135,6 +135,8 @@ class MailStore:
         self.clock = clock
         self.lock = threading.RLock()
         self._accounts: dict[str, Account] = {}
+        self._bearers: dict[str, str] = {}
+        """Access tokens of `AUTHENTICATE XOAUTH2` -> the user they sign in (`grant_bearer`)."""
         self._uidvalidity = int(clock())
         self.junk_senders = {sender.lower() for sender in junk_senders}
 
@@ -175,6 +177,23 @@ class MailStore:
         if account is None or account.password != password:
             return None
         return account
+
+    def grant_bearer(self, user: str, token: str) -> None:
+        """Let `token` sign in to the account `user` with `AUTHENTICATE XOAUTH2` (the provider double issues it)."""
+        with self.lock:
+            self._bearers[token] = user.lower()
+
+    def revoke_bearer(self, token: str) -> None:
+        with self.lock:
+            self._bearers.pop(token, None)
+
+    def authenticate_bearer(self, user: str, token: str) -> Account | None:
+        """The account when `token` was issued for `user`, else None."""
+        with self.lock:
+            owner = self._bearers.get(token)
+        if owner is None or owner != user.lower():
+            return None
+        return self.account(user)
 
     def accounts(self) -> list[Account]:
         with self.lock:

@@ -236,11 +236,12 @@ Operation types and parameter examples:
 - `github.create_issue` – open an issue (`body` and `labels` optional); the result names its number and URL:
   `{"type": "github.create_issue", "params": {"repo": "example-org/example-repo", "title": "Login fails on Safari", "body": "Steps to reproduce: …", "labels": ["bug"]}}`
 - `github.update_issue` – close or reopen an issue (`state_reason` only together with `state`), change its title or
-  text or replace its labels; name at least one of `state`, `title`, `body` and `labels`:
+  text or replace its labels; name at least one of `state`, `title`, `body` and `labels`. On a pull request's number
+  it takes `state` alone and closes or reopens the pull request:
   `{"type": "github.update_issue", "params": {"repo": "example-org/example-repo", "number": 17, "state": "closed", "state_reason": "completed"}}`
 - `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
-  `labels` (it never merges, closes or approves):
+  `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request):
   `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word.", "draft": false}}`
 - `github.list_pull_requests` – list one page of the pull requests of a repository, newest first (`state`, `base`,
   `sort` `created`/`updated`, `direction`, `per_page` and `page` optional):
@@ -332,7 +333,8 @@ Operation types and parameter examples:
 - `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
   sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
   `wait_seconds` (up to 300) the platform waits for a new mail for you. Never read a mailbox in a work VM and never
-  ask for a mailbox password:
+  ask for a mailbox password. A mailbox that signs in at its provider is read the same way; when the answer says that
+  its owner signs in again, tell the person that command and never try a sign-in yourself:
   `{"type": "mail.find", "params": {"mailbox": "signup", "from": "noreply@example.com", "wait_seconds": 300, "body": true}}`
 - `dfx.debug` – a read-only query of the DFX production database through the debug endpoint, with the debug sign-in
   your task owner released to this workgroup (the tool `dfx_debug` takes the same query): table, select, where,

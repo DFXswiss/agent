@@ -3345,25 +3345,30 @@ Pipeline for every `request_operation`:
    /repos/{r}/installation` with the JWT (kept an hour), and an installation token per (installation, repository,
    permission set) through `POST /app/installations/{id}/access_tokens {repositories: [<name>], permissions}`: the
    permissions of the operation's type (`app.WANTED`, exactly those of the endpoints its path calls, pre-check
-   included; `metadata` read always): branch writes and `github.merge_base` `contents` write; the keeper's merge
+   included, as GitHub enforces them on a private repository; `metadata` read always): branch writes `contents`
+   write; `github.merge_base` `contents` write and `pull_requests` read (`app.ON_BRANCH`: it reads the pull request
+   first, which GitHub refuses to `contents` alone on a private repository); the keeper's merge
    (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
-   write plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
-   and approvals, `checks` and `statuses` for green checks and agent CI's gate) and, on a base that declares migration
-   series, `pull_requests` read for the pull request's files of the migration check (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
-   `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`);
+   write and `pull_requests` read (`app.ON_BRANCH`) plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
+   and approvals, `checks` and `statuses` for green checks and agent CI's gate); the migration check of a base that
+   declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
+   `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
+   `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it);
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
-   `github.create_issue`/`update_issue` `issues` write (`update_issue` refuses a pull request's number before it
-   writes); `github.list_issues`/`get_issue` `issues` read;
+   `github.create_issue` `issues` write; `github.update_issue` `issues` write and `pull_requests` write (`app.EITHER`:
+   it closes or reopens a pull request's number with `state` alone); `github.list_issues` `issues` read;
+   `github.get_issue` `issues` read and `pull_requests` read (a pull request's number);
    `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a brief
    `github.get_pull_request`, the default, also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
    pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
-   check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
-   upstream's tip and the central conflict watch of every linked pull request (ADR-608), `contents` read); any other type and a token without repository (`github.list_repositories`)
+   check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
+   central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
+   an upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
    new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
    `push.workflows_between` and opened with `ops.widened_client`, and a commit or a replayed tree of a rebase whose
@@ -3371,7 +3376,9 @@ Pipeline for every `request_operation`:
    for any other commit or tree),
    narrowed to what the installation grants; a `403 Resource not accessible by integration` of such a token is a
    missing permission (`reach.permission_refusal`: `upstream_error` naming what the token lacks), never the step to
-   install the App. A read of
+   install the App - in the repository check, in a later read of a pre-check (`reach.forbidden` in `access.client`
+   and the merge's gates) and in an executor alike, never the general "The repository could not be checked at
+   GitHub.". A read of
    another repository than the operation's, and a background read of several repositories, opens one client per
    repository (`ops.on_repo`). Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
    drops one; uses of one token key wait for each other while it is minted, uses of other keys never do. The branch
@@ -3505,6 +3512,30 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   after it; it is never logged.
 - Many `mail.find` run at once, each in its own thread and connection (bounded by the runner's worker threads); no
   VM, slot or queue.
+- **The provider's own sign-in** (ADR-904 stage S2c, `mail.oauth`): a mailbox whose body holds `oauth` (token
+  address, the owner's client ID and secret, refresh token, scope) in place of `imap_password` gets, once per
+  operation and before the first look, a short-lived access token from `mail.oauth.access(context, mailbox,
+  operation_id)` - the one function of the mailbox path every operation on a released mailbox uses (the writing
+  operations of stage S2a adopt it). First the hub decides the use (`POST /v1/device/mailboxes/{id}/use`, 03-api.md
+  §6.1): it allows only the device rule E-62 names - on a platform device the central executor, never the runner
+  device the session runs on - and its `403` is `rights_denied` before anything is sent (`hub_unreachable` when the
+  hub cannot be asked). The token address must be `https`, and the token address's host and the
+  IMAP host must resolve to public internet addresses only (the rule of `web.request`, §12.3b; `rights_denied`
+  otherwise, before anything is sent); the token request (`grant_type=refresh_token`, 30 s, no redirect, no proxy,
+  the device's trust store, the answer read up to 64 KiB) and every IMAP connection go to the first checked address
+  with the host as the TLS server name, and the sign-in is `AUTHENTICATE XOAUTH2`. `invalid_grant` is `upstream_error`
+  "… its owner signs in again with agent-platform mailbox signin --id <id>." (not retryable), `invalid_client` and
+  `unauthorized_client` name the owner's client registration, any other answer without a token is `upstream_error`
+  (retryable for `5xx`, `429` and a `200` out of form), no answer in time `timeout`, a connection or TLS failure
+  `upstream_error` (retryable). A failure here is audited like every outcome (`mail.read` with `count` 0; `result`
+  also `rights_denied` and `hub_unreachable`). A rotated refresh token is sealed back before the token is used: the opened body with the
+  new refresh token as the record's next version under the owner's newest `CK` epoch (author the device), one `PUT
+  /v1/device/mailboxes/{id}` naming the operation (03-api.md §6.1; the hub decides), and a fact line
+  `runner.mail_oauth rotation_unsaved` when it is not stored (a `version_conflict`, a refusal, a hub out of reach) -
+  no second write (rule E-76), the record keeps the replaced token (the residual of ADR-904 S2c), the read goes on. The device caches no token and
+  schedules nothing; no token, secret, token address or IMAP host appears in a message, log line, audit row or
+  answer. The automatic Claude login and `mailbox.check` sign in with a password only; a mailbox with `oauth` is no
+  login mailbox for them.
 
 ### 12.3 `dfx.debug`: the DFX debug endpoint (DBG-01, ADR-110)
 
@@ -4314,7 +4345,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    - Only a `message` with text from a person (`from.is_bot` false) in a private chat whose sender is in the record's
      `accounts` with that chat is a prompt. A sender who is not linked, a group, a supergroup, a channel post, a bot or
      any other update gets no answer (counted `refused`). A voice message of a linked account (`voice` with a
-     `file_id` and a `duration`, not forwarded, not edited; ADR-835) is a prompt as well, whose text the guest
+     `file_id` and a `duration`, not forwarded - a forwarded one is a forwarded message, below -, not edited;
+     ADR-835) is a prompt as well, whose text the guest
      transcribes: one over 10 minutes by its `duration` (`media.VOICE_MAX_SECONDS`) or over 20 MiB by its `file_size`
      gets the fixed "too long" or "too large" text before anything is downloaded; else, right before each hand-over
      (the session runs and its golden has the guest change `ADR-835`, else the update is kept as for an older guest),
@@ -4375,10 +4407,20 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `ATTACHMENT_REFUSED`. A guest without the change `ADR-908` gets the fixed text that files are not accepted yet,
      once per album (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`).
      A sticker,
-     an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
-     account gets the fixed text that only text and voice messages, pictures and files reach the orchestrator, once
-     per album too (an
-     album of videos); a service message in
+     an animation (which Telegram sends with a `document` field too), a video, an edited message or any other message without text of a linked
+     account gets the fixed text that only text and voice messages, pictures and files (and the text of forwarded
+     messages) reach the orchestrator, once per album too (an album of videos); a forwarded message (`forward_origin`, ADR-911) is a
+     prompt: its text or caption in a block marked as written by someone else, with its origin as far as Telegram
+     reveals it (`telegram.forwarded`), and its photo, file, voice message or other part named there as not passed
+     on (a forwarded picture or file is never attached); a forwarded `/start` is a forwarded message, never a link. The hub's answer to a taken status names the gap
+     and the wait (`forwarded_group` `{gap_s, wait_s}`, `03-api.md` §6.1; `inbound.take_group`): the own texts and
+     forwarded messages of one linked chat sent within `gap_s` (by their `date`) of each other form a group when one
+     of them is forwarded and their text fits a prompt: one prompt, in the order sent, with the first message's event
+     ID (`inbound.group`); its other messages are marked `delivering` with that ID at the first hand-over (the group is
+     then frozen) and settled with the first one's state, and the offset goes past the last one. A group, or a text of
+     the user, that ends the batch waits until `wait_s` after its `date` by the sync runtime's wall clock, at most
+     `wait_s` on the monotonic clock (`inbound.gather_wait`). Without the hub's values nothing is grouped and nothing
+     waits, and `decision_missing` is logged once. A service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
      counted `refused`, as nobody wrote it.
    - `/start <code>` of a person in a private chat while a `telegram.link` of the owner is open (`03-api.md` §4.10),
@@ -4550,7 +4592,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    owed to come off (`receipts.answered`), and every pass takes off what is owed (`receipts.clear_owed`, also after a
    pass the pause ended); best effort, the marks in the daemon's memory. A text prompt that replies to a message carries
    the quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096
-   characters; nothing for a forwarded message, and nothing for the caption of a picture or a file, ADR-908).
+   characters; nothing for a forwarded message, and nothing for the caption of a picture or a file, ADR-908). A group's prompt (ADR-911 §2) keeps that line before each own text
+   of the group, and its receipt goes on every message of the group, the first one first (`inbound._receipts`), also
+   after the hub's `prompt_taken`.
 5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
    of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
    `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,
@@ -4619,7 +4663,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
 German, in one message, without personal data, a host name or an address: only text and voice messages, pictures and
-files the user sends reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the three texts of ADR-908
+files the user sends, and the text of messages the user forwards, reach the orchestrator (edited ones do not;
+`TEXT_ONLY`); the three texts of ADR-908
 for a picture or a file - too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not passed on
 (`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the
 orchestrator is not connected yet, so the message was not passed on - open the page "Orchestrator" once to connect it
