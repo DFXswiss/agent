@@ -16,10 +16,11 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from agent_runner.credentials import subscriptions
 from agent_runner.crypto import central as central_crypto
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.model import gateways, operator
-from agent_runner.relay import loop, server, tasks
+from agent_runner.relay import loop, secrets, server, tasks
 from agent_runner.sync import runtime as sync_runtime
 
 ROOT = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
@@ -272,8 +273,8 @@ def test_the_secrets_step_writes_the_pool_through_the_subscription_store(monkeyp
         async def request(self, method: str, target: str, body: Any = None) -> Any:
             return {"secrets": []}
 
-    monkeypatch.setattr(tasks.subscriptions, "store_login", store_login)
-    monkeypatch.setattr(tasks.secrets.CentralSecrets, "import_pool", import_pool)
+    monkeypatch.setattr(subscriptions, "store_login", store_login)
+    monkeypatch.setattr(secrets.CentralSecrets, "import_pool", import_pool)
     asyncio.run(tasks._secrets(found, Hub()))
     assert stored == [("owner", "record", None)]
 

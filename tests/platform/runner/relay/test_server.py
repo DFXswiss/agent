@@ -146,7 +146,8 @@ def served(upstream: str | None, **over: Any) -> books.Served:
 
 @pytest.fixture
 def rig() -> Iterator[Rig]:
-    book, reports, lines = books.Book(), books.Reports(), []
+    book, reports = books.Book(), books.Reports()
+    lines: list[str] = []
     relay = server.Relay(book, reports, now=lambda: NOW, log=lines.append, connect_timeout=2.0, read_timeout=5.0)
     found = server.Server(relay, "127.0.0.1", 0)
     found.start()
@@ -435,7 +436,7 @@ def test_a_client_that_goes_away_at_the_cap_costs_nothing() -> None:
                 raise OSError("reset")
 
         shut: list[object] = []
-        found.shutdown_request = shut.append  # type: ignore[method-assign]
+        found.shutdown_request = shut.append  # type: ignore[method-assign,assignment]
         gone = Gone()
         found.process_request(gone, ("127.0.0.1", 1))
         assert (found.refused, shut) == (1, [gone])
@@ -450,7 +451,7 @@ def test_a_failure_to_start_a_handler_frees_its_slot(monkeypatch: pytest.MonkeyP
         def failing(self: Any, request: Any, client_address: Any) -> None:
             raise RuntimeError("no thread")
 
-        monkeypatch.setattr(server.ThreadingHTTPServer, "process_request", failing)
+        monkeypatch.setattr(ThreadingHTTPServer, "process_request", failing)
         with pytest.raises(RuntimeError):
             found.process_request(object(), ("127.0.0.1", 1))
         assert found.slots.acquire(blocking=False)  # released again

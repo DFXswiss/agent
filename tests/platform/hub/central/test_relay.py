@@ -18,6 +18,7 @@ import pytest
 from agent_hub.central import relay
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.scheduler import settings as scheduler_settings
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
 
@@ -257,7 +258,7 @@ def test_the_outbox_handlers_of_the_relay(
         # a report of the relay: the session of another device is taken only from the executor that serves it
         owner = handlers.session_of(pushed, session)  # type: ignore[arg-type]
         assert str(owner[3]) == session
-        monkeypatch.setattr(handlers.scheduler_settings, "access", lambda: SimpleNamespace(root_key=root_public()))
+        monkeypatch.setattr(scheduler_settings, "access", lambda: SimpleNamespace(root_key=root_public()))
         with pytest.raises(HubError):  # listed to it, but no grant of it yet: it serves nothing
             handlers.session_of(from_executor, session)  # type: ignore[arg-type]
         assert not handlers.relayed_elsewhere(pushed, session)  # type: ignore[arg-type]
@@ -266,11 +267,11 @@ def test_the_outbox_handlers_of_the_relay(
             " VALUES (%s, %s, %s, %s, %s, %s)",
             (uuid7(), session, executor.id, bytes(32), base64.urlsafe_b64decode(SEALED + "=="), now),
         )
-        monkeypatch.setattr(handlers.scheduler_settings, "access", lambda: None)
+        monkeypatch.setattr(scheduler_settings, "access", lambda: None)
         with pytest.raises(HubError):  # the hub's configuration is not bound yet
             handlers.session_of(from_executor, session)  # type: ignore[arg-type]
         assert not handlers.relayed_elsewhere(pushed, session)  # type: ignore[arg-type]
-        monkeypatch.setattr(handlers.scheduler_settings, "access", lambda: SimpleNamespace(root_key=root_public()))
+        monkeypatch.setattr(scheduler_settings, "access", lambda: SimpleNamespace(root_key=root_public()))
         assert handlers.session_of(from_executor, session) == owner  # type: ignore[arg-type]
         # the session runs through the relay: only its executor's observations count, never its runner's
         assert handlers.relayed_elsewhere(pushed, session)  # type: ignore[arg-type]

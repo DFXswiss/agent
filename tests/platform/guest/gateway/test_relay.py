@@ -195,6 +195,7 @@ def test_a_grant_of_another_session_is_refused(
         if named_session is None:
             plaintext = json.dumps({"x": 1}).encode()
         else:
+            assert named_grant is not None
             plaintext = grants.document(
                 grant_id=named_grant,
                 session_id=named_session,

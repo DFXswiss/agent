@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_hub.central import secretformat
 from agent_runner.crypto import central as central_crypto
+from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.model import gateways
 from agent_runner.relay import keys, secrets, tasks
@@ -125,7 +126,7 @@ def test_an_item_not_for_this_executor_is_refused(kem: X25519PrivateKey, make: A
 
 def test_a_body_out_of_form_is_refused(kem: X25519PrivateKey, monkeypatch: pytest.MonkeyPatch) -> None:
     for plaintext in (b"not json", b"[1]", b'{"other":1}'):
-        monkeypatch.setattr(secrets.hpke, "open_", lambda *_args, text=plaintext, **_kw: text)
+        monkeypatch.setattr(hpke, "open_", lambda *_args, text=plaintext, **_kw: text)
         with pytest.raises(secrets.Refused) as refused:
             secrets.verify_open(ROOT_PUBLIC, DEVICE, kem, item(kem, "platform_model_key", "K"))
         assert refused.value.reason == secrets.INVALID
@@ -270,7 +271,8 @@ def test_the_keys_of_the_issuer_and_the_spend(tmp_path: Path, monkeypatch: pytes
         "p", secrets.MODEL_KEY, "platform", 1, "PLATFORM"
     )
     assert (keys.management_key(executor, path), keys.spend_key(executor, path)) == ("MANAGED", "PLATFORM")
-    for value in (None, {}, {"central": []}, {"central": {"functions": "secrets"}}):
+    values: tuple[Any, ...] = (None, {}, {"central": []}, {"central": {"functions": "secrets"}})
+    for value in values:
         assert not keys.central(value)
     monkeypatch.setattr(gateways, "running_service", lambda context: None)
     assert keys._desired(device) is None

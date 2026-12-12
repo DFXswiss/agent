@@ -429,7 +429,7 @@ def test_what_the_provider_answered_goes_to_the_hub(store_dsn: str) -> None:
 
 def test_the_list_out_of_form_is_read_item_by_item() -> None:
     good = entry()
-    items = [
+    items: list[Any] = [
         good,
         "x",
         {**good, "session_id": "nope"},

@@ -56,7 +56,7 @@ def answer_relay(found: FKit, answer: dict[str, Any]) -> None:
         calls.append(("put_credential", (sid, dict(credential))))
         return dict(answer)
 
-    found.guest.put_credential = put_credential  # type: ignore[method-assign]
+    found.guest.put_credential = put_credential  # type: ignore[method-assign,assignment]
 
 
 def case(store_dsn: str, tmp_path: Path, body: Any) -> None:
@@ -157,7 +157,8 @@ def test_the_relay_needs_the_hubs_function_and_a_platform_device() -> None:
         assert not await relay.applies(env, None)
         env.desired = {"central": {"functions": ["operations"]}}
         assert not await relay.applies(env, "vm-1")
-        for value in (None, {}, {"central": []}, {"central": {"functions": "relay"}}):
+        values: tuple[Any, ...] = (None, {}, {"central": []}, {"central": {"functions": "relay"}})
+        for value in values:
             assert not relay.central(value)
 
     asyncio.run(main())
@@ -396,7 +397,7 @@ def test_ready_waits_for_the_grant_of_the_key(monkeypatch: pytest.MonkeyPatch, r
                 env.desired = {"sessions": [{"session_id": "s1", "relay": grant()}]}
             env.now += seconds
 
-        monkeypatch.setattr(relay.asyncio, "sleep", sleep)
+        monkeypatch.setattr(asyncio, "sleep", sleep)
         body = await relay.ready(env, "s1", {"access": "platform", "relay": None}, KEY)
         assert body == {"access": "platform", "relay": {"grant_id": GRANT, "sealed": SEALED}}
         assert slept == [relay.POLL_S, relay.POLL_S]
