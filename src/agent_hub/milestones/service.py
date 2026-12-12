@@ -33,6 +33,7 @@ pull requests and tasks of a workgroup the reader cannot read are answered as `h
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
@@ -74,6 +75,10 @@ _COLUMNS = (
     " cancelled_by, created_at, created_by, updated_at, updated_by"
 )
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+"""The form of a target day (`contracts/common.json#/$defs/milestone_day` checks the ranges of month and day too)."""
+TIME_RE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
+"""The form of a target time, `HH:MM` (`contracts/common.json#/$defs/milestone_time`)."""
 
 
 @dataclass(frozen=True)
@@ -168,21 +173,22 @@ def _time(value: datetime | None) -> str | None:
 
 def check_target(day: str, at: str | None, zone: str) -> Target:
     """A target of a request (`/target/day`, `/target/time`, `/target/zone`): a day of the form `YYYY-MM-DD` between
-    1900 and 2999, an optional local time `HH:MM`, and a zone (`UTC` or a region's, ADR-906 section 6)."""
+    1900 and 2999, an optional local time `HH:MM`, and a zone (`UTC` or a region's, ADR-906 section 6). Only these
+    forms of the contract: the other forms ISO 8601 and `fromisoformat` know (`2026-W50-1`, `20261212`, `T1200`,
+    `12:00:00`) are refused before parsing."""
+    if DAY_RE.fullmatch(day) is None:
+        raise _invalid("/target/day")
     try:
         found_day = date.fromisoformat(day)
-    except ValueError:
+    except ValueError:  # a day that does not exist, e.g. 2026-02-30
         raise _invalid("/target/day") from None
-    if len(day) != 10 or not date(1900, 1, 1) <= found_day <= date(2999, 12, 31):
+    if not date(1900, 1, 1) <= found_day <= date(2999, 12, 31):
         raise _invalid("/target/day")
     found_time = None
     if at is not None:
-        try:
-            found_time = time.fromisoformat(at)
-        except ValueError:
-            raise _invalid("/target/time") from None
-        if len(at) != 5:
+        if TIME_RE.fullmatch(at) is None:
             raise _invalid("/target/time")
+        found_time = time.fromisoformat(at)
     tz = zone_of(zone, "/target/zone")
     return Target(found_day, found_time, zone, rule.due_at(found_day, found_time, tz))
 

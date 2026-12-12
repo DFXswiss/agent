@@ -155,10 +155,31 @@ def test_a_cursor_of_another_form_is_refused(board: Board, cursor: str) -> None:
     assert response.json()["detail"]["pointers"] == ["/cursor"]
 
 
-def test_a_local_time_with_seconds_is_refused() -> None:
+@pytest.mark.parametrize(
+    ("day", "at", "pointer"),
+    [
+        # forms ISO 8601 and `fromisoformat` know but the contract refuses (Review 1)
+        ("2026-W50-1", None, "/target/day"),
+        ("20261212", None, "/target/day"),
+        ("2026-12-1", None, "/target/day"),
+        ("2026-12-31", "T1200", "/target/time"),
+        ("2026-12-31", "1200", "/target/time"),
+        ("2026-12-31", "17:00:00", "/target/time"),
+        ("2026-12-31", "7:00", "/target/time"),
+        ("2026-12-31", "24:00", "/target/time"),
+        ("2026-12-31", "12:60", "/target/time"),
+    ],
+)
+def test_only_the_contracts_forms_of_a_target_are_taken(day: str, at: str | None, pointer: str) -> None:
     with pytest.raises(HubError) as refused:
-        service.check_target("2026-12-31", "17:00:00", "UTC")
-    assert refused.value.detail == {"pointers": ["/target/time"]}
+        service.check_target(day, at, "UTC")
+    assert refused.value.detail == {"pointers": [pointer]}
+
+
+def test_the_contracts_forms_of_a_target_are_taken() -> None:
+    found = service.check_target("2026-12-31", "23:59", "UTC")
+    assert (found.day.isoformat(), found.time.isoformat() if found.time else None) == ("2026-12-31", "23:59:00")
+    assert service.check_target("2026-12-31", "00:00", "UTC").time is not None
 
 
 MILESTONE = "01a26af0-0000-7000-8000-000000000001"
