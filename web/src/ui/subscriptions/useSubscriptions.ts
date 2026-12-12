@@ -2,8 +2,9 @@
 // 15 minutes; a faster refresh shows nothing new), and at once when a `subscription.attention` notification arrives (a
 // subscription needs its owner: it shows in "Needs your decision" right away), with the state of the load and a reload.
 // The first load shows what the list names as soon as it is there (`listedRows`, owner rule 2026-12-12: "Ich möchte
-// alles auf Agent immer innerhalb von 100 Millisekunden geladen haben."), then the opened rows of the same load; a
-// later load keeps the rows shown until its own are opened. Their figures are the hub's (`useSummary`,
+// alles auf Agent immer innerhalb von 100 Millisekunden geladen haben."), then the opened rows of the same load (a page
+// may hold the opening until its figures are there, `hold`); a later load keeps the rows shown until its own are
+// opened. Their figures are the hub's (`useSummary`,
 // `core/subscriptions/summary.ts`): read side by side with the list - they need its rows only for the names of the
 // holder of the role `operator` (`summaryTarget`) -, every `REFRESH_MS` too, at once with a `subscription.attention`
 // notification, when the range of the chart changes, and on its own reload.
@@ -16,6 +17,7 @@ import {
   opening,
   openSubscriptions,
   operatorOrgs,
+  type SubscriptionList,
   type SubscriptionRow,
 } from '../../core/subscriptions/subscriptions';
 import { historyRange, loadSummary, type Summary } from '../../core/subscriptions/summary';
@@ -32,30 +34,29 @@ export interface SubscriptionsState {
   readonly reload: () => void;
 }
 
-export function useSubscriptions(): SubscriptionsState {
+/** `hold`: the records of a list are opened only once it is false - a page whose figures come first (`useSummary`)
+ *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once. */
+export function useSubscriptions(hold = false): SubscriptionsState {
   const { app } = useAppEnv();
   const [rows, setRows] = useState<readonly SubscriptionRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
+  // the newest list read (a new object with every read): its records are opened while `hold` is off
+  const [list, setList] = useState<SubscriptionList | null>(null);
   const reload = useCallback(() => setRound((value) => value + 1), []);
   const signal = useStore(selectSubscriptionSignal, app.store);
   useEffect(() => {
     let live = true;
     const read = () =>
-      listSubscriptions(app.tasks)
-        .then((list) => {
+      listSubscriptions(app.tasks).then(
+        (found) => {
+          if (!live) return;
           // only rows not yet shown are replaced by the list's: opened rows stay until this load opened its own
-          if (live) setRows((shown) => (shown === null ? listedRows(list) : shown));
-          return live ? openSubscriptions(app.tasks, list) : null;
-        })
-        .then(
-          (found) => {
-            if (!live || found === null) return;
-            setRows(found);
-            setError(null);
-          },
-          (failure: unknown) => live && setError(requestErrorCode(failure)),
-        );
+          setRows((shown) => (shown === null ? listedRows(found) : shown));
+          setList(found);
+        },
+        (failure: unknown) => live && setError(requestErrorCode(failure)),
+      );
     void read();
     const timer = setInterval(() => void read(), REFRESH_MS);
     return () => {
@@ -63,7 +64,29 @@ export function useSubscriptions(): SubscriptionsState {
       clearInterval(timer);
     };
   }, [app, round, signal]);
+  useEffect(() => {
+    if (list === null || hold) return;
+    let live = true;
+    openSubscriptions(app.tasks, list).then(
+      (found) => {
+        if (!live) return;
+        setRows(found);
+        setError(null);
+      },
+      (failure: unknown) => live && setError(requestErrorCode(failure)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, list, hold]);
   return { rows, error, reload };
+}
+
+/** Whether the figures are read with the keys of the names (`summaryTarget`): only for the holder of the role
+ *  `operator` with a granted organization, whose figures wait for the opened records. */
+export function useNamedSummary(): boolean {
+  const { app } = useAppEnv();
+  return useStore(() => operatorOrgs(app.tasks).length > 0, app.store);
 }
 
 export interface SummaryState {
@@ -89,7 +112,7 @@ export function useSummary(rows: readonly SubscriptionRow[] | null, rangeId: str
     setError(null);
     setRound((value) => value + 1);
   }, []);
-  const named = useStore(() => operatorOrgs(app.tasks).length > 0, app.store);
+  const named = useNamedSummary();
   // the rows the figures are read with: the operator's opened ones (their names), else none
   const basis = named ? (rows === null || rows.some(opening) ? undefined : rows) : null;
   // without names the figures follow their own clock and the notifications; with names every new list reads them

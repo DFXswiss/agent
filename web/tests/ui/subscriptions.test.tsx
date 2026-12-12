@@ -763,6 +763,26 @@ describe('the page', () => {
     expect(t.client.of(SUMMARY)).toHaveLength(1);
   });
 
+  it('opens the records once the figures are there, so the hub answers the figures first', async () => {
+    const t = await fullWorld();
+    const figures = deferred<unknown>();
+    t.client.on(SUMMARY, () => figures.promise);
+    mount(t, ALL, '/subscriptions/all');
+    await waitFor(() => expect(t.client.of(LIST)).toHaveLength(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    expect(t.client.of(`GET /v1/subscriptions/${id(1)}`)).toHaveLength(0);
+    await act(async () => {
+      figures.resolve(answer(NOW, GENERAL, FABLE));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(t.client.of(`GET /v1/subscriptions/${id(1)}`)).toHaveLength(1));
+    await opened();
+    expect(t.client.of(SUMMARY)).toHaveLength(1);
+  });
+
   it('reports a failed load of the list and loads again on "Reload"', async () => {
     const t = await world();
     t.client.on(LIST, () => {

@@ -67,10 +67,18 @@ def _identities(connection: Connection, records: list[UUID]) -> dict[UUID, Ident
 
 def _epochs(connection: Connection, owner: UUID) -> set[int]:
     """The epochs of the owner's `CK` the hub holds."""
+    return _epochs_of(connection, [owner]).get(owner, set())
+
+
+def _epochs_of(connection: Connection, owners: list[UUID]) -> dict[UUID, set[int]]:
+    """The epochs of the `CK` of every owner of `owners` the hub holds, in one read."""
     rows = connection.execute(
-        "SELECT epoch FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %s", (owner,)
+        "SELECT scope_id, epoch FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = ANY(%s::uuid[])", (owners,)
     ).fetchall()
-    return {int(row[0]) for row in rows}
+    found: dict[UUID, set[int]] = {}
+    for owner, epoch in rows:
+        found.setdefault(owner, set()).add(int(epoch))
+    return found
 
 
 def _author_key(connection: Connection, owner: UUID, author: str, writers: Writers) -> bytes | None:
@@ -165,7 +173,13 @@ def verdicts(
     connection: Connection, owner: UUID, identities: list[Identity], platform: PlatformState | None
 ) -> dict[UUID, str]:
     """The verdict of every given record of the owner, by record ID; `platform` the verified platform state."""
-    epochs = _epochs(connection, owner)
+    return _verdicts(connection, owner, identities, platform, _epochs(connection, owner))
+
+
+def _verdicts(
+    connection: Connection, owner: UUID, identities: list[Identity], platform: PlatformState | None, epochs: set[int]
+) -> dict[UUID, str]:
+    """`verdicts` with the owner's epochs read already (`_epochs_of`)."""
     writers = Writers(connection, owner, platform)
     return {identity.id: verdict(connection, identity, epochs, writers) for identity in identities}
 
@@ -186,7 +200,8 @@ def of_records(
         identity = stored.get(record)
         if identity is not None and identity.owner.id == owner:
             owners.setdefault(owner, []).append(identity)
+    epochs = _epochs_of(connection, list(owners)) if owners else {}
     found: dict[UUID, str] = {}
     for owner, identities in owners.items():
-        found.update(verdicts(connection, owner, identities, platform))
+        found.update(_verdicts(connection, owner, identities, platform, epochs.get(owner, set())))
     return {record: found.get(record, UNVERIFIABLE) for record in asked}
