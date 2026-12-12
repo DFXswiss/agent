@@ -2,15 +2,20 @@
 // contract of pull request 1027 says: the field "Agent" of the composer only with `multi_agent` on (the hub's rows,
 // the workgroup default preselected and marked, the model list of the chosen family, the four fields in
 // `POST /v1/tasks`, the hub's refusal with what is missing, the retry, the chat after the send of another program);
-// the pinned combination on the task page, without the tab "Claude Code" for another program and with the card of a
-// failure `combination_unavailable`; the sentence of that failure in the chat; the section "Default agent" of the
+// the subscription rows of the relayed families disabled while the owner decides; the pinned combination on the task
+// page, without the tab "Claude Code" for another program and with the card of a session that waits or failed with
+// `combination_unavailable` (its `combination_detail`, session rows checked against the contract); that failure in the
+// chat by its title only (one place, E-61); the section "Default agent" of the
 // workgroup settings for admins and other readers; the model change of the tab "Details" inside the pinned family;
 // German.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n } from '../../src/core/i18n';
-import { HubError } from '../../src/core/net/signedFetch';
+import { errorOf, HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { putSession, putTasks, type SessionRow, type TaskRow } from '../../src/core/store/slices/tasks';
 import { chatItem } from '../../src/ui/chat-items/session.status';
@@ -22,13 +27,17 @@ import { TaskModel } from '../../src/ui/task-tabs/details/TaskModel';
 import older from '../../../contracts/fixtures/api/config.response/valid/basic.json';
 import { MODELS } from '../core/tasks/models-fixtures';
 import { sessionRow, taskRow, taskWorld, type TaskWorld, type WorldOptions } from '../core/tasks/world';
+import { WEB_DIR } from '../helpers';
 import { MAIN, mount, TASK } from './chat-world';
 
 const EN = createI18n('en');
 const CLAUDE = { agent_program: 'claude-code', provider_family: 'claude', access_kind: 'subscription' };
 const DFX = { agent_program: 'claude-code', provider_family: 'openrouter', access_kind: 'platform' };
 const CODEX = { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'api_key' };
-const AGY = { agent_program: 'antigravity-cli', provider_family: 'google', access_kind: 'subscription' };
+const AGY = { agent_program: 'antigravity-cli', provider_family: 'google', access_kind: 'api_key' };
+/** The subscription rows of the relayed families: listed by the hub, awaiting the owner's decision. */
+const CODEX_SUB = { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'subscription' };
+const AGY_SUB = { agent_program: 'antigravity-cli', provider_family: 'google', access_kind: 'subscription' };
 const ROWS = [CLAUDE, DFX, CODEX, AGY];
 /** The hub's model list with the family of every model (ADR-1027): the Claude models, one OpenAI and one Google. */
 const FAMILY_MODELS = {
@@ -39,6 +48,13 @@ const FAMILY_MODELS = {
     { ...MODELS.models[0]!, model_id: 'gemini-4-neon', label: 'Gemini 4 Neon', provider_family: 'google' },
   ],
 };
+const contract = (path: string): object =>
+  JSON.parse(readFileSync(join(WEB_DIR, '..', 'contracts', path), 'utf8')) as object;
+const ajv = new Ajv2020({ strict: false });
+ajv.addSchema(contract('common.json'));
+ajv.addSchema(contract('api/objects.json'));
+/** A session row as `api/objects.json#/$defs/session_row` allows it. */
+const validSessionRow = ajv.getSchema('https://agent.dfx.swiss/contracts/api/objects.json#/$defs/session_row')!;
 const options = (select: HTMLElement) => within(select).getAllByRole('option') as HTMLOptionElement[];
 const texts = (select: HTMLElement) => options(select).map((item) => item.textContent);
 
@@ -113,8 +129,9 @@ describe('the field "Agent" of a new task', () => {
       'Claude Code – Claude, Subscription (workgroup default)',
       'Claude Code – DFX (OpenRouter), DFX access',
       'Codex – OpenAI, API key',
-      'Antigravity CLI (Gemini 4 Neon) – Google, Subscription',
+      'Antigravity CLI (Gemini 4 Neon) – Google, API key',
     ]);
+    expect(screen.queryByTestId('composer.agent.awaiting')).toBeNull();
     expect(screen.getAllByTestId('composer.agent.option').map((item) => item.dataset.default)).toEqual([
       'true',
       'false',
@@ -155,7 +172,7 @@ describe('the field "Agent" of a new task', () => {
     const { t } = await composer();
     const select = await screen.findByTestId('composer.agent');
     await waitFor(() => expect(screen.getByTestId('composer.model')).toHaveValue('claude-fable-5-2'));
-    fireEvent.change(select, { target: { value: 'antigravity-cli/google/subscription' } });
+    fireEvent.change(select, { target: { value: 'antigravity-cli/google/api_key' } });
     expect(texts(screen.getByTestId('composer.model'))).toEqual(['Default (settings)', 'Gemini 4 Neon']);
     fireEvent.change(select, { target: { value: 'claude-code/claude/subscription' } });
     expect(screen.getByTestId('composer.model')).toHaveValue('claude-fable-5-2');
@@ -205,10 +222,11 @@ describe('the field "Agent" of a new task', () => {
     expect(await send(failing.t)).not.toHaveProperty('agent_program');
   });
 
-  it("shows the hub's refusal of a program no device can run now, with what is missing", async () => {
+  it("shows the hub's refusal of another program, with what is missing (03-api.md section 4.6.7)", async () => {
     const { t } = await composer({
       answer: () => {
-        throw new HubError('combination_unavailable', 409, { detail: 'device_runtime' });
+        // the error body {error, detail: {reason}} of the contract, as the client parses it
+        throw errorOf(409, { error: 'combination_unavailable', detail: { reason: 'feature_off' } });
       },
     });
     fireEvent.change(await screen.findByTestId('composer.agent'), {
@@ -217,31 +235,38 @@ describe('the field "Agent" of a new task', () => {
     await send(t);
     const alert = await screen.findByTestId('composer.error');
     expect(alert).toHaveAttribute('data-code', 'combination_unavailable');
-    expect(within(alert).getByTestId('composer.error.detail')).toHaveAttribute('data-detail', 'device_runtime');
+    expect(within(alert).getByTestId('composer.error.detail')).toHaveAttribute('data-detail', 'feature_off');
     expect(within(alert).getByTestId('composer.error.detail')).toHaveTextContent(
-      'No execution device of this workgroup can run this agent program yet.',
+      'Further agent programs are switched off on this platform',
     );
   });
 
-  it('offers a subscription of a new family as the hub lists it, and shows the refusal relay with its text', async () => {
-    const SUB = { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'subscription' };
+  it('lists the subscriptions of the relayed families disabled, awaiting the owner decision, and never starts on one', async () => {
     const { t } = await composer({
+      // a default stored before the decision is no start of the field either
       workgroup: () => ({
         devices: [{}],
-        agent_default: { ...CLAUDE, model_id: null },
-        agent_combinations: [CLAUDE, SUB],
+        agent_default: { ...CODEX_SUB, model_id: null },
+        agent_combinations: [CODEX_SUB, CODEX, AGY_SUB],
       }),
-      answer: () => {
-        throw new HubError('combination_unavailable', 409, { detail: 'relay' });
-      },
     });
-    fireEvent.change(await screen.findByTestId('composer.agent'), {
-      target: { value: 'codex-app-server/openai/subscription' },
+    const select = await screen.findByTestId('composer.agent');
+    expect(select).toHaveValue('codex-app-server/openai/api_key');
+    expect(options(select).map((item) => [item.textContent, item.disabled, item.dataset.awaiting])).toEqual([
+      ['Codex – OpenAI, Subscription (workgroup default) – awaiting owner decision', true, 'true'],
+      ['Codex – OpenAI, API key', false, 'false'],
+      ['Antigravity CLI (Gemini 4 Neon) – Google, Subscription – awaiting owner decision', true, 'true'],
+    ]);
+    expect(screen.getByTestId('composer.agent.awaiting')).toHaveTextContent('awaiting an owner decision');
+    // a disabled row cannot be chosen
+    fireEvent.change(select, { target: { value: 'antigravity-cli/google/subscription' } });
+    expect(await send(t)).toMatchObject(CODEX);
+    cleanup();
+    // only rows awaiting the decision: nothing to start on
+    await composer({
+      workgroup: () => ({ devices: [{}], agent_default: null, agent_combinations: [CODEX_SUB, AGY_SUB] }),
     });
-    expect(await send(t)).toMatchObject(SUB);
-    const detail = await screen.findByTestId('composer.error.detail');
-    expect(detail).toHaveAttribute('data-detail', 'relay');
-    expect(detail).toHaveTextContent('such as a subscription login of this provider');
+    expect(await screen.findByTestId('composer.agent.none')).toBeInTheDocument();
   });
 
   it('shows no detail line for another refusal', async () => {
@@ -296,7 +321,7 @@ describe('the field "Agent" of a new task', () => {
       'Claude Code – Claude, Abo (Standard der Arbeitsgruppe)',
       'Claude Code – DFX (OpenRouter), DFX-Zugang',
       'Codex – OpenAI, API-Key',
-      'Antigravity CLI (Gemini 4 Neon) – Google, Abo',
+      'Antigravity CLI (Gemini 4 Neon) – Google, API-Key',
     ]);
   });
 });
@@ -338,7 +363,8 @@ describe('the agent on the task page', () => {
   it('names program, family, access kind and model, and has no Claude Code terminal for another program', async () => {
     await page({ combination: { ...CODEX, model_id: 'gpt-5-codex' } });
     const line = screen.getByTestId('task.combination');
-    expect(line).toHaveTextContent('Agent: Codex – OpenAI, API key · Model: gpt-5-codex');
+    // the model has its one place on the tab "Details" (E-61): not repeated in this line
+    expect(line).toHaveTextContent(/^Agent: Codex – OpenAI, API key$/);
     expect(line).toHaveAttribute('data-program', 'codex-app-server');
     expect(line).toHaveAttribute('data-family', 'openai');
     expect(line).toHaveAttribute('data-kind', 'api_key');
@@ -362,7 +388,6 @@ describe('the agent on the task page', () => {
     expect(screen.getByTestId('task.tabs.chat')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('task.tabs.details')).not.toHaveAttribute('aria-current');
     expect(screen.queryByTestId('task.tabs.terminal')).toBeNull();
-    expect(screen.getByTestId('task.combination.model')).toHaveTextContent('Model: default of the provider');
   });
 
   it('keeps the terminal of a Claude Code task, and shows nothing of the agent while the switch is off', async () => {
@@ -389,11 +414,18 @@ describe('the agent on the task page', () => {
     ['feature_off', 'Further agent programs are switched off on this platform'],
     [null, 'The combination of agent, provider and access this task is pinned to cannot run now.'],
   ])('says what is missing when the main session failed combination_unavailable (%s)', async (detail, text) => {
-    await page({
-      combination: { ...CODEX, model_id: null },
-      session: { session_id: MAIN, state: 'failed', state_reason: 'combination_unavailable', state_detail: detail },
+    const row = sessionRow((await taskWorld()) as never, {
+      session_id: MAIN,
+      state: 'failed',
+      state_reason: 'combination_unavailable',
+      ...(detail !== null && { combination_detail: detail }),
     });
+    // the double is a session row the contract allows
+    expect(validSessionRow(row), JSON.stringify(validSessionRow.errors)).toBe(true);
+    await page({ combination: { ...CODEX, model_id: null }, session: row as Partial<SessionRow> });
     const card = screen.getByTestId('task.combination.unavailable');
+    expect(card).toHaveAttribute('data-state', 'failed');
+    expect(card).toHaveAttribute('role', 'alert');
     expect(card).toHaveTextContent("This task's agent cannot run");
     expect(within(card).getByTestId('task.combination.unavailable.detail')).toHaveTextContent(text);
     expect(within(card).getByTestId('task.combination.unavailable.detail')).toHaveAttribute(
@@ -410,7 +442,7 @@ describe('the agent on the task page', () => {
         session_id: MAIN,
         state: 'failed',
         state_reason: 'combination_unavailable',
-        state_detail: 'feature_off',
+        combination_detail: 'feature_off',
       },
     });
     expect(screen.getByTestId('task.combination.unavailable')).toBeInTheDocument();
@@ -422,19 +454,38 @@ describe('the agent on the task page', () => {
     expect(screen.queryByTestId('task.combination.unavailable')).toBeNull();
   });
 
+  it('says so while the main session waits for a device that runs the program', async () => {
+    const row = sessionRow((await taskWorld()) as never, {
+      session_id: MAIN,
+      state: 'requested',
+      state_reason: 'combination_unavailable',
+      combination_detail: 'device_runtime',
+    });
+    expect(validSessionRow(row), JSON.stringify(validSessionRow.errors)).toBe(true);
+    await page({ combination: { ...AGY, model_id: null }, session: row as Partial<SessionRow> });
+    const card = screen.getByTestId('task.combination.unavailable');
+    expect(card).toHaveAttribute('data-state', 'waiting');
+    expect(card).toHaveAttribute('role', 'status');
+    expect(card).toHaveTextContent("This task's agent waits");
+    expect(within(card).getByTestId('task.combination.unavailable.detail')).toHaveAttribute(
+      'data-detail',
+      'device_runtime',
+    );
+  });
+
   it('speaks German', async () => {
     await page({
-      combination: { ...AGY, model_id: null },
+      combination: { ...AGY_SUB, model_id: null },
       locale: 'de',
       session: {
         session_id: MAIN,
         state: 'failed',
         state_reason: 'combination_unavailable',
-        state_detail: 'credential',
+        combination_detail: 'credential',
       },
     });
     expect(screen.getByTestId('task.combination')).toHaveTextContent(
-      'Agent: Antigravity CLI (Gemini 4 Neon) – Google, Abo · Modell: Standard des Anbieters',
+      'Agent: Antigravity CLI (Gemini 4 Neon) – Google, Abo',
     );
     expect(screen.getByTestId('task.combination.unavailable')).toHaveTextContent(
       'Der Agent dieses Tasks kann nicht laufen',
@@ -450,20 +501,11 @@ describe('the failure combination_unavailable in the chat', () => {
     return screen.findByTestId('chat.status');
   }
 
-  it('adds the sentence of what is missing to the failed start', async () => {
-    const line = await status({ state: 'failed', reason: 'combination_unavailable', detail: 'relay' });
-    expect(within(line).getByTestId('chat.status.combination')).toHaveTextContent(
-      'This provider runs only through the central model relay',
-    );
-    cleanup();
-    const nested = await status(
-      { state: 'failed', reason: 'combination_unavailable', details: { detail: 'credential' } },
-      'de',
-    );
-    expect(within(nested).getByTestId('chat.status.combination')).toHaveTextContent('keinen gespeicherten Zugang');
-    cleanup();
-    const other = await status({ state: 'failed', reason: 'vm_start_failed' });
-    expect(within(other).queryByTestId('chat.status.combination')).toBeNull();
+  it('names the failure by its title only: what is missing has its one place on the task page (E-61)', async () => {
+    const line = await status({ state: 'failed', reason: 'combination_unavailable' });
+    expect(line).toHaveTextContent(`Session failed: ${EN.error('combination_unavailable').title}`);
+    expect(line).not.toHaveTextContent('central model relay');
+    expect(line).not.toHaveTextContent('No execution device of this workgroup');
   });
 });
 
@@ -539,8 +581,26 @@ describe('the section "Default agent" of the workgroup settings', () => {
     fireEvent.click(screen.getByTestId('wg-settings.agent-default.save'));
     await screen.findByTestId('wg-settings.agent-default.saved');
     expect(screen.getByTestId('wg-settings.agent-default.view')).toHaveTextContent(
-      'Antigravity CLI (Gemini 4 Neon) – Google, Subscription · Model: Gemini 4 Neon',
+      'Antigravity CLI (Gemini 4 Neon) – Google, API key · Model: Gemini 4 Neon',
     );
+  });
+
+  it('lists the subscriptions of the relayed families disabled, and shows a stored one as the hub holds it', async () => {
+    await section({
+      workgroup: () => ({
+        devices: [],
+        agent_default: { ...AGY_SUB, model_id: null },
+        agent_combinations: [CLAUDE, AGY_SUB, AGY],
+      }),
+    });
+    const agent = await screen.findByTestId('wg-settings.agent-default.agent');
+    // the stored default is shown as the hub holds it; the editor starts on a row that may be chosen
+    expect(screen.getByTestId('wg-settings.agent-default.view')).toHaveTextContent(
+      'Antigravity CLI (Gemini 4 Neon) – Google, Subscription',
+    );
+    expect(agent).toHaveValue('claude-code/claude/subscription');
+    expect(options(agent).map((item) => item.disabled)).toEqual([false, true, false]);
+    expect(screen.getByTestId('wg-settings.agent-default.agent.awaiting')).toBeInTheDocument();
   });
 
   it('keeps a stored model the list does not offer as the current value', async () => {

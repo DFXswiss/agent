@@ -2,9 +2,11 @@
 // form of a triple and a combination, the hub's default and list of a workgroup, the default's change, the pinned
 // combination of a task row, the models of a family, the request body of a task, and the detail of a failure
 // `combination_unavailable` from a refused send, a session row and a status event.
+import { readFileSync } from 'node:fs';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../../src/core/config/check';
-import { HubError } from '../../../src/core/net/signedFetch';
+import { errorOf, HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
@@ -20,10 +22,11 @@ import {
   otherProgram,
   parseAgentSetup,
   sameTriple,
+  awaitingOwner,
   sendErrorDetail,
   sessionDetail,
+  sessionUnavailable,
   setAgentDefault,
-  statusDetail,
   taskCombination,
   tripleOf,
 } from '../../../src/core/tasks/combination';
@@ -38,6 +41,13 @@ const DFX = { agent_program: 'claude-code', provider_family: 'openrouter', acces
 const CODEX = { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'api_key' };
 const AGY = { agent_program: 'antigravity-cli', provider_family: 'google', access_kind: 'subscription' };
 const config = (features: unknown) => ({ ...older, features }) as PlatformConfig;
+const contract = (path: string): object =>
+  JSON.parse(readFileSync(new URL(`../../../../contracts/${path}`, import.meta.url), 'utf8')) as object;
+function contractAjv() {
+  const ajv = new Ajv2020({ strict: false });
+  ajv.addSchema(contract('common.json'));
+  return ajv;
+}
 
 describe('the feature switch multi_agent', () => {
   it('is on only where the hub says true', () => {
@@ -244,25 +254,35 @@ describe('the detail of combination_unavailable', () => {
     for (const value of ['other', null, undefined, 1, {}]) expect(failureDetail(value)).toBeNull();
   });
 
-  it('reads it from a refused send, as text or as an object', () => {
-    expect(sendErrorDetail(new HubError('combination_unavailable', 409, 'device_runtime'))).toBe('device_runtime');
-    expect(sendErrorDetail(new HubError('combination_unavailable', 409, { detail: 'relay' }))).toBe('relay');
+  it('reads it from a refused send as the contract names it: the error body detail.reason', () => {
+    // the refusal of 03-api.md section 4.6.7, an error body the contract allows, parsed as the client parses every one
+    const body = { error: 'combination_unavailable', detail: { reason: 'feature_off' } };
+    const valid = contractAjv().compile(contract('api/error.response.json'));
+    expect(valid(body), JSON.stringify(valid.errors)).toBe(true);
+    expect(sendErrorDetail(errorOf(409, body))).toBe('feature_off');
+    // another key, a bare text or another code name nothing
+    expect(sendErrorDetail(new HubError('combination_unavailable', 409, { detail: 'relay' }))).toBeNull();
+    expect(sendErrorDetail(new HubError('combination_unavailable', 409, 'device_runtime'))).toBeNull();
     expect(sendErrorDetail(new HubError('combination_unavailable', 409, null))).toBeNull();
-    expect(sendErrorDetail(new HubError('forbidden', 403, 'relay'))).toBeNull();
+    expect(sendErrorDetail(new HubError('forbidden', 403, { reason: 'feature_off' }))).toBeNull();
     expect(sendErrorDetail(new Error('x'))).toBeNull();
   });
 
-  it('reads it from a session row only for that reason', () => {
-    expect(sessionDetail({ state_reason: 'combination_unavailable', state_detail: 'credential' })).toBe('credential');
+  it('reads it from a session row that waits or failed for that reason (combination_detail)', () => {
+    expect(sessionDetail({ state_reason: 'combination_unavailable', combination_detail: 'credential' })).toBe(
+      'credential',
+    );
     expect(sessionDetail({ state_reason: 'combination_unavailable' })).toBeNull();
-    expect(sessionDetail({ state_reason: 'vm_start_failed', state_detail: 'credential' })).toBeNull();
+    expect(sessionDetail({ state_reason: 'vm_start_failed', combination_detail: 'credential' })).toBeNull();
+    expect(sessionUnavailable({ state_reason: 'combination_unavailable' })).toBe(true);
+    expect(sessionUnavailable({ state_reason: null })).toBe(false);
   });
+});
 
-  it('reads it from a status event, at the top or in its details', () => {
-    expect(statusDetail({ reason: 'combination_unavailable', detail: 'feature_off' })).toBe('feature_off');
-    expect(statusDetail({ reason: 'combination_unavailable', details: { detail: 'relay' } })).toBe('relay');
-    expect(statusDetail({ reason: 'combination_unavailable', details: 'relay' })).toBeNull();
-    expect(statusDetail({ reason: 'other', detail: 'relay' })).toBeNull();
-    expect(statusDetail(null)).toBeNull();
+describe('the combinations awaiting the owner decision', () => {
+  it('are the subscription rows of the relayed families, nothing else', () => {
+    expect(awaitingOwner({ ...CODEX, access_kind: 'subscription' })).toBe(true);
+    expect(awaitingOwner(AGY)).toBe(true);
+    for (const row of [CLAUDE, DFX, CODEX, { ...AGY, access_kind: 'api_key' }]) expect(awaitingOwner(row)).toBe(false);
   });
 });

@@ -70,6 +70,13 @@ const VIEWS: Readonly<Record<string, string>> = {
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',
   // the agent vault (ADR-904 S1e): an item with its metadata and actions, only in the section "Agent vault"
   VaultItem: 'src/ui/settings/sections/vault/VaultView.tsx',
+  // ADR-1027: the default agent of a workgroup, only in its settings
+  AgentDefaultSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
+  // ADR-1027: the agent a task is pinned to and what is missing while it cannot run, only in the head of the task
+  // page (its model is the tab "Details", `TaskModel`; the chat's status line names the failure by its title only)
+  TaskCombination: 'src/ui/screens/task/TaskScreen.tsx',
+  // ADR-1027: the model access records of the families openai and google, only on the page "Model access"
+  ModelAccess: 'src/ui/settings/sections/credentials/index.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -215,6 +222,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       'the timeline of a different job, each at the place of that job: an ended test run and an ended command of ' +
       'workvm_exec on their cards of the conversation, an ended CI check on its row in the tab "CI" (ADR-691)',
+  },
+  // the sentence of what is missing for an agent combination (ADR-1027 section 6)
+  CombinationUnavailable: {
+    modules: ['src/ui/combination/TaskCombination.tsx', 'src/ui/composer/Composer.tsx'],
+    reason:
+      'a building block of one sentence per missing part, for two different facts: the refusal of a send in the ' +
+      "composer (no task exists yet) and the card of an existing task's waiting or failed session in the head of its " +
+      'page - the chat names that failure by its title only',
   },
   // a row of "The organization's subscriptions" in "Model access and quotas"
   Subscription: {

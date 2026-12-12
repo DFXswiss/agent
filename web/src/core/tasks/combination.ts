@@ -14,9 +14,10 @@
 // - `combinationKey` / `sameTriple`: one text per triple for a select, and the comparison of two triples.
 // - `familyModels`: the models of the organization's list that belong to a family, as the hub names it per model
 //   (`provider_family`); the model of a task changes only inside its family.
-// - `failureDetail`, `sendErrorDetail`, `sessionDetail`, `statusDetail`: the `detail` of a failure
-//   `combination_unavailable` (`device_runtime`, `credential`, `relay`, `feature_off`) from a refused send, a session
-//   row (`state_detail`) or a `session.status` event (`detail`, or `details.detail`).
+// - `failureDetail`, `sendErrorDetail`, `sessionDetail`: the missing part of `combination_unavailable`
+//   (`device_runtime`, `credential`, `relay`, `feature_off`) from a refused send (the error's `detail.reason`) or a
+//   session row that waits or failed with that reason (`combination_detail`).
+// - `awaitingOwner`: the subscription rows of the relayed families, listed but not offered until the owner decides.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -157,20 +158,35 @@ export function failureDetail(value: unknown): FailureDetail | null {
   return (FAILURE_DETAILS as readonly unknown[]).includes(value) ? (value as FailureDetail) : null;
 }
 
-/** The detail of a refused send `combination_unavailable` (the hub's `detail`, as text or as `{detail}`), else null. */
+/** The detail of a refused send `combination_unavailable`: the error body's `detail.reason` (`common.json#/$defs/error`,
+ *  03-api.md section 4.6.7), else null. */
 export function sendErrorDetail(failure: unknown): FailureDetail | null {
   if (!(failure instanceof HubError) || failure.code !== COMBINATION_UNAVAILABLE) return null;
-  const detail = failure.detail;
-  return failureDetail(isRecord(detail) ? detail.detail : detail);
+  return isRecord(failure.detail) ? failureDetail(failure.detail.reason) : null;
 }
 
-/** The detail of a session that failed `combination_unavailable` (its row's `state_detail`), else null. */
-export function sessionDetail(row: { readonly state_reason: string | null; readonly state_detail?: unknown }) {
-  return row.state_reason === COMBINATION_UNAVAILABLE ? failureDetail(row.state_detail) : null;
+/** The session waits or failed because its combination cannot run (`state_reason` `combination_unavailable`). */
+export const sessionUnavailable = (row: { readonly state_reason: string | null }): boolean =>
+  row.state_reason === COMBINATION_UNAVAILABLE;
+
+/** The missing part of such a session: its row's `combination_detail` (`api/objects.json#/$defs/session_row`), else
+ *  null. */
+export function sessionDetail(row: {
+  readonly state_reason: string | null;
+  readonly combination_detail?: unknown;
+}): FailureDetail | null {
+  return sessionUnavailable(row) ? failureDetail(row.combination_detail) : null;
 }
 
-/** The detail of a `session.status` event body of a failure `combination_unavailable` (`detail`, or `details.detail`). */
-export function statusDetail(body: unknown): FailureDetail | null {
-  if (!isRecord(body) || body.reason !== COMBINATION_UNAVAILABLE) return null;
-  return failureDetail(body.detail ?? (isRecord(body.details) ? body.details.detail : undefined));
-}
+/**
+ * The combinations the hub lists that wait for an open decision of the owner (ADR-1027: a subscription login of a family
+ * served through the relay would bring its token into the VM). The hub refuses them; the pickers list them disabled with
+ * the note "awaiting owner decision" until the decision falls and this list is emptied.
+ */
+export const AWAITING_OWNER: readonly AgentTriple[] = [
+  { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'subscription' },
+  { agent_program: 'antigravity-cli', provider_family: 'google', access_kind: 'subscription' },
+];
+
+/** The triple waits for the owner's decision (`AWAITING_OWNER`). */
+export const awaitingOwner = (triple: AgentTriple): boolean => AWAITING_OWNER.some((row) => sameTriple(row, triple));

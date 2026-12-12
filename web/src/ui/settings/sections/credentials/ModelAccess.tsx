@@ -2,8 +2,10 @@
 // 4, rule E-62), shown only while the hub has the feature `multi_agent` on. Four separate parts: the API key and the
 // subscription login of each family. Such a record is sealed only to the central executors (`core/credentials/
 // central.ts`): the browser cannot read it back, so each part shows what the hub holds - stored or not, its version,
-// whether a central executor can use it now - and offers save or replace, remove, a check and the login. The check
-// and the login run on the central executor the hub names, never on a runner device: no device picker.
+// whether a central executor can use it now - and offers save or replace, remove and a check. The check runs on the
+// central executor the hub names, never on a runner device: no device picker. The subscription logins of both families
+// await an open decision of the owner (the login token would reach the VM, ADR-1027): the hub refuses them, so their
+// parts say so and offer no login, only the removal of a record stored before.
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   type ModelCredential,
@@ -12,10 +14,9 @@ import {
   putModelCredential,
   removeModelCredential,
   startModelCheck,
-  startModelLogin,
 } from '../../../../core/credentials/central';
 import { checkProgress } from '../../../../core/credentials/login';
-import { type PreparedRequest, latestResponse, requestErrorCode } from '../../../../core/requests/client';
+import { type PreparedRequest, requestErrorCode } from '../../../../core/requests/client';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
@@ -78,40 +79,6 @@ function CheckResult({ prepared, testId }: { readonly prepared: PreparedRequest;
       {progress.valid ? t('credentials.check.valid') : t('credentials.check.invalid')}
     </p>
   );
-}
-
-function LoginResult({ prepared, testId }: { readonly prepared: PreparedRequest; readonly testId: string }) {
-  const { t } = useI18n();
-  const reason = useReason();
-  const { view } = useRequestView(prepared);
-  const last = view === null ? null : latestResponse(view);
-  const body = last?.body as { step?: string; url?: string; user_code?: string; code?: string } | undefined;
-  if (body?.step === 'authorize')
-    return (
-      <div className="flex flex-col gap-1" data-testid={`${testId}.authorize`}>
-        <a href={body.url} target="_blank" rel="noreferrer noopener" className="underline">
-          {t('credentials.model.login-open')}
-        </a>
-        {body.user_code !== undefined && (
-          <p>
-            {t('credentials.model.login-code')} <code data-testid={`${testId}.user-code`}>{body.user_code}</code>
-          </p>
-        )}
-      </div>
-    );
-  if (body?.step === 'done')
-    return (
-      <p role="status" data-testid={`${testId}.logged-in`}>
-        {t('credentials.model.logged-in')}
-      </p>
-    );
-  if (body?.step === 'failed')
-    return (
-      <p role="alert" data-testid={`${testId}.login-failed`} data-code={body.code}>
-        {t('credentials.check.failed', { reason: reason(body.code ?? 'unavailable') })}
-      </p>
-    );
-  return <p data-testid={`${testId}.waiting`}>{t('credentials.waiting')}</p>;
 }
 
 function useRun(onChanged: () => void) {
@@ -220,7 +187,9 @@ function CheckFailed({ code, testId }: { readonly code: string; readonly testId:
   );
 }
 
-function LoginPart({
+/** A subscription login of `openai` or `google`: awaiting the owner's decision (the login token would reach the VM),
+ *  so no login is offered and the hub refuses one; a record stored before can still be removed. */
+function SubscriptionPart({
   family,
   kind,
   stored,
@@ -234,38 +203,25 @@ function LoginPart({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const testId = `model.${kind}`;
-  const [login, setLogin] = useState<PreparedRequest | { readonly code: string } | null>(null);
   const { status, run } = useRun(onChanged);
-  const start = async () => {
-    try {
-      setLogin(await startModelLogin(app.tasks, kind));
-    } catch (error) {
-      setLogin({ code: requestErrorCode(error) });
-    }
-  };
   return (
     <section className="flex flex-col gap-2" data-testid={testId}>
       <h4 className="font-semibold">{t(`credentials.model.${family}.subscription`)}</h4>
-      <p className="text-sm">{t(`credentials.model.${family}.subscription-intro`)}</p>
+      <p className="text-sm" data-testid={`${testId}.awaiting`}>
+        {t('credentials.model.subscription-awaiting')}
+      </p>
       <Stored stored={stored} testId={testId} />
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={PRIMARY} onClick={() => void start()} data-testid={`${testId}.login`}>
-          {stored === undefined ? t('credentials.model.login') : t('credentials.model.relogin')}
+      {stored !== undefined && (
+        <button
+          type="button"
+          className={`${BUTTON} self-start`}
+          disabled={status === 'busy'}
+          onClick={() => void run(() => removeModelCredential(app.tasks, kind), 'removed')}
+          data-testid={`${testId}.remove`}
+        >
+          {t('credentials.model.remove')}
         </button>
-        {stored !== undefined && (
-          <button
-            type="button"
-            className={BUTTON}
-            disabled={status === 'busy'}
-            onClick={() => void run(() => removeModelCredential(app.tasks, kind), 'removed')}
-            data-testid={`${testId}.remove`}
-          >
-            {t('credentials.model.remove')}
-          </button>
-        )}
-      </div>
-      {login !== null && 'code' in login && <CheckFailed code={login.code} testId={testId} />}
-      {login !== null && 'envelope' in login && <LoginResult prepared={login} testId={testId} />}
+      )}
       <Outcome status={status} testId={testId} />
     </section>
   );
@@ -301,9 +257,19 @@ export function ModelAccess() {
       <h3 className="font-semibold">{t('credentials.model.title')}</h3>
       <p className="text-sm">{t('credentials.model.intro')}</p>
       <KeyPart family="openai" kind="openai_api_key" stored={find('openai_api_key')} onChanged={load} />
-      <LoginPart family="openai" kind="openai_subscription" stored={find('openai_subscription')} onChanged={load} />
+      <SubscriptionPart
+        family="openai"
+        kind="openai_subscription"
+        stored={find('openai_subscription')}
+        onChanged={load}
+      />
       <KeyPart family="google" kind="google_api_key" stored={find('google_api_key')} onChanged={load} />
-      <LoginPart family="google" kind="google_subscription" stored={find('google_subscription')} onChanged={load} />
+      <SubscriptionPart
+        family="google"
+        kind="google_subscription"
+        stored={find('google_subscription')}
+        onChanged={load}
+      />
     </div>
   );
 }

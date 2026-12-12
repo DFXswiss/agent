@@ -4,7 +4,10 @@
 // (`agent_combinations` of `GET /v1/workgroups/{wg}`, `core/tasks/combination.ts`) in the hub's order, each named
 // "<program> – <family>, <kind>", and starts on the workgroup's default (`agent_default`), which is marked as such.
 // The client computes no availability: whether a device can run the program, a credential exists or the relay is
-// there, the hub answers when the task is sent (its refusal is the composer's error, with the missing part).
+// there, the hub answers when the task is sent (its refusal is the composer's error, with the missing part). The one
+// exception is the owner's open decision on the subscription logins of the relayed families (`awaitingOwner`): those
+// rows stay listed, disabled and marked "awaiting owner decision", with a note below the select, and the field never
+// starts on one (the hub refuses them).
 //
 // `useAgentSetup` reads the default and the list for a workgroup, anew whenever the workgroup or the switch changes (no
 // cache: the page shows what the hub holds now). `useCombinationText` names programs, families and kinds in the
@@ -14,6 +17,7 @@ import {
   type AgentSetup,
   type AgentTriple,
   type Combination,
+  awaitingOwner,
   combinationKey,
   loadAgentSetup,
   sameTriple,
@@ -74,10 +78,12 @@ export function useCombinationText(): {
   return { program, family, kind, triple };
 }
 
-/** The triple an agent field starts on: the workgroup's default when the hub lists it, else the first listed one. */
+/** The triple an agent field starts on: the workgroup's default when the hub lists it, else the first listed one - in
+ *  both cases only a row that does not await the owner's decision. */
 export function initialTriple(setup: AgentSetup): AgentTriple | null {
-  const listed = setup.combinations.find((row) => sameTriple(row, setup.default));
-  return listed ?? setup.combinations[0] ?? null;
+  const offered = setup.combinations.filter((row) => !awaitingOwner(row));
+  const listed = offered.find((row) => sameTriple(row, setup.default));
+  return listed ?? offered[0] ?? null;
 }
 
 export function AgentChoice({
@@ -113,23 +119,33 @@ export function AgentChoice({
         disabled={disabled}
         onChange={(event) => {
           const found = setup.combinations.find((row) => combinationKey(row) === event.target.value);
-          if (found !== undefined) onChange(found);
+          if (found !== undefined && !awaitingOwner(found)) onChange(found);
         }}
         data-testid={testId}
       >
-        {setup.combinations.map((row) => (
-          <option
-            key={combinationKey(row)}
-            value={combinationKey(row)}
-            data-default={String(sameTriple(row, fallback))}
-            data-testid={`${testId}.option`}
-          >
-            {sameTriple(row, fallback)
-              ? t('combination.option.default', { combination: text.triple(row) })
-              : text.triple(row)}
-          </option>
-        ))}
+        {setup.combinations.map((row) => {
+          const name = sameTriple(row, fallback)
+            ? t('combination.option.default', { combination: text.triple(row) })
+            : text.triple(row);
+          return (
+            <option
+              key={combinationKey(row)}
+              value={combinationKey(row)}
+              disabled={awaitingOwner(row)}
+              data-default={String(sameTriple(row, fallback))}
+              data-awaiting={String(awaitingOwner(row))}
+              data-testid={`${testId}.option`}
+            >
+              {awaitingOwner(row) ? t('combination.option.awaiting', { combination: name }) : name}
+            </option>
+          );
+        })}
       </select>
+      {setup.combinations.some(awaitingOwner) && (
+        <p className="text-xs text-gray-600" data-testid={`${testId}.awaiting`}>
+          {t('combination.awaiting.note')}
+        </p>
+      )}
     </div>
   );
 }

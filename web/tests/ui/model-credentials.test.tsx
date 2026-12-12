@@ -1,6 +1,7 @@
 // The parts of the families `openai` and `google` on the page "Model access" (ADR-1027): what the hub holds is shown
-// (never a key), a key is saved, replaced and removed, and the check and the login run on the central executor - the
-// core of `core/credentials/central.ts` is replaced by doubles here; it has its own tests.
+// (never a key), a key is saved, replaced and removed, and the check runs on the central executor; the subscription
+// logins await the owner's decision (no login offered) - the core of `core/credentials/central.ts` is replaced by
+// doubles here; it has its own tests.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
@@ -87,8 +88,6 @@ describe('model access of the families openai and google', () => {
     expect(screen.getByTestId('model.google_subscription.stored')).toHaveAttribute('data-usable', 'false');
     expect(screen.getByTestId('model.google_api_key.none')).toBeInTheDocument();
     expect(screen.getByTestId('model.openai_subscription.none')).toBeInTheDocument();
-    expect(screen.getByTestId('model.google_subscription.login')).toHaveTextContent('Log in again');
-    expect(screen.getByTestId('model.openai_subscription.login')).toHaveTextContent('Log in');
     const save = screen.getByTestId('model.google_api_key.save');
     expect(save).toBeDisabled();
     fireEvent.change(screen.getByTestId('model.google_api_key.input'), { target: { value: ` ${SECRET} ` } });
@@ -148,41 +147,18 @@ describe('model access of the families openai and google', () => {
     expect(await screen.findByTestId('model.google_api_key.check-failed')).toHaveAttribute('data-code', 'conflict');
   });
 
-  it('runs the subscription login on the central executor', async () => {
+  it('offers no subscription login while the owner decision is open, and removes a record stored before', async () => {
     core.listed = [stored('openai_subscription')];
-    const shown = page();
-    await screen.findByTestId('model');
-    fireEvent.click(screen.getByTestId('model.openai_subscription.login'));
-    await screen.findByTestId('model.openai_subscription.waiting');
-    expect(core.login).toHaveBeenCalledWith({}, 'openai_subscription');
-    views.view = view({ step: 'authorize', url: 'https://auth.example/device', user_code: 'ABCD-1234' });
-    shown.again();
-    expect(await screen.findByTestId('model.openai_subscription.user-code')).toHaveTextContent('ABCD-1234');
-    views.view = view({ step: 'authorize', url: 'https://auth.example/device' });
-    shown.again();
-    await waitFor(() => expect(screen.queryByTestId('model.openai_subscription.user-code')).toBeNull());
-    expect(screen.getByTestId('model.openai_subscription.authorize')).toBeInTheDocument();
-    views.view = view({ step: 'failed', code: 'timeout' });
-    shown.again();
-    expect(await screen.findByTestId('model.openai_subscription.login-failed')).toHaveAttribute('data-code', 'timeout');
-    views.view = view({ step: 'failed' });
-    shown.again();
-    await screen.findByTestId('model.openai_subscription.login-failed');
-    views.view = view({ step: 'done' });
-    shown.again();
-    await screen.findByTestId('model.openai_subscription.logged-in');
-    fireEvent.click(screen.getByTestId('model.openai_subscription.remove'));
-    await screen.findByTestId('model.openai_subscription.removed');
-  });
-
-  it('names a login that could not start', async () => {
-    core.login.mockRejectedValueOnce(new HubError('conflict', 409));
     page();
     await screen.findByTestId('model');
-    await act(async () => fireEvent.click(screen.getByTestId('model.google_subscription.login')));
-    expect(await screen.findByTestId('model.google_subscription.check-failed')).toHaveAttribute(
-      'data-code',
-      'conflict',
-    );
+    for (const kind of ['openai_subscription', 'google_subscription']) {
+      expect(screen.queryByTestId(`model.${kind}.login`)).toBeNull();
+      expect(screen.getByTestId(`model.${kind}.awaiting`)).toHaveTextContent('Awaiting owner decision');
+    }
+    expect(screen.queryByTestId('model.google_subscription.remove')).toBeNull();
+    await act(async () => fireEvent.click(screen.getByTestId('model.openai_subscription.remove')));
+    await screen.findByTestId('model.openai_subscription.removed');
+    expect(core.remove).toHaveBeenCalledWith({}, 'openai_subscription');
+    expect(core.login).not.toHaveBeenCalled();
   });
 });
