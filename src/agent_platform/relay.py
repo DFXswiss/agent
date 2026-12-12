@@ -18,6 +18,7 @@ every answer with the pinned hub key (`agent_runner.sync.http.HubClient`); only 
 - `refused_in_session(argv)`: every command but the guest's own (`guest_command`: `pair --session`, `mcp --socket`,
   `telegram-prompt --session`) and the allow-list `SESSION_ALLOWED` (hub work that prints), and every command with an
   option that writes or reads a path (`PATH_OPTIONS`).
+- `not_in_session_next()`: the `next` of that refusal, naming the commands of both tables.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from typing import Any
 
 import httpx
 
-from agent_platform.errors import PlatformError
+from agent_platform.errors import NEXT, PlatformError
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
 
@@ -146,6 +147,15 @@ def refused_in_session(argv: Sequence[str]) -> bool:
     if not words:
         return not set(argv) <= BARE
     return not any(words[: len(allowed)] == list(allowed) for allowed in SESSION_ALLOWED)
+
+
+def not_in_session_next() -> str:
+    """The `next` of `not_in_session` (`errors.PlatformError.to_json`): the catalogue's text, then the commands of
+    `SESSION_ALLOWED` and the refused `PATH_OPTIONS`, read from the tables, so a command added to them is named at
+    once."""
+    allowed = ", ".join(" ".join(words) for words in SESSION_ALLOWED)
+    options = ", ".join(f"`{option}`" for option in PATH_OPTIONS)
+    return f"{NEXT['not_in_session']} In a session it runs only: {allowed}; never with {options}."
 
 
 class _Body(httpx.AsyncByteStream):

@@ -400,7 +400,7 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
 )
 def test_commands_without_sense_in_a_session_are_refused(orch: Tool, argv: list[str]) -> None:
     code, document = orch.run(*argv)
-    assert (code, document) == (1, {"ok": False, "error": "not_in_session", "next": NEXT["not_in_session"]})
+    assert (code, document) == (1, {"ok": False, "error": "not_in_session", "next": relay.not_in_session_next()})
 
 
 ORCHESTRATION = [
@@ -506,15 +506,24 @@ def test_the_orchestrator_reads_the_organizations_and_workgroups_of_its_user(orc
 def test_no_other_organization_workgroup_or_member_command_in_a_session(orch: Tool, argv: list[str]) -> None:
     assert relay.refused_in_session(argv) is True
     code, document = orch.run(*argv)
-    assert (code, document) == (1, {"ok": False, "error": "not_in_session", "next": NEXT["not_in_session"]})
+    assert (code, document) == (1, {"ok": False, "error": "not_in_session", "next": relay.not_in_session_next()})
     assert connector.tool_run({"args": argv}, orch.env)["error"] == "not_in_session"
 
 
-def test_the_refusal_names_every_command_allowed_in_a_session() -> None:
-    text = NEXT["not_in_session"]
+def test_the_refusal_names_every_command_allowed_in_a_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The `next` of `not_in_session` is read from `relay.SESSION_ALLOWED` and `relay.PATH_OPTIONS`: a command another
+    change adds to the table is named at once, without a second list to keep in step."""
+    text = str(PlatformError("not_in_session").to_json()["next"])
+    assert text == relay.not_in_session_next()
+    assert text.startswith(NEXT["not_in_session"])
     assert all(" ".join(allowed) in text for allowed in relay.SESSION_ALLOWED)
-    assert all(option in text for option in relay.PATH_OPTIONS)
+    assert all(f"`{option}`" in text for option in relay.PATH_OPTIONS)
     assert "task list --org" in text
+    monkeypatch.setattr(relay, "SESSION_ALLOWED", (*relay.SESSION_ALLOWED, ("telegram", "ask")))
+    monkeypatch.setattr(relay, "PATH_OPTIONS", (*relay.PATH_OPTIONS, "--into"))
+    widened = str(PlatformError("not_in_session").to_json()["next"])
+    assert "telegram ask" in widened
+    assert "`--into`" in widened
 
 
 def test_the_orchestrator_lists_the_tasks_of_another_organization_of_its_user(

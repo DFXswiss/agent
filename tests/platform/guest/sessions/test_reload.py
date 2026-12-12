@@ -141,11 +141,12 @@ def test_a_suspend_and_resume_in_the_same_vm_keeps_the_orchestrator_server(
     started_idle(manager, context)
     record_orchestrator(context, SESSION)
     assert manager.reload(SESSION, (CONFIG,), SENTENCE)
-    assert CONFIG in launched_argv(session_paths)
+    assert launched_argv(session_paths).count(CONFIG) == 1  # the reload's own configuration, not a second copy
     manager.stop(SESSION, "suspended")
     manager.create(request())  # the runner's resume: POST /v1/sessions with the same session ID
     assert manager.start(SESSION)
     argv = launched_argv(session_paths)
+    assert argv.count(CONFIG) == 1
     index = argv.index("--mcp-config")
     assert argv[index + 1 : index + 3] == ["/opt/agent-guest/mcp.json", CONFIG]
     assert argv[argv.index("--resume") + 1] == RESUME

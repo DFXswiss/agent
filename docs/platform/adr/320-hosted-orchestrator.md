@@ -148,6 +148,7 @@ tool, no web search). [KONZEPT.md](../KONZEPT.md) stays unchanged.
 | instruct a session, answer it, give an approval, resume or restart its session | `task prompt` | `POST /v1/tasks/{task}/prompts` |
 | withdraw its own waiting prompt | `task queue` | `POST /v1/tasks/{task}/prompts/{event}/withdraw` |
 | read state and messages | `task show`, `task follow`, `task wait`, `task overview`, `task list`, `task queue`, `session show`; the platform tools `get_context`, `list_tasks`, `get_task`, `get_task_messages`, `get_notifications` | `GET` |
+| read its user's organizations and their workgroups, to capture a task where it belongs (the amendment of 2026-12-12 below) | `org list`, `wg list --org` | `GET` |
 | stop or interrupt a session | `session stop`, `session interrupt` | `POST /v1/sessions/{session}/control` |
 | close a task | `task close` | `POST /v1/tasks/{task}/close` |
 | the working modes of a task (KOR-75; a field of the tasks it captures, rule [E-49](../KONZEPT.md#e-49): its person switches them in the web) | `modes list`, `task mode on\|off`, the connector tool `set_task_mode` | `GET /v1/modes`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}` |

@@ -104,12 +104,11 @@ NEXT: dict[str, str] = {
     ),
     "not_in_session": (
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
-        "session's relay, runs no command that pairs, registers, recovers, logs in or reads or writes a file "
-        "(`--output`, `--config`, `--file`), and only these commands: guide, search, status, org list, wg list, "
-        "task create, task capture, task start, task prompt, task queue, task show, task follow, task wait, "
-        "task list, task overview, task close, task mode, session show, session stop, session interrupt, modes list. "
-        "`task list --org <org_id>` and `task show --task <task_id>` read the tasks of every organization of the user."
+        "session's relay and runs no command that pairs, registers, recovers or logs in here. `guide` names the "
+        "commands it runs; `task list --org <org_id>` and `task show --task <task_id>` read the tasks of every "
+        "organization of the user."
     ),
+    # `PlatformError.to_json` adds the commands of `relay.SESSION_ALLOWED` and the refused `relay.PATH_OPTIONS`
     "not_orchestrator": (
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
         "task, none, or an orchestrator that is ended, stopping or closed): nothing was sent to the hub. A "
@@ -691,4 +690,10 @@ class PlatformError(Exception):
 
     def to_json(self) -> dict[str, object]:
         step = NEXT_FOR_REASON.get((self.code, str(self.fields.get("reason"))), NEXT[self.code])
+        if self.code == "not_in_session":
+            # the commands a session allows, read from the relay's tables (no copy here to drift from them); imported
+            # here because the relay imports this module
+            from agent_platform import relay  # noqa: PLC0415
+
+            step = relay.not_in_session_next()
         return {"ok": False, "error": self.code, "next": step, **self.fields}
