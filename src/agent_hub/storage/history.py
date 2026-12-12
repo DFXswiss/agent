@@ -333,9 +333,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "wg_placement": (Kept(WG, ("wg_id",)),),
         # the production-log release of a workgroup: a switch overwrites enabled, set_by and set_at (loki/release.py)
         "logs_release": (Kept(WG, ("wg_id",)),),
-        # the laptop bridge (ADR-904 stage S4a, 20261212012623_host_bridge): a switch overwrites the owner's row (its
-        # last poll `seen_at` is no change worth a row), a release overwrites enabled and set_at (hostbridge/service.py)
-        "host_bridge": (Kept(_user(), ("user_id",), watched=("agent_id", "enabled", "switched_at")),),
+        # the laptop bridge (ADR-904 stage S4a, 20261212012623_host_bridge): a switch overwrites the owner's row; a poll
+        # (`seen_at` and the polling agent `agent_id`) is no change worth a row - two agents of one owner polling in
+        # turn would write rows without end (Review 2 of #998 at 4652180, defect 2; the trigger since
+        # 20261212134333_host_bridge_history_polls); a release overwrites enabled and set_at (hostbridge/service.py)
+        "host_bridge": (Kept(_user(), ("user_id",), watched=("enabled", "switched_at")),),
         "host_release": (Kept(WG, ("user_id", "wg_id")),),
         "wg_vm_policy": (Kept(WG, ("wg_id",)),),
         # --- tasks and pull requests ---
@@ -527,14 +529,14 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "monitor_run": (
             "kept",
             "never deleted; the outcome, the times, the counts and the sealed parts are set once by the report or the"
-            " sweep, `woke` once with the wake (20261211161207_monitor, monitor/store.py)",
+            " sweep, `woke` once with the wake (20261211141501_monitor, monitor/store.py)",
         ),
         "monitor_wake": (
             "kept",
             "never deleted; delivered_at and delivered_by are set once by the device's report, or cancelled_at once"
             " when the mode went off or the task closed, turn_session with the delivery, turn_ended_at and"
             " turn_end_reason once by the device's report of the end of the turn the wake started or by the sweep when"
-            " that session ended; the order is audited (monitor.wake; 20261211161207_monitor, monitor/store.py;"
+            " that session ended; the order is audited (monitor.wake; 20261211141501_monitor, monitor/store.py;"
             " 20261212065926_monitor_turn_end, monitorops/notices.py)",
         ),
         "monitor_notice": (

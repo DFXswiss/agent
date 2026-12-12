@@ -36,7 +36,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "failover_seconds": 300,  # ADR-087
     "failovers": [],
     "limits": {
-        "api": 1,
+        "api": 2,  # ADR-983: the hub takes `label_ci` in a registration
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -57,6 +57,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "contexts": {"api": 1, "max_object_bytes": 32 * 1024 * 1024, "log_max_object_bytes": 8 * 1024**3},
     # ADR-538 step P1: without a central executor no function is central
     "central": {"api": 1, "functions": [], "executor": False, "certificates": [], "operations": [], "routed": []},
+    "queue_move": {"api": 1},  # ADR-953 decision 4: always, also without the gate of ADR-631
 }
 
 
@@ -72,7 +73,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 1,
+        "api": 2,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,

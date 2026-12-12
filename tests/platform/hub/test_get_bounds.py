@@ -144,7 +144,6 @@ BOUNDS: dict[str, str] = {
     "/v1/me/orchestrator": ONE,  # the user's one hosted orchestrator (ADR-763)
     "/v1/me/telegram": "structural: the status of the user's one Telegram bot (metadata of one record)",
     "/v1/monitoring/overview": "capped:2000",
-    "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX (ADR-940 section 8)
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",
     # ADR-641: one entry per model and per withheld model of the platform's model catalog
@@ -153,6 +152,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/support": "structural: one release per workgroup at most, the support roster (administrative)",
     "/v1/monitoring/series": "capped:20000",
     "/v1/monitoring/job": "capped:4320",  # JOB-TIMELINE: the points of one job's timeline (folded by the helper)
+    "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX, the answer says `truncated` (ADR-940)
+    "/v1/tasks/{task}/monitor": ONE,  # the one monitor of a task (ADR-940)
     "/v1/notifications": "paged",
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",
@@ -193,7 +194,6 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/consumption": "capped:1000",
     "/v1/tasks/{task}/contexts": "capped:1000",
     "/v1/tasks/{task}/links": "capped:1000",
-    "/v1/tasks/{task}/monitor": ONE,  # the task's one monitor (ADR-940 section 8)
     "/v1/tasks/{task}/operations": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",
     "/v1/users/lookup": ONE,

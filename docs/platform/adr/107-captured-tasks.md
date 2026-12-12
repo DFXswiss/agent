@@ -393,8 +393,10 @@ The rest of point 4 and point 9 are unchanged.
 
 ### Amendment (2026-12-07, ADR-608)
 Point 9, bullet "Live state on request": since
-[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) `pr list` and `pr show` show by default the
-merge state the platform keeps for a link (`watch`) while the hub calls it current, and read a link through a device
-only when its state is not current, with `--fresh`, and for `pr show` of a kept `conflict`; a link with an outcome is
-never read. "`pr show` keeps it by default" holds only for those reads. When point 9 is built, its `--status` is the
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) `pr show` shows by default the merge state
+the platform keeps for a link (`watch`) while the hub calls it current, and reads a link through a device only when
+its state is not current, with `--fresh`, and for a kept `conflict`; since PR-LIST-OPEN (2026-12-12,
+contracts/changes/PR-LIST-OPEN.md) `pr list` lists the open links and reads through a device only with `--fresh`,
+printing a kept state that is not current as it is with `state_current: false`; a link with an outcome is never
+read. "`pr show` keeps it by default" holds only for those reads. When point 9 is built, its `--status` is the
 read of `--fresh`, which already exists; the rest of point 9 is unchanged.

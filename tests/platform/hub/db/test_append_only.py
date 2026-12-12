@@ -168,7 +168,7 @@ def _row(table: str) -> dict[str, Any]:
             "score": 63,
         },
         # a monitor's sealed check version and a telling of a hit by a wake (ADR-940, migration
-        # 20261211161207_monitor)
+        # 20261211141501_monitor)
         "monitor_check": {
             "task_id": new(),
             "version": 1,

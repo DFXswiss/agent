@@ -188,7 +188,7 @@ class Estate:
                 )
 
     def _monitor(self, now: datetime) -> list[tuple[str, tuple[object, ...]]]:
-        """The task's monitor (ADR-940, migration 20261211161207_monitor): its record, a sealed check version, a run
+        """The task's monitor (ADR-940, migration 20261211141501_monitor): its record, a sealed check version, a run
         that opened a hit, the wake that told it and that telling, and a notice to the owner's hosted orchestrator
         (20261211195311_monitor_notice), with the ended watches of the wake's and the orchestrator's turn
         (20261212065926_monitor_turn_end)."""

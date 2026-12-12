@@ -14,7 +14,9 @@ queue of starts and resumes (`sessions.gate`: no bound, HOT-42):
    changed by the request amenders of `sessions.extensions`; an older guest that refuses the sender line with
    `400 request_invalid` gets the same request once more without it, logged and reported once per VM,
    `prompts.speaker.unsupported`, ADR-083), then
-   `PUT .../credential` (the transition follows both);
+   `PUT .../credential` (the transition follows both); the answer's `boot_key` - the public key of the guest's boot
+   key, absent from a guest of a golden before ADR-538 step P3 - is kept in `runner.session.boot_key`
+   (`sessions.bootkey`);
 5. `agent_starting`: the guest registers the prompt hash and starts the agent once the credential is there.
 
 `tools_ready` (the agent listed the platform tools, journal `session.tools_ready`, HOT-09), `prompt_delivering` (the
@@ -64,12 +66,12 @@ from psycopg_pool import PoolTimeout
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
-from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
+from agent_runner.guestlink.errors import GuestError, GuestProtocolError, GuestRefused, GuestUnreachable
 from agent_runner.model import access, ordered, selection
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
-from agent_runner.sessions import failure, harness, profiles, records
+from agent_runner.sessions import bootkey, failure, harness, profiles, records
 from agent_runner.sessions.desired import Desired, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
@@ -134,6 +136,17 @@ class StartFailed(Exception):
         super().__init__(reason)
         self.reason = reason
         self.details = details
+
+
+def boot_key(answer: Mapping[str, Any]) -> str | None:
+    """The boot key the guest named in its session start answer, None for a guest without one (ADR-538 section 4:
+    its session keeps the former path). An answer whose key cannot be read is not the documented answer: the start
+    fails as for every other answer of that kind, `sandbox_failed` with the details of `guest_protocol`."""
+    try:
+        return bootkey.reported(answer)
+    except bootkey.Unreadable:
+        details = failure.guest_details("create_session", GuestProtocolError("sessions"))
+        raise StartFailed("sandbox_failed", details) from None
 
 
 class OrderPending(Exception):
@@ -373,6 +386,9 @@ class Starter:
             env.line(f"start_restart_failed session_id={sid} code={exc.code}")
             return False
         await stop_guest(env, sid, old)
+        # the boot key the guest of the old VM reported is not the one of the guest this start goes to (ADR-538
+        # section 3): none is known until the new guest's answer names one, also when this attempt fails before it
+        await self._set(sid, boot_key=None)
         try:
             async with await self._client(row) as guest:
                 await self._check_guest(guest, desired)
@@ -599,6 +615,7 @@ class Starter:
             raise StartFailed("sandbox_failed", details) from None
         if answer.get("state") != "sandbox_ready":
             raise StartFailed("sandbox_failed")
+        await self._set(str(request["session_id"]), boot_key=boot_key(answer))
 
     async def _provision(self, guest: GuestClient, session_id: str, credential: Mapping[str, Any]) -> None:
         try:

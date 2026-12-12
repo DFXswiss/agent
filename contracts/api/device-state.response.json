@@ -866,7 +866,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1315,12 +1315,27 @@
         },
         "capacity_move": {
           "type": "object",
-          "description": "ADR-631: sent by a hub that accepts everything of ADR-631 the runner sends - the outbox items session_release and child_prompt, the field jobs of a session transition, the stop reason device_short, the object kind workspace, workspace_copy of a test.run registration and the endpoints of /v1/device/ci-handovers (POST /v1/device/ci-handovers, POST /v1/device/ci-handovers/room, the report and the cancel of a handover); a hub sends it only from ADR-631 implementation step 5 on, when it accepts all of these (the hubs of steps 1 to 4 never send it). The runner sends them only to such a hub. Absent from older hubs",
+          "description": "ADR-631: sent by a hub that accepts everything of ADR-631 the runner sends - the outbox items session_release and child_prompt, the field jobs of a session transition, the stop reason device_short, the object kind workspace, workspace_copy of a test.run registration and the endpoints of /v1/device/ci-handovers (POST /v1/device/ci-handovers, POST /v1/device/ci-handovers/room, the report and the cancel of a handover); a hub sends it only from ADR-631 implementation step 5 on, when it accepts all of these (the hubs of steps 1 to 4 never send it). The runner sends them only to such a hub - session_release and the stop reason device_short also to a hub that sends queue_move (ADR-953). Absent from older hubs",
           "properties": {
             "api": {
               "type": "integer",
               "minimum": 1,
               "description": "capacity move interface version"
+            }
+          },
+          "required": [
+            "api"
+          ],
+          "additionalProperties": false
+        },
+        "queue_move": {
+          "type": "object",
+          "description": "ADR-953: sent by a hub that moves a task whose work VM start is stuck (waited 600 s, before the runner's time-out of 900 s) on its device to a device with room, also without the gate AGENT_HUB_CAPACITY_MOVE. It accepts the outbox item session_release and the stop reason device_short, and lists the release request (sessions[].release) of such a move. A runner answers release requests when the hub sends queue_move or capacity_move; queue_move alone turns on nothing else of ADR-631 (no child_prompt, no handover, no workspace_copy). Absent from older hubs",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "queue move interface version"
             }
           },
           "required": [

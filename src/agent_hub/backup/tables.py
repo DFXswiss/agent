@@ -244,7 +244,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_transition", TASK_ROWS, append_only=True),
     # the working modes of the org's tasks (ADR-098 section 3)
     TableRule("task_mode", TASK_ROWS),
-    # the monitors of the org's tasks (ADR-940, migration 20261211161207_monitor): the record, its sealed check
+    # the monitors of the org's tasks (ADR-940, migration 20261211141501_monitor): the record, its sealed check
     # versions and every telling of a hit (append-only), its runs, hits and wakes
     TableRule("monitor", ORG_ROWS),
     TableRule("monitor_check", TASK_ROWS, append_only=True),

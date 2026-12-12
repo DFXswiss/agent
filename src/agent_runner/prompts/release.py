@@ -2,7 +2,9 @@
 sections 3 and 6, implementation step 2; contracts/changes/ADR-631.md).
 
 The hub asks with `release {reason, within_s, cut, prompt_event_id?}` on a main session of the device state - only a
-hub that sends `capacity_move`; before that the device answers nothing and sends nothing new (`parse_requests`).
+hub that sends `capacity_move`, or `queue_move` (ADR-953: a move of a task whose work VM start is stuck in the queue,
+without the rest of ADR-631); before that the device answers nothing and sends nothing new
+(`parse_requests`).
 Reconcile step 62 (`apply`) answers each request once with the outbox item `session_release {session_id, outcome,
 at}`, in the order of the desired sessions:
 
@@ -188,10 +190,16 @@ class Interrupts(Locks, Protocol):
     async def control(self, session_id: str, action: str) -> bool: ...
 
 
+def answers(desired: Mapping[str, Any]) -> bool:
+    """The hub takes the answers to release requests: it sends `capacity_move` (ADR-631) or `queue_move` (ADR-953: it
+    moves only a task whose work VM start is stuck in the queue; nothing else of ADR-631)."""
+    return desired.get("capacity_move") is not None or desired.get("queue_move") is not None
+
+
 def parse_requests(desired: Mapping[str, Any]) -> list[Request]:
-    """The release requests of the desired sessions - none from a hub that does not send `capacity_move`; a malformed
-    one fails the step like any malformed field of the device state."""
-    if desired.get("capacity_move") is None:
+    """The release requests of the desired sessions - none from a hub that sends neither `capacity_move` nor
+    `queue_move` (`answers`); a malformed one fails the step like any malformed field of the device state."""
+    if not answers(desired):
         return []
     found = []
     for item in wire.array(desired.get("sessions", []), "sessions"):

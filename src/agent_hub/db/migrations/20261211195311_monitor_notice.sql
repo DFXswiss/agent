@@ -1,5 +1,5 @@
 -- 20261211195311_monitor_notice: the notices of monitors to their owner's hosted orchestrator and the time it last prompted a monitor (ADR-940 P3)
--- requires: 20261211161207_monitor
+-- requires: 20261211141501_monitor
 --
 -- `monitor_notice`: every notice the hub ordered for the owner of a monitor's task, to be handed to the owner's hosted
 -- orchestrator as a prompt of the platform (ADR-940 section 7, `agent_hub.monitorops.notices`): a brake (`degraded`,

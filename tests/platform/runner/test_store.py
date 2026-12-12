@@ -146,6 +146,8 @@ TABLES = {
         "model_crossed",
         # 20261210131326_session_turn_typed (ADR-636): the current turn holds text typed into the pane
         "turn_typed",
+        # 20261211140332_session_boot_key (ADR-538 section 3, step P3): the public boot key the guest reported
+        "boot_key",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at

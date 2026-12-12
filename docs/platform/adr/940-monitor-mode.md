@@ -326,7 +326,7 @@ with rows in `agent-parity.md`. The web shows the monitor's state, last run, las
 - `hub.monitor_tell (wake_id, hit_id, task_id, before_at, before_wake, told_at)`: every telling of a hit by a wake
   with the mark it replaced (§4). Append-only. P3 adds `hub.monitor_notice (id, task_id, owner_id, event
   degraded|stale|wake_cap|cost_cap|recovered|turn_end, ordered_at, delivered_at, delivered_by)` and
-  `hub.monitor.asked_at` (hub migration `20261211195311_monitor_notice`, which requires `20261211161207_monitor`;
+  `hub.monitor.asked_at` (hub migration `20261211195311_monitor_notice`, which requires `20261211141501_monitor`;
   `asked_at` is a watched column of the row history), and the runner's platform prompts take the cause `monitor`
   (runner migration `20261211195312_monitor_cause`). The turn reports add `hub.monitor_wake.turn_session`,
   `turn_ended_at` and `turn_end_reason` (`reported` or `session_ended`) and `hub.monitor.asked_event`, `asked_session`,
