@@ -1,25 +1,30 @@
 """A deterministic replay of the hour 14:07:16-15:07:16 UTC of 2026-12-12 (ADR-1051, "Replay").
 
 The DFX organization's GitHub operations of that hour (the platform's operation journal, by type) run on three
-central executors against one GitHub budget of the App installation. Each executor schedules its requests with the
-real `quota.Budget` of the runner; the hub's view and floors are the real `agent_hub.github_budgets.view.merge`, fed
-with the executors' reports every `view.NEXT_S` seconds exactly as `agent_runner.github.budgets` sends them. GitHub is a
-counter: `limit` requests per window of an hour, refused at 0 until the reset.
+central executors and the CI controller against one GitHub budget of the App installation. Each consumer schedules its
+requests with the real `quota.Budget` of the runner; the hub's view and floors are the real
+`agent_hub.github_budgets.view.merge`, fed with the reports every `view.NEXT_S` seconds exactly as
+`agent_runner.github.budgets` sends them - the CI controller's through the runner of its device, so its word takes that
+runner's row (`CI_SHARES_ROW`). GitHub is a counter: `limit` requests per window of an hour, refused at 0 until the
+reset.
 
 **What an operation costs** (`Cost`): the counted `core` requests per operation of a type - `read` the requests of a
-type that only reads, `write` those of a type that writes (`quota.WRITE_KINDS`, all in the write lane) - and the
-background requests per hour (the branch keeper, the conflict watch, the outcome reads). `MEASURED` is calibrated to
-the hour: 1 343 operations and about 8.6 counted requests per operation with the background work, so the budget of
-6 750 was used up 35 minutes into the hour as GitHub reported. `CUT` is the same after the consumption cuts of the
-second pull request (ADR-1051, "Options"): GraphQL brief reads, one read token per installation and repository,
-webhooks live, the keeper's and the watch's reads after a moved base, the A38 guard's read cache.
+type that only reads, `write` those of a type that writes (`quota.WRITE_KINDS`, all in the write lane) - the
+background requests per hour (the branch keeper, the conflict watch, the outcome reads and the CI controller's polls,
+`CI_SHARE` of them) and the CI controller's status and check-run writes per pushed head (`ci_writes`). `MEASURED` is
+calibrated to the hour: 1 343 operations, about 5.2 counted requests per operation and 8.6 with the background work,
+so the budget of 6 750 was used up 35 minutes into the hour as GitHub reported. `at_mean` scales its profile of the
+types and its background work to another mean cost per operation: `BEFORE` (5, 6 and 7 counted requests per
+operation, the code before #1052) and `AFTER` (2, 2.5 and 3, after it); `CUT` is #1052's
+request's measured cut of 59 % of the counted requests on a test load (ADR-1051, "Options").
 
-**The run** (`replay`): two windows - the hour before warms the hub's rates up, the second is measured. Operations
+**The run** (`replay`): three windows - the two hours before warm the hub's rates up, the third is measured. Operations
 arrive evenly over the hour, type by type, spread round robin over the executors and `SESSIONS` sessions; their
 requests are sent one after the other, and a request the scheduler (or GitHub's 0) holds makes its operation wait for
-the hold and go on (the pipeline's hold). A held background request is skipped (the keeper skips its round).
-`Result.waits` is the longest wait of an operation a person waits for, per lane of the operation (`write` for a type
-of `quota.WRITE_KINDS`, else `read`), of the operations of the measured hour.
+the hold and go on (the pipeline's hold). A held background request is skipped (the keeper or the CI controller skips
+its round). `Result.waits` is the longest wait of an operation a person waits for, per lane of the operation (`write`
+for a type of `quota.WRITE_KINDS`, else `read`), of the operations of the measured hour, and `ci` the longest wait of
+a status write of the CI controller.
 """
 
 from __future__ import annotations
@@ -36,6 +41,13 @@ HOUR = 3600
 WARM = 2
 """Hours of the same load before the measured one: the hub's rates and the held operations settle."""
 DEVICES = 3
+"""The central executors; the CI controller is the consumer `CI` after them."""
+CI = DEVICES
+CI_SHARES_ROW = 0
+"""The executor whose runner carries the CI controller's report to the hub (`ci.area.Area.budgets`)."""
+CI_SHARE = 0.25
+"""The CI controller's share of the background requests: it polls every repository every minute (open pull requests,
+the newest comments, the Review 1 comments) - an estimate, the hub's rates by lane replace it after the release."""
 SESSIONS = 55
 LIMIT = 6750
 HOLDS_KEPT = 20
@@ -57,16 +69,32 @@ COUNTS: dict[str, int] = {
 """Operations per type in the hour (the journal); `others` (about 126) are counted as reads of a list."""
 
 
+OPERATIONS = sum(COUNTS.values())
+
+
 @dataclass(frozen=True)
 class Cost:
-    """Counted `core` requests per operation of each type and background requests per hour (module docstring)."""
+    """Counted `core` requests per operation of each type, background requests per hour and the CI controller's
+    writes per pushed head (module docstring)."""
 
     per_operation: Mapping[str, float]
     background: float
+    ci_writes: float = 2.0
+    """A pending and a final status (or check run) of the CI controller per pushed head - an estimate."""
 
     def scaled(self, factor: float) -> Cost:
-        """Every type's requests per operation times `factor` (the background work as well)."""
-        return Cost({kind: value * factor for kind, value in self.per_operation.items()}, self.background * factor)
+        """Every type's requests per operation times `factor` (the background work as well; the CI controller's
+        status writes per head stay)."""
+        return Cost(
+            {kind: value * factor for kind, value in self.per_operation.items()},
+            self.background * factor,
+            self.ci_writes,
+        )
+
+    @property
+    def mean(self) -> float:
+        """The counted requests per operation of the hour's operations, on average."""
+        return sum(COUNTS[kind] * self.per_operation[kind] for kind in COUNTS) / OPERATIONS
 
 
 MEASURED = Cost(
@@ -84,30 +112,31 @@ MEASURED = Cost(
         "github.merge_base": 8,
         "github.list_pull_requests": 4,
     },
-    background=4554,
+    background=4310,
 )
-CUT = Cost(
-    {
-        "github.get_pull_request": 2.5,
-        "github.bundle": 3,
-        "github.commit": 6,
-        "github.push": 4,
-        "github.checkout": 3,
-        "github.comment": 6,
-        "github.get_checks": 1,
-        "github.update_pull_request": 3,
-        "github.get_issue": 2,
-        "github.list_commits": 1.5,
-        "github.merge_base": 7,
-        "github.list_pull_requests": 3,
-    },
-    background=3100,
-)
+"""The hour as GitHub counted it: 6 996 requests of operations, 4 310 of background work and 244 status writes of the
+CI controller, 11 550 an hour."""
+
+
+def at_mean(mean: float) -> Cost:
+    """`MEASURED`'s profile of the types and its background work scaled to `mean` counted requests per operation."""
+    return MEASURED.scaled(mean / MEASURED.mean)
+
+
+CUT_SHARE = 0.59
+"""#1052's measured cut of the counted requests on a test load."""
+CUT = at_mean(MEASURED.mean * (1 - CUT_SHARE))
+BEFORE = (5.0, 6.0, 7.0)
+"""Counted requests per operation before #1052."""
+AFTER = (2.0, 2.5, 3.0)
+"""Counted requests per operation after it."""
+LOADS = (1, 2, 3)
 
 
 def per_hour(cost: Cost, load: float = 1.0) -> dict[str, float]:
-    """The counted requests per hour of the lanes of operations (`write`, `read`) and of the background work."""
-    found = {"write": 0.0, "read": 0.0, "background": cost.background * load}
+    """The counted requests per hour of the lanes of operations (`write`, `read`, with the CI controller's status
+    writes in `write`) and of the background work."""
+    found = {"write": COUNTS["github.push"] * load * cost.ci_writes, "read": 0.0, "background": cost.background * load}
     for kind, count in COUNTS.items():
         lane = "write" if kind in quota.WRITE_KINDS else "read"
         found[lane] += count * load * cost.per_operation[kind]
@@ -118,9 +147,9 @@ def per_hour(cost: Cost, load: float = 1.0) -> dict[str, float]:
 class Result:
     """What a replay found in the measured hour (module docstring)."""
 
-    waits: dict[str, float] = field(default_factory=lambda: {"write": 0.0, "read": 0.0})
-    waited: dict[str, int] = field(default_factory=lambda: {"write": 0, "read": 0})
-    operations: dict[str, int] = field(default_factory=lambda: {"write": 0, "read": 0})
+    waits: dict[str, float] = field(default_factory=lambda: {"write": 0.0, "read": 0.0, "ci": 0.0})
+    waited: dict[str, int] = field(default_factory=lambda: {"write": 0, "read": 0, "ci": 0})
+    operations: dict[str, int] = field(default_factory=lambda: {"write": 0, "read": 0, "ci": 0})
     background_skipped: int = 0
     background_sent: int = 0
     refused: int = 0
@@ -137,8 +166,11 @@ class Result:
 @dataclass
 class _Operation:
     kind: str
-    session: str
+    session: str | None
     device: int
+    group: str
+    """`write`, `read` (an operation a person waits for) or `ci` (a status write of the CI controller)."""
+    lane: str
     arrived: float
     requests: int
     measured: bool
@@ -173,12 +205,13 @@ def _requests(cost: float, index: int) -> int:
 
 
 class _Replay:
-    """One run (`replay`): the executors' budgets, the hub's store, GitHub and the queue of operations."""
+    """One run (`replay`): the budgets of the executors and the CI controller, the hub's store, GitHub and the queue
+    of operations."""
 
     def __init__(self, cost: Cost, load: float, limit: int) -> None:
         self.limit = limit
         self.github = _GitHub(limit)
-        self.budgets = [quota.Budget() for _ in range(DEVICES)]
+        self.budgets = [quota.Budget() for _ in range(DEVICES + 1)]
         self.words: dict[int, view.Word] = {}
         self.counts: dict[float, tuple[dict[str, int], dict[str, int], dict[str, float]]] = {}
         self.sessions: dict[float, set[str]] = {}
@@ -188,25 +221,37 @@ class _Replay:
         order = 0
         kinds = sorted(COUNTS)
         for window in range(0, self.end, HOUR):
+            measured = window == self.measured
             for position, kind in enumerate(kinds):
                 count = round(COUNTS[kind] * load)
+                group = "write" if kind in quota.WRITE_KINDS else "read"
+                lane = quota.lane_of("GET", kind)
                 for index in range(count):
                     at = window + (index + position / len(kinds)) * HOUR / count
                     requests = _requests(cost.per_operation[kind], index)
-                    measured = window == self.measured
-                    item = _Operation(kind, f"s{order % SESSIONS}", order % DEVICES, at, requests, measured)
+                    session = f"s{order % SESSIONS}"
+                    item = _Operation(kind, session, order % DEVICES, group, lane, at, requests, measured)
                     heapq.heappush(self.queue, (at, order, item))
                     order += 1
+                    if kind != "github.push":
+                        continue
+                    status = _Operation("ci", None, CI, "ci", "write", at, _requests(cost.ci_writes, index), measured)
+                    heapq.heappush(self.queue, (at + 1, order, status))  # the controller sees the pushed head
+                    order += 1
         background = cost.background * load
-        self.spacing = HOUR / background if background > 0 else float(self.end + 1)
+        never = float(self.end + 1)
+        self.spacing = HOUR / (background * (1 - CI_SHARE)) if background * (1 - CI_SHARE) > 0 else never
+        self.polling = HOUR / (background * CI_SHARE) if background * CI_SHARE > 0 else never
 
     def answer(self, device: int, now: float) -> None:
-        """The report of `device` and the hub's answer, as `agent_runner.github.budgets` and the hub's store do."""
+        """The report of `device` and the hub's answer, as `agent_runner.github.budgets` and the hub's store do; the
+        CI controller's report takes the row of the runner that carries it (`CI_SHARES_ROW`)."""
         budget = self.budgets[device]
         counted, held, longest = budget.drained()
         if budget.limit is None or budget.remaining is None or budget.reset is None:
             return
-        self.words[device] = view.Word(str(device), now, budget.limit, budget.remaining, budget.reset)
+        row = CI_SHARES_ROW if device == CI else device
+        self.words[row] = view.Word(str(row), now, budget.limit, budget.remaining, budget.reset)
         bucket = self.counts.setdefault(math.floor(now / view.BUCKET_S) * view.BUCKET_S, ({}, {}, {}))
         for lane in view.LANES:
             bucket[0][lane] = bucket[0].get(lane, 0) + counted.get(lane, 0)
@@ -270,42 +315,48 @@ class _Replay:
         """The operations due in this second: their requests one after the other, until one is held."""
         while self.queue and self.queue[0][0] < now + 1:
             _, number, item = heapq.heappop(self.queue)
-            lane = quota.lane_of("GET", item.kind)
-            kind = "write" if item.kind in quota.WRITE_KINDS else "read"
+            group = item.group
             if item.measured and not item.seen:
-                self.result.operations[kind] += 1
+                self.result.operations[group] += 1
                 item.seen = True
             while item.requests > 0:
-                wait = self.send(item.device, item.kind, item.session, lane, now)
+                wait = self.send(item.device, item.kind, item.session, item.lane, now)
                 if wait is not None:
                     if item.measured:
-                        self.result.waited[kind] += item.waited == 0
-                        self.result.waits[kind] = max(self.result.waits[kind], item.waited + wait)
+                        self.result.waited[group] += item.waited == 0
+                        self.result.waits[group] = max(self.result.waits[group], item.waited + wait)
                     item.waited += wait
                     heapq.heappush(self.queue, (now + wait, number, item))
                     break
                 item.requests -= 1
 
+    def background(self, device: int, kind: str, session: str | None, now: float) -> None:
+        """One request of background work; a held one is skipped (the keeper or the controller skips its round)."""
+        held = self.send(device, kind, session, "background", now)
+        if now >= self.measured:
+            self.result.background_skipped += held is not None
+            self.result.background_sent += held is None
+
     def run(self, hub: bool) -> Result:
-        reported = [device * view.NEXT_S / DEVICES for device in range(DEVICES)]
-        following, count = 0.0, 0
+        reported = [device * view.NEXT_S / (DEVICES + 1) for device in range(DEVICES + 1)]
+        following, polled, count = 0.0, 0.0, 0
         for second in range(self.end):
             now = float(second)
             if second % 300 == 0 and second >= self.measured:
                 budget = self.budgets[0]
                 floors = budget.floors(budget.limit or self.limit, now)
                 self.result.trace.append((second - self.measured, self.github.remaining, budget.current(now), floors))
-            for device in range(DEVICES):
+            for device in range(DEVICES + 1):
                 if hub and now >= reported[device]:
                     self.answer(device, now)
                     reported[device] += view.NEXT_S
             while following < now + 1:
-                held = self.send(count % DEVICES, "keeper", f"s{count % SESSIONS}", "background", now)
-                if now >= self.measured:
-                    self.result.background_skipped += held is not None
-                    self.result.background_sent += held is None
+                self.background(count % DEVICES, "keeper", f"s{count % SESSIONS}", now)
                 count += 1
                 following += self.spacing
+            while polled < now + 1:
+                self.background(CI, "ci", None, now)
+                polled += self.polling
             self.operate(now)
         return self.result
 

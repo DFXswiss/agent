@@ -20,7 +20,7 @@ merged, CI reads - ever waits for GitHub's quota.
 - 16 of 55 working tasks got `operation_waiting reason=github_quota` between 14:42 and 15:07:16 UTC. All 27 waits had
   the same `until`, GitHub's `x-ratelimit-reset` 15:07:16: the primary limit, used up 35 minutes into the window that
   began at 14:07:16 - not a secondary limit.
-- A Review 1 comment (a write) waited 171.7 s. `client._ask` held every request at the rate gate, writes included:
+- A Review 1 comment (a write) waited 171.7 s. `client._ask` ran `_gate_wait` for every request, writes included:
   `blocked_until` was 165 s away, more than `RATE_WAIT_MAX_S`, so it failed `rate_limited` and the pipeline held it to
   the reset. The comment's own A38 guard reads before it were in the read lane and held as well.
 - At least three central executors (daemons) served the hour. Each kept its own `RateGate` keyed
@@ -33,26 +33,26 @@ merged, CI reads - ever waits for GitHub's quota.
 The platform's operation journal by type (all devices): `get_pull_request` 302, `bundle` 146, `commit` 135, `push`
 122, `checkout` 110, `comment` 111, `get_checks` 75, `update_pull_request` 75, `get_issue` 61, `list_commits` 35,
 `merge_base` 45, others about 126 - 1 343 operations. 6 750 counted requests in 35 minutes is about 11 550 an hour,
-some 8.6 per operation with the background work (the keeper, the conflict watch, the outcome reads); about 600 of
-them were write methods in the busiest hour, about 3 100 an hour in the write lane once every request of a writing
-operation counts there (section 3). The split the replay uses (`tests/platform/runner/github/replay.py`, `MEASURED`):
-write lane 3 103, read lane 3 893, background 4 554 per hour.
+some 8.6 per operation with the background work (the keeper, the conflict watch, the outcome reads) and the CI
+controller (section 6); about 600 of them were write methods in the busiest hour, about 3 100 an hour in the write
+lane once every request of a writing operation counts there (section 3). The split the replay uses
+(`tests/platform/runner/github/replay.py`, `MEASURED`): 6 996 requests of operations (5.2 per operation; write lane
+3 103, read lane 3 893), 4 310 of background work, a quarter of it the CI controller's polls, and 244 status writes
+of the CI controller (two per pushed head) - 11 550 an hour.
 
 ## Options and their effect
 
 | Option | Effect on the hour | Taken |
 |---|---|---|
-| A budget shared across the executors, lanes decided by the hub from the measured rates (this decision) | No write meets GitHub's 0 at any load the writes alone fit into; reads a person waits for keep everything the writes do not need; background work gets only the rest | yes |
-| One read token per installation and repository (instead of per permission set) | about 800-1 500 fewer counted requests an hour (conditional reads keep their `ETag`) | second pull request |
-| GraphQL for the brief `get_pull_request` and `get_checks` reads | about 1 000-1 500 fewer | second pull request |
-| Webhooks live for the DFX App (ADR-798 A1) | about 350-450 fewer | second pull request |
-| The keeper's and the watch's reads after a moved base | about 500-1 000 fewer | second pull request |
-| A read cache of the A38 guard | about 200-300 fewer | second pull request |
+| A budget shared across the executors and the CI controller, lanes decided by the hub from the measured rates (this decision) | No write meets GitHub's 0 at any load the writes alone fit into; reads a person waits for keep everything the writes do not need; background work gets only the rest | yes |
+| Fewer requests per operation (#1052: one read token per installation and repository, GraphQL brief reads, the keeper's and the watch's reads, a read cache of the A38 guard, the CI controller's open pull requests) | 59 % fewer counted requests on a test load: about 2.1 instead of 5.2 per operation | #1052 |
+| Webhooks live for the DFX App (its `events`, ADR-798 A1; section 7 alarms on their loss) | about 350-450 fewer (polls instead of deliveries) | open, owner (the App's settings) |
 | A second App installation (an own budget for part of the tasks) | +6 750 an hour | open, owner |
 | GitHub Enterprise Cloud | 15 000 an hour per installation | open, owner (paid: team rule of ADR-798) |
 
-The cuts of the second pull request add up to about 2 850-4 750 an hour; the replay takes the middle, 3 796
-(`replay.CUT`): write lane 2 504, read lane 2 150, background 3 100.
+The replay takes the cost per operation as a parameter (`replay.at_mean`: the hour's profile of the types and its
+background work scaled to a mean): 5, 6 and 7 counted requests per operation before #1052, 2, 2.5 and 3 after it;
+`replay.CUT` is #1052's measured cut (2.1).
 
 ## Decision
 
@@ -115,27 +115,34 @@ a second identity chosen for tasks on purpose (a second App installation), not a
 ### 4. Replay
 
 `tests/platform/runner/github/test_adr1051_replay.py` replays the hour: the journal's operations by type, evenly over
-the hour, round robin over three executors and 55 sessions; their requests through the real `quota.Budget` and the
-hub's real `view.merge` every ten seconds; GitHub as a counter of `limit` per hour, refused at 0. Two hours of the same
-load come first, so the rates and the held operations settle. The longest wait of an operation a person waits for in
-the measured hour:
+the hour, round robin over three executors and 55 sessions, and the CI controller as the fourth consumer (its polls as
+background work, two status writes per pushed head, its report through the runner of one executor); their requests
+through the real `quota.Budget` and the hub's real `view.merge` every ten seconds; GitHub as a counter of `limit` per
+hour, refused at 0. Two hours of the same load come first, so the rates and the held operations settle. The longest
+wait of an operation a person waits for in the measured hour, per lane (the CI controller's status writes wait exactly
+when the writes do):
 
-| Cost | Load | Budget | Write | Read | GitHub at 0 |
+| Requests per operation | Load | Budget | Write | Read | GitHub at 0 |
 |---|---|---:|---:|---:|---|
-| measured (this decision alone) | 1x | 6 750 | 0 s | 2 060 s (443 of 855 reads) | never (lowest 335) |
-| with the cuts | 1x | 6 750 | 0 s | 0 s | never (lowest 637) |
-| with the cuts, the hub out of reach | 1x | 6 750 | 0 s | 558 s (132 of 855) | never |
-| with the cuts | 2x | 6 750 | 0 s | 3 600 s (1 540 of 1 710) | never |
-| with the cuts | 3x | 6 750 | 1 188 s (484 of 1 464) | 3 600 s | yes: the writes alone are 7 512 an hour |
-| with the cuts, a second installation | 2x | 13 500 | 0 s | 0 s | never |
-| with the cuts, Enterprise Cloud | 2x | 15 000 | 0 s | 0 s | never |
-| with the cuts, Enterprise Cloud | 3x | 15 000 | 0 s | 0 s | never |
-| with the cuts, three installations | 3x | 20 250 | 0 s | 0 s | never |
+| 5.2 (measured) | 1x | 6 750 | 0 s | 2 867 s (615 of 855 reads) | never |
+| 5 / 6 / 7 | 1x | 6 750 | 0 s | 1 998 / 3 600 / 3 600 s | never |
+| 5 / 6 / 7 | 2x | 6 750 | 0 / 1 346 / 2 629 s | 3 600 s | 5: never; 6, 7: yes - the writes alone are 7 636 and 8 827 an hour |
+| 5 / 6 / 7 | 3x | 6 750 | 3 340 / 3 599 / 3 599 s | 3 600 s | yes - the writes alone are 9 667 and more |
+| 2 / 2.5 / 3 (after #1052) | 1x | 6 750 | 0 s | 0 s | never |
+| 2 / 2.5 / 3 | 2x | 6 750 | 0 s | 0 / 2 862 / 3 600 s | never |
+| 2 / 2.5 / 3 | 3x | 6 750 | 0 s | 3 600 s | never |
+| 2.1 (#1052's measured cut) | 1x / 2x / 3x | 6 750 | 0 s | 0 / 0 / 3 600 s | never |
+| 2.1, the hub out of reach | 1x | 6 750 | 0 s | 0 s | never |
+| 3, a second installation | 2x | 13 500 | 0 s | 0 s | never |
+| 3, Enterprise Cloud | 2x | 15 000 | 0 s | 0 s | never |
+| 3, three installations | 3x | 20 250 | 0 s | 0 s | never |
 
-So: with this decision no write meets GitHub's 0 while the writes alone fit into the budget; the measured hour's reads
-need more than 6 750 and wait until the second pull request's cuts are in; with them nobody waits at today's load.
-Twice today's load needs a second installation (or Enterprise Cloud), three times needs Enterprise Cloud or a third
-installation - no scheduler makes 7 512 writes an hour fit into 6 750.
+So: with this decision no write - of an operation or of the CI controller - waits and GitHub never reaches 0 while the
+writes alone fit into the budget, at every cost and load the replay runs; the measured hour's reads need more than
+6 750 and wait until #1052 is in; with it nobody waits at today's load, and at #1052's measured cut not at twice
+today's load either. Three times today's load holds reads at every cost, twice it from 2.5 requests per operation: that
+needs a second installation or Enterprise Cloud - no scheduler makes the reads and writes of a busier hour fit into
+6 750.
 
 ### 5. Monitoring and alarm
 
@@ -194,8 +201,8 @@ nothing alarmed for two days. Same alert path as the budget alarms:
 
 - Writes never wait for the scheduler or a daemon's closed gate; they meet GitHub's 0 only when the writes alone exceed
   the budget, which the alarm shows long before.
-- Reads wait only while the writes' need until the reset and the margin are all that is left; with the second pull
-  request's cuts that does not happen at today's load.
+- Reads wait only while the writes' need until the reset and the margin are all that is left; with #1052's cuts that
+  does not happen at today's load.
 - Background work stops earlier (40 %, or earlier when the steps a person waits for need the rest).
 - Each executor sends one report every ten seconds; the hub keeps a row per executor and budget, a row per budget and
   minute and a row per budget and window.
@@ -204,7 +211,9 @@ nothing alarmed for two days. Same alert path as the budget alarms:
 
 ## Follow-ups
 
-1. The second pull request: the consumption cuts of "Options".
-2. The owner's decision on capacity: a second App installation or Enterprise Cloud before the load doubles.
-3. The replay's cost per operation is an estimate from the journal and the code paths; the production split by lane
-   (`agent_hub_github_budget_rate`) replaces it after the release.
+1. #1052: the consumption cuts of "Options".
+2. The owner's decision on capacity: a second App installation or Enterprise Cloud before the load doubles; the
+   App's webhook `events` (section 7).
+3. The replay's cost per operation, the CI controller's share of the background work and its status writes per head
+   are estimates from the journal and the code paths; the production split by lane (`agent_hub_github_budget_rate`)
+   replaces them after the release.
