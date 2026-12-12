@@ -9,10 +9,10 @@
 2. **Split** (`split`): the top-level `AND` parts whose clauses are all over hub fields form the hub part, the others
    the client part - also a part that mixes both kinds under `OR` or `NOT`, which the client evaluates whole.
    **The client can evaluate a predicate over a hub field only when the rows the hub answers carry its value**
-   (`Field.row`): a client part that holds a predicate over a field the rows do not carry - today the list function
-   `linkedTasks` - is refused with `not_evaluable`. The order goes to the hub when the query has no client part and
-   every order field is one the hub orders by; otherwise the client orders the rows it scanned, which needs every
-   order field in the rows.
+   (`Field.row`): a client part that holds a predicate over a field the rows do not carry - today the list functions
+   `linkedTasks` and `watchedBy` - is refused with `not_evaluable`. The order goes to the hub when the query has no
+   client part and every order field is one the hub orders by; otherwise the client orders the rows it scanned, which
+   needs every order field in the rows.
 3. **Evaluate** (`matches`, `sort_rows`): the client part over the rows of the bounded scan, with the hub's rules -
    a comparison with a missing value is false, also `!=` and `NOT IN`; `NOT` is the plain negation - and, for a time
    compared with a day or a function of the reader's day, the same time zone the client sends to the hub
@@ -201,6 +201,8 @@ FUNCTIONS: Mapping[str, Function] = {
     "startOfWeek": _DAY,
     "endOfWeek": _DAY,
     "linkedTasks": Function(TASK, args=(TASK, CODE), optional=1, codes=LINK_KINDS, is_list=True),
+    # the tasks a person watches (work package WM-16a, `agent_hub.watchers.query_fields`)
+    "watchedBy": Function(TASK, args=(USER,), is_list=True),
 }
 _FUNCTION_NAMES = {name.lower(): name for name in FUNCTIONS}
 

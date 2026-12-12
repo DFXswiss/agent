@@ -41,12 +41,19 @@ SOURCES = (MANUAL, CREATOR, ASSIGNEE, MENTION, RULE)
 OPEN_MAX = 200
 """The most open watches of one task."""
 LIST_DEFAULT, LIST_MAX = 50, 200
-_READS = (
-    "EXISTS (SELECT 1 FROM hub.wg_access a JOIN hub.wg g ON g.id = a.wg_id JOIN hub.org_member m"
-    " ON m.org_id = g.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
-    " WHERE a.wg_id = %(wg)s AND a.user_id = w.user_id AND a.revoked_seq IS NULL)"
-)
-"""SQL: the watcher `w` reads the workgroup `%(wg)s` (the rule of `agent_hub.notifications.work.readers`)."""
+
+
+def reads(workgroup: str) -> str:
+    """SQL: the watcher `w` reads the workgroup `workgroup`, an SQL expression (the rule of
+    `agent_hub.notifications.work.readers`); the list here and the query function `watchedBy` ask the same."""
+    return (
+        "EXISTS (SELECT 1 FROM hub.wg_access a JOIN hub.wg g ON g.id = a.wg_id JOIN hub.org_member m"
+        " ON m.org_id = g.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
+        f" WHERE a.wg_id = {workgroup} AND a.user_id = w.user_id AND a.revoked_seq IS NULL)"
+    )
+
+
+_READS = reads("%(wg)s")
 
 
 def _open(connection: Connection, task_id: UUID) -> int:

@@ -133,6 +133,41 @@ def test_a_person_sets_the_preference_per_kind(real: RealHub) -> None:
     assert _told(bob) == [("task.status", {"by": ada.id, "fields": ["status"]})]
 
 
+def test_a_search_asks_the_hub_whom_a_person_watches(real: RealHub) -> None:
+    """`watchedBy` in `task search` (ADR-906 section 6): a person by name or as `currentUser()`, after `IN` and
+    `NOT IN`; the hub answers it, and a client part that holds it is refused before any request."""
+    ada, bob, org, task = _setup(real)
+    other = str(run_ok(ada.tool, "task", "capture", "--wg", _wg_of(ada, task), "--title", "Write the notes")["task_id"])
+    run_ok(bob.tool, "task", "watch", "--task", task)
+
+    def found(who: Any, query: str) -> list[str]:
+        answer = run_ok(who.tool, "task", "search", "--org", org, "--query", query)
+        return sorted(row["task_id"] for row in answer["tasks"])
+
+    assert found(bob, "task IN watchedBy(currentUser())") == [task]
+    assert found(ada, "task IN watchedBy(Bob)") == [task]
+    assert found(ada, "task NOT IN watchedBy(bob)") == [other]
+    assert found(ada, "task IN watchedBy(currentUser())") == sorted([task, other])
+    hub = run_ok(ada.tool, "task", "search", "--org", org, "--query", "task IN watchedBy(Bob)")["plan"]["hub"]
+    assert hub == {"where": {"field": "task", "op": "in", "list": {"fn": "watchedBy", "args": [bob.id]}}}
+    for query, problem, name in (
+        ("title ~ x OR task IN watchedBy(Bob)", "not_evaluable", {"field": "task"}),
+        ("task IN watchedBy(Nobody)", "function_args", {"field": "watchedBy"}),
+    ):
+        code, answer = ada.tool.run("task", "search", "--org", org, "--query", query)
+        assert (code, answer["error"], answer["reason"], answer["problem"]) == (
+            1,
+            "invalid_argument",
+            "query_invalid",
+            problem,
+        ), answer
+        assert {key: answer.get(key) for key in name} == name, answer
+
+
+def _wg_of(who: Person, task: str) -> str:
+    return str(run_ok(who.tool, "task", "show", "--task", task)["task"]["wg_id"])
+
+
 @pytest.fixture
 def real_off(migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[RealHub]:
     """The real hub in an environment where the versioned file has work management off (`stg`)."""
