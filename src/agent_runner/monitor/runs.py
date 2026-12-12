@@ -21,8 +21,13 @@ again (a report the hub stored changes nothing, a wake's prompt has a stable ID)
 What fails on this device is reported as an error of the run with its code: `check_missing` (the hub has no such
 version), `sealed_invalid` / `key_missing` (a part does not open here), `session_missing` (no record of the session),
 `vm_unavailable` (its VM cannot take the run), `guest_failed` (the guest refused or did not answer),
-`answer_invalid` (the guest's answer is no report). A hub that cannot be reached gets no report: the run stays listed
-and the hub ends it as `lost` after its time limit.
+`answer_invalid` (the guest's answer is no report).
+
+A run is executed once per order in this process: its report is kept (`Work.reports`) until the hub took it, and a
+listing of the run again only sends the kept report. A hub that cannot be reached, or that refuses it for now (`401`,
+`408`, `425`, `429`, `5xx`), keeps the report for the next listing; the hub ends a run it never gets a report of as
+`lost` after its time limit. A hub that refuses the report for good (any other `4xx`, for example `413` or `400`)
+gets once the error `report_refused` of the run instead, and the run is done here whatever the hub answers to that.
 
 **A wake** (`agent_runner.monitor.wakes.deliver`).
 """
@@ -50,6 +55,10 @@ from agent_runner.sync.runtime import SyncRuntime, runtime
 SECTION = "monitor"
 ATTRIBUTE = "monitor_work"
 OUTCOMES = frozenset({"ok", "error", "timeout"})
+REFUSED = "report_refused"
+FOR_NOW = frozenset({401, 408, 425, 429})
+"""Refusals of a report that a later try may pass (with every `5xx`): the device's signature, a time-out, too early,
+too many requests."""
 
 
 @dataclass(frozen=True)
@@ -129,6 +138,13 @@ class Work:
     """The runs and wakes being worked in this process, by their ID (module docstring)."""
 
     running: dict[str, asyncio.Task[None]] = field(default_factory=dict)
+    reports: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    """The report of each run executed here by its ID until the hub took it; None once the run is done here."""
+
+    def forget(self, listed: set[str]) -> None:
+        """Drop the reports of runs the hub no longer lists (a listing never comes back for a run it ended)."""
+        for run_id in [run_id for run_id in self.reports if run_id not in listed]:
+            del self.reports[run_id]
 
     def start(self, key: str, work: Callable[[], Awaitable[object]]) -> bool:
         """Work `key` in a task of its own unless it is being worked; whether it was started."""
@@ -245,11 +261,9 @@ async def report_of(
     return body
 
 
-async def execute(context: Any, order: Order, *, clock: Callable[[], float] = time.time) -> bool:
-    """One run (module docstring); whether the hub took its report."""
-    sync = runtime(context)
-    if sync is None:
-        return False
+async def _run_once(context: Any, sync: SyncRuntime, order: Order, clock: Callable[[], float]) -> dict[str, Any] | None:
+    """The report of the run (module docstring, steps 1 to 4); None when the hub could not give what the run needs
+    (nothing ran: the next listing tries again)."""
     started = clock()
     try:
         session = await _session(context, order)
@@ -268,15 +282,53 @@ async def execute(context: Any, order: Order, *, clock: Callable[[], float] = ti
             "timeout_s": order.timeout_s,
         }
         answer = await _guest_run(context, session.id, request, order.timeout_s)
-        body = await report_of(context, sync, scope, order, answer)
+        return await report_of(context, sync, scope, order, answer)
     except seal.SealError as failed:
-        body = _error(failed.code, started, clock())
+        return _error(failed.code, started, clock())
     except Failed as failed:
-        body = _error(failed.code, started, clock())
+        return _error(failed.code, started, clock())
     except (HubRefusal, HubTransportError):
-        return False  # the run stays listed; the hub ends it as lost after its time limit
+        return None
+
+
+def _for_now(refusal: HubRefusal) -> bool:
+    return refusal.status in FOR_NOW or refusal.status >= 500
+
+
+async def _deliver(
+    sync: SyncRuntime,
+    order: Order,
+    reports: dict[str, dict[str, Any] | None],
+    body: dict[str, Any],
+    clock: Callable[[], float],
+) -> bool:
+    """Send the kept report `body` of the run (module docstring); whether the run is done here."""
     try:
         await parts.put(sync, f"/v1/device/tasks/{order.task_id}/monitor/runs/{order.run_id}", body)
-    except (HubRefusal, HubTransportError):
+    except HubTransportError:
         return False
+    except HubRefusal as refusal:
+        if _for_now(refusal):
+            return False
+        if body.get("error_code") != REFUSED:
+            refused = _error(REFUSED, clock(), clock())
+            reports[order.run_id] = refused
+            return await _deliver(sync, order, reports, refused, clock)
+    reports[order.run_id] = None
     return True
+
+
+async def execute(context: Any, order: Order, *, clock: Callable[[], float] = time.time) -> bool:
+    """One run (module docstring): executed once per order, its report sent until the hub took it or refused it for
+    good; whether the run is done here."""
+    sync = runtime(context)
+    if sync is None:
+        return False
+    reports = work_of(context).reports
+    if order.run_id not in reports:
+        found = await _run_once(context, sync, order, clock)
+        if found is None:
+            return False
+        reports[order.run_id] = found
+    body = reports[order.run_id]
+    return body is None or await _deliver(sync, order, reports, body, clock)

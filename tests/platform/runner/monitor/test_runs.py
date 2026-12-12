@@ -4,6 +4,8 @@ report, the wake with the hits as the prompt, and the reconcile step that starts
 from __future__ import annotations
 
 import asyncio
+import itertools
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -11,12 +13,16 @@ from typing import Any
 
 import pytest
 
+from agent_guest import monitor as guest_monitor
+from agent_hub.http.routing import REQUEST_BODY_BYTES
+from agent_hub.monitor import routes as monitor_routes
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.modes import drivers
 from agent_runner.monitor import reconcile, runs, seal, wakes
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.reconcile import wire
+from agent_runner.sync.http import encode_body
 
 from .kit import (
     CHOOSER,
@@ -31,6 +37,7 @@ from .kit import (
     WG_KEY,
     Guest,
     Hub,
+    body_limit,
     check_answer,
     refused,
     run_answer,
@@ -132,8 +139,12 @@ def guest(monkeypatch: pytest.MonkeyPatch) -> Guest:
     return found
 
 
+RUN_IDS = (f"0193000c-0000-7000-8000-{n:012x}" for n in itertools.count(0x100))
+
+
 def _order(**extra: Any) -> runs.Order:
-    return runs.section({"monitor": {"runs": [{**ORDER, **extra}], "wakes": []}})[0][0]
+    """An order of a new run (its own ID, since a run is executed once per order), or of the one `extra` names."""
+    return runs.section({"monitor": {"runs": [{**ORDER, "run_id": next(RUN_IDS), **extra}], "wakes": []}})[0][0]
 
 
 def test_a_run_is_executed_and_reported_sealed(store_dsn: str, hub: Hub, guest: Guest) -> None:
@@ -142,7 +153,7 @@ def test_a_run_is_executed_and_reported_sealed(store_dsn: str, hub: Hub, guest: 
             hub.queue("device-monitor-check-get", check_answer())
             hub.queue("device-monitor-run-sealed", run_answer(LAST, kept={"state": {"seen": 1}}))
             hub.queue("device-monitor-run-put", {"wake_id": WAKE})
-            assert await runs.execute(context, _order())
+            assert await runs.execute(context, _order(run_id=RUN))
             [(_kind, (session, request, timeout))] = guest.calls
             assert (session, timeout, request["state"], request["interpreter"]) == (MAIN, 60, {"seen": 1}, "python3")
             assert b64u_decode(request["salt"]) == SALT
@@ -227,14 +238,115 @@ def test_without_the_hub_a_run_stays_listed(
 ) -> None:
     async def body() -> None:
         async with store(store_dsn) as context:
+            order = _order()
             hub.queue("device-monitor-check-get", UNREACHABLE)
-            assert not await runs.execute(context, _order())
+            assert not await runs.execute(context, order)
+            assert guest.calls == []  # nothing ran: the next listing runs it
+            # the report is kept while the hub cannot take it, and only sent again
             hub.queue("device-monitor-check-get", check_answer())
             hub.queue("device-monitor-run-sealed", run_answer(LAST))
-            hub.queue("device-monitor-run-put", refused(400, "request_invalid"))
-            assert not await runs.execute(context, _order())
+            for failure in (UNREACHABLE, refused(429, "rate_limited"), refused(503, "unavailable")):
+                hub.queue("device-monitor-run-put", failure)
+                assert not await runs.execute(context, order)
+            hub.queue("device-monitor-run-put", refused(401, "unauthenticated"), {"wake_id": None})
+            assert not await runs.execute(context, order)
+            assert await runs.execute(context, order)
+            assert len(guest.calls) == 1
+            reports = [call[2] for call in hub.calls if call[1].endswith(order.run_id)]
+            assert len(reports) == 5
+            assert all(report == reports[0] for report in reports)
+            # listed again after the hub took it (a desired state read before): nothing more
+            calls = len(hub.calls)
+            assert await runs.execute(context, order)
+            assert (len(hub.calls), len(guest.calls)) == (calls, 1)
             monkeypatch.setattr(runs, "runtime", lambda _context: None)
             assert not await runs.execute(context, _order())
+
+    run_async(body)
+
+
+def test_a_report_the_hub_refuses_for_good_is_reported_as_an_error_once(store_dsn: str, hub: Hub, guest: Guest) -> None:
+    async def body() -> None:
+        async with store(store_dsn) as context:
+            # beyond what a guest sends: a state of 2 MB does not fit the route's body limit (413)
+            guest.run = _answer(state={"s": "x" * 2_000_000})
+            order = _order()
+            hub.queue("device-monitor-check-get", check_answer())
+            hub.queue("device-monitor-run-sealed", run_answer(LAST))
+            hub.queue("device-monitor-run-put", {"wake_id": None})
+            assert await runs.execute(context, order)
+            refused_report, error = (call[2] for call in hub.calls[-2:])
+            assert len(encode_body(refused_report)) > body_limit("PUT", hub.calls[-1][1])
+            assert (error["outcome"], error["error_code"], error["hits"]) == ("error", runs.REFUSED, [])
+            assert error["started_at"] <= error["ended_at"]
+            calls = len(hub.calls)
+            assert await runs.execute(context, order)  # listed again: never run twice
+            assert (len(hub.calls), len(guest.calls)) == (calls, 1)
+            # an error report the hub refuses for good as well: the run is done here, the hub ends it as lost
+            guest.run = _answer()
+            order = _order()
+            hub.queue("device-monitor-check-get", check_answer())
+            hub.queue("device-monitor-run-sealed", run_answer(LAST))
+            hub.queue("device-monitor-run-put", refused(400, "request_invalid"), refused(409, "conflict"))
+            assert await runs.execute(context, order)
+            assert hub.calls[-1][2]["error_code"] == runs.REFUSED
+            calls = len(hub.calls)
+            assert await runs.execute(context, order)
+            assert (len(hub.calls), len(guest.calls)) == (calls, 2)
+            # the error report is kept while the hub cannot take it
+            order = _order()
+            hub.queue("device-monitor-check-get", check_answer())
+            hub.queue("device-monitor-run-sealed", run_answer(LAST))
+            hub.queue("device-monitor-run-put", refused(400, "request_invalid"), UNREACHABLE, {"wake_id": None})
+            assert not await runs.execute(context, order)
+            assert await runs.execute(context, order)
+            assert hub.calls[-1][2]["error_code"] == runs.REFUSED
+            assert len(guest.calls) == 3
+            # a listing without the run drops what is kept of it
+            work = runs.work_of(context)
+            assert order.run_id in work.reports
+            work.forget(set())
+            assert work.reports == {}
+
+    run_async(body)
+
+
+@pytest.mark.parametrize("char", ["\U0001f600", "\x01"], ids=["4-byte", "escaped"])
+def test_a_run_at_the_guest_s_bounds_is_taken_by_the_hub(store_dsn: str, hub: Hub, guest: Guest, char: str) -> None:
+    """The largest report a guest sends (`agent_guest.monitor` bounds; a character UTF-8 writes in 4 bytes, or one
+    JSON writes as `\\u0001`) fits the hub's body limit of the route and its checks of the report."""
+    width = len(json.dumps(char, ensure_ascii=False).encode("utf-8")) - 2
+    data = {"d": char * ((guest_monitor.DATA_MAX - 8) // width)}
+    assert guest_monitor._size(data) <= guest_monitor.DATA_MAX
+    keys = [f"{n:02d}" + char * (guest_monitor.KEY_MAX - 2) for n in range(guest_monitor.MAX_HITS)]
+    found = [
+        {
+            "key": key,
+            "severity": "critical",
+            "text": char * guest_monitor.TEXT_MAX,
+            "data": data,
+            "digest": seal.digest(SALT, key),
+            "fingerprint": seal.fingerprint(SALT, key, "critical", "t"),
+        }
+        for key in keys
+    ]
+    state = {"s": char * ((guest_monitor.STATE_MAX - 8) // width)}
+    assert guest_monitor._size(state) <= guest_monitor.STATE_MAX
+    guest.run = _answer(hits=found, state=state, note=char * guest_monitor.NOTE_MAX)
+
+    async def body() -> None:
+        async with store(store_dsn) as context:
+            hub.queue("device-monitor-check-get", check_answer())
+            hub.queue("device-monitor-run-sealed", run_answer(LAST))
+            hub.queue("device-monitor-run-put", {"wake_id": WAKE})
+            assert await runs.execute(context, _order())
+            _method, target, report = hub.calls[-1]
+            size = len(encode_body(report))
+            assert REQUEST_BODY_BYTES < size <= body_limit("PUT", target) == monitor_routes.REPORT_BODY_MAX
+            stored = monitor_routes.checked(monitor_routes.RunReport.model_validate(report))
+            assert len(stored.hits) == guest_monitor.MAX_HITS
+            assert stored.result_sealed is not None
+            assert stored.state_sealed is not None
 
     run_async(body)
 

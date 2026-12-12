@@ -129,7 +129,11 @@ the operations, the runs and the wakes) in pull request #949
   note (a failed run may have none). The sealed state is the new state of a successful run, sealed under the workgroup
   key. The hub stores both and reads neither (§9). The times the hub decides on are its own (the time it received the
   report), never the device's clock. It keeps the run ordered until a report arrives. A run that is not reported within
-  its time limit plus 60 s counts as `timeout` (`lost`: the device was lost).
+  its time limit plus 60 s counts as `timeout` (`lost`: the device was lost). The route takes a body of up to
+  `REPORT_BODY_MAX` (1,936,221 bytes, `agent_hub.monitor.routes`), above the largest report a guest can send at the
+  bounds of §2. The device executes a run once per order: it keeps the report until the hub took it and only sends it
+  again; a report the hub refuses for good (a `4xx` other than `401`, `408`, `425` and `429`) is replaced once by the
+  error `report_refused` of the run, and the device does not run the check again for that order.
 
 ### 4. New, changed, cleared: the hub's decision
 

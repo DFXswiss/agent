@@ -46,6 +46,20 @@ router = HubRouter()
 LIST_MAX = 100
 SEALED_MAX = 1_048_576
 STATE_MAX = 393_216
+HIT_JSON_MAX = 256
+"""Bytes of one reported hit in the body: `{"digest":"<43>","fingerprint":"<43>","severity":"critical"},` is 139."""
+FIELDS_JSON_MAX = 1024
+"""Bytes of the body besides the hits and the sealed parts: the keys, the outcome, an error code of at most 64, two
+times of at most 40, the operations and the JSON punctuation (about 300)."""
+REPORT_BODY_MAX = (SEALED_MAX * 4 // 3 + 4) + (STATE_MAX * 4 // 3 + 4) + rules.MAX_HITS * HIT_JSON_MAX + FIELDS_JSON_MAX
+"""The body limit of `PUT /v1/device/tasks/{task}/monitor/runs/{run}` (1,936,221 bytes, below the hub's largest,
+`event_batch_bytes`): every body `RunReport` accepts fits - the two sealed parts at the longest text `b64u_text`
+takes, the most hits and the other fields. The hub's default of 1 MiB does not: the largest report a guest can send
+(`agent_guest.monitor`: 50 hits, a key of 200 and a text of 500 characters, data of 8 KiB, a note of 500 characters,
+a state of 256 KiB) is in canonical JSON up to 50 x (6 x 200 + 6 x 500 + 8,192 + 64) + 6 x 500 + 64 = 625,864 bytes
+of result (6 bytes for a character JSON writes as `\\u00XX`, more than the 4 of UTF-8) and 262,144 + 16 of state,
+sealed with 36 bytes each (magic, epoch, nonce, tag) and in base64 4/3 of that: 834,534 + 349,595 bytes, about
+1.2 MB with the hits and the fields - within the stored bounds `SEALED_MAX` and `STATE_MAX` and this limit."""
 Interval = Annotated[StrictInt, Field(ge=rules.MIN_INTERVAL_S, le=rules.MAX_INTERVAL_S)]
 WakesPerHour = Annotated[StrictInt, Field(ge=1, le=rules.MAX_WAKES_PER_HOUR)]
 CostCap = Annotated[StrictInt, Field(ge=0, le=rules.MAX_COST_CAP_MICRO_USD)]
@@ -206,7 +220,7 @@ def _device_task(connection: Any, context: HubContext, device: UUID, task_id: UU
     return cast(TaskRow, lock_task(connection, task_id))
 
 
-@router.put("/v1/device/tasks/{task}/monitor/runs/{run}", auth="device", right="device:wg")
+@router.put("/v1/device/tasks/{task}/monitor/runs/{run}", auth="device", right="device:wg", max_body=REPORT_BODY_MAX)
 async def device_monitor_run(
     context: Context, principal: ActiveDevice, task: str, run: str, body: RunReport
 ) -> dict[str, Any]:

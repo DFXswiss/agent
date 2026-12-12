@@ -1782,7 +1782,10 @@
   "src/agent_hub/monitor/routes.py": {
    "LIST_MAX": "page",
    "SEALED_MAX": "size",
-   "STATE_MAX": "size"
+   "STATE_MAX": "size",
+   "HIT_JSON_MAX": "size",
+   "FIELDS_JSON_MAX": "size",
+   "REPORT_BODY_MAX": "size"
   },
   "src/agent_hub/monitor/rules.py": {
    "MAX_COST_CAP_MICRO_USD": "setting",

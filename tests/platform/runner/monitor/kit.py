@@ -1,6 +1,7 @@
 """Test kit of the ADR-940 P2 runner suites: the hub's device routes of a monitor (every request and every `200` answer
-checked against its contract, refusals as the hub sends them), a store with the workgroup's key, sessions and the
-mode, and a guest of the session's VM."""
+checked against its contract, a body above the route's own limit of the hub refused `413 size_exceeded` as the hub's
+pipeline does, refusals as the hub sends them), a store with the workgroup's key, sessions and the mode, and a guest
+of the session's VM."""
 
 from __future__ import annotations
 
@@ -13,13 +14,18 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
+from fastapi.routing import APIRoute
+
+from agent_hub.http.routing import SPEC_ATTRIBUTE
+from agent_hub.monitor import routes as monitor_routes
+from agent_hub.monitorops import routes as monitorops_routes
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.modes import state as mode_state
 from agent_runner.monitor import seal
 from agent_runner.orgs.db import session as store_session
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.store.pool import open_pool
-from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.http import HubRefusal, HubTransportError, encode_body
 from tests.platform.contracts.harness import Contracts
 from tests.platform.runner.modes.support import CHOOSER, MAIN, TASK, WG, entry
 from tests.platform.runner.modes.support import session as add_session
@@ -43,6 +49,28 @@ ROUTES = [
     (re.compile(r"PUT /v1/device/monitor/notices/[^/]+"), "device-monitor-notice-put"),
 ]
 
+
+def _body_limits() -> list[tuple[re.Pattern[str], int]]:
+    """`(method and path, max_body)` of every device route of the hub's monitor areas, from their declarations."""
+    found: list[tuple[re.Pattern[str], int]] = []
+    for router in (monitor_routes.router, monitorops_routes.router):
+        for route in router.routes:
+            assert isinstance(route, APIRoute)
+            spec = getattr(route, SPEC_ATTRIBUTE)
+            path = re.sub(r"\{[^}]+\}", "[^/]+", route.path)
+            for method in sorted((route.methods or set()) - {"HEAD"}):
+                found.append((re.compile(f"{method} {path}"), spec.max_body))
+    return found
+
+
+BODY_LIMITS = _body_limits()
+
+
+def body_limit(method: str, target: str) -> int:
+    """The hub's body limit of a device route of a monitor."""
+    return next(limit for pattern, limit in BODY_LIMITS if pattern.fullmatch(f"{method} {target}"))
+
+
 Answer = Json | Exception
 """A `200` answer, or the refusal or transport failure the hub's client raises."""
 
@@ -62,8 +90,10 @@ class Hub:
 
     async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]:
         name = self.name(method, target)
-        CONTRACTS.validate(f"api/{name}.request.json", {} if body is None else body)
         self.calls.append((method, target, body))
+        if body is not None and len(encode_body(body)) > body_limit(method, target):
+            raise HubRefusal(413, "size_exceeded")
+        CONTRACTS.validate(f"api/{name}.request.json", {} if body is None else body)
         answer = self.answers[name].pop(0)
         if isinstance(answer, Exception):
             raise answer
