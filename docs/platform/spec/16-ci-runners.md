@@ -1436,7 +1436,8 @@ Everything else is open; its
 tendency is the factual assessment of the research reports, not a choice.
 
 **Changed by the client on 2026-11-30**, verbatim: „Actions müssen vollständig über agent laufen, zwingend! kein
-Github!!!“ CI runs entirely on agent.dfx.swiss: no GitHub Actions workflow runs any more, neither self-hosted nor
+Github!!!“
+CI runs entirely on agent.dfx.swiss: no GitHub Actions workflow runs any more, neither self-hosted nor
 GitHub-hosted.
 GitHub is only the place of the code and of the pull requests.
 Consequences, recorded in the rows below:

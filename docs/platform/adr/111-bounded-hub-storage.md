@@ -541,7 +541,8 @@ nothing stopped such a checkpoint.
 The owner's rule ([E-67](../KONZEPT.md#e-67)): the hub stores what it needs for
 its work, and nothing twice - what GitHub holds or the database holds already is not stored again.
 Asked on 2026-12-08
-whether the hub should delete a closed task's checkpoints at once, the owner answered: „wir löschen nichts!“ This
+whether the hub should delete a closed task's checkpoints at once, the owner answered: „wir löschen nichts!“
+This
 addendum therefore deletes nothing and changes no existing deletion: rule [E-66](../KONZEPT.md#e-66) holds, and the
 retention of section 1 (30 days after the close, the logs with them) stays as it is, an open deviation of E-66.
 It only

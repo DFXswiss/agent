@@ -85,7 +85,8 @@ This is a rule of the owner ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70)), in 
 grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt
 sind.
 Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange Listen, in denen man scrollen muss, sind als
-Bug zu bewerten.“ A page of the web client opens with a compact overview; the full list is shown only on request, on a
+Bug zu bewerten.“
+A page of the web client opens with a compact overview; the full list is shown only on request, on a
 sub-page of its own; nothing is removed; function and content do not change.
 The criteria C1–C14 are in
 [06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages), their reasons in
@@ -143,7 +144,8 @@ it worse against any criterion.
 
 This is a general rule of the owner ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)), in the owner's words: „der hub darf
 nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben
-ein vollständiges löschverbot!“ The hub must not delete.
+ein vollständiges löschverbot!“
+The hub must not delete.
 All data
 the hub receives that is informative or useful in any way is under a complete deletion ban.
 A change that makes the hub
@@ -268,7 +270,8 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
 
 This is a general rule of the owner ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76),
 [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)), in the owner's words: „Die einzelnen Geräte sind
-eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“ The
+eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“
+The
 device is the runner (`src/agent_runner`, also `agent-ci` and the Mac controller, with the legacy modules it imports:
 `agent_cli.pg`, `keys`, `account_login`, `store`, `a38_review`, `a38_errors`, `local_ci`, `readme_only`,
 `object_ids`, `a38_guard`, `pr_guard_config`, `a38` and the package `a38_job_adapters`) and the guest agent

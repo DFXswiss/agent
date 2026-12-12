@@ -15,13 +15,15 @@ The review does not change files.
   Scope and exceptions as in [REVIEW.md](REVIEW.md#a-runner-device-is-only-hardware-e-62) and ADR-538 §6: "runner device" means a runner device of the platform, by its role; the central executor's code is not a runner device; devices of an organization keep their functions until open decision D-538-1;
   the former exception for the registry token of the CI controller is withdrawn ([E-78](docs/platform/KONZEPT.md#e-78)); fixes of the functions that still exist on runner devices until the strip are allowed.
 - **A device decides nothing** ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76), [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)): a general rule of the owner, in the owner's words:
-  „Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“ The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes what the hub sends and reports back.
+  „Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“
+  The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes what the hub sends and reports back.
   Never build a choice, ranking, estimate, fallback, retry policy, admission by a rule of its own, schedule, election or policy threshold into it: the hub (or, for content the hub must not read, the central executor) decides and sends the result, and where the device cannot carry it out it fails visibly.
   Only the physical necessities of ADR-820 §3 stay on the device.
   The inventory [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md) lists what still decides today and the work packages that move it;
   `tests/platform/test_runner_decisions.py` and its allow-lists in `tests/platform/runner_decisions/` (one file per work package with its own `ceiling`) fail on every new name of the device that has the shape of a decision (a net, not a proof: the review finds the rest), and the allow-lists only shrink.
 - **Runner devices are plain, interchangeable VM hosts - no exception** ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)): a rule of the owner, in the owner's words: „Und das Einzige, was die machen, ist einfach eine Virtual Machine hochfahren und laufen lassen.
-  Nichts anderes.“ A runner device of the platform offers compute capacity: it starts the Lima VMs the hub orders and runs them.
+  Nichts anderes.“
+  A runner device of the platform offers compute capacity: it starts the Lima VMs the hub orders and runs them.
   Every device is identical and runs the same runner software, with the absolute minimum of logic: it carries out the hub's commands, writes everything to its own local database, and a background process synchronizes that database completely with the hub, so that a started task goes on while the hub is unreachable.
   The hub decides everything - how the capacity is used, what runs, which subscriptions and which accounts and services - and while it is unreachable the device only finishes what the hub already ordered.
   Never put anything else on a device, in code, in an installer, in a runbook or by hand, on one device or on all of them: no further service (the operator's general operation of a computer, the same on every device, is none, A25), no configuration that differs between devices, no credential, token or key of a service, no logic beyond that minimum, no role or identity of its own.
@@ -36,11 +38,13 @@ The review does not change files.
 - **A customer orders CPU cores and RAM, nothing else** ([KONZEPT E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner.
   Both are freely chosen for every VM, a CI run included, and the VM has exactly these values.
   Never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
-- **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“ All data the hub receives that is informative or useful in any way is under a complete deletion ban.
+- **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
+  All data the hub receives that is informative or useful in any way is under a complete deletion ban.
   Never build anything that makes the hub delete such data.
   Where the hub deletes today, the place is an open deviation ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)) that waits for the owner's decision.
 - **Calm pages** ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70), [ADR-796](docs/platform/adr/796-calm-pages.md)): a rule of the owner for every page of the web client, in the owner's words: „Jede Seite soll grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt sind.
-  Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange Listen, in denen man scrollen muss, sind als Bug zu bewerten.“ A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change.
+  Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange Listen, in denen man scrollen muss, sind als Bug zu bewerten.“
+  A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change.
   Build pages from the building blocks in `web/src/ui/calm/` and keep the criteria C1–C14 ([06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages)).
   The guard of the volume suite checks every route; its allow-list `web/e2e/volume/calm-allow.ts` only shrinks: never add an entry, and remove a route's entry in the change that makes the route pass.
   What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).

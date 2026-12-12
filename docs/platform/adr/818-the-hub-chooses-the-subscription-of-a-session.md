@@ -20,7 +20,8 @@ Das ist alles
 Hub-Arbeit, nicht Gerätearbeit.
 Die ganze Logik gehört in den Hub, sicher nicht auf das lokale Gerät. […] Die
 einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der
-Hub ihnen vorgibt.“ (Numbered after its pull request, `adr/README.md`.)
+Hub ihnen vorgibt.“
+(Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 

@@ -1682,7 +1682,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Actions), nie auf Arbeits-VMs der Plattform.
   Alles andere wäre reine Verschwendung unserer Rechenleistung.
   Für
-  private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner dort Minuten kosten.“ (Vorgabe des Auftraggebers,
+  private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner dort Minuten kosten.“
+  (Vorgabe des Auftraggebers,
   in den Worten der Person, die sie weitergab)
 - **Bezug:** ergänzt [Idee 27](#k-idee-27) (Wegwerf-VM je Testlauf) und [E-36](#e-36): der Testlauf in einer
   Arbeits-VM gilt nur noch für private Repositories.
@@ -2015,7 +2016,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
   deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ...
   Soll
-  ich in Auftrag geben, dass Hineinziehen und Einfügen von Bildern im Fenster einfach funktionieren?“ Seine Antwort:
+  ich in Auftrag geben, dass Hineinziehen und Einfügen von Bildern im Fenster einfach funktionieren?“
+  Seine Antwort:
   > ja
 
   Seither gilt: Eine ins Fenster gezogene Datei und ein mit Ctrl+V eingefügtes Bild aus der Zwischenablage des Macs
@@ -2133,8 +2135,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
 - **Wortlaut:** „Ich bin der Meinung, muss so sein.
   Also nur wenn der Review 1 Comment fertig ist und das Ding
-  mängelfrei ist, erst dann laufen die Tests, vorher nicht.“ Auf die Rückfrage zum Umfang: „Ja, zwingend so umsetzen.
-  Zwingend.“ (Vorgabe des Auftraggebers)
+  mängelfrei ist, erst dann laufen die Tests, vorher nicht.“
+  Auf die Rückfrage zum Umfang: „Ja, zwingend so umsetzen.
+  Zwingend.“
+  (Vorgabe des Auftraggebers)
 - **Bezug:** ändert die Reihenfolge von `docs/a38.md`, das den lokalen CI-Bericht und den Review-Kommentar „in either
   order“ zuliess.
   Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
@@ -2252,7 +2256,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Person (im Web, mit dem Agentenwerkzeug oder mit den Worten ihrer Anweisung); eine Session darf nur ausschalten.
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
-  und mergen nur noch releases nach main manuell.“ Auf die Rückfrage, wo es eingestellt wird: „auto merge pro task und
+  und mergen nur noch releases nach main manuell.“
+  Auf die Rückfrage, wo es eingestellt wird: „auto merge pro task und
   pro pr einstellbar“.
 - **Bezug:** weicht für Pull Requests mit Auto-Merge von DESIGN.md §2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6 und §25.18 ab („A human merges“,
   Abschnitt „Deviation from DESIGN.md“ von ADR-695); ändert für sie „Completion still requires human merge“ in
@@ -2559,7 +2564,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Quelle, die nicht gelesen werden kann, fällt laut auf; eine Session startet nie still ohne die Skills.
   Ohne
   Einstellung eines Administrators gibt es keine Skills, die Plattform setzt keine Quelle voraus.
-- **Wortlaut:** „All DFX employees shall develop exclusively on agent.dfx.swiss, never locally.“ (Entscheid des
+- **Wortlaut:** „All DFX employees shall develop exclusively on agent.dfx.swiss, never locally.“
+  (Entscheid des
   Auftraggebers vom 2026-12-02, im Auftrag des Tasks wiedergegeben)
 - **Bezug:** verallgemeinert [E-32](#e-32) („nichts läuft lokal“) auf die Regeln und das Wissen eines Teams; ergänzt
   das standardisierte Harness ([§10 Punkt 1](#k-10-b1)) und die persönlichen Regeln (E-48); die Quelle liegt zentral
@@ -2654,7 +2660,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „ich will bilder und dateien senden können"); angehängte Bilder kann der Orchestrator seit
   [ADR-912](adr/912-orchestrator-reads-code-and-web-pages.md) mit `Read` in seinem Workspace selbst ansehen.
 - **Nachtrag 2026-12-10 (Auftraggeber, Regel zum eigenen Agenten):** „everything a user can do on the platform, the
-  user's own agent must be able to do as well; a step only a person can do is a bug.“ Der eigene Agent des Nutzers
+  user's own agent must be able to do as well; a step only a person can do is a bug.“
+  Der eigene Agent des Nutzers
   verbindet den Bot daher selbst (`agent-platform telegram connect`, auch über das Werkzeug `run` des Connectors) und
   nimmt das Token entgegen, wie es ihm sein Nutzer gibt – auch im Chat.
   Die Plattform selbst bringt das Token weiterhin
@@ -2793,7 +2800,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   bekommt keine neuen Sessions, solange andere Platz haben.
   Wortlaut (englisch): „Session placement must weigh real
   capacity: free VM slots, memory headroom and the device's queued work-VM demand, so a device with a long queue gets
-  no new sessions while others have room.“ Umgesetzt als achter Punkt der Ja-Nein-Frage vor der
+  no new sessions while others have room.“
+  Umgesetzt als achter Punkt der Ja-Nein-Frage vor der
   Reihenfolge (ADR-819 §5) ([ADR-910](adr/910-a-strained-device-takes-no-new-session-while-another-has-room.md)): ein Gerät, auf
   dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
   aufnahmefähiges Gerät nichts davon hat.

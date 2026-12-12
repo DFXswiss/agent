@@ -123,7 +123,8 @@ inside the registration (§6).
 ### 4. Scope: an agent can do everything its user can (decision of the owner)
 - **Decision of the owner (2026-11-23, 17:40 CET, verbatim):** „ganz wichtig: auch ein ki agent der sich nur mit ssh
   verbindet (oder wie du das nennen willst, also ich meine die "nicht passkey" variante, soll alles tun können was ein
-  mensch der sich mit passkey verbindet tun kann. zwingend!“ This overrides the limited scope of the first draft
+  mensch der sich mit passkey verbindet tun kann. zwingend!“
+  This overrides the limited scope of the first draft
   (allow-list with body filters, written after the first security review); it is not renegotiated.
 - The request pipeline admits an `active` agent on **every** route a browser session of its user is admitted to, with
   the same rights and no filter on body or query (`agent_hub/agents/scope.py`).
